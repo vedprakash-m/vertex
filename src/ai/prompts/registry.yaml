@@ -18,6 +18,7 @@ prompts:
   - exec_summary_drafter.v1
   - governance_decision_brief_generator.v1
   - intent_router.v1
+  - kb_update_planner.v1
   - learning_distiller.v1
   - lookback_retrospective.v1
   - m365_topic_router.v1

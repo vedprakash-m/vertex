@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Optional
 
 import yaml
@@ -20,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY_PATH = REPO_ROOT / "vertex" / "policies" / "defaults.yaml"
 AI_POLICY_PATH = REPO_ROOT / "vertex" / "policies" / "ai_policy.yaml"
 FRESHNESS_POLICY_PATH = REPO_ROOT / "vertex" / "policies" / "freshness_policy.yaml"
+PRIVATE_AI_MODEL_COST_POLICY_PATH = REPO_ROOT / "governance" / "ai-model-costs.private.yaml"
 POLICY_SCHEMA_VERSION = "1"
 
 _VALID_MODEL_TIERS = frozenset({"standard", "premium", "mini"})
@@ -64,6 +67,7 @@ class M365RoutingPolicy:
 @dataclass(frozen=True, slots=True)
 class AIRequestRouterPolicy:
     observe_only: bool
+    allowed_model_tiers: tuple[str, ...] = ("standard",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,12 +84,22 @@ class AIFeaturePolicy:
     deterministic_first: bool = True
     tier0_confidence_threshold: float = 0.9
     local_router: Optional[str] = None
+    max_remote_calls_per_run: Optional[int] = None
     max_frontier_calls_per_run: Optional[int] = None
 
 
 def load_ai_model_cost_policy(deployment: str) -> AIModelCostPolicy:
-    models = _required_mapping(_required_mapping(_load_policy_defaults().get("ai"), field_name="ai").get("models"), field_name="ai.models")
     deployment_key = str(deployment).strip()
+    private_matches = _private_ai_model_cost_matches(deployment_key)
+    if len(private_matches) > 1:
+        raise ConfigError(
+            f"ai.models has ambiguous duplicate private prices for deployment {deployment_key!r}."
+        )
+    if private_matches:
+        return _parse_ai_model_cost_policy(
+            private_matches[0], deployment_key=deployment_key
+        )
+    models = _required_mapping(_required_mapping(_load_policy_defaults().get("ai"), field_name="ai").get("models"), field_name="ai.models")
     raw_policy = models.get(deployment_key) if deployment_key else None
     if raw_policy is None:
         raw_policy = models.get("default")
@@ -104,6 +118,17 @@ def load_ai_model_cost_policy_exact(deployment: str) -> AIModelCostPolicy:
         for model_name, raw in models.items()
         if isinstance(model_name, str) and model_name.strip() == deployment_key
     ] if deployment_key else []
+    matches.extend(_private_ai_model_cost_matches(deployment_key))
+    deduplicated: list[object] = []
+    for match in matches:
+        if not any(
+            isinstance(existing, Mapping)
+            and isinstance(match, Mapping)
+            and dict(existing) == dict(match)
+            for existing in deduplicated
+        ):
+            deduplicated.append(match)
+    matches = deduplicated
     if not matches:
         raise ConfigError(
             f"ai.models has no explicit price for deployment {deployment_key!r} (missing); "
@@ -115,6 +140,28 @@ def load_ai_model_cost_policy_exact(deployment: str) -> AIModelCostPolicy:
         )
     raw_policy = matches[0]
     return _parse_ai_model_cost_policy(raw_policy, deployment_key=deployment_key)
+
+
+def _private_ai_model_cost_matches(deployment: str) -> list[object]:
+    if not deployment or not PRIVATE_AI_MODEL_COST_POLICY_PATH.exists():
+        return []
+    document = load_yaml_mapping(PRIVATE_AI_MODEL_COST_POLICY_PATH)
+    if document.get("schema_version") != POLICY_SCHEMA_VERSION:
+        raise ConfigError(
+            f"Unsupported schema_version in {PRIVATE_AI_MODEL_COST_POLICY_PATH}."
+        )
+    ai = _required_mapping(document.get("ai"), field_name="private ai")
+    models_by_env = _required_mapping(
+        ai.get("models_by_env"), field_name="private ai.models_by_env"
+    )
+    matches: list[object] = []
+    for env_name, raw_policy in models_by_env.items():
+        if not isinstance(env_name, str) or not env_name.strip():
+            raise ConfigError("Private AI model cost environment names must be non-empty strings.")
+        configured_deployment = os.environ.get(env_name)
+        if configured_deployment and configured_deployment.strip() == deployment:
+            matches.append(raw_policy)
+    return matches
 
 
 def _parse_ai_model_cost_policy(raw_policy: object, *, deployment_key: str) -> AIModelCostPolicy:
@@ -161,7 +208,10 @@ def load_ai_request_router_policy() -> AIRequestRouterPolicy:
             router.get("observe_only"),
             default=False,
             field_name="ai.request_router.observe_only",
-        )
+        ),
+        allowed_model_tiers=_parse_model_tier_allowlist(
+            router.get("allowed_model_tiers", ("standard",))
+        ),
     )
 
 
@@ -183,6 +233,7 @@ def load_ai_feature_policy(feature_name: str) -> AIFeaturePolicy:
         raw_policy,
         field_name=f"ai_features.{feature_key if ai_features.get(feature_key) is not None else 'default'}",
     )
+    default_policy = _required_mapping(ai_features.get("default"), field_name="ai_features.default")
 
     structure_max_tokens_raw = feature_policy.get("structure_max_tokens")
     style_max_tokens_raw = feature_policy.get("style_max_tokens")
@@ -227,6 +278,12 @@ def load_ai_feature_policy(feature_name: str) -> AIFeaturePolicy:
         feature_policy.get("model_tier"),
         field_name=f"ai_features.{feature_key}.model_tier",
     )
+    router_policy = load_ai_request_router_policy()
+    if model_tier not in router_policy.allowed_model_tiers:
+        raise ConfigError(
+            f"ai_features.{feature_key}.model_tier {model_tier!r} is not in "
+            f"ai.request_router.allowed_model_tiers={list(router_policy.allowed_model_tiers)!r}"
+        )
     frontier_eligible = _required_bool(
         feature_policy.get("frontier_eligible"),
         field_name=f"ai_features.{feature_key}.frontier_eligible",
@@ -247,7 +304,22 @@ def load_ai_feature_policy(feature_name: str) -> AIFeaturePolicy:
         if isinstance(local_router_raw, str) and local_router_raw.strip()
         else None
     )
-    max_frontier_calls_raw = feature_policy.get("max_frontier_calls_per_run")
+    max_remote_calls_raw = feature_policy.get(
+        "max_remote_calls_per_run",
+        default_policy.get("max_remote_calls_per_run"),
+    )
+    max_remote_calls_per_run: Optional[int] = (
+        _required_int(
+            max_remote_calls_raw,
+            field_name=f"ai_features.{feature_key}.max_remote_calls_per_run",
+        )
+        if max_remote_calls_raw is not None
+        else None
+    )
+    max_frontier_calls_raw = feature_policy.get(
+        "max_frontier_calls_per_run",
+        default_policy.get("max_frontier_calls_per_run"),
+    )
     max_frontier_calls_per_run: Optional[int] = (
         _required_int(
             max_frontier_calls_raw,
@@ -267,6 +339,7 @@ def load_ai_feature_policy(feature_name: str) -> AIFeaturePolicy:
         deterministic_first=deterministic_first,
         tier0_confidence_threshold=tier0_confidence_threshold,
         local_router=local_router,
+        max_remote_calls_per_run=max_remote_calls_per_run,
         max_frontier_calls_per_run=max_frontier_calls_per_run,
     )
 
@@ -339,6 +412,30 @@ def _required_model_tier(value: object, *, field_name: str) -> str:
             f"{field_name} must be one of {sorted(_VALID_MODEL_TIERS)} in {AI_POLICY_PATH}"
         )
     return tier
+
+
+def _parse_model_tier_allowlist(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        raw = (value,)
+    elif isinstance(value, (list, tuple)):
+        raw = tuple(value)
+    else:
+        raise ConfigError(
+            f"ai.request_router.allowed_model_tiers must be a nonempty list in {DEFAULT_POLICY_PATH}"
+        )
+    tiers = tuple(
+        _required_model_tier(item, field_name="ai.request_router.allowed_model_tiers")
+        for item in raw
+    )
+    if not tiers:
+        raise ConfigError(
+            f"ai.request_router.allowed_model_tiers must be a nonempty list in {DEFAULT_POLICY_PATH}"
+        )
+    if len(set(tiers)) != len(tiers):
+        raise ConfigError(
+            f"ai.request_router.allowed_model_tiers contains duplicate tiers in {DEFAULT_POLICY_PATH}"
+        )
+    return tiers
 
 
 def _required_probability(value: object, *, field_name: str) -> float:

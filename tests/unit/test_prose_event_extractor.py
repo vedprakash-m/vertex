@@ -6,13 +6,17 @@ from typing import Any, Callable, TypeVar
 
 import pytest
 
+from src.ai.discovery import prose_event_extractor as prose_event_extractor_module
 from src.ai.discovery.prose_event_extractor import (
+    POLICY_VERSION,
     PROMPT_VERSION,
     PROMPT_VERSION_V2,
     ExtractedProseCandidateBatch,
     ProseEventExtractorError,
     extract_prose_event_candidates,
 )
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.exceptions import StateError
 from src.core.ledger.candidate_store import CandidateEvent
 from src.core.ledger.event_log import ConfidenceTier
 from src.core.ledger.source_refs import NewsletterRef
@@ -53,6 +57,24 @@ class _FakeAIClient:
         self.calls += 1
         self.last_prompt_version = prompt_version
         return parser({"events": self._events_payload})
+
+
+@pytest.fixture(autouse=True)
+def _bind_runner_context(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    context = RunnerContext(
+        program_id=_PROGRAM_ID,
+        run_id="run-prose-tests",
+        policy_version=POLICY_VERSION,
+        snapshot_id="c" * 64,
+        principal="tester",
+        classification="confidential",
+    )
+    monkeypatch.setattr(prose_event_extractor_module, "PROGRAMS_ROOT", tmp_path)
+    monkeypatch.setattr(
+        prose_event_extractor_module,
+        "build_pinned_runner_context",
+        lambda *_a, **_kw: context,
+    )
 
 
 def _extract(
@@ -255,6 +277,17 @@ def test_no_client_returns_empty_batch_with_warning() -> None:
     assert batch.candidates == ()
     assert len(batch.warnings) == 1
     assert "skipped" in batch.warnings[0].lower()
+
+
+def test_runner_context_unavailable_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        prose_event_extractor_module,
+        "build_pinned_runner_context",
+        lambda *_a, **_kw: (_ for _ in ()).throw(StateError("no snapshot")),
+    )
+
+    with pytest.raises(ProseEventExtractorError, match="unavailable"):
+        _extract(events_payload=[])
 
 
 def test_unsupported_event_type_is_skipped_with_warning() -> None:

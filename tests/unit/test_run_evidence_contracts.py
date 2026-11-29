@@ -177,12 +177,31 @@ def test_builder_refuses_binding_outside_rendered_source_scope_membership():
         _capture(
             ids=(1,),
             queries=(query,),
-            facts=(_fact("wrong", ("WI:2",)),),
+            facts=(replace(_fact("wrong", ("WI:2",)), gather_run_id="gather"),),
         )
 
 
+def test_builder_keeps_unstamped_authored_wi_facts_outside_current_source_bindings():
+    query = QueryResultEntry(
+        query_id="q", scope_id="scope", wiql_hash="query",
+        captured_at=datetime(2026, 5, 5, tzinfo=timezone.utc),
+        raw_count=1, membership_ids=("1",), membership_hash="membership",
+        cap_reached=False, completeness_state="FULL",
+    )
+
+    capture = _capture(
+        ids=(1,),
+        queries=(query,),
+        facts=(_fact("authored", ("WI:2",)),),
+    )
+
+    assert capture.binding_declarations == ()
+
+
 def test_reader_refuses_binding_outside_captured_fetched_items():
-    payload, draft = _wire(_capture(facts=(_fact("declared", ("WI:1",)),)))
+    payload, draft = _wire(_capture(
+        facts=(replace(_fact("declared", ("WI:1",)), gather_run_id="gather"),),
+    ))
     raw = payload["metadata"]["run_evidence_snapshot"]
     raw["binding_declarations"][0]["entity_refs"] = ["WI:3"]
     raw.pop("sha256")

@@ -149,12 +149,21 @@ class ADOConfig:
 class AIConfig:
     enabled: bool
     budget_usd_per_run: float
+    budget_usd_per_feature: float | None = None
     blurb_deployment: str | None = None
     blurb_backup_deployment: str | None = None
     exec_summary_deployment: str | None = None
     exec_summary_backup_deployment: str | None = None
     temperature: float | None = None
     requests_per_minute: int | None = None
+
+    @property
+    def effective_budget_usd_per_feature(self) -> float:
+        return (
+            self.budget_usd_per_run
+            if self.budget_usd_per_feature is None
+            else self.budget_usd_per_feature
+        )
 
 
 @dataclass(frozen=True, slots=True)

@@ -230,9 +230,19 @@ class AgencyBridge:
                 timeout_seconds=mcp_timeout,
             )
             if payload is not None:
+                provider_error = self._workiq_provider_error(payload)
+                if provider_error is not None:
+                    self._last_mcp_error = provider_error
+                    if self._workiq_breaker is not None:
+                        self._workiq_breaker.record_failure(
+                            error=provider_error, is_probe=breaker_probe
+                        )
+                    return None
                 if self._workiq_breaker is not None:
                     self._workiq_breaker.record_success(is_probe=breaker_probe)
                 return payload
+            if self._last_mcp_error and "access denied" in self._last_mcp_error.casefold():
+                return None
 
         if allow_cli_fallback:
             result = self.inspect_workiq(question, timeout_seconds=timeout_seconds)
@@ -284,6 +294,19 @@ class AgencyBridge:
             self._workiq_breaker.record_failure(error=self._last_mcp_error, is_probe=breaker_probe)
         return None
 
+    @staticmethod
+    def _workiq_provider_error(payload: object) -> str | None:
+        if not isinstance(payload, dict):
+            return None
+        error = payload.get("error")
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+        if isinstance(error, dict):
+            message = error.get("message")
+            if isinstance(message, str) and message.strip():
+                return message.strip()
+        return None
+
     def inspect_workiq(self, question: str, *, timeout_seconds: int | None = None) -> WorkIQCommandResult:
         """Run the local WorkIQ CLI and return raw process diagnostics."""
 
@@ -326,12 +349,17 @@ class AgencyBridge:
         self._last_mcp_error = None
         timeout = self.TIMEOUT if timeout_seconds is None or timeout_seconds <= 0 else timeout_seconds
         try:
-            return self._invoke_stdio_mcp_tool(
+            result = self._invoke_stdio_mcp_tool(
                 server=canonical_server,
                 tool=tool,
                 args=args,
                 timeout=timeout,
             )
+            provider_error = self._workiq_provider_error(result)
+            if server == "workiq" and provider_error is not None:
+                self._last_mcp_error = provider_error
+                return None
+            return result
         except Exception as exc:
             self._last_mcp_error = str(exc)
             log.warning("MCP tool %s/%s failed: %s", canonical_server, tool, exc)

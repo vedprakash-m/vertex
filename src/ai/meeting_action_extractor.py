@@ -10,26 +10,25 @@ checks on request/response, the five ``AIRunState`` transitions, a concrete
 ``source_span`` that appears verbatim in the residual text -- the same
 "no unsupported causal claim" discipline as ``program_synthesizer.py``),
 and a QG-29 terminal release decision before any caller may consume the
-result. Tier dispatch itself uses ``route_through_tiers`` with no
-deterministic tier (mirrors ``decision_brief_advisor.py``/
-``program_synthesizer.py`` -- there is no cheaper-than-LLM way to do
-residual-content extraction; the deterministic tier already ran separately
-in ``src/core/meeting_action.py``).
+result. Provider dispatch uses ``StructuredFeatureRunner`` with no deterministic
+tier because the deterministic marker tier already ran separately in
+``src/core/meeting_action.py``.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.meeting_action import (
     MeetingAction,
     MeetingActionExtractionResult,
@@ -39,13 +38,6 @@ from src.core.meeting_action import (
 )
 from src.core.models import WorkItem
 from src.core.policy_loader import load_ai_feature_policy
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
 
 _OUTPUT_SCHEMA_VERSION = "1"
 
@@ -71,105 +63,88 @@ def extract_llm_meeting_actions(
     codebase, is "empty means nothing usable," not an exception."""
     if not residual_text.strip():
         return ()
-
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> tuple[MeetingAction, ...]:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
-            programs_root=programs_root,
-        )
+    if get_ai_mode() == AIMode.DISABLED:
         return ()
-
-    _lifecycle(AIRunState.PLANNED)
-
-    request_payload = {
-        "residual_text": residual_text,
-        "allowed_work_item_ids": [item.id for item in items],
-    }
-    try:
-        validate_bounded_payload(request_payload)
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    prompt_template = _load_prompt_template()
-    policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
-        program_id=program_id,
+    context = build_pinned_runner_context(
+        program_id,
+        programs_root=programs_root,
+        caller="meeting-action-extractor",
         feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(residual_text),
-        prompt_version=PROMPT_VERSION,
         policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash("|".join(str(item.id) for item in items)),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
     )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                _build_user_prompt(residual_text=residual_text, items=items),
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens or 1200,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except Exception as error:
-        return _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        return _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    parsed = _parse_actions(raw, program_id=program_id, meeting_ref=meeting_ref)
-    if parsed is None:
-        return _discard(ReleaseTerminal.REJECTED, "response actions list missing or malformed.")
-
-    findings = _validate_semantics(parsed, residual_text=residual_text, items=items)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    if findings:
-        return _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-
-    record_ai_release_decision(
+    return extract_llm_meeting_actions_via_runner(
+        context=context,
         program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and meeting-action semantic validation",
-        validator_finding_count=0,
+        meeting_ref=meeting_ref,
+        residual_text=residual_text,
+        items=items,
+        client=client,
         programs_root=programs_root,
     )
-    return parsed
+
+
+def extract_llm_meeting_actions_via_runner(
+    *,
+    context: RunnerContext,
+    program_id: str,
+    meeting_ref: str,
+    residual_text: str,
+    items: tuple[WorkItem, ...],
+    client: LLMProvider,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> tuple[MeetingAction, ...]:
+    """Extract residual meeting actions through StructuredFeatureRunner."""
+    if not residual_text.strip() or get_ai_mode() == AIMode.DISABLED:
+        return ()
+    prompt_template = _load_prompt_template()
+    user_prompt = _build_user_prompt(residual_text=residual_text, items=items)
+    policy = load_ai_feature_policy(_FEATURE)
+
+    def call_provider(compiled: Any) -> Any:
+        return client.structured(
+            compiled.prompt_text,
+            "",
+            parser=lambda payload: payload,
+            max_tokens=policy.max_tokens or 1200,
+            prompt_version=PROMPT_VERSION,
+        )
+
+    def parse_and_validate(raw: dict[str, Any]) -> tuple[MeetingAction, ...]:
+        parsed = _parse_actions(raw, program_id=program_id, meeting_ref=meeting_ref)
+        if parsed is None:
+            raise StateError("response actions list missing or malformed.")
+        findings = _validate_semantics(parsed, residual_text=residual_text, items=items)
+        if findings:
+            raise StateError("; ".join(findings))
+        return parsed
+
+    result = run_structured_feature_via_runner(
+        feature=_FEATURE,
+        task_class="extraction",
+        context=context,
+        program_id=program_id,
+        prompt_version=PROMPT_VERSION,
+        policy_version=POLICY_VERSION,
+        schema_version=_OUTPUT_SCHEMA_VERSION,
+        programs_root=programs_root,
+        system_prompt=prompt_template,
+        user_prompt=user_prompt,
+        output_schema_text='Respond with JSON: {"actions": [...]}.',
+        request_payload={
+            "residual_text": residual_text,
+            "allowed_work_item_ids": [item.id for item in items],
+        },
+        deployment_fingerprint=_resolve_model_deployment(client),
+        validator_version=POLICY_VERSION,
+        invoke_provider=call_provider,
+        parse_and_validate=parse_and_validate,
+        serialize_result=lambda raw, _parsed: dict(raw),
+        error_factory=StateError,
+        raise_on_rejection=False,
+        empty_value=cast(tuple[MeetingAction, ...], ()),
+        provider_error_map=lambda _error: None,
+    )
+    return result or ()
 
 
 def run_meeting_action_extraction_pipeline(
@@ -192,17 +167,25 @@ def run_meeting_action_extraction_pipeline(
         program_id=program_id, meeting_ref=meeting_ref, transcript_text=transcript_text
     )
     residual_text = _compute_residual_text(transcript_text, deterministic)
-    llm = extract_llm_meeting_actions(
-        program_id=program_id,
-        meeting_ref=meeting_ref,
-        residual_text=residual_text,
-        items=items,
-        client=client,
-        programs_root=programs_root,
-    )
+    runner_warnings: tuple[str, ...] = ()
+    try:
+        llm = extract_llm_meeting_actions(
+            program_id=program_id,
+            meeting_ref=meeting_ref,
+            residual_text=residual_text,
+            items=items,
+            client=client,
+            programs_root=programs_root,
+        )
+    except StateError as error:
+        llm = ()
+        runner_warnings = (f"AI meeting action extraction unavailable: {error}",)
     merged = merge_meeting_actions(deterministic, llm)
     validated = validate_meeting_actions(merged.actions, transcript_text=transcript_text, items=items)
-    return MeetingActionExtractionResult(actions=validated, warnings=merged.warnings)
+    return MeetingActionExtractionResult(
+        actions=validated,
+        warnings=runner_warnings + merged.warnings,
+    )
 
 
 def _compute_residual_text(transcript_text: str, deterministic_actions: tuple[MeetingAction, ...]) -> str:
@@ -363,11 +346,6 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
     return "unknown"
 
 
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None
-
-
 def _load_prompt_template() -> str:
     try:
         return load_prompt(PROMPT_VERSION)
@@ -390,5 +368,6 @@ __all__ = [
     "POLICY_VERSION",
     "PROMPT_VERSION",
     "extract_llm_meeting_actions",
+    "extract_llm_meeting_actions_via_runner",
     "run_meeting_action_extraction_pipeline",
 ]

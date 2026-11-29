@@ -79,9 +79,7 @@ def test_program_synthesis_refuses_invalid_program_before_lifecycle_write(
 ) -> None:
     programs_root = tmp_path / "workspace" / "programs"
     client = _FakeClient(response=_valid_response())
-    validator = Mock(side_effect=AssertionError("invalid program reached outbound validation"))
     compiler = Mock(side_effect=AssertionError("invalid program reached compiler"))
-    monkeypatch.setattr("src.ai.program_synthesizer.validate_bounded_payload", validator)
     monkeypatch.setattr("src.ai.program_synthesizer.DeterministicContextCompiler", compiler)
 
     with pytest.raises(StateError) as error:
@@ -90,7 +88,6 @@ def test_program_synthesis_refuses_invalid_program_before_lifecycle_write(
     assert "synthetic-private" not in str(error.value)
     assert not (tmp_path / "workspace").exists()
     assert client.calls == 0
-    validator.assert_not_called()
     compiler.assert_not_called()
 
 
@@ -242,7 +239,7 @@ def test_different_request_items_does_not_hit_the_cache(tmp_path: Path) -> None:
         pytest.param([True], id="boolean-entry"),
     ],
 )
-def test_malformed_recommendation_evidence_is_rejected_including_cached_response(
+def test_malformed_recommendation_evidence_is_rejected_without_released_cache(
     tmp_path: Path, generate: Callable[..., ProgramSynthesisOutcome], evidence_refs: object
 ) -> None:
     programs_root = tmp_path / "programs"
@@ -274,7 +271,7 @@ def test_malformed_recommendation_evidence_is_rejected_including_cached_response
         run_ids.add(outcome.ai_run_id)
 
     assert len(run_ids) == 2
-    assert client.calls == 1
+    assert client.calls == 2
 
 
 @pytest.mark.parametrize("generate", [generate_program_synthesis, generate_program_synthesis_via_context_gateway])
@@ -491,7 +488,7 @@ def test_context_gateway_rejection_cannot_reuse_cached_release_or_ad_hoc_prompt(
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("Rejected compilation must not reach ad-hoc prompt, cache or provider dispatch")
 
-    for name in ("_build_user_prompt", "_cached_response", "route_through_tiers"):
+    for name in ("_build_user_prompt",):
         monkeypatch.setattr(f"src.ai.program_synthesizer.{name}", forbidden)
     outcome = generate_program_synthesis_via_context_gateway(
         request, client=client, programs_root=programs_root,

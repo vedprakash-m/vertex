@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
+import subprocess
+import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -25,6 +28,64 @@ PROGRAM_ID = "acme"
 def _guard_path(programs_root, suffix: str):
     """Return path under programs_root for this edition's AI output."""
     return programs_root / EDITION_NAME / "publications" / EDITION_NAME / "ai" / suffix
+
+
+def test_cost_guard_reconciles_uncertain_reservation_across_real_processes(
+    tmp_path: Path,
+) -> None:
+    programs_root = tmp_path / "programs"
+    environment = os.environ.copy()
+    script_common = (
+        "from src.ai.cost_guard import CostGuard; "
+        "from pathlib import Path; "
+        f"guard=CostGuard(edition={EDITION_NAME!r},run_id='subprocess-reconcile',"
+        f"budget_usd=0.5,programs_root=Path({str(programs_root)!r}),"
+        "feature_id='dependency_blast_radius_generator',policy_version='v1',"
+        "principal='operator',snapshot_id='snapshot-1');"
+    )
+
+    reserved = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script_common
+            + "reservation=guard.reserve_call(0.1);"
+            + "print(reservation.reservation_id)",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert reserved.returncode == 0, reserved.stdout + reserved.stderr
+    reservation_id = int(reserved.stdout.strip())
+
+    reconciled = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script_common
+            + f"state=guard.reconcile_reservation({reservation_id},actual_cost_usd=0.04);"
+            + "print(state.spent_usd,state.reserved_usd,state.ai_calls)",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert reconciled.returncode == 0, reconciled.stdout + reconciled.stderr
+
+    final = CostGuard(
+        edition=EDITION_NAME,
+        run_id="subprocess-reconcile",
+        budget_usd=0.5,
+        programs_root=programs_root,
+    ).current_state()
+    assert (final.spent_usd, final.reserved_usd, final.ai_calls) == pytest.approx(
+        (0.04, 0.0, 1)
+    )
 
 
 def test_cost_guard_records_and_persists_run_state(tmp_path) -> None:

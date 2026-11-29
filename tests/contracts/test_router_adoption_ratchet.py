@@ -23,6 +23,7 @@ _FEATURE_MODULE_OVERRIDES = {
     "lookback_retrospective": "src/commands/report_lookback.py",
     "rev_extractor": "src/ai/rev/extractor.py",
     "rev_judge": "src/ai/rev/judge.py",
+    "kb_update_planner": "src/commands/kb.py",
 }
 
 
@@ -67,7 +68,26 @@ def _calls_route_through_tiers(feature_name: str) -> bool:
     if module_path is None:
         return False
     tree = ast.parse(module_path.read_text(encoding="utf-8"))
-    return _has_router_call(tree)
+    if _has_router_call(tree):
+        return True
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "run_structured_feature_via_runner":
+            return True
+        if isinstance(func, ast.Attribute) and func.attr == "run":
+            return True and any(
+                isinstance(parent, ast.Call)
+                and (
+                    isinstance(parent.func, ast.Name)
+                    and parent.func.id == "StructuredFeatureRunner"
+                    or isinstance(parent.func, ast.Attribute)
+                    and parent.func.attr == "StructuredFeatureRunner"
+                )
+                for parent in ast.walk(tree)
+            )
+    return False
 
 
 # ---------------------------------------------------------------------------

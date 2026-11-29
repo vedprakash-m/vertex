@@ -82,6 +82,7 @@ class ADOSettings:
     date_window_days: int
     api_timeout_seconds: int | None
     proposal_ttl_hours: int = 72
+    required_tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +131,15 @@ class AISettings:
     exec_summary_deployment: str | None
     exec_summary_backup_deployment: str | None
     temperature: float | None
+    budget_usd_per_feature: float | None = None
+
+    @property
+    def effective_budget_usd_per_feature(self) -> float:
+        return (
+            self.budget_usd_per_run
+            if self.budget_usd_per_feature is None
+            else self.budget_usd_per_feature
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1544,6 +1554,7 @@ def _parse_report_config(raw_config: dict[str, Any]) -> ReportConfig:
             date_window_days=ado["date_window_days"],
             api_timeout_seconds=resolved_ado_timeout_seconds,
             proposal_ttl_hours=int(ado.get("proposal_ttl_hours", 72) or 72),
+            required_tags=tuple(ado.get("required_tags", [])),
         ),
         scorecards=scorecards,
         ai=AISettings(
@@ -1554,6 +1565,11 @@ def _parse_report_config(raw_config: dict[str, Any]) -> ReportConfig:
             exec_summary_deployment=ai.get("exec_summary_deployment"),
             exec_summary_backup_deployment=ai.get("exec_summary_backup_deployment"),
             temperature=ai.get("temperature"),
+            budget_usd_per_feature=(
+                float(ai["budget_usd_per_feature"])
+                if ai.get("budget_usd_per_feature") is not None
+                else None
+            ),
         ),
         kusto=KustoSettings(
             enabled=bool(kusto.get("enabled", False)),

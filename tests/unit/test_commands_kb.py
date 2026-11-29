@@ -15,8 +15,11 @@ from src.ai.ai_mode import AIMode, set_ai_mode
 from src.ai.client import AIClientError
 from src.commands import kb as kb_module
 from src.ai.llm_trace import AITraceContext
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.kb_changelog import build_kb_changelog_report, render_kb_changelog_report
+from src.core.exceptions import ConfigError
 from src.core.profile_encryption import encrypt_people_profiles_file
+from src.core.ledger.event_log import read_events
 from src.core.program_fact_store import load_current_workstreams, load_program_facts, project_workstreams
 from tests.unit.test_kb_updates import _seed_workstream_repair
 
@@ -855,6 +858,19 @@ def test_plan_kb_update_with_ai_falls_back_to_backup_deployment(monkeypatch, tmp
     monkeypatch.delenv("VERTEX_AI_DEPLOYMENT", raising=False)
     monkeypatch.setenv("VERTEX_AI_BACKUP_DEPLOYMENT", "kb-backup")
     monkeypatch.setattr("src.ai.deployment_fallback.AIClient", _RuntimeAIClient)
+    monkeypatch.setattr(kb_module, "_load_kb_update_system_prompt", lambda: "Registered KB planner prompt.")
+    monkeypatch.setattr(
+        kb_module,
+        "build_pinned_runner_context",
+        lambda *_args, **_kwargs: RunnerContext(
+            program_id="demo",
+            run_id="kb-run-1",
+            policy_version=kb_module._KB_UPDATE_POLICY_VERSION,
+            snapshot_id="a" * 64,
+            principal="operator",
+            classification="internal",
+        ),
+    )
 
     plan = kb_module._plan_kb_update_with_ai(
         correction="Set demo title to Principal PM",
@@ -867,6 +883,12 @@ def test_plan_kb_update_with_ai_falls_back_to_backup_deployment(monkeypatch, tmp
     assert plan.operations[0].file_path == "knowledge/people_directory.yaml"
     assert plan.operations[0].field_mapping == {"title": "Principal PM"}
     assert attempts == ["kb-primary", "kb-backup"]
+    terminals = [
+        event.payload["terminal"]
+        for event in read_events("demo", programs_root=programs_root)
+        if event.event_type == "ai.release_decision.v1"
+    ]
+    assert terminals == ["released"]
 
 
 def test_plan_kb_update_with_ai_passes_trace_context_to_runtime_clients(monkeypatch, tmp_path: Path) -> None:
@@ -895,6 +917,19 @@ def test_plan_kb_update_with_ai_passes_trace_context_to_runtime_clients(monkeypa
 
     monkeypatch.setenv("AZURE_OPENAI_KB_DEPLOYMENT", "kb-primary")
     monkeypatch.setattr("src.ai.deployment_fallback.AIClient", _RuntimeAIClient)
+    monkeypatch.setattr(kb_module, "_load_kb_update_system_prompt", lambda: "Registered KB planner prompt.")
+    monkeypatch.setattr(
+        kb_module,
+        "build_pinned_runner_context",
+        lambda *_args, **_kwargs: RunnerContext(
+            program_id="demo",
+            run_id="kb-run-2",
+            policy_version=kb_module._KB_UPDATE_POLICY_VERSION,
+            snapshot_id="b" * 64,
+            principal="operator",
+            classification="internal",
+        ),
+    )
 
     plan = kb_module._plan_kb_update_with_ai(
         correction="Set demo title to Principal PM",
@@ -938,7 +973,24 @@ def test_build_kb_update_trace_context_sets_feature_metadata_for_telemetry(tmp_p
         program_id="demo",
         programs_root=tmp_path / "programs",
     )
-    assert trace_context.metadata["feature"] == "default"
+    assert trace_context.metadata["feature"] == "kb_update_planner"
+
+
+def test_plan_kb_update_with_ai_fails_closed_when_program_context_is_missing(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_kb_update_layout(tmp_path)
+    monkeypatch.setattr(
+        kb_module,
+        "_build_default_kb_update_client",
+        lambda **_kwargs: (_ for _ in ()).throw(ConfigError("missing pinned runner context")),
+    )
+
+    plan = kb_module._plan_kb_update_with_ai(
+        correction="Set demo title to Principal PM",
+        program_id="demo",
+        programs_root=programs_root,
+    )
+
+    assert plan is None
 
 
 def test_build_kb_update_client_returns_none_when_invocation_ai_disabled(monkeypatch) -> None:

@@ -31,6 +31,13 @@ class ODataFilter:
         self._conditions.append(f"( {' or '.join(conditions)} )")
         return self
 
+    def with_any_tag(self, tags: list[str] | tuple[str, ...]) -> "ODataFilter":
+        if not tags:
+            return self
+        conditions = [f"Tags/any(t: t/TagName eq '{_escape(tag)}')" for tag in tags]
+        self._conditions.append(f"( {' or '.join(conditions)} )")
+        return self
+
     def date_ge(self, field_name: str, value: datetime) -> "ODataFilter":
         normalized = value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._conditions.append(f"{field_name} ge {normalized}")
@@ -52,6 +59,7 @@ def build_odata_filter(
     work_item_types: list[str] | tuple[str, ...],
     since: datetime,
     states_excluded: list[str] | tuple[str, ...],
+    required_tags: list[str] | tuple[str, ...] = (),
 ) -> str:
     return (
         ODataFilter()
@@ -59,5 +67,6 @@ def build_odata_filter(
         .in_work_item_types(work_item_types)
         .date_ge("ChangedDate", since)
         .not_in_states(states_excluded)
+        .with_any_tag(required_tags)
         .build()
     )

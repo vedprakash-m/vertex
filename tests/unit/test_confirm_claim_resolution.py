@@ -309,6 +309,35 @@ def test_prepare_claim_extraction_builds_calibration_record(monkeypatch, tmp_pat
     assert built["ai_extracted"] is extraction_sentinel and built["program_id"] == "acme"
 
 
+def test_prepare_claim_extraction_passes_structured_runner_flag(monkeypatch, tmp_path: Path) -> None:
+    reports_root = tmp_path / "repo" / "reports"
+    reports_root.mkdir(parents=True)
+    resolved = SimpleNamespace(program=SimpleNamespace(id="acme"), workstreams=())
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        claim_resolution,
+        "resolve_edition",
+        lambda edition_name, editions_root, programs_root: resolved,
+    )
+    monkeypatch.setattr(claim_resolution, "load_narratives", lambda *a, **k: {})
+    monkeypatch.setattr(
+        claim_resolution,
+        "resolve_confirm_claim_extraction",
+        lambda **kwargs: captured.update(kwargs) or (None, "regex", ()),
+    )
+
+    prepare_confirm_claim_extraction_for_v2(
+        edition_name="acme_weekly",
+        issue_number=2,
+        confirmed_at=datetime(2026, 6, 5, 12, 0, 0),
+        reports_root=reports_root,
+        items=(),
+        use_structured_runner=True,
+    )
+
+    assert captured["use_structured_runner"] is True
+
+
 def test_prepare_claim_extraction_regex_mode_prepares_result_without_calibration(monkeypatch, tmp_path: Path) -> None:
     reports_root = tmp_path / "repo" / "reports"
     reports_root.mkdir(parents=True)

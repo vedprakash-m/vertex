@@ -540,4 +540,4 @@ def _ai_budget_per_client(bundle: Any) -> float:
         )
         if deployment
     }
-    return bundle.config.ai.budget_usd_per_run / max(1, len(deployments))
+    return bundle.config.ai.effective_budget_usd_per_feature / max(1, len(deployments))

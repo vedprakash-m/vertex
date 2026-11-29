@@ -161,6 +161,35 @@ def test_config_validate_reports_schema_drift(monkeypatch, tmp_path: Path) -> No
     assert assessments["readiness"]["version"] == "1.2"
 
 
+def test_config_validate_accepts_canonical_slice_contract_v11(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_program(tmp_path)
+    _seed_edition_and_contracts(
+        programs_root,
+        edition_schema_version="2.0",
+        readiness_schema_version="1.0",
+    )
+    program_path = programs_root / "acme" / "program.yaml"
+    program = yaml.safe_load(program_path.read_text(encoding="utf-8"))
+    program["schema_version"] = "3.0"
+    program_path.write_text(yaml.safe_dump(program, sort_keys=False), encoding="utf-8")
+    (programs_root / "acme" / "slice_contracts.yaml").write_text(
+        "schema_version: '1.1'\nslices: []\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("src.commands.config.PROGRAMS_ROOT", programs_root)
+
+    result = runner.invoke(
+        app,
+        ["config", "validate", "--edition", "acme_weekly", "--format", "json"],
+    )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.stdout)
+    assessments = {entry["name"]: entry for entry in payload["assessments"]}
+    assert assessments["slice_contracts"]["status"] == "ok"
+    assert assessments["slice_contracts"]["version"] == "1.1"
+
+
 def test_config_migrate_dry_run_reports_changes_without_writing(monkeypatch, tmp_path: Path) -> None:
     programs_root = _seed_program(tmp_path)
     _seed_edition_and_contracts(programs_root, edition_schema_version="2.1", readiness_schema_version="1.2")

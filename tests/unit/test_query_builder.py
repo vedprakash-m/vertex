@@ -23,6 +23,20 @@ class QueryBuilderTests(unittest.TestCase):
         )
         self.assertEqual(actual, expected)
 
+    def test_build_odata_filter_scopes_required_tags_with_or_semantics(self) -> None:
+        actual = build_odata_filter(
+            area_paths=["One\\Storage"],
+            work_item_types=["Feature"],
+            since=datetime(2026, 5, 1, tzinfo=timezone.utc),
+            states_excluded=[],
+            required_tags=["InnerLoop", "PRGen"],
+        )
+
+        self.assertIn(
+            "( Tags/any(t: t/TagName eq 'InnerLoop') or Tags/any(t: t/TagName eq 'PRGen') )",
+            actual,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

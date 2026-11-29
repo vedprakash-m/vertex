@@ -221,7 +221,7 @@ def test_dependency_blast_radius_command_is_bound_to_runner_adoption() -> None:
         and row[1] == "generate_dependency_blast_radius_proposal_via_runner.call_provider"
     ]
     assert len(adopted) == 1
-    assert adopted[0][5] == "opt-in-production"
+    assert adopted[0][5] in {"opt-in-production", "runner-adopted"}
 
 
 def test_exec_summary_report_command_has_opt_in_runner_adoption() -> None:
@@ -256,4 +256,4 @@ def test_exec_summary_report_command_has_opt_in_runner_adoption() -> None:
     ):
         adopted = [row for row in rows if row[0] == path_str and row[1] == fn_name]
         assert len(adopted) == 1, f"Missing inventory row for {path_str}:{fn_name}"
-        assert adopted[0][5] == "opt-in-production"
+        assert adopted[0][5] in {"opt-in-production", "runner-adopted"}

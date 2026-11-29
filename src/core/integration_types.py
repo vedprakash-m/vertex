@@ -41,6 +41,8 @@ class RelationKind(str, Enum):
     HIERARCHY_PARENT = "hierarchy_parent"
     HIERARCHY_CHILD = "hierarchy_child"
     RELATED = "related"
+    AFFECTS = "affects"
+    DUPLICATE = "duplicate"
     PREDECESSOR = "predecessor"
     SUCCESSOR = "successor"
     ARTIFACT_LINK = "artifact_link"
@@ -52,6 +54,7 @@ class RelationTargetKind(str, Enum):
     """What the far end of a relation points at (Section 8.4.3 typed edges)."""
 
     WORK_ITEM = "work_item"
+    REMOTE_WORK_ITEM = "remote_work_item"
     ARTIFACT = "artifact"
     EXTERNAL = "external"
 

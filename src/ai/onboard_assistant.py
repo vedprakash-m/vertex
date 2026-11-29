@@ -2,19 +2,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import run_structured_feature_via_runner
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext
 from src.ai.prompt_registry import load_prompt
-from src.ai.tiered_router import TierResult, route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.ado_client import ADOClient
+from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.exceptions import AuthError, QueryError
 from src.core.query_builder import build_odata_filter
 from src.core.policy_loader import load_ai_feature_policy
+from src.core.quality_gates.ai_release_audit import new_ai_run_id
 
 
 PROMPT_VERSION_STRUCTURE = "onboard_structure_assistant.v1"
@@ -152,6 +156,8 @@ class OnboardAssistant:
         excluded_states: tuple[str, ...],
         date_window_days: int,
         api_timeout_seconds: int,
+        context: RunnerContext | None = None,
+        programs_root: Path = PROGRAMS_ROOT,
     ) -> StructureSuggestions:
         if get_ai_mode() == AIMode.DISABLED or self._client is None:
             return StructureSuggestions(scorecards=(), prompt_version=PROMPT_VERSION_STRUCTURE)
@@ -175,25 +181,65 @@ class OnboardAssistant:
         )
         try:
             client = self._client
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: client.structured(
-                    system_prompt,
-                    user_prompt,
-                    parser=lambda payload: _parse_structure_suggestions(payload, prompt_version=PROMPT_VERSION_STRUCTURE),
-                    max_tokens=load_ai_feature_policy(_FEATURE).structure_max_tokens or load_ai_feature_policy(_FEATURE).max_tokens,
+            policy = load_ai_feature_policy(_FEATURE)
+
+            def call_provider(compiled: Any) -> Any:
+                return client.structured(
+                    compiled.prompt_text,
+                    "",
+                    parser=lambda payload: payload,
+                    max_tokens=policy.structure_max_tokens or policy.max_tokens,
+                    prompt_version=PROMPT_VERSION_STRUCTURE,
+                )
+
+            suggestions = run_structured_feature_via_runner(
+                feature=_FEATURE,
+                task_class="synthesis",
+                context=context or _standalone_runner_context(PROMPT_VERSION_STRUCTURE),
+                program_id=None,
+                prompt_version=PROMPT_VERSION_STRUCTURE,
+                policy_version=PROMPT_VERSION_STRUCTURE,
+                schema_version="1",
+                programs_root=programs_root,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                output_schema_text='Respond with JSON: {"scorecards": [...]}.',
+                request_payload={
+                    "program_name": program_name,
+                    "objective": objective,
+                    "edition_type": edition_type,
+                    "area_paths": list(area_paths),
+                    "work_item_types": list(work_item_types),
+                },
+                deployment_fingerprint=_resolve_model_deployment(client),
+                validator_version=PROMPT_VERSION_STRUCTURE,
+                invoke_provider=call_provider,
+                parse_and_validate=lambda raw: _parse_structure_suggestions(
+                    raw,
                     prompt_version=PROMPT_VERSION_STRUCTURE,
                 ),
-                policy=load_ai_feature_policy(_FEATURE),
+                serialize_result=lambda raw, _result: dict(raw),
+                error_factory=OnboardAssistantError,
+                raise_on_rejection=True,
+                provider_error_map=lambda error: (
+                    OnboardAssistantError(f"AI structure suggestion failed: {error}")
+                    if isinstance(error, AIClientError)
+                    else error
+                ),
             )
         except AIClientError as error:
             raise OnboardAssistantError(f"AI structure suggestion failed: {error}") from error
-        if outcome.value is None:
+        if suggestions is None:
             return StructureSuggestions(scorecards=(), prompt_version=PROMPT_VERSION_STRUCTURE)
-        return outcome.value
+        return suggestions
 
-    def analyze_style_sample(self, sample_paragraph: str) -> StyleSuggestions:
+    def analyze_style_sample(
+        self,
+        sample_paragraph: str,
+        *,
+        context: RunnerContext | None = None,
+        programs_root: Path = PROGRAMS_ROOT,
+    ) -> StyleSuggestions:
         normalized_sample = sample_paragraph.strip()
         if not normalized_sample:
             raise OnboardAssistantError("A sample paragraph is required for AI style analysis.")
@@ -212,21 +258,52 @@ class OnboardAssistant:
         user_prompt = _build_style_prompt(normalized_sample)
         try:
             client = self._client
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: client.structured(
-                    system_prompt,
-                    user_prompt,
-                    parser=lambda payload: _parse_style_suggestions(payload, prompt_version=PROMPT_VERSION_STYLE),
-                    max_tokens=load_ai_feature_policy(_FEATURE).style_max_tokens or load_ai_feature_policy(_FEATURE).max_tokens,
+            policy = load_ai_feature_policy(_FEATURE)
+
+            def call_provider(compiled: Any) -> Any:
+                return client.structured(
+                    compiled.prompt_text,
+                    "",
+                    parser=lambda payload: payload,
+                    max_tokens=policy.style_max_tokens or policy.max_tokens,
+                    prompt_version=PROMPT_VERSION_STYLE,
+                )
+
+            suggestions = run_structured_feature_via_runner(
+                feature=_FEATURE,
+                task_class="synthesis",
+                context=context or _standalone_runner_context(PROMPT_VERSION_STYLE),
+                program_id=None,
+                prompt_version=PROMPT_VERSION_STYLE,
+                policy_version=PROMPT_VERSION_STYLE,
+                schema_version="1",
+                programs_root=programs_root,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                output_schema_text=(
+                    'Respond with JSON: {"voice": str|null, "structure": str|null, '
+                    '"risk_framing": {...}, "preferred_patterns": [str]}.'
+                ),
+                request_payload={"sample_paragraph": normalized_sample},
+                deployment_fingerprint=_resolve_model_deployment(client),
+                validator_version=PROMPT_VERSION_STYLE,
+                invoke_provider=call_provider,
+                parse_and_validate=lambda raw: _parse_style_suggestions(
+                    raw,
                     prompt_version=PROMPT_VERSION_STYLE,
                 ),
-                policy=load_ai_feature_policy(_FEATURE),
+                serialize_result=lambda raw, _result: dict(raw),
+                error_factory=OnboardAssistantError,
+                raise_on_rejection=True,
+                provider_error_map=lambda error: (
+                    OnboardAssistantError(f"AI style analysis failed: {error}")
+                    if isinstance(error, AIClientError)
+                    else error
+                ),
             )
         except AIClientError as error:
             raise OnboardAssistantError(f"AI style analysis failed: {error}") from error
-        if outcome.value is None:
+        if suggestions is None:
             return StyleSuggestions(
                 voice=None,
                 structure=None,
@@ -237,7 +314,7 @@ class OnboardAssistant:
                 preferred_patterns=(),
                 prompt_version=PROMPT_VERSION_STYLE,
             )
-        return outcome.value
+        return suggestions
 
     def _load_work_item_samples(
         self,
@@ -287,6 +364,21 @@ class OnboardAssistant:
 
 def _default_ado_client_factory(organization: str, project: str, timeout: int) -> ADOReadClient:
     return ADOClient(organization=organization, project=project, timeout=timeout)
+
+
+def _standalone_runner_context(policy_version: str) -> RunnerContext:
+    return RunnerContext(
+        program_id="unbound",
+        run_id=new_ai_run_id(),
+        policy_version=policy_version,
+        snapshot_id="0" * 64,
+        principal="unbound-onboard-assistant",
+        classification="internal",
+    )
+
+
+def _resolve_model_deployment(client: _StructuredProvider) -> str:
+    return str(getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__)
 
 
 def _build_structure_prompt(

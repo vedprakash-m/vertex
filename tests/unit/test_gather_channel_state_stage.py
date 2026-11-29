@@ -20,6 +20,34 @@ def _format_optional_datetime(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat()
 
 
+def test_build_gather_channel_states_uses_attempted_kusto_query_minimum(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    program_dir = tmp_path / "demo"
+    program_dir.mkdir(parents=True)
+    (program_dir / "program.yaml").write_text(
+        "schema_version: '3.0'\nid: demo\nname: Demo\nchannels:\n  kusto:\n    enabled: true\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("VERTEX_UIL_KUSTO", raising=False)
+
+    states = build_gather_channel_states(
+        program_id="demo",
+        programs_root=tmp_path,
+        workstreams=(),
+        ado_signals=(),
+        kusto_signals=(),
+        workiq_signals=(),
+        icm_signals=(),
+        gather_flags={"kusto": True, "workiq": False, "icm": False},
+        kusto_expected_min=1,
+        format_optional_datetime=_format_optional_datetime,
+    )
+
+    assert states["kusto"]["expected_min"] == 1
+
+
 def test_build_gather_channel_states_preserves_uil_metadata_from_previous_state(monkeypatch, tmp_path: Path) -> None:
     program_dir = tmp_path / "demo"
     program_dir.mkdir(parents=True)

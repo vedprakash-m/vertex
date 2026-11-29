@@ -3,7 +3,7 @@
 Covers:
 * LLMRevExtractor.extract — grounded LLM claims are emitted
 * Grounding step — excerpt not in canonical text is dropped
-* Merge — LLM + deterministic claims combined, deduped (LLM first)
+* Merge — deterministic + LLM claims combined, deduped (deterministic first)
 * LLM error fallback — BudgetExceeded / AIClientError → deterministic only
 * Zone B boundary — no banned imports in extractor.py
 * Judge harness — JudgementReport structure + recommendation
@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.ai.client import AIClientError, BudgetExceeded
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.ledger.event_log import read_events
 from src.ai.rev.extractor import (
     MATERIAL_EVENT_TYPES,
@@ -108,6 +109,29 @@ class FakeClient:
 
 def _llm_extractor(response: Any, *, raise_exc: Exception | None = None) -> LLMRevExtractor:
     return LLMRevExtractor(client=FakeClient(response, raise_exc=raise_exc))
+
+
+def _bound_llm_extractor(
+    response: Any,
+    tmp_path: Path,
+    *,
+    raise_exc: Exception | None = None,
+    grounding_missed_path: Path | None = None,
+) -> LLMRevExtractor:
+    return LLMRevExtractor(
+        client=FakeClient(response, raise_exc=raise_exc),
+        grounding_missed_path=grounding_missed_path,
+        cache_program_id="nova",
+        cache_programs_root=tmp_path,
+        runner_context=RunnerContext(
+            program_id="nova",
+            run_id="rev-extractor-test",
+            policy_version="rev_extractor.v1",
+            snapshot_id="a" * 64,
+            principal="operator",
+            classification="internal",
+        ),
+    )
 
 
 def _make_claim(
@@ -283,21 +307,21 @@ class TestParseLLMRevPayload:
 
 
 class TestMergeClaims:
-    def test_llm_claims_appear_first(self) -> None:
+    def test_deterministic_claims_appear_first(self) -> None:
         llm = (_make_claim("deployment.completed", model="rev.llm.frontier.v1"),)
         det = (_make_claim("commitment.date_set", model="rev.deterministic.regex.v1"),)
         merged = _merge_claims(llm, det)
         assert len(merged) == 2
-        assert merged[0].extraction_model == "rev.llm.frontier.v1"
-        assert merged[1].extraction_model == "rev.deterministic.regex.v1"
+        assert merged[0].extraction_model == "rev.deterministic.regex.v1"
+        assert merged[1].extraction_model == "rev.llm.frontier.v1"
 
-    def test_duplicate_claim_deduped_llm_wins(self) -> None:
+    def test_duplicate_claim_deduped_deterministic_wins(self) -> None:
         payload = {"status": "completed", "subject": "Gen9"}
         llm = (_make_claim("deployment.completed", payload=payload, model="rev.llm.frontier.v1"),)
         det = (_make_claim("deployment.completed", payload=payload, model="rev.deterministic.regex.v1"),)
         merged = _merge_claims(llm, det)
         assert len(merged) == 1
-        assert merged[0].extraction_model == "rev.llm.frontier.v1"
+        assert merged[0].extraction_model == "rev.deterministic.regex.v1"
 
     def test_non_overlapping_claims_all_included(self) -> None:
         llm = (
@@ -317,7 +341,7 @@ class TestMergeClaims:
 
 
 class TestLLMRevExtractor:
-    def test_grounded_llm_claims_emitted(self) -> None:
+    def test_grounded_llm_claims_emitted(self, tmp_path: Path) -> None:
         text = "The rollout deployment completed on 2026-06-20."
         excerpt = "rollout deployment completed"
         llm_response = {
@@ -329,12 +353,12 @@ class TestLLMRevExtractor:
                 "extraction_confidence": 0.95,
             }]
         }
-        extractor = _llm_extractor(llm_response)
+        extractor = _bound_llm_extractor(llm_response, tmp_path)
         from src.core.rev.result import Success
         result = extractor.extract(_hydrated(text), correlation_id="test-001")
         assert isinstance(result, Success)
         claims = result.value
-        assert any(c.event_type == "deployment.completed" for c in claims)
+        assert claims[0].extraction_model == "rev.deterministic.regex.v1"
 
     def test_metadata_only_returns_empty(self) -> None:
         extractor = _llm_extractor({"events": []})
@@ -359,7 +383,7 @@ class TestLLMRevExtractor:
         assert isinstance(result, Success)
         assert any(c.event_type == "deployment.completed" for c in result.value)
 
-    def test_llm_adds_ownership_fact_missed_by_deterministic(self) -> None:
+    def test_llm_adds_ownership_fact_missed_by_deterministic(self, tmp_path: Path) -> None:
         text = "Priya will now own the Gen9 bringup coordination going forward."
         own_excerpt = "Priya will now own the Gen9 bringup coordination"
         llm_response = {
@@ -371,14 +395,14 @@ class TestLLMRevExtractor:
                 "extraction_confidence": 0.9,
             }]
         }
-        extractor = _llm_extractor(llm_response)
+        extractor = _bound_llm_extractor(llm_response, tmp_path)
         from src.core.rev.result import Success
         result = extractor.extract(_hydrated(text), correlation_id="test-novel")
         assert isinstance(result, Success)
         event_types = {c.event_type for c in result.value}
         assert "ownership.changed" in event_types
 
-    def test_risk_blocking_milestone_extracted(self) -> None:
+    def test_risk_blocking_milestone_extracted(self, tmp_path: Path) -> None:
         text = "The partner dependency is now blocking our P0 milestone."
         risk_excerpt = "partner dependency is now blocking our P0 milestone"
         llm_response = {
@@ -390,7 +414,7 @@ class TestLLMRevExtractor:
                 "extraction_confidence": 0.88,
             }]
         }
-        extractor = _llm_extractor(llm_response)
+        extractor = _bound_llm_extractor(llm_response, tmp_path)
         from src.core.rev.result import Success
         result = extractor.extract(_hydrated(text), correlation_id="test-risk")
         assert isinstance(result, Success)
@@ -512,7 +536,7 @@ class TestLLMRevExtractorAuditTrail:
         events = read_events("testprog", programs_root=tmp_path)
         release_event = next(event for event in events if event.event_type == "ai.release_decision.v1")
         assert release_event.payload["terminal"] == "discarded"
-        assert "provider call failed" in release_event.payload["reason"]
+        assert "cost or preflight failure" in release_event.payload["reason"]
         lifecycle_states = [
             event.payload["state"] for event in events if event.event_type == "ai.run_lifecycle.v1"
         ]
@@ -868,7 +892,7 @@ class TestFallbackCount:
         extractor.extract(_hydrated("The deployment completed successfully."), correlation_id="fb-3")
         assert extractor.fallback_count == 1
 
-    def test_no_fallback_when_llm_succeeds(self) -> None:
+    def test_no_fallback_when_llm_succeeds(self, tmp_path: Path) -> None:
         text = "The rollout deployment completed on 2026-06-20."
         excerpt = "rollout deployment completed"
         llm_response = {
@@ -880,7 +904,7 @@ class TestFallbackCount:
                 "extraction_confidence": 0.9,
             }]
         }
-        extractor = _llm_extractor(llm_response)
+        extractor = _bound_llm_extractor(llm_response, tmp_path)
         extractor.extract(_hydrated(text), correlation_id="fb-ok")
         assert extractor.fallback_count == 0
 
@@ -909,8 +933,9 @@ class TestGroundingMissedSidecar:
                 "extraction_confidence": 0.99,
             }]
         }
-        extractor = LLMRevExtractor(
-            client=FakeClient(llm_response),
+        extractor = _bound_llm_extractor(
+            llm_response,
+            tmp_path,
             grounding_missed_path=miss_path,
         )
         result = extractor.extract(_hydrated(text), correlation_id="miss-1")

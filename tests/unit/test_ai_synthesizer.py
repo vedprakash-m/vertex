@@ -14,14 +14,14 @@ class _FakeAIClient:
     def __init__(self, response_text: str) -> None:
         self.response_text = response_text
         self.last_prompt_version: str | None = None
-        self.last_user: str | None = None
+        self.last_system: str | None = None
         self.calls = 0
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
         self.calls += 1
-        self.last_user = user
+        self.last_system = system
         self.last_prompt_version = prompt_version
-        del system, max_tokens
+        del user, max_tokens
         try:
             payload = json.loads(self.response_text)
         except json.JSONDecodeError as error:
@@ -279,9 +279,9 @@ def test_workstream_synthesizer_includes_contradictions_in_prompt(tmp_path) -> N
         ),
     )
 
-    assert client.last_user is not None
-    assert "Source contradictions (address the most significant in overall_assessment):" in client.last_user
-    assert "- WI:1234 | journal vs ado | target_date | Claim says 2026-05-17 while ADO shows 2026-05-12. | recommended=workiq (high)" in client.last_user
+    assert client.last_system is not None
+    assert "Source contradictions (address the most significant in overall_assessment):" in client.last_system
+    assert "- WI:1234 | journal vs ado | target_date | Claim says 2026-05-17 while ADO shows 2026-05-12. | recommended=workiq (high)" in client.last_system
 
 
 def _program() -> Program:

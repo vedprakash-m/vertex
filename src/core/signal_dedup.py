@@ -103,6 +103,11 @@ def signal_fingerprint(signal: Signal) -> str:
             metadata.get("date"),
         )
     if source == "vertex/catchup":
+        catchup_origin = metadata.get("catchup_origin")
+        if isinstance(catchup_origin, str) and catchup_origin.startswith("workiq/"):
+            return _join_fingerprint(
+                catchup_origin, metadata.get("message_id"), entity_refs,
+            )
         if is_workiq_catchup_diagnostic(signal):
             return _join_fingerprint(
                 source,

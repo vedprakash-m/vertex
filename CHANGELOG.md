@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-27
+
+| Feature | Change |
+|---|---|
+| RELO progress accounting and W5 live create canary | Derive implementation-child, acceptance-parent and mixed-ledger progress separately. Add one-shot exact-intent live ADO create admission, exact parent relation binding, order-insensitive tag readback and completed outbox reconciliation for a qualified sample `create_task.v1` canary. The operator-surface and Vertex-outbox canaries remain qualification-only; no other live effect is enabled. |
+| W1.6 traced client binding | Construct decision-brief AI clients with the production keyword factory contract inside the pinned run trace. This removes silent factory/tracing refusal and exposes the remaining unpriced exact-deployment preflight honestly; no unqualified provider call is authorized. |
+| W1.6 partial-batch release retention | Preserve already released decision-advice items when a later item is blocked by provider/call-cap preflight; deduplicate identical private deployment-price aliases while rejecting conflicting aliases. |
+| W3.1 delegated-scope honesty | Preserve WorkIQ MCP access-denied provider errors as terminal reasons and avoid unrelated CLI fallback for explicit delegated-scope denial. |
+| REV WorkIQ typed-route integrity | Mark the legacy `--workiq` NL path deprecated, use typed `--workiq-query` for qualification, preserve exact delegated-scope denial, and refuse completion checkpoints when page records fail native identity admission. |
+
+Modified files: `scripts/derive_relo_progress.py`, `src/core/operation_capabilities.py`, `src/m365/ado_writer.py`, `specs/vertex-tech-spec.md`, and `specs/re-re-vertex.md`. Tests: `tests/unit/test_derive_relo_progress.py` and `tests/unit/test_ado_writer.py`.
+
+## 2026-11-24
+
+| Feature | Change |
+|---|---|
+| Source compatibility | Preserve ADO source/target semantics for scoped `WorkItemLinks` queries, recognize reviewed affects/duplicate/remote attachment relation types in a versioned inventory, and keep remote numeric targets outside local hydration/dependency conversion. Correct one program's IcM window syntax and empty/nonfinite aggregate handling without changing metric meaning. Fresh gathers are required-scope FULL with no relation quarantine; the primary program has 5/5 healthy source contracts, while the migrated program now exposes bounded Kusto zero-yield/provider health rather than relation degradation. Unknown relation types remain visible and quarantined. |
+
+Modified files: `src/core/ado_relations.py`, `src/core/ado_saved_query_helpers.py`, `src/core/integration_types.py`, generic query/configuration fixtures, and `specs/operational-compatibility.md`. Tests: `tests/unit/test_ado_discovery.py`, `tests/unit/test_ado_relations.py`, `tests/unit/test_ado_saved_query_helpers.py`, and the focused Kusto/doctor cohort.
+
 ## 2026-11-21
 
 | Feature | Change |

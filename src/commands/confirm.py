@@ -209,6 +209,7 @@ def confirm_command(
         "--legacy-regex-extractor",
         help="Force the legacy regex claim extractor instead of the AI claim extractor.",
     ),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured claim extractor; legacy/default claim extraction remains unchanged."),
     post_weekly_summary_card: bool = typer.Option(
         False,
         "--post-weekly-summary-card",
@@ -246,9 +247,8 @@ def confirm_command(
                 ack_stale_approval=ack_stale_approval_flag,
                 untrusted=untrusted,
                 untrusted_reason=reason,
-                legacy_regex_extractor=legacy_regex_extractor,
-                post_weekly_summary_card=post_weekly_summary_card,
-                skip_ncfl=skip_ncfl,
+                legacy_regex_extractor=legacy_regex_extractor, post_weekly_summary_card=post_weekly_summary_card,
+                skip_ncfl=skip_ncfl, use_structured_runner=use_structured_runner,
             )
         except _ChartFreshnessExpired as exc:
             typer.echo(str(exc), err=True)
@@ -374,6 +374,7 @@ def confirm_issue(
     legacy_regex_extractor: bool = False,
     post_weekly_summary_card: bool = False,
     skip_ncfl: bool = False,
+    use_structured_runner: bool = False,
     reports_root: Path | None = None,
     archive_root: Path | None = None,
     output_root: Path | None = None,
@@ -434,7 +435,7 @@ def confirm_issue(
             confirmed_at=artifacts[6].ado_data_as_of,
             reports_root=resolved_reports_root,
             items=artifacts[6].items,
-            legacy_regex_extractor=legacy_regex_extractor,
+            legacy_regex_extractor=legacy_regex_extractor, use_structured_runner=use_structured_runner,
             **artifact_root_kwargs,
         )
     except Exception as exc:
@@ -511,7 +512,7 @@ def confirm_issue(
         unresolved_scaffold_placeholders=find_unresolved_scaffold_placeholders(
             edition_name,
             issue_number,
-            reports_root=resolved_reports_root,
+            reports_root=resolved_reports_root, removed_sections=set(overrides_document.removed_sections),
             **artifact_root_kwargs,
         ),
     )

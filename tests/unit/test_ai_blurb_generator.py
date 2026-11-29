@@ -18,15 +18,13 @@ class _FakeAIClient:
     def __init__(self, response_text: str) -> None:
         self.response_text = response_text
         self.last_system: str | None = None
-        self.last_user: str | None = None
         self.last_prompt_version: str | None = None
         self.calls = 0
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-        del max_tokens
+        del user, max_tokens
         self.calls += 1
         self.last_system = system
-        self.last_user = user
         self.last_prompt_version = prompt_version
         return parser({"text": self.response_text})
 
@@ -150,8 +148,8 @@ def test_generate_workstream_blurb_uses_only_confident_items_and_grounds_output(
     assert result.prompt_version == "workstream_blurb.v1"
     assert result.ai_confidence == Confidence.HIGH
     assert client.last_prompt_version == "workstream_blurb.v1"
-    assert client.last_user is not None and "#101" in client.last_user
-    assert client.last_user is not None and "#202" not in client.last_user
+    assert client.last_system is not None and "#101" in client.last_system
+    assert client.last_system is not None and "#202" not in client.last_system
 
 
 def test_generate_workstream_blurb_uses_lowest_cited_evidence_confidence(tmp_path: Path) -> None:
@@ -296,9 +294,9 @@ def test_generate_workstream_blurb_includes_supplemental_context_in_prompt(tmp_p
     )
 
     assert result is not None
-    assert client.last_user is not None and "Supplemental context:" in client.last_user
-    assert client.last_user is not None and "Rolling summary [acme]" in client.last_user
-    assert client.last_user is not None and "Leadership reader Jordan Lee" in client.last_user
+    assert client.last_system is not None and "Supplemental context:" in client.last_system
+    assert client.last_system is not None and "Rolling summary [acme]" in client.last_system
+    assert client.last_system is not None and "Leadership reader Jordan Lee" in client.last_system
 
 
 def test_generate_workstream_blurb_uses_narrative_limit_override(tmp_path: Path) -> None:
@@ -333,7 +331,7 @@ def test_generate_workstream_blurb_uses_narrative_limit_override(tmp_path: Path)
     )
 
     assert result is not None
-    assert client.last_user is not None and "Keep the blurb within 150 words." in client.last_user
+    assert client.last_system is not None and "Keep the blurb within 150 words." in client.last_system
 
 
 def test_generate_workstream_blurb_runs_safety_pipeline(tmp_path: Path) -> None:
@@ -459,10 +457,10 @@ def test_generate_workstream_blurb_uses_nova_writing_contract_context(tmp_path: 
     )
 
     assert result is not None
-    assert client.last_user is not None
-    assert "Mandatory writing voice" in client.last_user
-    assert "Why this lane matters" in client.last_user
-    assert "Owner style note" in client.last_user
+    assert client.last_system is not None
+    assert "Mandatory writing voice" in client.last_system
+    assert "Why this lane matters" in client.last_system
+    assert "Owner style note" in client.last_system
 
 
 def test_generate_workstream_blurb_rejects_synthetic_delta_token_for_voice_compat(tmp_path: Path) -> None:
@@ -575,11 +573,11 @@ def test_p4_1_bundle_feeds_m365_evidence_and_ado_comments_into_prompt(tmp_path: 
 
     assert result is not None
     # The M365 narrative + blocking item reached the prompt.
-    assert client.last_user is not None
-    assert "BIOS AP Gen9 rollout is blocked on burn-in sign-off." in client.last_user
-    assert "ADO:900112" in client.last_user
+    assert client.last_system is not None
+    assert "BIOS AP Gen9 rollout is blocked on burn-in sign-off." in client.last_system
+    assert "ADO:900112" in client.last_system
     # The ADO-comment excerpt reached the prompt.
-    assert "Sign-off held pending burn-in results from the lab." in client.last_user
+    assert "Sign-off held pending burn-in results from the lab." in client.last_system
     # §19.1: the source refs from the M365 evidence are surfaced on the blurb.
     assert result.cited_source_refs == bundle.m365_evidence.source_refs
 
@@ -602,8 +600,8 @@ def test_p4_1_bundle_none_preserves_ado_only_baseline_and_empty_source_refs(tmp_
     assert result is not None
     assert result.cited_source_refs == ()
     # No structured-evidence header when there is no bundle.
-    assert client.last_user is not None
-    assert "Structured lane evidence" not in client.last_user
+    assert client.last_system is not None
+    assert "Structured lane evidence" not in client.last_system
 
 
 def test_p4_1_bundle_without_m365_evidence_omits_evidence_block(tmp_path: Path) -> None:
@@ -630,9 +628,9 @@ def test_p4_1_bundle_without_m365_evidence_omits_evidence_block(tmp_path: Path) 
 
     assert result is not None
     assert result.cited_source_refs == ()
-    assert client.last_user is not None
-    assert "Burn-in pending." in client.last_user
-    assert "narrative:" not in client.last_user
+    assert client.last_system is not None
+    assert "Burn-in pending." in client.last_system
+    assert "narrative:" not in client.last_system
 
 
 def _icm_blocker_signal(*, incident_id: str, severity: int = 2, title: str = "Gen9 burn-in blocked") -> Signal:
@@ -721,10 +719,10 @@ def test_p4_8_icm_blockers_render_as_structured_prompt_context(tmp_path: Path) -
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "icm_blocker:" in client.last_user
-    assert "IcM:111111" in client.last_user
-    assert "owner=Acme-Infra" in client.last_user
+    assert client.last_system is not None
+    assert "icm_blocker:" in client.last_system
+    assert "IcM:111111" in client.last_system
+    assert "owner=Acme-Infra" in client.last_system
 
 
 def test_p4_9_kusto_metrics_render_as_quantitative_prompt_context(tmp_path: Path) -> None:
@@ -748,9 +746,9 @@ def test_p4_9_kusto_metrics_render_as_quantitative_prompt_context(tmp_path: Path
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "kusto_metric:" in client.last_user
-    assert "acme-bios-rollout" in client.last_user
+    assert client.last_system is not None
+    assert "kusto_metric:" in client.last_system
+    assert "acme-bios-rollout" in client.last_system
 
 
 def test_p4_23_ado_telemetry_summary_reaches_prompt_context(tmp_path: Path) -> None:
@@ -773,10 +771,10 @@ def test_p4_23_ado_telemetry_summary_reaches_prompt_context(tmp_path: Path) -> N
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "ado_telemetry:" in client.last_user
-    assert "Sprint 42" in client.last_user
-    assert "70% complete" in client.last_user
+    assert client.last_system is not None
+    assert "ado_telemetry:" in client.last_system
+    assert "Sprint 42" in client.last_system
+    assert "70% complete" in client.last_system
 
 
 def test_p4_23_reference_updates_reach_prompt_context(tmp_path: Path) -> None:
@@ -799,9 +797,9 @@ def test_p4_23_reference_updates_reach_prompt_context(tmp_path: Path) -> None:
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "reference_update:" in client.last_user
-    assert "eng.ms/docs/acme/spec" in client.last_user
+    assert client.last_system is not None
+    assert "reference_update:" in client.last_system
+    assert "eng.ms/docs/acme/spec" in client.last_system
 
 
 def test_p4_24_and_p4_25_bundle_prompt_includes_trajectory_and_source_freshness(tmp_path: Path) -> None:
@@ -831,9 +829,9 @@ def test_p4_24_and_p4_25_bundle_prompt_includes_trajectory_and_source_freshness(
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "trajectory: WI#101 eta_drift (high): Target date slipped 3 times in the last 90 days." in client.last_user
-    assert "source_freshness: icm=2026-06-18; m365=2026-06-17" in client.last_user
+    assert client.last_system is not None
+    assert "trajectory: WI#101 eta_drift (high): Target date slipped 3 times in the last 90 days." in client.last_system
+    assert "source_freshness: icm=2026-06-18; m365=2026-06-17" in client.last_system
 
 
 def test_p4_18_prompt_budget_trims_excessive_context(tmp_path: Path) -> None:
@@ -860,9 +858,9 @@ def test_p4_18_prompt_budget_trims_excessive_context(tmp_path: Path) -> None:
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "evidence_context_omitted:" in client.last_user
-    assert "supplemental_context_omitted:" in client.last_user
+    assert client.last_system is not None
+    assert "evidence_context_omitted:" in client.last_system
+    assert "supplemental_context_omitted:" in client.last_system
 
 
 def test_p4_27_bundle_prompt_includes_corroboration_note_and_boosted_confidence(tmp_path: Path) -> None:
@@ -901,9 +899,9 @@ def test_p4_27_bundle_prompt_includes_corroboration_note_and_boosted_confidence(
         workstream_evidence_bundle=bundle,
     )
 
-    assert client.last_user is not None
-    assert "corroboration:" in client.last_user
-    assert f"confidence={boosted.confidence:.2f}" in client.last_user
+    assert client.last_system is not None
+    assert "corroboration:" in client.last_system
+    assert f"confidence={boosted.confidence:.2f}" in client.last_system
 
 
 def test_p4_8_p4_9_augment_folds_icm_into_blocking_items_and_kusto_into_narrative() -> None:
@@ -952,10 +950,6 @@ def test_generate_workstream_blurb_discards_nonretryable_cost_failure(tmp_path, 
     failure = error_type("private synthetic cost detail")
     client = _FakeAIClient("")
     client.structured = Mock(side_effect=failure)
-    monkeypatch.setattr(
-        "src.ai.blurb_generator.route_through_tiers",
-        lambda _feature, **kwargs: kwargs["frontier_fn"](),
-    )
 
     with pytest.raises(error_type) as caught:
         generate_workstream_blurb(

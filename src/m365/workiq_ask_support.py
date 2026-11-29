@@ -37,6 +37,7 @@ class StructuredDiscoveryResult:
     rejected_identity_count: int = 0
     rejected_invalid_record_count: int = 0
     rejected_outside_window_count: int = 0
+    retained_unknown_source_time_count: int = 0
 
 
 def build_structured_discovery_question(request: DiscoveryRequest) -> str:
@@ -130,6 +131,7 @@ def validate_structured_discovery_payload_with_diagnostics(
     rejected_identity_count = 0
     rejected_invalid_record_count = 0
     rejected_outside_window_count = 0
+    retained_unknown_source_time_count = 0
     sender_scope = tuple(sender.strip().casefold() for sender in senders if sender.strip())
     for raw in raw_records:
         if not isinstance(raw, dict) or _contains_terminal_escape(raw):
@@ -139,12 +141,6 @@ def validate_structured_discovery_payload_with_diagnostics(
             rejected_invalid_record_count += 1
             continue
         received_at = _parse_iso_datetime(raw.get("receivedDateTime"))
-        if received_at is None:
-            rejected_source_time_count += 1
-            continue
-        if not start_at <= received_at <= end_at:
-            rejected_outside_window_count += 1
-            continue
         previous_identity = _normalize_discovery_identity(
             raw.get("conversationId") or raw.get("threadId") or raw.get("id"),
         )
@@ -157,6 +153,14 @@ def validate_structured_discovery_payload_with_diagnostics(
                 if field in ("conversationId", "threadId"):
                     native_thread_identity = candidate
                 break
+        if received_at is None:
+            if native_identity is None:
+                rejected_source_time_count += 1
+                continue
+            retained_unknown_source_time_count += 1
+        elif not start_at <= received_at <= end_at:
+            rejected_outside_window_count += 1
+            continue
         durable_identity = native_identity or previous_identity
         message_identity = _normalize_discovery_identity(raw.get("id"))
         if (
@@ -164,7 +168,11 @@ def validate_structured_discovery_payload_with_diagnostics(
             and message_identity is not None and not _is_native_workiq_identity(message_identity)
         ):
             message_identity = None
-        identity = durable_identity or _semantic_email_identity(raw, received_at=received_at)
+        identity = (
+            durable_identity
+            if received_at is None
+            else durable_identity or _semantic_email_identity(raw, received_at=received_at)
+        )
         if identity is None:
             rejected_identity_count += 1
             continue
@@ -194,7 +202,10 @@ def validate_structured_discovery_payload_with_diagnostics(
             record.pop("conversationId", None)
             if not _nonempty_string(raw.get("conversationId")):
                 record.pop("threadId", None)
-        record["receivedDateTime"] = received_at.isoformat().replace("+00:00", "Z")
+        if received_at is None:
+            record.pop("receivedDateTime", None)
+        else:
+            record["receivedDateTime"] = received_at.isoformat().replace("+00:00", "Z")
         if web_url is not None:
             record["webUrl"] = web_url
         valid.append(record)
@@ -208,6 +219,7 @@ def validate_structured_discovery_payload_with_diagnostics(
         rejected_identity_count,
         rejected_invalid_record_count,
         rejected_outside_window_count,
+        retained_unknown_source_time_count,
     )
 
 

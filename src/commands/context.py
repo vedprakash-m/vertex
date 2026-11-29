@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths
-from src.core.exceptions import ConfigError
+from src.core.exceptions import ConfigError, StateError
 from src.core.ncfl_extractor import extract_proposals
 from src.core.ncfl_proposal_store import (
     conflicting_pending_proposals,
@@ -469,7 +469,34 @@ def _run_context_synthesis(
     )
 
     client = _build_context_synthesis_client()
-    synthesizer = ContextSynthesizer(client=client)
+    if isinstance(client, _DegradeClient):
+        from src.ai.context_synthesizer import SynthesisResult
+
+        return SynthesisResult(proposal=None, draft=None, note=client.reason)
+    try:
+        from src.ai._runner_bridge import build_pinned_runner_context
+        from src.ai.context_synthesizer import POLICY_VERSION
+
+        runner_context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-context-synthesize",
+            feature="context_synthesizer",
+            policy_version=POLICY_VERSION,
+        )
+    except (ConfigError, StateError) as error:
+        from src.ai.context_synthesizer import SynthesisResult
+
+        return SynthesisResult(
+            proposal=None,
+            draft=None,
+            note=f"runner context unavailable: {error}",
+        )
+    synthesizer = ContextSynthesizer(
+        client=client,
+        context=runner_context,
+        programs_root=programs_root,
+    )
     result = synthesizer.synthesize(inputs)
     if result.available and result.draft is not None and result.proposal is not None:
         # A-NC-7: ban-list enforcement before staging.

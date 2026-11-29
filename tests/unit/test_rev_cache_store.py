@@ -417,11 +417,15 @@ class TestExtractionCacheWiring:
         assert client.calls == 1  # no second LLM call
         assert ext.cache_hits == 1
 
-    def test_cache_disabled_calls_llm_every_time(self, tmp_path: Path) -> None:
+    def test_legacy_cache_disabled_calls_provider(self, tmp_path: Path) -> None:
         from src.ai.rev.extractor import LLMRevExtractor
         canonical = "The deployment completed on 2026-06-20."
         client = _CountingClient(self._payload(canonical))
-        ext = LLMRevExtractor(client=client)  # use_cache defaults False
+        ext = LLMRevExtractor(
+            client=client,
+            cache_program_id="p1",
+            cache_programs_root=tmp_path,
+        )
         h = _hydrated(canonical)
         ext.extract(h, correlation_id="c1")
         ext.extract(h, correlation_id="c2")
@@ -530,10 +534,20 @@ class TestJudgeCacheWiring:
         assert client.calls == 2
         assert r2.cache_hits == 0
 
-    def test_cache_disabled_calls_llm_every_run(self, tmp_path: Path) -> None:
+    def test_legacy_cache_disabled_still_uses_runner_cache(self, tmp_path: Path) -> None:
         from src.ai.rev.judge import judge_extractions
         client = _JudgeCountingClient(self._verdict())
         args = self._args(tmp_path, {"m1": ["deploy done"]})
-        judge_extractions(client=client, **args)  # use_cache defaults False
-        judge_extractions(client=client, **args)
-        assert client.calls == 2
+        judge_extractions(
+            client=client,
+            cache_program_id="p1",
+            cache_programs_root=tmp_path,
+            **args,
+        )
+        judge_extractions(
+            client=client,
+            cache_program_id="p1",
+            cache_programs_root=tmp_path,
+            **args,
+        )
+        assert client.calls == 1

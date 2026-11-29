@@ -153,7 +153,15 @@ ai_features:
     temperature: 0.0
     model_tier: standard
     frontier_eligible: true
-    deterministic_first: false
+    deterministic_first: true
+  kb_update_planner:
+    max_tokens: 900
+    temperature: 0.0
+    model_tier: standard
+    frontier_eligible: true
+    deterministic_first: true
+    max_remote_calls_per_run: 1
+    max_frontier_calls_per_run: 1
   rev_judge:
     max_tokens: 2000
     temperature: 0.0
@@ -169,3 +177,5 @@ ai_features:
     temperature: 0.2
     model_tier: standard
     frontier_eligible: true
+    max_remote_calls_per_run: 1
+    max_frontier_calls_per_run: 1

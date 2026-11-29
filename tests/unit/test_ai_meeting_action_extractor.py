@@ -6,11 +6,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
+import pytest
+
+from src.ai import meeting_action_extractor as meeting_action_extractor_module
 from src.ai.meeting_action_extractor import (
     _compute_residual_text,
     extract_llm_meeting_actions,
     run_meeting_action_extraction_pipeline,
 )
+from src.core.exceptions import StateError
 from src.core.meeting_action import extract_deterministic_meeting_actions
 from src.core.ledger.event_log import read_events
 from src.core.models import RiskLevel, WorkItem
@@ -319,3 +323,29 @@ def test_pipeline_with_no_residual_content_does_not_call_the_provider(tmp_path: 
     )
     assert len(result.actions) == 1
     assert client.calls == 0
+
+
+def test_pipeline_preserves_deterministic_actions_when_runner_is_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        meeting_action_extractor_module,
+        "extract_llm_meeting_actions",
+        lambda **_kwargs: (_ for _ in ()).throw(StateError("no principal")),
+    )
+
+    result = run_meeting_action_extraction_pipeline(
+        program_id="samplealpha",
+        meeting_ref="m1",
+        transcript_text=(
+            "Action: Ship the deployment doc | owner=alex | wi=1001\n"
+            "Priya will follow up with legal."
+        ),
+        items=(_work_item(1001),),
+        client=_FakeClient(response={"actions": []}),
+        programs_root=tmp_path / "programs",
+    )
+
+    assert [action.commitment for action in result.actions] == ["Ship the deployment doc"]
+    assert result.warnings == ("AI meeting action extraction unavailable: no principal",)

@@ -545,6 +545,7 @@ def load_program_facts(
     archive_root: Path | None = None,
     sor_state: FactSorState | None = None,
     require_committed_gather_run: bool = False,
+    _recover_uncommitted_supersessions: bool = False,
     _omit_action_shim: bool = False,
 ) -> ProgramFactSnapshot:
     program_mode = (
@@ -578,6 +579,7 @@ def load_program_facts(
             fact.fact_id: fact for fact in snapshot.facts
             if fact.gather_run_id is not None and not _visible(fact)
         }
+        recovered: dict[str, ProgramFactRevision] = {}
         if hidden:
             history = ProgramFactStore(program_id, home_root=home_root, db_root=resolved_db_root).list_accepted_revisions(
                 tuple(hidden), as_of=snapshot.as_of,
@@ -589,15 +591,22 @@ def load_program_facts(
                     and earlier.recorded_at <= latest.recorded_at
                     and _visible(earlier)
                 ):
-                    raise ValueError(
-                        f"Committed fact {latest.natural_key!r} was superseded by non-committed gather run "
-                        f"{latest.gather_run_id!r}; re-run gather to commit a replacement before reading."
-                    )
+                    if _recover_uncommitted_supersessions:
+                        recovered[earlier.fact_id] = earlier
+                    else:
+                        raise ValueError(
+                            f"Committed fact {latest.natural_key!r} was superseded by non-committed gather run "
+                            f"{latest.gather_run_id!r}; re-run gather to commit a replacement before reading."
+                        )
 
         snapshot = ProgramFactSnapshot(
             program_id=snapshot.program_id,
             as_of=snapshot.as_of,
-            facts=tuple(fact for fact in snapshot.facts if _visible(fact)),
+            facts=tuple(
+                recovered.get(fact.fact_id, fact)
+                for fact in snapshot.facts
+                if _visible(fact) or fact.fact_id in recovered
+            ),
             valid_at=snapshot.valid_at,
         )
     if as_of is not None:
@@ -1236,13 +1245,35 @@ def persist_program_fact_snapshot(
     *,
     recorded_at: datetime | None = None,
     accepted_by: str | None = None,
+    gather_run_id: str | None = None,
     home_root: Path | None = None,
     db_root: Path | None = None,
 ) -> tuple[ProgramFactWriteResult, ...]:
     store = ProgramFactStore(snapshot.program_id, home_root=home_root, db_root=db_root)
     write_recorded_at = recorded_at or snapshot.as_of
-    return tuple(
-        store.append_fact(
+    prior_revisions = store.list_accepted_revisions(
+        tuple(fact.fact_id for fact in snapshot.facts),
+        as_of=write_recorded_at,
+    )
+    latest_by_fact_id: dict[str, ProgramFactRevision] = {}
+    for revision in prior_revisions:
+        latest = latest_by_fact_id.get(revision.fact_id)
+        if latest is None or revision.recorded_at >= latest.recorded_at:
+            latest_by_fact_id[revision.fact_id] = revision
+    results: list[ProgramFactWriteResult] = []
+    for fact in snapshot.facts:
+        prior = latest_by_fact_id.get(fact.fact_id)
+        if (
+            prior is not None
+            and prior.created_by == "operator.human_evidence"
+            and any(
+                entry.get("disposition")
+                in {"historical_unvalidated", "historical_cancelled"}
+                for entry in prior.projection_history
+            )
+        ):
+            continue
+        results.append(store.append_fact(
             ProgramFactInput(
                 fact_type=fact.fact_type,
                 entity_refs=fact.entity_refs,
@@ -1261,12 +1292,11 @@ def persist_program_fact_snapshot(
                 privacy_classification=fact.privacy_classification,
                 accepted_by=accepted_by if accepted_by is not None else fact.accepted_by,
                 write_authority=fact.write_authority,
-                gather_run_id=fact.gather_run_id,
+                gather_run_id=gather_run_id if gather_run_id is not None else fact.gather_run_id,
             ),
             recorded_at=write_recorded_at,
-        )
-        for fact in snapshot.facts
-    )
+        ))
+    return tuple(results)
 
 
 class ProgramFactStore:
@@ -1380,6 +1410,17 @@ class ProgramFactStore:
                         privacy_classification=fact.privacy_classification,
                         accepted_by=fact.accepted_by,
                         write_authority=fact.write_authority,
+                        domain_event_id=fact.domain_event_id,
+                        candidate_id=fact.candidate_id,
+                        source_document_key=fact.source_document_key,
+                        source_hash=fact.source_hash,
+                        evidence_ref=fact.evidence_ref,
+                        approval_event_id=fact.approval_event_id,
+                        source_event_id=fact.source_event_id,
+                        projector_version=fact.projector_version,
+                        extractor_version=fact.extractor_version,
+                        redaction_status=fact.redaction_status,
+                        retention_class=fact.retention_class,
                         gather_run_id=fact.gather_run_id,
                     ),
                     recorded_at=recorded_at_value,
@@ -1500,6 +1541,10 @@ class ProgramFactStore:
             return ()
         placeholders = ", ".join("?" for _ in fact_ids)
         with open_program_db(self._db_path, read_only=True) as connection:
+            if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'program_fact_revisions'"
+            ).fetchone() is None:
+                return ()
             rows = connection.execute(
                 f"""
                 SELECT * FROM program_fact_revisions
@@ -1990,7 +2035,21 @@ class ProgramFactStore:
             and active_revision.valid_from == fact.valid_from
             and active_revision.valid_until == fact.valid_until
             and active_revision.projection_history == fact.projection_history
+            and active_revision.privacy_classification == fact.privacy_classification
+            and active_revision.accepted_by == fact.accepted_by
             and active_revision.write_authority == fact.write_authority
+            and active_revision.domain_event_id == fact.domain_event_id
+            and active_revision.candidate_id == fact.candidate_id
+            and active_revision.source_document_key == fact.source_document_key
+            and active_revision.source_hash == fact.source_hash
+            and active_revision.evidence_ref == fact.evidence_ref
+            and active_revision.approval_event_id == fact.approval_event_id
+            and active_revision.source_event_id == fact.source_event_id
+            and active_revision.projector_version == fact.projector_version
+            and active_revision.extractor_version == fact.extractor_version
+            and active_revision.redaction_status == fact.redaction_status
+            and active_revision.retention_class == fact.retention_class
+            and active_revision.gather_run_id == fact.gather_run_id
         )
 
     def _row_to_revision(self, row: sqlite3.Row) -> ProgramFactRevision:

@@ -140,7 +140,7 @@ for name in modules:
     assert module.PROGRAMS_ROOT is captured, (name, module.PROGRAMS_ROOT, captured)
 
 from src.core import config_loader, config_loader_v2, edition_resolver, journal, program_paths
-from src.core import knowledge_store, milestone_engine, program_fact_store, reality_store
+from src.core import action_tracker, knowledge_store, milestone_engine, program_fact_store, reality_store
 from src.core.ledger import event_log
 
 for function in (config_loader.load_report_config, config_loader_v2.load_edition_bundle,
@@ -149,6 +149,7 @@ for function in (config_loader.load_report_config, config_loader_v2.load_edition
     assert inspect.signature(function).parameters["programs_root"].default is captured, function.__name__
 assert program_paths.get_runtime_dir("fixture") == expected / "fixture" / "runtime"
 assert journal.get_program_journal_dir("fixture").is_relative_to(expected)
+assert action_tracker._resolve_fact_db_root(captured) is None
 assert program_fact_store._resolve_fact_db_root(captured) is None
 assert milestone_engine._resolve_fact_db_root(captured) is None
 assert reality_store.get_program_reality_db_path("fixture") == expected.parent / "vertex-db" / "fixture" / "vertex.sqlite3"

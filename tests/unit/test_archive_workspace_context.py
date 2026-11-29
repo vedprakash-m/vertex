@@ -261,7 +261,7 @@ def test_confirmation_preserves_staged_snapshot_if_issue_becomes_locked(
     assert snapshot_store.find_orphaned_staging(EDITION, programs_root=selected) == staged.parents[1]
     assert not (edition_root / ".lock").exists()
     assert _bytes(kwargs["archive_root"].parent) == before_decoy
-    assert effects == ["revalidate", "checkpoint"]
+    assert effects == ["revalidate", "checkpoint", "revalidate"]
 
 
 def test_selected_archive_transaction_retains_history_and_index(tmp_path: Path) -> None:

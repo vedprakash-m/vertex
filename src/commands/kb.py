@@ -13,11 +13,13 @@ from typing import Any
 
 import typer
 
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackAIClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext, use_trace_context
+from src.ai.prompt_registry import load_prompt
 from src.ai.provider import LLMProvider
 from src.core.config_loader import PROGRAMS_ROOT
 from src.core.exceptions import ConfigError, StateError
@@ -28,6 +30,7 @@ from src.core.kb_updates import preflight_kb_update
 from src.core.kb_updates import supported_kb_paths
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.operator_identity import capture_operator_identity
+from src.core.policy_loader import _load_ai_policy_document, load_ai_feature_policy
 from src.core.people_legacy_affiliation import LegacyAffiliationEdge, find_alias_edges, find_cross_program_overlaps
 from src.core.people_registry_identity import bootstrap_registry_identity, load_registry_config, load_registry_manifest
 from src.core.people_registry_governance import (
@@ -116,7 +119,9 @@ delegate_app = typer.Typer(help="specs/people.md PPL-W5b.2: steward-authorized d
 
 _LEGACY_ALIAS_WARNING = "WARNING: alias-based legacy result; identity not verified."
 
-_KB_UPDATE_PROMPT_VERSION = "kb_update_plan.v1"
+_KB_UPDATE_FEATURE = "kb_update_planner"
+_KB_UPDATE_PROMPT_VERSION = "kb_update_planner.v1"
+_KB_UPDATE_POLICY_VERSION = _KB_UPDATE_PROMPT_VERSION
 
 
 @app.command("changelog")
@@ -341,7 +346,7 @@ def _build_kb_update_client(*, trace_context: AITraceContext | None = None) -> L
     if get_ai_mode() == AIMode.DISABLED:
         return None
     deployments = resolve_ai_deployments_for_feature(
-        feature_name="default",
+        feature_name=_KB_UPDATE_FEATURE,
         primary_candidates=(),
         backup_candidates=(),
         primary_fallback_envs=("AZURE_OPENAI_KB_DEPLOYMENT", "VERTEX_AI_DEPLOYMENT", "AZURE_OPENAI_DEPLOYMENT"),
@@ -371,42 +376,96 @@ def _plan_kb_update_with_ai(
     program_id: str,
     programs_root: Path,
 ) -> KbUpdatePlan | None:
-    client = _build_default_kb_update_client(
-        trace_context=_build_kb_update_trace_context(
+    try:
+        system_prompt = _load_kb_update_system_prompt()
+        trace_context = _build_kb_update_trace_context(
             program_id=program_id,
             programs_root=programs_root,
         )
-    )
+        client = _build_default_kb_update_client(trace_context=trace_context)
+    except (ConfigError, StateError):
+        return None
     if client is None:
         return None
 
     documents = read_program_kb_documents(program_id, programs_root=programs_root)
     prompt = _build_kb_update_prompt(correction=correction, program_id=program_id, documents=documents)
     try:
-        raw_text = str(
-            client.chat(
-                "You convert knowledge-base corrections into strict JSON plans. Respond with JSON only.",
-                prompt,
-                max_tokens=900,
-                prompt_version=_KB_UPDATE_PROMPT_VERSION,
-            )
-        ).strip()
-        # D-26: route the raw model output through the shared safety pipeline so a
-        # prompt-injected correction cannot smuggle malicious instructions into the
-        # knowledge base. We validate (injection detection raises AIPipelineError)
-        # but parse the original JSON, since PII-scrubbing the structured envelope
-        # would corrupt it and KB content legitimately contains aliases/emails.
-        process_generated_text(raw_text)
-        payload = json.loads(raw_text)
-        operations = parse_kb_update_operations(payload)
-        return KbUpdatePlan(
-            program_id=program_id,
-            correction=correction,
-            planner="ai",
-            operations=operations,
+        policy = load_ai_feature_policy(_KB_UPDATE_FEATURE)
+        context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-kb-update-planner",
+            feature=_KB_UPDATE_FEATURE,
+            policy_version=_KB_UPDATE_POLICY_VERSION,
         )
-    except (AIClientError, AIPipelineError, ValueError, TypeError, json.JSONDecodeError):
+
+        def call_provider(compiled: Any) -> Any:
+            raw_text = str(
+                client.chat(
+                    compiled.prompt_text,
+                    "",
+                    max_tokens=policy.max_tokens,
+                    prompt_version=_KB_UPDATE_PROMPT_VERSION,
+                )
+            ).strip()
+            process_generated_text(raw_text)
+            payload = json.loads(raw_text)
+            if not isinstance(payload, dict):
+                raise ValueError("KB update planner response payload must be an object.")
+            return payload
+
+        return run_structured_feature_via_runner(
+            feature=_KB_UPDATE_FEATURE,
+            task_class="planning",
+            context=context,
+            program_id=program_id,
+            prompt_version=_KB_UPDATE_PROMPT_VERSION,
+            policy_version=_KB_UPDATE_POLICY_VERSION,
+            schema_version="1",
+            programs_root=programs_root,
+            system_prompt=system_prompt,
+            user_prompt=prompt,
+            output_schema_text='Respond with JSON: {"operations": [...]}.',
+            request_payload={
+                "program_id": program_id,
+                "correction": correction,
+                "documents": documents,
+            },
+            deployment_fingerprint=_resolve_kb_model_deployment(client),
+            validator_version=_KB_UPDATE_POLICY_VERSION,
+            invoke_provider=call_provider,
+            parse_and_validate=lambda payload: KbUpdatePlan(
+                program_id=program_id,
+                correction=correction,
+                planner="ai",
+                operations=parse_kb_update_operations(payload),
+            ),
+            serialize_result=lambda raw, _result: dict(raw),
+            error_factory=ValueError,
+            raise_on_rejection=True,
+            provider_error_map=lambda error: (
+                error
+                if isinstance(error, (AIClientError, AIPipelineError, ValueError, TypeError, json.JSONDecodeError))
+                else error
+            ),
+        )
+    except (AIClientError, AIPipelineError, ConfigError, StateError, ValueError, TypeError, json.JSONDecodeError):
         return None
+
+
+def _load_kb_update_system_prompt() -> str:
+    policy_document = _load_ai_policy_document()
+    ai_features = policy_document.get("ai_features")
+    if not isinstance(ai_features, Mapping) or _KB_UPDATE_FEATURE not in ai_features:
+        raise ConfigError(
+            f"AI KB update planning is disabled until ai_features.{_KB_UPDATE_FEATURE} is registered."
+        )
+    return load_prompt(_KB_UPDATE_PROMPT_VERSION, error_factory=ConfigError)
+
+
+def _resolve_kb_model_deployment(client: LLMProvider) -> str:
+    return str(getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__)
 
 
 def _build_kb_update_trace_context(*, program_id: str, programs_root: Path) -> AITraceContext:
@@ -423,7 +482,7 @@ def _build_kb_update_trace_context(*, program_id: str, programs_root: Path) -> A
             # field silently fell back to the caller string above instead of
             # a real ai_policy.yaml feature name, making this call site
             # invisible to any feature-scoped telemetry query.
-            "feature": "default",
+            "feature": _KB_UPDATE_FEATURE,
         },
     )
 

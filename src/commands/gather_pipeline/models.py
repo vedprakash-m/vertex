@@ -190,6 +190,7 @@ class StateWriteStageInput:
     hypothesis_count: int
     # ADF-W2.12: see PersistenceStageInput.correlation_id.
     correlation_id: str = ""
+    gather_run_id: str | None = None
     ado_query_results: tuple[Any, ...] = ()
     discovered_work_item_ids: tuple[str, ...] = ()
     hydrated_work_item_ids: tuple[str, ...] = ()

@@ -50,6 +50,7 @@ KNOWN_FEATURES: frozenset[str] = frozenset(
         "exec_summary_drafter",
         "governance_decision_brief_generator",
         "intent_router",
+        "kb_update_planner",
         "learning_distiller",
         "lookback_retrospective",
         "m365_topic_router",

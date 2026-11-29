@@ -17,6 +17,7 @@ import yaml
 from src.ai.cost_guard import load_latest_run_state
 from src.commands import report as report_command_helpers
 from src.commands import vitality as vitality_command_helpers
+from src.commands.console_output import echo_console_safe
 from src.core.ask_lifecycle import DecisionAskLifecycleStage, build_decision_ask_lifecycle_proposals, format_decision_ask_lifecycle_line
 from src.core.action_tracker import assess_action_staleness, load_action_resolution_candidate_ids
 from src.core.analytics_store import load_contradiction_state
@@ -119,11 +120,7 @@ def triage_command(
 
 
 def _echo_console_safe(text: str) -> None:
-    try:
-        typer.echo(text)
-    except UnicodeEncodeError:
-        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
-        typer.echo(text.encode(encoding, errors="replace").decode(encoding, errors="replace"))
+    echo_console_safe(text, stdout=sys.stdout)
 
 
 def render_triage_output(artifacts: TriageArtifacts, *, format: str) -> str:

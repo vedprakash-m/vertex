@@ -114,26 +114,18 @@ def test_unpaired_evidence_is_discarded_before_policy_cache_or_provider(
     response["options"][0]["evidence_refs"] = [response_ref]
     client = _FakeClient(response=response)
     policy_calls: list[object] = []
-    cache_calls: list[object] = []
     load_policy = brief_generator.load_ai_feature_policy
-    cached_response = brief_generator._cached_response
 
     def track_policy(*args: object, **kwargs: object) -> object:
         policy_calls.append(args)
         return load_policy(*args, **kwargs)
 
-    def track_cache(*args: object, **kwargs: object) -> object:
-        cache_calls.append(args)
-        return cached_response(*args, **kwargs)
-
     monkeypatch.setattr(brief_generator, "new_ai_run_id", lambda: run_id)
     monkeypatch.setattr(brief_generator, "load_ai_feature_policy", track_policy)
-    monkeypatch.setattr(brief_generator, "_cached_response", track_cache)
 
     assert generate_governance_decision_brief(request, client=client, programs_root=programs_root) is None
     assert client.calls == 0
     assert policy_calls == []
-    assert cache_calls == []
     events = [event for event in read_events("acme", programs_root=programs_root) if event.payload.get("ai_run_id") == run_id]
     assert [event.payload["state"] for event in events if event.event_type == "ai.run_lifecycle.v1"] == ["planned"]
     assert [event.payload["terminal"] for event in events if event.event_type == "ai.release_decision.v1"] == ["discarded"]

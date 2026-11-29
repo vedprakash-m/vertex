@@ -110,7 +110,12 @@ def test_main_runs_full_comparison_and_writes_report(tmp_path: Path, monkeypatch
     monkeypatch.setattr(LLMRevExtractor, "from_env", staticmethod(lambda **kwargs: LLMRevExtractor(client=llm_client)))
     monkeypatch.setattr("scripts.run_rev_judge._resolve_judge_client", lambda: judge_client)
 
-    argv = ["--corpus-dir", str(corpus_dir), "--out", str(out_path)]
+    argv = [
+        "--corpus-dir", str(corpus_dir),
+        "--out", str(out_path),
+        "--program", "testprog",
+        "--programs-root", str(tmp_path),
+    ]
     monkeypatch.setattr("sys.argv", ["run_rev_judge.py", *argv])
 
     exit_code = main()

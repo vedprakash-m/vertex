@@ -38,6 +38,7 @@ class WorkIQRetrievalResult:
     response_usable: bool = True
     rejected_invalid_record_count: int = 0
     budget_exhausted: bool = False
+    retained_unknown_source_time_count: int = 0
 
 
 @dataclass(slots=True)
@@ -149,8 +150,12 @@ def retrieve_workiq_threads(
         if cached.get("freshness_hash") == freshness and cached.get("status") == "success":
             skipped += 1
             continue
-        timestamp = _parse_iso_datetime(record.get("receivedDateTime"))
-        if timestamp is None:
+        timestamp = (
+            _parse_iso_datetime(record.get("receivedDateTime"))
+            if "receivedDateTime" in record
+            else None
+        )
+        if "receivedDateTime" in record and timestamp is None:
             raise ValueError("Invalid validated WorkIQ source time")
         question = _thread_extraction_question(record, request=request, one_hop=one_hop)
         raw = _ask(question)
@@ -187,6 +192,7 @@ def retrieve_workiq_threads(
         response_usable=validated.response_usable,
         rejected_invalid_record_count=validated.rejected_invalid_record_count,
         budget_exhausted=budget_exhausted,
+        retained_unknown_source_time_count=validated.retained_unknown_source_time_count,
     )
 
 

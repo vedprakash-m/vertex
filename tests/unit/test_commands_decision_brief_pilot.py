@@ -134,13 +134,13 @@ def test_run_comparison_records_blind_judgment_for_each_item(monkeypatch, tmp_pa
     monkeypatch.setattr("src.commands.decision_brief_pilot.FallbackAIClient", lambda **kwargs: object())
     monkeypatch.setattr(
         "src.commands.decision_brief_pilot.advise_on_decision_brief",
-        lambda *, client, brief, program_id, programs_root=None: _brief(
+        lambda *, context, client, brief, program_id, programs_root=None: _brief(
             *[_with_advice(item, verdict="ACCEPT", reasoning="baseline reasoning") for item in brief.items]
         ),
     )
     monkeypatch.setattr(
         "src.commands.decision_brief_pilot.advise_on_decision_brief_via_context_gateway",
-        lambda *, client, brief, program_id, programs_root=None: _brief(
+        lambda *, context, client, brief, program_id, programs_root=None: _brief(
             *[_with_advice(item, verdict="REVISE", reasoning="candidate reasoning") for item in brief.items]
         ),
     )
@@ -193,13 +193,13 @@ def test_run_comparison_records_critical_error_when_reviewer_flags_it(monkeypatc
     monkeypatch.setattr("src.commands.decision_brief_pilot.FallbackAIClient", lambda **kwargs: object())
     monkeypatch.setattr(
         "src.commands.decision_brief_pilot.advise_on_decision_brief",
-        lambda *, client, brief, program_id, programs_root=None: _brief(
+        lambda *, context, client, brief, program_id, programs_root=None: _brief(
             *[_with_advice(item, verdict="ACCEPT", reasoning="baseline reasoning") for item in brief.items]
         ),
     )
     monkeypatch.setattr(
         "src.commands.decision_brief_pilot.advise_on_decision_brief_via_context_gateway",
-        lambda *, client, brief, program_id, programs_root=None: _brief(
+        lambda *, context, client, brief, program_id, programs_root=None: _brief(
             *[_with_advice(item, verdict="REVISE", reasoning="candidate reasoning") for item in brief.items]
         ),
     )
@@ -229,11 +229,12 @@ def test_run_comparison_skips_items_missing_advice_from_either_side(monkeypatch,
     monkeypatch.setattr("src.commands.decision_brief_pilot.FallbackAIClient", lambda **kwargs: object())
     # Baseline never got a verdict (e.g. AI declined) -> no advice for this item.
     monkeypatch.setattr(
-        "src.commands.decision_brief_pilot.advise_on_decision_brief", lambda *, client, brief, program_id, programs_root=None: brief
+        "src.commands.decision_brief_pilot.advise_on_decision_brief",
+        lambda *, context, client, brief, program_id, programs_root=None: brief,
     )
     monkeypatch.setattr(
         "src.commands.decision_brief_pilot.advise_on_decision_brief_via_context_gateway",
-        lambda *, client, brief, program_id, programs_root=None: _brief(
+        lambda *, context, client, brief, program_id, programs_root=None: _brief(
             *[_with_advice(item, verdict="ACCEPT", reasoning="candidate reasoning") for item in brief.items]
         ),
     )

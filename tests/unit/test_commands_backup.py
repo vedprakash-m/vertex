@@ -162,6 +162,32 @@ def test_declared_scope_cli_contract(output_format: str, mode: str, tmp_path: Pa
         )
 
 
+def test_backup_create_resolves_external_programs_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _seed_backup_workspace(tmp_path / "workspace")
+    from src.core.program_fact_store import ProgramFactStore
+    ProgramFactStore("acme", db_root=source / "vertex-db").initialize()
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    destination = tmp_path / "backup"
+    monkeypatch.setattr("src.commands.backup.REPO_ROOT", checkout)
+    monkeypatch.setenv("VERTEX_PROGRAMS_ROOT", str(source / "programs"))
+    monkeypatch.setenv("VERTEX_DB_PATH", str(source / "vertex-db"))
+
+    result = runner.invoke(
+        app,
+        ["backup", "--to", str(destination), "--format", "json"],
+    )
+
+    assert result.exit_code == 0, result.stdout
+    manifest = json.loads((destination / BACKUP_MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert manifest["source_root"] == str(source.resolve())
+    assert manifest["declared_scope"]["program_ids"] == ["acme"]
+    assert (destination / "programs" / "acme" / "program.yaml").exists()
+    assert (destination / "vertex-db" / "acme" / "vertex.sqlite3").exists()
+
+
 def test_create_repository_backup_copies_expected_roots_and_writes_manifest(tmp_path: Path) -> None:
     repo_root = _seed_backup_workspace(tmp_path / "repo")
     backup_root = tmp_path / "backup"

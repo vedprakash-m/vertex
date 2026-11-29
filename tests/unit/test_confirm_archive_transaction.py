@@ -812,9 +812,57 @@ def test_arc_txn01_real_writers_lock_stage_and_commit_selected_archive(
     assert result.archive_paths.snapshot_path == edition_root / "snapshots" / "issue_079.snapshot.json"
     assert snapshot_store.read_snapshot(result.archive_paths.snapshot_path).issue_number == 79
     assert [row.issue_number for row in archive_store.read_archive_index("acme_weekly", programs_root=selected).issues] == [78, 79]
-    assert receipts == ["lock", "stage", "commit"] and effects == ["checkpoint"]
+    assert receipts == ["lock", "stage", "lock", "commit"] and effects == ["checkpoint"]
     assert not (edition_root / "staging").exists() and not (edition_root / ".lock").exists()
     assert _bytes(decoy) == before
+
+
+def test_noncooperating_writer_between_stage_and_commit_aborts_before_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.unit.test_archive_workspace_context import _bytes
+
+    kwargs, effects = _spine_inputs(tmp_path, monkeypatch)
+    marker = tmp_path / "noncooperating-write"
+    original_stage = kwargs["write_confirmed_fn"]
+    original_commit = kwargs["write_confirmed_issue_fn"]
+    revalidations = 0
+    commits = 0
+    edition_root = kwargs["programs_root"] / "acme" / "archive" / "acme_weekly"
+    before_archive = _bytes(edition_root)
+
+    def stage_then_mutate(**writer_kwargs: Any) -> Path:
+        staged = original_stage(**writer_kwargs)
+        marker.write_text("changed outside the capture fence", encoding="utf-8")
+        return staged
+
+    def revalidate() -> None:
+        nonlocal revalidations
+        revalidations += 1
+        effects.append(f"revalidate-{revalidations}")
+        if revalidations == 2:
+            assert marker.exists()
+            raise ConfigError("noncooperating evidence changed after staging")
+
+    def commit(*args: Any, **writer_kwargs: Any):
+        nonlocal commits
+        commits += 1
+        return original_commit(*args, **writer_kwargs)
+
+    kwargs.update(
+        write_confirmed_fn=stage_then_mutate,
+        write_confirmed_issue_fn=commit,
+        revalidate_evidence_fn=revalidate,
+    )
+
+    with pytest.raises(ConfigError, match="noncooperating evidence changed"):
+        archive_transaction.execute_archive_transaction(**kwargs)
+
+    assert revalidations == 2
+    assert commits == 0
+    assert _bytes(edition_root) == before_archive | {".archive.guard": b""}
+    assert not (edition_root / "staging").exists()
+    assert effects == ["revalidate-1", "checkpoint", "revalidate-2"]
 
 
 @pytest.mark.parametrize("age_minutes", [0, 31])
@@ -835,8 +883,14 @@ def test_competing_confirmation_refuses_before_revalidation_or_staging(
         pytest.fail("competing confirmation reached evidence revalidation")
 
     competing_kwargs = {**kwargs, "revalidate_evidence_fn": forbidden}
+    revalidations = 0
 
     def revalidate() -> None:
+        nonlocal revalidations
+        revalidations += 1
+        if revalidations == 2:
+            admissions.append("owner only")
+            return
         metadata_path = edition_root / ".lock"
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         metadata["started_at"] = (
@@ -849,7 +903,6 @@ def test_competing_confirmation_refuses_before_revalidation_or_staging(
         assert _bytes(selected) == before
         assert effects == []
         assert not (edition_root / "staging").exists()
-        admissions.append("owner only")
 
     kwargs["revalidate_evidence_fn"] = revalidate
     result = archive_transaction.execute_archive_transaction(**kwargs)
@@ -971,7 +1024,7 @@ def test_arc_txn05_real_archive_promotion_failure_restores_selected_bytes(
     before = _bytes(tmp_path)
     with pytest.raises(OSError, match="synthetic promotion"):
         archive_transaction.execute_archive_transaction(**kwargs)
-    assert count == 4 and effects == ["revalidate", "checkpoint"]
+    assert count == 4 and effects == ["revalidate", "checkpoint", "revalidate"]
     guard = selected / "acme" / "archive" / "acme_weekly" / ".archive.guard"
     assert _bytes(tmp_path) == before | {str(guard.relative_to(tmp_path)): b""}
     assert not (kwargs["programs_root"] / "acme" / "archive" / "acme_weekly" / "staging").exists()

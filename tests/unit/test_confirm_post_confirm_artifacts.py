@@ -141,11 +141,17 @@ def test_record_learning_distillation_writes_outputs(monkeypatch, tmp_path: Path
     (issue_dir / "issue_001.review_tracking.json").write_text("{}", encoding="utf-8")
 
     class _FakeDistiller:
-        def distill(self, *, editorial_rules, tracking_reports):
-            del editorial_rules, tracking_reports
+        def distill(self, *, editorial_rules, tracking_reports, program_id, programs_root):
+            del editorial_rules, tracking_reports, programs_root
+            assert program_id == PROGRAM_ID
             return {"proposal_count": 1}
 
     monkeypatch.setattr(artifacts_module, "load_tracking_reports", lambda root: ({"issue_number": 1},))
+    monkeypatch.setattr(
+        artifacts_module,
+        "resolve_edition",
+        lambda *_args, **_kwargs: SimpleNamespace(program=SimpleNamespace(id=PROGRAM_ID)),
+    )
     monkeypatch.setattr(artifacts_module, "build_default_learning_distiller", lambda *, trace_context: _FakeDistiller())
     monkeypatch.setattr(artifacts_module, "render_learning_markdown", lambda distillation: f"md:{distillation['proposal_count']}")
     monkeypatch.setattr(artifacts_module, "render_learning_summary", lambda distillation: "summary")

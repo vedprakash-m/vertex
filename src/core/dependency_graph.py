@@ -159,6 +159,7 @@ def _sync_dependency_facts(
         entity_refs = (f"DEPENDENCY:{dependency.id}",)
         natural_key = build_natural_key("dependency.link", entity_refs=entity_refs, scope="program")
         current_natural_keys.add(natural_key)
+        active_revision = active_dependencies.get(natural_key)
         store.append_fact(
             ProgramFactInput(
                 fact_type="dependency.link",
@@ -169,6 +170,38 @@ def _sync_dependency_facts(
                 precedence=FactPrecedence.ACTIVE_PM_JUDGMENT,
                 natural_key=natural_key,
                 created_by="vertex.dependency_graph",
+                privacy_classification=(
+                    active_revision.privacy_classification if active_revision is not None else "internal"
+                ),
+                accepted_by=active_revision.accepted_by if active_revision is not None else None,
+                domain_event_id=None,
+                candidate_id=active_revision.candidate_id if active_revision is not None else None,
+                source_document_key=(
+                    active_revision.source_document_key if active_revision is not None else None
+                ),
+                source_hash=active_revision.source_hash if active_revision is not None else None,
+                evidence_ref=active_revision.evidence_ref if active_revision is not None else None,
+                approval_event_id=(
+                    active_revision.approval_event_id if active_revision is not None else None
+                ),
+                source_event_id=(
+                    active_revision.source_event_id if active_revision is not None else None
+                ),
+                projector_version=(
+                    active_revision.projector_version if active_revision is not None else None
+                ),
+                extractor_version=(
+                    active_revision.extractor_version if active_revision is not None else None
+                ),
+                redaction_status=(
+                    active_revision.redaction_status if active_revision is not None else "active"
+                ),
+                retention_class=(
+                    active_revision.retention_class if active_revision is not None else "pilot_local"
+                ),
+                gather_run_id=(
+                    active_revision.gather_run_id if active_revision is not None else None
+                ),
             ),
             recorded_at=sync_time,
         )

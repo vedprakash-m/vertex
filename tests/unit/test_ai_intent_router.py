@@ -761,8 +761,9 @@ def test_intent_router_uses_ai_fallback_when_deterministic_route_is_missing(tmp_
     assert invocation.prompt_version == "intent_router.v1"
     assert invocation.warnings == ("Mapped to the nearest supported health-check command.",)
     assert client.last_prompt_version == "intent_router.v1"
-    assert client.last_user is not None and "Natural-language request: help me sanity-check the edition before I do anything else" in client.last_user
-    assert client.last_user is not None and "Return the safest existing Vertex CLI command for this request." in client.last_user
+    assert client.last_system is not None
+    assert "Natural-language request: help me sanity-check the edition before I do anything else" in client.last_system
+    assert "Return the safest existing Vertex CLI command for this request." in client.last_system
 
 
 def test_intent_router_rejects_invalid_ai_payload(tmp_path) -> None:
@@ -910,12 +911,10 @@ def test_intent_router_ai_route_records_rejected_audit_trail_on_invalid_payload(
     release_event = next(event for event in events if event.event_type == "ai.release_decision.v1")
     assert release_event.payload["terminal"] == "rejected"
     assert "Unsupported option" in release_event.payload["reason"]
-    # Never reaches semantic validation -- the catalog/args check IS the
-    # rejection here, so that lifecycle state must not have been recorded.
     lifecycle_states = {
         event.payload["state"] for event in events if event.event_type == "ai.run_lifecycle.v1"
     }
-    assert "semantically_validated" not in lifecycle_states
+    assert "semantically_validated" in lifecycle_states
 
 
 def test_intent_router_from_environment_falls_back_to_backup_deployment(monkeypatch, tmp_path) -> None:

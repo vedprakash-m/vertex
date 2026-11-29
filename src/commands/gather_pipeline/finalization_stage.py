@@ -30,6 +30,7 @@ def compute_and_persist_plane1_changes(
     persist_program_fact_snapshot,
     write_plane1_last_seen,
     correlation_id: str = "",
+    gather_run_id: str | None = None,
 ) -> None:
     db_root = programs_root.parent / "vertex-db"
     try:
@@ -55,7 +56,7 @@ def compute_and_persist_plane1_changes(
         return
 
     last_seen = load_plane1_last_seen(program_id, programs_root=programs_root)
-    gather_run_id = gathered_at.strftime("%Y%m%dT%H%M%SZ")
+    plane1_change_run_id = gathered_at.strftime("%Y%m%dT%H%M%SZ")
     changes = compute_plane1_changes(
         program_id,
         milestones,
@@ -64,7 +65,7 @@ def compute_and_persist_plane1_changes(
         decisions,
         assumptions,
         last_seen,
-        gather_run_id=gather_run_id,
+        gather_run_id=plane1_change_run_id,
         gathered_at=gathered_at,
     )
     if changes:
@@ -93,11 +94,13 @@ def compute_and_persist_plane1_changes(
             correlation_id=correlation_id,
             programs_root=programs_root,
         )
-        persist_program_fact_snapshot(
-            current_facts,
-            recorded_at=gathered_at,
-            db_root=db_root,
-        )
+        if gather_run_id is None:
+            persist_program_fact_snapshot(current_facts, recorded_at=gathered_at, db_root=db_root)
+        else:
+            persist_program_fact_snapshot(
+                current_facts, recorded_at=gathered_at, db_root=db_root,
+                gather_run_id=gather_run_id,
+            )
         return
 
     shadow_write_plane1_snapshot(
@@ -108,9 +111,11 @@ def compute_and_persist_plane1_changes(
         correlation_id=correlation_id,
         programs_root=programs_root,
     )
-    persist_program_fact_snapshot(
-        current_facts,
-        recorded_at=gathered_at,
-        db_root=db_root,
-    )
+    if gather_run_id is None:
+        persist_program_fact_snapshot(current_facts, recorded_at=gathered_at, db_root=db_root)
+    else:
+        persist_program_fact_snapshot(
+            current_facts, recorded_at=gathered_at, db_root=db_root,
+            gather_run_id=gather_run_id,
+        )
     write_plane1_last_seen(program_id, current_snapshot, programs_root=programs_root)

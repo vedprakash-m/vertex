@@ -39,7 +39,7 @@ class WorkIQQueryPlan:
 
 def dedupe_workiq_signals(signals: tuple[Signal, ...]) -> tuple[Signal, ...]:
     deduped: list[Signal] = []
-    seen: set[tuple[str, str | None, str | None]] = set()
+    seen: dict[tuple[str, str | None, str | None], int] = {}
     for signal in signals:
         metadata = signal.metadata or {}
         raw_message_id = metadata.get("message_id") if isinstance(metadata, dict) else None
@@ -49,8 +49,32 @@ def dedupe_workiq_signals(signals: tuple[Signal, ...]) -> tuple[Signal, ...]:
         )
         key = (signal.source, message_id_for_key, signal.workstream_id)
         if key in seen:
+            existing_index = seen[key]
+            existing = deduped[existing_index]
+            existing_metadata = existing.metadata or {}
+            if (
+                isinstance(existing_metadata, dict)
+                and existing_metadata.get("quarantined") is True
+                and isinstance(metadata, dict)
+                and metadata.get("quarantined") is True
+            ):
+                existing_count = existing_metadata.get("quarantined_record_count")
+                incoming_count = metadata.get("quarantined_record_count")
+                if (
+                    isinstance(existing_count, int)
+                    and not isinstance(existing_count, bool)
+                    and isinstance(incoming_count, int)
+                    and not isinstance(incoming_count, bool)
+                ):
+                    deduped[existing_index] = replace(
+                        existing,
+                        metadata={
+                            **existing_metadata,
+                            "quarantined_record_count": existing_count + incoming_count,
+                        },
+                    )
             continue
-        seen.add(key)
+        seen[key] = len(deduped)
         deduped.append(signal)
     return tuple(deduped)
 

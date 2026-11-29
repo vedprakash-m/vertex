@@ -6,26 +6,16 @@ from pathlib import Path
 from typing import cast
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
-from src.ai._runner_bridge import run_structured_feature_via_runner
-from src.ai.client import NON_RETRYABLE_AI_ERRORS
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
-from src.ai.tiered_router import TierResult, route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.ban_list_validator import find_ban_list_violations
 from src.core.config_loader import EditorialRules, NarrativeProgramContext
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.evidence_models import SourceRef, extract_icm_ids
 from src.core.models import Confidence, DeltaKind, EditionType, EvidencePacket, ItemDelta, WorkItem
 from src.core.models_v2 import Signal, WorkstreamEvidenceBundle
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
 from src.core.telemetry_summary import build_approved_telemetry_summary
 from src.core.verbosity_enforcer import enforce_verbosity, split_sentences
 from src.core.voice_validator import build_writing_contract_prompt_lines, has_decision_or_delta_lead
@@ -184,17 +174,7 @@ def generate_workstream_blurb(
     workstream_evidence_bundle: WorkstreamEvidenceBundle | None = None,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> WorkstreamBlurb | None:
-    """Runs the same AISchemaGateway/QG-29 safety lifecycle established by
-    ``risk_proposal_generator.py`` (ADF-W5.1, P7): bounds-checked
-    request/response payloads, the five ``AIRunState`` transitions, cache
-    wiring via ``AIResultCacheKey``, and a durable QG-29 terminal release
-    decision recorded before any caller may consume the result. Preserves
-    this feature's existing raise-on-rejection contract
-    (``BlurbGenerationError``) rather than switching to a
-    return-``None``-on-rejection convention, since ``report_ai.py``'s
-    deployment-fallback loop already depends on ``BlurbGenerationError``
-    propagating -- same reasoning as ``exec_summary_drafter.py``'s
-    migration."""
+    """Generate a blurb through the governed structured-feature runner."""
     prepared = _prepare_blurb_inputs(
         workstream_name=workstream_name,
         items=items,
@@ -209,107 +189,31 @@ def generate_workstream_blurb(
     )
     if prepared is None:
         return None
-
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
+    try:
+        context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-blurb-generator",
             feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
             policy_version=POLICY_VERSION,
-            programs_root=programs_root,
         )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> None:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
-            programs_root=programs_root,
-        )
-
-    _lifecycle(AIRunState.PLANNED)
-
-    try:
-        validate_bounded_payload(prepared.request_payload)
-    except SchemaGatewayError as error:
-        reason = f"AISchemaGateway rejected the outbound request: {error}"
-        _discard(ReleaseTerminal.DISCARDED, reason)
-        raise BlurbGenerationError(reason) from error
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
+    except StateError as error:
+        raise BlurbGenerationError(f"Workstream blurb runner identity could not be pinned: {error}") from error
+    return generate_workstream_blurb_via_runner(
+        context=context,
+        client=client,
+        workstream_name=workstream_name,
+        items=items,
+        evidence_by_item=evidence_by_item,
+        deltas=deltas,
+        editorial_rules=editorial_rules,
         program_id=program_id,
-        feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(prepared.user_prompt),
-        prompt_version=PROMPT_VERSION,
-        policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash(
-            "|".join(str(item.id) for item in prepared.eligible_items)
-        ),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
+        edition_type=edition_type,
+        program_context=program_context,
+        supplemental_context=supplemental_context,
+        workstream_evidence_bundle=workstream_evidence_bundle,
+        programs_root=programs_root,
     )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prepared.system_prompt,
-                prepared.user_prompt,
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except NON_RETRYABLE_AI_ERRORS:
-        _discard(ReleaseTerminal.DISCARDED, "AI cost or preflight failure prevented workstream blurb generation.")
-        raise
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        reason = f"AISchemaGateway rejected the response: {error}"
-        _discard(ReleaseTerminal.REJECTED, reason)
-        raise BlurbGenerationError(reason) from error
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    try:
-        blurb = _validate_and_build_blurb(
-            raw,
-            eligible_items=prepared.eligible_items,
-            evidence_by_item=evidence_by_item,
-            workstream_name=workstream_name,
-            editorial_rules=editorial_rules,
-            edition_type=edition_type,
-            program_context=program_context,
-            workstream_evidence_bundle=workstream_evidence_bundle,
-        )
-    except BlurbGenerationError as error:
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-        _discard(ReleaseTerminal.REJECTED, str(error))
-        raise
-    if blurb is None:
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-        _discard(ReleaseTerminal.REJECTED, "processed text pipeline produced empty output.")
-        return None
-
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-    _discard(ReleaseTerminal.RELEASED, "passed AISchemaGateway bounds and editorial-rules validation")
-    return blurb
 
 
 def generate_workstream_blurb_via_runner(
@@ -678,8 +582,3 @@ def _parse_generated_blurb_text(payload: dict[str, object]) -> str:
 
 def _resolve_model_deployment(client: LLMProvider) -> str:
     return getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__
-
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, object] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None

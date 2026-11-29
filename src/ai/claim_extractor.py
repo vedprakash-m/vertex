@@ -7,27 +7,19 @@ from typing import Any, Literal, cast
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
-from src.ai._runner_bridge import run_structured_feature_via_runner
-from src.ai.client import AIClientError, BudgetExceeded
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext
 from src.ai.provider import DisabledStructuredProvider, LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
 from src.ai.tiered_router import TierResult, route_through_tiers
 from src.core.ado_status import _area_path_matches
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.claim_tracker import ClaimExtractionResult, extract_claims_from_confirmed_narratives
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.models import WorkItem
 from src.core.models_v2 import ClaimEntry, DecisionAsk, Program
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
 from src.core.policy_loader import load_ai_feature_policy
 
 
@@ -72,7 +64,7 @@ class ClaimExtractor:
         budget_usd = 0.25
         if program.ai is not None:
             temperature = program.ai.temperature if program.ai.temperature is not None else temperature
-            budget_usd = program.ai.budget_usd_per_run
+            budget_usd = program.ai.effective_budget_usd_per_feature
         deployments = resolve_ai_deployments_for_feature(
             feature_name=_FEATURE,
             primary_candidates=(
@@ -151,120 +143,28 @@ class ClaimExtractor:
             return TierResult(value=result, confidence=confidence)
 
         def _frontier_tier() -> ClaimExtractionResult:
-            ai_run_id = new_ai_run_id()
-
-            def _lifecycle(state: AIRunState) -> None:
-                record_ai_run_lifecycle(
-                    program_id=program_id,
-                    ai_run_id=ai_run_id,
-                    feature=_FEATURE,
-                    state=state,
-                    prompt_version=PROMPT_VERSION,
-                    policy_version=POLICY_VERSION,
-                    programs_root=programs_root,
-                )
-
-            def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> None:
-                record_ai_release_decision(
-                    program_id=program_id,
-                    ai_run_id=ai_run_id,
-                    terminal=terminal,
-                    reason=reason,
-                    validator_finding_count=finding_count,
-                    programs_root=programs_root,
-                )
-
-            _lifecycle(AIRunState.PLANNED)
-
-            request_payload = {
-                "program_id": program_id,
-                "edition_id": edition_id,
-                "issue_number": issue_number,
-                "narratives": narratives,
-                "item_ids": [item.id for item in items],
-                "valid_workstream_ids": list(valid_workstream_ids),
-            }
             try:
-                validate_bounded_payload(request_payload)
-            except SchemaGatewayError as error:
-                reason = f"AISchemaGateway rejected the outbound request: {error}"
-                _discard(ReleaseTerminal.DISCARDED, reason)
-                raise ClaimExtractorError(reason) from error
-
-            _lifecycle(AIRunState.REQUESTED)
-
-            system_prompt = _load_prompt()
-            user_prompt = _build_user_prompt(
+                context = build_pinned_runner_context(
+                    program_id=program_id,
+                    programs_root=programs_root,
+                    caller="claim-extractor",
+                    feature=_FEATURE,
+                    policy_version=POLICY_VERSION,
+                )
+            except StateError as error:
+                raise ClaimExtractorError(f"Structured claim extraction is unavailable: {error}") from error
+            return self.extract_claims_via_runner(
+                context=context,
+                program_id=program_id,
+                edition_id=edition_id,
+                issue_number=issue_number,
+                claim_date=claim_date,
                 narratives=narratives,
                 items=items,
                 valid_workstream_ids=valid_workstream_ids,
                 workstream_area_paths=workstream_area_paths,
+                programs_root=programs_root,
             )
-            policy = load_ai_feature_policy(_FEATURE)
-            cache_key = AIResultCacheKey(
-                program_id=program_id,
-                feature=_FEATURE,
-                canonical_input_hash=canonical_input_hash(user_prompt),
-                prompt_version=PROMPT_VERSION,
-                policy_version=POLICY_VERSION,
-                model_deployment=_resolve_model_deployment(self._client),
-                context_manifest_hash=canonical_input_hash(
-                    "|".join(str(item.id) for item in items)
-                ),
-                output_schema_version=_OUTPUT_SCHEMA_VERSION,
-            )
-            cached = _cached_response(cache_key, programs_root=programs_root)
-            if cached is not None:
-                raw = cached
-            else:
-                try:
-                    raw = self._client.structured(
-                        system_prompt,
-                        user_prompt,
-                        parser=lambda payload: payload,
-                        max_tokens=policy.max_tokens,
-                        prompt_version=PROMPT_VERSION,
-                    )
-                except BudgetExceeded as error:
-                    reason = f"AOAI cost guard triggered: {error}"
-                    _discard(ReleaseTerminal.DISCARDED, reason)
-                    raise ClaimExtractorBudgetError(reason) from error
-                except AIClientError as error:
-                    reason = f"AI claim extraction failed: {error}"
-                    _discard(ReleaseTerminal.DISCARDED, reason)
-                    raise ClaimExtractorError(reason) from error
-                put_ai_result(cache_key, raw, programs_root=programs_root)
-
-            _lifecycle(AIRunState.RESPONDED)
-
-            try:
-                validate_bounded_payload(raw)
-            except SchemaGatewayError as error:
-                reason = f"AISchemaGateway rejected the response: {error}"
-                _discard(ReleaseTerminal.REJECTED, reason)
-                raise ClaimExtractorError(reason) from error
-
-            _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-            try:
-                result = _parse_claim_extraction_payload(
-                    payload=raw,
-                    program_id=program_id,
-                    edition_id=edition_id,
-                    issue_number=issue_number,
-                    claim_date=claim_date,
-                    items=items,
-                    valid_workstream_ids=valid_workstream_ids,
-                    workstream_area_paths=workstream_area_paths,
-                )
-            except ClaimExtractorError as error:
-                _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-                _discard(ReleaseTerminal.REJECTED, str(error))
-                raise
-
-            _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-            _discard(ReleaseTerminal.RELEASED, "passed AISchemaGateway bounds and claim-extraction field validation")
-            return result
 
         outcome = route_through_tiers(
             _FEATURE,
@@ -305,6 +205,8 @@ class ClaimExtractor:
         )
         if explicit_or_regex is not None:
             return explicit_or_regex
+        if get_ai_mode() in (AIMode.DISABLED, AIMode.OBSERVE_ONLY):
+            return ClaimExtractionResult(claims=(), decision_asks=(), warnings=())
 
         system_prompt = _load_prompt()
         user_prompt = _build_user_prompt(
@@ -359,7 +261,11 @@ class ClaimExtractor:
                 workstream_area_paths=workstream_area_paths,
             ),
             serialize_result=lambda raw, _res: dict(raw),
-            error_factory=ClaimExtractorError,
+            error_factory=lambda message: ClaimExtractorError(
+                "AI claim payload must be an object."
+                if "response payload must be an object" in message
+                else message
+            ),
             raise_on_rejection=True,
             nonretryable_error_map=lambda error: ClaimExtractorBudgetError(f"AOAI cost guard triggered: {error}"),
             provider_error_map=lambda error: (
@@ -1005,8 +911,3 @@ def _validate_claim_workstream_area_paths(
 
 def _resolve_model_deployment(client: LLMProvider) -> str:
     return getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__
-
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None

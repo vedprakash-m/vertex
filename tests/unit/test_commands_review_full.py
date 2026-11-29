@@ -1512,8 +1512,9 @@ def test_review_full_cli_supports_json_and_csv(monkeypatch, tmp_path: Path) -> N
         m365_enricher=None,
         open_browser: bool = False,
         post_adaptive_cards: bool = False,
+        use_structured_runner: bool = False,
     ):
-        del edition_name, reports_root, archive_root, output_root, m365_enricher, open_browser, post_adaptive_cards
+        del edition_name, reports_root, archive_root, output_root, m365_enricher, open_browser, post_adaptive_cards, use_structured_runner
         return review_full_module.ReviewFullArtifacts(
             issue_number=issue_number or 77,
             html_path=html_path,
@@ -1541,6 +1542,33 @@ def test_review_full_cli_supports_json_and_csv(monkeypatch, tmp_path: Path) -> N
     assert lines[0] == "entry_type,edition_name,issue_number,html_path,adaptive_card_count,posted_card_count,adaptive_card_path"
     assert lines[1] == f"summary,{EDITION_NAME},77,{html_path},1,1,"
     assert lines[2] == f"adaptive_card,{EDITION_NAME},77,{html_path},1,1,{card_path}"
+
+
+def test_review_full_cli_passes_structured_runner_flag(monkeypatch, tmp_path: Path) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_generate_review_full(**kwargs):
+        captured["use_structured_runner"] = kwargs["use_structured_runner"]
+        return review_full_module.ReviewFullArtifacts(
+            issue_number=77,
+            html_path=tmp_path / "issue_077.html",
+        )
+
+    monkeypatch.setattr(review_full_module, "generate_review_full", _fake_generate_review_full)
+
+    result = runner.invoke(
+        app,
+        [
+            "review-full",
+            "--edition",
+            EDITION_NAME,
+            "--no-open",
+            "--structured-runner",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["use_structured_runner"] is True
 
 
 def test_review_full_cli_posts_adaptive_cards_when_requested(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -1797,6 +1825,7 @@ def test_build_anticipation_client_falls_back_to_backup_deployment(monkeypatch) 
                 blurb_backup_deployment=None,
                 temperature=0.2,
                 budget_usd_per_run=0.5,
+                effective_budget_usd_per_feature=0.5,
             )
         )
     )
@@ -1833,6 +1862,7 @@ def test_build_anticipation_client_logs_vertex_first_guidance_when_no_deployment
                 blurb_backup_deployment=None,
                 temperature=0.2,
                 budget_usd_per_run=0.5,
+                effective_budget_usd_per_feature=0.5,
             )
         )
     )
@@ -1874,6 +1904,7 @@ def test_build_anticipation_client_passes_trace_context_to_runtime_clients(monke
                 blurb_backup_deployment=None,
                 temperature=0.2,
                 budget_usd_per_run=0.5,
+                effective_budget_usd_per_feature=0.5,
             )
         )
     )
@@ -1914,6 +1945,7 @@ def test_build_anticipation_client_returns_none_when_ai_disabled(monkeypatch) ->
                 blurb_backup_deployment=None,
                 temperature=0.2,
                 budget_usd_per_run=0.5,
+                effective_budget_usd_per_feature=0.5,
             )
         )
     )

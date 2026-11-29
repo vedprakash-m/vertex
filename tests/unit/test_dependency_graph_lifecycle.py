@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -9,12 +10,15 @@ import yaml
 from src.core.dependency_graph import load_dependencies, save_dependencies
 from src.core.fact_lineage_coverage import has_fact_provenance
 from src.core.models_v2 import Dependency, DependencyScheduleStatus, DependencyStatus, DependencyType
-from src.core.program_fact_store import load_program_facts, project_dependencies
+from src.core.program_fact_store import (
+    ProgramFactInput,
+    ProgramFactStore,
+    load_program_facts,
+    project_dependencies,
+)
 
 
 def test_date_margin_inputs_round_trip_all_ingress(tmp_path: Path) -> None:
-    from dataclasses import replace
-
     fields = {
         "provider_forecast_ready_date": "2026-10-23",
         "consumer_required_by_date": "2026-10-26",
@@ -313,6 +317,60 @@ def test_save_dependencies_threads_evidence_refs_onto_the_fact_revision(tmp_path
     assert len(dependency_facts) == 1
     assert dependency_facts[0].source_signal_ids == ("sig-abc-123",)
     assert has_fact_provenance(dependency_facts[0]) is True
+
+
+def test_save_dependencies_preserves_active_fact_lineage(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    dependency = Dependency(
+        id="dep-1",
+        from_program_id="acme",
+        from_workstream_id=None,
+        from_item_id=None,
+        from_milestone_id="m1",
+        to_program_id="acme",
+        to_workstream_id=None,
+        to_item_id=None,
+        to_milestone_id="m2",
+        dependency_type=DependencyType.BLOCKS,
+        risk_if_broken="Launch slips.",
+        mitigation=None,
+        status=DependencyStatus.ACTIVE,
+        owner_alias="operator",
+    )
+    save_dependencies("acme", (dependency,), programs_root=programs_root)
+    current = load_program_facts(
+        "acme", programs_root=programs_root, fact_types=("dependency.link",)
+    ).facts[0]
+    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+        ProgramFactInput(
+            fact_type=current.fact_type,
+            entity_refs=current.entity_refs,
+            payload=current.payload,
+            source_signal_ids=current.source_signal_ids,
+            precedence=current.precedence,
+            review_state=current.review_state,
+            natural_key=current.natural_key,
+            created_by="test",
+            source_document_key="dependency-source",
+            source_hash="dependency-hash",
+            evidence_ref="private://dependency-register#dep-1",
+        ),
+        recorded_at=datetime(2026, 5, 2, tzinfo=timezone.utc),
+    )
+
+    save_dependencies(
+        "acme",
+        (replace(dependency, risk_if_broken="Launch slips materially."),),
+        programs_root=programs_root,
+    )
+
+    latest = load_program_facts(
+        "acme", programs_root=programs_root, fact_types=("dependency.link",)
+    ).facts[0]
+    assert latest.source_document_key == "dependency-source"
+    assert latest.source_hash == "dependency-hash"
+    assert latest.evidence_ref == "private://dependency-register#dep-1"
+    assert latest.payload["risk_if_broken"] == "Launch slips materially."
 
 
 def test_save_dependencies_closes_removed_fact_entries(tmp_path: Path) -> None:

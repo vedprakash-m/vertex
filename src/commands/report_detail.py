@@ -146,6 +146,9 @@ def _iter_detail_sections(
                 continue
             if (scorecard.name, dimension.name) in hidden_dimensions:
                 continue
+            section_id = _detail_section_id(scorecard.name, dimension.name)
+            if section_id in overrides_document.removed_sections:
+                continue
             model = dimension_lookup.get((scorecard.name, dimension.name))
             packet = packet_map.get(dimension.name)
             if model is None or packet is None:
@@ -161,7 +164,7 @@ def _iter_detail_sections(
             sections.append(
                 (
                     scorecard.name,
-                    _detail_section_id(scorecard.name, dimension.name),
+                    section_id,
                     model,
                     packet,
                     matching_items,

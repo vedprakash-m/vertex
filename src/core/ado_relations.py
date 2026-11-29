@@ -60,19 +60,26 @@ _LINK_TYPE_MAP: dict[str, tuple[RelationKind, str]] = {
     "System.LinkTypes.Hierarchy-Forward": (RelationKind.HIERARCHY_PARENT, "forward"),
     "System.LinkTypes.Hierarchy-Reverse": (RelationKind.HIERARCHY_CHILD, "reverse"),
     "System.LinkTypes.Related": (RelationKind.RELATED, "forward"),
+    "Microsoft.VSTS.Common.Affects-Forward": (RelationKind.AFFECTS, "forward"),
+    "Microsoft.VSTS.Common.Affects-Reverse": (RelationKind.AFFECTS, "reverse"),
+    "System.LinkTypes.Duplicate-Forward": (RelationKind.DUPLICATE, "forward"),
     _DEPENDENCY_FORWARD_NAME: (RelationKind.PREDECESSOR, "forward"),
     _DEPENDENCY_REVERSE_NAME: (RelationKind.SUCCESSOR, "reverse"),
+    "System.LinkTypes.Remote.Related": (RelationKind.RELATED, "forward"),
+    "System.LinkTypes.Remote.Dependency-Forward": (RelationKind.PREDECESSOR, "forward"),
     "System.LinkTypes.DependencyPredecessor": (RelationKind.PREDECESSOR, "forward"),
     "System.LinkTypes.DependencySuccessor": (RelationKind.SUCCESSOR, "forward"),
     "System.LinkTypes.ArtifactLink": (RelationKind.ARTIFACT_LINK, "forward"),
     "System.LinkTypes.ExternalLink": (RelationKind.EXTERNAL_LINK, "forward"),
+    "Hyperlink": (RelationKind.EXTERNAL_LINK, "forward"),
+    "AttachedFile": (RelationKind.ARTIFACT_LINK, "forward"),
 }
 
 #: RELO-W2.1: "enumerate and version the provider's relation-types
 #: metadata" (Sec 8.3.2). A raw ``rel`` name outside this set is UNKNOWN
 #: and must not be silently absent. Parsing preserves the raw name; traversal
 #: retains the edge as evidence, reports quarantine, and does not follow it.
-KNOWN_RELATION_TYPES_VERSION = "1"
+KNOWN_RELATION_TYPES_VERSION = "4"
 KNOWN_RELATION_TYPES: frozenset[str] = frozenset(_LINK_TYPE_MAP)
 
 
@@ -143,6 +150,14 @@ def parse_relations_for_work_item(
         url = raw.get("url")
         url_str = str(url) if url is not None else None
         target_kind, target_id, target_type = _parse_target(url_str)
+        if (
+            rel_type_name in {
+                "System.LinkTypes.Remote.Related",
+                "System.LinkTypes.Remote.Dependency-Forward",
+            }
+            and target_kind is RelationTargetKind.WORK_ITEM
+        ):
+            target_kind = RelationTargetKind.REMOTE_WORK_ITEM
         attributes = raw.get("attributes")
         target_title: str | None = None
         if isinstance(attributes, Mapping):

@@ -142,7 +142,7 @@ def parse_knowledge_documents(
     people_directory = tuple(
         PersonDirectory(
             alias=_require_str(entry, "alias", knowledge_root / "people_directory.yaml"),
-            email=_optional_str(entry.get("email")),
+            email=_project_person_email(entry),
             display_name=_optional_str(entry.get("display_name") or entry.get("name")),
             title=_optional_str(entry.get("title")),
             team_ids=_string_tuple(entry.get("team_ids", [])),
@@ -252,6 +252,35 @@ def parse_knowledge_documents(
     )
     validate_knowledge(knowledge)
     return knowledge
+
+
+def _primary_person_email(entry: dict[str, Any]) -> str | None:
+    contacts = entry.get("contacts")
+    if isinstance(contacts, list):
+        for contact in contacts:
+            if (
+                isinstance(contact, dict)
+                and contact.get("kind") == "primary_email"
+                and _optional_str(contact.get("value")) is not None
+            ):
+                return _optional_str(contact.get("value"))
+    return None
+
+
+def _project_person_email(entry: dict[str, Any]) -> str | None:
+    return _primary_person_email(entry) or _optional_str(entry.get("email"))
+
+
+def find_person_email_mismatches(document: dict[str, Any]) -> tuple[str, ...]:
+    aliases: list[str] = []
+    for entry in document.get("people", []):
+        if not isinstance(entry, dict):
+            continue
+        primary = _primary_person_email(entry)
+        legacy = _optional_str(entry.get("email"))
+        if primary is not None and legacy is not None and primary.casefold() != legacy.casefold():
+            aliases.append(str(entry.get("alias") or "<unknown>"))
+    return tuple(sorted(set(aliases)))
 
 
 def get_shared_knowledge_root(programs_root: Path = PROGRAMS_ROOT) -> Path:

@@ -21,6 +21,8 @@ from src.ai.learning_distiller import (
     render_learning_summary,
     tracking_report_from_payload,
 )
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.ledger.event_log import read_events
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.models import Confidence
 
@@ -99,8 +101,52 @@ def test_learning_distiller_parses_rule_proposals_and_skips_existing_rules() -> 
     assert distillation.proposals[0].value == "Current status is as follows"
     assert client.last_prompt_version == "learning_distiller.v1"
     assert client.last_system is not None and "editorial rules for Vertex" in client.last_system
-    assert client.last_user is not None and "Tracked author-correction history:" in client.last_user
+    assert client.last_user == ""
+    assert client.last_system is not None and "Tracked author-correction history:" in client.last_system
     assert render_learning_summary(distillation) == "AI learning distillation: 1 proposed rule update(s) from 2 tracked issue(s)."
+
+
+def test_learning_distiller_runner_records_released_audit(tmp_path: Path) -> None:
+    client = _FakeAIClient(
+        json.dumps(
+            {
+                "proposals": [
+                    {
+                        "target": "banned_openings",
+                        "action": "append",
+                        "value": "Start with the decision.",
+                        "rationale": "Repeated author correction.",
+                        "supporting_issue_numbers": [51],
+                        "supporting_examples": ["Issue 051 accepted."],
+                    }
+                ]
+            }
+        )
+    )
+    context = RunnerContext(
+        program_id="demo",
+        run_id="learning-run-1",
+        policy_version="learning_distiller.v1",
+        snapshot_id="c" * 64,
+        principal="operator",
+        classification="internal",
+    )
+
+    distillation = LearningDistiller(client=client).distill(
+        editorial_rules=_editorial_rules(),
+        tracking_reports=(_tracking_report(issue_number=51),),
+        context=context,
+        program_id="demo",
+        programs_root=tmp_path,
+    )
+
+    terminals = [
+        event.payload["terminal"]
+        for event in read_events("demo", programs_root=tmp_path)
+        if event.event_type == "ai.release_decision.v1"
+    ]
+    assert len(distillation.proposals) == 1
+    assert terminals == ["released"]
 
 
 def test_learning_distiller_rejects_unknown_supporting_issue_number() -> None:

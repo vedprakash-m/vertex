@@ -396,18 +396,26 @@ def test_gather_command_surfaces_m365_promotion_blockers(monkeypatch) -> None:
                 gather.M365PromotionBlockedArtifact(
                     artifact_id="meet:acme-null-series",
                     artifact_type="meeting_series",
-                    display_name="Confirmed missing series",
+                    display_name="Confirmed missing\u2011series",
                     workstream_id="acme",
                     blocker_reason="missing series_id/thread_id",
                 ),
             ),
         ),
     )
+    real_echo = gather.typer.echo
+
+    def cp1252_echo(message=None, *args, **kwargs):
+        if isinstance(message, str):
+            message.encode("cp1252")
+        return real_echo(message, *args, **kwargs)
+
+    monkeypatch.setattr(gather.typer, "echo", cp1252_echo)
 
     result = runner.invoke(app, ["gather", "--program", "acme"])
 
     assert result.exit_code == 0
-    assert "[PROMOTION BLOCKED] artifact 'meet:acme-null-series' (Confirmed missing series) is not ready for current promotion." in result.output
+    assert "[PROMOTION BLOCKED] artifact 'meet:acme-null-series' (Confirmed missing?series) is not ready for current promotion." in result.output
     assert "workstream: acme, blocker: missing series_id/thread_id" in result.output
 
 
@@ -451,8 +459,36 @@ def test_gather_command_daily_cadence_enables_reduced_profile(monkeypatch) -> No
         "force_discovery": False,
         "accept_shrinkage": False,
         "source_export_counts": {},
+        "use_structured_runner": False,
         "progress_callback": captured["kwargs"]["progress_callback"],
     }
+
+
+def test_gather_command_passes_structured_runner_flag(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_gather_program(*args, **kwargs):
+        captured["kwargs"] = kwargs
+        return gather.GatherArtifacts(
+            program_id="acme",
+            scanned_items=0,
+            discovered_signals=0,
+            new_signals=0,
+            pending_review=0,
+            trajectory_updates=0,
+            auto_reviews_written=0,
+            ado_calls=0,
+        )
+
+    monkeypatch.setattr(gather, "gather_program", _fake_gather_program)
+
+    result = runner.invoke(
+        app,
+        ["gather", "--program", "acme", "--structured-runner"],
+    )
+
+    assert result.exit_code == 0
+    assert captured["kwargs"]["use_structured_runner"] is True
 
 
 def test_scheduled_gather_resolves_process_principal_without_cli_assertion(monkeypatch) -> None:
@@ -530,6 +566,7 @@ def test_gather_command_weekly_cadence_enables_full_profile(monkeypatch) -> None
         "force_discovery": False,
         "accept_shrinkage": False,
         "source_export_counts": {},
+        "use_structured_runner": False,
         "progress_callback": captured["kwargs"]["progress_callback"],
     }
 
@@ -6411,6 +6448,32 @@ def test_signals_from_workiq_payload_do_not_route_meeting_records_from_recently_
     assert signals[0].entity_refs == ()
 
 
+def test_gather_resolves_deterministic_m365_router_by_default(monkeypatch) -> None:
+    from src.core.keyword_topic_router import KeywordM365TopicRouter
+
+    program = Program(
+        schema_version="2.0",
+        id="acme",
+        name="Adventure + Diagnostics Surface",
+        ai=AIConfig(enabled=True, budget_usd_per_run=0.25, exec_summary_deployment="exec-deployment"),
+    )
+    monkeypatch.setattr(
+        gather.M365TopicRouter,
+        "from_program",
+        classmethod(lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("default gather must not construct the AI M365 router")
+        )),
+    )
+
+    resolved = gather._resolve_m365_topic_router(
+        program=program,
+        explicit_router=None,
+        use_structured_runner=False,
+    )
+
+    assert isinstance(resolved, KeywordM365TopicRouter)
+
+
 def test_gather_program_uses_ai_m365_topic_router_when_enabled(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
 
@@ -6488,7 +6551,11 @@ def test_gather_program_uses_ai_m365_topic_router_when_enabled(monkeypatch, tmp_
 
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
-    monkeypatch.setattr(gather.M365TopicRouter, "from_program", classmethod(lambda cls, program: _FakeAiRouter()))
+    monkeypatch.setattr(
+        gather.M365TopicRouter,
+        "from_program",
+        classmethod(lambda cls, program, **kwargs: _FakeAiRouter()),
+    )
 
     gather.gather_program(
         "acme",
@@ -6498,6 +6565,7 @@ def test_gather_program_uses_ai_m365_topic_router_when_enabled(monkeypatch, tmp_
         freshness_loader=lambda program, workstreams, as_of, **_: ((), 0),
         include_workiq=True,
         bridge_factory=lambda: bridge,
+        use_structured_runner=True,
     )
 
     registry = load_m365_registry("acme", programs_root)
@@ -6601,7 +6669,7 @@ def test_gather_program_caps_ai_routing_confidence_when_keyword_router_disagrees
         gather.M365TopicRouter,
         "from_program",
         classmethod(
-            lambda cls, program: gather.M365TopicRouter(
+            lambda cls, program, **kwargs: gather.M365TopicRouter(
                 client=_FakeAiClient(), fallback_router=_FallbackRouter(), program_id="acme", programs_root=programs_root,
             )
         ),
@@ -6615,6 +6683,7 @@ def test_gather_program_caps_ai_routing_confidence_when_keyword_router_disagrees
         freshness_loader=lambda program, workstreams, as_of, **_: ((), 0),
         include_workiq=True,
         bridge_factory=lambda: bridge,
+        use_structured_runner=True,
     )
 
     registry = load_m365_registry("acme", programs_root)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import re
 from typing import Any, Protocol
 
 from src.core.exceptions import QueryError
@@ -34,6 +35,12 @@ def extract_saved_query_wiql(query_payload: dict[str, Any]) -> str | None:
 def append_wiql_clause(wiql: str, clause: str, *, wrap_clause: bool = True) -> str:
     if not clause:
         return wiql
+    if re.search(r"\bfrom\s+WorkItemLinks\b", wiql, flags=re.IGNORECASE):
+        clause = re.sub(
+            r"(?<![A-Za-z0-9_.])\[(?!System\.Links\.)([^\[\]]+)\]",
+            r"Source.[\1]",
+            clause,
+        )
     lower_wiql = wiql.lower()
     order_by_index = lower_wiql.rfind(" order by ")
     rendered_clause = f"({clause})" if wrap_clause else clause

@@ -6,8 +6,86 @@ import pytest
 
 from src.core.config_loader_v2 import load_edition_bundle
 from src.core.exceptions import ConfigError
-from src.core.knowledge_store import load_program_knowledge, parse_knowledge_documents
+from src.core.knowledge_store import (
+    find_person_email_mismatches,
+    load_program_knowledge,
+    parse_knowledge_documents,
+)
 from src.core.profile_encryption import encrypt_people_profiles_file
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    (
+        (
+            {
+                "alias": "owner",
+                "email": "legacy@example.com",
+                "contacts": [
+                    {"kind": "teams", "value": "owner"},
+                    {"kind": "primary_email", "value": "primary@example.com"},
+                ],
+            },
+            "primary@example.com",
+        ),
+        (
+            {
+                "alias": "owner",
+                "email": "legacy@example.com",
+                "contacts": [{"kind": "secondary_email", "value": "other@example.com"}],
+            },
+            "legacy@example.com",
+        ),
+        (
+            {
+                "alias": "owner",
+                "contacts": [{"kind": "primary_email", "value": "primary@example.com"}],
+            },
+            "primary@example.com",
+        ),
+        (
+            {
+                "alias": "owner",
+                "contacts": [{"kind": "teams", "value": "owner"}],
+            },
+            None,
+        ),
+    ),
+)
+def test_parse_knowledge_documents_projects_v2_primary_email(
+    entry: dict[str, object], expected: str | None,
+) -> None:
+    knowledge = parse_knowledge_documents(
+        {"people_directory.yaml": {"people": [entry]}},
+        knowledge_root=Path("synthetic-knowledge"),
+    )
+
+    assert knowledge.people_directory[0].email == expected
+
+
+def test_find_person_email_mismatches_reports_alias_only() -> None:
+    mismatches = find_person_email_mismatches(
+        {
+            "people": [
+                {
+                    "alias": "owner",
+                    "email": "legacy@example.com",
+                    "contacts": [
+                        {"kind": "primary_email", "value": "primary@example.com"},
+                    ],
+                },
+                {
+                    "alias": "same",
+                    "email": "same@example.com",
+                    "contacts": [
+                        {"kind": "primary_email", "value": "same@example.com"},
+                    ],
+                },
+            ],
+        },
+    )
+
+    assert mismatches == ("owner",)
 
 
 @pytest.mark.parametrize("target", [

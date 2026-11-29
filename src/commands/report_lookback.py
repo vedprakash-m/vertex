@@ -13,6 +13,7 @@ from src.ai.structured_feature_runner import RunnerContext
 from src.ai.tiered_router import route_through_tiers
 from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.policy_loader import load_ai_feature_policy
 from src.core.quality_gates.ai_release_audit import (
     AIRunState,
@@ -601,52 +602,107 @@ def _build_lookback_ai_retrospective_rows(
 
     user_prompt = "\n".join(user_lines)
     system_prompt = load_prompt(_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION)
-    if use_structured_runner:
-        context = runner_context
-        if context is None:
-            if program_id.strip():
-                context = build_pinned_runner_context(
-                    program_id.strip(),
-                    programs_root=programs_root,
-                    caller="vertex-report-lookback",
-                    feature=_LOOKBACK_RETROSPECTIVE_FEATURE,
-                    policy_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
-                )
-            else:
-                context = RunnerContext(
-                    program_id="unbound-lookback",
-                    run_id=new_ai_run_id(),
-                    policy_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
-                    snapshot_id="0" * 64,
-                    principal="system",
-                    classification="internal",
-                )
-        rows = _run_ai_route_via_runner(
-            client,
-            context=context,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            parse_response=_parse_response,
-            program_id=program_id,
+    bound_program_id = program_id.strip()
+    if not bound_program_id:
+        log.warning("Lookback AI synthesis skipped: no program identity is available for runner binding.")
+        return ()
+    policy = load_ai_feature_policy(_LOOKBACK_RETROSPECTIVE_FEATURE)
+    if not use_structured_runner:
+        outcome = route_through_tiers(
+            _LOOKBACK_RETROSPECTIVE_FEATURE,
+            deterministic_fn=None,
+            local_fn=None,
+            frontier_fn=lambda: _run_ai_route(
+                client,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                parse_response=_parse_response,
+                program_id=program_id,
+                programs_root=programs_root,
+            ),
+            policy=policy,
+        )
+        return outcome.value or ()
+    context = runner_context
+    if context is None:
+        try:
+            context = build_pinned_runner_context(
+                bound_program_id,
+                programs_root=programs_root,
+                caller="vertex-report-lookback",
+                feature=_LOOKBACK_RETROSPECTIVE_FEATURE,
+                policy_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
+            )
+        except StateError:
+            log.warning("Lookback AI synthesis skipped: runner identity could not be pinned.")
+            return ()
+    return _run_ai_route_via_runner(
+        client,
+        context=context,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        parse_response=_parse_response,
+        program_id=bound_program_id,
+        programs_root=programs_root,
+    )
+
+
+def _run_ai_route(
+    client: LLMProvider,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    parse_response: Callable[[dict[str, Any]], tuple[RetrospectiveIntelligenceRow, ...]],
+    program_id: str,
+    programs_root: Path,
+) -> tuple[RetrospectiveIntelligenceRow, ...]:
+    ai_run_id = new_ai_run_id()
+
+    def lifecycle(state: AIRunState) -> None:
+        record_ai_run_lifecycle(
+            program_id=program_id, ai_run_id=ai_run_id,
+            feature=_LOOKBACK_RETROSPECTIVE_FEATURE, state=state,
+            prompt_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
+            policy_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
             programs_root=programs_root,
         )
-        return rows
 
-    outcome = route_through_tiers(
-        _LOOKBACK_RETROSPECTIVE_FEATURE,
-        deterministic_fn=None,
-        local_fn=None,
-        frontier_fn=lambda: _run_ai_route(
-            client,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            parse_response=_parse_response,
-            program_id=program_id,
-            programs_root=programs_root,
-        ),
-        policy=load_ai_feature_policy(_LOOKBACK_RETROSPECTIVE_FEATURE),
+    def discard(terminal: ReleaseTerminal, reason: str) -> None:
+        record_ai_release_decision(
+            program_id=program_id, ai_run_id=ai_run_id, terminal=terminal,
+            reason=reason, validator_finding_count=0, programs_root=programs_root,
+        )
+
+    lifecycle(AIRunState.PLANNED)
+    lifecycle(AIRunState.REQUESTED)
+    try:
+        raw = client.structured(
+            system_prompt, user_prompt, parser=lambda payload: payload,
+            max_tokens=load_ai_feature_policy(_LOOKBACK_RETROSPECTIVE_FEATURE).max_tokens,
+            prompt_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
+        )
+    except Exception as error:
+        discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
+        raise
+    lifecycle(AIRunState.RESPONDED)
+    if not isinstance(raw, dict):
+        discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
+        return ()
+    try:
+        validate_bounded_payload(raw)
+    except SchemaGatewayError as error:
+        discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
+        return ()
+    lifecycle(AIRunState.SCHEMA_VALIDATED)
+    rows = parse_response(raw)
+    lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
+    record_ai_release_decision(
+        program_id=program_id, ai_run_id=ai_run_id,
+        terminal=ReleaseTerminal.RELEASED,
+        reason=f"passed AISchemaGateway bounds; {len(rows)} insight row(s) survived semantic filtering",
+        validator_finding_count=0, programs_root=programs_root,
     )
-    return outcome.value or ()
+    return rows
 
 
 def _run_ai_route_via_runner(
@@ -696,95 +752,6 @@ def _run_ai_route_via_runner(
         empty_value=empty_rows,
     )
     return result or ()
-
-
-def _run_ai_route(
-    client: LLMProvider,
-    *,
-    system_prompt: str,
-    user_prompt: str,
-    parse_response: Callable[[dict[str, Any]], tuple[RetrospectiveIntelligenceRow, ...]],
-    program_id: str,
-    programs_root: Path,
-) -> tuple[RetrospectiveIntelligenceRow, ...]:
-    """specs/backlog.md BL-C2: lookback_retrospective is production-
-    classified (its output is appended directly into the rendered
-    lookback report with no further gate). Bounds-checks the raw response
-    through AISchemaGateway, then reuses the caller's own `parse_response`
-    (already real semantic validation: title/detail non-empty, length caps,
-    the text-safety pipeline) rather than a separate validator class.
-
-    Preserves this feature's existing lenient contract exactly: any
-    rejection degrades to zero insights (never blocks lookback report
-    generation, matching this call site's caller in `assemble_stage.py`,
-    which already treats retrospective AI synthesis as best-effort) --
-    the one behavior change is that a non-dict response, which previously
-    would have raised an uncaught `AttributeError` from `payload.get(...)`
-    (not in `assemble_stage.py`'s caught-exception list), now degrades to
-    zero insights like every other rejection instead of a latent crash
-    risk.
-    """
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_LOOKBACK_RETROSPECTIVE_FEATURE,
-            state=state,
-            prompt_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
-            policy_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str) -> None:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=0,
-            programs_root=programs_root,
-        )
-
-    _lifecycle(AIRunState.PLANNED)
-    _lifecycle(AIRunState.REQUESTED)
-    try:
-        raw = client.structured(
-            system_prompt,
-            user_prompt,
-            parser=lambda payload: payload,
-            max_tokens=load_ai_feature_policy(_LOOKBACK_RETROSPECTIVE_FEATURE).max_tokens,
-            prompt_version=_LOOKBACK_RETROSPECTIVE_PROMPT_VERSION,
-        )
-    except Exception as error:
-        _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-        raise
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-        return ()
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-        return ()
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    rows = parse_response(raw)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason=f"passed AISchemaGateway bounds; {len(rows)} insight row(s) survived semantic filtering",
-        validator_finding_count=0,
-        programs_root=programs_root,
-    )
-    return rows
 
 
 def _build_lookback_claim_accuracy_rows(

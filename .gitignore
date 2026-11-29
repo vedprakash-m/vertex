@@ -97,6 +97,7 @@ programs/*
 # Ratified operator budget authority is local-only. The tracked registry remains
 # a public candidate template and must not be treated as deployment approval.
 governance/nfr-budgets.private.yaml
+governance/ai-model-costs.private.yaml
 # Program-level publications workspace (operator data, not committed).
 # Explicit scoped entry for PR diff clarity; logically covered by programs/[^_]*/ below.
 /programs/*/publications/
@@ -238,6 +239,7 @@ coverage.xml
 
 # Local editor/tool settings (contain local paths, not for repo)
 .claude/settings.local.json
+.playwright-mcp/
 
 
 # transient local run logs

@@ -8116,6 +8116,22 @@ def test_run_doctor_decisions_fails_on_unknown_references(tmp_path: Path) -> Non
         assert "Unknown decided_by 'unknown'" in checks["Decisions"].detail or "Unknown workstream_id 'ws_missing'" in checks["Decisions"].detail
 
 
+def test_run_doctor_decisions_allows_unassigned_proposal(tmp_path: Path) -> None:
+        editions_root, programs_root = _seed_kb_layout(tmp_path, query_ids=())
+        _write_demo_decisions(
+                programs_root,
+                decided_by=None,
+                status="proposed",
+                decision_date="",
+        )
+
+        report = run_doctor(edition_name="demo_weekly", decisions=True, editions_root=editions_root, programs_root=programs_root)
+
+        checks = {check.label: check for check in report.checks}
+        assert checks["Decisions"].status in {"ok", "warn"}
+        assert "Unknown decided_by" not in checks["Decisions"].detail
+
+
 def test_run_doctor_assumptions_validates_register(tmp_path: Path) -> None:
         editions_root, programs_root = _seed_kb_layout(tmp_path, query_ids=())
         _write_demo_assumptions(programs_root)
@@ -9094,6 +9110,43 @@ def test_run_doctor_ids_accepts_filter_only_waiver_with_expiry(repo_root: Path, 
         checks = {check.label: check for check in report.checks}
         assert checks["IDs"].status == "ok"
         assert "Anchor acme.deployment_velocity" not in checks
+
+
+def test_people_email_precedence_check_warns_on_mixed_record(tmp_path: Path) -> None:
+    from src.commands.doctor_checks.kb_checks import people_email_precedence_check
+
+    programs_root = tmp_path / "programs"
+    knowledge_root = tmp_path / "knowledge"
+    programs_root.mkdir()
+    knowledge_root.mkdir()
+    (knowledge_root / "people_directory.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "people": [
+                    {
+                        "alias": "owner",
+                        "email": "legacy@example.com",
+                        "contacts": [
+                            {
+                                "kind": "primary_email",
+                                "value": "primary@example.com",
+                            },
+                        ],
+                    },
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    check = people_email_precedence_check(programs_root=programs_root)
+
+    assert check.status == "warn"
+    assert "owner" in check.detail
+    assert "legacy@example.com" not in check.detail
+    assert "primary@example.com" not in check.detail
 
 
 def test_run_doctor_ids_allows_narrative_editions_without_chapter_contract(repo_root: Path, tmp_path: Path) -> None:

@@ -15,6 +15,7 @@ class _FakeAIClient:
     def __init__(self, payload: object) -> None:
         self.payload = payload
         self.calls = 0
+        self.last_system: str | None = None
         self.last_prompt_version: str | None = None
         self.last_user: str | None = None
 
@@ -24,8 +25,9 @@ class _FakeAIClient:
         raise AssertionError("chat should not be called in claim extractor tests")
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-        del system, max_tokens
+        del max_tokens
         self.calls += 1
+        self.last_system = system
         self.last_prompt_version = prompt_version
         self.last_user = user
         return parser(self.payload)
@@ -286,7 +288,7 @@ def test_claim_extractor_rejects_ai_workstream_id_mismatched_area_path(tmp_path:
             programs_root=tmp_path,
         )
 
-    assert client.last_user is not None and "Allowed workstream area paths:" in client.last_user
+    assert client.last_system is not None and "Allowed workstream area paths:" in client.last_system
 
 
 def test_claim_extractor_uses_existing_regex_patterns_without_calling_ai() -> None:

@@ -16,15 +16,13 @@ class _FakeAIClient:
     def __init__(self, response_text: str) -> None:
         self.response_text = response_text
         self.last_system: str | None = None
-        self.last_user: str | None = None
         self.last_prompt_version: str | None = None
         self.calls = 0
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-        del max_tokens
+        del user, max_tokens
         self.calls += 1
         self.last_system = system
-        self.last_user = user
         self.last_prompt_version = prompt_version
         return parser({"text": self.response_text})
 
@@ -145,11 +143,11 @@ def test_draft_exec_summary_ranks_top_changes_and_grounds_output(tmp_path) -> No
     assert "[#102]" in result.text
     assert "[#103]" in result.text
     assert client.last_prompt_version == "exec_summary_drafter.v1"
-    assert client.last_user is not None
-    assert "priority=0 | RISK_UP" in client.last_user
-    assert "priority=1 | NEW_HIGH" in client.last_user
-    assert "priority=2 | CLOSED_HIGH" in client.last_user
-    assert "priority=3 | ETA_SLIP" not in client.last_user
+    assert client.last_system is not None
+    assert "priority=0 | RISK_UP" in client.last_system
+    assert "priority=1 | NEW_HIGH" in client.last_system
+    assert "priority=2 | CLOSED_HIGH" in client.last_system
+    assert "priority=3 | ETA_SLIP" not in client.last_system
 
 
 def test_draft_exec_summary_uses_lowest_cited_change_confidence(tmp_path) -> None:
@@ -366,9 +364,9 @@ def test_draft_exec_summary_includes_supplemental_context_in_prompt(tmp_path) ->
     )
 
     assert result is not None
-    assert client.last_user is not None and "Supplemental context:" in client.last_user
-    assert client.last_user is not None and "Rolling summary [acme]" in client.last_user
-    assert client.last_user is not None and "Approved signal 2026-05-10T09:00:00Z" in client.last_user
+    assert client.last_system is not None and "Supplemental context:" in client.last_system
+    assert client.last_system is not None and "Rolling summary [acme]" in client.last_system
+    assert client.last_system is not None and "Approved signal 2026-05-10T09:00:00Z" in client.last_system
 
 
 def test_draft_exec_summary_rejects_injection_output(tmp_path) -> None:
@@ -493,11 +491,11 @@ def test_draft_exec_summary_includes_nova_writing_contract_in_prompt(tmp_path) -
     )
 
     assert result is not None
-    assert client.last_user is not None
-    assert "Mandatory writing voice" in client.last_user
-    assert "Mandatory structure" in client.last_user
-    assert "Key dependency chain:" in client.last_user
-    assert "EXAMPLETEAM gap closure -> Acme Ramp P1" in client.last_user
+    assert client.last_system is not None
+    assert "Mandatory writing voice" in client.last_system
+    assert "Mandatory structure" in client.last_system
+    assert "Key dependency chain:" in client.last_system
+    assert "EXAMPLETEAM gap closure -> Acme Ramp P1" in client.last_system
 
 
 def _valid_deltas() -> SimpleNamespace:
@@ -517,10 +515,6 @@ def test_draft_exec_summary_discards_nonretryable_cost_failure(tmp_path, monkeyp
     failure = error_type("private synthetic cost detail")
     client = _FakeAIClient("")
     client.structured = Mock(side_effect=failure)
-    monkeypatch.setattr(
-        "src.ai.exec_summary_drafter.route_through_tiers",
-        lambda _feature, **kwargs: kwargs["frontier_fn"](),
-    )
 
     with pytest.raises(error_type) as caught:
         draft_exec_summary(

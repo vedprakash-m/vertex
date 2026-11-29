@@ -31,6 +31,7 @@ from src.core.ai_review_proposal_store import load_proposal, load_proposals, sta
 from src.core.ledger.event_log import get_event_logs_dir, read_events
 from src.core.operator_identity import OperatorIdentity
 from src.core.program_fact_store import ProgramFactStore, _resolve_fact_db_root
+from src.core.program_synthesis import SynthesisInputItem
 from src.core.proposal_audit import read_proposal_audit
 from src.core.proposal_autonomy_ladder import advance_proposal_class_autonomy, promote_proposal_class_explicit
 from src.core.dependency_blast_radius import DependencyBlastRadiusProposal
@@ -302,6 +303,11 @@ def test_generate_dependency_cli_binds_pinned_snapshot_and_native_principal(
     )
     capture_identity: list[tuple[str, bool]] = []
     captured: dict[str, Any] = {}
+    fallback_kwargs: dict[str, Any] = {}
+
+    def capture_fallback_client(**kwargs: Any):
+        fallback_kwargs.update(kwargs)
+        return client
 
     def capture_operator_identity(actor: str, *, require_os_principal: bool = False) -> OperatorIdentity:
         capture_identity.append((actor, require_os_principal))
@@ -313,6 +319,7 @@ def test_generate_dependency_cli_binds_pinned_snapshot_and_native_principal(
 
     monkeypatch.setattr(ai_proposals, "capture_operator_identity", capture_operator_identity, raising=False)
     monkeypatch.setattr(ai_proposals, "new_ai_run_id", lambda: "synthetic-context-run", raising=False)
+    monkeypatch.setattr(ai_proposals, "FallbackAIClient", capture_fallback_client)
     monkeypatch.setattr(
         ai_proposals,
         "generate_dependency_blast_radius_proposal",
@@ -341,6 +348,20 @@ def test_generate_dependency_cli_binds_pinned_snapshot_and_native_principal(
     assert context.policy_version == blast_radius_generator.POLICY_VERSION
     assert context.principal == identity.principal
     assert context.classification == "confidential"
+    trace_context = fallback_kwargs["trace_context"]
+    assert trace_context.run_id == context.run_id
+    assert trace_context.edition == "acme"
+    assert trace_context.caller == "vertex-ai-proposals-generate"
+    assert trace_context.metadata == {
+        "program_id": "acme",
+        "ai_feature": "dependency_blast_radius_generator",
+        "policy_version": context.policy_version,
+        "principal": context.principal,
+        "snapshot_id": context.snapshot_id,
+        "classification": context.classification,
+        "task_type": "ai_review_proposal",
+        "run_budget_usd": 0.5,
+    }
     store = ProgramFactStore("acme", db_root=_resolve_fact_db_root(programs_root))
     assert context.snapshot_id
     with sqlite3.connect(store.db_path) as connection:
@@ -401,6 +422,72 @@ def test_generate_dependency_cli_refuses_without_native_principal_before_snapsho
     assert not ProgramFactStore(
         "acme", db_root=_resolve_fact_db_root(programs_root),
     ).db_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("proposal_type", "kwargs"),
+    (
+        (
+            "risk",
+            {
+                "candidate_risk_id": "risk-1",
+                "candidate_title": "Synthetic risk",
+                "candidate_description": "Synthetic description",
+                "evidence_texts": ("Evidence",),
+                "evidence_refs": ("sig-1",),
+            },
+        ),
+        (
+            "top_three",
+            {
+                "candidate_items": (
+                    SynthesisInputItem(
+                        category="risk",
+                        item_id="risk-1",
+                        summary="Synthetic candidate",
+                    ),
+                ),
+            },
+        ),
+        (
+            "governance_decision_brief",
+            {
+                "decision_ask_id": "ask-1",
+                "decision_text": "Synthetic decision?",
+            },
+        ),
+    ),
+)
+def test_generate_runner_features_refuse_without_native_principal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    proposal_type: str,
+    kwargs: dict[str, object],
+) -> None:
+    programs_root = tmp_path / "programs"
+    _write_ai_enabled_program(programs_root)
+    monkeypatch.setattr(ai_proposals, "get_ai_mode", lambda: ai_proposals.AIMode.ACTIVE)
+    monkeypatch.setattr(
+        ai_proposals,
+        "resolve_ai_deployments_for_feature",
+        lambda **_kwargs: ("synthetic-deployment",),
+    )
+    monkeypatch.setattr(
+        ai_proposals,
+        "capture_operator_identity",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("private detail")),
+    )
+
+    with pytest.raises(
+        ai_proposals.GenerateProposalError,
+        match="A native OS principal is required",
+    ):
+        ai_proposals.generate_ai_review_proposal(
+            program_id="acme",
+            proposal_type=proposal_type,
+            programs_root=programs_root,
+            **kwargs,
+        )
 
 
 @pytest.mark.parametrize("failure", ("foreign", "changed", "pin-error"))
@@ -1111,8 +1198,8 @@ def test_generate_risk_stages_proposal(monkeypatch, tmp_path: Path) -> None:
         "src.commands.ai_proposals.resolve_ai_deployments_for_feature", lambda **kwargs: ("fake-deployment",)
     )
     monkeypatch.setattr(
-        "src.commands.ai_proposals.generate_risk_proposal",
-        lambda request, *, client, programs_root: _risk_proposal(
+        "src.commands.ai_proposals.generate_risk_proposal_via_runner",
+        lambda request, *, context, client, programs_root: _risk_proposal(
             id="risk-proposal-generated", candidate_risk_id=request.candidate_risk_id
         ),
     )
@@ -1141,7 +1228,8 @@ def test_generate_risk_discarded_reports_no_staging(monkeypatch, tmp_path: Path)
         "src.commands.ai_proposals.resolve_ai_deployments_for_feature", lambda **kwargs: ("fake-deployment",)
     )
     monkeypatch.setattr(
-        "src.commands.ai_proposals.generate_risk_proposal", lambda request, *, client, programs_root: None
+        "src.commands.ai_proposals.generate_risk_proposal_via_runner",
+        lambda request, *, context, client, programs_root: None,
     )
 
     result = runner.invoke(
@@ -1220,8 +1308,8 @@ def test_generate_governance_decision_brief_stages_proposal(monkeypatch, tmp_pat
         "src.commands.ai_proposals.resolve_ai_deployments_for_feature", lambda **kwargs: ("fake-deployment",)
     )
     monkeypatch.setattr(
-        "src.commands.ai_proposals.generate_governance_decision_brief",
-        lambda request, *, client, programs_root: _governance_brief(
+        "src.commands.ai_proposals.generate_governance_decision_brief_via_runner",
+        lambda request, *, context, client, programs_root: _governance_brief(
             id="brief-generated", decision_ask_id=request.decision_ask_id
         ),
     )
@@ -1314,8 +1402,8 @@ def test_generate_top_three_stages_selected_candidates(monkeypatch, tmp_path: Pa
         "src.commands.ai_proposals.resolve_ai_deployments_for_feature", lambda **kwargs: ("fake-deployment",)
     )
     monkeypatch.setattr(
-        "src.commands.ai_proposals.generate_top_three_candidates",
-        lambda request, *, client, programs_root: (
+        "src.commands.ai_proposals.generate_top_three_candidates_via_runner",
+        lambda request, *, context, client, programs_root: (
             _top_three(id="top3-generated-1", item_id=request.items[0].item_id),
             _top_three(id="top3-generated-2", item_id=request.items[1].item_id),
         ),
@@ -1350,11 +1438,14 @@ def test_generate_top_three_parses_candidates_file_fields(monkeypatch, tmp_path:
     )
     captured: dict[str, object] = {}
 
-    def _fake_generate(request, *, client, programs_root):
+    def _fake_generate(request, *, context, client, programs_root):
         captured["items"] = request.items
         return ()
 
-    monkeypatch.setattr("src.commands.ai_proposals.generate_top_three_candidates", _fake_generate)
+    monkeypatch.setattr(
+        "src.commands.ai_proposals.generate_top_three_candidates_via_runner",
+        _fake_generate,
+    )
     candidates_file = _write_candidates_file(
         tmp_path,
         [
@@ -1606,7 +1697,9 @@ def test_generate_dry_run_makes_no_ai_call(monkeypatch, tmp_path: Path) -> None:
         calls["count"] += 1
         raise AssertionError("generate_risk_proposal should not be called in --dry-run mode")
 
-    monkeypatch.setattr("src.commands.ai_proposals.generate_risk_proposal", _boom)
+    monkeypatch.setattr(
+        "src.commands.ai_proposals.generate_risk_proposal_via_runner", _boom
+    )
 
     result = runner.invoke(
         app,
@@ -1671,8 +1764,8 @@ def test_generate_then_accept_risk_produces_real_audit_and_adoption_data(monkeyp
         "src.commands.ai_proposals.resolve_ai_deployments_for_feature", lambda **kwargs: ("fake-deployment",)
     )
     monkeypatch.setattr(
-        "src.commands.ai_proposals.generate_risk_proposal",
-        lambda request, *, client, programs_root: _risk_proposal(
+        "src.commands.ai_proposals.generate_risk_proposal_via_runner",
+        lambda request, *, context, client, programs_root: _risk_proposal(
             id="risk-proposal-e2e", candidate_risk_id=request.candidate_risk_id
         ),
     )

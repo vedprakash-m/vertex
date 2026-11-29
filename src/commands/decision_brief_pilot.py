@@ -26,7 +26,9 @@ from pathlib import Path
 import typer
 
 from src.ai.ai_mode import AIMode, get_ai_mode
+from src.ai._runner_bridge import build_pinned_runner_context
 from src.ai.decision_brief_advisor import (
+    POLICY_VERSION,
     advise_on_decision_brief,
     advise_on_decision_brief_via_context_gateway,
 )
@@ -122,14 +124,35 @@ def run_context_gateway_comparison(
     client = FallbackAIClient(
         deployments=deployments,
         temperature=program.ai.temperature or 0.2,
-        budget_usd=program.ai.budget_usd_per_run,
+        budget_usd=program.ai.effective_budget_usd_per_feature,
         requests_per_minute=program.ai.requests_per_minute,
         client_factory=client_factory,
     )
 
-    baseline_brief = advise_on_decision_brief(client=client, brief=brief, program_id=program_id, programs_root=programs_root)
+    try:
+        baseline_context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-decision-brief-pilot-baseline",
+            feature="decision_brief_advisor",
+            policy_version=POLICY_VERSION,
+        )
+        candidate_context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-decision-brief-pilot-candidate",
+            feature="decision_brief_advisor",
+            policy_version=POLICY_VERSION,
+        )
+    except StateError as error:
+        raise ContextGatewayPilotError(str(error)) from error
+    baseline_brief = advise_on_decision_brief(
+        context=baseline_context, client=client, brief=brief,
+        program_id=program_id, programs_root=programs_root,
+    )
     candidate_brief = advise_on_decision_brief_via_context_gateway(
-        client=client, brief=brief, program_id=program_id, programs_root=programs_root,
+        context=candidate_context, client=client, brief=brief,
+        program_id=program_id, programs_root=programs_root,
     )
     baseline_by_id = {item.section_id: item for item in baseline_brief.items}
     candidate_by_id = {item.section_id: item for item in candidate_brief.items}

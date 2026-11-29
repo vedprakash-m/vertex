@@ -304,9 +304,9 @@ def test_extract_json_value_from_text_recovers_cli_wrapped_json() -> None:
     [
         ([], 0, []),
         ([{"id": "outside", "receivedDateTime": "2026-05-01T08:00:00Z"}], 0, []),
-        ([{"id": "missing"}], 1, []),
-        ([{"id": "malformed", "receivedDateTime": "yesterday"}], 1, []),
-        ([{"id": "naive", "receivedDateTime": "2026-06-10T08:00:00"}], 1, []),
+        ([{"id": "turn1search1"}], 1, []),
+        ([{"id": "turn1search2", "receivedDateTime": "yesterday"}], 1, []),
+        ([{"id": "turn1search3", "receivedDateTime": "2026-06-10T08:00:00"}], 1, []),
     ],
 )
 def test_structured_discovery_reports_examined_source_time_rejections(
@@ -328,9 +328,9 @@ def test_structured_discovery_counts_only_the_examined_prefix() -> None:
     from src.m365 import workiq_ask_support
 
     payload = {"emails": [
-        {"id": "missing"},
+        {"id": "turn1search1"},
         {"id": "outside", "receivedDateTime": "2026-05-01T08:00:00Z"},
-        {"id": "malformed", "receivedDateTime": "invalid"},
+        {"id": "turn1search2", "receivedDateTime": "invalid"},
         {"id": "unsafe", "subject": "\x1b[2J"},
         {"id": "accepted", "receivedDateTime": "2026-06-10T10:00:00+02:00"},
         {"id": "not-examined"},
@@ -349,7 +349,7 @@ def test_structured_discovery_rejects_unqualified_source_timestamp() -> None:
     result = validate_structured_discovery_payload_with_diagnostics(
         {
             "emails": [{
-                "id": "mail-1",
+                "id": "turn1search1",
                 "receivedDateTime": "2026-06-10T08:00:00",
                 "subject": "Unqualified",
             }],
@@ -566,7 +566,7 @@ def test_structured_discovery_quarantines_times_that_overflow_utc(value: str) ->
     from src.m365 import workiq_ask_support
 
     result = workiq_ask_support.validate_structured_discovery_payload_with_diagnostics(
-        {"emails": [{"id": "invalid", "receivedDateTime": value}]},
+        {"emails": [{"id": "turn1search1", "receivedDateTime": value}]},
         window_start=date(2026, 6, 6), window_end=date(2026, 6, 20), limit=8,
     )
     assert result.payload == {"emails": []}
@@ -644,7 +644,7 @@ def test_structured_invalid_record_count_respects_filter_order_and_accepted_limi
     from src.m365 import workiq_ask_support
 
     records = [
-        {"id": "missing-time"},
+        {"id": "turn1search1"},
         None,
         {"receivedDateTime": "2026-06-10T08:00:00Z"},
         {"id": "outside", "receivedDateTime": "2026-05-01T08:00:00Z", "webUrl": "https://untrusted.invalid/"},

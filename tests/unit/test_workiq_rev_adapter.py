@@ -356,6 +356,39 @@ def test_checkpoint_replays_uncommitted_page_and_resumes_after_restart(tmp_path)
     assert calls == [None, None, "cursor-2"]
 
 
+def test_checkpoint_does_not_commit_complete_after_identity_rejection(tmp_path) -> None:
+    calls = 0
+
+    def query(_intent: RetrievalIntent, *, cursor: str | None) -> WorkIQPage:
+        nonlocal calls
+        calls += 1
+        return WorkIQPage(({"subject": "missing native identity"},), None)
+
+    first = WorkIQEnumerator(
+        query,
+        CTX,
+        program_id="synthetic",
+        programs_root=tmp_path,
+        checkpoint_namespace="synthetic-ramp",
+    )
+    first_result = first.enumerate(_intent(), correlation_id="first")
+    assert isinstance(first_result, Incomplete)
+    assert first_result.reason == "unidentified_records:1"
+    first.commit_enumeration_checkpoint()
+
+    restarted = WorkIQEnumerator(
+        query,
+        CTX,
+        program_id="synthetic",
+        programs_root=tmp_path,
+        checkpoint_namespace="synthetic-ramp",
+    )
+    restarted_result = restarted.enumerate(_intent(), correlation_id="restart")
+    assert isinstance(restarted_result, Incomplete)
+    assert restarted_result.reason == "unidentified_records:1"
+    assert calls == 2
+
+
 def test_checkpoint_quarantines_mismatched_exact_identity(tmp_path) -> None:
     enumerator = WorkIQEnumerator(
         lambda _intent, *, cursor: WorkIQPage(

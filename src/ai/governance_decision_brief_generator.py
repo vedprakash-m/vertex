@@ -11,22 +11,24 @@ purpose).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.governance_decision_brief import (
     GovernanceDecisionBriefProposal,
     GovernanceDecisionOption,
     GovernanceDecisionRequest,
 )
+from src.core.ledger.event_log import read_events
 from src.core.policy_loader import load_ai_feature_policy
 from src.core.quality_gates.ai_release_audit import (
     AIRunState,
@@ -47,107 +49,149 @@ _MIN_OPTIONS = 2
 def generate_governance_decision_brief(
     request: GovernanceDecisionRequest,
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> GovernanceDecisionBriefProposal | None:
-    """Returns a released proposal, or ``None`` if discarded/rejected."""
-    ai_run_id = new_ai_run_id()
-    program_id = request.program_id
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id, ai_run_id=ai_run_id, feature=_FEATURE, state=state,
-            prompt_version=PROMPT_VERSION, policy_version=POLICY_VERSION, programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> None:
-        record_ai_release_decision(
-            program_id=program_id, ai_run_id=ai_run_id, terminal=terminal, reason=reason,
-            validator_finding_count=finding_count, programs_root=programs_root,
-        )
-
-    _lifecycle(AIRunState.PLANNED)
-
-    if len(request.evidence_refs) != len(request.evidence_texts):
-        _discard(ReleaseTerminal.DISCARDED, "Evidence references and texts must be paired.")
-        return None
-
-    request_payload = {
-        "decision_text": request.decision_text,
-        "evidence_texts": list(request.evidence_texts),
-        "evidence_refs": list(request.evidence_refs),
-    }
-    try:
-        validate_bounded_payload(request_payload)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-        return None
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    prompt_template = _load_prompt_template()
-    policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
-        program_id=program_id,
+    resolved_context = context or build_pinned_runner_context(
+        request.program_id,
+        programs_root=programs_root,
+        caller="governance-decision-brief-generator",
         feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(_build_user_prompt(request)),
+        policy_version=POLICY_VERSION,
+    )
+    return generate_governance_decision_brief_via_runner(
+        request,
+        context=resolved_context,
+        client=client,
+        programs_root=programs_root,
+    )
+
+
+def generate_governance_decision_brief_via_runner(
+    request: GovernanceDecisionRequest,
+    *,
+    context: RunnerContext,
+    client: LLMProvider,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> GovernanceDecisionBriefProposal | None:
+    """Generate one released governance brief through StructuredFeatureRunner."""
+    if len(request.evidence_refs) != len(request.evidence_texts):
+        ai_run_id = new_ai_run_id()
+        record_ai_run_lifecycle(
+            program_id=request.program_id,
+            ai_run_id=ai_run_id,
+            feature=_FEATURE,
+            state=AIRunState.PLANNED,
+            prompt_version=PROMPT_VERSION,
+            policy_version=POLICY_VERSION,
+            programs_root=programs_root,
+        )
+        record_ai_release_decision(
+            program_id=request.program_id,
+            ai_run_id=ai_run_id,
+            terminal=ReleaseTerminal.DISCARDED,
+            reason="Evidence references and texts must be paired.",
+            validator_finding_count=0,
+            programs_root=programs_root,
+        )
+        return None
+    policy = load_ai_feature_policy(_FEATURE)
+
+    def call_provider(compiled: Any) -> Any:
+        return client.structured(
+            compiled.prompt_text,
+            "",
+            parser=lambda payload: payload,
+            max_tokens=policy.max_tokens or 1000,
+            prompt_version=PROMPT_VERSION,
+        )
+
+    def parse_and_validate(raw: dict[str, Any]) -> GovernanceDecisionBriefProposal:
+        proposal = _parse_proposal(raw, request=request, ai_run_id=context.run_id)
+        if proposal is None:
+            raise ValueError("response missing required fields or failed the text-safety pipeline.")
+        findings = _validate_semantics(proposal, request=request)
+        if findings:
+            raise ValueError("; ".join(findings))
+        return proposal
+
+    existing_release_event_ids = {
+        event.event_id
+        for event in read_events(request.program_id, programs_root=programs_root)
+        if event.event_type == "ai.release_decision.v1"
+    }
+    proposal = run_structured_feature_via_runner(
+        feature=_FEATURE,
+        task_class="synthesis",
+        context=context,
+        program_id=request.program_id,
         prompt_version=PROMPT_VERSION,
         policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash("|".join(request.evidence_refs)),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
+        schema_version=_OUTPUT_SCHEMA_VERSION,
+        programs_root=programs_root,
+        system_prompt=_load_prompt_template(),
+        user_prompt=_build_user_prompt(request),
+        output_schema_text=(
+            '{"decision": str, "context": str, "options": [...], "recommendation": str, '
+            '"consequences_of_delay": str, "owner": str, "due_date": "YYYY-MM-DD", '
+            '"follow_up_action": str, "evidence_refs": [ref, ...]}'
+        ),
+        request_payload={
+            "decision_text": request.decision_text,
+            "evidence_texts": list(request.evidence_texts),
+            "evidence_refs": list(request.evidence_refs),
+        },
+        deployment_fingerprint=_resolve_model_deployment(client),
+        validator_version=POLICY_VERSION,
+        invoke_provider=call_provider,
+        parse_and_validate=parse_and_validate,
+        serialize_result=lambda raw, _proposal: dict(raw),
+        error_factory=ValueError,
+        raise_on_rejection=False,
+        empty_value=None,
+        provider_error_map=lambda _error: None,
     )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                _build_user_prompt(request),
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens or 1000,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except Exception as error:
-        _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-        return None
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-        return None
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-        return None
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    proposal = _parse_proposal(raw, request=request, ai_run_id=ai_run_id)
     if proposal is None:
-        _discard(ReleaseTerminal.REJECTED, "response missing required fields or failed the text-safety pipeline.")
         return None
-
-    findings = _validate_semantics(proposal, request=request)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    if findings:
-        _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-        return None
-
-    record_ai_release_decision(
-        program_id=program_id, ai_run_id=ai_run_id, terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and governance-decision-brief semantic validation",
-        validator_finding_count=0, programs_root=programs_root,
+    released_run_id = _new_released_run_id(
+        request.program_id,
+        programs_root=programs_root,
+        existing_event_ids=existing_release_event_ids,
     )
-    return proposal
+    return replace(
+        proposal,
+        id=f"governance-decision-{released_run_id}",
+        ai_run_id=released_run_id,
+    )
+
+
+def _new_released_run_id(
+    program_id: str, *, programs_root: Path, existing_event_ids: set[str]
+) -> str:
+    new_events = [
+        event
+        for event in read_events(program_id, programs_root=programs_root)
+        if event.event_id not in existing_event_ids
+    ]
+    run_ids = {
+        event.payload.get("ai_run_id")
+        for event in new_events
+        if event.event_type == "ai.run_lifecycle.v1"
+        and event.payload.get("feature") == _FEATURE
+        and isinstance(event.payload.get("ai_run_id"), str)
+    }
+    release_events = [
+        event
+        for event in new_events
+        if event.event_type == "ai.release_decision.v1"
+        and event.payload.get("ai_run_id") in run_ids
+        and event.payload.get("terminal") == "released"
+        and isinstance(event.payload.get("ai_run_id"), str)
+    ]
+    if len(release_events) != 1:
+        raise StateError("Governance decision brief release identity could not be resolved.")
+    return release_events[0].payload["ai_run_id"]
 
 
 def _validate_semantics(
@@ -320,12 +364,6 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
             return value
     return "unknown"
 
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None
-
-
 def _load_prompt_template() -> str:
     try:
         return load_prompt(PROMPT_VERSION)
@@ -342,4 +380,9 @@ _FALLBACK_PROMPT = (
 )
 
 
-__all__ = ["POLICY_VERSION", "PROMPT_VERSION", "generate_governance_decision_brief"]
+__all__ = [
+    "POLICY_VERSION",
+    "PROMPT_VERSION",
+    "generate_governance_decision_brief",
+    "generate_governance_decision_brief_via_runner",
+]

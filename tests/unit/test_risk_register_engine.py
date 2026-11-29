@@ -10,7 +10,12 @@ from src.core.exceptions import ConfigError
 from src.core.models_v2 import RiskCategory, RiskEntry, RiskImpact, RiskProbability, RiskStatus
 from src.core.risk_register_engine import assess_risk_staleness, compute_risk_score, link_risk_action, load_risk_history, load_risk_register, record_risk_update, save_risk_register
 from src.core.risk_register_engine import compute_risk_delta_preview_hash, preview_risk_upserts_from_signals, upsert_risk_from_signal
-from src.core.program_fact_store import load_program_facts, project_risk_entries
+from src.core.program_fact_store import (
+    ProgramFactInput,
+    ProgramFactStore,
+    load_program_facts,
+    project_risk_entries,
+)
 
 
 def test_load_risk_register_returns_empty_tuple_when_file_absent(tmp_path: Path) -> None:
@@ -606,6 +611,45 @@ def test_link_risk_action_appends_new_action_id(tmp_path: Path) -> None:
 
     assert updated.linked_action_ids == ("action-1", "action-2")
     assert entries[0].linked_action_ids == ("action-1", "action-2")
+
+
+def test_save_risk_register_preserves_active_fact_lineage(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    risk = _risk_entry()
+    save_risk_register("acme", (risk,), programs_root=programs_root)
+    current = load_program_facts(
+        "acme", programs_root=programs_root, fact_types=("risk.entry",)
+    ).facts[0]
+    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+        ProgramFactInput(
+            fact_type=current.fact_type,
+            entity_refs=current.entity_refs,
+            payload=current.payload,
+            source_signal_ids=current.source_signal_ids,
+            precedence=current.precedence,
+            review_state=current.review_state,
+            natural_key=current.natural_key,
+            created_by="test",
+            source_document_key="risk-source",
+            source_hash="risk-hash",
+            evidence_ref="private://risk-register#risk-1",
+        ),
+        recorded_at=datetime(2026, 5, 9, tzinfo=timezone.utc),
+    )
+
+    save_risk_register(
+        "acme",
+        (replace(risk, title="Updated firmware sign-off lag"),),
+        programs_root=programs_root,
+    )
+
+    latest = load_program_facts(
+        "acme", programs_root=programs_root, fact_types=("risk.entry",)
+    ).facts[0]
+    assert latest.source_document_key == "risk-source"
+    assert latest.source_hash == "risk-hash"
+    assert latest.evidence_ref == "private://risk-register#risk-1"
+    assert latest.payload["title"] == "Updated firmware sign-off lag"
 
 
 def _risk_entry(

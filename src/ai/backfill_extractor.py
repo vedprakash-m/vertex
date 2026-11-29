@@ -7,18 +7,22 @@ import re
 from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import run_structured_feature_via_runner
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import TierResult, route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.policy_loader import load_ai_feature_policy
 
 
 PROMPT_VERSION = "backfill_extractor.v1"
 from src.ai.prompt_registry import load_prompt
+POLICY_VERSION = "backfill_extractor.v1"
 _FEATURE = "backfill_extractor"
+_OUTPUT_SCHEMA_VERSION = "1"
 
 
 class BackfillExtractorError(Exception):
@@ -97,31 +101,78 @@ class BackfillExtractor:
     def extract_newsletter(self, source_path: Path) -> ExtractedNewsletterIssue:
         if not source_path.exists() or not source_path.is_file():
             raise BackfillExtractorError(f"Newsletter source not found: {source_path}")
-        if get_ai_mode() == AIMode.DISABLED or self._client is None:
+        if get_ai_mode() in (AIMode.DISABLED, AIMode.OBSERVE_ONLY) or self._client is None:
             return _empty_extracted_issue(source_path)
+        raise BackfillExtractorError(
+            "Structured newsletter extraction is unavailable: this API has no bound program RunnerContext."
+        )
 
+    def extract_newsletter_via_runner(
+        self,
+        source_path: Path,
+        *,
+        context: RunnerContext,
+        program_id: str,
+        programs_root: Path = PROGRAMS_ROOT,
+    ) -> ExtractedNewsletterIssue:
+        """Extract newsletter history through StructuredFeatureRunner."""
+        if not source_path.exists() or not source_path.is_file():
+            raise BackfillExtractorError(f"Newsletter source not found: {source_path}")
+        if get_ai_mode() in (AIMode.DISABLED, AIMode.OBSERVE_ONLY) or self._client is None:
+            return _empty_extracted_issue(source_path)
         system_prompt = _load_prompt()
         normalized_text = _normalize_newsletter_text(source_path)
         user_prompt = _build_user_prompt(source_path=source_path, normalized_text=normalized_text)
-        try:
-            client = self._client
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: client.structured(
-                    system_prompt,
-                    user_prompt,
-                    parser=lambda payload: _parse_extracted_issue(payload=payload, source_path=source_path),
-                    max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                    prompt_version=PROMPT_VERSION,
-                ),
-                policy=load_ai_feature_policy(_FEATURE),
+        policy = load_ai_feature_policy(_FEATURE)
+
+        def call_provider(compiled: Any) -> Any:
+            assert self._client is not None
+            return self._client.structured(
+                compiled.prompt_text,
+                "",
+                parser=lambda payload: payload,
+                max_tokens=policy.max_tokens,
+                prompt_version=PROMPT_VERSION,
             )
-        except AIClientError as error:
-            raise BackfillExtractorError(f"Newsletter extraction failed for {source_path.name}: {error}") from error
-        if outcome.value is None:
-            return _empty_extracted_issue(source_path)
-        return outcome.value
+
+        return (
+            run_structured_feature_via_runner(
+                feature=_FEATURE,
+                task_class="extraction",
+                context=context,
+                program_id=program_id,
+                prompt_version=PROMPT_VERSION,
+                policy_version=POLICY_VERSION,
+                schema_version=_OUTPUT_SCHEMA_VERSION,
+                programs_root=programs_root,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                output_schema_text='Respond with the registered structured newsletter-history JSON schema.',
+                request_payload={
+                    "program_id": program_id,
+                    "source_path": str(source_path),
+                    "newsletter_text": normalized_text,
+                },
+                deployment_fingerprint=_resolve_model_deployment(self._client),
+                validator_version=POLICY_VERSION,
+                invoke_provider=call_provider,
+                parse_and_validate=lambda raw: _parse_extracted_issue(
+                    payload=raw,
+                    source_path=source_path,
+                ),
+                serialize_result=lambda raw, _result: dict(raw),
+                error_factory=BackfillExtractorError,
+                raise_on_rejection=True,
+                provider_error_map=lambda error: (
+                    BackfillExtractorError(
+                        f"Newsletter extraction failed for {source_path.name}: {error}"
+                    )
+                    if isinstance(error, AIClientError)
+                    else error
+                ),
+            )
+            or _empty_extracted_issue(source_path)
+        )
 
     def extract_newsletters(self, source_paths: tuple[Path, ...]) -> tuple[ExtractedNewsletterIssue, ...]:
         return tuple(self.extract_newsletter(path) for path in source_paths)
@@ -149,6 +200,10 @@ def _empty_extracted_issue(source_path: Path) -> ExtractedNewsletterIssue:
         structural_notes=(),
         prompt_version=PROMPT_VERSION,
     )
+
+
+def _resolve_model_deployment(client: LLMProvider) -> str:
+    return getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__
 
 
 def _build_user_prompt(*, source_path: Path, normalized_text: str) -> str:

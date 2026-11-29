@@ -25,9 +25,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai._pipeline import AIPipelineError
+from src.ai.client import AIClientError
 from src.ai.provider import LLMProvider
 from src.ai.prompt_registry import load_prompt
-from src.ai.tiered_router import RouteResult, route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.policy_loader import load_ai_feature_policy
 from src.ai.rev.extractor import ExtractedClaim
 
@@ -92,6 +97,8 @@ class JudgementReport:
     recommendation: str = ""
     quiet_lane_suppressed_count: int = 0  # KI-2: messages where both extractors returned 0 claims
     cache_hits: int = 0  # P2-8: judge-cache hits on this run (0 when caching disabled)
+    judge_available: bool = True
+    unavailable_reasons: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,6 +110,8 @@ class JudgementReport:
             "overall_recall_b": round(self.overall_recall_b, 3),
             "quiet_lane_suppressed_count": self.quiet_lane_suppressed_count,
             "cache_hits": self.cache_hits,
+            "judge_available": self.judge_available,
+            "unavailable_reasons": list(self.unavailable_reasons),
             "recommendation": self.recommendation,
             "messages": [
                 {
@@ -179,6 +188,7 @@ def judge_extractions(
     use_cache: bool = False,
     cache_program_id: str | None = None,
     cache_programs_root: Path | None = None,
+    runner_context: RunnerContext | None = None,
 ) -> JudgementReport:
     """Run LLM-as-judge over all messages, comparing extractor_a vs extractor_b.
 
@@ -209,6 +219,26 @@ def judge_extractions(
     all_recall_b: list[float] = []
     quiet_lane_suppressed = 0
     cache_hits = 0
+    unavailable_reasons: set[str] = set()
+    runner_program_id = cache_program_id or (
+        runner_context.program_id if runner_context is not None else ""
+    )
+    programs_root = cache_programs_root or PROGRAMS_ROOT
+    if runner_context is None and cache_program_id and cache_programs_root is not None:
+        try:
+            runner_context = build_pinned_runner_context(
+                cache_program_id,
+                programs_root=cache_programs_root,
+                caller="vertex-rev-judge",
+                feature=_JUDGE_FEATURE,
+                policy_version=LLM_PROMPT_VERSION,
+            )
+        except (StateError, OSError, ValueError):
+            runner_context = None
+    if runner_context is None:
+        unavailable_reasons.add(
+            "StructuredFeatureRunner execution requires a bound program context."
+        )
 
     for msg in messages:
         mid = msg.get("message_id", "")
@@ -257,30 +287,74 @@ def judge_extractions(
                     ground_truth_hash=gt_hash,
                     programs_root=prog_root,
                 )
-            except Exception:
+            except (
+                AIClientError, AIPipelineError, StateError, OSError,
+                RuntimeError, TypeError, ValueError,
+            ):
                 cached = None
-            if isinstance(cached, dict):
+            if isinstance(cached, dict) and runner_context is not None:
                 raw = cached
                 cache_hits += 1
 
         if not raw:
-            try:
-                _policy = load_ai_feature_policy(_JUDGE_FEATURE)
-                raw_route: RouteResult[dict[str, Any]] = route_through_tiers(
-                    _JUDGE_FEATURE,
-                    deterministic_fn=None,
-                    local_fn=None,
-                    frontier_fn=lambda: client.structured(
-                        load_prompt(LLM_PROMPT_VERSION),
-                        user_prompt,
-                        parser=lambda p: p if isinstance(p, dict) else {},
-                        max_tokens=_policy.max_tokens,
-                        prompt_version=LLM_PROMPT_VERSION,
-                    ),
-                )
-                raw = raw_route.value if raw_route.value is not None else {}
-            except Exception:
+            if runner_context is None:
                 raw = {}
+            else:
+                try:
+                    _policy = load_ai_feature_policy(_JUDGE_FEATURE)
+
+                    def call_provider(compiled: Any) -> Any:
+                        return client.structured(
+                            compiled.prompt_text,
+                            "",
+                            parser=lambda payload: payload if isinstance(payload, dict) else {},
+                            max_tokens=_policy.max_tokens,
+                            prompt_version=LLM_PROMPT_VERSION,
+                        )
+
+                    released = run_structured_feature_via_runner(
+                        feature=_JUDGE_FEATURE,
+                        task_class="evaluation",
+                        context=runner_context,
+                        program_id=runner_program_id or None,
+                        prompt_version=LLM_PROMPT_VERSION,
+                        policy_version=LLM_PROMPT_VERSION,
+                        schema_version="1",
+                        programs_root=programs_root,
+                        system_prompt=load_prompt(LLM_PROMPT_VERSION),
+                        user_prompt=user_prompt,
+                        output_schema_text=(
+                            'Respond with JSON: {"extractor_a": object, "extractor_b": object, '
+                            '"ground_truth_coverage": [object], "summary": str}.'
+                        ),
+                        request_payload={
+                            "program_id": runner_program_id,
+                            "message_id": mid,
+                            "user_prompt": user_prompt,
+                        },
+                        deployment_fingerprint=str(
+                            getattr(client, "deployment", None)
+                            or getattr(client, "model", None)
+                            or type(client).__name__
+                        ),
+                        validator_version=LLM_PROMPT_VERSION,
+                        invoke_provider=call_provider,
+                        parse_and_validate=lambda payload: dict(payload),
+                        serialize_result=lambda payload, _validated: dict(payload),
+                        error_factory=RuntimeError,
+                        raise_on_rejection=False,
+                        empty_value=None,
+                    )
+                    raw = released if isinstance(released, dict) else {}
+                    if not isinstance(released, dict):
+                        unavailable_reasons.add(
+                            f"StructuredFeatureRunner did not release a judgement for {mid or 'message'}."
+                        )
+                except Exception:
+                    unavailable_reasons.add(
+                        f"StructuredFeatureRunner execution failed closed for {mid or 'message'}."
+                    )
+                    raw = {}
             # Persist the verdict for reuse (best-effort).
             if cache_enabled and raw:
                 try:
@@ -321,6 +395,12 @@ def judge_extractions(
         prec_b=overall_prec_b,
         recall_b=overall_recall_b,
     )
+    judge_available = not unavailable_reasons and bool(message_judgements)
+    if unavailable_reasons:
+        recommendation = (
+            "Judge unavailable — deterministic and pre-labelled evidence remains; "
+            "no extractor authority change is recommended."
+        )
 
     return JudgementReport(
         extractor_a_name=extractor_a_name,
@@ -333,6 +413,8 @@ def judge_extractions(
         recommendation=recommendation,
         quiet_lane_suppressed_count=quiet_lane_suppressed,
         cache_hits=cache_hits,
+        judge_available=judge_available,
+        unavailable_reasons=tuple(sorted(unavailable_reasons)),
     )
 
 

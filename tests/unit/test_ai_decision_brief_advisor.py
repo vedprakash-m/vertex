@@ -13,6 +13,7 @@ from src.ai.decision_brief_advisor import (
     advise_on_decision_brief,
     advise_on_decision_brief_via_context_gateway,
 )
+from src.ai.client import AIClientError
 from src.ai.prompt_registry import PromptRegistryError
 from src.core.decision_brief_engine import DecisionBrief, DecisionItem, DecisionSignal
 
@@ -64,6 +65,7 @@ class _FakeClient:
         self.response = response
         self.error = error
         self.calls = 0
+        self.last_system: str | None = None
         self.last_user: str | None = None
 
     def chat(self, system: str, user: str, *, max_tokens: int = 800, prompt_version: str | None = None) -> str:
@@ -79,6 +81,7 @@ class _FakeClient:
         prompt_version: str | None = None,
     ) -> Any:
         self.calls += 1
+        self.last_system = system
         self.last_user = user
         if self.error is not None:
             raise self.error
@@ -217,8 +220,8 @@ def test_advise_on_decision_brief_baseline_prompt_includes_program_synthesis_con
 
     advise_on_decision_brief(client=client, brief=_brief(_item()), program_id="acme", programs_root=tmp_path)
 
-    assert client.last_user is not None
-    assert "Vendor delay risk." in client.last_user
+    assert client.last_system is not None
+    assert "Vendor delay risk." in client.last_system
 
 
 def test_context_gateway_happy_path_populates_advice(tmp_path: Path) -> None:
@@ -322,6 +325,40 @@ def test_advise_on_decision_brief_different_items_do_not_hit_the_cache(tmp_path:
     )
 
     assert client.calls == 2
+
+
+def test_advise_on_decision_brief_preserves_released_item_when_later_item_fails(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from src.ai.decision_brief_advisor import DecisionAdvice
+
+    outcomes = iter((
+        DecisionAdvice(verdict="ACCEPT", reasoning="released", suggested_text=None),
+        AIClientError("preflight failed"),
+    ))
+
+    def run_once(**kwargs):
+        del kwargs
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(
+        "src.ai.decision_brief_advisor.run_structured_feature_via_runner",
+        run_once,
+    )
+
+    result = advise_on_decision_brief(
+        client=_FakeClient(response=_valid_response()),
+        brief=_brief(_item(section_id="risks"), _item(section_id="dependencies")),
+        program_id="acme",
+        programs_root=tmp_path,
+    )
+
+    assert result.ai_enriched is True
+    assert result.items[0].verdict == "ACCEPT"
+    assert result.items[1].verdict is None
 
 
 def test_advise_on_decision_brief_oversized_request_is_discarded_gracefully(tmp_path: Path) -> None:

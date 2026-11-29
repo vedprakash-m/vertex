@@ -31,6 +31,7 @@ def compute_and_persist_plane1_changes(
     gathered_at: datetime,
     *,
     correlation_id: str = "",
+    gather_run_id: str | None = None,
 ) -> None:
     _compute_and_persist_plane1_changes(
         program_id,
@@ -50,6 +51,7 @@ def compute_and_persist_plane1_changes(
         persist_program_fact_snapshot=persist_program_fact_snapshot,
         write_plane1_last_seen=write_plane1_last_seen,
         correlation_id=correlation_id,
+        gather_run_id=gather_run_id,
     )
 
 
@@ -59,6 +61,7 @@ def run_state_write_stage(stage_input: StateWriteStageInput) -> StateWriteStageR
         stage_input.programs_root,
         stage_input.gathered_at,
         correlation_id=stage_input.correlation_id,
+        gather_run_id=stage_input.gather_run_id,
     )
 
     write_gather_state(

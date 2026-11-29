@@ -353,7 +353,7 @@ def test_run_catchup_preserves_distinct_workiq_diagnostics(
         def __init__(self) -> None:
             records = [
                 None,
-                {"id": "private-time", "subject": "Private subject", "receivedDateTime": "invalid"},
+                {"id": "turn1search42", "subject": "Private subject", "receivedDateTime": "invalid"},
                 {"receivedDateTime": "2026-10-24T09:00:00Z"},
             ]
             if include_valid:
@@ -457,7 +457,7 @@ def test_run_catchup_hides_unstructured_query_names_from_diagnostic_summaries(
     )
     signal, = read_signals("fixture", programs_root=programs_root)
     assert signal.metadata is not None
-    assert "private-lane" in signal.metadata["error"]
+    assert "private-lane" not in signal.metadata["error"]
     assert signal.text == "WorkIQ: 1 inspected record occurrence(s) quarantined."
     assert result.result.catchup_events[0].summary == signal.text
     for output in (result.result.new_signal_summaries[0], render_catchup_banner(result),

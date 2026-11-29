@@ -517,6 +517,14 @@ def _extract_per_thread_evidence(
             f" [WorkIQ: {retrieval.rejected_source_time_count} inspected record occurrence(s) rejected for missing or invalid source time]",
             err=True,
         )
+    retained_unknown_source_time_count = getattr(
+        retrieval, "retained_unknown_source_time_count", 0
+    )
+    if retained_unknown_source_time_count:
+        typer.echo(
+            f" [WorkIQ: retained {retained_unknown_source_time_count} native-identity record(s) with unknown source time]",
+            err=True,
+        )
     if retrieval.rejected_invalid_record_count:
         typer.echo(
             f" [WorkIQ: {retrieval.rejected_invalid_record_count} inspected record occurrence(s) rejected for malformed or unsafe content]",
@@ -568,6 +576,7 @@ def _extract_per_thread_evidence(
         evidences.append(evidence)
     return tuple(evidences), bool(
         retrieval.rejected_identity_count or retrieval.rejected_source_time_count
+        or retained_unknown_source_time_count
         or retrieval.rejected_invalid_record_count or not retrieval.response_usable
         or empty_unverified or getattr(retrieval, "budget_exhausted", False)
     )

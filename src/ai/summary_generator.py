@@ -7,23 +7,14 @@ from typing import Any, Callable, Protocol, cast
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
-from src.ai._runner_bridge import run_structured_feature_via_runner
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext
 from src.ai.structured_feature_runner import RunnerContext
-from src.ai.tiered_router import TierResult, route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.models_v2 import Program, Signal, Workstream
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
 from src.core.summary_store import summary_word_count
 from src.core.trajectory_analyzer import DriftPattern
 from src.core.policy_loader import load_ai_feature_policy
@@ -80,7 +71,7 @@ class SummaryGenerator:
         budget_usd = 0.5
         if program.ai is not None:
             temperature = program.ai.temperature or temperature
-            budget_usd = program.ai.budget_usd_per_run
+            budget_usd = program.ai.effective_budget_usd_per_feature
         deployments = resolve_ai_deployments_for_feature(
             feature_name=_FEATURE,
             primary_candidates=(
@@ -118,147 +109,36 @@ class SummaryGenerator:
         drift_patterns: tuple[DriftPattern, ...],
         programs_root: Path = PROGRAMS_ROOT,
     ) -> RollingSummaryDraft | None:
-        """Runs the same AISchemaGateway/QG-29 safety lifecycle established
-        by ``risk_proposal_generator.py`` (ADF-W5.1, P7): bounds-checked
-        request/response payloads, the five ``AIRunState`` transitions, a
-        semantic validator over the parsed summary, and a durable QG-29
-        terminal release decision recorded before any caller may consume the
-        result. Preserves this feature's existing raise-on-rejection
-        contract (``SummaryGeneratorError``) rather than switching to the
-        newer generators' return-``None``-on-rejection convention, since
-        ``summarize.py``'s CLI already depends on a hard failure surfacing a
-        clear operator-facing error for a genuinely malformed AI response."""
+        """Generate a rolling summary through the governed runner."""
         if get_ai_mode() == AIMode.DISABLED or self._client is None:
             return None
         if not signals and not drift_patterns and not (prior_summary and prior_summary.strip()):
             return None
 
-        ai_run_id = new_ai_run_id()
-        program_id = program.id
-
-        def _lifecycle(state: AIRunState) -> None:
-            record_ai_run_lifecycle(
-                program_id=program_id,
-                ai_run_id=ai_run_id,
+        try:
+            context = build_pinned_runner_context(
+                program.id,
+                programs_root=programs_root,
+                caller="vertex-summary-generator",
                 feature=_FEATURE,
-                state=state,
-                prompt_version=PROMPT_VERSION,
                 policy_version=POLICY_VERSION,
+            )
+        except StateError as error:
+            raise SummaryGeneratorError(f"Rolling summary runner identity could not be pinned: {error}") from error
+        try:
+            return self.generate_via_runner(
+                context=context,
+                program=program,
+                workstream=workstream,
+                prior_summary=prior_summary,
+                signals=signals,
+                drift_patterns=drift_patterns,
                 programs_root=programs_root,
             )
-
-        def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> None:
-            record_ai_release_decision(
-                program_id=program_id,
-                ai_run_id=ai_run_id,
-                terminal=terminal,
-                reason=reason,
-                validator_finding_count=finding_count,
-                programs_root=programs_root,
-            )
-
-        _lifecycle(AIRunState.PLANNED)
-
-        request_payload = {
-            "program_id": program.id,
-            "workstream_id": workstream.id,
-            "prior_summary": prior_summary or "",
-            "signal_texts": [signal.text for signal in signals],
-            "signal_refs": [ref for signal in signals for ref in signal.entity_refs],
-            "drift_pattern_ids": [pattern.work_item_id for pattern in drift_patterns],
-            "drift_pattern_details": [pattern.detail for pattern in drift_patterns],
-        }
-        try:
-            validate_bounded_payload(request_payload)
-        except SchemaGatewayError as error:
-            reason = f"AISchemaGateway rejected the outbound request: {error}"
-            _discard(ReleaseTerminal.DISCARDED, reason)
-            raise SummaryGeneratorError(reason) from error
-
-        _lifecycle(AIRunState.REQUESTED)
-
-        system_prompt = _load_prompt()
-        user_prompt = _build_user_prompt(
-            program=program,
-            workstream=workstream,
-            prior_summary=prior_summary,
-            signals=signals,
-            drift_patterns=drift_patterns,
-        )
-        policy = load_ai_feature_policy(_FEATURE)
-        cache_key = AIResultCacheKey(
-            program_id=program_id,
-            feature=_FEATURE,
-            canonical_input_hash=canonical_input_hash(user_prompt),
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            model_deployment=_resolve_model_deployment(self._client),
-            context_manifest_hash=canonical_input_hash(
-                "|".join(ref for signal in signals for ref in signal.entity_refs)
-            ),
-            output_schema_version=_OUTPUT_SCHEMA_VERSION,
-        )
-        try:
-            client = self._client
-            raw = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: client.structured(
-                    system_prompt,
-                    user_prompt,
-                    parser=lambda payload: payload,
-                    max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                    prompt_version=PROMPT_VERSION,
-                ),
-                policy=policy,
-                cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-                cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-            ).value
-        except AIClientError as error:
-            _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-            raise SummaryGeneratorError(f"Rolling summary generation failed: {error}") from error
-
-        _lifecycle(AIRunState.RESPONDED)
-
-        try:
-            validate_bounded_payload(raw)
-        except SchemaGatewayError as error:
-            reason = f"AISchemaGateway rejected the response: {error}"
-            _discard(ReleaseTerminal.REJECTED, reason)
-            raise SummaryGeneratorError(reason) from error
-
-        _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-        try:
-            text = _parse_generated_summary_text(cast(dict[str, object], raw))
         except SummaryGeneratorError as error:
-            _discard(ReleaseTerminal.REJECTED, str(error))
+            if str(error) == "summary_generator response payload must be an object.":
+                raise SummaryGeneratorError("Rolling summary payload must be an object.") from error
             raise
-
-        try:
-            processed = process_generated_text(text)
-        except AIPipelineError as error:
-            _discard(ReleaseTerminal.REJECTED, str(error))
-            raise SummaryGeneratorError(str(error)) from error
-        text = processed.text
-        if not text:
-            _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-            _discard(ReleaseTerminal.REJECTED, "processed text pipeline produced empty output.")
-            return None
-
-        findings = _validate_semantics(text, signals=signals, drift_patterns=drift_patterns)
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-        if findings:
-            _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-            raise SummaryGeneratorError("; ".join(findings))
-
-        _discard(
-            ReleaseTerminal.RELEASED,
-            "passed AISchemaGateway bounds and rolling-summary semantic validation",
-        )
-        word_count = summary_word_count(text)
-        return RollingSummaryDraft(text=text, prompt_version=PROMPT_VERSION, word_count=word_count)
 
     def generate_via_runner(
         self,
@@ -493,8 +373,3 @@ def _resolve_model_deployment(client: _StructuredProvider) -> str:
         if isinstance(value, str) and value:
             return value
     return "unknown"
-
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None

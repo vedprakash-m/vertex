@@ -55,7 +55,11 @@ def run_decision_doctor(
     stale_proposal_count = 0
     overdue_review_count = 0
     for entry in decisions:
-        if entry.decided_by not in owner_aliases:
+        if entry.decided_by is None:
+            missing_proposal_owner = entry.status.value != "proposed"
+        else:
+            missing_proposal_owner = entry.decided_by not in owner_aliases
+        if missing_proposal_owner:
             problems.append(f"Unknown decided_by '{entry.decided_by}' referenced by decision '{entry.id}'.")
         if entry.workstream_id is not None and entry.workstream_id not in workstream_ids:
             problems.append(f"Unknown workstream_id '{entry.workstream_id}' referenced by decision '{entry.id}'.")

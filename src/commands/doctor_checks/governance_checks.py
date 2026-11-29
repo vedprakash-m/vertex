@@ -52,6 +52,7 @@ def run_config_governance_check(
             expected_minor=0,
             required=False,
             missing_detail="slice_contracts.yaml absent.",
+            compatible_versions=("1.1",),
         ),
         "chapter_contract": assess_schema_version(
             chapter_contract_path,
@@ -114,6 +115,7 @@ def assess_schema_version(
     expected_minor: int,
     required: bool,
     missing_detail: str | None = None,
+    compatible_versions: tuple[str, ...] = (),
 ) -> SchemaVersionAssessment:
     if not path.exists():
         if required:
@@ -141,6 +143,12 @@ def assess_schema_version(
         return SchemaVersionAssessment(
             "fail",
             f"{path} declares schema_version {version}; expected major version {expected_major}.x (baseline {expected}).",
+            version,
+        )
+    if version in compatible_versions:
+        return SchemaVersionAssessment(
+            "ok",
+            f"{path} schema_version {version} is supported (baseline {expected}).",
             version,
         )
     if minor != expected_minor:

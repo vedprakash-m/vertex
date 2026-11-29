@@ -2,16 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
-from src.ai._runner_bridge import run_structured_feature_via_runner
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai.client import AIClientError
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
-from src.ai.tiered_router import TierResult, route_through_tiers
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.context_budget import estimate_tokens
 from src.core.context_compiler import (
     ContentOrigin,
@@ -24,13 +22,7 @@ from src.core.context_compiler import (
 from src.core.decision_brief_engine import DecisionBrief, DecisionItem, DecisionSignal
 from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.policy_loader import load_ai_feature_policy
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
+from src.core.exceptions import ConfigError, StateError
 
 
 PROMPT_VERSION = "decision_brief_advisor.v1"
@@ -90,48 +82,27 @@ def _program_synthesis_context_lines(
 
 def advise_on_decision_brief(
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     brief: DecisionBrief,
     program_id: str,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> DecisionBrief:
-    """Return a new brief with verdict/reasoning/suggested_text populated on each item.
-
-    Runs the same AISchemaGateway/QG-29 safety lifecycle established by
-    ``risk_proposal_generator.py`` (ADF-W5.1, P7): bounds-checked
-    request/response payloads, the five ``AIRunState`` transitions, cache
-    wiring via ``AIResultCacheKey``, and a durable QG-29 terminal release
-    decision recorded per item before its advice may be consumed.
-    ``_parse_advice`` already tolerates any malformed response by
-    defaulting to a ``DEFER`` verdict rather than raising, so there is no
-    separate semantic-rejection path here beyond AISchemaGateway's bounds
-    checks -- unlike ``synthesizer.py``'s hard-fail contract, this
-    feature's existing per-item graceful degrade (``_advise_on_item``
-    catches any failure and leaves the item unchanged) is preserved
-    unchanged, matching the same reasoning as ``anticipation_engine.py``'s
-    migration."""
-    prompt_template = _load_prompt_template()
-    enriched_items: list[DecisionItem] = []
-    for item in brief.items:
-        advice = _advise_on_item(
-            client=client,
-            item=item,
-            prompt_template=prompt_template,
-            program_id=program_id,
-            programs_root=programs_root,
-        )
-        if advice is not None:
-            enriched_items.append(
-                replace(
-                    item,
-                    verdict=advice.verdict,
-                    verdict_reasoning=advice.reasoning,
-                    suggested_text=advice.suggested_text,
-                )
-            )
-        else:
-            enriched_items.append(item)
-    return replace(brief, items=tuple(enriched_items), ai_enriched=True)
+    """Populate decision advice through the governed structured-feature runner."""
+    resolved_context = context or build_pinned_runner_context(
+        program_id,
+        programs_root=programs_root,
+        caller="decision-brief-advisor",
+        feature=_FEATURE,
+        policy_version=POLICY_VERSION,
+    )
+    return advise_on_decision_brief_via_runner(
+        context=resolved_context,
+        client=client,
+        brief=brief,
+        program_id=program_id,
+        programs_root=programs_root,
+    )
 
 
 def advise_on_decision_brief_via_runner(
@@ -171,33 +142,36 @@ def advise_on_decision_brief_via_runner(
                 prompt_version=PROMPT_VERSION,
             )
 
-        advice = run_structured_feature_via_runner(
-            feature=_FEATURE,
-            task_class="classification",
-            context=context,
-            program_id=program_id,
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            schema_version=_OUTPUT_SCHEMA_VERSION,
-            programs_root=programs_root,
-            system_prompt=prompt_template,
-            user_prompt=user_prompt,
-            output_schema_text=_CONTEXT_OUTPUT_SCHEMA_TEXT,
-            request_payload=request_payload,
-            deployment_fingerprint=_resolve_model_deployment(client),
-            validator_version=POLICY_VERSION,
-            invoke_provider=call_provider,
-            parse_and_validate=_parse_advice,
-            serialize_result=lambda _raw, val: {
-                "verdict": val.verdict,
-                "reasoning": val.reasoning,
-                "suggested_text": val.suggested_text,
-            },
-            error_factory=ValueError,
-            raise_on_rejection=False,
-            empty_value=None,
-            provider_error_map=lambda _err: None,
-        )
+        try:
+            advice = run_structured_feature_via_runner(
+                feature=_FEATURE,
+                task_class="classification",
+                context=context,
+                program_id=program_id,
+                prompt_version=PROMPT_VERSION,
+                policy_version=POLICY_VERSION,
+                schema_version=_OUTPUT_SCHEMA_VERSION,
+                programs_root=programs_root,
+                system_prompt=prompt_template,
+                user_prompt=user_prompt,
+                output_schema_text=_CONTEXT_OUTPUT_SCHEMA_TEXT,
+                request_payload=request_payload,
+                deployment_fingerprint=_resolve_model_deployment(client),
+                validator_version=POLICY_VERSION,
+                invoke_provider=call_provider,
+                parse_and_validate=_parse_advice,
+                serialize_result=lambda _raw, val: {
+                    "verdict": val.verdict,
+                    "reasoning": val.reasoning,
+                    "suggested_text": val.suggested_text,
+                },
+                error_factory=ValueError,
+                raise_on_rejection=False,
+                empty_value=None,
+                provider_error_map=lambda _err: None,
+            )
+        except AIClientError:
+            advice = None
         if advice is not None:
             enriched_items.append(
                 replace(
@@ -212,110 +186,9 @@ def advise_on_decision_brief_via_runner(
     return replace(brief, items=tuple(enriched_items), ai_enriched=True)
 
 
-def _advise_on_item(
-    *,
-    client: LLMProvider,
-    item: DecisionItem,
-    prompt_template: str,
-    program_id: str,
-    programs_root: Path,
-) -> DecisionAdvice | None:
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> None:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
-            programs_root=programs_root,
-        )
-
-    try:
-        _lifecycle(AIRunState.PLANNED)
-
-        supplemental_context = _program_synthesis_context_lines(program_id, programs_root)
-        request_payload = {
-            "program_id": program_id,
-            "section_id": item.section_id,
-            "current_text": item.current_text,
-            "evidence_delta_lines": list(item.evidence_delta_lines),
-            "top_signal_texts": [signal.text for signal in item.top_signals],
-            "kpi_summary": item.kpi_summary or "",
-            "vitality_summary": item.vitality_summary,
-            "stale_claims": list(item.stale_claims),
-            "proposed_text": item.proposed_text or "",
-            "supplemental_context": list(supplemental_context),
-        }
-        try:
-            validate_bounded_payload(request_payload)
-        except SchemaGatewayError as error:
-            _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-            return None
-
-        _lifecycle(AIRunState.REQUESTED)
-
-        user_prompt = _build_user_prompt(item, supplemental_context=supplemental_context)
-        policy = load_ai_feature_policy(_FEATURE)
-        cache_key = AIResultCacheKey(
-            program_id=program_id,
-            feature=_FEATURE,
-            canonical_input_hash=canonical_input_hash(user_prompt),
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            model_deployment=_resolve_model_deployment(client),
-            context_manifest_hash=canonical_input_hash(item.section_id),
-            output_schema_version=_OUTPUT_SCHEMA_VERSION,
-        )
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                user_prompt,
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-
-        _lifecycle(AIRunState.RESPONDED)
-
-        try:
-            validate_bounded_payload(raw)
-        except SchemaGatewayError as error:
-            _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-            return None
-
-        _lifecycle(AIRunState.SCHEMA_VALIDATED)
-        advice = _parse_advice(cast(dict[str, Any], raw))
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-        _discard(ReleaseTerminal.RELEASED, "passed AISchemaGateway bounds and decision-advice parsing")
-        return advice
-    except Exception:
-        # Preserves this feature's existing fully-graceful degrade: any
-        # unexpected failure (provider error, cache I/O, etc.) yields no
-        # advice for this item rather than dropping the whole brief.
-        return None
-
-
 def advise_on_decision_brief_via_context_gateway(
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     brief: DecisionBrief,
     program_id: str,
@@ -330,12 +203,24 @@ def advise_on_decision_brief_via_context_gateway(
     before ``_parse_advice`` runs. Not wired into any production command --
     only the blind A/B comparison harness (``src/commands/decision_brief_pilot.py``)
     calls this, pending real evidence before any production swap."""
+    resolved_context = context or build_pinned_runner_context(
+        program_id,
+        programs_root=programs_root,
+        caller="decision-brief-advisor-context-gateway",
+        feature=_FEATURE,
+        policy_version=POLICY_VERSION,
+    )
     prompt_template = _load_prompt_template()
     enriched_items: list[DecisionItem] = []
     for item in brief.items:
         advice = _advise_on_item_via_context_gateway(
-            client=client, item=item, prompt_template=prompt_template,
-            program_id=program_id, edition_id=brief.edition_name, programs_root=programs_root,
+            context=resolved_context,
+            client=client,
+            item=item,
+            prompt_template=prompt_template,
+            program_id=program_id,
+            edition_id=brief.edition_name,
+            programs_root=programs_root,
         )
         if advice is not None:
             enriched_items.append(
@@ -353,6 +238,7 @@ def advise_on_decision_brief_via_context_gateway(
 
 def _advise_on_item_via_context_gateway(
     *,
+    context: RunnerContext,
     client: LLMProvider,
     item: DecisionItem,
     prompt_template: str,
@@ -376,7 +262,7 @@ def _advise_on_item_via_context_gateway(
     )
     validation_context = ValidationContext(
         program_id=program_id,
-        run_id=new_ai_run_id(),
+        run_id=context.run_id,
         execution_mode="advisory",
         classification="internal",
     )
@@ -387,30 +273,56 @@ def _advise_on_item_via_context_gateway(
     except ContextCompileRejected:
         return None
 
+    policy = load_ai_feature_policy(_FEATURE)
+
+    def call_provider(compiled_context: Any) -> Any:
+        return client.structured(
+            _CONTEXT_GATEWAY_SYSTEM,
+            compiled_context.prompt_text,
+            parser=lambda payload: payload,
+            max_tokens=policy.max_tokens,
+            prompt_version=PROMPT_VERSION,
+        )
+
     try:
-        return route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                _CONTEXT_GATEWAY_SYSTEM,
-                compiled.prompt_text,
-                parser=_parse_advice_with_gateway,
-                max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=load_ai_feature_policy(_FEATURE),
-        ).value
-    except Exception:
+        return run_structured_feature_via_runner(
+            feature=_FEATURE,
+            task_class="classification",
+            context=context,
+            program_id=program_id,
+            prompt_version=PROMPT_VERSION,
+            policy_version=POLICY_VERSION,
+            schema_version=_OUTPUT_SCHEMA_VERSION,
+            programs_root=programs_root,
+            system_prompt=_CONTEXT_GATEWAY_SYSTEM,
+            user_prompt=compiled.prompt_text,
+            output_schema_text=_CONTEXT_OUTPUT_SCHEMA_TEXT,
+            request_payload={
+                "program_id": program_id,
+                "section_id": item.section_id,
+                "current_text": item.current_text,
+                "evidence_delta_lines": list(item.evidence_delta_lines),
+                "top_signal_texts": [signal.text for signal in item.top_signals],
+                "stale_claims": list(item.stale_claims),
+            },
+            deployment_fingerprint=_resolve_model_deployment(client),
+            validator_version=f"{POLICY_VERSION}:context-gateway",
+            invoke_provider=call_provider,
+            parse_and_validate=_parse_advice_with_gateway,
+            serialize_result=lambda raw, _advice: dict(raw),
+            error_factory=ValueError,
+            raise_on_rejection=False,
+            empty_value=None,
+            provider_error_map=lambda _error: None,
+        )
+    except (
+        AIClientError, AIPipelineError, ConfigError, StateError, OSError,
+        RuntimeError, TypeError, ValueError,
+    ):
         return None
 
 
 def _parse_advice_with_gateway(raw: dict[str, Any]) -> DecisionAdvice | None:
-    """AISchemaGateway bounds check (ADF-W2.8) ahead of the same
-    ``_parse_advice`` semantic parsing the baseline path uses."""
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError:
-        return None
     return _parse_advice(raw)
 
 
@@ -594,8 +506,3 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
         if isinstance(value, str) and value:
             return value
     return "unknown"
-
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None

@@ -101,7 +101,7 @@ def test_rev_run_workiq_uses_bounded_rev_ports_and_preserves_lineage(
     assert result.exit_code == 0, result.output
     report, _ = json.JSONDecoder().raw_decode(result.output)
     assert report["enumerated"] == report["hydrated"] == report["processed_successfully"] == 1
-    assert report["candidates_staged"] == 1
+    assert report["candidates_staged"] == 1, json.dumps(report, indent=2)
     assert len(bridge.calls) == 1
     candidate = load_pending_candidates("demo", programs_root=tmp_path / "programs")[0]
     assert candidate.pipeline == "rev_workiq"
@@ -330,7 +330,8 @@ def test_rev_run_reports_workiq_time_rejections_alongside_valid_evidence(
     def mixed(question: str, **kwargs):
         payload = _WorkIQBridge().ask_workiq(question, **kwargs)
         invalid = dict(payload["emails"][0])
-        invalid["id"] = "invalid-time-message"
+        invalid["id"] = "turn1search99"
+        invalid["conversationId"] = "turn2search99"
         invalid.pop("receivedDateTime")
         payload["emails"].insert(0, invalid)
         return payload
@@ -355,7 +356,7 @@ def test_rev_run_reports_workiq_time_rejections_alongside_valid_evidence(
     assert result.exit_code == 1, result.output
     report, _ = json.JSONDecoder().raw_decode(result.output)
     assert report["enumerated"] == 1
-    assert report["candidates_staged"] == 1
+    assert report["candidates_staged"] == 1, json.dumps(report, indent=2)
     assert report["stop_reason"] == "unqualified_source_time:1"
     last_cycle = json.loads(
         (tmp_path / "programs" / "demo" / "_rev" / "last_cycle.json").read_text(encoding="utf-8")

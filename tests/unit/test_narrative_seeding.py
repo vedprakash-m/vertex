@@ -52,6 +52,27 @@ def test_explicit_published_sync_preserves_selected_local_fallback(tmp_path) -> 
     assert not reports.exists()
 
 
+def test_unresolved_scaffold_scan_ignores_removed_sections(tmp_path) -> None:
+    from tests.unit.test_narrative_store import _selected_artifact_root
+    from src.core import narrative_store as store
+
+    root = _selected_artifact_root(tmp_path)
+    reports = tmp_path / "reports"
+    store.write_narrative_section(
+        "fixture_weekly", 2, "removed", "[Your narrative here]",
+        reports, programs_root=root,
+    )
+    store.write_narrative_section(
+        "fixture_weekly", 2, "active", "[Your narrative here]",
+        reports, programs_root=root,
+    )
+
+    assert store.find_unresolved_scaffold_placeholders(
+        "fixture_weekly", 2, reports, programs_root=root,
+        removed_sections={"removed"},
+    ) == {"ws_active.md": ("[Your narrative here]",)}
+
+
 def test_generate_report_draft_seeds_narratives_from_trusted_prior_issue(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     archive_root = tmp_path / "archive"

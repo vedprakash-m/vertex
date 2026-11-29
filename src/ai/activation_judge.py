@@ -35,7 +35,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.ai._pipeline import process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai.client import AIClientError
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import ConfigError, StateError
 
 log = logging.getLogger(__name__)
 
@@ -273,6 +278,8 @@ def assess_activation(
     git_sha: str,
     target_gates: tuple[str, ...] | None = None,
     flip_family: str | None = None,
+    programs_root: Path = PROGRAMS_ROOT,
+    runner_context: RunnerContext | None = None,
 ) -> JudgeReport:
     """Run the deep-expertise judge over the activation evidence.
 
@@ -294,28 +301,83 @@ def assess_activation(
         return _unavailable_report(checks, git_sha, judge_model, flip_family)
 
     try:
-        from src.ai.tiered_router import RouteResult, route_through_tiers
         from src.core.policy_loader import load_ai_feature_policy
 
         policy = load_ai_feature_policy(_ACTIVATION_JUDGE_FEATURE)
-        route_result: RouteResult[dict[str, Any]] = route_through_tiers(
-            _ACTIVATION_JUDGE_FEATURE,
-            deterministic_fn=None,
-            local_fn=None,
-            frontier_fn=lambda: client.structured(
-                system_prompt,
-                user_prompt,
-                parser=lambda p: p if isinstance(p, dict) else {},
+        program_id = str(activation_report.get("program", "")).strip()
+        if not program_id:
+            return _unavailable_report(
+                checks,
+                git_sha,
+                judge_model,
+                flip_family,
+                reason="Runner execution requires activation_report.program.",
+            )
+        context = runner_context
+        if context is None:
+            context = build_pinned_runner_context(
+                program_id,
+                programs_root=programs_root,
+                caller="vertex-activation-judge",
+                feature=_ACTIVATION_JUDGE_FEATURE,
+                policy_version=JUDGE_PROMPT_VERSION,
+            )
+
+        def call_provider(compiled: Any) -> Any:
+            return client.structured(
+                compiled.prompt_text,
+                "",
+                parser=lambda payload: payload,
                 max_tokens=policy.max_tokens,
                 prompt_version=JUDGE_PROMPT_VERSION,
+            )
+
+        raw = run_structured_feature_via_runner(
+            feature=_ACTIVATION_JUDGE_FEATURE,
+            task_class="evaluation",
+            context=context,
+            program_id=program_id,
+            prompt_version=JUDGE_PROMPT_VERSION,
+            policy_version=JUDGE_PROMPT_VERSION,
+            schema_version="1",
+            programs_root=programs_root,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            output_schema_text=(
+                'Respond with JSON: {"verdicts": [...], "sequence_recommendation": [str], '
+                '"human_decisions": [str], "summary": str}.'
             ),
+            request_payload={"program_id": program_id, "user_prompt": user_prompt},
+            deployment_fingerprint=str(
+                getattr(client, "deployment", None)
+                or getattr(client, "model", None)
+                or type(client).__name__
+            ),
+            validator_version=JUDGE_PROMPT_VERSION,
+            invoke_provider=call_provider,
+            parse_and_validate=_scrub_judge_response,
+            serialize_result=lambda payload, _validated: dict(payload),
+            error_factory=RuntimeError,
+            raise_on_rejection=False,
+            empty_value=None,
         )
-        raw = route_result.value if route_result.value is not None else {}
-        raw = raw if isinstance(raw, dict) else {}
-        raw = _scrub_judge_response(raw)
-    except Exception:
+        if raw is None:
+            return _unavailable_report(
+                checks,
+                git_sha,
+                judge_model,
+                flip_family,
+                reason="StructuredFeatureRunner abstained, blocked, or rejected the judge response.",
+            )
+    except (AIClientError, AIPipelineError, ConfigError, StateError, OSError, RuntimeError, TypeError, ValueError):
         log.warning("activation judge LLM call failed — returning JUDGE_UNAVAILABLE", exc_info=True)
-        return _unavailable_report(checks, git_sha, judge_model, flip_family)
+        return _unavailable_report(
+            checks,
+            git_sha,
+            judge_model,
+            flip_family,
+            reason="StructuredFeatureRunner execution was unavailable.",
+        )
 
     verdicts, sequence, human, summary = parse_judge_response(raw)
     # Guarantee every requested gate has a verdict; fill gaps as FAIL
@@ -345,6 +407,7 @@ def _unavailable_report(
     git_sha: str,
     judge_model: str,
     flip_family: str | None,
+    reason: str | None = None,
 ) -> JudgeReport:
     """Fail-closed: every gate is JUDGE_UNAVAILABLE, deterministic finding preserved."""
     verdicts = tuple(
@@ -370,6 +433,7 @@ def _unavailable_report(
             "JUDGE_UNAVAILABLE — the LLM judge could not run (no "
             "VERTEX_AI_JUDGE_DEPLOYMENT, offline, or budget exceeded). "
             "Deterministic findings preserved; no gate was judged by the LLM."
+            + (f" {reason}" if reason else "")
         ),
         judge_available=False,
         judge_model=judge_model,

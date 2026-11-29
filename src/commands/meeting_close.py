@@ -371,7 +371,7 @@ def _extract_actions_from_transcript(program: Program, signal: Signal) -> tuple[
                 client = FallbackAIClient(
                     deployments=deployments,
                     temperature=program.ai.temperature or 0.2,
-                    budget_usd=program.ai.budget_usd_per_run,
+                    budget_usd=program.ai.effective_budget_usd_per_feature,
                     requests_per_minute=program.ai.requests_per_minute,
                 )
                 meeting_actions = run_meeting_action_extraction_pipeline(

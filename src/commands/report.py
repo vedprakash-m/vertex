@@ -203,7 +203,7 @@ from src.commands.report_continuity import _build_exec_summary_trajectory_seed, 
 from src.commands.report_continuity import _has_usable_continuity_baseline
 from src.commands.report_continuity import _is_continuity_layout, _sanitize_scaffold_seed, _visible_continuity_chapters
 from src.commands.report_continuity import _build_workstream_citations, _continuity_packet_eta_label, _workstream_significant_findings
-from src.commands.report_fetch import _bound_saved_query_wiql, _extract_saved_query_wiql, _infer_risk_level, _load_live_work_items as _load_live_work_items_impl
+from src.commands.report_fetch import HISTORICAL_ISSUE_CUTOFF as _HISTORICAL_ISSUE_CUTOFF, HISTORICAL_ISSUE_GUARD_MESSAGE as _HISTORICAL_ISSUE_GUARD_MESSAGE, _bound_saved_query_wiql, _extract_saved_query_wiql, _infer_risk_level, _load_live_work_items as _load_live_work_items_impl, historical_issue_guard_applies as _historical_issue_guard_applies
 from src.commands.report_fetch import _load_saved_query_item_ids, _merge_item_ids, _optional_string, _parse_date, _parse_datetime, _parse_identity, _parse_tags, _query_work_item_batch_rows, _raw_identity, _render_saved_query_filter_clause
 from src.commands.report_fetch import _slice_contract_explicit_work_item_ids, _slice_contract_saved_query_clauses, _slice_contract_saved_query_ids, _work_item_from_raw, _work_item_from_sources
 from src.commands.report_lookback import _build_lookback_assumption_lifecycle, _build_lookback_charter_review, _build_lookback_evidence, _build_lookback_exec_summary, _build_lookback_incident_learning_summary, _build_lookback_items
@@ -399,10 +399,6 @@ _build_override_snapshot = build_override_snapshot
 _build_report_diff_summary = build_report_diff_summary
 
 
-_HISTORICAL_ISSUE_CUTOFF = 77  # Preserved for potential future use
-_HISTORICAL_ISSUE_GUARD_MESSAGE = "historical issue — KPI IDs migrated; re-render unsupported (NG7)"
-
-
 def _load_program_reality(
     program_id: str,
     *,
@@ -448,6 +444,7 @@ def report_command(
     send_draft: bool = typer.Option(False, "--send-draft", help="Send the rendered draft to the author's mailbox for Outlook preview; incompatible with --dry-run."),
     ai_review: bool = typer.Option(False, "--ai-review", help="Run advisory draft review suggestions after rendering the dry-run draft."),
     no_ai: bool = typer.Option(False, "--no-ai", help="Suppress optional AI-powered draft review helpers."),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured AI runner for report synthesis; legacy behavior remains the default."),
     as_of: datetime | None = typer.Option(None, "--as-of", help="Override ADO data timestamp in UTC."),
     edition_type: str | None = typer.Option(None, "--edition-type", help="Override edition type for rendering."),
     lookback_range: int | None = typer.Option(None, "--range", min=2, help="Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted."),
@@ -485,10 +482,11 @@ def report_command(
     load_result = load_bundle_with_mode(edition, reports_root=reports_root, programs_root=programs_root)
     if str(load_result.bundle.config.edition.type).strip().lower() == "nudge":
         raise typer.BadParameter("Use 'vertex nudge --program <id>' for type: nudge editions.")
-    # Historical re-render guard: prevent re-rendering issues before the
-    # cutoff (schema migration boundary).  Generalized — applies to all
-    # editions, not just a specific prefix.
-    if issue is not None and issue < _HISTORICAL_ISSUE_CUTOFF:
+    # Historical re-render guard: migrated KPI namespaces carry their own issue-77
+    # evidence marker; low issue numbers remain valid for other programs.
+    if issue is not None and issue < _HISTORICAL_ISSUE_CUTOFF and _historical_issue_guard_applies(
+        edition=edition, bundle=load_result.bundle, programs_root=programs_root
+    ):
         typer.echo(_HISTORICAL_ISSUE_GUARD_MESSAGE)
         return
     effective_edition_type = resolved_option_type or EditionType.from_string(load_result.bundle.config.edition.type)
@@ -574,9 +572,8 @@ def report_command(
             open_browser=not stdout,
             show_progress=not stdout,
             trace_logger=trace_logger,
-            correlation_id=correlation_id,
-            workflow_id=workflow_id,
-            run_id=run_id,
+            correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
+            use_structured_runner=use_structured_runner,
         )
     except QueryTimeoutError as error:
         typer.echo(str(error))
@@ -621,9 +618,7 @@ def report_command(
         try:
             record_trace_link(
                 program_id=load_result.bundle.program.id,
-                correlation_id=correlation_id,
-                workflow_id=workflow_id,
-                run_id=run_id,
+                correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
                 stage="render",
                 ref_type=REF_TYPE_OUTPUT,
                 ref_id=str(artifacts.manifest_path) if artifacts.manifest_path is not None else f"issue-{artifacts.issue_number}",
@@ -845,6 +840,7 @@ def generate_report_draft(
     workflow_id: str = "",
     run_id: str = "",
     projector_preview: bool = False,
+    use_structured_runner: bool = False,
 ) -> DraftArtifacts:
     final_ctx = _execute_report_pipeline(
         _build_stage_request_context(
@@ -866,9 +862,8 @@ def generate_report_draft(
             work_item_loader=work_item_loader,
             kusto_query_executor=kusto_query_executor,
             open_browser=open_browser,
-            correlation_id=correlation_id,
-            workflow_id=workflow_id,
-            run_id=run_id,
+            correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
+            use_structured_runner=use_structured_runner,
         ),
         show_progress=show_progress,
         trace_logger=trace_logger,
@@ -898,6 +893,7 @@ def generate_report_draft_v2(
     open_browser: bool = False,
     show_progress: bool = False,
     trace_logger: RunLoggerAdapter | None = None,
+    use_structured_runner: bool = False,
 ) -> DraftArtifacts:
     """Deprecated alias for `generate_report_draft`.
 
@@ -923,9 +919,8 @@ def generate_report_draft_v2(
         programs_root=programs_root,
         work_item_loader=work_item_loader,
         kusto_query_executor=kusto_query_executor,
-        open_browser=open_browser,
-        show_progress=show_progress,
-        trace_logger=trace_logger,
+        open_browser=open_browser, show_progress=show_progress, trace_logger=trace_logger,
+        use_structured_runner=use_structured_runner,
     )
 
 
@@ -1057,6 +1052,7 @@ def _build_stage_request_context(
     workflow_id: str = "",
     run_id: str = "",
     projector_preview: bool = False,
+    use_structured_runner: bool = False,
 ) -> StageContext:
     started_at = datetime.now(timezone.utc)
     programs_root, resolved_reports_root, resolved_archive_root = resolve_report_workspace_roots(
@@ -1077,6 +1073,7 @@ def _build_stage_request_context(
         no_seed=no_seed,
         dry_run=dry_run,
         projector_preview=projector_preview,
+        use_structured_runner=use_structured_runner,
         offline=offline,
         diff_mode=diff_mode,
         as_of=as_of,
@@ -1198,6 +1195,7 @@ class _LookbackStage:
                 programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
                 kusto_query_executor=ctx.kusto_query_executor,
                 risk_entries=tuple(ctx.risks) if ctx.risks is not None else None,
+                use_structured_runner=ctx.use_structured_runner,
             ),
         )
 

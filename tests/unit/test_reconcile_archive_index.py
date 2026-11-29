@@ -357,3 +357,28 @@ def test_readd_missing_index_and_optional_published_email(
     assert module.main(args + ["--apply"]) == 0
     entry = json.loads(index_path.read_text(encoding="utf-8"))["issues"][0]
     assert entry["metadata"] == ({"published_eml_path": str(published_path)} if published else {})
+
+
+def test_readd_refreshes_stale_published_email_metadata(
+    configured_archive: tuple[ModuleType, Path, Path],
+) -> None:
+    module, _, edition_root = configured_archive
+    published_path = edition_root / "published_eml" / "issue_012.published.eml"
+    published_path.parent.mkdir()
+    published_path.write_text("From: demo", encoding="utf-8")
+    index_path = edition_root / "index.json"
+    payload = json.loads(index_path.read_text(encoding="utf-8"))
+    payload["issues"][1]["metadata"]["published_eml_path"] = "Q:\\old\\issue_012.published.eml"
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert module.main([
+        "--program", "demo", "--edition", "demo_weekly", "--issue", "12",
+        "--strategy", "readd", "--apply",
+    ]) == 0
+
+    entry = next(
+        item
+        for item in json.loads(index_path.read_text(encoding="utf-8"))["issues"]
+        if item["issue_number"] == 12
+    )
+    assert entry["metadata"]["published_eml_path"] == str(published_path)

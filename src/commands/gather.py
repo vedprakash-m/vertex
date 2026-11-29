@@ -114,7 +114,8 @@ from src.commands.gather_pipeline.channel_runtime import run_channel_with_extrac
 from src.commands.gather_pipeline.uil_binding_stage import resolve_uil_channel_binding_for_gather as _resolve_uil_channel_binding_for_gather_impl
 from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals as _resolve_workiq_signals
 from src.commands.gather_workiq_helpers import WorkIQQueryPlan as _WorkIQQueryPlan, _truncate_signal_text, apply_structured_workiq_discovery as _apply_structured_workiq_discovery, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
-from src.ai.m365_topic_router import M365TopicRouter, M365TopicRouterError
+from src.ai.m365_topic_router import M365TopicRouter, resolve_m365_topic_router as _resolve_m365_topic_router
+from src.commands.console_output import echo_console_safe
 from src.core.ado_enrichment import ADO_ANALYTICS_HISTORY_FIELDS, ADO_CHILD_BATCH_FIELDS, ADO_RISK_ASSESSMENT_COMMENT_FIELD, ADO_RISK_ASSESSMENT_FIELD, build_analytics_history, build_child_work_items, build_significant_findings, extract_child_ids_by_parent, infer_ado_risk_level, normalize_risk_assessment, serialize_trajectory_points
 from src.commands.gather_pipeline.provider_facade import ADOClient
 from src.commands.gather_auxiliary import (
@@ -541,6 +542,7 @@ def gather_command(
         "--source-export",
         help="D-19/AG-2.12: record an operator-verified ADO source-export/UI membership count for a scope, as '<scope_id>=<count>'. Repeatable. Reconciles that scope's committed query_results entry beyond the weak same-endpoint rerun.",
     ),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt M365 topic routing into the W1.6 structured runner; deterministic routing remains the default."),
 ) -> None:
     source_export_counts = _parse_source_export_counts(source_export)
     if facts_only:
@@ -615,6 +617,7 @@ def gather_command(
             force_discovery=force_discovery,
             accept_shrinkage=accept_shrinkage,
             source_export_counts=source_export_counts,
+            use_structured_runner=use_structured_runner,
             **actor_kwargs,
         )
     except (GatherLeaseConflict, LeaseFencingTokenStale, LeaseRenewalFailed) as error:
@@ -622,38 +625,38 @@ def gather_command(
         # error (Typer's default code 2); it is scheduler-actionable state.
         typer.echo(str(error), err=True)
         raise typer.Exit(code=4) from error
-    typer.echo(
+    echo_console_safe(
         f"Gathered {artifacts.discovered_signals} signals ({artifacts.new_signals} new, {artifacts.pending_review} pending review) for {artifacts.program_id}"
     )
-    typer.echo(
+    echo_console_safe(
         f"Scanned {artifacts.scanned_items} work items, wrote {artifacts.trajectory_updates} trajectory updates, {artifacts.auto_reviews_written} auto-review entries, {artifacts.ado_calls} ADO calls."
     )
     if artifacts.dependency_proposals_refreshed:
-        typer.echo(f"Dependency scout refreshed {artifacts.dependency_proposals_refreshed} proposal(s).")
+        echo_console_safe(f"Dependency scout refreshed {artifacts.dependency_proposals_refreshed} proposal(s).")
     if artifacts.archived_journal_files:
-        typer.echo(f"Archived {artifacts.archived_journal_files} stale weekly journal file(s) before gather.")
+        echo_console_safe(f"Archived {artifacts.archived_journal_files} stale weekly journal file(s) before gather.")
     if artifacts.background_proposals:
-        typer.echo(f"Auto-generated {artifacts.background_proposals} AI proposal(s) from gather triggers.")
+        echo_console_safe(f"Auto-generated {artifacts.background_proposals} AI proposal(s) from gather triggers.")
     if artifacts.integration_errors:
-        typer.echo(f"Optional integration failures: {artifacts.integration_error_count}")
+        echo_console_safe(f"Optional integration failures: {artifacts.integration_error_count}")
         for detail in artifacts.integration_errors:
             action_suffix = f" | Next: {detail.operator_action}" if detail.operator_action else ""
-            typer.echo(f"  - {detail.source}/{detail.stage}: {detail.message}{action_suffix}")
+            echo_console_safe(f"  - {detail.source}/{detail.stage}: {detail.message}{action_suffix}")
     for candidate in artifacts.promotion_candidates:
         display_name = candidate.display_name or candidate.artifact_id
-        typer.echo(f"[PROMOTION CANDIDATE] artifact '{candidate.artifact_id}' ({display_name}) is ready for current promotion.")
-        typer.echo(
+        echo_console_safe(f"[PROMOTION CANDIDATE] artifact '{candidate.artifact_id}' ({display_name}) is ready for current promotion.")
+        echo_console_safe(
             f"  workstream: {candidate.workstream_id}, confidence: {candidate.confidence:.2f}, yield: {list(candidate.signal_yield_last_3)}"
         )
-        typer.echo(
+        echo_console_safe(
             f"  Run 'vertex registry promote {candidate.artifact_id} --program {artifacts.program_id}' to add to workstreams.yaml."
         )
     for blocked_artifact in artifacts.promotion_blocked_artifacts:
         display_name = blocked_artifact.display_name or blocked_artifact.artifact_id
-        typer.echo(
+        echo_console_safe(
             f"[PROMOTION BLOCKED] artifact '{blocked_artifact.artifact_id}' ({display_name}) is not ready for current promotion."
         )
-        typer.echo(
+        echo_console_safe(
             f"  workstream: {blocked_artifact.workstream_id}, blocker: {blocked_artifact.blocker_reason}"
         )
     if trace_logger is not None and trace_path is not None:
@@ -667,7 +670,7 @@ def gather_command(
                 "ado_calls": artifacts.ado_calls,
             },
         )
-        typer.echo(f"Trace: {trace_path}")
+        echo_console_safe(f"Trace: {trace_path}")
     raise typer.Exit(code=_semantic_gather_exit_code(artifacts))
 
 
@@ -710,6 +713,7 @@ def gather_program(
     include_workiq: bool = False,
     bridge_factory: BridgeFactory | None = None,
     m365_topic_router: IM365TopicRouter | None = None,
+    use_structured_runner: bool = False,
     include_kusto: bool = False,
     probe_kusto: bool = False,
     kusto_query_executor: KustoQueryExecutor | None = None,
@@ -783,6 +787,7 @@ def gather_program(
             include_workiq=include_workiq,
             bridge_factory=bridge_factory,
             m365_topic_router=m365_topic_router,
+            use_structured_runner=use_structured_runner,
             include_kusto=include_kusto,
             probe_kusto=probe_kusto,
             kusto_query_executor=kusto_query_executor,
@@ -1025,6 +1030,7 @@ def _gather_program_impl(
     include_workiq: bool = False,
     bridge_factory: BridgeFactory | None = None,
     m365_topic_router: IM365TopicRouter | None = None,
+    use_structured_runner: bool = False,
     include_kusto: bool = False,
     probe_kusto: bool = False,
     kusto_query_executor: KustoQueryExecutor | None = None,
@@ -1314,6 +1320,7 @@ def _gather_program_impl(
                         workstreams=m365_workstream_profiles,
                         bridge=(bridge_factory or AgencyBridge),
                         m365_topic_router=m365_topic_router,
+                        use_structured_runner=use_structured_runner,
                         programs_root=resolved_programs_root,
                         integration_error_sink=integration_error_details,
                         # Cap each individual plan at AgencyBridge's own designed
@@ -1935,6 +1942,7 @@ def _gather_program_impl(
         gather_flags=gather_flags,
         previous_channels=previous_gather_state.channels if previous_gather_state is not None else None,
         integration_error_details=tuple(integration_error_details),
+        kusto_expected_min=sum(1 for state in query_states.values() if state.get("last_attempted_at") == current_time),
     )
     m365_discovery_result = run_m365_discovery_stage(
         M365DiscoveryStageInput(
@@ -2010,6 +2018,7 @@ def _gather_program_impl(
             chart_results=chart_gather_results,
             hypothesis_count=len(proposed_hypotheses),
             correlation_id=correlation_id,
+            gather_run_id=gather_run_id,
             ado_query_results=ado_query_results,
             discovered_work_item_ids=discovered_work_item_ids,
             hydrated_work_item_ids=hydrated_work_item_ids,
@@ -2146,6 +2155,7 @@ def _compute_and_persist_plane1_changes(
     program_id: str,
     programs_root: Path,
     gathered_at: datetime,
+    gather_run_id: str | None = None,
 ) -> None:
     _stage_compute_and_persist_plane1_changes(
         program_id,
@@ -2164,6 +2174,7 @@ def _compute_and_persist_plane1_changes(
         shadow_write_plane1_snapshot=shadow_write_plane1_snapshot,
         persist_program_fact_snapshot=persist_program_fact_snapshot,
         write_plane1_last_seen=write_plane1_last_seen,
+        gather_run_id=gather_run_id,
     )
 
 
@@ -3287,6 +3298,7 @@ def _build_gather_channel_states(
     gather_flags: dict[str, bool],
     previous_channels: dict[str, dict[str, Any]] | None = None,
     integration_error_details: tuple[IntegrationError, ...] = (),
+    kusto_expected_min: int = 10,
 ) -> dict[str, dict[str, Any]]:
     return _stage_build_gather_channel_states(
         program_id=program_id,
@@ -3299,6 +3311,7 @@ def _build_gather_channel_states(
         gather_flags=gather_flags,
         previous_channels=previous_channels,
         integration_error_details=integration_error_details,
+        kusto_expected_min=kusto_expected_min,
         format_optional_datetime=_format_optional_datetime,
     )
 
@@ -3639,6 +3652,7 @@ def _build_workiq_signals(
     workstreams: tuple[Workstream, ...],
     bridge: type[AgencyBridge] | AgencyBridge | Callable[[], AgencyBridge],
     m365_topic_router: IM365TopicRouter | None = None,
+    use_structured_runner: bool = False,
     programs_root: Path | None = None,
     timeout_seconds: int | None = None,
     total_budget_seconds: int | None = None,
@@ -3655,7 +3669,7 @@ def _build_workiq_signals(
     signals: list[Signal] = []
     items_by_id = {item.id: item for item in items}
     registry_artifacts = load_m365_registry(program_id, programs_root).artifacts if programs_root is not None else ()
-    resolved_topic_router = _resolve_m365_topic_router(program=program, explicit_router=m365_topic_router)
+    resolved_topic_router = _resolve_m365_topic_router(program=program, explicit_router=m365_topic_router, use_structured_runner=use_structured_runner, programs_root=programs_root or PROGRAMS_ROOT)
     recent_confirmed_signals_by_workstream: dict[str, tuple[str, ...]] | None = None
     recent_rejected_signals_by_workstream: dict[str, tuple[str, ...]] | None = None
     recent_reassign_corrections_by_workstream: dict[str, tuple[M365ReassignCorrection, ...]] | None = None
@@ -3706,6 +3720,7 @@ def _build_workiq_signals(
     rejected_invalid_record_count = 0
     unusable_response_count = 0
     for plan in query_plans:
+        allow_unknown_source_time = False
         effective_timeout = timeout_seconds
         if total_budget_seconds is not None:
             remaining_budget = total_budget_seconds - (monotonic() - started_at)
@@ -3739,6 +3754,7 @@ def _build_workiq_signals(
                 rejected_identity_count += validation.rejected_identity_count
                 rejected_invalid_record_count += validation.rejected_invalid_record_count
                 unusable_response_count += int(not validation.response_usable)
+                allow_unknown_source_time = validation.retained_unknown_source_time_count > 0
         elif plan.query_name.startswith("meeting_series:") or plan.mcp_tool == "calendar_gather":
             calendar_client = create_graph_calendar_client(bridge_client)
             page = calendar_client.search_events(
@@ -3809,6 +3825,7 @@ def _build_workiq_signals(
                 exclude_keywords=plan.exclude_keywords,
                 allowed_thread_ids=plan.allowed_thread_ids,
                 integration_error_sink=integration_error_sink,
+                allow_unknown_source_time=allow_unknown_source_time,
             )
         )
     for count, reason, invalid_record in (
@@ -4475,21 +4492,6 @@ def _reroute_low_confidence_registry_artifacts(
         )
 
     return _dedupe_workiq_signals(tuple(rerouted_signals))
-
-
-def _resolve_m365_topic_router(
-    *,
-    program: Program,
-    explicit_router: IM365TopicRouter | None,
-) -> IM365TopicRouter:
-    if explicit_router is not None:
-        return explicit_router
-    if program.ai is not None and program.ai.enabled:
-        try:
-            return M365TopicRouter.from_program(program)
-        except M365TopicRouterError as error:
-            log.warning("AI M365 topic router unavailable for %s; falling back to deterministic router: %s", program.id, error)
-    return KeywordM365TopicRouter()
 
 
 def _run_m365_discovery_pass(
@@ -5228,6 +5230,7 @@ def _signals_from_workiq_payload(
     exclude_keywords: tuple[str, ...] = (),
     allowed_thread_ids: tuple[str, ...] = (),
     integration_error_sink: list[IntegrationError] | None = None,
+    allow_unknown_source_time: bool = False,
 ) -> tuple[Signal, ...]:
     if payload is None:
         return ()
@@ -5255,7 +5258,7 @@ def _signals_from_workiq_payload(
             continue
         timestamp = _workiq_timestamp(record)
         message_id, source_identity_kind = _workiq_message_identity(record)
-        if timestamp is None or message_id is None:
+        if message_id is None or (timestamp is None and not allow_unknown_source_time):
             missing = []
             if message_id is None:
                 missing.append("native observation ID")
@@ -5264,6 +5267,7 @@ def _signals_from_workiq_payload(
             reason = " and ".join(missing)
             quarantined[reason] = quarantined.get(reason, 0) + 1
             continue
+        observed_at, source_time_qualified = timestamp or as_of, timestamp is not None
         configured_thread_entity_refs = configured_entity_refs_by_m365_id.get(thread_id or "", ())
         record_entity_refs = _merge_workiq_entity_refs(
             _extract_work_item_refs(raw_text),
@@ -5324,9 +5328,11 @@ def _signals_from_workiq_payload(
                     else "derived_fragment"
                 ),
                 "source_identity_kind": source_identity_kind,
-                "source_event_time": timestamp.isoformat(),
+                "source_event_time": timestamp.isoformat() if timestamp is not None else None,
                 "retrieved_at": as_of.isoformat(),
-                "temporal_confidence": "source_reported",
+                "temporal_confidence": "source_reported" if timestamp is not None else "unknown",
+                "source_time_qualified": source_time_qualified,
+                "partial_observation": not source_time_qualified,
                 "segment_index": segment_index,
                 "segment_count": len(fragments),
                 "sender_alias": sender_alias,
@@ -5338,7 +5344,7 @@ def _signals_from_workiq_payload(
                 "routed_workstream_id": routed_workstream_id,
                 "record_subject": subject,
             }
-            if source_type == "transcript" and timestamp.date() < as_of.date():
+            if source_type == "transcript" and timestamp is not None and timestamp.date() < as_of.date():
                 metadata["backfill"] = True
             text = (
                 _build_workiq_signal_text(source_type=source_type, subject=subject, preview=preview)
@@ -5354,12 +5360,12 @@ def _signals_from_workiq_payload(
                                 program_id=program_id,
                                 source=source,
                                 message_id=fragment_message_id,
-                                timestamp=timestamp,
+                                timestamp=observed_at,
                                 workstream_id=fragment_workstream_id,
                             ),
                         )
                     ),
-                    timestamp=timestamp,
+                    timestamp=observed_at,
                     source=source,
                     program_id=program_id,
                     workstream_id=fragment_workstream_id,
@@ -5369,13 +5375,14 @@ def _signals_from_workiq_payload(
                     ),
                     text=text,
                     raw_ref=f"workiq:{source_type}:{fragment_message_id}",
-                    confidence=Confidence.MEDIUM,
+                    confidence=Confidence.MEDIUM if source_time_qualified else Confidence.LOW,
                     metadata=metadata,
                     thread_id=thread_id,
                 )
             )
     for reason, count in quarantined.items():
-        error = f"WorkIQ query {query_name}: {count} record(s) quarantined for missing or invalid {reason}."
+        display_reason = "missing or invalid timezone-qualified source time" if reason == "timezone-qualified source time" else reason
+        error = f"WorkIQ query: inspected record occurrence(s) quarantined for {display_reason}."
         signals.append(_build_workiq_quarantine_signal(
             program_id=program_id, error=error, count=count, as_of=as_of,
             integration_error_sink=integration_error_sink,

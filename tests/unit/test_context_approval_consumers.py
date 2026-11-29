@@ -184,11 +184,11 @@ def test_direct_synthesizer_checks_binding_before_dispatch(
         next_milestones=(), as_of_date="2026-06-27",
     )
 
-    def route(*args, **kwargs):
+    def run(*args, **kwargs):
         dispatched.append(True)
-        return SimpleNamespace(value=draft)
+        return draft
 
-    monkeypatch.setattr(synthesis, "route_through_tiers", route)
+    monkeypatch.setattr(synthesis, "run_structured_feature_via_runner", run)
     result = synthesis.ContextSynthesizer(client=SimpleNamespace()).synthesize(inputs)
 
     assert queue.read_bytes() == before
@@ -226,11 +226,11 @@ def test_direct_synthesizer_refuses_bound_proposal_outside_input_scope(
     inputs = replace(inputs, **{field: value})
     dispatched = []
 
-    def route(*args, **kwargs):
+    def run(*args, **kwargs):
         dispatched.append(True)
-        return SimpleNamespace(value=None)
+        return None
 
-    monkeypatch.setattr(synthesis, "route_through_tiers", route)
+    monkeypatch.setattr(synthesis, "run_structured_feature_via_runner", run)
     result = synthesis.ContextSynthesizer(client=SimpleNamespace()).synthesize(inputs)
 
     assert queue.read_bytes() == before

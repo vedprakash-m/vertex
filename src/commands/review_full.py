@@ -200,6 +200,7 @@ def review_full_command(
         "--post-adaptive-cards",
         help="Post generated section review adaptive cards to Teams when a webhook is configured.",
     ),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured anticipation runner; legacy review remains the default."),
 ) -> None:
     _preflight_review_full_workspace()
     try:
@@ -208,6 +209,7 @@ def review_full_command(
             issue_number=issue,
             open_browser=open_browser,
             post_adaptive_cards=post_adaptive_cards,
+            use_structured_runner=use_structured_runner,
         )
     except (AuthError, QueryError, typer.BadParameter) as error:
         typer.echo(str(error))
@@ -273,6 +275,7 @@ def generate_review_full(
     m365_enricher: M365Enricher | None = None,
     open_browser: bool = False,
     post_adaptive_cards: bool = False,
+    use_structured_runner: bool = False,
 ) -> ReviewFullArtifacts:
     selected_programs_root = programs_root
     if selected_programs_root is None:
@@ -306,6 +309,7 @@ def generate_review_full(
         archive_root=None if legacy_roots else resolved_archive_root,
         programs_root=None if legacy_roots else resolved_programs_root,
         m365_enricher=m365_enricher,
+        use_structured_runner=use_structured_runner,
     )
     reviewer_html = ReviewerRenderer(edition_name, reports_root=resolved_reports_root).render(review_data.reviewer_context)
     reviewer_path = _write_output_text(
@@ -346,6 +350,7 @@ def prepare_review_full_context(
     archive_root: Path | None = None,
     programs_root: Path | None = None,
     m365_enricher: M365Enricher | None = None,
+    use_structured_runner: bool = False,
 ) -> ReviewFullContextData:
     selected_programs_root = programs_root
     if selected_programs_root is None:
@@ -528,7 +533,7 @@ def prepare_review_full_context(
         trace_context=_build_review_full_trace_context(
             edition_name=edition_name,
             issue_number=resolved_issue_number,
-            budget_usd=bundle.config.ai.budget_usd_per_run,
+            budget_usd=bundle.config.ai.effective_budget_usd_per_feature,
         ),
     )
     reviewer_signal_people_directory: tuple[PersonDirectory, ...] = ()
@@ -597,6 +602,7 @@ def prepare_review_full_context(
         signal_people_directory=reviewer_signal_people_directory,
         signal_source_confidence_order=reviewer_signal_source_confidence_order,
         persona_coverage=persona_coverage,
+        use_structured_runner=use_structured_runner,
     )
     published_verdict = (
         load_latest_program_verdict(
@@ -2198,7 +2204,7 @@ def _build_anticipation_client(
             return FallbackStructuredClient(
                 deployments=deployments,
                 temperature=bundle.config.ai.temperature or 0.0,
-                budget_usd=bundle.config.ai.budget_usd_per_run,
+                budget_usd=bundle.config.ai.effective_budget_usd_per_feature,
                 trace_context=trace_context,
             )
     except (AIClientError, RuntimeError) as error:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
@@ -64,6 +65,32 @@ def test_has_fact_provenance_via_envelope_field() -> None:
     assert has_fact_provenance(_fact("k3", source_document_key="hash-1"))
     assert has_fact_provenance(_fact("k4", evidence_ref="vault-1"))
     assert has_fact_provenance(_fact("k5", source_hash="hash-2"))
+
+
+def test_has_fact_provenance_via_legacy_source_references() -> None:
+    action = replace(_fact("action-1"), payload={"source_signal_id": "SRC-125"})
+    decision = replace(
+        _fact("decision-1"),
+        payload={"entity_refs": ["SRC-104"]},
+    )
+    milestone = replace(
+        _fact("milestone-1"),
+        payload={"notes": "Owner: Example. Source: SRC-118. Confirm with owner."},
+    )
+
+    assert has_fact_provenance(action)
+    assert has_fact_provenance(decision)
+    assert has_fact_provenance(milestone)
+
+
+def test_non_source_entity_refs_do_not_create_provenance() -> None:
+    fact = replace(
+        _fact("action-1"),
+        entity_refs=("ACTION:123",),
+        payload={"entity_refs": ["MILESTONE:abc"]},
+    )
+
+    assert not has_fact_provenance(fact)
 
 
 def test_no_provenance_when_nothing_populated() -> None:
@@ -148,6 +175,44 @@ def test_compute_lineage_coverage_empty_program_has_none_ratio(monkeypatch, tmp_
     assert report.total_count == 0
     assert report.coverage_ratio is None
     load_facts.assert_called_once_with("acme", programs_root=tmp_path / "programs", archive_root=tmp_path / "archive")
+
+
+def test_compute_lineage_coverage_inherits_parent_provenance_for_plane1_mirrors(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from src.core.program_fact_store import ProgramFactSnapshot
+
+    parent = replace(
+        _fact("risk-source-1", source_signal_ids=("SRC-001",)),
+        payload={"id": "risk-1"},
+        fact_type="risk.entry",
+    )
+    mirror = replace(
+        _fact("risk-owner-1"),
+        fact_type="plane1.risk.owner_alias",
+        payload={
+            "entity_type": "risk",
+            "entity_id": "risk-1",
+            "field": "owner_alias",
+            "value": "owner",
+        },
+    )
+    snapshot = ProgramFactSnapshot(
+        program_id="acme",
+        as_of=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        facts=(parent, mirror),
+    )
+    monkeypatch.setattr(lineage, "load_program_facts", lambda *args, **kwargs: snapshot)
+
+    report = compute_lineage_coverage(
+        "acme",
+        programs_root=tmp_path / "programs",
+        now=datetime(2026, 6, 1, tzinfo=timezone.utc),
+    )
+
+    assert report.total_count == 2
+    assert report.lineaged_count == 2
+    assert report.defect_count == 0
 
 
 @pytest.mark.parametrize("explicit_archive", [False, True])

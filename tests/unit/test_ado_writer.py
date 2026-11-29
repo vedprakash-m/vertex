@@ -19,7 +19,12 @@ from src.core.integration_types import PaginationOutcome
 from src.core.journal import load_latest_review_decisions, read_signals
 from src.core.models_v2 import ADOConfig, Program
 from src.core.sqlite_stores import SQLiteSignalStore
-from src.m365.ado_writer import ADOApplyArtifacts, ADOWriter
+from src.m365.ado_writer import (
+    ADOApplyArtifacts,
+    ADOWriter,
+    _build_create_task_relations_patch,
+    _create_remote_tags,
+)
 
 
 def _apply_ado_proposal_with_fake_client(
@@ -152,6 +157,126 @@ def test_create_callback_hashes_actual_success_response(tmp_path, monkeypatch) -
     assert result.succeeded is True and result.uncertain is False and result.remote_id == 42
     assert result.remote_rev == 1
     assert result.remote_response_hash == hashlib.sha256(json.dumps(response, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def test_create_dispatch_binds_parent_relation() -> None:
+    assert _build_create_task_relations_patch(
+        {
+            "org": "msazure",
+            "project": "One",
+            "parent_work_item_id": 37777539,
+        }
+    ) == [
+        {
+            "op": "add",
+            "path": "/relations/-",
+            "value": {
+                "rel": "System.LinkTypes.Hierarchy-Reverse",
+                "url": (
+                    "https://dev.azure.com/msazure/One/"
+                    "_apis/wit/workItems/37777539"
+                ),
+                "attributes": {"name": "Parent"},
+            },
+        }
+    ]
+
+
+def test_create_dispatch_preserves_canary_tags_with_exact_markers() -> None:
+    assert _create_remote_tags(
+        base_tags="vertex-canary;w5-create-task",
+        operation_intent_id="intent-1",
+        approved_marker="vertex-effect-abc123",
+    ) == (
+        "vertex-canary; w5-create-task; vertex-intent-intent-1; "
+        "vertex-effect-abc123"
+    )
+
+
+def test_live_create_dispatch_requires_exact_one_shot_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = ADOWriter(
+        SimpleNamespace(
+            organization="fixture",
+            project="One",
+            _rest_base_url="https://example.invalid/",
+            _vertex_synthetic_provider=False,
+        ),
+        programs_root=tmp_path,
+    )
+    monkeypatch.delenv("VERTEX_ADO_LIVE_CREATE_INTENT", raising=False)
+
+    result = writer._dispatch_create_task_outbox_entry(
+        SimpleNamespace(
+            payload_json=json.dumps(_qualified_create_payload()),
+            outbox_id="fixture-outbox",
+            attempt_count=1,
+        )
+    )
+
+    assert result.succeeded is False
+    assert "intent was not authorized" in (result.failure_reason or "")
+
+
+def test_live_create_dispatch_readbacks_exact_parent_and_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(timezone.utc)
+    payload = _qualified_create_payload()
+    payload["tags"] = "vertex-effect-retained; vertex-intent-intent-1"
+    payload["authorized_effect"]["desired_value"]["System.Tags"] = (
+        "vertex-effect-retained; vertex-intent-intent-1"
+    )
+    payload["parent_work_item_id"] = 37777539
+    payload["authorized_effect"]["desired_value"]["System.Parent"] = 37777539
+    payload["authorized_effect"]["execution_principal"] = "operator@example.test"
+    payload["authorized_effect"]["precondition_observed_at"] = (now - timedelta(seconds=5)).isoformat()
+    payload["authorized_effect"]["audience_manifest"]["generated_at"] = (
+        now - timedelta(seconds=5)
+    ).isoformat()
+    client = SimpleNamespace(
+        organization="fixture",
+        project="One",
+        _rest_base_url="https://example.invalid/",
+        _vertex_synthetic_provider=False,
+        get_work_items=lambda work_item_ids, **kwargs: [
+            {
+                "id": 42,
+                "rev": 1,
+                "fields": {
+                    "System.Title": "Synthetic",
+                    "System.Tags": "vertex-intent-intent-1; vertex-effect-retained",
+                    "System.Parent": 37777539,
+                    "System.CreatedBy": {
+                        "uniqueName": "operator@example.test",
+                    },
+                    "System.ChangedDate": (now + timedelta(seconds=1)).isoformat(),
+                },
+            }
+        ],
+    )
+    writer = ADOWriter(client, programs_root=tmp_path)
+    captured: dict[str, Any] = {}
+
+    def request(*args, **kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"id": 42, "rev": 1, "fields": {"System.Title": "Synthetic"}}
+
+    monkeypatch.setattr(writer, "_request_json", request)
+    monkeypatch.setenv("VERTEX_ADO_LIVE_CREATE_INTENT", "intent-1")
+
+    result = writer._dispatch_create_task_outbox_entry(
+        SimpleNamespace(
+            payload_json=json.dumps(payload),
+            outbox_id="fixture-outbox",
+            attempt_count=1,
+        )
+    )
+
+    assert result.succeeded is True
+    assert result.reconciliation is not None and result.reconciliation.completed
+    assert captured["json_body"][-1] == _build_create_task_relations_patch(payload)[0]
 
 
 def test_create_callback_query_timeout_is_uncertain_not_definite_failure(tmp_path, monkeypatch) -> None:
