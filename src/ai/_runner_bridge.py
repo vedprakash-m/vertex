@@ -55,6 +55,7 @@ from src.core.quality_gates.ai_release_audit import (
     record_ai_run_lifecycle,
     released_content_matches,
 )
+from src.core.workspace_paths import is_bare_identifier
 
 ResultT = TypeVar("ResultT")
 
@@ -69,6 +70,8 @@ def build_pinned_runner_context(
     classification: str = "confidential",
 ) -> RunnerContext:
     """Bind native OS operator identity and pinned ProgramFactStore snapshot."""
+    if not isinstance(program_id, str) or not is_bare_identifier(program_id):
+        raise StateError("AI runner requires a bare program identifier.")
     try:
         identity = capture_operator_identity(caller, require_os_principal=True)
     except (OSError, ValueError):
