@@ -151,6 +151,10 @@ def run_structured_feature_via_runner(
 
     ai_run_id = new_ai_run_id()
     policy = load_ai_feature_policy(feature)
+    if max_remote_calls_per_run is None:
+        max_remote_calls_per_run = getattr(policy, "max_remote_calls_per_run", None)
+    if max_frontier_calls_per_run is None:
+        max_frontier_calls_per_run = getattr(policy, "max_frontier_calls_per_run", None)
     release_schema = f"{feature}.released_cache.v{schema_version}"
 
     lifecycle_error: Exception | None = None

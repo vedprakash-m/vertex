@@ -1041,9 +1041,10 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             section_roster_current_ids = tuple(sorted(("exec_summary", *diagnostic_section_ids)))
             workstream_blurbs = _active_workstream_blurbs(loaded_narratives, visible_section_ids)
             if chapter_notes:
+                workstream_blurbs = {**workstream_blurbs, **chapter_notes}
+            if chapter_notes:
                 visible_section_ids = set(visible_section_ids) | set(chapter_notes)
                 section_roster_current_ids = tuple(sorted(("exec_summary", *diagnostic_section_ids, *chapter_notes)))
-                workstream_blurbs = {**workstream_blurbs, **chapter_notes}
         workstream_narrative_history = (
             {}
             if _is_continuity_layout(bundle)
@@ -1120,6 +1121,7 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             ai_context=ai_context,
             trace_file=default_trace_path(edition_name, programs_root=programs_root),
             archive_root=resolved_archive_root,
+            use_structured_runner=ctx.use_structured_runner,
         )
         render_exec_summary_text = ai_synthesis.exec_summary_text
         render_workstream_blurbs = ai_synthesis.workstream_blurbs
@@ -1414,6 +1416,7 @@ def _generate_lookback_draft(
     programs_root: Path | None = None,
     kusto_query_executor: KustoQueryExecutor | None = None,
     risk_entries: tuple[RiskEntry, ...] | list[RiskEntry] | None = None,
+    use_structured_runner: bool = False,
 ) -> DraftArtifacts:
     if programs_root is not None:
         _resolve_artifact_edition(edition_name, reports_root, programs_root)
@@ -1622,7 +1625,7 @@ def _generate_lookback_draft(
                 ai_client = _create_ai_client(
                     deployment=exec_deployments[0],
                     temperature=(bundle.config.ai.temperature or 0.2),
-                    budget_usd=bundle.config.ai.budget_usd_per_run,
+                    budget_usd=bundle.config.ai.effective_budget_usd_per_feature,
                     trace_context=None,
                 )
                 ai_rows = _build_lookback_ai_retrospective_rows(
@@ -1631,6 +1634,7 @@ def _generate_lookback_draft(
                     snapshots=snapshots,
                     program_id=resolved_edition.program.id if resolved_edition is not None else "",
                     programs_root=programs_root,
+                    use_structured_runner=use_structured_runner,
                 )
                 if ai_rows:
                     retrospective_intelligence = replace(

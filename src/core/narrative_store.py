@@ -530,12 +530,16 @@ def find_unresolved_scaffold_placeholders(
     reports_root: Path = REPORTS_ROOT,
     *,
     programs_root: Path | None = None,
+    removed_sections: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, tuple[str, ...]]:
     directory = get_narratives_dir(edition, issue_number, reports_root, programs_root=programs_root)
     if not directory.exists():
         return {}
     unresolved: dict[str, tuple[str, ...]] = {}
     for path in sorted(directory.glob("*.md")):
+        section_name = path.stem.removeprefix("ws_").removeprefix("chapter_")
+        if path.stem in removed_sections or section_name in removed_sections:
+            continue
         text = path.read_text(encoding="utf-8")
         placeholders = tuple(token for token in _SCAFFOLD_PLACEHOLDERS if token in text)
         if placeholders:

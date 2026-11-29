@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
+import re
 from typing import Literal
 
 from src.core.edition_resolver import PROGRAMS_ROOT
@@ -33,6 +34,11 @@ from src.core.fact_lineage_waiver_store import FactLineageWaiver, load_fact_line
 from src.core.program_fact_store import ProgramFactRevision, load_program_facts
 
 LineageState = Literal["lineaged", "waived", "defect"]
+_SOURCE_REFERENCE_PATTERN = re.compile(
+    r"^(?:SRC-|ADO[:#]|M365[:#]|MEET[:#]|MAIL[:#]|TRANSCRIPT[:#]|VAULT[:#])",
+    re.IGNORECASE,
+)
+_SOURCE_NOTE_PATTERN = re.compile(r"\bSource:\s*([^.;\s]+)", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +66,7 @@ class LineageCoverageReport:
 def has_fact_provenance(revision: ProgramFactRevision) -> bool:
     if revision.source_signal_ids:
         return True
-    return any(
+    if any(
         value is not None
         for value in (
             revision.domain_event_id,
@@ -69,7 +75,34 @@ def has_fact_provenance(revision: ProgramFactRevision) -> bool:
             revision.evidence_ref,
             revision.source_hash,
         )
-    )
+    ):
+        return True
+
+    source_signal_id = revision.payload.get("source_signal_id")
+    if isinstance(source_signal_id, str) and source_signal_id.strip():
+        return True
+    payload_signal_ids = revision.payload.get("source_signal_ids")
+    if isinstance(payload_signal_ids, (list, tuple)) and any(
+        isinstance(value, str) and value.strip() for value in payload_signal_ids
+    ):
+        return True
+
+    refs = list(revision.entity_refs)
+    payload_refs = revision.payload.get("entity_refs")
+    if isinstance(payload_refs, (list, tuple)):
+        refs.extend(str(value) for value in payload_refs)
+    elif isinstance(payload_refs, str):
+        refs.append(payload_refs)
+    if any(_SOURCE_REFERENCE_PATTERN.match(ref.strip()) for ref in refs if isinstance(ref, str)):
+        return True
+
+    notes = revision.payload.get("notes")
+    if isinstance(notes, str):
+        return any(
+            _SOURCE_REFERENCE_PATTERN.match(match.group(1))
+            for match in _SOURCE_NOTE_PATTERN.finditer(notes)
+        )
+    return False
 
 
 def classify_fact_lineage(
@@ -99,11 +132,38 @@ def compute_lineage_coverage(
     waivers = load_fact_lineage_waivers(program_id, programs_root=programs_root)
     waivers_by_key = {waiver.natural_key: waiver for waiver in waivers}
 
+    states = {
+        fact.revision_id: classify_fact_lineage(
+            fact,
+            waivers_by_natural_key=waivers_by_key,
+            as_of=resolved_now.date(),
+        )
+        for fact in snapshot.facts
+    }
+    parent_states: dict[tuple[str, str], LineageState] = {}
+    parent_fact_types = {
+        "assumption.entry": "assumption",
+        "decision.entry": "decision",
+        "milestone.entry": "milestone",
+        "risk.entry": "risk",
+        "workstream.entry": "workstream",
+    }
+    for fact in snapshot.facts:
+        entity_type = parent_fact_types.get(fact.fact_type)
+        entity_id = fact.payload.get("id")
+        if entity_type is not None and isinstance(entity_id, str) and entity_id.strip():
+            parent_states[(entity_type, entity_id)] = states[fact.revision_id]
+
     lineaged_count = 0
     waived_count = 0
     defect_keys: list[str] = []
     for fact in snapshot.facts:
-        state = classify_fact_lineage(fact, waivers_by_natural_key=waivers_by_key, as_of=resolved_now.date())
+        state = states[fact.revision_id]
+        if state == "defect" and fact.fact_type.startswith("plane1."):
+            entity_type = fact.payload.get("entity_type")
+            entity_id = fact.payload.get("entity_id")
+            if isinstance(entity_type, str) and isinstance(entity_id, str):
+                state = parent_states.get((entity_type.strip(), entity_id.strip()), state)
         if state == "lineaged":
             lineaged_count += 1
         elif state == "waived":

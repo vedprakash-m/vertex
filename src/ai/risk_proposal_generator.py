@@ -10,18 +10,20 @@ decision before any caller may consume the result.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, SemanticValidator, validate_bounded_payload
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.ai_schema_gateway import SemanticValidator
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
+from src.core.ledger.event_log import read_events
 from src.core.models_v2 import RiskCategory, RiskImpact, RiskProbability
 from src.core.policy_loader import load_ai_feature_policy
 from src.core.quality_gates.ai_release_audit import (
@@ -113,126 +115,153 @@ _conforms_to_semantic_validator_protocol: SemanticValidator = RiskProposalSemant
 def generate_risk_proposal(
     request: RiskProposalRequest,
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> RiskProposal | None:
-    """Returns a released ``RiskProposal``, or ``None`` if the run was
-    discarded/rejected (Section 8.9.4: never consume an unreleased AI
-    output)."""
-    ai_run_id = new_ai_run_id()
-    program_id = request.program_id
+    resolved_context = context or build_pinned_runner_context(
+        request.program_id,
+        programs_root=programs_root,
+        caller="risk-proposal-generator",
+        feature=_FEATURE,
+        policy_version=POLICY_VERSION,
+    )
+    return generate_risk_proposal_via_runner(
+        request,
+        context=resolved_context,
+        client=client,
+        programs_root=programs_root,
+    )
 
-    def _lifecycle(state: AIRunState) -> None:
+
+def generate_risk_proposal_via_runner(
+    request: RiskProposalRequest,
+    *,
+    context: RunnerContext,
+    client: LLMProvider,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> RiskProposal | None:
+    """Generate one released risk proposal through StructuredFeatureRunner."""
+    if len(request.evidence_refs) != len(request.evidence_texts):
+        ai_run_id = new_ai_run_id()
         record_ai_run_lifecycle(
-            program_id=program_id,
+            program_id=request.program_id,
             ai_run_id=ai_run_id,
             feature=_FEATURE,
-            state=state,
+            state=AIRunState.PLANNED,
             prompt_version=PROMPT_VERSION,
             policy_version=POLICY_VERSION,
             programs_root=programs_root,
         )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> None:
         record_ai_release_decision(
-            program_id=program_id,
+            program_id=request.program_id,
             ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
+            terminal=ReleaseTerminal.DISCARDED,
+            reason="Evidence references and texts must be paired.",
+            validator_finding_count=0,
             programs_root=programs_root,
         )
-
-    _lifecycle(AIRunState.PLANNED)
-
-    if len(request.evidence_refs) != len(request.evidence_texts):
-        _discard(ReleaseTerminal.DISCARDED, "Evidence references and texts must be paired.")
         return None
-
-    request_payload = {
-        "candidate_title": request.candidate_title,
-        "candidate_description": request.candidate_description,
-        "evidence_texts": list(request.evidence_texts),
-        "evidence_refs": list(request.evidence_refs),
-    }
-    try:
-        validate_bounded_payload(request_payload)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-        return None
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    prompt_template = _load_prompt_template()
     policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
-        program_id=program_id,
+
+    def call_provider(compiled: Any) -> Any:
+        return client.structured(
+            compiled.prompt_text,
+            "",
+            parser=lambda payload: payload,
+            max_tokens=policy.max_tokens or 800,
+            prompt_version=PROMPT_VERSION,
+        )
+
+    def parse_and_validate(raw: dict[str, Any]) -> RiskProposal:
+        validator = RiskProposalSemanticValidator(
+            known_evidence_refs=frozenset(request.evidence_refs)
+        )
+        findings = validator.validate(raw)
+        if findings:
+            raise ValueError("; ".join(findings))
+        proposal = _parse_proposal(raw, request=request, ai_run_id=context.run_id)
+        if proposal is None:
+            raise ValueError("response passed semantic validation but failed the text-safety pipeline.")
+        return proposal
+
+    existing_release_event_ids = {
+        event.event_id
+        for event in read_events(request.program_id, programs_root=programs_root)
+        if event.event_type == "ai.release_decision.v1"
+    }
+    proposal = run_structured_feature_via_runner(
         feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(_build_user_prompt(request)),
+        task_class="synthesis",
+        context=context,
+        program_id=request.program_id,
         prompt_version=PROMPT_VERSION,
         policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash("|".join(request.evidence_refs)),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
-    )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                _build_user_prompt(request),
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens or 800,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except Exception as error:
-        _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-        return None
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-        return None
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-        return None
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    # ADF-W2.8 pilot: semantic validation runs on the RAW payload, one step
-    # before typed parsing, so a rejection's ledger reason is itemized
-    # findings, not a generic "failed to parse" message.
-    semantic_validator = RiskProposalSemanticValidator(known_evidence_refs=frozenset(request.evidence_refs))
-    findings = semantic_validator.validate(raw)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    if findings:
-        _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-        return None
-
-    proposal = _parse_proposal(raw, request=request, ai_run_id=ai_run_id)
-    if proposal is None:
-        _discard(ReleaseTerminal.REJECTED, "response passed semantic validation but failed the text-safety pipeline.")
-        return None
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and risk-proposal semantic validation",
-        validator_finding_count=0,
+        schema_version=_OUTPUT_SCHEMA_VERSION,
         programs_root=programs_root,
+        system_prompt=_load_prompt_template(),
+        user_prompt=_build_user_prompt(request),
+        output_schema_text=(
+            '{"causal_title": str, "why_it_matters": str, "probability": str, '
+            '"impact": str, "category": str, "mitigation": str, "owner": str|null, '
+            '"by_when": "YYYY-MM-DD"|null, "fallback": str, "evidence_refs": [ref, ...]}'
+        ),
+        request_payload={
+            "candidate_title": request.candidate_title,
+            "candidate_description": request.candidate_description,
+            "evidence_texts": list(request.evidence_texts),
+            "evidence_refs": list(request.evidence_refs),
+        },
+        deployment_fingerprint=_resolve_model_deployment(client),
+        validator_version=POLICY_VERSION,
+        invoke_provider=call_provider,
+        parse_and_validate=parse_and_validate,
+        serialize_result=lambda raw, _proposal: dict(raw),
+        error_factory=ValueError,
+        raise_on_rejection=False,
+        empty_value=None,
+        provider_error_map=lambda _error: None,
     )
-    return proposal
+    if proposal is None:
+        return None
+    released_run_id = _new_released_run_id(
+        request.program_id,
+        programs_root=programs_root,
+        existing_event_ids=existing_release_event_ids,
+    )
+    return replace(
+        proposal,
+        id=f"risk-proposal-{released_run_id}",
+        ai_run_id=released_run_id,
+    )
+
+
+def _new_released_run_id(
+    program_id: str, *, programs_root: Path, existing_event_ids: set[str]
+) -> str:
+    new_events = [
+        event
+        for event in read_events(program_id, programs_root=programs_root)
+        if event.event_id not in existing_event_ids
+    ]
+    run_ids = {
+        event.payload.get("ai_run_id")
+        for event in new_events
+        if event.event_type == "ai.run_lifecycle.v1"
+        and event.payload.get("feature") == _FEATURE
+        and isinstance(event.payload.get("ai_run_id"), str)
+    }
+    release_events = [
+        event
+        for event in new_events
+        if event.event_type == "ai.release_decision.v1"
+        and event.payload.get("ai_run_id") in run_ids
+        and event.payload.get("terminal") == "released"
+        and isinstance(event.payload.get("ai_run_id"), str)
+    ]
+    if len(release_events) != 1:
+        raise StateError("Risk proposal release identity could not be resolved.")
+    return release_events[0].payload["ai_run_id"]
 
 
 def _build_user_prompt(request: RiskProposalRequest) -> str:
@@ -340,12 +369,6 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
             return value
     return "unknown"
 
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None
-
-
 def _load_prompt_template() -> str:
     try:
         return load_prompt(PROMPT_VERSION)
@@ -361,4 +384,10 @@ _FALLBACK_PROMPT = (
 )
 
 
-__all__ = ["POLICY_VERSION", "PROMPT_VERSION", "RiskProposalSemanticValidator", "generate_risk_proposal"]
+__all__ = [
+    "POLICY_VERSION",
+    "PROMPT_VERSION",
+    "RiskProposalSemanticValidator",
+    "generate_risk_proposal",
+    "generate_risk_proposal_via_runner",
+]

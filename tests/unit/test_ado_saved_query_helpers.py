@@ -53,6 +53,31 @@ def test_bound_saved_query_wiql_since_none_still_applies_additional_clause() -> 
     assert "[System.AreaPath] under 'One\\XCatalog'" in result
 
 
+def test_bound_saved_query_wiql_qualifies_scope_filters_for_work_item_links() -> None:
+    wiql = (
+        "select [System.Id], [System.Title] from WorkItemLinks "
+        "where (Source.[System.TeamProject] = 'One') "
+        "and ([System.Links.LinkType] = 'System.LinkTypes.Duplicate-Forward') "
+        "and (Target.[System.TeamProject] = 'One') "
+        "order by [System.Id]"
+    )
+
+    result = bound_saved_query_wiql(
+        wiql,
+        since=None,
+        additional_clause=(
+            "[System.Title] contains 'deployment' "
+            "and [System.AreaPath] under 'One\\Xstore\\XHealth\\Deployment'"
+        ),
+    )
+
+    assert "Source.[System.Title] contains 'deployment'" in result
+    assert "Source.[System.AreaPath] under 'One\\Xstore\\XHealth\\Deployment'" in result
+    assert "[System.Links.LinkType] = 'System.LinkTypes.Duplicate-Forward'" in result
+    assert "Target.[System.TeamProject] = 'One'" in result
+    assert " Source.[System.Links.LinkType]" not in result
+
+
 def test_load_saved_query_item_ids_since_none_produces_undated_wiql() -> None:
     class _FakeClient:
         def get_saved_query(self, query_id: str) -> dict[str, str]:

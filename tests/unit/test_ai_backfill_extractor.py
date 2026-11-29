@@ -8,7 +8,17 @@ import pytest
 from src.ai.ai_mode import AIMode, set_ai_mode
 from src.ai.client import AIClientError
 from src.ai.llm_trace import AITraceContext
-from src.ai.backfill_extractor import BackfillExtractor, BackfillExtractorError, _parse_dimension, _parse_workstream
+from src.ai.backfill_extractor import (
+    POLICY_VERSION,
+    BackfillExtractor,
+    BackfillExtractorError,
+    _parse_dimension,
+    _parse_workstream,
+)
+from src.ai.structured_feature_runner import RunnerContext
+
+
+_ORIGINAL_EXTRACT_NEWSLETTER = BackfillExtractor.extract_newsletter
 
 
 class _FakeAIClient:
@@ -34,6 +44,39 @@ class _FakeAIClient:
 
             raise AIClientError("Azure OpenAI structured response returned a non-object payload.")
         return parser(payload)
+
+
+@pytest.fixture(autouse=True)
+def _bind_runner_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    context = RunnerContext(
+        program_id="acme",
+        run_id="run-backfill-tests",
+        policy_version=POLICY_VERSION,
+        snapshot_id="b" * 64,
+        principal="tester",
+        classification="confidential",
+    )
+
+    def extract_bound(self: BackfillExtractor, source_path: Path):
+        return self.extract_newsletter_via_runner(
+            source_path,
+            context=context,
+            program_id="acme",
+            programs_root=tmp_path,
+        )
+
+    monkeypatch.setattr(BackfillExtractor, "extract_newsletter", extract_bound)
+
+
+def test_backfill_extractor_fails_closed_without_runner_context(tmp_path: Path) -> None:
+    source_path = tmp_path / "issue_050.md"
+    source_path.write_text("# Issue 50", encoding="utf-8")
+
+    with pytest.raises(BackfillExtractorError, match="no bound program RunnerContext"):
+        _ORIGINAL_EXTRACT_NEWSLETTER(
+            BackfillExtractor(client=_FakeAIClient("{}")),
+            source_path,
+        )
 
 
 def test_backfill_extractor_parses_structured_newsletter_json(tmp_path: Path) -> None:
@@ -100,8 +143,8 @@ def test_backfill_extractor_parses_structured_newsletter_json(tmp_path: Path) ->
     assert issue.style_sample.executive_summary_paragraphs == ("Velocity improved, but EXAMPLETEAM remains the gating risk.",)
     assert issue.structural_notes == ("Executive summary followed by workstream sections.",)
     assert client.last_prompt_version == "backfill_extractor.v1"
-    assert client.last_user is not None and "Velocity improved" in client.last_user
-    assert client.last_system is not None and "Vertex backfill" in client.last_system
+    assert client.last_system is not None and "Velocity improved" in client.last_system
+    assert "Vertex backfill" in client.last_system
     assert "<h1>" not in client.last_user
 
 

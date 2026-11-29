@@ -19,13 +19,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
+import os
 from pathlib import Path
 
 from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.ledger.event_log import ConfidenceTier, TemporalConfidence, build_event_envelope, read_events, write_event
+from src.core.ledger.program_views import (
+    ProjectionConflictError,
+    get_current_projection_path,
+    project_events_incremental_to_sqlite,
+)
 from src.core.ledger.source_refs import OperatorAssertionRef
 
 SCHEMA_VERSION = "1.0"
+log = logging.getLogger(__name__)
 
 #: The six ref_type values this module aggregates, one-to-one with
 #: OperationTrace's six ref-bearing fields. CONTEXT_MANIFEST is singular
@@ -102,6 +110,37 @@ def record_trace_link(
         ),
     )
     write_event(envelope, programs_root=programs_root)
+    _maybe_rebuild_program_projection(program_id, programs_root=programs_root)
+
+
+def _maybe_rebuild_program_projection(program_id: str, *, programs_root: Path) -> None:
+    if os.environ.get("VERTEX_DISABLE_AUTO_PROJECTION_REBUILD", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }:
+        return
+    try:
+        for attempt in range(2):
+            events = read_events(program_id, programs_root=programs_root)
+            try:
+                project_events_incremental_to_sqlite(
+                    program_id,
+                    events,
+                    projection_path=get_current_projection_path(
+                        program_id, programs_root=programs_root
+                    ),
+                    programs_root=programs_root,
+                )
+                break
+            except ProjectionConflictError:
+                if attempt:
+                    raise
+    except Exception:
+        log.error(
+            "projection: incremental rebuild raised for program=%s after trace write — "
+            "event is persisted; projection rebuild will be retried on the next ledger replay",
+            program_id,
+            exc_info=True,
+        )
 
 
 def load_operation_trace(

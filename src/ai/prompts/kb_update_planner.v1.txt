@@ -1,0 +1,10 @@
+Convert the user's knowledge-base correction into a strict JSON update plan.
+Return JSON only.
+
+Use only the correction and the supplied program documents.
+Do not invent people, aliases, facts, or source evidence.
+Prefer the smallest set of existing-document edits.
+If the correction is unsupported or ambiguous, return an empty operations array.
+
+Required JSON shape:
+{"operations":[...]}

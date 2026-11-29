@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 
 import typer
@@ -106,7 +107,8 @@ def run_migrate_legacy_state(
         editions_root=editions_root,
         archive_root=archive_root,
     )
-    database_path = get_program_reality_db_path(program_id, db_root=db_root or programs_root.parent)
+    resolved_db_root = _resolve_migration_db_root(db_root=db_root, programs_root=programs_root)
+    database_path = get_program_reality_db_path(program_id, db_root=resolved_db_root)
     if dry_run:
         return LegacyStateMigrationArtifacts(
             program_id=program_id,
@@ -125,7 +127,7 @@ def run_migrate_legacy_state(
         snapshot,
         recorded_at=recorded_at,
         accepted_by="vertex.admin.migrate-legacy-state",
-        db_root=db_root or programs_root.parent,
+        db_root=resolved_db_root,
     )
     return LegacyStateMigrationArtifacts(
         program_id=program_id,
@@ -139,6 +141,15 @@ def run_migrate_legacy_state(
         database_path=database_path,
         dry_run=False,
     )
+
+
+def _resolve_migration_db_root(*, db_root: Path | None, programs_root: Path) -> Path:
+    if db_root is not None:
+        return db_root
+    configured = os.environ.get("VERTEX_DB_PATH")
+    if configured:
+        return Path(configured)
+    return programs_root.parent / "vertex-db"
 
 
 def _source_inventory(

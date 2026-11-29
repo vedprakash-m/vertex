@@ -14,11 +14,34 @@ from src.core.operation_trace import (
     load_operation_trace,
     record_trace_link,
 )
+from src.core.ledger.event_log import read_events
+from src.core.ledger.program_views import canonical_projection_dump, get_current_projection_path
 
 
 def test_missing_correlation_id_returns_none(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     assert load_operation_trace("samplealpha", "corr-missing", programs_root=programs_root) is None
+
+
+def test_trace_write_advances_current_projection(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    record_trace_link(
+        program_id="samplealpha",
+        correlation_id="corr-projected",
+        workflow_id="weekly_report",
+        run_id="run-projected",
+        stage="acquisition",
+        ref_type=REF_TYPE_SOURCE,
+        ref_id="source-ado-projected",
+        programs_root=programs_root,
+    )
+
+    event_head = read_events("samplealpha", programs_root=programs_root)[-1].event_id
+    projection = canonical_projection_dump(
+        get_current_projection_path("samplealpha", programs_root=programs_root)
+    )
+    metadata = projection["projection_meta"][0]
+    assert metadata["event_watermark"] == event_head
 
 
 def test_single_link_aggregates_into_one_field(tmp_path: Path) -> None:

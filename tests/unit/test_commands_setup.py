@@ -849,10 +849,12 @@ def test_setup_assistant_suggest_workstreams_from_description_uses_injected_clie
         def __init__(self) -> None:
             self.last_prompt_version: str | None = None
             self.last_user: str | None = None
+            self.last_system: str | None = None
 
         def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-            del system, max_tokens
+            del max_tokens
             self.last_prompt_version = prompt_version
+            self.last_system = system
             self.last_user = user
             return parser(
                 {
@@ -886,7 +888,9 @@ def test_setup_assistant_suggest_workstreams_from_description_uses_injected_clie
     assert "foo@example.com" not in result[0].rationale
     assert "[PII-FILTERED-EMAIL]" in result[0].rationale
     assert client.last_prompt_version == "setup_ws_suggest.v1"
-    assert client.last_user == "Program description: Storage platform reliability and compliance"
+    assert client.last_user == ""
+    assert client.last_system is not None
+    assert "Program description: Storage platform reliability and compliance" in client.last_system
 
 
 # ---------------------------------------------------------------------------

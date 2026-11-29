@@ -295,6 +295,7 @@ def normalize_semantic_payload(
             "area_path",
             "iteration_path",
             "target_date",
+            "parent_work_item_id",
         ):
             value = payload.get(field)
             if value:

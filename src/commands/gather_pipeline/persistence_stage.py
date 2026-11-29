@@ -116,6 +116,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
                     programs_root=stage_input.programs_root,
                     fact_types=("action.item",),
                     require_committed_gather_run=stage_input.gather_run_id is not None,
+                    _recover_uncommitted_supersessions=stage_input.gather_run_id is not None,
                 )
             )
         }

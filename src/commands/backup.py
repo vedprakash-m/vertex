@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 from io import StringIO
 import json
+import os
 from pathlib import Path
 
 import typer
@@ -18,6 +19,16 @@ from src.core.exceptions import StateError
 
 
 _SCOPE_COLUMNS = ("capture_scope", "declared_scope_check", "absent_unassessed_store_count", "recovery_qualification")
+
+
+def _resolve_backup_source_root() -> Path:
+    configured = os.environ.get("VERTEX_PROGRAMS_ROOT")
+    if configured is None or not configured.strip():
+        return REPO_ROOT
+    programs_root = Path(configured).expanduser()
+    if programs_root.name != "programs":
+        raise StateError("External backup authority requires VERTEX_PROGRAMS_ROOT to end in 'programs'.")
+    return programs_root.parent
 
 
 def _scope_output(result) -> dict:
@@ -90,7 +101,7 @@ def backup_command(
 
     if to is not None:
         try:
-            backup_result = create_repository_backup(to, source_root=REPO_ROOT)
+            backup_result = create_repository_backup(to, source_root=_resolve_backup_source_root())
         except StateError as error:
             if format == "human":
                 typer.echo(f"Backup failed: {error}")

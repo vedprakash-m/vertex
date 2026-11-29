@@ -303,6 +303,39 @@ def test_coherent_report_cli_passes_selected_root_to_configuration_and_generatio
     assert not list(tmp_path.iterdir())
 
 
+def test_historical_issue_guard_does_not_block_new_program_editions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "programs"
+    reports = tmp_path / "reports"
+    monkeypatch.setattr(report, "PROGRAMS_ROOT", root)
+    monkeypatch.setattr(report, "REPORTS_ROOT", reports)
+    monkeypatch.setattr(report, "ARCHIVE_ROOT", tmp_path / "archive")
+    monkeypatch.setattr(
+        report,
+        "load_bundle_with_mode",
+        Mock(return_value=SimpleNamespace(
+            bundle=SimpleNamespace(config=SimpleNamespace(edition=SimpleNamespace(type="detailed"))),
+        )),
+    )
+    monkeypatch.setattr(report, "archive_integrity_waived", lambda: True)
+    enrichment = Mock()
+    generator = Mock(side_effect=QueryError("Synthetic stop before report effects"))
+    monkeypatch.setattr(report, "_maybe_auto_run_workiq_enrich", enrichment)
+    monkeypatch.setattr(report, "generate_report_draft", generator)
+    app = Typer()
+    app.command()(report.report_command)
+
+    result = CliRunner().invoke(app, [
+        "--edition", "armada_weekly", "--issue", "1", "--dry-run", "--offline",
+    ])
+
+    assert result.exit_code == 2, result.output + repr(result.exception)
+    assert "Synthetic stop before report effects" in result.output
+    generator.assert_called_once()
+    enrichment.assert_called_once()
+
+
 def test_direct_report_api_uses_selected_external_workspace_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

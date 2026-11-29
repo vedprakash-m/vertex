@@ -502,6 +502,56 @@ def test_load_program_facts_fails_closed_when_uncommitted_run_supersedes_committ
         load_program_facts("acme", programs_root=programs_root, require_committed_gather_run=True)
 
 
+def test_load_program_facts_recovers_committed_predecessor_during_gather_retry(tmp_path: Path) -> None:
+    from src.core.gather_run_manifest import (
+        GatherRunManifest,
+        GatherRunStatus,
+        RequiredScopeStatus,
+        commit_staging_run,
+        create_staging_manifest,
+    )
+
+    programs_root = _programs_root(tmp_path)
+    started = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    committed = GatherRunManifest(
+        "gather-committed", GatherRunStatus.RUNNING, "acme", "interactive", "test", 1,
+        started, started, RequiredScopeStatus.FULL,
+    )
+    running = GatherRunManifest(
+        "gather-running", GatherRunStatus.RUNNING, "acme", "interactive", "test", 2,
+        started, started, RequiredScopeStatus.FULL,
+    )
+    create_staging_manifest(committed, programs_root=programs_root)
+    create_staging_manifest(running, programs_root=programs_root)
+    commit_staging_run(committed, finished_at=started, programs_root=programs_root)
+
+    store = ProgramFactStore("acme", db_root=tmp_path)
+    for title, gather_run_id, recorded_at in (
+        ("committed", committed.run_id, started),
+        ("uncommitted successor", running.run_id, started + timedelta(minutes=1)),
+    ):
+        store.append_fact(
+            ProgramFactInput(
+                fact_type="action.item",
+                entity_refs=("WI:1",),
+                payload={"source": "ado", "title": title},
+                gather_run_id=gather_run_id,
+            ),
+            recorded_at=recorded_at,
+        )
+
+    snapshot = load_program_facts(
+        "acme",
+        programs_root=programs_root,
+        require_committed_gather_run=True,
+        _recover_uncommitted_supersessions=True,
+    )
+
+    assert len(snapshot.facts) == 1
+    assert snapshot.facts[0].payload["title"] == "committed"
+    assert snapshot.facts[0].gather_run_id == committed.run_id
+
+
 def test_load_program_facts_bounds_unstamped_facts_by_legacy_cutoff(tmp_path: Path) -> None:
     """§4.17 step 5: once a legacy-cutoff manifest exists, an unstamped fact
     is grandfathered only up to the cutoff; unstamped facts recorded after
@@ -2249,6 +2299,116 @@ def test_persist_program_fact_snapshot_preserves_gather_visibility(tmp_path: Pat
     assert {fact.entity_refs[0] for fact in visible.facts} == {"WI:committed", "WI:legacy"}
 
 
+def test_persist_program_fact_snapshot_preserves_human_historical_disposition(
+    tmp_path: Path,
+) -> None:
+    recorded_at = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    source = ProgramFactStore("acme", db_root=tmp_path / "source")
+    source.append_fact(
+        ProgramFactInput(
+            fact_type="action.item",
+            entity_refs=("ACTION:historical",),
+            payload={"id": "historical", "status": "open"},
+            gather_run_id="gather-current-source",
+        ),
+        recorded_at=recorded_at,
+    )
+    destination = ProgramFactStore("acme", db_root=tmp_path / "destination")
+    destination.append_fact(
+        ProgramFactInput(
+            fact_type="action.item",
+            entity_refs=("ACTION:historical",),
+            payload={"id": "historical", "status": "open"},
+            lifecycle_state=FactLifecycleState.CLOSED,
+            valid_until=recorded_at + timedelta(seconds=1),
+            projection_history=(
+                {
+                    "disposition": "historical_unvalidated",
+                    "recorded_at": recorded_at.isoformat(),
+                },
+            ),
+            created_by="operator.human_evidence",
+            accepted_by="operator:example",
+            gather_run_id="gather-human-disposition",
+        ),
+        recorded_at=recorded_at,
+    )
+
+    write_results = persist_program_fact_snapshot(
+        source.snapshot(as_of=recorded_at),
+        recorded_at=recorded_at + timedelta(seconds=1),
+        db_root=tmp_path / "destination",
+    )
+
+    assert write_results == ()
+    revision = destination.snapshot(
+        as_of=recorded_at + timedelta(seconds=2),
+        valid_at=recorded_at,
+    ).facts[0]
+    assert revision.lifecycle_state == FactLifecycleState.CLOSED
+    assert revision.gather_run_id == "gather-human-disposition"
+
+
+def test_append_fact_restamps_same_payload_with_committed_gather_id(
+    tmp_path: Path,
+) -> None:
+    recorded_at = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    store = ProgramFactStore("acme", db_root=tmp_path)
+    store.append_fact(
+        ProgramFactInput(
+            fact_type="action.item",
+            entity_refs=("ACTION:unlineaged",),
+            payload={"id": "unlineaged"},
+        ),
+        recorded_at=recorded_at,
+    )
+
+    result = store.append_fact(
+        ProgramFactInput(
+            fact_type="action.item",
+            entity_refs=("ACTION:unlineaged",),
+            payload={"id": "unlineaged"},
+            gather_run_id="gather-committed",
+        ),
+        recorded_at=recorded_at + timedelta(seconds=1),
+        committed_gather_run_ids=frozenset({"gather-committed"}),
+    )
+
+    assert result.action == "superseded"
+    assert result.revision.gather_run_id == "gather-committed"
+
+
+def test_append_fact_supersedes_when_only_lineage_is_strengthened(
+    tmp_path: Path,
+) -> None:
+    recorded_at = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    store = ProgramFactStore("acme", db_root=tmp_path)
+    fact = ProgramFactInput(
+        fact_type="decision.entry",
+        entity_refs=("DECISION:d-1",),
+        payload={"id": "d-1", "decision": "keep"},
+    )
+    first = store.append_fact(fact, recorded_at=recorded_at)
+    unchanged = store.append_fact(fact, recorded_at=recorded_at + timedelta(seconds=1))
+
+    strengthened = replace(
+        fact,
+        source_document_key="source-key",
+        source_hash="source-hash",
+        evidence_ref="private://decision-register#d-1",
+    )
+    result = store.append_fact(
+        strengthened,
+        recorded_at=recorded_at + timedelta(seconds=2),
+    )
+
+    assert first.action == "created"
+    assert unchanged.action == "noop"
+    assert result.action == "superseded"
+    assert result.revision.source_document_key == "source-key"
+    assert result.revision.payload == fact.payload
+
+
 @pytest.mark.parametrize(
     ("existing_precedence", "expected_action"),
     (
@@ -2664,6 +2824,51 @@ def test_save_workstreams_document_populates_current_fact_projection(tmp_path: P
     assert project_workstreams(snapshot)[0].status == "blocked"
     assert project_workstreams(snapshot)[0].signal_sources is not None
     assert project_workstreams(snapshot)[0].signal_sources.teams_chats[0].thread_id == "thread-1"
+
+
+def test_save_workstreams_document_honors_configured_db_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    programs_root = _programs_root(tmp_path)
+    configured_db_root = tmp_path / "vertex-db"
+    (programs_root / "acme").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("VERTEX_DB_PATH", str(configured_db_root))
+
+    save_workstreams_document(
+        "acme",
+        {
+            "schema_version": "2.0",
+            "workstreams": [
+                {
+                    "id": "ws-launch",
+                    "name": "Launch",
+                    "signal_sources": {
+                        "teams_meeting_series": [
+                            {
+                                "display_name": "Launch forum",
+                                "series_id": "series-launch",
+                            }
+                        ]
+                    },
+                }
+            ],
+        },
+        programs_root=programs_root,
+    )
+
+    snapshot = load_program_facts(
+        "acme",
+        as_of=datetime.now(timezone.utc),
+        programs_root=programs_root,
+        fact_types=("workstream.entry",),
+    )
+
+    workstream = project_workstreams(snapshot)[0]
+    assert workstream.signal_sources is not None
+    assert workstream.signal_sources.teams_meeting_series[0].series_id == "series-launch"
+    assert (configured_db_root / "acme" / "vertex.sqlite3").exists()
+    assert not (tmp_path / "acme" / "vertex.sqlite3").exists()
 
 
 def test_save_workstreams_document_closes_removed_fact_entries(tmp_path: Path) -> None:

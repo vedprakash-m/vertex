@@ -11,17 +11,22 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import process_generated_text
+from src.ai._runner_bridge import run_structured_feature_via_runner
 from src.ai.prompt_registry import load_prompt
-from src.ai.tiered_router import TierResult, route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.policy_loader import load_ai_feature_policy
+from src.core.quality_gates.ai_release_audit import new_ai_run_id
 from src.core.setup_state import CONCEPT_EXPLANATIONS, FieldConfidence
 
 
 PROMPT_VERSION_WORKSTREAM_SUGGEST = "setup_ws_suggest.v1"
+POLICY_VERSION = PROMPT_VERSION_WORKSTREAM_SUGGEST
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +129,9 @@ class SetupAssistant:
     def suggest_workstreams_from_description(
         self,
         description: str,
+        *,
+        context: RunnerContext | None = None,
+        programs_root: Path = PROGRAMS_ROOT,
     ) -> list[SuggestedWorkstream]:
         """Suggest workstreams from a program description.
 
@@ -138,7 +146,11 @@ class SetupAssistant:
 
         if self._client is not None:
             try:
-                return self._ai_suggest_workstreams(description)
+                return self._ai_suggest_workstreams(
+                    description,
+                    context=context,
+                    programs_root=programs_root,
+                )
             except Exception:  # noqa: BLE001
                 pass
 
@@ -189,6 +201,9 @@ class SetupAssistant:
     def _ai_suggest_workstreams(
         self,
         description: str,
+        *,
+        context: RunnerContext | None = None,
+        programs_root: Path = PROGRAMS_ROOT,
     ) -> list[SuggestedWorkstream]:
         """Use AI to suggest workstreams from a description."""
         client = self._client
@@ -212,20 +227,39 @@ class SetupAssistant:
             )
         system = load_prompt(PROMPT_VERSION_WORKSTREAM_SUGGEST)
         user = f"Program description: {description}"
+        policy = load_ai_feature_policy("setup_assistant")
 
-        outcome = route_through_tiers(
-            "setup_assistant",
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                system,
-                user,
-                parser=_parse_ai_workstreams,
-                max_tokens=load_ai_feature_policy("setup_assistant").max_tokens,
+        def call_provider(compiled: Any) -> Any:
+            return client.structured(
+                compiled.prompt_text,
+                "",
+                parser=lambda payload: payload,
+                max_tokens=policy.max_tokens,
                 prompt_version=PROMPT_VERSION_WORKSTREAM_SUGGEST,
-            ),
-            policy=load_ai_feature_policy("setup_assistant"),
+            )
+
+        result = run_structured_feature_via_runner(
+            feature="setup_assistant",
+            task_class="synthesis",
+            context=context or _standalone_runner_context(),
+            program_id=None,
+            prompt_version=PROMPT_VERSION_WORKSTREAM_SUGGEST,
+            policy_version=POLICY_VERSION,
+            schema_version="1",
+            programs_root=programs_root,
+            system_prompt=system,
+            user_prompt=user,
+            output_schema_text='Respond with JSON: {"workstreams": [...]}.',
+            request_payload={"description": description},
+            deployment_fingerprint=_resolve_model_deployment(client),
+            validator_version=POLICY_VERSION,
+            invoke_provider=call_provider,
+            parse_and_validate=_parse_ai_workstreams,
+            serialize_result=lambda raw, _result: dict(raw),
+            error_factory=RuntimeError,
+            raise_on_rejection=True,
         )
-        return outcome.value if outcome.value is not None else []
+        return result if result is not None else []
 
 
 def _parse_ai_workstreams(payload: object) -> list[SuggestedWorkstream]:
@@ -258,3 +292,18 @@ def _parse_ai_workstreams(payload: object) -> list[SuggestedWorkstream]:
             rationale=safe_rationale,
         ))
     return result
+
+
+def _standalone_runner_context() -> RunnerContext:
+    return RunnerContext(
+        program_id="unbound",
+        run_id=new_ai_run_id(),
+        policy_version=POLICY_VERSION,
+        snapshot_id="0" * 64,
+        principal="unbound-setup-assistant",
+        classification="internal",
+    )
+
+
+def _resolve_model_deployment(client: Any) -> str:
+    return str(getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__)

@@ -52,6 +52,18 @@ def test_parse_ai_reads_requests_per_minute() -> None:
     assert ai.requests_per_minute == 12
 
 
+def test_parse_ai_preserves_separate_feature_ceiling_and_defaults_to_run() -> None:
+    explicit = _parse_ai(
+        {"enabled": True, "budget_usd_per_run": 0.5, "budget_usd_per_feature": 0.25}
+    )
+    inherited = _parse_ai({"enabled": True, "budget_usd_per_run": 0.5})
+
+    assert explicit is not None
+    assert inherited is not None
+    assert explicit.effective_budget_usd_per_feature == 0.25
+    assert inherited.effective_budget_usd_per_feature == 0.5
+
+
 def test_parse_gather_activation_config_requires_explicit_enforce() -> None:
     shadow = _parse_gather_activation_config({}, Path("programs/acme/program.yaml"))
     enforce = _parse_gather_activation_config(

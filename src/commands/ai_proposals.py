@@ -38,10 +38,17 @@ from src.ai.dependency_blast_radius_generator import (
     POLICY_VERSION as DEPENDENCY_POLICY_VERSION,
     generate_dependency_blast_radius_proposal_via_runner,
 )
-from src.ai.governance_decision_brief_generator import generate_governance_decision_brief
+from src.ai.governance_decision_brief_generator import (
+    POLICY_VERSION as GOVERNANCE_POLICY_VERSION,
+    generate_governance_decision_brief_via_runner,
+)
+from src.ai.llm_trace import AITraceContext
 from src.ai.meeting_action_extractor import run_meeting_action_extraction_pipeline
 from src.ai.provider import LLMProvider
-from src.ai.risk_proposal_generator import generate_risk_proposal
+from src.ai.risk_proposal_generator import (
+    POLICY_VERSION as RISK_POLICY_VERSION,
+    generate_risk_proposal_via_runner,
+)
 from src.ai.structured_feature_runner import RunnerContext
 from src.core.adoption_telemetry import GoldenWorkflow, record_adoption
 from src.core.ai_review_proposal_store import (
@@ -81,7 +88,10 @@ from src.core.proposal_audit import record_proposal_event
 from src.core.quality_gates.ai_release_audit import new_ai_run_id
 from src.core.risk_proposal import RiskProposalError, RiskProposalRequest, apply_risk_proposal, approve_risk_proposal, reject_risk_proposal
 from src.core.risk_register_engine import load_risk_register, save_risk_register
-from src.ai.top_three_candidate_generator import generate_top_three_candidates
+from src.ai.top_three_candidate_generator import (
+    POLICY_VERSION as TOP_THREE_POLICY_VERSION,
+    generate_top_three_candidates_via_runner,
+)
 from src.core.top_three_candidates import (
     TopThreeCandidateError,
     approve_top_three_candidate,
@@ -318,11 +328,46 @@ def generate_ai_review_proposal(
         raise GenerateProposalError(
             "No AI deployment is configured. Pass --deployment or set VERTEX_AI_DEPLOYMENT/VERTEX_EXEC_DEPLOYMENT/AZURE_OPENAI_DEPLOYMENT."
         )
+    runner_context = None
+    trace_context = None
+    policy_versions = {
+        "risk": RISK_POLICY_VERSION,
+        "top_three": TOP_THREE_POLICY_VERSION,
+        "governance_decision_brief": GOVERNANCE_POLICY_VERSION,
+        "dependency_blast_radius": DEPENDENCY_POLICY_VERSION,
+    }
+    if proposal_type in policy_versions and not dry_run:
+        runner_context = (
+            _dependency_runner_context(program_id, programs_root=programs_root)
+            if proposal_type == "dependency_blast_radius"
+            else _proposal_runner_context(
+                program_id,
+                programs_root=programs_root,
+                feature=feature_name,
+                policy_version=policy_versions[proposal_type],
+            )
+        )
+        trace_context = AITraceContext(
+            edition=program_id,
+            run_id=runner_context.run_id,
+            caller="vertex-ai-proposals-generate",
+            metadata={
+                "program_id": program_id,
+                "ai_feature": feature_name,
+                "policy_version": runner_context.policy_version,
+                "principal": runner_context.principal,
+                "snapshot_id": runner_context.snapshot_id,
+                "classification": runner_context.classification,
+                "task_type": "ai_review_proposal",
+                "run_budget_usd": program.ai.budget_usd_per_run,
+            },
+        )
     client = FallbackAIClient(
         deployments=deployments,
         temperature=program.ai.temperature or 0.2,
-        budget_usd=program.ai.budget_usd_per_run,
+        budget_usd=program.ai.effective_budget_usd_per_feature,
         requests_per_minute=program.ai.requests_per_minute,
+        trace_context=trace_context,
         client_factory=client_factory,
     )
 
@@ -331,6 +376,7 @@ def generate_ai_review_proposal(
             program_id, candidate_risk_id=candidate_risk_id, candidate_title=candidate_title,
             candidate_description=candidate_description, evidence_texts=evidence_texts, evidence_refs=evidence_refs,
             client=client, dry_run=dry_run, programs_root=programs_root,
+            runner_context=runner_context,
         )
     if proposal_type == "meeting_action":
         return _generate_meeting_action(
@@ -339,19 +385,22 @@ def generate_ai_review_proposal(
         )
     if proposal_type == "top_three":
         return _generate_top_three(
-            program_id, candidate_items=candidate_items, client=client, dry_run=dry_run, programs_root=programs_root,
+            program_id, candidate_items=candidate_items, client=client, dry_run=dry_run,
+            programs_root=programs_root, runner_context=runner_context,
         )
     if proposal_type == "governance_decision_brief":
         return _generate_governance_decision_brief(
             program_id, decision_ask_id=decision_ask_id, decision_text=decision_text,
             evidence_texts=evidence_texts, evidence_refs=evidence_refs,
             client=client, dry_run=dry_run, programs_root=programs_root,
+            runner_context=runner_context,
         )
     return _generate_dependency_blast_radius(
         program_id, dependency_id=dependency_id, from_summary=from_summary, to_summary=to_summary,
         risk_if_broken=risk_if_broken, current_status=current_status,
         evidence_texts=evidence_texts, evidence_refs=evidence_refs,
         client=client, dry_run=dry_run, programs_root=programs_root,
+        runner_context=runner_context,
     )
 
 
@@ -366,6 +415,7 @@ def _generate_risk(
     client: LLMProvider,
     dry_run: bool,
     programs_root: Path,
+    runner_context: RunnerContext | None = None,
 ) -> GenerateProposalResult:
     if not candidate_risk_id or not candidate_title or not candidate_description or not evidence_texts:
         raise GenerateProposalError(
@@ -384,7 +434,16 @@ def _generate_risk(
             proposal_type="risk", staged_ids=(),
             message=f"[dry-run] Would generate a risk proposal for candidate {candidate_risk_id!r}. No AI call made, nothing staged.",
         )
-    proposal = generate_risk_proposal(request, client=client, programs_root=programs_root)
+    if runner_context is None:
+        raise GenerateProposalError(
+            "Risk proposal runner context is required for live execution."
+        )
+    proposal = generate_risk_proposal_via_runner(
+        request,
+        context=runner_context,
+        client=client,
+        programs_root=programs_root,
+    )
     if proposal is None:
         return GenerateProposalResult(
             proposal_type="risk", staged_ids=(),
@@ -410,6 +469,7 @@ def _generate_governance_decision_brief(
     client: LLMProvider,
     dry_run: bool,
     programs_root: Path,
+    runner_context: RunnerContext | None = None,
 ) -> GenerateProposalResult:
     if not decision_ask_id or not decision_text:
         raise GenerateProposalError("--decision-ask-id and --decision-text are required for --type governance_decision_brief.")
@@ -425,7 +485,16 @@ def _generate_governance_decision_brief(
             proposal_type="governance_decision_brief", staged_ids=(),
             message=f"[dry-run] Would generate a governance decision brief for ask {decision_ask_id!r}. No AI call made, nothing staged.",
         )
-    proposal = generate_governance_decision_brief(request, client=client, programs_root=programs_root)
+    if runner_context is None:
+        raise GenerateProposalError(
+            "Governance decision brief runner context is required for live execution."
+        )
+    proposal = generate_governance_decision_brief_via_runner(
+        request,
+        context=runner_context,
+        client=client,
+        programs_root=programs_root,
+    )
     if proposal is None:
         return GenerateProposalResult(
             proposal_type="governance_decision_brief", staged_ids=(),
@@ -454,6 +523,7 @@ def _generate_dependency_blast_radius(
     client: LLMProvider,
     dry_run: bool,
     programs_root: Path,
+    runner_context: RunnerContext | None = None,
 ) -> GenerateProposalResult:
     if not dependency_id or not from_summary or not to_summary or not risk_if_broken or not current_status:
         raise GenerateProposalError(
@@ -476,9 +546,12 @@ def _generate_dependency_blast_radius(
             message=f"[dry-run] Would generate a dependency blast-radius proposal for {dependency_id!r}. No AI call made, nothing staged.",
         )
     try:
-        context = _dependency_runner_context(program_id, programs_root=programs_root)
+        if runner_context is None:
+            raise GenerateProposalError(
+                "Dependency proposal runner context is required for live execution."
+            )
         proposal = generate_dependency_blast_radius_proposal_via_runner(
-            request, context=context, client=client, programs_root=programs_root,
+            request, context=runner_context, client=client, programs_root=programs_root,
         )
     except StateError:
         raise GenerateProposalError("Dependency proposal cache or release audit failed; nothing was staged.") from None
@@ -546,6 +619,61 @@ def _dependency_runner_context(program_id: str, *, programs_root: Path) -> Runne
     )
 
 
+def _proposal_runner_context(
+    program_id: str,
+    *,
+    programs_root: Path,
+    feature: str,
+    policy_version: str,
+) -> RunnerContext:
+    try:
+        identity = capture_operator_identity(
+            "vertex-ai-proposals-generate",
+            require_os_principal=True,
+        )
+    except (OSError, ValueError):
+        raise GenerateProposalError(
+            f"A native OS principal is required for {feature} runner execution."
+        ) from None
+    if identity.principal is None or not identity.principal.strip():
+        raise GenerateProposalError(
+            f"A native OS principal is required for {feature} runner execution."
+        )
+    store = ProgramFactStore(program_id, db_root=_resolve_fact_db_root(programs_root))
+    try:
+        pin = store.pin_snapshot(metadata={
+            "caller": "vertex-ai-proposals-generate",
+            "feature": feature,
+        })
+        drift = store.detect_drift(pin.snapshot_id)
+    except (ConfigError, KeyError, OSError, sqlite3.DatabaseError, StateError, ValueError):
+        raise GenerateProposalError(
+            f"The program fact snapshot could not be pinned for {feature} runner execution."
+        ) from None
+    digest = pin.content_sha256
+    if (
+        pin.program_id != program_id
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        raise GenerateProposalError(
+            f"The pinned program fact snapshot does not match program {program_id!r}."
+        )
+    if drift:
+        raise GenerateProposalError(
+            f"The pinned program fact snapshot changed before {feature} execution; re-run the command."
+        )
+    return RunnerContext(
+        program_id=program_id,
+        run_id=new_ai_run_id(),
+        policy_version=policy_version,
+        snapshot_id=digest,
+        principal=identity.principal,
+        classification="confidential",
+    )
+
+
 def _generate_meeting_action(
     program_id: str,
     *,
@@ -603,6 +731,7 @@ def _generate_top_three(
     client: LLMProvider,
     dry_run: bool,
     programs_root: Path,
+    runner_context: RunnerContext | None = None,
 ) -> GenerateProposalResult:
     if not candidate_items:
         raise GenerateProposalError("--candidates-file (with at least one item) is required for --type top_three.")
@@ -616,7 +745,16 @@ def _generate_top_three(
             proposal_type="top_three", staged_ids=(),
             message=f"[dry-run] Would select top-three candidates from {len(candidate_items)} item(s). No AI call made, nothing staged.",
         )
-    candidates = generate_top_three_candidates(request, client=client, programs_root=programs_root)
+    if runner_context is None:
+        raise GenerateProposalError(
+            "Top-three proposal runner context is required for live execution."
+        )
+    candidates = generate_top_three_candidates_via_runner(
+        request,
+        context=runner_context,
+        client=client,
+        programs_root=programs_root,
+    )
     if not candidates:
         return GenerateProposalResult(
             proposal_type="top_three", staged_ids=(),

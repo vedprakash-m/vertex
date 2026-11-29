@@ -26,13 +26,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
+from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.discovery._structured_event_markers import entity_resolution_from_payload
 from src.ai.prompt_registry import load_prompt
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.ledger.candidate_store import CandidateEntityResolution, CandidateEvent, derive_candidate_dedupe_key
 from src.core.ledger.event_log import ConfidenceTier, TemporalConfidence, compute_dedupe_core_hash
 from src.core.ledger.event_types import get_event_schema, validate_event_payload
@@ -45,7 +50,9 @@ PROMPT_VERSION = "prose_event_extractor.v1"
 PROMPT_VERSION_V2 = "prose_event_extractor.v2"
 PROMPT_VERSION_V3 = "prose_event_extractor.v3"
 PROMPT_VERSION_V4 = "prose_event_extractor.v4"
+POLICY_VERSION = "prose_event_extractor.v1"
 _FEATURE = "prose_event_extractor"
+_OUTPUT_SCHEMA_VERSION = "1"
 _MAX_PROSE_CHARS = 6000
 _EXTRACTION_CONFIDENCE_CAP = 0.85
 
@@ -158,14 +165,88 @@ def extract_prose_event_candidates(
         )
 
     effective_policy = policy or load_ai_feature_policy(_FEATURE)
+    mode = get_ai_mode()
+    if not effective_policy.frontier_eligible or mode in (AIMode.DISABLED, AIMode.OBSERVE_ONLY):
+        outcome = "blocked" if not effective_policy.frontier_eligible else "disabled"
+        return ExtractedProseCandidateBatch(
+            batch_id=batch_id,
+            candidates=(),
+            warnings=(f"Prose extraction frontier not reached (outcome=frontier_{outcome}).",),
+        )
+    try:
+        context = build_pinned_runner_context(
+            program_id,
+            programs_root=PROGRAMS_ROOT,
+            caller="prose-event-extractor",
+            feature=_FEATURE,
+            policy_version=POLICY_VERSION,
+        )
+    except StateError as error:
+        raise ProseEventExtractorError(
+            f"Structured prose extraction is unavailable: {error}"
+        ) from error
+    return extract_prose_event_candidates_via_runner(
+        prose_text=prose_text,
+        program_id=program_id,
+        source_ref=source_ref,
+        batch_id=batch_id,
+        default_occurred_at=default_occurred_at,
+        pipeline=pipeline,
+        wave=wave,
+        client=client,
+        policy=effective_policy,
+        context=context,
+        programs_root=PROGRAMS_ROOT,
+    )
+
+
+def extract_prose_event_candidates_via_runner(
+    *,
+    prose_text: str,
+    program_id: str,
+    source_ref: SourceRef,
+    batch_id: str,
+    default_occurred_at: datetime,
+    pipeline: str = "prose_extract",
+    wave: int = 1,
+    client: LLMProvider,
+    context: RunnerContext,
+    policy: AIFeaturePolicy | None = None,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> ExtractedProseCandidateBatch:
+    """Extract prose events through StructuredFeatureRunner."""
+    if wave not in _WAVE_EVENT_TYPES:
+        raise ProseEventExtractorError(f"Unsupported extraction wave: {wave!r}. Must be one of {sorted(_WAVE_EVENT_TYPES)}")
+    if not prose_text.strip():
+        return ExtractedProseCandidateBatch(batch_id=batch_id, candidates=(), warnings=())
+    if get_ai_mode() in (AIMode.DISABLED, AIMode.OBSERVE_ONLY):
+        return ExtractedProseCandidateBatch(
+            batch_id=batch_id,
+            candidates=(),
+            warnings=("Prose extraction frontier not reached (outcome=frontier_disabled).",),
+        )
+    effective_policy = policy or load_ai_feature_policy(_FEATURE)
+    if not effective_policy.frontier_eligible:
+        return ExtractedProseCandidateBatch(
+            batch_id=batch_id,
+            candidates=(),
+            warnings=("Prose extraction frontier not reached (outcome=frontier_blocked).",),
+        )
     prompt_version = _WAVE_PROMPT_VERSIONS[wave]
-    raw_events, llm_warning = _extract_via_llm(client, effective_policy, prose_text, default_occurred_at, prompt_version)
+    raw_events = _extract_via_llm_via_runner(
+        context=context,
+        client=client,
+        policy=effective_policy,
+        program_id=program_id,
+        prose_text=prose_text,
+        default_occurred_at=default_occurred_at,
+        prompt_version=prompt_version,
+        programs_root=programs_root,
+    )
 
     document_key = source_document_key(source_ref)
     candidates: list[CandidateEvent] = []
     warnings: list[str] = []
-    if llm_warning:
-        warnings.append(llm_warning)
 
     valid_event_types = _WAVE_EVENT_TYPES[wave]
     for idx, raw_event in enumerate(raw_events):
@@ -192,34 +273,57 @@ def extract_prose_event_candidates(
     )
 
 
-def _extract_via_llm(
+def _extract_via_llm_via_runner(
+    *,
+    context: RunnerContext,
     client: LLMProvider,
     policy: AIFeaturePolicy,
+    program_id: str,
     prose_text: str,
     default_occurred_at: datetime,
     prompt_version: str = PROMPT_VERSION,
-) -> tuple[list[dict[str, Any]], str | None]:
-    """Return (raw_event_list, optional_warning_string)."""
+    programs_root: Path = PROGRAMS_ROOT,
+) -> list[dict[str, Any]]:
+    """Return the raw event list from StructuredFeatureRunner."""
     prompt_template = load_prompt(prompt_version, error_factory=ProseEventExtractorError)
     user_prompt = _build_user_prompt(prose_text, default_occurred_at)
 
-    result = route_through_tiers(
-        _FEATURE,
-        deterministic_fn=lambda: None,
-        frontier_fn=lambda: client.structured(
-            prompt_template,
-            user_prompt,
-            parser=_parse_llm_response,
+    def call_provider(compiled: Any) -> Any:
+        return client.structured(
+            compiled.prompt_text,
+            "",
+            parser=lambda payload: payload,
             max_tokens=policy.max_tokens,
             prompt_version=prompt_version,
-        ),
-        policy=policy,
-    )
+        )
 
-    if result.value is None:
-        outcome = result.decision.outcome
-        return [], f"Prose extraction frontier not reached (outcome={outcome})."
-    return result.value, None
+    result: list[dict[str, Any]] | None = run_structured_feature_via_runner(
+        feature=_FEATURE,
+        task_class="extraction",
+        context=context,
+        program_id=program_id,
+        prompt_version=prompt_version,
+        policy_version=POLICY_VERSION,
+        schema_version=_OUTPUT_SCHEMA_VERSION,
+        programs_root=programs_root,
+        system_prompt=prompt_template,
+        user_prompt=user_prompt,
+        output_schema_text='Respond with JSON: {"events": [...]}.',
+        request_payload={
+            "program_id": program_id,
+            "source_date": default_occurred_at.strftime("%Y-%m-%d"),
+            "prose_text": prose_text[:_MAX_PROSE_CHARS],
+        },
+        deployment_fingerprint=_resolve_model_deployment(client),
+        validator_version=POLICY_VERSION,
+        invoke_provider=call_provider,
+        parse_and_validate=_parse_llm_response,
+        serialize_result=lambda raw, _events: dict(raw),
+        error_factory=ProseEventExtractorError,
+        raise_on_rejection=True,
+        empty_value=cast(list[dict[str, Any]], []),
+    )
+    return result or []
 
 
 def _build_user_prompt(prose_text: str, default_occurred_at: datetime) -> str:
@@ -228,6 +332,10 @@ def _build_user_prompt(prose_text: str, default_occurred_at: datetime) -> str:
     if len(prose_text) > _MAX_PROSE_CHARS:
         truncated += "\n[... text truncated ...]"
     return f"SOURCE DATE: {date_str}\n\nSOURCE TEXT:\n{truncated}"
+
+
+def _resolve_model_deployment(client: LLMProvider) -> str:
+    return getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__
 
 
 def _parse_llm_response(payload: dict[str, Any]) -> list[dict[str, Any]]:

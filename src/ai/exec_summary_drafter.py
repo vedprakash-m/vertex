@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context
 from src.ai.client import NON_RETRYABLE_AI_ERRORS
 from src.ai.prompt_registry import load_prompt
 from src.ai.provider import LLMProvider
@@ -20,8 +21,8 @@ from src.ai.structured_feature_runner import (
     StructuredFeatureSpec,
     ValidationResult,
 )
-from src.ai.tiered_router import Tier, route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
+from src.ai.tiered_router import Tier
+from src.core.ai_result_cache import canonical_input_hash
 from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.ban_list_validator import find_ban_list_violations
 from src.core.config_loader import EditorialRules, NarrativeProgramContext
@@ -177,17 +178,7 @@ def draft_exec_summary(
     supplemental_context: tuple[str, ...] = (),
     programs_root: Path = PROGRAMS_ROOT,
 ) -> ExecSummaryDraft | None:
-    """Runs the same AISchemaGateway/QG-29 safety lifecycle established by
-    ``risk_proposal_generator.py`` (ADF-W5.1, P7): bounds-checked
-    request/response payloads, the five ``AIRunState`` transitions, cache
-    wiring via ``AIResultCacheKey``, and a durable QG-29 terminal release
-    decision recorded before any caller may consume the result. Preserves
-    this feature's existing raise-on-rejection contract
-    (``ExecSummaryDraftError``) rather than switching to a
-    return-``None``-on-rejection convention, since ``report_ai.py``'s
-    deployment-fallback loop and ``propose.py`` both already depend on
-    ``ExecSummaryDraftError`` propagating -- same reasoning as
-    ``summary_generator.py``'s migration."""
+    """Generate an executive summary through the governed runner."""
     prepared = _prepare_exec_summary_inputs(
         items=items,
         deltas=deltas,
@@ -199,111 +190,28 @@ def draft_exec_summary(
     )
     if prepared is None:
         return None
-
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
+    try:
+        context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-exec-summary-drafter",
             feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
             policy_version=POLICY_VERSION,
-            programs_root=programs_root,
         )
-
-    def _discard(
-        terminal: ReleaseTerminal,
-        reason: str,
-        finding_count: int = 0,
-        *,
-        released_content_hash: str | None = None,
-    ) -> None:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
-            released_content_hash=released_content_hash,
-            programs_root=programs_root,
-        )
-
-    _lifecycle(AIRunState.PLANNED)
-
-    try:
-        validate_bounded_payload(prepared.request_payload)
-    except SchemaGatewayError as error:
-        reason = f"AISchemaGateway rejected the outbound request: {error}"
-        _discard(ReleaseTerminal.DISCARDED, reason)
-        raise ExecSummaryDraftError(reason) from error
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
+    except StateError as error:
+        raise ExecSummaryDraftError(f"Exec summary runner identity could not be pinned: {error}") from error
+    return draft_exec_summary_via_runner(
+        context=context,
+        client=client,
+        items=items,
+        deltas=deltas,
+        editorial_rules=editorial_rules,
         program_id=program_id,
-        feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(prepared.user_prompt),
-        prompt_version=PROMPT_VERSION,
-        policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash(
-            "|".join(str(change.work_item_id) for change in prepared.ranked_changes)
-        ),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
+        edition_type=edition_type,
+        program_context=program_context,
+        supplemental_context=supplemental_context,
+        programs_root=programs_root,
     )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prepared.system_prompt,
-                prepared.user_prompt,
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except NON_RETRYABLE_AI_ERRORS:
-        _discard(ReleaseTerminal.DISCARDED, "AI cost or preflight failure prevented exec summary generation.")
-        raise
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        reason = f"AISchemaGateway rejected the response: {error}"
-        _discard(ReleaseTerminal.REJECTED, reason)
-        raise ExecSummaryDraftError(reason) from error
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    try:
-        draft = _validate_and_build_draft(
-            raw,
-            allowed_items=prepared.allowed_items,
-            ranked_changes=prepared.ranked_changes,
-            editorial_rules=editorial_rules,
-            edition_type=edition_type,
-        )
-    except ExecSummaryDraftError as error:
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-        _discard(ReleaseTerminal.REJECTED, str(error))
-        raise
-    if draft is None:
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-        _discard(ReleaseTerminal.REJECTED, "processed text pipeline produced empty output.")
-        return None
-
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-    _discard(ReleaseTerminal.RELEASED, "passed AISchemaGateway bounds and editorial-rules validation")
-    return draft
 
 
 def draft_exec_summary_via_runner(
@@ -853,8 +761,3 @@ def _parse_generated_exec_summary_text(payload: dict[str, object]) -> str:
 
 def _resolve_model_deployment(client: LLMProvider) -> str:
     return getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__
-
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None

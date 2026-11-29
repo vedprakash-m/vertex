@@ -7,13 +7,17 @@ from typing import Any
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext
 from src.ai.provider import DisabledStructuredProvider, LLMProvider
+from src.ai.structured_feature_runner import RunnerContext
 from src.ai.tiered_router import TierResult, route_through_tiers
 from src.core.action_extractor_basic import extract_actions_from_signals, is_meeting_action_source
 from src.core.action_tracker import build_action_id
+from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.meeting_action import parse_action_marker_payload
 from src.core.models_v2 import ActionItem, ActionSourceType, ActionStatus, Program, Signal
 from src.core.policy_loader import load_ai_feature_policy
@@ -21,7 +25,9 @@ from src.core.policy_loader import load_ai_feature_policy
 
 PROMPT_VERSION = "action_extractor.v1"
 from src.ai.prompt_registry import load_prompt
+POLICY_VERSION = "action_extractor.v1"
 _FEATURE = "action_extractor"
+_OUTPUT_SCHEMA_VERSION = "1"
 
 
 class ActionExtractorError(Exception):
@@ -58,7 +64,7 @@ class ActionExtractor:
         budget_usd = 0.25
         if program.ai is not None:
             temperature = program.ai.temperature if program.ai.temperature is not None else temperature
-            budget_usd = program.ai.budget_usd_per_run
+            budget_usd = program.ai.effective_budget_usd_per_feature
         deployments = resolve_ai_deployments_for_feature(
             feature_name=_FEATURE,
             primary_candidates=(
@@ -96,31 +102,22 @@ class ActionExtractor:
         )
 
         def _frontier_extract() -> tuple[ActionItem, ...]:
-            system_prompt = _load_prompt()
-            actions: list[ActionItem] = []
-            seen_ids: set[str] = set()
-            for signal in extraction_signals:
-                user_prompt = _build_user_prompt(signal=signal)
-                try:
-                    candidates = self._client.structured(
-                        system_prompt,
-                        user_prompt,
-                        parser=lambda payload: _parse_extracted_actions(
-                            payload=payload,
-                            signal=signal,
-                        ),
-                        max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                        prompt_version=PROMPT_VERSION,
-                    )
-                except AIClientError as error:
-                    raise ActionExtractorError(f"AI action extraction failed: {error}") from error
-                for candidate in candidates:
-                    action = _to_action_item(candidate=candidate, program_id=program_id, signal=signal)
-                    if action.id in seen_ids:
-                        continue
-                    seen_ids.add(action.id)
-                    actions.append(action)
-            return tuple(actions)
+            try:
+                context = build_pinned_runner_context(
+                    program_id,
+                    programs_root=PROGRAMS_ROOT,
+                    caller="action-extractor",
+                    feature=_FEATURE,
+                    policy_version=POLICY_VERSION,
+                )
+            except StateError as error:
+                raise ActionExtractorError(f"Structured action extraction is unavailable: {error}") from error
+            return self._extract_actions_frontier_via_runner(
+                context=context,
+                program_id=program_id,
+                signals=extraction_signals,
+                programs_root=PROGRAMS_ROOT,
+            )
 
         outcome = route_through_tiers(
             _FEATURE,
@@ -134,6 +131,103 @@ class ActionExtractor:
         )
         preserved_ids = {action.id for action in preserved_actions}
         return preserved_actions + tuple(action for action in (outcome.value or ()) if action.id not in preserved_ids)
+
+    def extract_actions_via_runner(
+        self,
+        *,
+        context: RunnerContext,
+        program_id: str,
+        signals: tuple[Signal, ...],
+        programs_root: Path = PROGRAMS_ROOT,
+    ) -> tuple[ActionItem, ...]:
+        """Extract AI actions through StructuredFeatureRunner."""
+        transcript_signals = tuple(signal for signal in signals if _supports_ai_extraction(signal))
+        if not transcript_signals:
+            return ()
+        deterministic_actions, _confidence, preserved_actions, extraction_signals = (
+            _extract_deterministic_actions(program_id=program_id, signals=transcript_signals)
+        )
+        if deterministic_actions is not None:
+            return preserved_actions + deterministic_actions
+        if get_ai_mode() in (AIMode.DISABLED, AIMode.OBSERVE_ONLY):
+            return preserved_actions
+        actions = self._extract_actions_frontier_via_runner(
+            context=context,
+            program_id=program_id,
+            signals=extraction_signals,
+            programs_root=programs_root,
+        )
+        preserved_ids = {action.id for action in preserved_actions}
+        return preserved_actions + tuple(action for action in actions if action.id not in preserved_ids)
+
+    def _extract_actions_frontier_via_runner(
+        self,
+        *,
+        context: RunnerContext,
+        program_id: str,
+        signals: tuple[Signal, ...],
+        programs_root: Path,
+    ) -> tuple[ActionItem, ...]:
+        system_prompt = _load_prompt()
+        policy = load_ai_feature_policy(_FEATURE)
+        actions: list[ActionItem] = []
+        seen_ids: set[str] = set()
+        for signal in signals:
+            user_prompt = _build_user_prompt(signal=signal)
+
+            def call_provider(compiled: Any) -> Any:
+                return self._client.structured(
+                    compiled.prompt_text,
+                    "",
+                    parser=lambda payload: payload,
+                    max_tokens=policy.max_tokens,
+                    prompt_version=PROMPT_VERSION,
+                )
+
+            candidates = run_structured_feature_via_runner(
+                feature=_FEATURE,
+                task_class="extraction",
+                context=context,
+                program_id=program_id,
+                prompt_version=PROMPT_VERSION,
+                policy_version=POLICY_VERSION,
+                schema_version=_OUTPUT_SCHEMA_VERSION,
+                programs_root=programs_root,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                output_schema_text='Respond with JSON: {"actions": [...]}.',
+                request_payload={
+                    "program_id": program_id,
+                    "signal_id": signal.id,
+                    "signal_text": signal.text,
+                    "entity_refs": list(signal.entity_refs),
+                },
+                deployment_fingerprint=_resolve_model_deployment(self._client),
+                validator_version=POLICY_VERSION,
+                invoke_provider=call_provider,
+                parse_and_validate=lambda raw: _parse_extracted_actions(
+                    payload=raw,
+                    signal=signal,
+                ),
+                serialize_result=lambda raw, _result: dict(raw),
+                error_factory=lambda message: ActionExtractorError(
+                    "AI action payload must be an object."
+                    if "response payload must be an object" in message
+                    else message
+                ),
+                provider_error_map=lambda error: (
+                    ActionExtractorError(f"AI action extraction failed: {error}")
+                    if isinstance(error, AIClientError)
+                    else error
+                ),
+            )
+            for candidate in candidates or ():
+                action = _to_action_item(candidate=candidate, program_id=program_id, signal=signal)
+                if action.id in seen_ids:
+                    continue
+                seen_ids.add(action.id)
+                actions.append(action)
+        return tuple(actions)
 
 
 def _extract_deterministic_actions(
@@ -258,6 +352,10 @@ def _supports_ai_extraction(signal: Signal) -> bool:
 
 def _load_prompt() -> str:
     return load_prompt(PROMPT_VERSION, error_factory=ActionExtractorError)
+
+
+def _resolve_model_deployment(client: LLMProvider) -> str:
+    return getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__
 
 
 def _build_user_prompt(*, signal: Signal) -> str:

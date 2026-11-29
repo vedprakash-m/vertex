@@ -1734,7 +1734,9 @@ All AI-generated text passes through a mandatory 4-stage pipeline (`process_gene
 
 ### 11.6 Cost Management
 
-- **Per-run budget:** `ai.budget_usd_per_run` in program/edition config
+- **Budgets:** `ai.budget_usd_per_run` bounds the run and
+  `ai.budget_usd_per_feature` bounds each feature; the feature value inherits the
+  run value when omitted and admission enforces the stricter bound
 - **Cost guard:** `CostGuard` tracks spend per edition, enforces ceiling
 - **Context budget:** Token-budget management truncates dated updates/comments to fit LLM windows
 - **LLM trace:** Every AI call logged to JSONL with tokens, latency, cost

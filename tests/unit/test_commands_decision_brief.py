@@ -138,6 +138,56 @@ def test_decision_brief_ai_receives_selected_workspace(tmp_path: Path, monkeypat
     assert advisor.call_args.kwargs["programs_root"] == tmp_path / "programs"
 
 
+def test_decision_brief_ai_uses_keyword_client_factory_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    brief = DecisionBrief(1, "acme_weekly", "2026-01-01", (), 0, False)
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(
+            ai=SimpleNamespace(
+                exec_summary_deployment="exec-deployment",
+                temperature=0.1,
+                effective_budget_usd_per_feature=0.5,
+            )
+        )
+    )
+    client = object()
+    calls: list[dict[str, object]] = []
+
+    def factory(
+        *, deployment: str, temperature: float, budget_usd: float,
+    ) -> object:
+        calls.append({
+            "deployment": deployment,
+            "temperature": temperature,
+            "budget_usd": budget_usd,
+        })
+        return client
+    advisor = Mock(return_value=brief)
+    monkeypatch.setattr(
+        "src.ai.decision_brief_advisor.advise_on_decision_brief",
+        advisor,
+    )
+    previous_mode = decision_brief.get_ai_mode()
+    set_ai_mode(AIMode.ACTIVE)
+    try:
+        decision_brief._enrich_with_ai(
+            brief=brief,
+            bundle=bundle,
+            program_id="acme",
+            create_ai_client=factory,
+            programs_root=tmp_path / "programs",
+        )
+    finally:
+        set_ai_mode(previous_mode)
+    assert calls == [{
+        "deployment": "exec-deployment",
+        "temperature": 0.1,
+        "budget_usd": 0.5,
+    }]
+    assert advisor.call_args.kwargs["client"] is client
+
+
 @pytest.mark.parametrize("entrypoint", ("command", "cli", "pilot-cli"))
 def test_decision_brief_cli_refuses_unsafe_workspace_before_startup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entrypoint: str,
@@ -165,6 +215,33 @@ def test_decision_brief_cli_refuses_unsafe_workspace_before_startup(
         assert result.exit_code == 2, result.output
         assert "workspace" in result.output.lower()
     generator.assert_not_called()
+
+
+def test_decision_brief_command_passes_structured_runner_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(decision_brief, "_preflight_decision_brief_workspace", lambda: None)
+    generator = Mock(
+        return_value=decision_brief.DecisionBriefArtifacts(
+            issue_number=1,
+            html_path=tmp_path / "decision_brief.html",
+            item_count=1,
+            ai_enriched=True,
+        )
+    )
+    monkeypatch.setattr(decision_brief, "generate_decision_brief", generator)
+
+    with pytest.raises(typer.Exit) as error:
+        decision_brief.decision_brief_command(
+            edition="acme_weekly",
+            issue=1,
+            ai=True,
+            open_browser=False,
+            use_structured_runner=True,
+        )
+
+    assert error.value.exit_code == 0
+    assert generator.call_args.kwargs["use_structured_runner"] is True
 
 
 @pytest.mark.parametrize("selection", ("programs-only", "reports-only", "defaults", "legacy"))

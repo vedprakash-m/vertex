@@ -21,6 +21,7 @@ from src.ai._pipeline import AIPipelineError
 from src.ai.edit_learner import append_edit_patterns, build_edit_patterns
 from src.ai.client import AIClientError, AIPreflightError, BudgetExceeded
 from src.commands.report_lookback import _build_lookback_ai_retrospective_rows
+from src.commands.report_detail import _iter_detail_sections
 from src.commands import report_deck as report_deck_module
 from src.commands import report_health as report_health_module
 from src.commands import report as report_module
@@ -69,6 +70,40 @@ from tests.support.slice_contract_fixtures import build_test_ado_source_contract
 
 runner = CliRunner()
 EDITION_NAME = "acme_weekly"
+
+
+def test_iter_detail_sections_excludes_removed_sections() -> None:
+    dimension = SimpleNamespace(name="Deployment")
+    scorecard = SimpleNamespace(name="Readiness", dimensions=(dimension,))
+    runtime_dimension = SimpleNamespace(name="Deployment", risk=RiskLevel.HIGH)
+    runtime_scorecard = SimpleNamespace(
+        scorecard_name="Readiness",
+        dimensions=(runtime_dimension,),
+    )
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(
+            scorecards=(scorecard,),
+            scorecard_sort="fixed",
+        ),
+    )
+    overrides = SimpleNamespace(
+        scorecards=(),
+        removed_sections={"readiness-deployment"},
+    )
+
+    sections = _iter_detail_sections(
+        bundle=bundle,
+        items=(),
+        scorecards=(runtime_scorecard,),
+        scorecard_packets={"Readiness": {"Deployment": SimpleNamespace()}},
+        overrides_document=overrides,
+        assign_dimension_items=lambda *args, **kwargs: SimpleNamespace(items=()),
+        ado_query_base_url="https://example.invalid",
+        slice_contracts={},
+        dimension_sort_rank=lambda model: 0,
+    )
+
+    assert sections == ()
 
 
 @pytest.mark.parametrize("program_backed", [True, False])
@@ -4494,7 +4529,14 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
 ) -> None:
     reports_root, _ = _seed_v2_report_layout(repo_root, tmp_path)
     bundle = load_report_bundle(EDITION_NAME, reports_root=reports_root, programs_root=reports_root.parent / "programs")
-    bundle = replace(bundle, config=replace(bundle.config, ado_fetch_timeout_seconds=60))
+    bundle = replace(
+        bundle,
+        config=replace(
+            bundle.config,
+            ado_fetch_timeout_seconds=60,
+            ado=replace(bundle.config.ado, required_tags=("ExampleRelease",)),
+        ),
+    )
     recorded: dict[str, object] = {}
     monkeypatch.setattr("src.commands.report_pipeline.assemble_stage._slice_contract_full_scope_query_ids", lambda bundle: ())
     monkeypatch.setattr("src.commands.report_pipeline.assemble_stage._slice_contract_activity_delta_query_ids", lambda bundle: ())
@@ -4541,6 +4583,8 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
                         "System.ChangedDate": "2026-05-06T12:30:00Z",
                         "Microsoft.VSTS.Scheduling.TargetDate": "2026-06-01T00:00:00Z",
                         "System.Tags": "Acme; ExampleRelease",
+                        "Custom.RiskAssessment": "At Risk",
+                        "Custom.RiskAssessmentComment": "Validation is still in progress.",
                     },
                 }
             ]
@@ -4557,6 +4601,7 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
     assert recorded["select_fields"] == ("WorkItemId", "WorkItemType", "Title", "State", "ChangedDate")
     assert "AreaPath" not in recorded["select_fields"]
     assert "IterationPath" not in recorded["select_fields"]
+    assert "Tags/any(t: t/TagName eq 'ExampleRelease')" in recorded["filter_expression"]
     assert recorded["ids"] == [900001]
     assert len(items) == 1
     assert items[0].title == "Batch title"
@@ -4567,6 +4612,10 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
     assert items[0].target_date == date(2026, 6, 1)
     assert items[0].tags == ["Acme", "ExampleRelease"]
     assert items[0].custom_fields["changed_date"] == "2026-05-06T12:30:00+00:00"
+    assert "Custom.RiskAssessment" in recorded["batch_fields"]
+    assert "Custom.RiskAssessmentComment" in recorded["batch_fields"]
+    assert items[0].risk_assessment == "At Risk"
+    assert items[0].risk_assessment_comment == "Validation is still in progress."
 
 
 def test_load_live_work_items_merges_saved_query_results_from_slice_contracts(
@@ -6054,6 +6103,59 @@ def test_report_cli_normalizes_sections_and_passes_them_to_generator(monkeypatch
 
     assert result.exit_code == 0
     assert captured["section_filter_ids"] == ("deployment_readiness", "artifact_service", "package_currency")
+
+
+def test_report_cli_passes_structured_runner_to_generator(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
+    reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
+    monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
+    monkeypatch.setattr("src.commands.report.ARCHIVE_ROOT", archive_root)
+    captured: dict[str, object] = {}
+
+    def _fake_generate_report_draft(**kwargs):
+        captured["use_structured_runner"] = kwargs["use_structured_runner"]
+        raise typer.Exit(code=0)
+
+    monkeypatch.setattr("src.commands.report.generate_report_draft", _fake_generate_report_draft)
+    monkeypatch.setattr("src.commands.report.archive_integrity_waived", lambda: True)
+
+    result = runner.invoke(
+        app,
+        ["report", "--edition", EDITION_NAME, "--dry-run", "--structured-runner"],
+    )
+
+    assert result.exit_code == 0
+    assert captured["use_structured_runner"] is True
+
+
+def test_generate_report_draft_threads_structured_runner_into_stage_context(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    artifacts = object()
+    captured: dict[str, object] = {}
+    programs_root = tmp_path / "programs"
+    reports_root = tmp_path / "reports"
+    archive_root = tmp_path / "archive"
+    for path in (programs_root, reports_root, archive_root):
+        path.mkdir()
+
+    def _fake_execute(request_ctx, **kwargs):
+        captured["request_ctx"] = request_ctx
+        return SimpleNamespace(artifacts=artifacts)
+
+    monkeypatch.setattr(report_module, "_execute_report_pipeline", _fake_execute)
+
+    result = generate_report_draft(
+        edition_name=EDITION_NAME,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
+        use_structured_runner=True,
+    )
+
+    assert result is artifacts
+    assert captured["request_ctx"].use_structured_runner is True
 
 
 def test_report_cli_returns_exit_code_4_on_ado_timeout(monkeypatch, repo_root: Path, tmp_path: Path) -> None:

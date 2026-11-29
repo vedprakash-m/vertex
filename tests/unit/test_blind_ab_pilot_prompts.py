@@ -56,10 +56,10 @@ def _prepare_review(monkeypatch, tmp_path: Path, variant: str, *, sections=("ris
         )
         monkeypatch.setattr(module, "load_pending_decision_brief", lambda **kwargs: (brief, "acme"))
         monkeypatch.setattr(module, "_preflight_decision_brief_workspace", lambda: None)
-        baseline = Mock(side_effect=lambda *, client, brief, program_id, programs_root: replace(
+        baseline = Mock(side_effect=lambda *, context, client, brief, program_id, programs_root: replace(
             brief, items=tuple(replace(item, verdict="ACCEPT", verdict_reasoning="baseline") for item in brief.items),
         ))
-        candidate = Mock(side_effect=lambda *, client, brief, program_id, programs_root: replace(
+        candidate = Mock(side_effect=lambda *, context, client, brief, program_id, programs_root: replace(
             brief, items=tuple(replace(item, verdict="REVISE", verdict_reasoning="candidate") for item in brief.items),
         ))
         monkeypatch.setattr(module, "advise_on_decision_brief", baseline)

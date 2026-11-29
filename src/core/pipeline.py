@@ -61,6 +61,7 @@ class StageContext:
     no_seed: bool = False
     dry_run: bool = False
     projector_preview: bool = False
+    use_structured_runner: bool = False
     offline: bool = False
     diff_mode: bool = False
     as_of: datetime | None = None

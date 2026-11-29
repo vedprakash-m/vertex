@@ -15,19 +15,16 @@ module only ever *proposes* a ``ProgramSynthesis``, released or not.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
-from src.ai._runner_bridge import run_structured_feature_via_runner
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
-from src.ai.tiered_router import route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.context_budget import estimate_tokens
 from src.core.context_compiler import (
     ContentOrigin,
@@ -38,20 +35,20 @@ from src.core.context_compiler import (
     ValidationContext,
 )
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
+from src.core.ledger.event_log import read_events
 from src.core.policy_loader import load_ai_feature_policy
+from src.core.quality_gates.ai_release_audit import (
+    AIRunState,
+    ReleaseTerminal,
+    record_ai_release_decision,
+    record_ai_run_lifecycle,
+)
 from src.core.program_synthesis import (
     ProgramSynthesis,
     ProgramSynthesisRecommendation,
     ProgramSynthesisRequest,
-    content_hash_for_synthesis,
     persist_program_synthesis,
-)
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
 )
 
 _OUTPUT_SCHEMA_VERSION = "1"
@@ -82,6 +79,7 @@ class ProgramSynthesisOutcome:
 def generate_program_synthesis(
     request: ProgramSynthesisRequest,
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> ProgramSynthesisOutcome:
@@ -90,107 +88,19 @@ def generate_program_synthesis(
     ``outcome.released`` -- a rejected/discarded outcome carries no
     ``synthesis`` on purpose (Section 8.9.4: never render/propose/persist/
     apply without a durable released terminal)."""
-    ai_run_id = new_ai_run_id()
-    program_id = request.program_id
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> ProgramSynthesisOutcome:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
-            programs_root=programs_root,
-        )
-        return ProgramSynthesisOutcome(ai_run_id=ai_run_id, released=False, synthesis=None, findings=(reason,))
-
-    _lifecycle(AIRunState.PLANNED)
-
-    try:
-        validate_bounded_payload(_request_to_payload(request))
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    prompt_template = _load_prompt_template()
-    policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
-        program_id=program_id,
+    resolved_context = context or build_pinned_runner_context(
+        request.program_id,
+        programs_root=programs_root,
+        caller="program-synthesizer",
         feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(_build_user_prompt(request)),
-        prompt_version=PROMPT_VERSION,
         policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash("|".join(item.item_id for item in request.items)),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
     )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                _build_user_prompt(request),
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens or 1200,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except Exception as error:  # provider/transport failure -- not a semantic finding.
-        return _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        return _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    synthesis = _parse_synthesis(raw, request=request, ai_run_id=ai_run_id)
-    if synthesis is None:
-        return _discard(
-            ReleaseTerminal.REJECTED,
-            "response missing a non-empty through_line, has invalid recommendation evidence_refs, "
-            "or failed the text-safety pipeline.",
-        )
-
-    findings = _validate_program_synthesis_semantics(synthesis, request)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    if findings:
-        return _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and program-synthesis semantic validation",
-        validator_finding_count=0,
-        released_content_hash=content_hash_for_synthesis(synthesis),
+    return generate_program_synthesis_via_runner(
+        request,
+        context=resolved_context,
+        client=client,
         programs_root=programs_root,
     )
-    persist_program_synthesis(synthesis, programs_root=programs_root)
-    return ProgramSynthesisOutcome(ai_run_id=ai_run_id, released=True, synthesis=synthesis, findings=())
 
 
 def generate_program_synthesis_via_runner(
@@ -199,21 +109,25 @@ def generate_program_synthesis_via_runner(
     context: RunnerContext,
     client: LLMProvider,
     programs_root: Path = PROGRAMS_ROOT,
+    _user_prompt: str | None = None,
+    _validator_version: str = POLICY_VERSION,
 ) -> ProgramSynthesisOutcome:
     """RVX-D09 runner path for ``program_synthesizer`` via StructuredFeatureRunner."""
     program_id = request.program_id
     policy = load_ai_feature_policy(_FEATURE)
     prompt_template = _load_prompt_template()
-    user_prompt = _build_user_prompt(request)
+    user_prompt = _user_prompt or _build_user_prompt(request)
     collected_findings: list[str] = []
 
     def _validate_synthesis(raw: dict[str, Any]) -> ProgramSynthesis:
         synthesis = _parse_synthesis(raw, request=request, ai_run_id=context.run_id)
         if synthesis is None:
-            raise ValueError(
-                "response missing a non-empty through_line, has invalid recommendation evidence_refs, "
+            message = (
+                "response missing a non-empty through_line or has invalid recommendation evidence_refs, "
                 "or failed the text-safety pipeline."
             )
+            collected_findings.append(message)
+            raise ValueError(message)
         findings = _validate_program_synthesis_semantics(synthesis, request)
         if findings:
             collected_findings.extend(findings)
@@ -229,6 +143,11 @@ def generate_program_synthesis_via_runner(
             prompt_version=PROMPT_VERSION,
         )
 
+    existing_release_event_ids = {
+        event.event_id
+        for event in read_events(program_id, programs_root=programs_root)
+        if event.event_type == "ai.release_decision.v1"
+    }
     synthesis = run_structured_feature_via_runner(
         feature=_FEATURE,
         task_class="synthesis",
@@ -243,7 +162,7 @@ def generate_program_synthesis_via_runner(
         output_schema_text=_CONTEXT_OUTPUT_SCHEMA_TEXT,
         request_payload=_request_to_payload(request),
         deployment_fingerprint=_resolve_model_deployment(client),
-        validator_version=POLICY_VERSION,
+        validator_version=_validator_version,
         invoke_provider=call_provider,
         parse_and_validate=_validate_synthesis,
         serialize_result=lambda raw, _s: dict(raw),
@@ -254,18 +173,62 @@ def generate_program_synthesis_via_runner(
     )
     if synthesis is None:
         return ProgramSynthesisOutcome(
-            ai_run_id=context.run_id,
+            ai_run_id=_new_terminal_run_id(
+                program_id,
+                programs_root=programs_root,
+                existing_event_ids=existing_release_event_ids,
+            ),
             released=False,
             synthesis=None,
             findings=tuple(collected_findings) or ("program_synthesizer did not release output.",),
         )
+    released_run_id = _new_terminal_run_id(
+        program_id,
+        programs_root=programs_root,
+        existing_event_ids=existing_release_event_ids,
+    )
+    synthesis = replace(synthesis, ai_run_id=released_run_id)
     persist_program_synthesis(synthesis, programs_root=programs_root)
-    return ProgramSynthesisOutcome(ai_run_id=context.run_id, released=True, synthesis=synthesis, findings=())
+    return ProgramSynthesisOutcome(
+        ai_run_id=released_run_id,
+        released=True,
+        synthesis=synthesis,
+        findings=(),
+    )
+
+
+def _new_terminal_run_id(
+    program_id: str, *, programs_root: Path, existing_event_ids: set[str]
+) -> str:
+    new_events = [
+        event
+        for event in read_events(program_id, programs_root=programs_root)
+        if event.event_id not in existing_event_ids
+    ]
+    run_ids = {
+        event.payload.get("ai_run_id")
+        for event in new_events
+        if event.event_type == "ai.run_lifecycle.v1"
+        and event.payload.get("feature") == _FEATURE
+        and isinstance(event.payload.get("ai_run_id"), str)
+    }
+    release_events = [
+        event
+        for event in new_events
+        if event.event_type == "ai.release_decision.v1"
+        and event.payload.get("ai_run_id") in run_ids
+        and event.payload.get("terminal") in {"released", "rejected", "discarded"}
+        and isinstance(event.payload.get("ai_run_id"), str)
+    ]
+    if len(release_events) != 1:
+        raise StateError("Program synthesis terminal identity could not be resolved.")
+    return release_events[0].payload["ai_run_id"]
 
 
 def generate_program_synthesis_via_context_gateway(
     request: ProgramSynthesisRequest,
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> ProgramSynthesisOutcome:
@@ -285,120 +248,62 @@ def generate_program_synthesis_via_context_gateway(
     worse synthesis than the ad-hoc path before either is promoted. The
     production-swap decision is calendar/human-bound and out of scope for
     code."""
-    ai_run_id = new_ai_run_id()
-    program_id = request.program_id
-
-    def _lifecycle(state: AIRunState) -> None:
+    resolved_context = context or build_pinned_runner_context(
+        request.program_id,
+        programs_root=programs_root,
+        caller="program-synthesizer-context-gateway",
+        feature=_FEATURE,
+        policy_version=POLICY_VERSION,
+    )
+    compiled_prompt = _compile_synthesis_prompt(
+        request,
+        programs_root=programs_root,
+        run_id=resolved_context.run_id,
+    )
+    if compiled_prompt is None:
         record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
+            program_id=request.program_id,
+            ai_run_id=resolved_context.run_id,
             feature=_FEATURE,
-            state=state,
+            state=AIRunState.PLANNED,
             prompt_version=PROMPT_VERSION,
             policy_version=POLICY_VERSION,
             programs_root=programs_root,
         )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> ProgramSynthesisOutcome:
         record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
+            program_id=request.program_id,
+            ai_run_id=resolved_context.run_id,
+            terminal=ReleaseTerminal.DISCARDED,
+            reason=(
+                "ContextCompiler rejected the context; review required evidence "
+                "and the input-token budget before retrying."
+            ),
+            validator_finding_count=0,
             programs_root=programs_root,
         )
-        return ProgramSynthesisOutcome(ai_run_id=ai_run_id, released=False, synthesis=None, findings=(reason,))
-
-    _lifecycle(AIRunState.PLANNED)
-
-    try:
-        validate_bounded_payload(_request_to_payload(request))
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    policy = load_ai_feature_policy(_FEATURE)
-    compiled_prompt = _compile_synthesis_prompt(request, programs_root=programs_root)
-    if compiled_prompt is None:
-        return _discard(
-            ReleaseTerminal.DISCARDED,
-            "ContextCompiler rejected the context; review required evidence and the input-token budget before retrying.",
-        )
-    user_prompt = compiled_prompt
-    prompt_template = _load_prompt_template()
-    cache_key = AIResultCacheKey(
-        program_id=program_id,
-        feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(user_prompt),
-        prompt_version=PROMPT_VERSION,
-        policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash("|".join(item.item_id for item in request.items)),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
-    )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                user_prompt,
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens or 1200,
-                prompt_version=PROMPT_VERSION,
+        return ProgramSynthesisOutcome(
+            ai_run_id=resolved_context.run_id,
+            released=False,
+            synthesis=None,
+            findings=(
+                "ContextCompiler rejected the context; review required evidence and the input-token budget before retrying.",
             ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except Exception as error:  # provider/transport failure -- not a semantic finding.
-        return _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        return _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    synthesis = _parse_synthesis(raw, request=request, ai_run_id=ai_run_id)
-    if synthesis is None:
-        return _discard(
-            ReleaseTerminal.REJECTED,
-            "response missing a non-empty through_line, has invalid recommendation evidence_refs, "
-            "or failed the text-safety pipeline.",
         )
-
-    findings = _validate_program_synthesis_semantics(synthesis, request)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    if findings:
-        return _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and program-synthesis semantic validation (context-gateway path)",
-        validator_finding_count=0,
-        released_content_hash=content_hash_for_synthesis(synthesis),
+    return generate_program_synthesis_via_runner(
+        request,
+        context=resolved_context,
+        client=client,
         programs_root=programs_root,
+        _user_prompt=compiled_prompt,
+        _validator_version=f"{POLICY_VERSION}:context-gateway",
     )
-    persist_program_synthesis(synthesis, programs_root=programs_root)
-    return ProgramSynthesisOutcome(ai_run_id=ai_run_id, released=True, synthesis=synthesis, findings=())
 
 
 def _compile_synthesis_prompt(
     request: ProgramSynthesisRequest,
     *,
     programs_root: Path,
+    run_id: str,
 ) -> str | None:
     """Build the user prompt through ``DeterministicContextCompiler`` (ADF-W2.7).
     Each ``SynthesisInputItem`` becomes one required ``EvidenceSpan`` (its
@@ -453,7 +358,7 @@ def _compile_synthesis_prompt(
     )
     validation_context = ValidationContext(
         program_id=request.program_id,
-        run_id=new_ai_run_id(),
+        run_id=run_id,
         execution_mode="advisory",
         classification="internal",
     )
@@ -605,12 +510,6 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
         if isinstance(value, str) and value:
             return value
     return "unknown"
-
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None
-
 
 def _load_prompt_template() -> str:
     try:

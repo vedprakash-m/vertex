@@ -176,7 +176,7 @@ def test_duplicate_validated_source_is_skipped_without_second_revision(
 def test_unqualified_source_time_never_enters_rich_extraction_or_cache(
     source_time: str | None, tmp_path: Path,
 ) -> None:
-    record = _record(id="native-message")
+    record = _record(id="semantic:preview")
     record["receivedDateTime"] = source_time
     bridge = Bridge([record])
 
@@ -188,6 +188,43 @@ def test_unqualified_source_time_never_enters_rich_extraction_or_cache(
     assert result.enumeration_count == 0
     assert bridge.questions == [bridge.questions[0]]
     assert json.loads((tmp_path / "freshness.json").read_text(encoding="utf-8")) == {}
+
+
+@pytest.mark.parametrize("source_time", [None, "private-invalid-time"])
+def test_native_identity_preserves_unknown_source_time_as_partial_evidence(
+    source_time: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from src.commands.enrich import _extract_per_thread_evidence
+
+    record = _record(id="native-message", conversationId="native-thread")
+    record["receivedDateTime"] = source_time
+    bridge = Bridge([record])
+    monkeypatch.setattr(
+        "src.commands.enrich._workiq_thread_freshness_path",
+        lambda **_: tmp_path / "freshness.json",
+    )
+
+    evidences, incomplete = _extract_per_thread_evidence(
+        bridge=bridge,
+        entry={"id": "synthetic", "name": "Synthetic lane"},
+        since_dt=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        as_of=datetime(2026, 6, 21, tzinfo=timezone.utc),
+        retrieval_config=SimpleNamespace(
+            per_thread_top_k=8,
+            max_calls_per_cycle=10,
+            max_wall_clock_seconds=30,
+            per_thread_one_hop=False,
+        ),
+        edition="synthetic",
+        programs_root=tmp_path,
+    )
+
+    assert len(evidences) == 1
+    assert evidences[0].source_refs[0].source_time is None
+    assert incomplete is True
+    assert len(bridge.questions) == 2
+    assert "retained 1 native-identity record(s) with unknown source time" in capsys.readouterr().err
 
 
 def test_valid_rich_source_time_reaches_evidence_ref(
@@ -687,9 +724,9 @@ def test_enrich_per_thread_preview_preserves_freshness_cache(
 def test_rich_retrieval_preserves_time_rejections_and_valid_partial_results(
     max_calls: int, tmp_path: Path,
 ) -> None:
-    missing = _record(id="private-missing")
+    missing = _record(id="semantic:missing")
     missing.pop("receivedDateTime")
-    invalid = _record(id="private-invalid", receivedDateTime="invalid")
+    invalid = _record(id="semantic:invalid", receivedDateTime="invalid")
     outside = _record(id="outside", receivedDateTime="2026-05-01T00:00:00Z")
     bridge = Bridge([missing, invalid, outside, _record(id="valid", conversationId="valid-thread")])
     cache = tmp_path / "freshness.json"
@@ -742,7 +779,7 @@ def test_rich_retrieval_refuses_invalid_validated_time_before_extraction(
 
 
 def test_rich_retrieval_rejects_unqualified_source_time() -> None:
-    bridge = Bridge([_record(id="valid", receivedDateTime="2026-06-20T10:00:00")])
+    bridge = Bridge([_record(id="semantic:preview", receivedDateTime="2026-06-20T10:00:00")])
 
     result = _retrieve(bridge)
 
@@ -877,8 +914,10 @@ def test_enrich_cli_does_not_record_rejected_only_results_as_zero_yield(
 
     rejected: Any = _record(id="private-rejected")
     if kind == "missing_time":
+        rejected["id"] = "semantic:missing"
         rejected.pop("receivedDateTime")
     elif kind == "invalid_time":
+        rejected["id"] = "semantic:invalid"
         rejected["receivedDateTime"] = "invalid"
     elif kind == "identity":
         rejected = _record(conversationId="turn1search2")

@@ -1572,6 +1572,57 @@ If a `template_contract` is present, its `.order` list drives ordering (with `sc
 
 For newsletter dry runs, `--projector-preview` renders a second HTML document from the same `RenderContext` with the projector profile enabled. The validation stage applies the editorial ban-list to both renders. The output stage writes the second document as `issue_NNN.projector.html` beside the ordinary draft HTML. Email, manifest and confirmation continue to use the ordinary draft. Deck and lookback editions have their own render paths and reject this flag.
 
+`vertex report --structured-runner` is an explicit W1.6 shadow/qualification
+switch for report AI synthesis. It is default-off, threads through
+`StageContext` and selects the existing request-bound structured-runner
+implementations for executive-summary, workstream-blurb and lookback
+retrospective generation. The
+legacy report AI paths remain the default; the flag does not authorize
+publication, delivery or a default-route cutover. Report output and
+`RunManifest` evidence remain shared across the two paths.
+
+`vertex synthesize --structured-runner` applies the same default-off boundary
+to workstream synthesis. The command passes the flag into
+`synthesize_workstream`; the runner path requires a pinned `RunnerContext`,
+while omission preserves the legacy synthesizer. Proposal staging, grounding,
+review and persistence remain shared and unchanged.
+
+`vertex summarize --structured-runner` threads the same opt-in boundary through
+`summarize_program` to every selected workstream. Omission preserves legacy
+incremental summary generation; the flag only selects the pinned summary
+runner, while summary-store, reset and review behavior stay unchanged.
+
+`vertex prep --structured-runner` opts the satellite-prep anticipation stage
+into the pinned `anticipation_engine` path. Omission preserves legacy
+anticipation generation; prep workspace resolution, review evidence, writing
+and editorial output contracts are unchanged.
+
+`vertex confirm --structured-runner` opts claim extraction into the pinned
+`claim_extractor` path. It remains a draft/confirmation helper behind the
+existing calibration and evidence gates. Default and `--legacy-regex-extractor`
+behavior are unchanged, and confirmed snapshot writes still have only the
+single sanctioned `commands/confirm.py` path.
+
+`vertex decision-brief --ai --structured-runner` opts only the AI enrichment
+step into the pinned `decision_brief_advisor` path. `--ai` remains the
+independent invocation authorization; without it, the structured-runner flag
+has no effect. Loading pending proposals, rendering, and output paths are shared.
+
+`vertex program-synthesizer-pilot compare --structured-runner` selects the
+structured runner for only the candidate A/B arm. The baseline arm and blind
+human-comparison record remain unchanged, so this evaluation command still
+does not establish a production default cutover.
+
+`vertex review-full --structured-runner` opts only reviewer anticipation into
+the pinned `anticipation_engine`; report ingestion, review rendering and
+optional adaptive-card output remain unchanged. Edition-based `ask` AI fallback
+is intentionally runner-required and has no safe direct-provider legacy path.
+
+`vertex gather --structured-runner` opts WorkIQ M365 topic routing into
+`M365TopicRouter`'s pinned runner. Omission uses `KeywordM365TopicRouter`;
+explicitly injected routers still take precedence, and all source acquisition,
+review-gating and signal persistence remain shared.
+
 ### 8.6 Color System (Single Source: `jinja_filters.py`)
 
 ```python
@@ -2258,7 +2309,7 @@ retained archive reader remains separate. A write-side merge
 workflow, merge authority and the separate `program_context.RiskEntry` remain
 open.
 
-**ADO actuation outbox (RELO-W5.1 local architecture):** One SQLite outbox/admission service owns registered ADO, Teams and email operation identities, atomic first-effect binding, approval/revision/effect/rate/marker reservations and durable lifecycle receipts. `OperationCapability.dispatchable` is the explicit live boundary: only `create_task.v1` is true. `add_comment.v1`, `add_tag.v1`, `set_field.v1`, `teams_message.v1` and `email_message.v1` can be represented, deduplicated, admitted or refused deterministically but cannot reach a provider callback. Direct adapter and command dispatch paths fail closed; ADO has one retained mutation primitive behind the create-only outbox. Teams/email marker/reconciliation decisions and real-provider qualification remain external evidence gates.
+**ADO actuation outbox (RELO-W5.1 local architecture):** One SQLite outbox/admission service owns registered ADO, Teams and email operation identities, atomic first-effect binding, approval/revision/effect/rate/marker reservations and durable lifecycle receipts. `OperationCapability.dispatchable` is the explicit live boundary: only `create_task.v1` is true. `add_comment.v1`, `add_tag.v1`, `set_field.v1`, `teams_message.v1` and `email_message.v1` can be represented, deduplicated, admitted or refused deterministically but cannot reach a provider callback. Direct adapter and command dispatch paths fail closed; ADO has one retained mutation primitive behind the create-only outbox. A retained create payload may bind one positive `parent_work_item_id`; the desired effect and provider readback include `System.Parent`, and dispatch adds the corresponding hierarchy relation in the same ADO JSON Patch. Live `create_task.v1` admission additionally requires the process-local `VERTEX_ADO_LIVE_CREATE_INTENT` value to equal the retained operation intent; this is a one-shot qualification mechanism, not a default activation. A real provider write must then return an exact readback and completed `AuthorizedEffect` reconciliation before its outbox row completes. Teams/email marker/reconciliation decisions, generalized default enablement and broader real-provider qualification remain external evidence gates.
 
 **Action-extraction consolidation (RELO-W4.5):** `src/core/meeting_action.py::parse_action_marker_payload` is the canonical marker grammar for meeting and signal extraction. Owner omission is null (the action-journal adapter's legacy `unknown` value is generated only at that compatibility boundary), valid markers keep exact source-line bytes and identity, duplicate keys are malformed, and the residual frontier extractor removes only exact matched lines. Every AI action requires a verbatim residual `source_span`; linked work items must belong to the allowed snapshot. The existing parity helper is retained as a deterministic characterization oracle.
 
@@ -3359,6 +3410,8 @@ Resolution: `knowledge/` (shared root) → `programs/<prog>/knowledge/` (fallbac
 
 **Canonical KB workstream repair (RELO-W4.11u):** After whole-plan baseline preflight, validated KB apply routes changed workstreams documents once through `save_workstreams_document`, preserving preview bytes while synchronizing retained workstream facts. Current-context and resolved-edition readers therefore observe applied owner set/clear corrections without a later gather or authored fallback override. Other document writers, shared-registry fencing, review dates and history remain unchanged; completion audit follows successful saves. Saver/sync failure cannot produce KB success, but may leave prior effects; no atomic multi-store rollback or authenticated gap-closure claim is made.
 
+**Workstream DB authority on save (RELO-W4.11u containment):** `save_workstreams_document` uses configured `VERTEX_DB_PATH` authority when present; direct external-workspace workstream saves no longer split retained facts into `programs_root.parent/<program>/vertex.sqlite3`. The synchronized `signal_sources.teams_meeting_series` payload, including resolved `series_id` values, therefore reaches the same canonical store used by ProgramReality and gather-channel diagnostics. Without configured DB authority, existing sandbox/default resolution remains unchanged.
+
 **HTML context replies (RELO-W4.11e):** Single-part and multipart HTML-only replies reuse the existing `normalize_html_to_text` extraction, retaining paragraph/division/break boundaries so reference lines and answers match equivalent plaintext. Reference matching, packet association, foreign/ambiguous rejection and dry-run nonmutation remain unchanged. Accepted imports are pending/manual-only proposals, not approval, context application, review renewal or gap closure. Existing normalizer limits apply; this is not browser rendering.
 
 **People/Team/Program-Affiliation Registry:** Uses `EntityRegistry`-integrated typed files (`entities.yaml` schema 2.0, `people_directory.yaml`/`teams.yaml` schema 2.0, `memberships.yaml`/`delegations.yaml` schema 1.0), a workspace-global fenced-lease staged-transaction writer, and a field-level append-only change journal. Ordinary release retains an owner-free released row and advances its fencing token; acquisition and force-release continue the retained sequence. Released rows read as no held lease. Stale same-owner handles cannot renew or release a successor, and prepared transactions with a superseded token are refused at the existing pre-replacement check. Previously deleted history cannot be reconstructed, older writers can still delete it, and registry backups exclude the lease database; cutover and recovery cannot assume fencing continuity. Same-principal takeover, check-to-replacement races and cross-store atomicity remain unqualified. Reads use typed query functions (`src/core/people_query.py`: `find_person`, `find_team`, `team_members`, `search_people`, `list_stale_people`, `list_conflicts`, `find_registry_program_affiliations`), not a single compiled read-model class. `ProgramReality` loads `EntityRegistry` directly for entity resolution. `load_people_directory`/`load_teams`/`load_entities_document`/`read_all_memberships` support scoped/lazy per-program loading. The supported scale contract is **1,000 people / 100 teams / 20 programs**, with a 10-second full-doctor budget enforced by `tests/perf/test_people_registry_scale.py::test_registry_scale_envelope_full_doctor_current_scale`; this is not a statement of deployment population or measured latency. The 10,000-person/2,000-team/100-program target is a future scale profile, not a currently-met commitment; its scale-envelope tests remain `xfail(strict=False)`. `DIR-*` doctor checks cover schema/integrity, freshness, lifecycle, shadow-file hygiene, provider health, audience scope, cache, and manifest integrity. Program-local `people_directory.yaml`/`teams.yaml`/`entities.yaml` records are cleared after migration into the shared root and detected if retained. DIR-08A/08B enforce the workspace-global PII policy: 365-day retention, `sensitive_only`-required/`all`-recommended encryption, and a required reveal-authorization allowlist. DIR-08A checks structure; DIR-08B compares actual with required encryption. Deployment posture and exceptions belong in private governance records. Synthetic example templates at `knowledge/*.example.yaml` illustrate the schema. Persistence remains YAML-authoritative for v1; re-evaluation is evidence-gated, not an immediate SQLite migration.
@@ -3598,6 +3651,8 @@ def gather_program(
 **AI action fallback diagnostic:** If optional AI action-extractor setup or extraction raises the existing caught `ActionExtractorError` or `RuntimeError`, gather continues without AI-derived actions and emits a fixed warning without the program ID, exception text or traceback. Other exceptions and successful extraction are unchanged. This does not sanitize provider-internal logs or other diagnostics.
 
 **KPI gather warning:** A caught KPI query failure emits a fixed warning without the query ID, exception text or traceback. When the exception text is empty, the KPI gather stage records a fixed nonempty failure message so Kusto, WIQL and ADO-PR query states remain failed and degraded, including for zero-allowed queries. The shared Kusto query-state recorder also treats an explicitly supplied empty error as a failure, including when forwarded by UIL hydration; an absent error still triggers normal result validation. Nonempty exception text remains in query state; continuation and subsequent-query behavior are unchanged. Other diagnostics and historical data are not sanitized.
+
+**Kusto channel yield accounting:** An active Kusto channel derives its expected signal minimum from query states attempted in the current gather, clamped to `1..10`. Programs with one validated wired query therefore require one signal rather than the legacy ten-signal floor, while established multi-query catalogs retain the existing cap. Query errors and zero-row advisories remain visible through query state and doctor checks; this minimum does not redefine scalar cardinality or mark failed or zero-row queries as successful.
 
 **M365 configured-source helpers:** `gather.py` delegates configured meeting/chat counts and configured M365 artifact-ID collection to `gather_pipeline/m365_discovery_stage.py`, retaining its existing callback and thread-ID-normalizer seams. This changes code placement, not discovery behavior.
 
@@ -5230,7 +5285,10 @@ a run-health or release-audit record.
 
 ### 16.4 Cost Guard (`src/ai/cost_guard.py`)
 
-Per-edition, per-run budget tracking. Persists state across calls within a run. Enforces ceiling from `ai.budget_usd_per_run` config.
+Per-edition, per-run budget tracking. Persists state across calls within a run.
+The run ceiling comes from `ai.budget_usd_per_run`; each AI feature uses the
+separate `ai.budget_usd_per_feature` ceiling, defaulting to the run ceiling for
+backward compatibility. Admission enforces the stricter effective bound.
 
 ### 16.5 Cockpit — Unified Observability & Value Surface (`src/core/cockpit_models.py`, `src/core/cockpit_builder.py`, `src/commands/cockpit.py`)
 

@@ -29,12 +29,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai.client import AIClientError
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import load_prompt
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.ncfl_models import (
     EXTRACTION_METHOD_CONFIDENCE,
     NCFL_EXTRACTOR_VERSION,
@@ -42,9 +44,11 @@ from src.core.ncfl_models import (
 )
 from src.core.ncfl_store_policy import is_ncfl_target_store
 from src.core.policy_loader import load_ai_feature_policy
+from src.core.exceptions import ConfigError, StateError
 from src.core.published_narrative_store import load_published_narratives
 
 PROMPT_VERSION = "context_synthesizer.v1"
+POLICY_VERSION = "context_synthesizer.v1"
 _FEATURE = "context_synthesizer"
 KNOWLEDGE_DOC_DEFAULT_NAME = "program_context.md"
 
@@ -123,10 +127,20 @@ class ContextSynthesizer:
     ``DisabledStructuredProvider`` (degrades to ``None``).
     """
 
-    def __init__(self, *, client: LLMProvider) -> None:
+    def __init__(
+        self,
+        *,
+        client: LLMProvider,
+        context: RunnerContext | None = None,
+        programs_root: Path | None = None,
+    ) -> None:
         self._client = client
+        self._context = context
+        self._programs_root = programs_root
 
-    def synthesize(self, inputs: SynthesisInputs) -> SynthesisResult:
+    def synthesize(
+        self, inputs: SynthesisInputs, *, context: RunnerContext | None = None
+    ) -> SynthesisResult:
         # Guardrail 1 (§24.6): require ≥1 accepted Zone A proposal.
         if not inputs.accepted_proposals:
             return SynthesisResult(
@@ -165,41 +179,111 @@ class ContextSynthesizer:
                 note="no published narrative for the issue — nothing to synthesize from",
             )
 
-        try:
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: self._client.structured(
-                    load_prompt(PROMPT_VERSION, error_factory=ContextSynthesizerError),
-                    _build_user_prompt(inputs),
-                    parser=lambda payload: _parse_payload(payload, issue_number=inputs.issue_number),
-                    max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                    prompt_version=PROMPT_VERSION,
-                ),
-                policy=load_ai_feature_policy(_FEATURE),
-            )
-        except AIClientError as error:
-            # Degrade, never raise: synthesis is advisory.
-            return SynthesisResult(
-                proposal=None,
-                draft=None,
-                note=f"synthesis frontier unavailable: {error}",
-            )
-        except ContextSynthesizerError as error:
-            return SynthesisResult(
-                proposal=None,
-                draft=None,
-                note=f"synthesis parse/contract error: {error}",
+        programs_root = self._programs_root or _infer_programs_root(inputs)
+        resolved_context = context or self._context
+        if resolved_context is None:
+            try:
+                resolved_context = build_pinned_runner_context(
+                    inputs.program_id,
+                    programs_root=programs_root,
+                    caller="context-synthesizer",
+                    feature=_FEATURE,
+                    policy_version=POLICY_VERSION,
+                )
+            except (ConfigError, StateError, OSError) as error:
+                return SynthesisResult(
+                    proposal=None,
+                    draft=None,
+                    note=f"synthesis unavailable: {error}",
+                )
+        policy = load_ai_feature_policy(_FEATURE)
+        semantic_error: Exception | None = None
+        provider_error: Exception | None = None
+
+        def capture_provider_error(error: Exception) -> None:
+            nonlocal provider_error
+            provider_error = error
+            return None
+
+        def call_provider(compiled: Any) -> Any:
+            return self._client.structured(
+                compiled.prompt_text,
+                "",
+                parser=lambda payload: payload,
+                max_tokens=policy.max_tokens,
+                prompt_version=PROMPT_VERSION,
             )
 
-        if outcome.value is None:
+        def parse_and_validate(raw: dict[str, Any]) -> KnowledgeDocDraft:
+            nonlocal semantic_error
+            try:
+                return _parse_payload(raw, issue_number=inputs.issue_number)
+            except ContextSynthesizerError as error:
+                semantic_error = error
+                raise
+
+        draft = run_structured_feature_via_runner(
+            feature=_FEATURE,
+            task_class="synthesis",
+            context=resolved_context,
+            program_id=inputs.program_id,
+            prompt_version=PROMPT_VERSION,
+            policy_version=POLICY_VERSION,
+            schema_version="1",
+            programs_root=programs_root,
+            system_prompt=load_prompt(
+                PROMPT_VERSION, error_factory=ContextSynthesizerError
+            ),
+            user_prompt=_build_user_prompt(inputs),
+            output_schema_text=(
+                '{"summary": str, "highlights": [str], "open_risks": [str], '
+                '"next_milestones": [str], "as_of_date": "YYYY-MM-DD"}'
+            ),
+            request_payload={
+                "program_id": inputs.program_id,
+                "edition_id": inputs.edition_id,
+                "issue_number": inputs.issue_number,
+                "accepted_proposals": [
+                    {
+                        "proposal_id": proposal.proposal_id,
+                        "target_store": proposal.target_store,
+                        "target_key": proposal.target_key,
+                        "target_field": proposal.target_field,
+                        "source_value": proposal.source_value,
+                    }
+                    for proposal in inputs.accepted_proposals
+                ],
+                "published_narrative": inputs.published_narrative,
+                "current_knowledge_doc": inputs.current_knowledge_doc,
+            },
+            deployment_fingerprint=_resolve_model_deployment(self._client),
+            validator_version=POLICY_VERSION,
+            invoke_provider=call_provider,
+            parse_and_validate=parse_and_validate,
+            serialize_result=lambda raw, _draft: dict(raw),
+            error_factory=ContextSynthesizerError,
+            raise_on_rejection=False,
+            empty_value=None,
+            provider_error_map=capture_provider_error,
+        )
+        if draft is None and semantic_error is not None:
+            return SynthesisResult(
+                proposal=None,
+                draft=None,
+                note=f"synthesis parse/contract error: {semantic_error}",
+            )
+        if draft is None and provider_error is not None:
+            return SynthesisResult(
+                proposal=None,
+                draft=None,
+                note=f"synthesis frontier unavailable: {provider_error}",
+            )
+        if draft is None:
             return SynthesisResult(
                 proposal=None,
                 draft=None,
                 note="synthesis skipped (frontier blocked or no lower-tier hit)",
             )
-
-        draft = outcome.value
         return SynthesisResult(
             proposal=_build_knowledge_doc_proposal(inputs, draft),
             draft=draft,
@@ -207,8 +291,30 @@ class ContextSynthesizer:
         )
 
 
-def build_synthesizer_from_client(client: LLMProvider) -> ContextSynthesizer:
-    return ContextSynthesizer(client=client)
+def build_synthesizer_from_client(
+    client: LLMProvider,
+    *,
+    context: RunnerContext | None = None,
+    programs_root: Path | None = None,
+) -> ContextSynthesizer:
+    return ContextSynthesizer(
+        client=client, context=context, programs_root=programs_root
+    )
+
+
+def _infer_programs_root(inputs: SynthesisInputs) -> Path:
+    path = inputs.knowledge_doc_path
+    if path.parent.name == "knowledge":
+        return path.parent.parent.parent
+    return path.parent
+
+
+def _resolve_model_deployment(client: LLMProvider) -> str:
+    for attr in ("deployment", "primary_deployment", "model", "deployment_id"):
+        value = getattr(client, attr, None)
+        if isinstance(value, str) and value:
+            return value
+    return "unknown"
 
 
 # ---------------------------------------------------------------------------

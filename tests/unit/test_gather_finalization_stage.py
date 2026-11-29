@@ -36,15 +36,17 @@ def test_compute_and_persist_plane1_changes_passes_db_root_to_snapshot_writers(t
                 "db_root": db_root,
             },
         ),
-        persist_program_fact_snapshot=lambda snapshot, *, recorded_at, db_root=None: captured.setdefault(
+        persist_program_fact_snapshot=lambda snapshot, *, recorded_at, db_root=None, gather_run_id=None: captured.setdefault(
             "persist_args",
             {
                 "snapshot": snapshot,
                 "recorded_at": recorded_at,
                 "db_root": db_root,
+                "gather_run_id": gather_run_id,
             },
         ),
         write_plane1_last_seen=lambda *args, **kwargs: None,
+        gather_run_id="gather-current",
     )
 
     assert captured == {
@@ -58,5 +60,6 @@ def test_compute_and_persist_plane1_changes_passes_db_root_to_snapshot_writers(t
             "snapshot": sentinel_snapshot,
             "recorded_at": gathered_at,
             "db_root": programs_root.parent / "vertex-db",
+            "gather_run_id": "gather-current",
         },
     }

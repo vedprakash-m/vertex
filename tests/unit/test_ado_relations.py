@@ -15,6 +15,7 @@ from src.core.ado_relations import (
     KNOWN_RELATION_TYPES_VERSION,
     parse_relations_for_work_item,
     parse_relations_payload,
+    relation_quarantine_errors,
     traverse_relations,
 )
 from src.core.integration_types import (
@@ -141,21 +142,122 @@ def test_dependency_forward_reverse_produce_correct_blocker_blocked_via_dependen
 
 
 def test_known_relation_types_is_versioned_and_includes_the_real_dependency_names() -> None:
-    assert KNOWN_RELATION_TYPES_VERSION == "1"
+    assert KNOWN_RELATION_TYPES_VERSION == "4"
     assert "System.LinkTypes.Dependency-Forward" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Dependency-Reverse" in KNOWN_RELATION_TYPES
     assert "System.LinkTypes.Hierarchy-Forward" in KNOWN_RELATION_TYPES
+    assert "Microsoft.VSTS.Common.Affects-Forward" in KNOWN_RELATION_TYPES
+    assert "Microsoft.VSTS.Common.Affects-Reverse" in KNOWN_RELATION_TYPES
+    assert "Hyperlink" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Duplicate-Forward" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Remote.Dependency-Forward" in KNOWN_RELATION_TYPES
+    assert "System.LinkTypes.Remote.Related" in KNOWN_RELATION_TYPES
+    assert "AttachedFile" in KNOWN_RELATION_TYPES
+
+
+def test_real_ai_eng_relation_aliases_are_typed() -> None:
+    affects = parse_relations_for_work_item(
+        39040523,
+        [_raw_relation(
+            "Microsoft.VSTS.Common.Affects-Reverse",
+            "vstfs:///WorkItemTracking/WorkItem/39584234",
+        )],
+    )[0]
+    hyperlink = parse_relations_for_work_item(
+        38906013,
+        [_raw_relation(
+            "Hyperlink",
+            "https://portal.microsofticm.com/imp/v3/incidents/details/838978045/home",
+        )],
+    )[0]
+
+    assert affects.relation_kind is RelationKind.AFFECTS
+    assert affects.direction == "reverse"
+    assert hyperlink.relation_kind is RelationKind.EXTERNAL_LINK
+    assert hyperlink.target_kind is RelationTargetKind.EXTERNAL
+    assert relation_quarantine_errors((affects, hyperlink)) == ()
 
 
 def test_unrecognized_relation_type_is_unknown_but_raw_name_preserved_for_visibility() -> None:
     # "Quarantine" per Sec 8.3.2: never absent-by-fixture -- the raw name
     # must stay inspectable on the edge even when unrecognized.
     edges = parse_relations_for_work_item(
-        200, [_raw_relation("System.LinkTypes.Duplicate-Forward", "vstfs:///WorkItemTracking/WorkItem/1")],
+        200, [_raw_relation("System.LinkTypes.Custom-Forward", "vstfs:///WorkItemTracking/WorkItem/1")],
     )
     assert edges[0].relation_kind is RelationKind.UNKNOWN
-    assert edges[0].rel_type_name == "System.LinkTypes.Duplicate-Forward"
-    assert "System.LinkTypes.Duplicate-Forward" not in KNOWN_RELATION_TYPES
+    assert edges[0].rel_type_name == "System.LinkTypes.Custom-Forward"
+    assert "System.LinkTypes.Custom-Forward" not in KNOWN_RELATION_TYPES
+
+
+@pytest.mark.parametrize(
+    ("rel_type", "expected_kind"),
+    [
+        ("Microsoft.VSTS.Common.Affects-Forward", RelationKind.AFFECTS),
+        ("System.LinkTypes.Duplicate-Forward", RelationKind.DUPLICATE),
+    ],
+)
+def test_reviewed_non_dependency_relation_types_preserve_distinct_semantics(
+    rel_type: str,
+    expected_kind: RelationKind,
+) -> None:
+    edge = parse_relations_for_work_item(
+        200,
+        [_raw_relation(rel_type, "vstfs:///WorkItemTracking/WorkItem/201")],
+    )[0]
+
+    assert edge.relation_kind is expected_kind
+    assert edge.direction == "forward"
+    assert edge.rel_type_name == rel_type
+    assert edge.target_kind is RelationTargetKind.WORK_ITEM
+    assert edge.target_id == "201"
+
+
+def test_attached_file_relation_is_typed_without_work_item_traversal() -> None:
+    url = (
+        "https://dev.azure.com/msazure/_apis/wit/attachments/"
+        "71e17da9-b956-4dff-b390-38d7026abf7e"
+    )
+    edge = parse_relations_for_work_item(
+        27115191,
+        [_raw_relation("AttachedFile", url)],
+    )[0]
+
+    assert edge.relation_kind is RelationKind.ARTIFACT_LINK
+    assert edge.target_kind is RelationTargetKind.EXTERNAL
+    assert edge.target_id == url
+    result = traverse_relations((edge,), start_ids=[27115191])
+    assert result.visited_ids == frozenset({27115191})
+    assert result.errors == ()
+
+
+@pytest.mark.parametrize(
+    ("rel_type", "expected_kind"),
+    [
+        ("System.LinkTypes.Remote.Related", RelationKind.RELATED),
+        ("System.LinkTypes.Remote.Dependency-Forward", RelationKind.PREDECESSOR),
+    ],
+)
+def test_remote_relation_types_preserve_target_without_hydrating_numeric_id(
+    rel_type: str,
+    expected_kind: RelationKind,
+) -> None:
+    from src.core.dependency_graph import dependency_from_authoritative_relation
+
+    edge = parse_relations_for_work_item(
+        200,
+        [_raw_relation(rel_type, "vstfs:///WorkItemTracking/WorkItem/64167")],
+    )[0]
+
+    assert edge.relation_kind is expected_kind
+    assert edge.target_kind is RelationTargetKind.REMOTE_WORK_ITEM
+    assert edge.target_id == "64167"
+    assert dependency_from_authoritative_relation(edge, program_id="acme") is None
+    result = traverse_relations((edge,), start_ids=[200], max_depth=3)
+    assert len(result.edges) == 1
+    assert result.edges[0].rel_type_name == rel_type
+    assert result.edges[0].depth == 1
+    assert result.visited_ids == frozenset({200})
+    assert result.errors == ()
 
 
 def test_artifact_and_external_links_classified() -> None:
@@ -184,7 +286,6 @@ def test_unknown_rel_preserved_not_dropped() -> None:
 
 
 @pytest.mark.parametrize("rel_type", [
-    "System.LinkTypes.Duplicate-Forward",
     "System.LinkTypes.Affects-Reverse",
     "Custom.Dependency-Forward",
     "CustomDependencySuccessor",
@@ -249,12 +350,12 @@ def test_malformed_external_url_does_not_hide_unknown_relation() -> None:
 
 def test_quarantine_preserves_usable_known_relations_and_depth_budget() -> None:
     edges = parse_relations_for_work_item(100, [
-        _raw_relation("System.LinkTypes.Affects-Forward", "vstfs:///WorkItemTracking/WorkItem/200"),
+        _raw_relation("Microsoft.VSTS.Common.Affects-Forward", "vstfs:///WorkItemTracking/WorkItem/200"),
         _raw_relation("System.LinkTypes.Related", "vstfs:///WorkItemTracking/WorkItem/300"),
     ])
     result = traverse_relations((*edges, _edge(200, "400"), _edge(300, "500")), start_ids=[100], max_depth=2)
-    assert result.visited_ids == frozenset({100, 300, 500})
-    assert len(result.errors) == 1
+    assert result.visited_ids == frozenset({100, 200, 300, 400, 500})
+    assert result.errors == ()
     assert result.truncation is None
 
 

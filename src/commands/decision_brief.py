@@ -2,18 +2,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import inspect
 from pathlib import Path
+from typing import Any, Callable
 import webbrowser
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFound, select_autoescape
 import typer
 
 from src.ai.ai_mode import AIMode, get_ai_mode
+from src.ai.llm_trace import AITraceContext, use_trace_context
+from src.ai._pipeline import AIPipelineError
+from src.ai.client import AIClientError
 from src.commands.report_output import _write_output_text
 from src.core.config_loader import REPORTS_ROOT, load_bundle
 from src.core.decision_brief_engine import DecisionBrief, build_decision_brief
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths, get_program_output_dir
-from src.core.exceptions import ConfigError, RenderError
+from src.core.exceptions import ConfigError, RenderError, StateError
 from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS
 from src.core.models_v2 import SectionRevisionStatus
 from src.core.section_proposal_store import load_proposals
@@ -63,6 +68,7 @@ def decision_brief_command(
     issue: int | None = typer.Option(None, "--issue", help="Issue number. Defaults to the active issue."),
     ai: bool = typer.Option(False, "--ai/--no-ai", help="Run LLM-as-judge to generate recommendations per item."),
     open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the decision brief in the browser."),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured advisor when --ai is enabled; legacy AI remains the default."),
 ) -> None:
     _preflight_decision_brief_workspace()
     try:
@@ -71,6 +77,7 @@ def decision_brief_command(
             issue_number=issue,
             ai=ai,
             open_browser=open_browser,
+            use_structured_runner=use_structured_runner,
         )
     except (ConfigError, typer.BadParameter) as error:
         typer.echo(str(error))
@@ -153,7 +160,8 @@ def generate_decision_brief(
     archive_root: Path | None = None,
     programs_root: Path | None = None,
     open_browser: bool = False,
-    create_ai_client: object = None,
+    create_ai_client: Callable[..., Any] | None = None,
+    use_structured_runner: bool = False,
 ) -> DecisionBriefArtifacts:
     resolved_programs_root, resolved_reports_root, _ = _resolve_decision_brief_workspace(
         programs_root, reports_root, archive_root,
@@ -176,6 +184,7 @@ def generate_decision_brief(
         brief = _enrich_with_ai(
             brief=brief, bundle=bundle, program_id=resolved_program_id,
             create_ai_client=create_ai_client, programs_root=resolved_programs_root,
+            use_structured_runner=use_structured_runner,
         )
 
     html = _render_decision_brief_html(brief=brief, edition_name=edition_name)
@@ -198,7 +207,7 @@ def _enrich_with_ai(
     brief: DecisionBrief,
     bundle: object,
     program_id: str,
-    create_ai_client: object,
+    create_ai_client: Callable[..., Any] | None,
     programs_root: Path = PROGRAMS_ROOT,
     use_structured_runner: bool = False,
 ) -> DecisionBrief:
@@ -209,36 +218,54 @@ def _enrich_with_ai(
     from src.ai.decision_brief_advisor import (
         POLICY_VERSION as DECISION_BRIEF_POLICY_VERSION,
         advise_on_decision_brief,
-        advise_on_decision_brief_via_runner,
     )
 
     client_factory = create_ai_client or default_create_ai_client
     try:
-        client = client_factory(bundle)  # type: ignore[operator]
-    except Exception:
+        context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-decision-brief-advise",
+            feature="decision_brief_advisor",
+            policy_version=DECISION_BRIEF_POLICY_VERSION,
+        )
+    except (ConfigError, StateError, OSError, RuntimeError, ValueError) as error:
+        typer.echo(f"AI decision advice unavailable: {error}", err=True)
         return brief
-    if client is None:
-        return brief
+    trace_context = AITraceContext(
+        edition=f"{program_id}:decision-brief",
+        run_id=context.run_id,
+        caller="vertex-decision-brief-advise",
+        metadata={"program_id": program_id, "task_type": "decision_brief"},
+    )
     try:
-        if use_structured_runner:
-            context = build_pinned_runner_context(
-                program_id,
-                programs_root=programs_root,
-                caller="vertex-decision-brief-advise",
-                feature="decision_brief_advisor",
-                policy_version=DECISION_BRIEF_POLICY_VERSION,
-            )
-            return advise_on_decision_brief_via_runner(
+        parameters = inspect.signature(client_factory).parameters.values()
+        with use_trace_context(trace_context):
+            if any(
+                parameter.name == "deployment"
+                for parameter in parameters
+            ):
+                ai_config = bundle.config.ai  # type: ignore[attr-defined]
+                client_kwargs = dict(
+                    deployment=ai_config.exec_summary_deployment,
+                    temperature=ai_config.temperature,
+                    budget_usd=ai_config.effective_budget_usd_per_feature,
+                )
+                if client_factory is default_create_ai_client:
+                    client_kwargs["trace_context"] = trace_context
+                client = client_factory(**client_kwargs)
+            else:
+                client = client_factory(bundle)  # type: ignore[call-arg,arg-type]
+            if client is None:
+                return brief
+            return advise_on_decision_brief(
                 context=context,
                 client=client,
                 brief=brief,
                 program_id=program_id,
                 programs_root=programs_root,
             )
-        return advise_on_decision_brief(
-            client=client, brief=brief, program_id=program_id, programs_root=programs_root,
-        )
-    except Exception:
+    except (ConfigError, StateError, AIPipelineError, AIClientError, RuntimeError, ValueError):
         return brief
 
 

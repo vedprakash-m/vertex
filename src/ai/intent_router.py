@@ -12,17 +12,8 @@ from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
-from src.ai.tiered_router import TierResult, route_through_tiers
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.edition_resolver import PROGRAMS_ROOT, ResolvedEditionPaths, resolve_edition_paths
-from src.core.exceptions import ConfigError, VertexMigrationError
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
+from src.core.exceptions import ConfigError, StateError, VertexMigrationError
 from src.core.yaml_utils import load_yaml_mapping
 from src.core.policy_loader import load_ai_feature_policy
 
@@ -151,7 +142,7 @@ class IntentRouter:
         *,
         default_edition: str = "",
         programs_root: Path | None = None,
-        use_structured_runner: bool = False,
+        use_structured_runner: bool = True,
         runner_context: RunnerContext | None = None,
     ) -> RoutedInvocation:
         normalized_request = request.strip()
@@ -181,7 +172,11 @@ class IntentRouter:
         system_prompt = _load_prompt()
         user_prompt = _build_user_prompt(request=normalized_request, default_edition=edition)
 
-        if use_structured_runner:
+        if not use_structured_runner:
+            raise IntentRouterError(
+                "Intent AI routing is unavailable because StructuredFeatureRunner execution is required."
+            )
+        try:
             active_ctx = runner_context or build_pinned_runner_context(
                 program_id,
                 programs_root=root,
@@ -197,34 +192,10 @@ class IntentRouter:
                 program_id=program_id,
                 programs_root=root,
             )
-
-        def _deterministic_fn() -> TierResult[RoutedInvocation] | None:
-            if routed is None:
-                return None
-            return TierResult(value=routed, confidence=1.0)
-
-        try:
-            client = self._client
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=_deterministic_fn,
-                frontier_fn=lambda: _run_ai_route(
-                    client,
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
-                    program_id=program_id,
-                    programs_root=root,
-                ),
-                policy=load_ai_feature_policy(_FEATURE),
-            )
-        except AIClientError as error:
-            raise IntentRouterError(f"Intent routing failed: {error}") from error
-
-        if outcome.value is not None:
-            return outcome.value
-        raise IntentRouterError(
-            "Unsupported natural-language request for deterministic routing. Try a direct CLI command or configure Azure OpenAI for AI fallback."
-        )
+        except (StateError, AIClientError, ValueError, OSError) as error:
+            raise IntentRouterError(
+                f"Intent routing unavailable because a valid runner context could not be established: {error}"
+            ) from error
 
 
 def _run_ai_route_via_runner(
@@ -277,96 +248,6 @@ def _run_ai_route_via_runner(
         raise IntentRouterError(
             "Unsupported natural-language request for deterministic routing. Try a direct CLI command or configure Azure OpenAI for AI fallback."
         )
-    return invocation
-
-
-def _run_ai_route(
-    client: _StructuredProvider,
-    *,
-    system_prompt: str,
-    user_prompt: str,
-    program_id: str,
-    programs_root: Path = PROGRAMS_ROOT,
-) -> RoutedInvocation:
-    """specs/backlog.md BL-C2: bounds-check the raw response through
-    AISchemaGateway and record a durable QG-29 release-audit trail before
-    any routed invocation is consumed -- ``intent_router``'s output
-    directly determines which CLI command executes, so this is a
-    ``production``-classified call site per governance/ai-call-inventory.md.
-
-    ``_parse_routed_invocation``'s own args/route-catalog validation
-    already does real semantic checking (a routed command must name an
-    enumerated command, its args must satisfy that command's declared
-    flags/value_options) -- there is no separate ``SemanticValidator``
-    class here because that validation already exists and already raises
-    the exact ``IntentRouterError`` this module's callers depend on;
-    duplicating it as a second validator would just be two copies of the
-    same rule.
-    """
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
-            policy_version=PROMPT_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str) -> None:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=0,
-            programs_root=programs_root,
-        )
-
-    _lifecycle(AIRunState.PLANNED)
-    _lifecycle(AIRunState.REQUESTED)
-    try:
-        raw = client.structured(
-            system_prompt,
-            user_prompt,
-            parser=lambda payload: payload,
-            max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-            prompt_version=PROMPT_VERSION,
-        )
-    except Exception as error:
-        _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-        raise
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-        raise IntentRouterError("Intent routing returned a non-object payload.")
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-        raise IntentRouterError(f"Intent routing response rejected by AISchemaGateway: {error}") from error
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    try:
-        invocation = _parse_routed_invocation(raw)
-    except IntentRouterError as error:
-        _discard(ReleaseTerminal.REJECTED, f"route-catalog/args validation failed: {error}")
-        raise
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and route-catalog/args validation",
-        validator_finding_count=0,
-        programs_root=programs_root,
-    )
     return invocation
 
 

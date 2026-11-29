@@ -25,12 +25,14 @@ class _FakeAIClient:
         self.payload = payload
         self.calls = 0
         self.last_prompt_version: str | None = None
+        self.last_system: str | None = None
         self.last_user: str | None = None
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-        del system, max_tokens
+        del max_tokens
         self.calls += 1
         self.last_prompt_version = prompt_version
+        self.last_system = system
         self.last_user = user
         return parser(self.payload)
 
@@ -106,7 +108,7 @@ def test_ai_m365_topic_router_returns_structured_decision(tmp_path: Path) -> Non
     assert "confidence was capped at 0.79 for review" in decision.reasoning
     assert isinstance(router.client, _FakeAIClient)
     assert router.client.last_prompt_version == PROMPT_VERSION
-    assert router.client.last_user is not None and "Workstream profiles:" in router.client.last_user
+    assert router.client.last_system is not None and "Workstream profiles:" in router.client.last_system
 
 
 def test_ai_m365_topic_router_boosts_confidence_when_ai_and_fallback_agree(tmp_path: Path) -> None:
@@ -299,10 +301,10 @@ def test_ai_m365_topic_router_prompt_uses_relevant_confirmed_examples_beyond_fir
         },
     )
 
-    assert client.last_user is not None
-    assert client.last_user.count("Pilot readiness remained blocked on firmware sign-off.") == 1
-    assert "Pilot readiness remained blocked on firmware sign-off." in client.last_user
-    assert "Firmware owners asked for Contoso validation evidence." in client.last_user
+    assert client.last_system is not None
+    assert client.last_system.count("Pilot readiness remained blocked on firmware sign-off.") == 1
+    assert "Pilot readiness remained blocked on firmware sign-off." in client.last_system
+    assert "Firmware owners asked for Contoso validation evidence." in client.last_system
 
 
 def test_ai_m365_topic_router_from_program_does_not_require_env_when_invocation_ai_disabled(monkeypatch) -> None:
@@ -371,8 +373,8 @@ def test_ai_m365_topic_router_prompt_includes_relevant_rejected_examples(tmp_pat
         },
     )
 
-    assert client.last_user is not None
-    assert "recent_rejected_examples: Finance planning was rejected as off-topic for store rollout." in client.last_user
+    assert client.last_system is not None
+    assert "recent_rejected_examples: Finance planning was rejected as off-topic for store rollout." in client.last_system
 
 
 def test_ai_m365_topic_router_prompt_includes_structured_reassign_corrections(tmp_path: Path) -> None:
@@ -409,8 +411,8 @@ def test_ai_m365_topic_router_prompt_includes_structured_reassign_corrections(tm
         },
     )
 
-    assert client.last_user is not None
-    assert "recent_reassign_corrections: from=acme to=contoso artifact=EXD pilot readiness thread reason=Belongs with EXD pilot execution." in client.last_user
+    assert client.last_system is not None
+    assert "recent_reassign_corrections: from=acme to=contoso artifact=EXD pilot readiness thread reason=Belongs with EXD pilot execution." in client.last_system
 
 
 def test_ai_m365_topic_router_falls_back_on_ai_error(tmp_path: Path) -> None:
@@ -581,7 +583,7 @@ def test_ai_m365_topic_router_records_rejected_audit_trail_on_unknown_workstream
     lifecycle_states = {
         event.payload["state"] for event in events if event.event_type == "ai.run_lifecycle.v1"
     }
-    assert "semantically_validated" not in lifecycle_states
+    assert "semantically_validated" in lifecycle_states
 
 
 def test_ai_m365_topic_router_from_program_builds_client(monkeypatch) -> None:

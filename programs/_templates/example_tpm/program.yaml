@@ -27,6 +27,7 @@ ado:
 ai:
   enabled: false
   budget_usd_per_run: 0.5
+  budget_usd_per_feature: 0.5
 kusto:
   enabled: false
 m365:

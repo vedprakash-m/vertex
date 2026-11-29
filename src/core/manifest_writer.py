@@ -15,7 +15,7 @@ from src.core.models import EvidenceBinding, RunEvidenceSnapshot, RunManifest, S
 
 if TYPE_CHECKING:
     from src.core.gather_run_manifest import GatherRunManifest
-    from src.core.program_fact_store import FactSnapshotPin, ProgramFactSnapshot
+    from src.core.program_fact_store import FactSnapshotPin, ProgramFactRevision, ProgramFactSnapshot
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -108,7 +108,7 @@ def _validate_source_scope_binding(
             raise ConfigError(
                 "Run evidence rendered items do not match source scope membership."
             )
-    for fact in snapshot.facts:
+    for fact in _source_scope_binding_facts(gather, snapshot.facts):
         if any(
             work_item_id not in fetched_item_ids
             for work_item_id in _work_item_entity_ids(fact.entity_refs)
@@ -116,6 +116,20 @@ def _validate_source_scope_binding(
             raise ConfigError(
                 "Run evidence source scope binding does not match its retained facts."
             )
+
+
+def _source_scope_binding_facts(
+    gather: GatherRunManifest | None,
+    facts: tuple[ProgramFactRevision, ...],
+) -> tuple[ProgramFactRevision, ...]:
+    if gather is None:
+        return tuple(fact for fact in facts if not _work_item_entity_ids(fact.entity_refs))
+    return tuple(
+        fact
+        for fact in facts
+        if not _work_item_entity_ids(fact.entity_refs)
+        or fact.gather_run_id == gather.run_id
+    )
 
 
 def _work_item_entity_ids(entity_refs: tuple[str, ...]) -> tuple[int, ...]:
@@ -216,7 +230,7 @@ def build_run_evidence_snapshot(
     ), key=lambda row: (row.query_id, row.scope_id)))
     binding_declarations = tuple(sorted((
         EvidenceBinding(fact.revision_id, tuple(sorted(set(fact.entity_refs))))
-        for fact in snapshot.facts
+        for fact in _source_scope_binding_facts(gather, snapshot.facts)
     ), key=lambda row: row.fact_revision_id))
     selectors = tuple(sorted(effective_family_modes))
     capture = RunEvidenceSnapshot(

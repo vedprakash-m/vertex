@@ -99,7 +99,10 @@ class _MalformedPayloadClient:
         return parser(self.payload)
 
 
-def test_anticipate_questions_uses_ai_response_when_client_returns_json() -> None:
+def test_anticipate_questions_without_program_identity_fails_closed() -> None:
+    client = _FakeClient(
+        '{"question": "What moved the ramp timeline again?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence."}'
+    )
     anticipated = anticipate_questions(
         readers=(LeadershipReader(name="Jordan Lee", cares_about=("ramp timeline",)),),
         signals=(),
@@ -146,15 +149,13 @@ def test_anticipate_questions_uses_ai_response_when_client_returns_json() -> Non
                 total_items=1,
             ),
         ),
-        client=_FakeClient(
-            '{"question": "What moved the ramp timeline again?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence."}'
-        ),
+        client=client,
     )
 
     eta_drift_question = next(question for question in anticipated if question.confidence == Confidence.HIGH)
 
-    assert eta_drift_question.question == "What moved the ramp timeline again?"
-    assert eta_drift_question.suggested_response == "Name the blocker, owner, checkpoint, and consequence."
+    assert eta_drift_question.question.startswith("Why has")
+    assert client.calls == 0
 
 
 def test_anticipate_questions_falls_back_when_ai_payload_is_non_object() -> None:

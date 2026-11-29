@@ -60,9 +60,15 @@ def summarize_command(
     reset: bool = typer.Option(False, "--reset", help="Regenerate summaries from raw approved signals instead of incrementally."),
     workstream: str | None = typer.Option(None, "--workstream", help="Limit summary generation to a single workstream id."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured runner; legacy summaries remain the default."),
 ) -> None:
     try:
-        artifacts = summarize_program(program, reset=reset, target_workstream_id=workstream)
+        artifacts = summarize_program(
+            program,
+            reset=reset,
+            target_workstream_id=workstream,
+            use_structured_runner=use_structured_runner,
+        )
     except SummaryGeneratorError as error:
         raise typer.BadParameter(str(error)) from error
 
@@ -179,6 +185,7 @@ def summarize_program(
     programs_root: Path | None = None,
     summary_builder: SummaryBuilder | None = None,
     now_provider: NowProvider | None = None,
+    use_structured_runner: bool = False,
 ) -> SummaryArtifacts:
     resolved_programs_root = programs_root or PROGRAMS_ROOT
     current_time = (now_provider or _now_utc)()
@@ -198,7 +205,11 @@ def summarize_program(
                 current_time=current_time,
                 target_workstream_id=target_workstream_id,
                 reset=reset,
-                budget_usd=program.ai.budget_usd_per_run if program.ai is not None else 0.0,
+                budget_usd=(
+                    program.ai.effective_budget_usd_per_feature
+                    if program.ai is not None
+                    else 0.0
+                ),
             ),
         )
     else:
@@ -219,6 +230,7 @@ def summarize_program(
             people_directory=knowledge.people_directory,
             programs_root=resolved_programs_root,
             generator=generator,
+            use_structured_runner=use_structured_runner,
         )
         results.append(result)
         if result.warning is not None:

@@ -8,8 +8,10 @@ a human action — AG-4/AG-18).
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable
 
+from src.ai.structured_feature_runner import RunnerContext
 from src.ai.activation_judge import (
     JUDGE_PROMPT_VERSION,
     STATUS_AMBIGUOUS,
@@ -70,6 +72,17 @@ def _sample_report() -> dict[str, Any]:
     }
 
 
+def _runner_context(program_id: str = "samplealpha") -> RunnerContext:
+    return RunnerContext(
+        program_id=program_id,
+        run_id="activation-judge-test",
+        policy_version=JUDGE_PROMPT_VERSION,
+        snapshot_id="a" * 64,
+        principal="operator",
+        classification="internal",
+    )
+
+
 class TestParseJudgeResponse:
     def test_parses_well_formed_response(self) -> None:
         raw = {
@@ -127,7 +140,7 @@ class TestAssessActivation:
         # The deterministic finding is preserved in the reasoning.
         assert any("no counterfactual render" in v.reasoning for v in report.verdicts)
 
-    def test_fail_closed_when_llm_raises(self) -> None:
+    def test_fail_closed_when_llm_raises(self, tmp_path: Path) -> None:
         client = FakeJudgeClient({}, raise_exc=RuntimeError("LLM down"))
         report = assess_activation(
             activation_report=_sample_report(),
@@ -136,11 +149,13 @@ class TestAssessActivation:
             system_prompt="sys",
             judge_model="frontier",
             git_sha="abc123",
+            programs_root=tmp_path,
+            runner_context=_runner_context(),
         )
         assert report.judge_available is False
         assert all(v.status == STATUS_JUDGE_UNAVAILABLE for v in report.verdicts)
 
-    def test_parses_judge_verdicts(self) -> None:
+    def test_parses_judge_verdicts(self, tmp_path: Path) -> None:
         client = FakeJudgeClient({
             "verdicts": [
                 {"gate_id": "AG-1-COUNTERFACTUAL-DIFF", "status": "FAIL",
@@ -162,6 +177,8 @@ class TestAssessActivation:
             system_prompt="sys",
             judge_model="frontier",
             git_sha="abc123",
+            programs_root=tmp_path,
+            runner_context=_runner_context(),
         )
         assert report.judge_available is True
         # The judge returned 2; the 3rd (AG-2) is gap-filled as FAIL.
@@ -170,7 +187,7 @@ class TestAssessActivation:
         assert statuses["AG-9-CONFLICT-WIRED"] == STATUS_PASS
         assert statuses["AG-2-CORPUS-CERTIFICATION"] == STATUS_FAIL  # gap-filled
 
-    def test_missing_gate_verdict_fails_closed(self) -> None:
+    def test_missing_gate_verdict_fails_closed(self, tmp_path: Path) -> None:
         # If the judge omits a requested gate, it must be FAIL — never inferred PASS.
         client = FakeJudgeClient({
             "verdicts": [{"gate_id": "AG-9-CONFLICT-WIRED", "status": "PASS",
@@ -185,13 +202,15 @@ class TestAssessActivation:
             system_prompt="sys",
             judge_model="frontier",
             git_sha="abc123",
+            programs_root=tmp_path,
+            runner_context=_runner_context(),
         )
         # AG-1 and AG-2 were requested (in the report) but omitted → FAIL.
         omitted = {v.gate_id: v for v in report.verdicts if v.status == STATUS_FAIL}
         assert "AG-1-COUNTERFACTUAL-DIFF" in omitted
         assert "evidence-absent" in omitted["AG-1-COUNTERFACTUAL-DIFF"].reasoning
 
-    def test_ambiguous_escalation_carries_full_context(self) -> None:
+    def test_ambiguous_escalation_carries_full_context(self, tmp_path: Path) -> None:
         client = FakeJudgeClient({
             "verdicts": [
                 {"gate_id": "AG-1-COUNTERFACTUAL-DIFF", "status": "AMBIGUOUS",
@@ -214,6 +233,8 @@ class TestAssessActivation:
             judge_model="frontier",
             git_sha="abc123",
             target_gates=("AG-1-COUNTERFACTUAL-DIFF",),
+            programs_root=tmp_path,
+            runner_context=_runner_context(),
         )
         packets = report.human_decision_packets()
         assert len(packets) == 1
@@ -226,7 +247,7 @@ class TestFlipNeverAutoExecutable:
     """AG-4/AG-18: a shadow→primary flip is the highest-blast-radius event and
     is ALWAYS a human action, even when the judge endorses it."""
 
-    def test_flip_verdict_is_not_auto_executable(self) -> None:
+    def test_flip_verdict_is_not_auto_executable(self, tmp_path: Path) -> None:
         # Even an endorsed flip must carry auto_executable=False (the prompt
         # instructs the judge, but we verify the parsed verdict honors it).
         client = FakeJudgeClient({
@@ -240,7 +261,8 @@ class TestFlipNeverAutoExecutable:
             "summary": "flip endorsed but human action required.",
         })
         report = assess_activation(
-            activation_report={"checks": [{"check_id": "milestone.completed-flip",
+            activation_report={"program": "samplealpha",
+                               "checks": [{"check_id": "milestone.completed-flip",
                                             "status": "pass", "summary": ""}],
                                "family_matrix": [], "git_sha": "x"},
             program_artifacts={},
@@ -248,6 +270,8 @@ class TestFlipNeverAutoExecutable:
             system_prompt="sys",
             judge_model="frontier",
             git_sha="x",
+            programs_root=tmp_path,
+            runner_context=_runner_context(),
         )
         v = report.verdicts[0]
         assert v.status == STATUS_PASS

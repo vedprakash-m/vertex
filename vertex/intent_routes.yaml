@@ -581,6 +581,7 @@ commands:
       - --legacy-regex-extractor
       - --post-weekly-summary-card
       - --skip-ncfl
+      - --structured-runner
       - --untrusted
       value_options:
       - --edition
@@ -679,6 +680,7 @@ commands:
       - --no-ai
       - --no-open
       - --open
+      - --structured-runner
       value_options:
       - --edition
       - --issue
@@ -900,6 +902,7 @@ commands:
       - --reseed
       - --send-draft
       - --stdout
+      - --structured-runner
       - --verbose
       value_options:
       - --as-of
@@ -1033,6 +1036,7 @@ commands:
       - --scheduled
       - --sharepoint
       - --sprints
+      - --structured-runner
       - --verbose
       - --workiq
       value_options:
@@ -1450,7 +1454,8 @@ commands:
       - --ttl-seconds
   prep:
     callback:
-      flags: []
+      flags:
+      - --structured-runner
       value_options:
       - --edition
       - --format
@@ -1476,7 +1481,8 @@ commands:
   program-synthesizer-pilot:
     subcommands:
       compare:
-        flags: []
+        flags:
+        - --structured-runner
         value_options:
         - --deployment
         - --program
@@ -1612,6 +1618,7 @@ commands:
       - --reseed
       - --send-draft
       - --stdout
+      - --structured-runner
       - --verbose
       value_options:
       - --as-of
@@ -1703,6 +1710,7 @@ commands:
       - --no-open
       - --open
       - --post-adaptive-cards
+      - --structured-runner
       value_options:
       - --edition
       - --format

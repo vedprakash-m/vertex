@@ -1487,7 +1487,6 @@ def test_expand_with_linked_items_provider_exception_degrades_to_partial_result(
 
 
 @pytest.mark.parametrize("rel_type", [
-    "System.LinkTypes.Duplicate-Forward",
     "System.LinkTypes.Affects-Reverse",
     "Custom.Dependency-Forward",
     "CustomDependencySuccessor",

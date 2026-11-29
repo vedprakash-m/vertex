@@ -116,25 +116,49 @@ def run_context_gateway_comparison(
     client = FallbackAIClient(
         deployments=deployments,
         temperature=program.ai.temperature or 0.2,
-        budget_usd=program.ai.budget_usd_per_run,
+        budget_usd=program.ai.effective_budget_usd_per_feature,
         requests_per_minute=program.ai.requests_per_minute,
         client_factory=client_factory,
     )
 
-    if use_structured_runner:
-        runner_ctx = build_pinned_runner_context(
+    try:
+        baseline_context = build_pinned_runner_context(
             program_id,
             programs_root=programs_root,
-            caller="vertex-program-synthesizer-pilot",
+            caller="vertex-program-synthesizer-pilot-baseline",
             feature="program_synthesizer",
             policy_version=PROGRAM_SYNTH_POLICY_VERSION,
         )
-        baseline_outcome = generate_program_synthesis_via_runner(
-            request, context=runner_ctx, client=client, programs_root=programs_root,
+        candidate_context = build_pinned_runner_context(
+            program_id,
+            programs_root=programs_root,
+            caller="vertex-program-synthesizer-pilot-candidate",
+            feature="program_synthesizer",
+            policy_version=PROGRAM_SYNTH_POLICY_VERSION,
         )
-    else:
-        baseline_outcome = generate_program_synthesis(request, client=client, programs_root=programs_root)
-    candidate_outcome = generate_program_synthesis_via_context_gateway(request, client=client, programs_root=programs_root)
+    except StateError as error:
+        raise ProgramSynthesizerPilotError(str(error)) from error
+    baseline_outcome = generate_program_synthesis(
+        request,
+        context=baseline_context,
+        client=client,
+        programs_root=programs_root,
+    )
+    candidate_outcome = (
+        generate_program_synthesis_via_runner(
+            request,
+            context=candidate_context,
+            client=client,
+            programs_root=programs_root,
+        )
+        if use_structured_runner
+        else generate_program_synthesis_via_context_gateway(
+            request,
+            context=candidate_context,
+            client=client,
+            programs_root=programs_root,
+        )
+    )
     baseline_text = _format_synthesis(baseline_outcome.synthesis) if baseline_outcome.released else None
     candidate_text = _format_synthesis(candidate_outcome.synthesis) if candidate_outcome.released else None
     if baseline_text is None or candidate_text is None:
@@ -191,13 +215,19 @@ def compare_command(
     program: str = typer.Option(..., "--program", help="Program id, e.g. myprogram."),
     seed: int | None = typer.Option(None, "--seed", help="Deterministic RNG seed for the A/B label order (mainly for testing)."),
     deployment: str | None = typer.Option(None, "--deployment", help="Override the AI deployment (else resolved from env/program config)."),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Use the W1.6 structured runner for the candidate A/B arm; the baseline remains unchanged."),
 ) -> None:
     """Blind-compare program_synthesizer's ContextCompiler/AISchemaGateway-
     wired pilot path against its current ad-hoc-context baseline for one
     program. Never affects any production caller of ``generate_program_
     synthesis``."""
     try:
-        result = run_context_gateway_comparison(program_id=program.strip(), seed=seed, deployment_override=deployment)
+        result = run_context_gateway_comparison(
+            program_id=program.strip(),
+            seed=seed,
+            deployment_override=deployment,
+            use_structured_runner=use_structured_runner,
+        )
     except ProgramSynthesizerPilotError as error:
         typer.echo(str(error))
         raise typer.Exit(code=2)

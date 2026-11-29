@@ -19,6 +19,7 @@ from src.ai.client import AIClient, AIClientError, NON_RETRYABLE_AI_ERRORS
 from src.ai.deployment_fallback import LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.llm_trace import AITraceContext, use_trace_context
 from src.ai._runner_bridge import build_pinned_runner_context
+from src.ai.structured_feature_runner import RunnerContext
 from src.ai.synthesizer import (
     POLICY_VERSION as SYNTHESIZER_POLICY_VERSION,
     SynthesizedProposalDraft,
@@ -143,6 +144,59 @@ class _FallbackWorkstreamSynthesizer:
             raise SynthesizerError(str(last_error)) from last_error
         raise SynthesizerError("No synthesis-capable Azure OpenAI deployment is configured for this program.")
 
+    def generate_via_runner(
+        self,
+        *,
+        context: RunnerContext,
+        program: Program,
+        workstream: Workstream,
+        signals: tuple[Signal, ...],
+        drift_patterns: tuple[DriftPattern, ...],
+        open_risks=(),
+        open_actions=(),
+        contradictions: tuple[ContradictionPacket, ...] = (),
+        programs_root: Path = PROGRAMS_ROOT,
+    ) -> SynthesizedProposalDraft | None:
+        last_error: Exception | None = None
+        for deployment in self._deployments:
+            try:
+                client_kwargs = {
+                    "deployment": deployment,
+                    "temperature": self._temperature,
+                    "budget_usd": self._budget_usd,
+                    "trace_context": self._trace_context,
+                }
+                if self._requests_per_minute is not None and _ai_client_supports_parameter("requests_per_minute"):
+                    client_kwargs["requests_per_minute"] = self._requests_per_minute
+                client = AIClient(**client_kwargs)  # type: ignore[arg-type]
+                return build_synthesizer_from_client(client).generate_via_runner(
+                    context=context,
+                    program=program,
+                    workstream=workstream,
+                    signals=signals,
+                    drift_patterns=drift_patterns,
+                    open_risks=open_risks,
+                    open_actions=open_actions,
+                    contradictions=contradictions,
+                    programs_root=programs_root,
+                )
+            except NON_RETRYABLE_AI_ERRORS as error:
+                raise SynthesizerError(
+                    f"Workstream synthesis stopped: {type(error).__name__}; check AI cost state before retrying."
+                ) from error
+            except SynthesizerError as error:
+                if isinstance(error.__cause__, NON_RETRYABLE_AI_ERRORS):
+                    raise
+                last_error = error
+                continue
+            except (AIClientError, RuntimeError) as error:
+                last_error = error
+                continue
+
+        if last_error is not None:
+            raise SynthesizerError(str(last_error)) from last_error
+        raise SynthesizerError("No synthesis-capable Azure OpenAI deployment is configured for this program.")
+
 
 def _ai_client_supports_parameter(parameter_name: str) -> bool:
     try:
@@ -162,6 +216,7 @@ def synthesize_command(
     reviewer: str | None = typer.Option(None, "--reviewer", help="Reviewer alias for supersession records."),
     window_days: int = typer.Option(SYNTHESIS_SIGNAL_WINDOW_DAYS, "--window-days", min=7, help="Approved-signal lookback window."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured runner; legacy synthesis remains the default."),
 ) -> None:
     try:
         result = synthesize_workstream(
@@ -170,6 +225,7 @@ def synthesize_command(
             edition_id=edition,
             reviewer=reviewer,
             window_days=window_days,
+            use_structured_runner=use_structured_runner,
         )
     except SynthesisDisabledError as error:
         typer.echo(str(error))
@@ -345,7 +401,11 @@ def synthesize_workstream(
                 edition_id=(proposal_context.edition_id if proposal_context is not None else None),
                 workstream_id=workstream.id,
                 current_time=current_time,
-                budget_usd=program.ai.budget_usd_per_run if program.ai is not None else 0.0,
+                budget_usd=(
+                    program.ai.effective_budget_usd_per_feature
+                    if program.ai is not None
+                    else 0.0
+                ),
             ),
         )
     else:
@@ -669,7 +729,7 @@ def _build_synthesizer(
         return cast("WorkstreamSynthesizer", _FallbackWorkstreamSynthesizer(
             deployments=deployments,
             temperature=program.ai.temperature or 0.2,
-            budget_usd=program.ai.budget_usd_per_run,
+            budget_usd=program.ai.effective_budget_usd_per_feature,
             requests_per_minute=program.ai.requests_per_minute,
             trace_context=trace_context,
         ))

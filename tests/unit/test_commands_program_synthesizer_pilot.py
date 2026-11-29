@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import typer
+from unittest.mock import Mock
 
 from src.ai.ai_mode import AIMode, set_ai_mode
 from src.ai.program_synthesizer import ProgramSynthesisOutcome
@@ -28,6 +30,7 @@ from src.core.program_synthesis import (
     ProgramSynthesisRequest,
     SynthesisInputItem,
 )
+from src.commands import program_synthesizer_pilot as pilot
 
 _NOW = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -149,11 +152,15 @@ def test_run_comparison_records_blind_judgment(monkeypatch, tmp_path: Path) -> N
     monkeypatch.setattr("src.commands.program_synthesizer_pilot.FallbackAIClient", lambda **kwargs: object())
     monkeypatch.setattr(
         "src.commands.program_synthesizer_pilot.generate_program_synthesis",
-        lambda request, *, client, programs_root: _outcome(released=True, through_line="baseline through-line"),
+        lambda request, *, context, client, programs_root: _outcome(
+            released=True, through_line="baseline through-line"
+        ),
     )
     monkeypatch.setattr(
         "src.commands.program_synthesizer_pilot.generate_program_synthesis_via_context_gateway",
-        lambda request, *, client, programs_root: _outcome(released=True, through_line="candidate through-line"),
+        lambda request, *, context, client, programs_root: _outcome(
+            released=True, through_line="candidate through-line"
+        ),
     )
 
     echoed: list[str] = []
@@ -196,11 +203,15 @@ def test_run_comparison_records_critical_error_when_reviewer_flags_it(monkeypatc
     monkeypatch.setattr("src.commands.program_synthesizer_pilot.FallbackAIClient", lambda **kwargs: object())
     monkeypatch.setattr(
         "src.commands.program_synthesizer_pilot.generate_program_synthesis",
-        lambda request, *, client, programs_root: _outcome(released=True, through_line="baseline through-line"),
+        lambda request, *, context, client, programs_root: _outcome(
+            released=True, through_line="baseline through-line"
+        ),
     )
     monkeypatch.setattr(
         "src.commands.program_synthesizer_pilot.generate_program_synthesis_via_context_gateway",
-        lambda request, *, client, programs_root: _outcome(released=True, through_line="candidate through-line"),
+        lambda request, *, context, client, programs_root: _outcome(
+            released=True, through_line="candidate through-line"
+        ),
     )
 
     answers = iter(["a", "yes"])
@@ -212,6 +223,66 @@ def test_run_comparison_records_critical_error_when_reviewer_flags_it(monkeypatc
     assert result.compared is True
     records = read_comparisons("acme", surface="program_synthesizer", programs_root=programs_root)
     assert records[0].critical_error is True
+
+
+def test_run_comparison_selects_structured_runner_candidate(monkeypatch, tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    _write_ai_enabled_program(programs_root)
+    monkeypatch.setattr(
+        pilot, "assemble_program_synthesis_request",
+        lambda program_id, **kwargs: _request(program_id),
+    )
+    monkeypatch.setattr(pilot, "resolve_ai_deployments_for_feature", lambda **kwargs: ("fake-deployment",))
+    monkeypatch.setattr(pilot, "FallbackAIClient", lambda **kwargs: object())
+    monkeypatch.setattr(
+        pilot,
+        "generate_program_synthesis",
+        lambda request, *, context, client, programs_root: _outcome(
+            released=True, through_line="baseline through-line"
+        ),
+    )
+    gateway = Mock(side_effect=AssertionError("context-gateway path must not run"))
+    runner = Mock(
+        return_value=_outcome(released=True, through_line="runner through-line")
+    )
+    monkeypatch.setattr(pilot, "generate_program_synthesis_via_context_gateway", gateway)
+    monkeypatch.setattr(pilot, "generate_program_synthesis_via_runner", runner)
+    answers = iter(("b", "n"))
+
+    result = run_context_gateway_comparison(
+        program_id="acme",
+        seed=1234,
+        programs_root=programs_root,
+        prompt_fn=lambda _message: next(answers),
+        echo_fn=lambda _message: None,
+        use_structured_runner=True,
+    )
+
+    assert result.compared is True
+    runner.assert_called_once()
+    gateway.assert_not_called()
+
+
+def test_program_synthesizer_compare_command_passes_structured_runner(monkeypatch) -> None:
+    run = Mock(
+        return_value=pilot.ComparisonRunResult(
+            program_id="acme",
+            compared=False,
+            skip_reason="no candidate items",
+        )
+    )
+    monkeypatch.setattr(pilot, "run_context_gateway_comparison", run)
+
+    with pytest.raises(typer.Exit) as error:
+        pilot.compare_command(
+            program="acme",
+            seed=1,
+            deployment=None,
+            use_structured_runner=True,
+        )
+
+    assert error.value.exit_code == 0
+    assert run.call_args.kwargs["use_structured_runner"] is True
 
 
 def test_run_comparison_skips_when_either_side_not_released(monkeypatch, tmp_path: Path) -> None:
@@ -227,11 +298,13 @@ def test_run_comparison_skips_when_either_side_not_released(monkeypatch, tmp_pat
     monkeypatch.setattr("src.commands.program_synthesizer_pilot.FallbackAIClient", lambda **kwargs: object())
     monkeypatch.setattr(
         "src.commands.program_synthesizer_pilot.generate_program_synthesis",
-        lambda request, *, client, programs_root: _outcome(released=False),
+        lambda request, *, context, client, programs_root: _outcome(released=False),
     )
     monkeypatch.setattr(
         "src.commands.program_synthesizer_pilot.generate_program_synthesis_via_context_gateway",
-        lambda request, *, client, programs_root: _outcome(released=True, through_line="candidate through-line"),
+        lambda request, *, context, client, programs_root: _outcome(
+            released=True, through_line="candidate through-line"
+        ),
     )
 
     result = run_context_gateway_comparison(

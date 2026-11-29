@@ -6,7 +6,7 @@ claim is a typed event payload (``event_type`` + ``payload``) plus the
 codepoint spans in the canonical text that support it — those spans become
 admitted excerpts vaulted in Stage 2 (§5.7).
 
-Tiered (reuses the ``route_through_tiers`` shape from ``src.ai.claim_extractor``):
+Deterministic-first, with a governed provider fallback:
 * **deterministic** — regex/event-marker extraction with span capture (P1
   default; no LLM, fully reproducible → QG-DM-2).
 * **local** — reserved for a future on-box model (P2).
@@ -37,7 +37,9 @@ from typing import Any, Callable, Protocol
 log = logging.getLogger(__name__)
 
 from src.ai.ai_mode import AIMode, get_ai_mode
-from src.ai.client import AIClientError, BudgetExceeded
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai._pipeline import AIPipelineError
+from src.ai.client import AIClientError
 from src.core.policy_loader import load_ai_feature_policy
 from src.ai.deployment_fallback import (
     LEGACY_DEPLOYMENT_ALIAS_NOTICE,
@@ -46,15 +48,8 @@ from src.ai.deployment_fallback import (
 )
 from src.ai.prompt_registry import load_prompt
 from src.ai.provider import DisabledStructuredProvider, LLMProvider
-from src.ai.tiered_router import RouteResult, TierResult, route_through_tiers
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
+from src.ai.structured_feature_runner import FeatureOutcomeStatus, RunnerContext
+from src.core.exceptions import StateError
 from src.core.rev.entity_types import EntityType
 from src.core.rev.ports import Chunk, HydratedContent
 from src.core.rev.privacy import scrub_pii as _scrub_pii
@@ -402,15 +397,12 @@ class LLMRevExtractorUnavailable(Exception):
 class LLMRevExtractor:
     """Frontier-tier extractor: LLM extraction + grounding verification (Zone B).
 
-    Uses ``route_through_tiers`` (FRONTIER_CALL path) to record OpEx decisions.
-    Falls back to empty on LLM unavailability so the caller always gets a
-    valid ``PortResult``; does NOT raise — degrading to empty is correct when
-    the LLM budget is exhausted or the feature is disabled.
-
-    Always merges LLM-discovered claims with the deterministic baseline: regex
-    claims that are not superseded by an LLM claim are included in the result.
-    All LLM claims are grounding-checked before emission — an excerpt that
-    cannot be located in the canonical text is silently dropped.
+    Runs deterministic extraction first, then uses StructuredFeatureRunner for
+    provider fallback when a valid program-bound context is available. It does
+    not raise when the provider or runner is unavailable: deterministic claims
+    remain the authoritative result. Grounded provider-discovered residual
+    claims are appended for the existing human-verification path; deterministic
+    claims win duplicate conflicts.
     """
 
     model = LLM_MODEL
@@ -423,6 +415,7 @@ class LLMRevExtractor:
         cache_program_id: str | None = None,
         cache_programs_root: Path | None = None,
         use_cache: bool = False,
+        runner_context: RunnerContext | None = None,
     ) -> None:
         self._client = client
         self._det = DeterministicRevExtractor()
@@ -434,6 +427,8 @@ class LLMRevExtractor:
         self._cache_program_id = cache_program_id
         self._cache_programs_root = cache_programs_root
         self._use_cache = bool(use_cache) and cache_program_id is not None and cache_programs_root is not None
+        self._runner_context = runner_context
+        self.last_provider_status: FeatureOutcomeStatus | None = None
         # Per-cycle fallback counter (read by run_rev_cycle via getattr to
         # populate RevCycleReport.llm_fallback_count). Incremented on every
         # LLM→deterministic fallback (BudgetExceeded / AIClientError / broad
@@ -451,6 +446,7 @@ class LLMRevExtractor:
         grounding_missed_path: Path | None = None,
         program_id: str | None = None,
         programs_root: Path | None = None,
+        runner_context: RunnerContext | None = None,
     ) -> "LLMRevExtractor":
         """Build from env vars. Raises ``LLMRevExtractorUnavailable`` when not configured."""
         if get_ai_mode() == AIMode.DISABLED:
@@ -487,6 +483,7 @@ class LLMRevExtractor:
             cache_program_id=program_id,
             cache_programs_root=programs_root,
             use_cache=use_cache,
+            runner_context=runner_context,
         )
 
     def extract(
@@ -498,39 +495,52 @@ class LLMRevExtractor:
         if hydrated.metadata_only or not hydrated.chunks:
             return Success(())
 
-        canonical_text = hydrated.canonical_text
-
-        def frontier_fn() -> tuple[ExtractedClaim, ...]:
-            try:
-                return self._call_llm_and_merge(hydrated, canonical_text, correlation_id)
-            except Exception as exc:
-                log.warning(
-                    "LLMRevExtractor: unexpected error in frontier_fn (falling back to deterministic). "
-                    "correlation_id=%s exc=%s", correlation_id, exc
-                )
-                self.fallback_count += 1
-                det_result = self._det.extract(hydrated, correlation_id=correlation_id)
-                return det_result.value if isinstance(det_result, Success) else ()
-
-        route: RouteResult[tuple[ExtractedClaim, ...]] = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=None,  # LLM extractor always targets the frontier tier
-            local_fn=None,
-            frontier_fn=frontier_fn,
-        )
-        return Success(route.value or ())
+        det_result = self._det.extract(hydrated, correlation_id=correlation_id)
+        det_claims = det_result.value if isinstance(det_result, Success) else ()
+        try:
+            merged = self._call_llm_and_merge(
+                hydrated,
+                hydrated.canonical_text,
+                correlation_id,
+                context=self._resolve_runner_context(hydrated),
+                det_claims=det_claims,
+            )
+        except (
+            AIClientError, AIPipelineError, StateError, OSError,
+            RuntimeError, TypeError, ValueError,
+        ) as exc:
+            log.warning(
+                "LLMRevExtractor: runner execution failed closed; preserving deterministic extraction. "
+                "correlation_id=%s exc_type=%s",
+                correlation_id,
+                type(exc).__name__,
+            )
+            self.last_provider_status = FeatureOutcomeStatus.UNAVAILABLE
+            self.fallback_count += 1
+            return Success(det_claims)
+        return Success(merged)
 
     def _call_llm_and_merge(
         self,
         hydrated: HydratedContent,
         canonical_text: str,
         correlation_id: str,
+        *,
+        context: RunnerContext | None = None,
+        det_claims: tuple[ExtractedClaim, ...] | None = None,
     ) -> tuple[ExtractedClaim, ...]:
-        # Deterministic baseline — always run; merged with LLM output below.
-        det_result = self._det.extract(hydrated, correlation_id=correlation_id)
-        det_claims: tuple[ExtractedClaim, ...] = (
-            det_result.value if isinstance(det_result, Success) else ()
-        )
+        # Deterministic baseline is authoritative and always runs first.
+        if det_claims is None:
+            det_result = self._det.extract(hydrated, correlation_id=correlation_id)
+            det_claims = det_result.value if isinstance(det_result, Success) else ()
+        if context is None:
+            self.last_provider_status = FeatureOutcomeStatus.ABSTAINED
+            self.fallback_count += 1
+            log.warning(
+                "LLMRevExtractor: no valid RunnerContext; provider fallback skipped for correlation_id=%s",
+                correlation_id,
+            )
+            return det_claims
 
         # P2-12: extraction-result cache. Keyed by (sha256(canonical_text),
         # prompt_version). A hit skips the LLM call entirely; a miss calls the
@@ -541,6 +551,7 @@ class LLMRevExtractor:
             cached = self._load_cached_extraction(source_hash)
             if cached is not None:
                 self.cache_hits += 1
+                self.last_provider_status = FeatureOutcomeStatus.RELEASED
                 return _merge_claims(cached, det_claims)
             self.cache_misses += 1
 
@@ -556,9 +567,14 @@ class LLMRevExtractor:
         if self._grounding_missed_path is not None:
             _miss_path = self._grounding_missed_path
             _msg_id = hydrated.identity.resource_id
+            _logged_misses: set[tuple[str, str]] = set()
 
             def on_miss(event_type: str, excerpt: str) -> None:
                 from src.core.jsonl_utils import append_jsonl_line
+                miss_key = (event_type, excerpt)
+                if miss_key in _logged_misses:
+                    return
+                _logged_misses.add(miss_key)
                 record = json.dumps({
                     "message_id": _msg_id,
                     "event_type": event_type,
@@ -570,93 +586,72 @@ class LLMRevExtractor:
                 except OSError as exc:
                     log.warning("LLMRevExtractor: could not write grounding_missed.jsonl: %s", exc)
 
-        # specs/backlog.md BL-C2 (caveat surfaced 2026-07-27, resolved same day):
-        # rev_extractor's LLM tier is production-classified, not advisory --
-        # its output becomes candidate program facts that, after human
-        # triage/approval, reach a real published newsletter, the same shape
-        # as the six sites BL-C2's Phase A-F already wired. Bounds-check the
-        # raw response through AISchemaGateway and record a durable QG-29
-        # release-audit trail before any claim is merged/returned, mirroring
-        # intent_router.py's _run_ai_route exactly. No separate
-        # SemanticValidator class: _parse_llm_rev_payload's own per-claim
-        # grounding check (an excerpt must be a real substring of the
-        # canonical text, or it is silently dropped) already IS the semantic
-        # validator for this feature -- it is a stronger anti-hallucination
-        # check than most SemanticValidator implementations elsewhere, not a
-        # gap papered over. program_id/programs_root come from the cache
-        # fields (always populated from the real `vertex rev run` pipeline,
-        # per src/commands/rev.py's from_env call; genuinely absent only for
-        # standalone evaluation callers like scripts/run_rev_judge.py, which
-        # is not attributable to any program -- same honest limitation this
-        # backlog already accepted for anticipation_engine's no-program_id
-        # branch, not a gap unique to this module).
         program_id = self._cache_program_id
         programs_root = self._cache_programs_root
-        ai_run_id = new_ai_run_id() if program_id is not None else ""
+        if program_id is None or programs_root is None:
+            self.last_provider_status = FeatureOutcomeStatus.ABSTAINED
+            self.fallback_count += 1
+            return det_claims
+        policy = load_ai_feature_policy(_FEATURE)
 
-        def _lifecycle(state: AIRunState) -> None:
-            if program_id is None or programs_root is None:
-                return
-            record_ai_run_lifecycle(
-                program_id=program_id,
-                ai_run_id=ai_run_id,
+        def call_provider(compiled: Any) -> Any:
+            return self._client.structured(
+                compiled.prompt_text,
+                "",
+                parser=lambda payload: payload,
+                max_tokens=policy.max_tokens,
+                prompt_version=LLM_PROMPT_VERSION,
+            )
+
+        try:
+            llm_claims = run_structured_feature_via_runner(
                 feature=_FEATURE,
-                state=state,
+                task_class="extraction",
+                context=context,
+                program_id=program_id,
                 prompt_version=LLM_PROMPT_VERSION,
                 policy_version=LLM_PROMPT_VERSION,
+                schema_version="1",
                 programs_root=programs_root,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                output_schema_text=(
+                    'Respond with JSON: {"events": [{"event_type": str, "payload": object, '
+                    '"excerpt": str, "excerpt_start": int, "extraction_confidence": float, '
+                    '"rationale": str}]}'
+                ),
+                request_payload={
+                    "program_id": program_id,
+                    "correlation_id": correlation_id,
+                    "source_hash": source_hash,
+                },
+                deployment_fingerprint=str(
+                    getattr(self._client, "deployment", None)
+                    or getattr(self._client, "model", None)
+                    or type(self._client).__name__
+                ),
+                validator_version=LLM_PROMPT_VERSION,
+                invoke_provider=call_provider,
+                parse_and_validate=lambda raw: _parse_llm_rev_payload(
+                    raw,
+                    canonical_text=canonical_text,
+                    hydrated=hydrated,
+                    on_miss=on_miss,
+                ),
+                serialize_result=lambda raw, _claims: dict(raw),
+                error_factory=LLMRevExtractorUnavailable,
+                raise_on_rejection=False,
+                empty_value=None,
             )
-
-        def _terminal(terminal: ReleaseTerminal, reason: str, *, finding_count: int = 0) -> None:
-            if program_id is None or programs_root is None:
-                return
-            record_ai_release_decision(
-                program_id=program_id,
-                ai_run_id=ai_run_id,
-                terminal=terminal,
-                reason=reason,
-                validator_finding_count=finding_count,
-                programs_root=programs_root,
-            )
-
-        _lifecycle(AIRunState.PLANNED)
-        _lifecycle(AIRunState.REQUESTED)
-        try:
-            raw = self._client.structured(
-                system_prompt,
-                user_prompt,
-                parser=lambda payload: payload,
-                max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                prompt_version=LLM_PROMPT_VERSION,
-            )
-        except (BudgetExceeded, AIClientError) as error:
-            _terminal(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
+        except Exception:
+            self.last_provider_status = FeatureOutcomeStatus.UNAVAILABLE
             self.fallback_count += 1
             return det_claims
-        _lifecycle(AIRunState.RESPONDED)
-
-        if not isinstance(raw, dict):
-            _terminal(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
+        if llm_claims is None:
+            self.last_provider_status = FeatureOutcomeStatus.ABSTAINED
             self.fallback_count += 1
             return det_claims
-
-        try:
-            validate_bounded_payload(raw)
-        except SchemaGatewayError as error:
-            _terminal(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-            self.fallback_count += 1
-            return det_claims
-        _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-        llm_claims: tuple[ExtractedClaim, ...] = _parse_llm_rev_payload(
-            raw, canonical_text=canonical_text, hydrated=hydrated, on_miss=on_miss
-        )
-        _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-        _terminal(
-            ReleaseTerminal.RELEASED,
-            "passed AISchemaGateway bounds and per-claim grounding validation",
-            finding_count=len(llm_claims),
-        )
+        self.last_provider_status = FeatureOutcomeStatus.RELEASED
 
         # P2-12: persist the grounded LLM claims for reuse on the next identical
         # canonical text (best-effort — a write failure is logged, not raised).
@@ -664,6 +659,24 @@ class LLMRevExtractor:
             self._save_cached_extraction(source_hash, llm_claims)
 
         return _merge_claims(llm_claims, det_claims)
+
+    def _resolve_runner_context(self, hydrated: HydratedContent) -> RunnerContext | None:
+        if self._runner_context is not None:
+            return self._runner_context
+        program_id = self._cache_program_id or str(hydrated.route_metadata.get("program_id", "")).strip()
+        programs_root = self._cache_programs_root
+        if not program_id or programs_root is None:
+            return None
+        try:
+            return build_pinned_runner_context(
+                program_id,
+                programs_root=programs_root,
+                caller="vertex-rev-extractor",
+                feature=_FEATURE,
+                policy_version=LLM_PROMPT_VERSION,
+            )
+        except (StateError, OSError, ValueError):
+            return None
 
     # -- P2-12 cache helpers ------------------------------------------------
     def _load_cached_extraction(self, source_hash: str) -> tuple[ExtractedClaim, ...] | None:
@@ -865,19 +878,20 @@ def _merge_claims(
     llm_claims: tuple[ExtractedClaim, ...],
     det_claims: tuple[ExtractedClaim, ...],
 ) -> tuple[ExtractedClaim, ...]:
-    """Merge LLM and deterministic claims, deduplicated by (event_type, payload_core).
+    """Merge deterministic-first claims, then retained advisory provider claims.
 
-    LLM claims take precedence (listed first). Deterministic claims not
-    superseded by any LLM claim are appended.
+    Deterministic claims take precedence when the fallback emits the same
+    event. Provider-discovered residual claims remain staged as advisory
+    candidates for the existing human-verification gate.
     """
     seen: set[tuple[str, str]] = set()
     merged: list[ExtractedClaim] = []
-    for claim in llm_claims:
+    for claim in det_claims:
         key = (claim.event_type, _payload_core(claim.payload))
         if key not in seen:
             seen.add(key)
             merged.append(claim)
-    for claim in det_claims:
+    for claim in llm_claims:
         key = (claim.event_type, _payload_core(claim.payload))
         if key not in seen:
             seen.add(key)

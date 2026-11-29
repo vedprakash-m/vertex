@@ -123,7 +123,8 @@ def test_onboard_assistant_suggest_scorecards_parses_json_output() -> None:
     assert suggestions.scorecards[0].name == "Delivery Scorecard"
     assert suggestions.scorecards[0].dimensions[0].ado_filter == "area_path contains 'Demo' AND type eq 'Feature'"
     assert client.last_prompt_version == "onboard_structure_assistant.v1"
-    assert client.last_user is not None and "Cache warmup safeguard" in client.last_user
+    assert client.last_user == ""
+    assert client.last_system is not None and "Cache warmup safeguard" in client.last_system
 
 
 def test_onboard_assistant_analyze_style_sample_parses_json_output() -> None:

@@ -15,25 +15,20 @@ confidence) for each, through the same AI safety lifecycle established by
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
-from src.ai.tiered_router import route_through_tiers
-from src.core.ai_result_cache import AIResultCacheKey, canonical_input_hash, get_ai_result, put_ai_result
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
+from src.core.ledger.event_log import read_events
 from src.core.policy_loader import load_ai_feature_policy
 from src.core.program_synthesis import ProgramSynthesisRequest
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
 from src.core.top_three_candidates import TopThreeCandidateProposal
 
 _OUTPUT_SCHEMA_VERSION = "1"
@@ -49,6 +44,7 @@ _MAX_CANDIDATES = 3
 def generate_top_three_candidates(
     request: ProgramSynthesisRequest,
     *,
+    context: RunnerContext | None = None,
     client: LLMProvider,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> tuple[TopThreeCandidateProposal, ...]:
@@ -58,108 +54,132 @@ def generate_top_three_candidates(
     violation, not silently truncated)."""
     if not request.items:
         return ()
-
-    ai_run_id = new_ai_run_id()
-    program_id = request.program_id
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
-            policy_version=POLICY_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str, finding_count: int = 0) -> tuple[TopThreeCandidateProposal, ...]:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=finding_count,
-            programs_root=programs_root,
-        )
-        return ()
-
-    _lifecycle(AIRunState.PLANNED)
-
-    request_payload = {
-        "items": [
-            {"category": item.category, "item_id": item.item_id, "summary": item.summary, "severity": item.severity}
-            for item in request.items
-        ],
-    }
-    try:
-        validate_bounded_payload(request_payload)
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.DISCARDED, f"AISchemaGateway rejected the outbound request: {error}")
-
-    _lifecycle(AIRunState.REQUESTED)
-
-    prompt_template = _load_prompt_template()
-    policy = load_ai_feature_policy(_FEATURE)
-    cache_key = AIResultCacheKey(
-        program_id=program_id,
+    resolved_context = context or build_pinned_runner_context(
+        request.program_id,
+        programs_root=programs_root,
+        caller="top-three-candidate-generator",
         feature=_FEATURE,
-        canonical_input_hash=canonical_input_hash(_build_user_prompt(request)),
-        prompt_version=PROMPT_VERSION,
         policy_version=POLICY_VERSION,
-        model_deployment=_resolve_model_deployment(client),
-        context_manifest_hash=canonical_input_hash("|".join(item.item_id for item in request.items)),
-        output_schema_version=_OUTPUT_SCHEMA_VERSION,
     )
-    try:
-        raw = route_through_tiers(
-            _FEATURE,
-            deterministic_fn=lambda: None,
-            frontier_fn=lambda: client.structured(
-                prompt_template,
-                _build_user_prompt(request),
-                parser=lambda payload: payload,
-                max_tokens=policy.max_tokens or 900,
-                prompt_version=PROMPT_VERSION,
-            ),
-            policy=policy,
-            cache_lookup_fn=lambda: _cached_response(cache_key, programs_root=programs_root),
-            cache_store_fn=lambda value: put_ai_result(cache_key, value, programs_root=programs_root),
-        ).value
-    except Exception as error:
-        return _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        return _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        return _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    candidates = _parse_candidates(raw, request=request, ai_run_id=ai_run_id)
-    if candidates is None:
-        return _discard(ReleaseTerminal.REJECTED, "response missing/malformed candidates list.")
-
-    findings = _validate_semantics(candidates, request=request)
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    if findings:
-        return _discard(ReleaseTerminal.REJECTED, "; ".join(findings), finding_count=len(findings))
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and top-three semantic validation",
-        validator_finding_count=0,
+    return generate_top_three_candidates_via_runner(
+        request,
+        context=resolved_context,
+        client=client,
         programs_root=programs_root,
     )
-    return candidates
+
+
+def generate_top_three_candidates_via_runner(
+    request: ProgramSynthesisRequest,
+    *,
+    context: RunnerContext,
+    client: LLMProvider,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> tuple[TopThreeCandidateProposal, ...]:
+    """Generate released top-three candidates through StructuredFeatureRunner."""
+    if not request.items:
+        return ()
+    policy = load_ai_feature_policy(_FEATURE)
+
+    def call_provider(compiled: Any) -> Any:
+        return client.structured(
+            compiled.prompt_text,
+            "",
+            parser=lambda payload: payload,
+            max_tokens=policy.max_tokens or 900,
+            prompt_version=PROMPT_VERSION,
+        )
+
+    def parse_and_validate(raw: dict[str, Any]) -> tuple[TopThreeCandidateProposal, ...]:
+        candidates = _parse_candidates(raw, request=request, ai_run_id=context.run_id)
+        if candidates is None:
+            raise ValueError("response missing/malformed candidates list.")
+        findings = _validate_semantics(candidates, request=request)
+        if findings:
+            raise ValueError("; ".join(findings))
+        return candidates
+
+    existing_release_event_ids = {
+        event.event_id
+        for event in read_events(request.program_id, programs_root=programs_root)
+        if event.event_type == "ai.release_decision.v1"
+    }
+    result = run_structured_feature_via_runner(
+        feature=_FEATURE,
+        task_class="classification",
+        context=context,
+        program_id=request.program_id,
+        prompt_version=PROMPT_VERSION,
+        policy_version=POLICY_VERSION,
+        schema_version=_OUTPUT_SCHEMA_VERSION,
+        programs_root=programs_root,
+        system_prompt=_load_prompt_template(),
+        user_prompt=_build_user_prompt(request),
+        output_schema_text='{"candidates": [...]}',
+        request_payload={
+            "items": [
+                {
+                    "category": item.category,
+                    "item_id": item.item_id,
+                    "summary": item.summary,
+                    "severity": item.severity,
+                }
+                for item in request.items
+            ],
+        },
+        deployment_fingerprint=_resolve_model_deployment(client),
+        validator_version=POLICY_VERSION,
+        invoke_provider=call_provider,
+        parse_and_validate=parse_and_validate,
+        serialize_result=lambda raw, _candidates: dict(raw),
+        error_factory=ValueError,
+        raise_on_rejection=False,
+        empty_value=cast(tuple[TopThreeCandidateProposal, ...], ()),
+        provider_error_map=lambda _error: None,
+    )
+    if not result:
+        return ()
+    released_run_id = _new_released_run_id(
+        request.program_id,
+        programs_root=programs_root,
+        existing_event_ids=existing_release_event_ids,
+    )
+    return tuple(
+        replace(
+            candidate,
+            id=f"top3-candidate-{released_run_id}-{index}",
+            ai_run_id=released_run_id,
+        )
+        for index, candidate in enumerate(result, start=1)
+    )
+
+
+def _new_released_run_id(
+    program_id: str, *, programs_root: Path, existing_event_ids: set[str]
+) -> str:
+    new_events = [
+        event
+        for event in read_events(program_id, programs_root=programs_root)
+        if event.event_id not in existing_event_ids
+    ]
+    run_ids = {
+        event.payload.get("ai_run_id")
+        for event in new_events
+        if event.event_type == "ai.run_lifecycle.v1"
+        and event.payload.get("feature") == _FEATURE
+        and isinstance(event.payload.get("ai_run_id"), str)
+    }
+    release_events = [
+        event
+        for event in new_events
+        if event.event_type == "ai.release_decision.v1"
+        and event.payload.get("ai_run_id") in run_ids
+        and event.payload.get("terminal") == "released"
+        and isinstance(event.payload.get("ai_run_id"), str)
+    ]
+    if len(release_events) != 1:
+        raise StateError("Top-three release identity could not be resolved.")
+    return release_events[0].payload["ai_run_id"]
 
 
 def _validate_semantics(
@@ -280,12 +300,6 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
             return value
     return "unknown"
 
-
-def _cached_response(key: AIResultCacheKey, *, programs_root: Path) -> dict[str, Any] | None:
-    hit = get_ai_result(key, programs_root=programs_root)
-    return hit.value if hit is not None else None
-
-
 def _load_prompt_template() -> str:
     try:
         return load_prompt(PROMPT_VERSION)
@@ -301,4 +315,9 @@ _FALLBACK_PROMPT = (
 )
 
 
-__all__ = ["POLICY_VERSION", "PROMPT_VERSION", "generate_top_three_candidates"]
+__all__ = [
+    "POLICY_VERSION",
+    "PROMPT_VERSION",
+    "generate_top_three_candidates",
+    "generate_top_three_candidates_via_runner",
+]

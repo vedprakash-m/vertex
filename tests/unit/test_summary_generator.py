@@ -17,15 +17,13 @@ class _FakeAIClient:
     def __init__(self, response_text: str) -> None:
         self.response_text = response_text
         self.last_system: str | None = None
-        self.last_user: str | None = None
         self.last_prompt_version: str | None = None
         self.calls = 0
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-        del max_tokens
+        del user, max_tokens
         self.calls += 1
         self.last_system = system
-        self.last_user = user
         self.last_prompt_version = prompt_version
         return parser({"text": self.response_text})
 
@@ -82,9 +80,9 @@ def test_summary_generator_builds_markdown_summary_from_context(tmp_path: Path) 
     assert result is not None
     assert result.prompt_version == PROMPT_VERSION
     assert client.last_prompt_version == PROMPT_VERSION
-    assert client.last_user is not None and "Prior summary text." in client.last_user
-    assert client.last_user is not None and "ADO#1234 target date changed" in client.last_user
-    assert client.last_user is not None and "eta_drift" in client.last_user
+    assert client.last_system is not None and "Prior summary text." in client.last_system
+    assert client.last_system is not None and "ADO#1234 target date changed" in client.last_system
+    assert client.last_system is not None and "eta_drift" in client.last_system
 
 
 def test_summary_generator_rejects_overlong_output(tmp_path: Path) -> None:

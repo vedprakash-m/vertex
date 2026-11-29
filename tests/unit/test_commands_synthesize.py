@@ -796,10 +796,6 @@ def test_synthesizer_stops_fallback_for_nonretryable_cost_errors(
         return client
 
     monkeypatch.setattr(synthesize, "AIClient", factory)
-    monkeypatch.setattr(
-        "src.ai.synthesizer.route_through_tiers",
-        lambda _feature, **kwargs: SimpleNamespace(value=kwargs["frontier_fn"]()),
-    )
     fallback = synthesize._FallbackWorkstreamSynthesizer(
         deployments=("primary", "backup", "third"),
         temperature=0.2,
@@ -841,6 +837,85 @@ def test_synthesize_command_converts_cost_refusal_to_cli_error(monkeypatch) -> N
         )
 
     assert caught.value.__cause__ is failure
+
+
+def test_synthesize_command_passes_structured_runner_flag(monkeypatch) -> None:
+    synthesize_call = Mock(side_effect=click.exceptions.Exit(0))
+    monkeypatch.setattr(synthesize, "synthesize_workstream", synthesize_call)
+
+    with pytest.raises(click.exceptions.Exit):
+        synthesize.synthesize_command(
+            workstream="networking",
+            program="acme",
+            edition=None,
+            reviewer=None,
+            window_days=30,
+            format="human",
+            use_structured_runner=True,
+        )
+
+    assert synthesize_call.call_args.kwargs["use_structured_runner"] is True
+
+
+def test_fallback_synthesizer_forwards_runner_context(monkeypatch, tmp_path: Path) -> None:
+    draft = SynthesizedProposalDraft(
+        synthesis=WorkstreamSynthesis(
+            workstream_id="networking",
+            overall_assessment="Grounded synthesis.",
+            proposed_risk=RiskLevel.MEDIUM,
+            confidence=Confidence.HIGH,
+            key_findings=("Finding.",),
+            evidence_refs=("signal:1",),
+            open_questions=(),
+            recommended_actions=(),
+        ),
+        prompt_version="synthesizer.v1",
+    )
+    client = object()
+    constructed: list[dict[str, object]] = []
+    generated: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        synthesize,
+        "AIClient",
+        lambda **kwargs: constructed.append(kwargs) or client,
+    )
+    monkeypatch.setattr(
+        synthesize,
+        "build_synthesizer_from_client",
+        lambda _client: SimpleNamespace(
+            generate_via_runner=lambda **kwargs: generated.append(kwargs) or draft
+        ),
+    )
+    fallback = synthesize._FallbackWorkstreamSynthesizer(
+        deployments=("primary",),
+        temperature=0.2,
+        budget_usd=0.5,
+    )
+    context = SimpleNamespace(run_id="run-1")
+    program = Program(schema_version="2.0", id="acme", name="Acme")
+    workstream = Workstream(id="networking", name="Networking")
+
+    result = fallback.generate_via_runner(
+        context=context,
+        program=program,
+        workstream=workstream,
+        signals=(),
+        drift_patterns=(),
+        programs_root=tmp_path,
+    )
+
+    assert result is draft
+    assert constructed == [
+        {
+            "deployment": "primary",
+            "temperature": 0.2,
+            "budget_usd": 0.5,
+            "trace_context": None,
+        }
+    ]
+    assert generated[0]["context"] is context
+    assert generated[0]["program"] is program
+    assert generated[0]["programs_root"] == tmp_path
 
 
 def test_build_synthesizer_surfaces_vertex_first_missing_deployment_guidance(monkeypatch) -> None:

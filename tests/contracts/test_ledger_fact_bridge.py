@@ -471,8 +471,9 @@ def test_append_bridged_risk_event_noops_against_existing_matching_fact(tmp_path
     result = append_bridged_risk_event(event, db_root=db_root)
     snapshot = store.snapshot(as_of=event.recorded_at)
 
-    assert result.action == "noop"
+    assert result.action == "superseded"
     assert len(snapshot.facts) == 1
+    assert snapshot.facts[0].domain_event_id == event.event_id
 
 
 def test_build_bridge_decision_fact_input_from_made_event() -> None:

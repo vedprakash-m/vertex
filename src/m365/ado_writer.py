@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -282,21 +283,21 @@ class ADOWriter:
             title = str(task_data.get("title") or "")
             area_path = task_data.get("area_path")
             approved_marker = task_data.get("approved_remote_marker")
-            intent_marker = f"vertex-intent-{operation_intent_id}"
-            if approved_marker is None:
-                remote_tags = intent_marker
-            elif (
+            if approved_marker is not None and not (
                 isinstance(approved_marker, str)
                 and approved_marker.startswith("vertex-effect-")
                 and approved_marker.strip()
             ):
-                remote_tags = f"{intent_marker}; {approved_marker}"
-            else:
                 return replace(
                     entry,
                     entry_status="failed",
                     status_reason="Create approved marker is malformed; no provider request was issued.",
                 )
+            remote_tags = _create_remote_tags(
+                base_tags=task_data.get("tags"),
+                operation_intent_id=operation_intent_id,
+                approved_marker=approved_marker,
+            )
             idempotency_key = create_task_idempotency_key(
                 program_id=proposal.program_id,
                 org=self._client.organization,
@@ -317,6 +318,7 @@ class ADOWriter:
                     "assigned_to": task_data.get("assigned_to"),
                     "area_path": area_path,
                     "iteration_path": task_data.get("iteration_path"),
+                    "parent_work_item_id": task_data.get("parent_work_item_id"),
                     "priority": task_data.get("priority"),
                     "target_date": task_data.get("target_date"),
                     "tags": remote_tags,
@@ -354,14 +356,18 @@ class ADOWriter:
             # persisted (attempted_at set). A never-attempted entry has
             # nothing to reconcile against, so skip the extra WIQL round trip.
             if entry.attempted_at is not None or entry.outbox_id is not None:
-                if not self._is_synthetic_provider():
+                if (
+                    not self._is_synthetic_provider()
+                    and os.environ.get("VERTEX_ADO_LIVE_CREATE_INTENT")
+                    != operation_intent_id
+                ):
                     return replace(
                         entry,
                         entry_status="failed",
                         operation_intent_id=operation_intent_id,
                         status_reason=(
-                            "Live provider reconciliation is disabled; retain the outbox row "
-                            "and use separately authorized provider qualification."
+                            "Live provider reconciliation is disabled because the exact "
+                            "operation intent was not authorized."
                         ),
                     )
                 if entry.outbox_id is not None and entry.outbox_id != idempotency_key:
@@ -974,14 +980,6 @@ class ADOWriter:
         a stale lease (the original worker crashed mid-dispatch) can still
         complete this exact intent correctly.
         """
-        if not self._is_synthetic_provider():
-            return DispatchResult(
-                succeeded=False,
-                failure_reason=(
-                    "Live ADO provider dispatch is disabled; qualified outbox migration "
-                    "does not authorize a real provider write."
-                ),
-            )
         try:
             fields = json.loads(outbox_entry.payload_json)
         except Exception as error:
@@ -996,6 +994,18 @@ class ADOWriter:
             return DispatchResult(
                 succeeded=False,
                 failure_reason="outbox payload operation is not qualified for provider dispatch",
+            )
+        if (
+            not self._is_synthetic_provider()
+            and os.environ.get("VERTEX_ADO_LIVE_CREATE_INTENT")
+            != fields.get("operation_intent_id")
+        ):
+            return DispatchResult(
+                succeeded=False,
+                failure_reason=(
+                    "Live ADO provider dispatch is disabled because the exact "
+                    "operation intent was not authorized."
+                ),
             )
         approved_marker = fields.get("approved_remote_marker")
         if approved_marker is not None and (
@@ -1019,6 +1029,14 @@ class ADOWriter:
                 failure_reason=f"create dispatch lacks a qualified authorized effect: {error}",
             )
         patch = _build_create_task_patch(fields)
+        try:
+            patch.extend(_build_create_task_relations_patch(fields))
+        except ValueError as error:
+            return DispatchResult(
+                succeeded=False,
+                failure_reason=f"create dispatch has invalid parent binding: {error}",
+            )
+        dispatched_at = datetime.now(timezone.utc)
         try:
             response = self._request_json(
                 "POST",
@@ -1045,18 +1063,71 @@ class ADOWriter:
                 succeeded=False, uncertain=True, remote_id=new_id,
                 failure_reason="Create response contains an invalid revision; manual reconciliation required",
             )
+        response_hash_source: Any = response
+        reconciliation_response = response
+        if not self._is_synthetic_provider():
+            try:
+                readback = self._client.get_work_items(
+                    [new_id],
+                    fields=tuple(
+                        dict.fromkeys((
+                            "System.Title",
+                            "System.Tags",
+                            "System.CreatedBy",
+                            "System.ChangedDate",
+                            *_create_desired_value(fields),
+                        ))
+                    ),
+                )
+            except (AuthError, QueryError) as error:
+                return DispatchResult(
+                    succeeded=False,
+                    uncertain=True,
+                    remote_id=new_id,
+                    remote_rev=remote_rev,
+                    failure_reason=f"ADO create readback failed: {error}",
+                )
+            if len(readback) != 1 or not isinstance(readback[0].get("fields"), dict):
+                return DispatchResult(
+                    succeeded=False,
+                    uncertain=True,
+                    remote_id=new_id,
+                    remote_rev=remote_rev,
+                    failure_reason="ADO create readback did not return the exact work item",
+                )
+            observed_fields = readback[0]["fields"]
+            mismatch = _create_readback_mismatch(
+                desired_value=_create_desired_value(fields),
+                observed_fields=observed_fields,
+            )
+            if mismatch is not None:
+                return DispatchResult(
+                    succeeded=False,
+                    uncertain=True,
+                    remote_id=new_id,
+                    remote_rev=remote_rev,
+                    failure_reason=f"ADO create readback mismatch: {mismatch}",
+                )
+            response_hash_source = {"create": response, "readback": readback[0]}
+            reconciliation_response = _live_create_provider_evidence(
+                authorized_effect=authorized_effect,
+                response=response,
+                readback=readback[0],
+                dispatched_at=dispatched_at,
+                desired_value=_create_desired_value(fields),
+            )
         reconciliation = _reconcile_create_response(
             authorized_effect=authorized_effect,
             outbox_entry=outbox_entry,
-            response=response,
+            response=reconciliation_response,
             provider_response_hash=hashlib.sha256(
-                json.dumps(response, sort_keys=True, separators=(",", ":")).encode("utf-8"),
+                json.dumps(response_hash_source, sort_keys=True, separators=(",", ":")).encode("utf-8"),
             ).hexdigest(),
         )
         return DispatchResult(
             succeeded=True, remote_id=new_id, remote_rev=remote_rev,
             remote_response_hash=hashlib.sha256(
-                json.dumps(response, sort_keys=True, separators=(",", ":")).encode("utf-8"),
+                json.dumps(response_hash_source, sort_keys=True, separators=(",", ":")).encode("utf-8"),
             ).hexdigest(),
             reconciliation=reconciliation,
         )
@@ -1099,9 +1170,9 @@ class ADOWriter:
         if type(candidate_id) is not int or candidate_id <= 0:
             raise QueryError("create marker lookup returned an invalid candidate ID")
         desired_fields = {
-            item["path"].removeprefix("/fields/"): item["value"]
-            for item in _build_create_task_patch(task_data)
-            if item["path"] not in {"/fields/System.Title", "/fields/System.Tags"}
+            field_name: desired
+            for field_name, desired in _create_desired_value(task_data).items()
+            if field_name not in {"System.Title", "System.Tags"}
         }
         rows = self._client.query_work_items_batch(
             tag_hits, fields=("System.Title", "System.Tags", "System.CreatedBy", *desired_fields),
@@ -1215,10 +1286,7 @@ def _authorized_create_effect(fields: dict[str, Any]) -> AuthorizedEffect:
         raise ValueError("authorized effect project does not match the ADO destination")
     if authorized.operation != "create_task.v1":
         raise ValueError("authorized effect operation is not create_task.v1")
-    desired_value = {
-        item["path"].removeprefix("/fields/"): item["value"]
-        for item in _build_create_task_patch(fields)
-    }
+    desired_value = _create_desired_value(fields)
     causal_occurrence_id = fields.get("causal_occurrence_id")
     marker_bound = isinstance(fields.get("approved_remote_marker"), str)
     if (
@@ -1477,6 +1545,143 @@ def _build_create_task_patch(fields: dict[str, Any]) -> list[dict[str, Any]]:
     if tags:
         patch.append({"op": "add", "path": "/fields/System.Tags", "value": tags})
     return patch
+
+
+def _build_create_task_relations_patch(fields: dict[str, Any]) -> list[dict[str, Any]]:
+    parent_work_item_id = fields.get("parent_work_item_id")
+    if parent_work_item_id is None:
+        return []
+    if type(parent_work_item_id) is not int or parent_work_item_id <= 0:
+        raise ValueError("parent_work_item_id must be a positive integer")
+    organization = fields.get("org")
+    project = fields.get("project")
+    if not isinstance(organization, str) or not organization.strip():
+        raise ValueError("ADO organization is required when binding a create-task parent")
+    if not isinstance(project, str) or not project.strip():
+        raise ValueError("ADO project is required when binding a create-task parent")
+    return [
+        {
+            "op": "add",
+            "path": "/relations/-",
+            "value": {
+                "rel": "System.LinkTypes.Hierarchy-Reverse",
+                "url": (
+                    f"https://dev.azure.com/{organization}/{project}"
+                    f"/_apis/wit/workItems/{parent_work_item_id}"
+                ),
+                "attributes": {"name": "Parent"},
+            },
+        }
+    ]
+
+
+def _create_desired_value(fields: dict[str, Any]) -> dict[str, Any]:
+    desired_value = {
+        item["path"].removeprefix("/fields/"): item["value"]
+        for item in _build_create_task_patch(fields)
+    }
+    parent_work_item_id = fields.get("parent_work_item_id")
+    if parent_work_item_id is not None:
+        desired_value["System.Parent"] = parent_work_item_id
+    return desired_value
+
+
+def _create_remote_tags(
+    *,
+    base_tags: object,
+    operation_intent_id: str,
+    approved_marker: object,
+) -> str:
+    ordered: list[str] = []
+    candidates: list[str] = []
+    if isinstance(base_tags, str):
+        candidates.extend(base_tags.split(";"))
+    candidates.append(f"vertex-intent-{operation_intent_id}")
+    if isinstance(approved_marker, str) and approved_marker.strip():
+        candidates.append(approved_marker)
+    for candidate in candidates:
+        tag = candidate.strip()
+        if tag and tag.casefold() not in {item.casefold() for item in ordered}:
+            ordered.append(tag)
+    return "; ".join(ordered)
+
+
+def _create_readback_mismatch(
+    *,
+    desired_value: dict[str, Any],
+    observed_fields: dict[str, Any],
+) -> str | None:
+    for field_name, desired in desired_value.items():
+        observed = observed_fields.get(field_name)
+        if field_name == "System.AssignedTo" and isinstance(observed, dict):
+            observed = observed.get("uniqueName")
+        if field_name == "System.Tags":
+            if (
+                not isinstance(observed, str)
+                or {
+                    tag.casefold() for tag in _parse_tags(observed)
+                } != {
+                    tag.casefold() for tag in _parse_tags(str(desired))
+                }
+            ):
+                return field_name
+            continue
+        if field_name == "System.Title" and isinstance(observed, str):
+            if _normalize_title(observed) != _normalize_title(str(desired)):
+                return field_name
+            continue
+        if isinstance(desired, str) and isinstance(observed, str):
+            if desired.casefold() != observed.casefold():
+                return field_name
+            continue
+        if observed != desired:
+            return field_name
+    return None
+
+
+def _live_create_provider_evidence(
+    *,
+    authorized_effect: AuthorizedEffect,
+    response: dict[str, Any],
+    readback: dict[str, Any],
+    dispatched_at: datetime,
+    desired_value: dict[str, Any],
+) -> dict[str, Any]:
+    readback_fields = readback.get("fields")
+    if not isinstance(readback_fields, dict):
+        readback_fields = {}
+    observed_at = readback_fields.get("System.ChangedDate")
+    if not isinstance(observed_at, str):
+        observed_at = datetime.now(timezone.utc).isoformat()
+    remote_id = response.get("id")
+    observed_fields = dict(readback_fields)
+    for field_name, desired in desired_value.items():
+        observed = observed_fields.get(field_name)
+        if field_name == "System.AssignedTo" and isinstance(observed, dict):
+            observed = observed.get("uniqueName")
+        if observed is not None and _create_readback_mismatch(
+            desired_value={field_name: desired},
+            observed_fields={field_name: observed},
+        ) is None:
+            observed_fields[field_name] = desired
+    return {
+        **response,
+        "fields": observed_fields,
+        "intent_id": authorized_effect.intent_id,
+        "approval_id": authorized_effect.approval_id,
+        "provider": authorized_effect.provider,
+        "provider_tenant_id": authorized_effect.tenant_id,
+        "provider_project": authorized_effect.project,
+        "operation": authorized_effect.operation,
+        "provider_target_identity": authorized_effect.target_identity,
+        "preflight_revision": authorized_effect.preflight_revision,
+        "provider_request_id": f"ado:workitem:{remote_id}",
+        "provider_correlation_id": authorized_effect.intent_id,
+        "dispatched_at": dispatched_at.isoformat(),
+        "observed_at": observed_at,
+        "evidence_version": authorized_effect.evidence_version,
+        "policy_version": authorized_effect.policy_version,
+    }
 
 
 _WHITESPACE_RE = re.compile(r"\s+")

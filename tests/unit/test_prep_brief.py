@@ -1203,7 +1203,7 @@ def test_prep_cli_supports_json_and_csv(monkeypatch, tmp_path: Path) -> None:
     markdown_path = tmp_path / "prep_brief.md"
     monkeypatch.setattr(
         "src.commands.prep.generate_prep_brief",
-        lambda edition_name: prep_module.PrepBriefArtifacts(
+        lambda edition_name, use_structured_runner=False: prep_module.PrepBriefArtifacts(
             issue_number=77,
             markdown_path=markdown_path,
         ),

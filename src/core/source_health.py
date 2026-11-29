@@ -716,10 +716,13 @@ def _find_active_waiver(
     waivers: tuple[SourceWaiver, ...],
 ) -> SourceWaiver | None:
     today = datetime.now(timezone.utc).date()
+    compatible_roles = {role, "advisory"} if role == "transcript" else {role}
     active = tuple(
         waiver
         for waiver in waivers
-        if waiver.contract_id == contract_id and waiver.role == role and waiver.granted <= today <= waiver.expires
+        if waiver.contract_id == contract_id
+        and waiver.role in compatible_roles
+        and waiver.granted <= today <= waiver.expires
     )
     if not active:
         return None

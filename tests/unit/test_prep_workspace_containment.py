@@ -192,6 +192,26 @@ def test_direct_prep_command_preserves_human_output(
     assert output.err == ""
 
 
+def test_direct_prep_command_passes_structured_runner_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("programs", "reports", "archive"):
+        monkeypatch.setattr(prep, f"{name.upper()}_ROOT", tmp_path / name)
+    artifacts = prep.PrepBriefArtifacts(issue_number=7, markdown_path=tmp_path / "prep_brief.md")
+    generator = Mock(return_value=artifacts)
+    monkeypatch.setattr(prep, "generate_prep_brief", generator)
+
+    with pytest.raises(typer.Exit) as error:
+        prep.prep_command(
+            edition="demo_lt",
+            format="human",
+            use_structured_runner=True,
+        )
+
+    assert error.value.exit_code == 0
+    assert generator.call_args.kwargs["use_structured_runner"] is True
+
+
 def _dependency(identifier: str, source: str, target: str) -> SimpleNamespace:
     return SimpleNamespace(
         id=identifier, from_program_id=source, to_program_id=target,

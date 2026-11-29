@@ -343,6 +343,7 @@ Run vertex doctor --context to see the LT deck freshness status.
 | --untrusted | boolean | No | False | Archive the issue without advancing the trusted continuity baseline. |
 | --reason TEXT | text | No |  | Reason for confirming with --untrusted. |
 | --legacy-regex-extractor | boolean | No | False | Force the legacy regex claim extractor instead of the AI claim extractor. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured claim extractor; legacy/default claim extraction remains unchanged. |
 | --post-weekly-summary-card | boolean | No | False | After a successful confirm, write and post the weekly summary Adaptive Card to Teams. |
 | --skip-ncfl | boolean | No | False | Skip best-effort NCFL proposal extraction after confirm. |
 
@@ -550,6 +551,7 @@ Extract structured evidence from emails and transcripts via WorkIQ.
 | --force-discovery | boolean | No | False | Sec 4.4: bypass the discovery-staleness check for UIL-backed channels (ado/kusto/teams/icm) and force discovery even if not yet due. Required after changing query bindings. |
 | --accept-shrinkage | boolean | No | False | Sec 4.4: accept a guarded registry shrinkage (>=30% removed, >=5 items) for UIL-backed channels this run instead of blocking the registry update; classified removals are printed. |
 | --source-export TEXT | text | No |  | D-19/AG-2.12: record an operator-verified ADO source-export/UI membership count for a scope, as '<scope_id>=<count>'. Repeatable. Reconciles that scope's committed query_results entry beyond the weak same-endpoint rerun. |
+| --structured-runner | boolean | No | False | Opt M365 topic routing into the W1.6 structured runner; deterministic routing remains the default. |
 
 ### `vertex prefetch`
 
@@ -800,6 +802,7 @@ Quick start:
 |---|---|---|---|---|
 | --edition TEXT | text | Yes |  | Edition name (e.g. myprogram_lt_deck). |
 | --format TEXT | text | No | human | Output format: human, json, or csv. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured anticipation runner; legacy prep remains the default. |
 
 ### `vertex decision-brief`
 
@@ -813,6 +816,7 @@ Quick start:
 | --issue INTEGER | integer | No |  | Issue number. Defaults to the active issue. |
 | --ai / --no-ai | boolean | No | False | Run LLM-as-judge to generate recommendations per item. |
 | --open / --no-open | boolean | No | True | Open the decision brief in the browser. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured advisor when --ai is enabled; legacy AI remains the default. |
 
 ### `vertex propose`
 
@@ -908,6 +912,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --send-draft | boolean | No | False | Send the rendered draft to the author's mailbox for Outlook preview; incompatible with --dry-run. |
 | --ai-review | boolean | No | False | Run advisory draft review suggestions after rendering the dry-run draft. |
 | --no-ai | boolean | No | False | Suppress optional AI-powered draft review helpers. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured AI runner for report synthesis; legacy behavior remains the default. |
 | --as-of [%Y-%m-%d\|%Y-%m-%dT%H:%M:%S\|%Y-%m-%d %H:%M:%S] | datetime | No |  | Override ADO data timestamp in UTC. |
 | --edition-type TEXT | text | No |  | Override edition type for rendering. |
 | --range INTEGER RANGE | integer range | No |  | Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted. |
@@ -947,6 +952,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --send-draft | boolean | No | False | Send the rendered draft to the author's mailbox for Outlook preview; incompatible with --dry-run. |
 | --ai-review | boolean | No | False | Run advisory draft review suggestions after rendering the dry-run draft. |
 | --no-ai | boolean | No | False | Suppress optional AI-powered draft review helpers. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured AI runner for report synthesis; legacy behavior remains the default. |
 | --as-of [%Y-%m-%d\|%Y-%m-%dT%H:%M:%S\|%Y-%m-%d %H:%M:%S] | datetime | No |  | Override ADO data timestamp in UTC. |
 | --edition-type TEXT | text | No |  | Override edition type for rendering. |
 | --range INTEGER RANGE | integer range | No |  | Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted. |
@@ -990,6 +996,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --open / --no-open | boolean | No | True | Open the reviewer HTML in the browser after rendering. |
 | --format TEXT | text | No | human | Output format: human, json, or csv. |
 | --post-adaptive-cards | boolean | No | False | Post generated section review adaptive cards to Teams when a webhook is configured. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured anticipation runner; legacy review remains the default. |
 
 ### `vertex probe-ado`
 
@@ -1027,6 +1034,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --reset | boolean | No | False | Regenerate summaries from raw approved signals instead of incrementally. |
 | --workstream TEXT | text | No |  | Limit summary generation to a single workstream id. |
 | --format TEXT | text | No | human | Output format: human, json, or csv. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured runner; legacy summaries remain the default. |
 
 ### `vertex synthesize`
 
@@ -1042,6 +1050,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --reviewer TEXT | text | No |  | Reviewer alias for supersession records. |
 | --window-days INTEGER RANGE | integer range | No | 30 | Approved-signal lookback window. |
 | --format TEXT | text | No | human | Output format: human, json, or csv. |
+| --structured-runner | boolean | No | False | Opt into the W1.6 structured runner; legacy synthesis remains the default. |
 
 ### `vertex triage`
 
@@ -3105,6 +3114,7 @@ synthesis``.
 | --program TEXT | text | Yes |  | Program id, e.g. myprogram. |
 | --seed INTEGER | integer | No |  | Deterministic RNG seed for the A/B label order (mainly for testing). |
 | --deployment TEXT | text | No |  | Override the AI deployment (else resolved from env/program config). |
+| --structured-runner | boolean | No | False | Use the W1.6 structured runner for the candidate A/B arm; the baseline remains unchanged. |
 
 #### `vertex program-synthesizer-pilot summary`
 
@@ -7011,8 +7021,8 @@ Run one REV retrieval cycle and stage candidates for triage.
 | --limit INTEGER | integer | No | 25 | Max candidates to enumerate. |
 | --profile TEXT | text | No |  | Override REV profile: legacy_nl \| search_hydrate \| rev_verified. |
 | --mock-fixture PATH | path | No |  | JSON fixture of messages for the P1 walking skeleton (no live consent). |
-| --workiq | boolean | No | False | Use bounded WorkIQ re-query through the existing REV ports. |
-| --workiq-query TEXT | text | No |  | Use cursor-checkpointed WorkIQ search through the REV ports. |
+| --workiq | boolean | No | False | Deprecated NL discovery path; use --workiq-query for typed cursor-checkpointed search. |
+| --workiq-query TEXT | text | No |  | Use typed cursor-checkpointed WorkIQ search through the REV ports. |
 | --from-date TEXT | text | No |  | ISO date lower bound for --workiq. |
 | --to-date TEXT | text | No |  | ISO date upper bound for --workiq. |
 | --workiq-window-days INTEGER RANGE | integer range | No | 7 | Days per bounded WorkIQ query window. |

@@ -2,6 +2,8 @@ policy_schema_version: "1"
 ai:
   request_router:
     observe_only: false
+    allowed_model_tiers:
+      - standard
   models:
     default:
       input_cost_per_1k_tokens: 0.0002

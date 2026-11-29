@@ -187,6 +187,42 @@ def test_ask_workiq_prefers_mcp_tool_when_available() -> None:
     assert result == {"response": '{"emails":[{"id":"mail-1"}]}'}
 
 
+def test_ask_workiq_surfaces_mcp_access_denied_without_cli_fallback() -> None:
+    bridge = AgencyBridge(
+        runner=lambda command, **kwargs: _completed_process(
+            *command, stdout="WorkIQ answer"
+        )
+    )
+    bridge._capabilities_cache = AgencyCapabilities(available=True, has_workiq=True)
+    bridge.invoke_mcp_tool = lambda server, tool, args, timeout_seconds=None: {  # type: ignore[method-assign]
+        "error": "Access denied. Delegated M365 scope is required."
+    }
+    bridge._resolve_workiq_executable = lambda: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("access denial must not fall through to an unrelated CLI attempt")
+    )
+
+    assert bridge.ask_workiq("find synthetic weekly threads") is None
+    assert bridge.last_mcp_error() == (
+        "Access denied. Delegated M365 scope is required."
+    )
+
+
+def test_ask_workiq_does_not_cli_fallback_after_mcp_access_denied() -> None:
+    bridge = AgencyBridge()
+    bridge._capabilities_cache = AgencyCapabilities(available=True, has_workiq=True)
+    bridge.invoke_mcp_tool = lambda server, tool, args, timeout_seconds=None: (  # type: ignore[method-assign]
+        {"error": "Access denied. Delegated M365 scope is required."}
+    )
+    bridge._resolve_workiq_executable = lambda: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("terminal MCP access denial must not run unrelated CLI fallback")
+    )
+
+    assert bridge.ask_workiq("find synthetic mail", allow_cli_fallback=True) is None
+    assert bridge.last_mcp_error() == (
+        "Access denied. Delegated M365 scope is required."
+    )
+
+
 def test_ask_workiq_invokes_direct_workiq_cli() -> None:
     captured: dict[str, object] = {}
 
@@ -520,6 +556,20 @@ def test_invoke_mcp_tool_records_last_error_on_failure_and_clears_on_success() -
 
     assert succeeded == {"items": []}
     assert bridge.last_mcp_error() is None
+
+
+def test_invoke_mcp_tool_classifies_workiq_provider_error() -> None:
+    bridge = AgencyBridge()
+    bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
+        lambda **kwargs: {"error": "Access denied. Delegated scope is required."}
+    )
+
+    result = bridge.invoke_mcp_tool(
+        server="workiq", tool="search_emails", args={"query": "synthetic"}
+    )
+
+    assert result is None
+    assert bridge.last_mcp_error() == "Access denied. Delegated scope is required."
 
 
 def test_invoke_mcp_tool_rejects_undiscovered_icm_tool() -> None:

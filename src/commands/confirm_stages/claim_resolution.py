@@ -146,6 +146,7 @@ def prepare_confirm_claim_extraction_for_v2(
     items: tuple[WorkItem, ...],
     legacy_regex_extractor: bool = False,
     programs_root: Path | None = None,
+    use_structured_runner: bool = False,
 ) -> tuple[ClaimExtractionResult | None, str, tuple[str, ...], ClaimExtractionCalibrationRecord | None]:
     selected_programs_root = programs_root
     if selected_programs_root is not None:
@@ -181,6 +182,7 @@ def prepare_confirm_claim_extraction_for_v2(
             workstream_area_paths=workstream_area_paths,
             legacy_regex_extractor=legacy_regex_extractor,
             programs_root=programs_root,
+            use_structured_runner=use_structured_runner,
         )
     except RuntimeError as error:
         extraction_result = None

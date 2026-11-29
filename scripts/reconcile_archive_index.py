@@ -123,7 +123,9 @@ def _build_readd_entry(
         raise RuntimeError(f"Cannot readd issue {issue_number:03d}; canonical snapshot is unreadable or invalid: {exc}") from exc
     metadata = dict(existing_entry.metadata if existing_entry is not None else {})
     if paths["published_eml"].is_file():
-        metadata.setdefault("published_eml_path", str(paths["published_eml"]))
+        metadata["published_eml_path"] = str(paths["published_eml"])
+    else:
+        metadata.pop("published_eml_path", None)
 
     entry = ArchiveEntry(
         issue_number=issue_number,

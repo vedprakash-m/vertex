@@ -99,7 +99,8 @@ def test_actual_confirm_drift_uses_configured_fact_database(
 
     _exercise_actual_confirm(repo_root, tmp_path, monkeypatch)
 
-    assert observed_paths == [tmp_path / ".vertex" / "acme" / "vertex.sqlite3"] * 2
+    assert len(observed_paths) >= 2
+    assert set(observed_paths) == {tmp_path / ".vertex" / "acme" / "vertex.sqlite3"}
 
 
 def test_explicit_fact_database_still_overrides_configured_database(

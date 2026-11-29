@@ -104,6 +104,25 @@ def test_run_migrate_legacy_state_is_idempotent(repo_root: Path, tmp_path: Path)
     assert ProgramFactStore("acme", db_root=reality_db_root).db_path.exists()
 
 
+def test_run_migrate_legacy_state_defaults_to_canonical_workspace_db_root(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    editions_root = reports_root.parent / "editions"
+    programs_root = reports_root.parent / "programs"
+    archive_root = tmp_path / "archive"
+
+    artifacts = run_migrate_legacy_state(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        archive_root=archive_root,
+    )
+
+    assert artifacts.database_path == tmp_path / "vertex-db" / "acme" / "vertex.sqlite3"
+    assert artifacts.database_path.exists()
+
+
 def test_admin_migrate_legacy_state_cli_runs(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     editions_root = reports_root.parent / "editions"

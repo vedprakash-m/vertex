@@ -4,6 +4,7 @@ from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 
+import typer
 from typer.testing import CliRunner
 
 from cli import app
@@ -105,6 +106,24 @@ def test_summarize_command_writes_summary_from_approved_signals_only(monkeypatch
     assert "Approved signal only." in summary.text
     assert len(fake_generator.calls) == 1
     assert [signal.id for signal in fake_generator.calls[0]["signals"]] == ["sig-approved"]
+
+
+def test_summarize_command_passes_structured_runner_flag(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_summarize_program(_program, **kwargs):
+        captured["use_structured_runner"] = kwargs["use_structured_runner"]
+        raise typer.Exit(code=0)
+
+    monkeypatch.setattr(summarize, "summarize_program", _fake_summarize_program)
+
+    result = runner.invoke(
+        app,
+        ["summarize", "--program", "acme", "--structured-runner"],
+    )
+
+    assert result.exit_code == 0
+    assert captured["use_structured_runner"] is True
 
 
 def test_summarize_command_reads_signals_and_trajectories_from_sqlite_backend(monkeypatch, tmp_path: Path) -> None:
@@ -447,7 +466,7 @@ def test_summarize_command_supports_json_and_csv(monkeypatch, tmp_path: Path) ->
     monkeypatch.setattr(
         summarize,
         "summarize_program",
-        lambda program, reset=False, target_workstream_id=None: summarize.SummaryArtifacts(
+        lambda program, reset=False, target_workstream_id=None, use_structured_runner=False: summarize.SummaryArtifacts(
             program_id=program,
             results=(
                 summarize.WorkstreamSummaryResult(

@@ -8,7 +8,15 @@ import pytest
 from src.ai.ai_mode import AIMode, set_ai_mode
 from src.ai.client import AIClientError
 from src.ai.llm_trace import AITraceContext
-from src.ai.action_extractor import PROMPT_VERSION, ActionExtractor, ActionExtractorError
+from src.ai import action_extractor as action_extractor_module
+from src.ai.action_extractor import (
+    POLICY_VERSION,
+    PROMPT_VERSION,
+    ActionExtractor,
+    ActionExtractorError,
+)
+from src.ai.structured_feature_runner import RunnerContext
+from src.core.exceptions import StateError
 from src.core.action_extractor_basic import extract_actions_from_signals
 from src.core.models import Confidence
 from src.core.models_v2 import AIConfig, ActionSourceType, ActionStatus, Program, Signal
@@ -19,6 +27,7 @@ class _FakeAIClient:
     def __init__(self, payload: object) -> None:
         self.payload = payload
         self.calls = 0
+        self.last_system: str | None = None
         self.last_prompt_version: str | None = None
         self.last_user: str | None = None
 
@@ -28,11 +37,26 @@ class _FakeAIClient:
         raise AssertionError("chat should not be called in action extractor tests")
 
     def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
-        del system, max_tokens
+        del max_tokens
         self.calls += 1
+        self.last_system = system
         self.last_prompt_version = prompt_version
         self.last_user = user
         return parser(self.payload)
+
+
+@pytest.fixture(autouse=True)
+def _bind_runner_context(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    context = RunnerContext(
+        program_id="acme",
+        run_id="run-action-tests",
+        policy_version=POLICY_VERSION,
+        snapshot_id="a" * 64,
+        principal="tester",
+        classification="confidential",
+    )
+    monkeypatch.setattr(action_extractor_module, "PROGRAMS_ROOT", tmp_path)
+    monkeypatch.setattr(action_extractor_module, "build_pinned_runner_context", lambda *_a, **_kw: context)
 
 
 def test_action_extractor_builds_proposed_actions_from_transcript_signal() -> None:
@@ -72,7 +96,7 @@ def test_action_extractor_builds_proposed_actions_from_transcript_signal() -> No
     assert actions[0].linked_work_item_ids == (1001,)
     assert actions[0].source_signal_id == "signal-1"
     assert client.last_prompt_version == PROMPT_VERSION
-    assert client.last_user is not None and "Signal text:" in client.last_user
+    assert client.last_system is not None and "Signal text:" in client.last_system
 
 
 def test_action_extractor_falls_back_to_signal_sender_alias_when_owner_missing() -> None:
@@ -793,9 +817,39 @@ def test_action_extractor_malformed_fallback_frontier_retains_metadata_and_dedup
     assert actions[-1].owner_alias == "alex"
     assert actions[-1].linked_work_item_ids == (1001,)
     assert client.calls == 1
-    assert client.last_user is not None
+    assert client.last_system is not None
     assert marker not in client.last_user
-    assert "Action:\r\nPlease publish checklist." in client.last_user
+    assert marker not in client.last_system
+    assert "Action:\r\nPlease publish checklist." in client.last_system
+
+
+def test_action_extractor_fails_closed_when_runner_context_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signal = Signal(
+        id="signal-no-runner-context",
+        timestamp=datetime(2026, 5, 10, 9, 0, tzinfo=timezone.utc),
+        source="meeting/transcript",
+        program_id="acme",
+        workstream_id=None,
+        entity_refs=(),
+        text="Please confirm the checkpoint by Friday.",
+        raw_ref=None,
+        confidence=Confidence.MEDIUM,
+        metadata=None,
+        thread_id=None,
+    )
+    monkeypatch.setattr(
+        action_extractor_module,
+        "build_pinned_runner_context",
+        lambda *_a, **_kw: (_ for _ in ()).throw(StateError("no principal")),
+    )
+
+    with pytest.raises(ActionExtractorError, match="unavailable"):
+        ActionExtractor(client=_FakeAIClient({"actions": []})).extract_actions(
+            program_id="acme",
+            signals=(signal,),
+        )
 
 
 def test_action_extractor_malformed_fallback_keeps_frontier_errors(monkeypatch) -> None:

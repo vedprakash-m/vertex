@@ -30,6 +30,7 @@ from src.ai.rev.extractor import DeterministicRevExtractor, LLMRevExtractor, LLM
 from src.ai.rev.verification import run_layered_verification
 from src.core.config_loader import PROGRAMS_ROOT
 from src.core.edition_resolver import load_program
+from src.core.exceptions import QueryError
 from src.core.knowledge_store import load_program_knowledge, select_engms_pages
 from src.core.models_v2 import REV_PROFILE_LEGACY_NL, REV_PROFILE_REV_VERIFIED, REV_PROFILE_SEARCH_HYDRATE, RevRetrievalProfile
 from src.core.rev.entity_types import EntityType
@@ -304,8 +305,8 @@ def rev_run(
     limit: int = typer.Option(25, "--limit", help="Max candidates to enumerate."),
     profile: str | None = typer.Option(None, "--profile", help="Override REV profile: legacy_nl | search_hydrate | rev_verified."),
     mock_fixture: Path | None = typer.Option(None, "--mock-fixture", help="JSON fixture of messages for the P1 walking skeleton (no live consent)."),
-    workiq: bool = typer.Option(False, "--workiq", help="Use bounded WorkIQ re-query through the existing REV ports."),
-    workiq_query: str | None = typer.Option(None, "--workiq-query", help="Use cursor-checkpointed WorkIQ search through the REV ports."),
+    workiq: bool = typer.Option(False, "--workiq", help="Deprecated NL discovery path; use --workiq-query for typed cursor-checkpointed search."),
+    workiq_query: str | None = typer.Option(None, "--workiq-query", help="Use typed cursor-checkpointed WorkIQ search through the REV ports."),
     from_date: str | None = typer.Option(None, "--from-date", help="ISO date lower bound for --workiq."),
     to_date: str | None = typer.Option(None, "--to-date", help="ISO date upper bound for --workiq."),
     workiq_window_days: int = typer.Option(7, "--workiq-window-days", min=1, max=28, help="Days per bounded WorkIQ query window."),
@@ -443,6 +444,8 @@ def rev_run(
                 cursor=cursor,
                 timeout_seconds=min(per_call_timeout, timeout_seconds),
             )
+            last_mcp_error = getattr(bridge, "last_mcp_error", None)
+            provider_error = last_mcp_error() if callable(last_mcp_error) else None
             return WorkIQPage(
                 records=tuple(
                     {
@@ -463,6 +466,8 @@ def rev_run(
                     for record in page.records
                 ),
                 next_cursor=page.next_cursor,
+                response_usable=provider_error is None,
+                provider_error=provider_error,
             )
 
         _enumerator = WorkIQEnumerator(

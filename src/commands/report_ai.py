@@ -115,7 +115,7 @@ def _report_ai_budget_per_client(bundle: ReportBundle) -> float:
             if deployment is not None
         }
     )
-    return bundle.config.ai.budget_usd_per_run / max(1, deployment_count)
+    return bundle.config.ai.effective_budget_usd_per_feature / max(1, deployment_count)
 
 
 @dataclass(frozen=True, slots=True)

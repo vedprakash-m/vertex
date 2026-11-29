@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -217,6 +218,14 @@ def execute_archive_transaction(
                 acquire_lock=False,
                 **selected_root_kwargs,
             )
+            try:
+                revalidate_evidence_fn()
+            except BaseException:
+                staged_snapshot_path.unlink(missing_ok=True)
+                for directory in (staged_snapshot_path.parent, staged_snapshot_path.parent.parent):
+                    with suppress(OSError):
+                        directory.rmdir()
+                raise
             archive_paths = write_confirmed_issue_fn(
                 edition=edition_name,
                 issue_number=issue_number,

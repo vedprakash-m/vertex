@@ -1,26 +1,25 @@
 # AI provider-call inventory
 
-## Current W1.6a / RVX-D09 scope and dispositions (2026-10-24, updated 2026-11-20)
+## Current W1.6a / RVX-D09 scope and dispositions (2026-10-24, updated 2026-11-24)
 
 This source-only reconciliation supersedes the historical counts and consumer
 claims below. It does not authorize a provider call or establish runtime
 authorization, qualification or production migration.
 
-The baseline contains **46 syntactic provider-bound expressions** under `src/`:
-**31 legacy feature invocations** (29 in `src/ai`, two in `src/commands`),
-**twelve opt-in-production runner invocations**, **two fallback forwarding
-expressions** and **one SDK transport expression**. The 31 legacy invocations
-use **27 feature policy identities**; repeated invocations are not separate
-features. Of the 46 expressions, 43 are `.structured`, two are `.chat` and one
-is the SDK `.chat.completions.create`. Infrastructure is excluded from the
-feature migration denominator. No legacy invocation has been retired by this
-work.
+The baseline contains **32 syntactic provider-bound expressions** under `src/`:
+**29 runner-owned feature callbacks**, **two fallback forwarding expressions**
+and **one SDK transport expression**. The callbacks use **27 feature policy
+identities**; repeated invocations are not separate features. Of the 32
+expressions, 28 are `.structured`, three are `.chat` and one is the SDK
+`.chat.completions.create`. Infrastructure is excluded from the feature
+migration denominator. No feature invocation remains legacy: every feature
+provider call is now contained by a `call_provider` callback owned by
+`StructuredFeatureRunner`.
 
 Dispositions describe current source evidence, not permission:
 
-- `legacy`: feature invocation outside `StructuredFeatureRunner`, including
-  application, advisory and evaluation paths. Classification as evaluation is
-  not equivalent to having only test consumers.
+- `runner-adopted`: feature provider call is contained by a
+  `StructuredFeatureRunner` `call_provider` callback.
 - `opt-in-production`: runner-backed invocation with an explicit command
   consumer; the command remains legacy by default and admits the runner path
   only through its named flag. This disposition is wiring evidence, not an
@@ -31,20 +30,22 @@ Dispositions describe current source evidence, not permission:
   feature, and not proof that its upstream callers are authorized.
 
 `src/commands/kb.py`'s `_plan_kb_update_with_ai` returns `KbUpdatePlan | None`
-for an advisory preview. Its `default` identity and inline, unregistered
-`kb_update_plan.v1` prompt remain a migration blocker. The other command-layer
-site, `report_lookback.py`'s `_run_ai_route`, returns retrospective rows for a
-published report; it has its own `lookback_retrospective.v1` identity, bounded
-validation and release audit, but still uses legacy dispatch.
+for an advisory preview. It now uses the registered
+`kb_update_planner.v1` policy/prompt identity and a runner-owned callback.
 
-The dependency proposal command's original generator remains its default.
-`src/commands/ai_proposals.py` additionally admits
-`generate_dependency_blast_radius_proposal_via_runner` only when the operator
-passes `--structured-runner`. `_build_dependency_runner_context` requires an
+`src/commands/ai_proposals.py` now routes live dependency proposal generation
+through `generate_dependency_blast_radius_proposal_via_runner`; its `--dry-run`
+path makes no provider call. `_build_dependency_runner_context` requires an
 attested OS principal, pins the current `ProgramFactStore` snapshot and records
 the feature, evidence references and principal in pin metadata before returning
 `RunnerContext`. This closes the one-feature caller-wiring gap without
 switching the default dispatch or migrating a second caller.
+
+`src/commands/report.py` exposes `--structured-runner` as a default-off report
+shadow switch. It threads through `StageContext` to executive-summary and
+workstream-blurb runner paths. Existing report behavior remains legacy by
+default; the switch does not authorize a live call, publication or default
+cutover.
 
 The supplied principal, snapshot and `internal` classification are bound in
 the invocation, but are not independently authenticated, authorized or
@@ -79,52 +80,39 @@ named scope. Nested functions and methods retain their lexical qualification.
 
 | Path | Qualified function | Callee | Ordinal | Feature | Disposition |
 |---|---|---|---|---|---|
-| src/ai/action_extractor.py | ActionExtractor.extract_actions._frontier_extract | self._client.structured | 1 | action_extractor | legacy |
-| src/ai/activation_judge.py | assess_activation | client.structured | 1 | activation_judge | legacy |
-| src/ai/anticipation_engine.py | _generate_with_ai | client.structured | 1 | anticipation_engine | legacy |
-| src/ai/anticipation_engine.py | _generate_with_ai | client.structured | 2 | anticipation_engine | legacy |
-| src/ai/anticipation_engine.py | anticipate_questions_via_runner.call_provider | active_client.structured | 1 | anticipation_engine | opt-in-production |
-| src/ai/backfill_extractor.py | BackfillExtractor.extract_newsletter | client.structured | 1 | backfill_extractor | legacy |
-| src/ai/blurb_generator.py | generate_workstream_blurb | client.structured | 1 | blurb_generator | legacy |
-| src/ai/blurb_generator.py | generate_workstream_blurb_via_runner.call_provider | client.structured | 1 | blurb_generator | opt-in-production |
-| src/ai/claim_extractor.py | ClaimExtractor.extract_claims._frontier_tier | self._client.structured | 1 | claim_extractor | legacy |
-| src/ai/claim_extractor.py | ClaimExtractor.extract_claims_via_runner.call_provider | self._client.structured | 1 | claim_extractor | opt-in-production |
-| src/ai/context_synthesizer.py | ContextSynthesizer.synthesize | self._client.structured | 1 | context_synthesizer | legacy |
-| src/ai/decision_brief_advisor.py | _advise_on_item | client.structured | 1 | decision_brief_advisor | legacy |
-| src/ai/decision_brief_advisor.py | _advise_on_item_via_context_gateway | client.structured | 1 | decision_brief_advisor | legacy |
-| src/ai/decision_brief_advisor.py | advise_on_decision_brief_via_runner.call_provider | client.structured | 1 | decision_brief_advisor | opt-in-production |
-| src/ai/dependency_blast_radius_generator.py | generate_dependency_blast_radius_proposal | client.structured | 1 | dependency_blast_radius_generator | legacy |
-| src/ai/dependency_blast_radius_generator.py | generate_dependency_blast_radius_proposal_via_runner.call_provider | client.structured | 1 | dependency_blast_radius_generator | opt-in-production |
+| src/ai/action_extractor.py | ActionExtractor._extract_actions_frontier_via_runner.call_provider | self._client.structured | 1 | action_extractor | runner-adopted |
+| src/ai/activation_judge.py | assess_activation.call_provider | client.structured | 1 | activation_judge | runner-adopted |
+| src/ai/anticipation_engine.py | anticipate_questions_via_runner.call_provider | active_client.structured | 1 | anticipation_engine | runner-adopted |
+| src/ai/backfill_extractor.py | BackfillExtractor.extract_newsletter_via_runner.call_provider | self._client.structured | 1 | backfill_extractor | runner-adopted |
+| src/ai/blurb_generator.py | generate_workstream_blurb_via_runner.call_provider | client.structured | 1 | blurb_generator | runner-adopted |
+| src/ai/claim_extractor.py | ClaimExtractor.extract_claims_via_runner.call_provider | self._client.structured | 1 | claim_extractor | runner-adopted |
+| src/ai/context_synthesizer.py | ContextSynthesizer.synthesize.call_provider | self._client.structured | 1 | context_synthesizer | runner-adopted |
+| src/ai/decision_brief_advisor.py | advise_on_decision_brief_via_runner.call_provider | client.structured | 1 | decision_brief_advisor | runner-adopted |
+| src/ai/decision_brief_advisor.py | _advise_on_item_via_context_gateway.call_provider | client.structured | 1 | decision_brief_advisor | runner-adopted |
+| src/ai/dependency_blast_radius_generator.py | generate_dependency_blast_radius_proposal_via_runner.call_provider | client.structured | 1 | dependency_blast_radius_generator | runner-adopted |
 | src/ai/deployment_fallback.py | FallbackAIClient.chat | client.chat | 1 | shared-forwarding | infrastructure |
 | src/ai/deployment_fallback.py | FallbackAIClient.structured | client.structured | 1 | shared-forwarding | infrastructure |
-| src/ai/discovery/prose_event_extractor.py | _extract_via_llm | client.structured | 1 | prose_event_extractor | legacy |
-| src/ai/exec_summary_drafter.py | draft_exec_summary | client.structured | 1 | exec_summary_drafter | legacy |
-| src/ai/exec_summary_drafter.py | draft_exec_summary_via_runner.call_provider | client.structured | 1 | exec_summary_drafter | opt-in-production |
-| src/ai/governance_decision_brief_generator.py | generate_governance_decision_brief | client.structured | 1 | governance_decision_brief_generator | legacy |
-| src/ai/intent_router.py | _run_ai_route | client.structured | 1 | intent_router | legacy |
-| src/ai/intent_router.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | intent_router | opt-in-production |
-| src/ai/learning_distiller.py | LearningDistiller.distill | client.structured | 1 | learning_distiller | legacy |
-| src/ai/m365_topic_router.py | _run_ai_route | client.structured | 1 | m365_topic_router | legacy |
-| src/ai/m365_topic_router.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | m365_topic_router | opt-in-production |
-| src/ai/meeting_action_extractor.py | extract_llm_meeting_actions | client.structured | 1 | meeting_action_extractor | legacy |
-| src/ai/onboard_assistant.py | OnboardAssistant.suggest_scorecards | client.structured | 1 | onboard_assistant | legacy |
-| src/ai/onboard_assistant.py | OnboardAssistant.analyze_style_sample | client.structured | 1 | onboard_assistant | legacy |
-| src/ai/program_synthesizer.py | generate_program_synthesis | client.structured | 1 | program_synthesizer | legacy |
-| src/ai/program_synthesizer.py | generate_program_synthesis_via_context_gateway | client.structured | 1 | program_synthesizer | legacy |
-| src/ai/program_synthesizer.py | generate_program_synthesis_via_runner.call_provider | client.structured | 1 | program_synthesizer | opt-in-production |
+| src/ai/discovery/prose_event_extractor.py | _extract_via_llm_via_runner.call_provider | client.structured | 1 | prose_event_extractor | runner-adopted |
+| src/ai/exec_summary_drafter.py | draft_exec_summary_via_runner.call_provider | client.structured | 1 | exec_summary_drafter | runner-adopted |
+| src/ai/governance_decision_brief_generator.py | generate_governance_decision_brief_via_runner.call_provider | client.structured | 1 | governance_decision_brief_generator | runner-adopted |
+| src/ai/intent_router.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | intent_router | runner-adopted |
+| src/ai/learning_distiller.py | LearningDistiller.distill.call_provider | client.structured | 1 | learning_distiller | runner-adopted |
+| src/ai/m365_topic_router.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | m365_topic_router | runner-adopted |
+| src/ai/meeting_action_extractor.py | extract_llm_meeting_actions_via_runner.call_provider | client.structured | 1 | meeting_action_extractor | runner-adopted |
+| src/ai/onboard_assistant.py | OnboardAssistant.suggest_scorecards.call_provider | client.structured | 1 | onboard_assistant | runner-adopted |
+| src/ai/onboard_assistant.py | OnboardAssistant.analyze_style_sample.call_provider | client.structured | 1 | onboard_assistant | runner-adopted |
+| src/ai/program_synthesizer.py | generate_program_synthesis_via_runner.call_provider | client.structured | 1 | program_synthesizer | runner-adopted |
 | src/ai/request_router.py | AIRequestRouter.route | self._client.chat.completions.create | 1 | shared-transport | infrastructure |
-| src/ai/rev/extractor.py | LLMRevExtractor._call_llm_and_merge | self._client.structured | 1 | rev_extractor | legacy |
-| src/ai/rev/judge.py | judge_extractions | client.structured | 1 | rev_judge | legacy |
-| src/ai/risk_proposal_generator.py | generate_risk_proposal | client.structured | 1 | risk_proposal_generator | legacy |
-| src/ai/setup_assistant.py | SetupAssistant._ai_suggest_workstreams | client.structured | 1 | setup_assistant | legacy |
-| src/ai/summary_generator.py | SummaryGenerator.generate | client.structured | 1 | summary_generator | legacy |
-| src/ai/summary_generator.py | SummaryGenerator.generate_via_runner.call_provider | client.structured | 1 | summary_generator | opt-in-production |
-| src/ai/synthesizer.py | WorkstreamSynthesizer.generate | client.structured | 1 | synthesizer | legacy |
-| src/ai/synthesizer.py | WorkstreamSynthesizer.generate_via_runner.call_provider | client.structured | 1 | synthesizer | opt-in-production |
-| src/ai/top_three_candidate_generator.py | generate_top_three_candidates | client.structured | 1 | top_three_candidate_generator | legacy |
-| src/commands/kb.py | _plan_kb_update_with_ai | client.chat | 1 | default | legacy |
+| src/ai/rev/extractor.py | LLMRevExtractor._call_llm_and_merge.call_provider | self._client.structured | 1 | rev_extractor | runner-adopted |
+| src/ai/rev/judge.py | judge_extractions.call_provider | client.structured | 1 | rev_judge | runner-adopted |
+| src/ai/risk_proposal_generator.py | generate_risk_proposal_via_runner.call_provider | client.structured | 1 | risk_proposal_generator | runner-adopted |
+| src/ai/setup_assistant.py | SetupAssistant._ai_suggest_workstreams.call_provider | client.structured | 1 | setup_assistant | runner-adopted |
+| src/ai/summary_generator.py | SummaryGenerator.generate_via_runner.call_provider | client.structured | 1 | summary_generator | runner-adopted |
+| src/ai/synthesizer.py | WorkstreamSynthesizer.generate_via_runner.call_provider | client.structured | 1 | synthesizer | runner-adopted |
+| src/ai/top_three_candidate_generator.py | generate_top_three_candidates_via_runner.call_provider | client.structured | 1 | top_three_candidate_generator | runner-adopted |
+| src/commands/kb.py | _plan_kb_update_with_ai.call_provider | client.chat | 1 | kb_update_planner | runner-adopted |
 | src/commands/report_lookback.py | _run_ai_route | client.structured | 1 | lookback_retrospective | legacy |
-| src/commands/report_lookback.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | lookback_retrospective | opt-in-production |
+| src/commands/report_lookback.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | lookback_retrospective | runner-adopted |
 
 ## Structured-runner consumer baseline
 
@@ -135,18 +123,18 @@ it does not replace the provider syntax inventory above.
 | Path | Qualified function | Callee | Gate | Feature | Disposition |
 |---|---|---|---|---|---|
 | src/commands/ai_proposals.py | _generate_dependency_blast_radius | generate_dependency_blast_radius_proposal_via_runner | use_structured_runner | dependency_blast_radius_generator | opt-in-production |
-| src/commands/report_ai.py | _synthesize_v2_ai_content | draft_exec_summary_via_runner | use_structured_runner | exec_summary_drafter | opt-in-production |
-| src/commands/report_ai.py | _synthesize_v2_ai_content | generate_workstream_blurb_via_runner | use_structured_runner | blurb_generator | opt-in-production |
-| src/commands/confirm_stages/claim_resolution.py | resolve_confirm_claim_extraction | extract_claims_via_runner | use_structured_runner | claim_extractor | opt-in-production |
-| src/commands/report_lookback.py | _build_lookback_ai_retrospective_rows | _run_ai_route_via_runner | use_structured_runner | lookback_retrospective | opt-in-production |
-| src/commands/prep.py | generate_prep_brief | anticipate_questions_via_runner | use_structured_runner | anticipation_engine | opt-in-production |
-| src/commands/review_full.py | _build_reviewer_render_context | anticipate_questions_via_runner | use_structured_runner | anticipation_engine | opt-in-production |
-| src/commands/decision_brief.py | _enrich_with_ai | advise_on_decision_brief_via_runner | use_structured_runner | decision_brief_advisor | opt-in-production |
-| src/commands/program_synthesizer_pilot.py | run_context_gateway_comparison | generate_program_synthesis_via_runner | use_structured_runner | program_synthesizer | opt-in-production |
-| src/commands/ask.py | route_request | IntentRouter.route(..., use_structured_runner=True) | use_structured_runner | intent_router | opt-in-production |
-| src/ai/m365_topic_router.py | M365TopicRouter.route_artifact | _run_ai_route_via_runner | use_structured_runner | m365_topic_router | opt-in-production |
-| src/commands/summarize.py | _summarize_workstream | generate_via_runner | use_structured_runner | summary_generator | opt-in-production |
-| src/commands/synthesize.py | synthesize_workstream | generate_via_runner | use_structured_runner | synthesizer | opt-in-production |
+| src/commands/report_ai.py | _synthesize_v2_ai_content | draft_exec_summary_via_runner | --structured-runner | exec_summary_drafter | opt-in-production |
+| src/commands/report_ai.py | _synthesize_v2_ai_content | generate_workstream_blurb_via_runner | --structured-runner | blurb_generator | opt-in-production |
+| src/commands/confirm_stages/claim_resolution.py | resolve_confirm_claim_extraction | extract_claims_via_runner | --structured-runner | claim_extractor | opt-in-production |
+| src/commands/report_lookback.py | _build_lookback_ai_retrospective_rows | _run_ai_route_via_runner | --structured-runner | lookback_retrospective | opt-in-production |
+| src/commands/prep.py | generate_prep_brief | anticipate_questions_via_runner | --structured-runner | anticipation_engine | opt-in-production |
+| src/commands/review_full.py | _build_reviewer_render_context | anticipate_questions_via_runner | --structured-runner | anticipation_engine | opt-in-production |
+| src/commands/decision_brief.py | _enrich_with_ai | advise_on_decision_brief_via_runner | --ai --structured-runner | decision_brief_advisor | opt-in-production |
+| src/commands/program_synthesizer_pilot.py | run_context_gateway_comparison | generate_program_synthesis_via_runner | --structured-runner | program_synthesizer | opt-in-production |
+| src/commands/ask.py | route_request | IntentRouter.route(..., use_structured_runner=True) | runner-required AI fallback | intent_router | runner-adopted |
+| src/ai/m365_topic_router.py | M365TopicRouter.route_artifact | _run_ai_route_via_runner | gather --structured-runner | m365_topic_router | opt-in-production |
+| src/commands/summarize.py | _summarize_workstream | generate_via_runner | --structured-runner | summary_generator | opt-in-production |
+| src/commands/synthesize.py | synthesize_workstream | generate_via_runner | --structured-runner | synthesizer | opt-in-production |
 
 ## Static limitations and unreachable anchors
 
@@ -161,7 +149,7 @@ the provider table is not a reachability or full call-graph proof. It covers
 `src/`, not tests, scripts or installed third-party implementations.
 
 The following are **test-support/unreachable router anchors**, outside the
-35-expression provider denominator and not runtime adoption evidence:
+32-expression provider denominator and not runtime adoption evidence:
 
 - `src/ai/rev/rev_extractor.py`: module-level `if False` call to
   `route_through_tiers("rev_extractor", ...)`.

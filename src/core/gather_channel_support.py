@@ -58,7 +58,9 @@ def workiq_catchup_diagnostic_summary(signal: Signal) -> str:
     if metadata.get("workiq_structured_record_invalid") is True:
         reason = " for malformed or unsafe content"
     elif isinstance(error, str):
-        if error.endswith("for missing or invalid source time."):
+        if error.endswith("for missing or invalid source time.") or error.endswith(
+            "for missing or invalid timezone-qualified source time."
+        ):
             reason = " for missing or invalid source time"
         elif error.endswith("for missing or invalid source identity."):
             reason = " for missing or invalid source identity"

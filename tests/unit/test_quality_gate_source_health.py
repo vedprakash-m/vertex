@@ -9,8 +9,10 @@ namespace so the gate's branching can be exercised in isolation.
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from src.core.source_health import SourceWaiver, build_transcript_source_health
 from src.core.quality_gates import evaluate_source_health_gates
 from src.core.quality_gates import source_health
 
@@ -30,6 +32,37 @@ def _call(**overrides):
 
 def test_no_program_is_noop() -> None:
     assert _call(program_id=None).results == ()
+
+
+def test_transcript_auth_failure_accepts_advisory_source_waiver() -> None:
+    today = date.today()
+    waiver = SourceWaiver(
+        contract_id="vertex/transcript",
+        role="advisory",
+        owner="owner@example.com",
+        reason="Transcript access is temporarily denied for one approved series.",
+        granted=today - timedelta(days=1),
+        expires=today + timedelta(days=30),
+    )
+    gathered_at = datetime.now(timezone.utc)
+    gather_state = SimpleNamespace(
+        gathered_at=gathered_at,
+        channels={
+            "transcript": {
+                "configured_series": 1,
+                "series_id_null": 1,
+                "signal_count": 0,
+                "active": False,
+            }
+        },
+    )
+
+    health = build_transcript_source_health(gather_state, (waiver,))
+
+    assert health is not None
+    assert health.state == "auth_failed"
+    assert health.waiver == waiver
+    assert health.blocks_confirm is False
 
 
 def test_no_gather_state_no_contracts_is_noop() -> None:

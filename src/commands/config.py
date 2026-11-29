@@ -61,6 +61,9 @@ _SCHEMA_BASELINES = {
     "slice_contracts": (1, 0),
     "chapter_contract": (1, 0),
 }
+_COMPATIBLE_SCHEMA_VERSIONS = {
+    "slice_contracts": {(1, 0), (1, 1)},
+}
 
 
 app = typer.Typer(help="Inspect and update governed program configuration.", invoke_without_command=True)
@@ -549,6 +552,15 @@ def _assess_config_schema(target: ConfigSchemaTarget) -> ConfigSchemaAssessment:
             "fail",
             f"{target.path} declares schema_version {version}; expected major version {target.expected_major}.x "
             f"(baseline {expected_version}).",
+            version,
+            expected_version,
+        )
+    if (major, minor) in _COMPATIBLE_SCHEMA_VERSIONS.get(target.name, set()):
+        return ConfigSchemaAssessment(
+            target.name,
+            target.path,
+            "ok",
+            f"{target.path} schema_version {version} is supported (baseline {expected_version}).",
             version,
             expected_version,
         )

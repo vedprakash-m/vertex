@@ -203,7 +203,7 @@ def test_prefetch_replays_structured_gather_diagnostics(
         id="synthetic", name="Synthetic lane",
         signal_sources=WorkstreamSignalSources(workiq_keywords=("synthetic",)),
     )
-    records: list[object] = [{"id": "private-missing", "subject": "Private invalid subject"}]
+    records: list[object] = [{"id": "turn1search1", "subject": "Private invalid subject"}]
     if kind == "identity_missing":
         records = [{"subject": "Private invalid subject", "receivedDateTime": "2026-10-24T12:00:00Z"}]
     elif kind == "invalid_shape":

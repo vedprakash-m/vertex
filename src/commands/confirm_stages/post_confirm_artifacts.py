@@ -160,6 +160,7 @@ def record_learning_distillation(
         tracking_reports = load_tracking_reports(get_program_output_dir(edition_name, programs_root=programs_root))
         if not tracking_reports:
             return None, None, None, None
+        resolved = resolve_edition(edition_name, programs_root=programs_root)
         distiller = build_default_learning_distiller(
             trace_context=build_learning_distillation_trace_context(
                 edition_name=edition_name,
@@ -169,6 +170,8 @@ def record_learning_distillation(
         distillation = distiller.distill(
             editorial_rules=editorial_rules,
             tracking_reports=tracking_reports,
+            program_id=resolved.program.id if resolved is not None else None,
+            programs_root=programs_root,
         )
         learning_md_path = _write_output_text(
             get_program_output_dir(edition_name, programs_root=programs_root) / f"issue_{issue_number:03d}" / f"issue_{issue_number:03d}.learning.md",

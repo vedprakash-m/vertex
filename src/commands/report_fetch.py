@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import json
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 log = logging.getLogger(__name__)
@@ -35,6 +37,32 @@ from src.commands.gather_pipeline.slice_contract_helpers import (
     slice_contract_saved_query_clauses as _shared_slice_contract_saved_query_clauses,
 )
 
+HISTORICAL_ISSUE_CUTOFF = 77
+HISTORICAL_ISSUE_GUARD_MESSAGE = "historical issue — KPI IDs migrated; re-render unsupported (NG7)"
+_HISTORICAL_ISSUE_PATH_MARKER = "issue_077_"
+
+
+def historical_issue_guard_applies(*, edition: str, bundle: Any, programs_root: Path) -> bool:
+    program_id = getattr(bundle, "program_id", None)
+    if not program_id:
+        program_id = getattr(getattr(getattr(bundle, "config", None), "edition", None), "program_id", None)
+    if program_id:
+        manifest_path = Path(programs_root) / str(program_id) / ".migration_manifest.json"
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return False
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return True
+        targets = manifest.get("created_targets", ()) if isinstance(manifest, dict) else ()
+        return any(
+            _HISTORICAL_ISSUE_PATH_MARKER in str(target.get("path", ""))
+            for target in targets
+            if isinstance(target, dict)
+        )
+    return "_" not in edition
+
+
 DEFAULT_ADO_TOP = 1000
 _WORK_ITEM_BATCH_SIZE = 200
 _ADO_WIQL_TOP_CAP = 2000
@@ -49,6 +77,8 @@ _BATCH_FIELDS = (
     "System.ChangedDate",
     "Microsoft.VSTS.Scheduling.TargetDate",
     "System.Tags",
+    ADO_RISK_ASSESSMENT_FIELD,
+    ADO_RISK_ASSESSMENT_COMMENT_FIELD,
 )
 _TRAJECTORY_BACKFILL_WINDOW_DAYS = 180
 
@@ -96,6 +126,7 @@ def _load_live_work_items(
             work_item_types=bundle.config.ado.work_item_types,
             since=since,
             states_excluded=bundle.config.ado.excluded_states,
+            required_tags=bundle.config.ado.required_tags,
         ),
         select_fields=(
             "WorkItemId",

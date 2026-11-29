@@ -4219,7 +4219,17 @@ def test_generate_report_draft_lookback_appends_ai_retrospective_synthesis(monke
     assert draft_payload["ai_trace_run_id"] == artifacts.manifest.metadata["ai_safety"]["trace_run_id"]
 
 
-def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(tmp_path: Path) -> None:
+def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "src.commands.report_lookback.build_pinned_runner_context",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("default lookback path must not bind the structured runner")
+        ),
+    )
+
     class _FakeLookbackAIClient:
         def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
             del system, user, max_tokens, prompt_version

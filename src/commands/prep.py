@@ -80,10 +80,14 @@ def _preflight_prep_workspace() -> None:
 def prep_command(
     edition: str = typer.Option(..., "--edition", help="Edition name (e.g. myprogram_lt_deck)."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
+    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured anticipation runner; legacy prep remains the default."),
 ) -> None:
     _preflight_prep_workspace()
     try:
-        artifacts = generate_prep_brief(edition_name=edition)
+        artifacts = generate_prep_brief(
+            edition_name=edition,
+            use_structured_runner=use_structured_runner,
+        )
     except typer.BadParameter as error:
         typer.echo(str(error))
         raise typer.Exit(code=2)

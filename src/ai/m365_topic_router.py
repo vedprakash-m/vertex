@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 from pathlib import Path
 import re
 from typing import Any
@@ -13,20 +14,12 @@ from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYME
 from src.ai.llm_trace import AITraceContext
 from src.ai.provider import DisabledStructuredProvider, LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
-from src.ai.tiered_router import TierResult, route_through_tiers
-from src.core.ai_schema_gateway import SchemaGatewayError, validate_bounded_payload
 from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.keyword_topic_router import KeywordM365TopicRouter, M365RoutingDecision
 from src.core.m365_router_interface import IM365TopicRouter, M365ReassignCorrection
 from src.core.models_v2 import Program, Workstream
 from src.core.policy_loader import load_ai_feature_policy, load_m365_routing_policy
-from src.core.quality_gates.ai_release_audit import (
-    AIRunState,
-    ReleaseTerminal,
-    new_ai_run_id,
-    record_ai_release_decision,
-    record_ai_run_lifecycle,
-)
 
 
 PROMPT_VERSION = "m365_topic_router.v1"
@@ -35,10 +28,32 @@ _FEATURE = "m365_topic_router"
 _PROMPT_EXAMPLE_LIMIT = 5
 _PROMPT_CORPUS_CANDIDATE_LIMIT = 50
 _PROMPT_TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9+._-]{1,}")
+log = logging.getLogger(__name__)
 
 
 class M365TopicRouterError(Exception):
     """Raised when the AI-backed M365 topic router cannot be configured."""
+
+
+def resolve_m365_topic_router(
+    *,
+    program: Program,
+    explicit_router: IM365TopicRouter | None,
+    use_structured_runner: bool = False,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> IM365TopicRouter:
+    if explicit_router is not None:
+        return explicit_router
+    if use_structured_runner and program.ai is not None and program.ai.enabled:
+        try:
+            return M365TopicRouter.from_program(
+                program,
+                use_structured_runner=True,
+                programs_root=programs_root,
+            )
+        except M365TopicRouterError as error:
+            log.warning("AI M365 topic router unavailable for %s; falling back to deterministic router: %s", program.id, error)
+    return KeywordM365TopicRouter()
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +66,7 @@ class M365TopicRouter(IM365TopicRouter):
     # constructor always sets a real program_id.
     program_id: str = ""
     programs_root: Path = PROGRAMS_ROOT
-    use_structured_runner: bool = False
+    use_structured_runner: bool = True
     runner_context: RunnerContext | None = None
 
     @classmethod
@@ -61,7 +76,7 @@ class M365TopicRouter(IM365TopicRouter):
         *,
         trace_context: AITraceContext | None = None,
         programs_root: Path = PROGRAMS_ROOT,
-        use_structured_runner: bool = False,
+        use_structured_runner: bool = True,
         runner_context: RunnerContext | None = None,
     ) -> "M365TopicRouter":
         if get_ai_mode() == AIMode.DISABLED:
@@ -91,7 +106,7 @@ class M365TopicRouter(IM365TopicRouter):
         client = FallbackStructuredClient(
             deployments=deployments,
             temperature=program.ai.temperature if program.ai.temperature is not None else load_ai_feature_policy(_FEATURE).temperature,
-            budget_usd=program.ai.budget_usd_per_run,
+            budget_usd=program.ai.effective_budget_usd_per_feature,
             requests_per_minute=program.ai.requests_per_minute,
             trace_context=trace_context,
         )
@@ -133,65 +148,47 @@ class M365TopicRouter(IM365TopicRouter):
             return _with_deterministic_short_circuit_reasoning(fallback_decision)
 
         try:
-            if self.use_structured_runner:
-                context = self.runner_context
-                if context is None and self.program_id.strip():
-                    context = build_pinned_runner_context(
-                        self.program_id.strip(),
-                        programs_root=self.programs_root,
-                        caller="vertex-gather-m365-topic-router",
-                        feature=_FEATURE,
-                        policy_version=PROMPT_VERSION,
+            if not self.use_structured_runner:
+                return _with_runner_unavailable_reasoning(
+                    fallback_decision,
+                    "StructuredFeatureRunner execution is required.",
+                )
+            context = self.runner_context
+            if context is None:
+                if not self.program_id.strip():
+                    return _with_runner_unavailable_reasoning(
+                        fallback_decision,
+                        "No program-bound RunnerContext was supplied.",
                     )
-                if context is not None:
-                    ai_decision = _run_ai_route_via_runner(
-                        self.client,
-                        context=context,
-                        system_prompt=_load_prompt(),
-                        user_prompt=_build_user_prompt(
-                            display_name=display_name,
-                            subject_or_title=subject_or_title,
-                            participant_aliases=participant_aliases,
-                            sample_text=sample_text,
-                            workstream_profiles=workstream_profiles,
-                            recent_confirmed_signals=recent_confirmed_signals,
-                            recent_rejected_signals=recent_rejected_signals,
-                            recent_reassign_corrections=recent_reassign_corrections,
-                            fallback_decision=fallback_decision,
-                        ),
-                        workstream_profiles=workstream_profiles,
-                        program_id=self.program_id,
-                        programs_root=self.programs_root,
-                    )
-                    return _combine_routing_decisions(fallback_decision=fallback_decision, ai_decision=ai_decision)
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: _run_ai_route(
-                    self.client,
-                    system_prompt=_load_prompt(),
-                    user_prompt=_build_user_prompt(
-                        display_name=display_name,
-                        subject_or_title=subject_or_title,
-                        participant_aliases=participant_aliases,
-                        sample_text=sample_text,
-                        workstream_profiles=workstream_profiles,
-                        recent_confirmed_signals=recent_confirmed_signals,
-                        recent_rejected_signals=recent_rejected_signals,
-                        recent_reassign_corrections=recent_reassign_corrections,
-                        fallback_decision=fallback_decision,
-                    ),
-                    workstream_profiles=workstream_profiles,
-                    program_id=self.program_id,
+                context = build_pinned_runner_context(
+                    self.program_id.strip(),
                     programs_root=self.programs_root,
+                    caller="vertex-gather-m365-topic-router",
+                    feature=_FEATURE,
+                    policy_version=PROMPT_VERSION,
+                )
+            ai_decision = _run_ai_route_via_runner(
+                self.client,
+                context=context,
+                system_prompt=_load_prompt(),
+                user_prompt=_build_user_prompt(
+                    display_name=display_name,
+                    subject_or_title=subject_or_title,
+                    participant_aliases=participant_aliases,
+                    sample_text=sample_text,
+                    workstream_profiles=workstream_profiles,
+                    recent_confirmed_signals=recent_confirmed_signals,
+                    recent_rejected_signals=recent_rejected_signals,
+                    recent_reassign_corrections=recent_reassign_corrections,
+                    fallback_decision=fallback_decision,
                 ),
-                policy=load_ai_feature_policy(_FEATURE),
+                workstream_profiles=workstream_profiles,
+                program_id=self.program_id,
+                programs_root=self.programs_root,
             )
-            if outcome.value is None:
-                return fallback_decision
-            return _combine_routing_decisions(fallback_decision=fallback_decision, ai_decision=outcome.value)
-        except (AIClientError, M365TopicRouterError, TypeError, ValueError):
-            return fallback_decision
+            return _combine_routing_decisions(fallback_decision=fallback_decision, ai_decision=ai_decision)
+        except (AIClientError, M365TopicRouterError, StateError, TypeError, ValueError, OSError):
+            return _with_runner_unavailable_reasoning(fallback_decision, "Runner execution failed closed.")
 
 
 def _run_ai_route_via_runner(
@@ -243,91 +240,6 @@ def _run_ai_route_via_runner(
     return decision
 
 
-def _run_ai_route(
-    client: LLMProvider,
-    *,
-    system_prompt: str,
-    user_prompt: str,
-    workstream_profiles: tuple[Workstream, ...],
-    program_id: str,
-    programs_root: Path,
-) -> M365RoutingDecision:
-    """specs/backlog.md BL-C2: m365_topic_router is production-classified
-    (its output feeds `promotion_candidates`/`promotion_blocked` artifact
-    building during gather). Bounds-checks the raw response through
-    AISchemaGateway, then reuses `_parse_routing_decision`'s existing
-    workstream-membership/confidence/topics/reasoning validation as the
-    semantic validator -- that check already exists and already raises the
-    exact `M365TopicRouterError` `route_artifact`'s broad except clause
-    depends on, so a separate validator class would just duplicate it.
-    """
-    ai_run_id = new_ai_run_id()
-
-    def _lifecycle(state: AIRunState) -> None:
-        record_ai_run_lifecycle(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            feature=_FEATURE,
-            state=state,
-            prompt_version=PROMPT_VERSION,
-            policy_version=PROMPT_VERSION,
-            programs_root=programs_root,
-        )
-
-    def _discard(terminal: ReleaseTerminal, reason: str) -> None:
-        record_ai_release_decision(
-            program_id=program_id,
-            ai_run_id=ai_run_id,
-            terminal=terminal,
-            reason=reason,
-            validator_finding_count=0,
-            programs_root=programs_root,
-        )
-
-    _lifecycle(AIRunState.PLANNED)
-    _lifecycle(AIRunState.REQUESTED)
-    try:
-        raw = client.structured(
-            system_prompt,
-            user_prompt,
-            parser=lambda payload: payload,
-            max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-            prompt_version=PROMPT_VERSION,
-        )
-    except Exception as error:
-        _discard(ReleaseTerminal.DISCARDED, f"provider call failed: {error}")
-        raise
-    _lifecycle(AIRunState.RESPONDED)
-
-    if not isinstance(raw, dict):
-        _discard(ReleaseTerminal.DISCARDED, "no structured response returned by the provider.")
-        raise M365TopicRouterError("AI routing payload must be an object.")
-
-    try:
-        validate_bounded_payload(raw)
-    except SchemaGatewayError as error:
-        _discard(ReleaseTerminal.REJECTED, f"AISchemaGateway rejected the response: {error}")
-        raise M365TopicRouterError(f"AI routing response rejected by AISchemaGateway: {error}") from error
-    _lifecycle(AIRunState.SCHEMA_VALIDATED)
-
-    try:
-        decision = _parse_routing_decision(payload=raw, workstream_profiles=workstream_profiles)
-    except M365TopicRouterError as error:
-        _discard(ReleaseTerminal.REJECTED, f"routing semantic validation failed: {error}")
-        raise
-    _lifecycle(AIRunState.SEMANTICALLY_VALIDATED)
-
-    record_ai_release_decision(
-        program_id=program_id,
-        ai_run_id=ai_run_id,
-        terminal=ReleaseTerminal.RELEASED,
-        reason="passed AISchemaGateway bounds and routing semantic validation",
-        validator_finding_count=0,
-        programs_root=programs_root,
-    )
-    return decision
-
-
 def _prefer_deterministic_routing(fallback_decision: M365RoutingDecision) -> bool:
     return (
         fallback_decision.workstream_id is not None
@@ -346,6 +258,14 @@ def _with_deterministic_short_circuit_reasoning(fallback_decision: M365RoutingDe
             f"{load_m365_routing_policy().deterministic_confidence_threshold:.2f} confidence threshold, so AI routing was skipped."
         ),
     )
+
+
+def _with_runner_unavailable_reasoning(
+    fallback_decision: M365RoutingDecision,
+    reason: str,
+) -> M365RoutingDecision:
+    del reason
+    return fallback_decision
 
 
 def _combine_routing_decisions(

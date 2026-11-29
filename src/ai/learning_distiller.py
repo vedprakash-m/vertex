@@ -8,17 +8,22 @@ from typing import Any, Callable, Literal, Protocol, cast
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
 from src.ai.draft_reviewer import ReviewSuggestion, ReviewSuggestionOutcome, SuggestionTrackingReport
 from src.ai.llm_trace import AITraceContext
-from src.ai.tiered_router import TierResult, route_through_tiers
+from src.ai.structured_feature_runner import RunnerContext
 from src.core.config_loader import EditorialRules
+from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 from src.core.models import Confidence
 from src.core.policy_loader import load_ai_feature_policy
+from src.core.quality_gates.ai_release_audit import new_ai_run_id
 
 
 PROMPT_VERSION = "learning_distiller.v1"
+POLICY_VERSION = PROMPT_VERSION
 from src.ai.prompt_registry import load_prompt
 _FEATURE = "learning_distiller"
 _APPEND_TARGETS = {"banned_phrases", "banned_openings"}
@@ -135,6 +140,9 @@ class LearningDistiller:
         *,
         editorial_rules: EditorialRules,
         tracking_reports: tuple[SuggestionTrackingReport, ...],
+        context: RunnerContext | None = None,
+        program_id: str | None = None,
+        programs_root: Path = PROGRAMS_ROOT,
     ) -> LearningDistillation:
         tracked_issue_numbers = tuple(report.issue_number for report in tracking_reports)
         if get_ai_mode() == AIMode.DISABLED or self._client is None:
@@ -150,30 +158,85 @@ class LearningDistiller:
         user_prompt = _build_user_prompt(editorial_rules=editorial_rules, tracking_reports=tracking_reports)
         try:
             client = self._client
-            outcome = route_through_tiers(
-                _FEATURE,
-                deterministic_fn=lambda: None,
-                frontier_fn=lambda: client.structured(
-                    system_prompt,
-                    user_prompt,
-                    parser=lambda payload: _parse_proposals(
-                        payload=payload,
-                        editorial_rules=editorial_rules,
-                        valid_issue_numbers=tracked_issue_numbers,
-                    ),
-                    max_tokens=load_ai_feature_policy(_FEATURE).max_tokens,
-                    prompt_version=PROMPT_VERSION,
-                ),
-                policy=load_ai_feature_policy(_FEATURE),
+            policy = load_ai_feature_policy(_FEATURE)
+            active_context = context or (
+                build_pinned_runner_context(
+                    program_id,
+                    programs_root=programs_root,
+                    caller="vertex-confirm-learning-distiller",
+                    feature=_FEATURE,
+                    policy_version=POLICY_VERSION,
+                )
+                if program_id is not None
+                else _standalone_runner_context()
             )
-        except AIClientError as error:
+
+            def call_provider(compiled: Any) -> Any:
+                return client.structured(
+                    compiled.prompt_text,
+                    "",
+                    parser=lambda payload: payload,
+                    max_tokens=policy.max_tokens,
+                    prompt_version=PROMPT_VERSION,
+                )
+
+            proposals = run_structured_feature_via_runner(
+                feature=_FEATURE,
+                task_class="synthesis",
+                context=active_context,
+                program_id=program_id,
+                prompt_version=PROMPT_VERSION,
+                policy_version=POLICY_VERSION,
+                schema_version="1",
+                programs_root=programs_root,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                output_schema_text='Respond with JSON: {"proposals": [...]}.',
+                request_payload={
+                    "tracked_issue_numbers": list(tracked_issue_numbers),
+                    "editorial_rules": user_prompt,
+                },
+                deployment_fingerprint=_resolve_model_deployment(client),
+                validator_version=POLICY_VERSION,
+                invoke_provider=call_provider,
+                parse_and_validate=lambda raw: _parse_proposals(
+                    payload=raw,
+                    editorial_rules=editorial_rules,
+                    valid_issue_numbers=tracked_issue_numbers,
+                ),
+                serialize_result=lambda raw, _result: dict(raw),
+                error_factory=LearningDistillerError,
+                raise_on_rejection=True,
+                provider_error_map=lambda error: (
+                    LearningDistillerError(f"Learning distillation failed: {error}")
+                    if isinstance(error, AIClientError)
+                    else error
+                ),
+            )
+        except (AIClientError, StateError) as error:
             raise LearningDistillerError(f"Learning distillation failed: {error}") from error
-        proposals = outcome.value if outcome.value is not None else ()
+        if proposals is None:
+            proposals = ()
         return LearningDistillation(
             tracked_issue_numbers=tracked_issue_numbers,
             proposals=proposals,
             prompt_version=PROMPT_VERSION,
         )
+
+
+def _standalone_runner_context() -> RunnerContext:
+    return RunnerContext(
+        program_id="unbound",
+        run_id=new_ai_run_id(),
+        policy_version=POLICY_VERSION,
+        snapshot_id="0" * 64,
+        principal="unbound-learning-distiller",
+        classification="internal",
+    )
+
+
+def _resolve_model_deployment(client: _StructuredProvider) -> str:
+    return str(getattr(client, "deployment", None) or getattr(client, "model", None) or type(client).__name__)
 
 
 def build_review_tracking_store(edition_output_dir: Path) -> ReviewTrackingStore:

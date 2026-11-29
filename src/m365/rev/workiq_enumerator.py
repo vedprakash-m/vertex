@@ -69,6 +69,7 @@ class WorkIQPage:
     rejected_invalid_record_count: int = 0
     rejected_outside_window_count: int = 0
     response_usable: bool = True
+    provider_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +80,7 @@ class WorkIQQueryPage:
     rejected_invalid_record_count: int = 0
     rejected_outside_window_count: int = 0
     response_usable: bool = True
+    provider_error: str | None = None
 
 
 WorkIQQuery = Callable[..., Sequence[Mapping[str, Any]] | WorkIQQueryPage | WorkIQPage]
@@ -351,7 +353,8 @@ class WorkIQEnumerator:
         mismatched_identity = 0
         if not result.response_usable:
             self._discard_staged_checkpoint()
-            return Incomplete(value=(), reason="provider_error:structured_response_unusable")
+            detail = result.provider_error or "structured_response_unusable"
+            return Incomplete(value=(), reason=f"provider_error:{detail}")
         for record in result.records:
             if isinstance(record, Mapping) and _is_tombstone(record):
                 tombstone_id = _first_native_id(record, _ID_KEYS)
@@ -392,33 +395,38 @@ class WorkIQEnumerator:
             self._discard_staged_checkpoint()
             return Incomplete(value=page, reason="page_cut")
         initial_empty_page = not result.records and self._checkpoint_cursor() is None
-        self._stage_checkpoint(
-            next_cursor=None,
-            empty_page=not result.records,
-        )
         if rejected:
+            self._discard_staged_checkpoint()
             return Incomplete(value=page, reason=f"unqualified_source_time:{rejected}")
         if outside_window:
+            self._discard_staged_checkpoint()
             return Incomplete(value=page, reason=f"outside_window:{outside_window}")
         if mismatched_identity:
+            self._discard_staged_checkpoint()
             return Incomplete(value=page, reason=f"mismatched_identity:{mismatched_identity}")
         unidentified += rejected_identity
         if unidentified and rejected:
+            self._discard_staged_checkpoint()
             return Incomplete(
                 value=page,
                 reason=f"admission_rejected:unidentified_records={unidentified},unqualified_source_time={rejected}",
             )
         if rejected and invalid_records:
+            self._discard_staged_checkpoint()
             return Incomplete(
                 value=page,
                 reason=f"admission_rejected:unqualified_source_time={rejected},invalid_records={invalid_records}",
             )
         if invalid_records:
+            self._discard_staged_checkpoint()
             return Incomplete(value=page, reason=f"invalid_records:{invalid_records}")
         if unidentified:
+            self._discard_staged_checkpoint()
             return Incomplete(value=page, reason=f"unidentified_records:{unidentified}")
         if initial_empty_page:
+            self._stage_checkpoint(next_cursor=None, empty_page=True)
             return Incomplete(value=page, reason="coverage_unverified:empty")
+        self._stage_checkpoint(next_cursor=None, empty_page=False)
         return Success(page)
 
     def commit_enumeration_checkpoint(self) -> None:
@@ -463,6 +471,7 @@ class WorkIQEnumerator:
                     rejected_invalid_record_count=outcome.rejected_invalid_record_count,
                     rejected_outside_window_count=outcome.rejected_outside_window_count,
                     response_usable=outcome.response_usable,
+                    provider_error=outcome.provider_error,
                 )
             else:
                 page = WorkIQPage(records=tuple(outcome), next_cursor=None)

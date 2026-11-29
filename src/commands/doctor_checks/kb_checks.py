@@ -28,6 +28,7 @@ from src.core.program_reality import ProgramReality
 from src.core.knowledge_store import (
     KnowledgeStore,
     detect_people_directory_drift,
+    find_person_email_mismatches,
     find_unknown_team_program_references,
     get_shared_knowledge_root,
 )
@@ -63,6 +64,46 @@ from src.core.store_factory import build_trajectory_store_for_program_id
 _KB_DRIFT_MIN_ACTIVE_ASSIGNMENTS = 5
 _KB_REFERENCE_EXCLUDED_FILENAMES = frozenset({"trusted_baseline.yaml"})
 _KB_PROGRAM_REFERENCE_EXCLUDED_KEYS = frozenset({"people", "author_defaults", "distribution_defaults"})
+
+
+def people_email_precedence_check(*, programs_root: Path) -> DoctorCheck:
+    paths = [get_shared_knowledge_root(programs_root) / "people_directory.yaml"]
+    paths.extend(
+        program_dir / "knowledge" / "people_directory.yaml"
+        for program_dir in sorted(programs_root.iterdir())
+        if program_dir.is_dir()
+    ) if programs_root.exists() else ()
+    mismatch_aliases: set[str] = set()
+    unreadable: list[str] = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            unreadable.append(str(path))
+            continue
+        if isinstance(document, dict):
+            mismatch_aliases.update(find_person_email_mismatches(document))
+    if unreadable:
+        return DoctorCheck(
+            "People Email Precedence",
+            "warn",
+            f"Could not inspect {len(unreadable)} people-directory file(s) for legacy/v2 email disagreement.",
+        )
+    if mismatch_aliases:
+        aliases = ", ".join(sorted(mismatch_aliases))
+        return DoctorCheck(
+            "People Email Precedence",
+            "warn",
+            f"v2 primary_email differs from legacy email for {len(mismatch_aliases)} alias(es): {aliases}. "
+            "v2 remains authoritative.",
+        )
+    return DoctorCheck(
+        "People Email Precedence",
+        "ok",
+        "No v2 primary_email / legacy email disagreements found.",
+    )
 
 
 def _load_revalidated_people(
@@ -193,6 +234,7 @@ def run_kb_doctor(
             checks.append(kb_drift_check(knowledge_by_program=knowledge_by_program, programs_root=programs_root))
 
     checks.append(registry_storage_class_check(programs_root=programs_root))
+    checks.append(people_email_precedence_check(programs_root=programs_root))
     checks.append(registry_transaction_recovery_check(programs_root=programs_root))
     checks.append(registry_manifest_integrity_check(programs_root=programs_root))
     checks.append(entities_dir11_check(known_program_ids=known_program_ids, programs_root=programs_root))

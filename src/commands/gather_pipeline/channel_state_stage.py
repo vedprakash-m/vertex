@@ -27,6 +27,7 @@ def build_gather_channel_states(
     gather_flags: dict[str, bool],
     previous_channels: dict[str, dict[str, Any]] | None = None,
     integration_error_details: tuple[IntegrationError, ...] = (),
+    kusto_expected_min: int = 10,
     format_optional_datetime,
 ) -> dict[str, dict[str, Any]]:
     transcript_series_total, transcript_series_id_null = count_transcript_series_state(workstreams)
@@ -46,7 +47,7 @@ def build_gather_channel_states(
         "kusto": build_channel_state(
             active=gather_flags.get("kusto", False),
             signal_count=count_signals_for_sources(kusto_signals, {"kusto", "kusto_kpi"}),
-            expected_min=10,
+            expected_min=max(1, min(10, kusto_expected_min)),
             reason_not_active=None if gather_flags.get("kusto", False) else "flag_not_passed",
             last_error=latest_errors_by_source.get("kusto"),
         ),

@@ -929,6 +929,11 @@ def _parse_ai(value: Any) -> AIConfig | None:
     return AIConfig(
         enabled=bool(value.get("enabled", False)),
         budget_usd_per_run=float(value.get("budget_usd_per_run", 0.5)),
+        budget_usd_per_feature=(
+            float(value["budget_usd_per_feature"])
+            if value.get("budget_usd_per_feature") is not None
+            else None
+        ),
         blurb_deployment=_optional_string(value.get("blurb_deployment")),
         blurb_backup_deployment=_optional_string(value.get("blurb_backup_deployment")),
         exec_summary_deployment=_optional_string(value.get("exec_summary_deployment")),

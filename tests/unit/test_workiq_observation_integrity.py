@@ -671,7 +671,7 @@ def test_workiq_plan_budget_coexists_with_quarantine_diagnostics(monkeypatch: py
 
     def ask(*_args: object, **_kwargs: object) -> dict[str, object]:
         clock[0] = 5.0
-        return {"emails": [{"id": "private-record", "receivedDateTime": "invalid"}]}
+        return {"emails": [{"id": "turn1search42", "receivedDateTime": "invalid"}]}
 
     bridge.ask_workiq.side_effect = ask
     errors: list[IntegrationError] = []
@@ -827,20 +827,20 @@ def _structured_plan(*, limit: int = 8) -> WorkIQQueryPlan:
     [
         ([], 8, 0, 0),
         ([{"id": "outside", "receivedDateTime": "2026-09-01T00:00:00Z"}], 8, 0, 0),
-        ([{"id": "private-missing", "subject": "Private invalid subject"}], 8, 1, 0),
+        ([{"id": "turn1search1", "subject": "Private invalid subject"}], 8, 1, 0),
         ([
-            {"id": "private-invalid", "subject": "Private invalid subject", "receivedDateTime": "invalid"},
+            {"id": "turn1search2", "subject": "Private invalid subject", "receivedDateTime": "invalid"},
             {"id": "accepted", "subject": "Synthetic valid", "receivedDateTime": SOURCE_TIME},
-            {"id": "private-missing", "from": "private@example.net"},
+            {"id": "turn1search3", "from": "private@example.net"},
         ], 8, 2, 1),
         ([
             {"id": "accepted", "subject": "Synthetic valid", "receivedDateTime": SOURCE_TIME},
-            {"id": "private-missing"},
+            {"id": "turn1search1"},
         ], 1, 0, 1),
         ([
-            {"id": "private-missing"},
+            {"id": "turn1search2"},
             {"id": "accepted", "subject": "Synthetic valid", "receivedDateTime": SOURCE_TIME},
-            {"id": "private-invalid", "receivedDateTime": "invalid"},
+            {"id": "turn1search3", "receivedDateTime": "invalid"},
         ], 1, 1, 1),
     ],
 )
@@ -911,7 +911,7 @@ def test_structured_gather_aggregates_identity_and_time_rejections_separately(
     signals, errors = _structured_gather(monkeypatch, (_structured_plan(), _structured_plan()), [
         {"emails": [
             {"subject": "Private missing sender", "receivedDateTime": SOURCE_TIME},
-            {"id": "private-invalid-time", "receivedDateTime": "invalid"},
+            {"id": "turn1search41", "receivedDateTime": "invalid"},
         ]},
         {"emails": [
             {"id": "turn1search2", "receivedDateTime": SOURCE_TIME},
@@ -938,7 +938,7 @@ def test_structured_gather_and_replay_retain_malformed_and_unsafe_record_diagnos
     records: list[Any] = [
         None,
         {"id": "private-control", "subject": "Private \x1b[2J content", "receivedDateTime": SOURCE_TIME},
-        {"id": "private-missing-time"},
+        {"id": "turn1search40"},
     ]
     if include_valid:
         records.append({
@@ -1104,7 +1104,7 @@ def test_distinct_workiq_quarantines_survive_live_deduplication_and_cached_repla
         WorkIQQueryPlan(query_name="legacy:missing-time", question="Find status"),
     )
     signals, live_errors = _structured_gather(monkeypatch, plans, [
-        {"emails": [{"id": "private-time-id", "receivedDateTime": "invalid"}]},
+        {"emails": [{"id": "turn1search43", "receivedDateTime": "invalid"}]},
         {"emails": [{"timestamp": SOURCE_TIME}]},
         {"emails": [{"id": "native-without-time"}]},
     ])
@@ -1133,8 +1133,8 @@ def test_structured_gather_aggregates_inspected_occurrences_without_query_identi
         replace(_structured_plan(), query_name="feedback_search:private-lane-two"),
     )
     signals, errors = _structured_gather(monkeypatch, plans, [
-        {"emails": [{"id": "private-message", "receivedDateTime": "invalid"}]},
-        {"emails": [{"id": "private-message"}]},
+        {"emails": [{"id": "turn1search44", "receivedDateTime": "invalid"}]},
+        {"emails": [{"id": "turn1search44"}]},
     ])
     assert len(signals) == len(errors) == 1
     assert signals[0].metadata["quarantined_record_count"] == 2
@@ -1172,7 +1172,7 @@ def test_structured_gather_preserves_partial_results_and_distinct_cached_diagnos
         None,
         {"response": "Private malformed response"},
         {"emails": [
-            {"id": "private-missing"},
+            {"id": "turn1search45"},
             {"id": "valid", "subject": "Synthetic valid", "receivedDateTime": SOURCE_TIME},
         ]},
     ])
@@ -1223,7 +1223,7 @@ def test_real_structured_planner_carries_time_rejections_into_gather() -> None:
     bridge.probe.return_value.available = True
     bridge.probe.return_value.has_workiq = True
     bridge.ask_workiq.return_value = {"emails": [
-        {"id": "private-missing"},
+        {"id": "turn1search46"},
         {"id": "valid", "subject": "Synthetic valid", "receivedDateTime": SOURCE_TIME},
     ]}
     errors: list[IntegrationError] = []
