@@ -38,6 +38,12 @@ WORKIQ_PREFETCH_CHANNEL = "workiq"
 logger = logging.getLogger(__name__)
 
 
+WORKIQ_DEGRADED_SNAPSHOT_MESSAGE = "WorkIQ cached snapshot is degraded; acquisition may be incomplete."
+WORKIQ_DEGRADED_SNAPSHOT_OPERATOR_ACTION = (
+    "Run 'vertex prefetch --program <program>' again after checking WorkIQ access, then retry gather."
+)
+
+
 def workiq_signals_to_payload(signals: tuple[Signal, ...]) -> dict[str, Any]:
     if any(
         signal.source.startswith("workiq/") and has_provisional_workiq_identity(signal.metadata)
@@ -112,6 +118,7 @@ def resolve_workiq_signals(
         if manifest is not None:
             signals = _try_read_snapshot_signals(program_id, manifest, programs_root=programs_root)
             if signals is not None:
+                replayed_diagnostic = False
                 for signal in signals:
                     metadata = signal.metadata or {}
                     if (
@@ -127,6 +134,7 @@ def resolve_workiq_signals(
                                 else "Obtain native observation IDs and timezone-qualified source times before reviewing these records."
                             ),
                         )
+                        replayed_diagnostic = True
                     elif (
                         signal.source == "system" and metadata.get("integration_source") == "workiq"
                         and metadata.get("workiq_structured_response_unusable") is True
@@ -136,6 +144,7 @@ def resolve_workiq_signals(
                             error=metadata["error"], retryable=True,
                             operator_action="Retry structured WorkIQ discovery and verify the returned JSON format.",
                         )
+                        replayed_diagnostic = True
                     elif (
                         signal.source == "system" and metadata.get("integration_source") == "workiq"
                         and metadata.get("workiq_plan_budget_exhausted") is True
@@ -144,6 +153,16 @@ def resolve_workiq_signals(
                             integration_error_sink, source="workiq", stage="budget",
                             error=WORKIQ_PLAN_BUDGET_MESSAGE, retryable=True,
                             operator_action=WORKIQ_PLAN_BUDGET_OPERATOR_ACTION,
+                        )
+                        replayed_diagnostic = True
+                if manifest.completeness == "degraded" and not replayed_diagnostic:
+                    if integration_error_sink is None:
+                        logger.warning(WORKIQ_DEGRADED_SNAPSHOT_MESSAGE)
+                    else:
+                        append_integration_error_once(
+                            integration_error_sink, source="workiq", stage="prefetch",
+                            error=WORKIQ_DEGRADED_SNAPSHOT_MESSAGE, retryable=True,
+                            operator_action=WORKIQ_DEGRADED_SNAPSHOT_OPERATOR_ACTION,
                         )
                 return signals
     return live_fetch_fn()

@@ -975,12 +975,12 @@ REST enrichment batches revisions by chunks of 50 items.
 
 **Relation inventory (`src/core/ado_relations.py`):** `KNOWN_RELATION_TYPES_VERSION` versions the reviewed provider relation names (currently `"4"`). Recognized names include hierarchy, related, dependency, `Microsoft.VSTS.Common.Affects-Forward/-Reverse` (kind `AFFECTS`), `System.LinkTypes.Duplicate-Forward` (kind `DUPLICATE`), `System.LinkTypes.Remote.Related` and `System.LinkTypes.Remote.Dependency-Forward`, artifact/external/hyperlink links and `AttachedFile` (artifact link, never a work-item traversal target). Affects and duplicate links are not ordinary predecessor dependencies. Parsing preserves each raw name, direction and target identity; an unrecognized name is `UNKNOWN`, retained as evidence, reported through `relation_quarantine_errors` and not traversed. Recognition grants no source authority and does not change risk, milestone, dependency or approval decisions by itself.
 
-- **Retryable:** 429, 5xx, `ConnectionError` → exponential backoff `0.5s · 2^n + jitter(0..0.3)`, max 5 attempts
-- **Retry-After header:** Honored when present
 ### 3.5 Retry & Circuit Breaker
 
 - **Per-call timeout:** Configurable (default 30s)
 - **Circuit breaker** (`src/core/circuit_breaker.py`): file-backed state (`CLOSED` → `OPEN` → `HALF_OPEN`). Opens after `failure_threshold` consecutive failures; recovers after `recovery_timeout`.
+- **Retryable:** 429, 5xx, `ConnectionError` → exponential backoff `0.5s · 2^n + jitter(0..0.3)`, max 5 attempts
+- **Retry-After header:** Honored when present
 
 ### 3.6 Kusto Client (`src/core/kusto_client.py`)
 
@@ -2245,11 +2245,11 @@ When the selected program's optional workstream registry is absent, the full `do
 
 **Action closure provenance (2026-11-29):** An `action.lifecycle` closure written by `update_action_status` (resolved status) or `record_action_lifecycle(CLOSURE)` cites the exact actions-journal status line that records it: `source_hash = sha256(<status_update JSON line without line ending>)` and `source_document_key = sha256("actions.jsonl\x1f<action_id>")`, passed through the optional `source_document_key`/`source_hash` parameters of `_write_lifecycle_event`. The journal line is rendered once (`_status_update_line`) for both the hash and the append, so they cannot diverge. Payload, natural key and other lifecycle writers (risk, decision, dependency, claim, intervention) are unchanged. Existing closures may be backfilled through `append_fact` with the hash of their exact journal line; payload and natural key stay unchanged, so the new revision supersedes the old one.
 
-### 9.16 Program Fact Store (`src/core/program_fact_store.py`)
-
 **Action-history containment (RELO-W4.9c):** The action fact shim, status update and work-item association use non-repairing JSONL reads. Invalid JSON, non-object rows, invalid UTF-8 and read failures raise a fixed action-journal error without quarantining or rewriting the failed read; the shim no longer converts action-loading `ConfigError` to an empty projection. The action readers propagate the selected mode through both action and status reads. Truly absent and valid journals remain compatible; historical, fully primary and excluded primary-family snapshots do not read an unused shim. The shared reader and other direct action callers retain their existing repair defaults. This is not comprehensive row-schema validation, an atomic read/write fence, or recovery authorization; the ADO caller's bounded error handling is described in §13.2.
 
 System-of-record for Vertex's synthesized program beliefs (signals.md §7.4). Extends the RealityStore database (`~/.vertex/<program_id>/vertex.sqlite3`) with two recorded-time-travel tables (SD-15: `snapshot()` takes independent `as_of` (transaction time) and `valid_at` (valid time) parameters — `valid_at` defaults to `as_of` when omitted, preserving every existing caller's behavior exactly; GAP-36d, closed 2026-07-22, see `specs/bklg.md` §12 BL-H1), bringing the per-program SQLite total to **15 tables**.
+
+### 9.16 Program Fact Store (`src/core/program_fact_store.py`)
 
 **Architecture (four-store responsibility model — signals.md §7.4.1):**
 - **Raw Evidence Journal** — immutable source events (`journal/*.jsonl`, `vertex_store.sqlite3`)
@@ -2766,7 +2766,7 @@ Freshness reuses the selected program root for configuration, trusted baselines,
 
 **Native parent attribution (RELO-W3.3c):** Gather provenance and the grouped evidence-extraction adapter consume the existing nonempty `native_message_id` as source identity, retaining the adapter's source namespace and legacy message/raw-reference/signal-ID fallbacks when native metadata is absent. Fragment-specific message IDs, raw references, signal IDs, source descriptions and backing approval IDs remain distinct. Grouped extraction preserves both fragments under their native parent; identical extraction remains deduplicated and changed content remains a new revision. This does not change acquisition ID precedence, source-time admission, meeting-action identity or retained evidence. Separate per-fragment evidence rows sharing only a parent canonical ID would collapse in the latest-by-source view and are not introduced or qualified by this change.
 
-Committed prefetch snapshots preserve these new diagnostics and restore their error visibility on consumption; malformed quarantine diagnostics warn and follow existing corrupt-snapshot recovery. This does not requalify legacy cached or historical observations, implement provisional review, prove coverage or change WorkIQ's accepted degraded status. The shared enum parser excludes its default-member metadata from value matching so `none`/`unknown` deserialize to the actual members; invalid-input default behavior is retained.
+Committed prefetch snapshots preserve these new diagnostics and restore their error visibility on consumption; malformed quarantine diagnostics warn and follow existing corrupt-snapshot recovery. A usable committed snapshot whose manifest records `completeness=degraded` and whose payload replays no WorkIQ diagnostic adds one retryable `IntegrationError` (source `workiq`, stage `prefetch`, fixed message "WorkIQ cached snapshot is degraded; acquisition may be incomplete.") through `append_integration_error_once`, or logs the same warning without a sink; the cached signals are still returned and no live retry is made, so a failed acquisition is never reported as clean empty evidence. This does not requalify legacy cached or historical observations, implement provisional review, prove coverage or change WorkIQ's accepted degraded status. The shared enum parser excludes its default-member metadata from value matching so `none`/`unknown` deserialize to the actual members; invalid-input default behavior is retained.
 
 **Staged archive propagation (RELO-W0.43):** ComputeStage passes selected archive context into shared signal readers. RenderStage passes it through health assessment and legacy risk fallback to the actual reality/fact readers. Optional health and legacy-risk reader overrides preserve omitted-keyword and injected-reality behavior. Synthetic consumers must not bind a default archive to hide missing propagation. Existing risk/fallback rules and workspace mappings are unchanged.
 

@@ -830,3 +830,57 @@ def test_cached_non_system_signal_with_budget_marker_remains_ordinary(tmp_path: 
     )
     assert len(restored) == 1 and restored[0].id == "ordinary"
     assert errors == []
+
+
+def _write_cached(programs_root: Path, signals: tuple[Signal, ...], completeness: str) -> None:
+    write_prefetch_snapshot(
+        program_id="samplealpha", channel=WORKIQ_PREFETCH_CHANNEL,
+        payload=workiq_signals_to_payload(signals), watermark=None, completeness=completeness,
+        latency_ms=0, ttl_seconds=3600, programs_root=programs_root, now=_NOW,
+    )
+
+
+@pytest.mark.parametrize("cached", [(), ("ordinary",)], ids=["empty", "partial-evidence"])
+def test_degraded_cached_snapshot_without_diagnostic_is_reported(tmp_path: Path, cached: tuple[str, ...]) -> None:
+    from src.core.models_v2 import IntegrationError
+
+    _write_cached(tmp_path, tuple(_signal(signal_id) for signal_id in cached), "degraded")
+    unrelated = IntegrationError(source="ado", stage="discovery", message="Unrelated ADO failure.", retryable=True)
+    errors: list[IntegrationError] = [unrelated]
+
+    restored = resolve_workiq_signals(
+        program_id="samplealpha", programs_root=tmp_path,
+        live_fetch_fn=lambda: pytest.fail("A degraded committed snapshot is reused, not retried live"),
+        now=_NOW, integration_error_sink=errors,
+    )
+
+    assert [signal.id for signal in restored] == list(cached)
+    assert errors[0] is unrelated
+    assert [(e.source, e.stage, e.retryable) for e in errors[1:]] == [("workiq", "prefetch", True)]
+    assert errors[1].message == "WorkIQ cached snapshot is degraded; acquisition may be incomplete."
+
+
+@pytest.mark.parametrize("completeness", ["complete", "partial"])
+def test_non_degraded_cached_snapshot_adds_no_prefetch_error(tmp_path: Path, completeness: str) -> None:
+    from src.core.models_v2 import IntegrationError
+
+    _write_cached(tmp_path, (_signal("ordinary"),), completeness)
+    errors: list[IntegrationError] = []
+    resolve_workiq_signals(
+        program_id="samplealpha", programs_root=tmp_path,
+        live_fetch_fn=lambda: pytest.fail("The committed snapshot should be used"),
+        now=_NOW, integration_error_sink=errors,
+    )
+    assert errors == []
+
+
+def test_degraded_cached_snapshot_warns_without_error_sink(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _write_cached(tmp_path, (), "degraded")
+    with caplog.at_level("WARNING"):
+        restored = resolve_workiq_signals(
+            program_id="samplealpha", programs_root=tmp_path,
+            live_fetch_fn=lambda: pytest.fail("The committed snapshot should be used"), now=_NOW,
+        )
+    assert restored == ()
+    assert "WorkIQ cached snapshot is degraded; acquisition may be incomplete." in caplog.text
+
