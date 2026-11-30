@@ -278,6 +278,8 @@ def _sync_decision_facts(
 
 
 def _resolve_fact_db_root(programs_root: Path) -> Path | None:
+    if os.environ.get("VERTEX_DB_PATH"):
+        return None
     if programs_root == PROGRAMS_ROOT:
         return None
     if programs_root.name == "programs":

@@ -87,6 +87,21 @@ def test_clutter_and_unrecognized_make_report_dirty(tmp_path: Path) -> None:
     assert s["clean"] is False
 
 
+def test_lock_sidecars_are_classified_as_locks_not_clutter(tmp_path: Path) -> None:
+    program_dir = tmp_path / "locked"
+    program_dir.mkdir()
+    (program_dir / "program.yaml").write_text("schema_version: '3.0'\n", encoding="utf-8")
+    (program_dir / "ledger.capture.lock").write_bytes(b"")
+    (program_dir / "decisions.yaml.lock").write_bytes(b"")
+    report = inventory_program("locked", tmp_path, root_only=True)
+    entries = _by_name(report)
+    assert entries["ledger.capture.lock"]["classification"] == "lock"
+    assert entries["decisions.yaml.lock"]["classification"] == "lock"
+    assert report["summary"]["clutter_count"] == 0
+    assert report["summary"]["unrecognized_count"] == 0
+    assert report["summary"]["clean"] is True
+
+
 def test_clean_program_when_no_clutter_or_unrecognized(tmp_path: Path) -> None:
     program_dir = tmp_path / "clean"
     program_dir.mkdir()

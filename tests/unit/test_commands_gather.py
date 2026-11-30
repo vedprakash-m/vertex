@@ -16078,7 +16078,6 @@ def _fake_kusto_query_executor(query: KustoQuery) -> list[dict[str, object]]:
 def test_gather_program_runs_background_synthesis_for_triggered_workstream(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     monkeypatch.setattr(gather, "PROGRAMS_ROOT", programs_root)
-    monkeypatch.setattr("src.ai.action_extractor.PROGRAMS_ROOT", programs_root)
 
     program = Program(
         schema_version="2.0",
@@ -16148,6 +16147,8 @@ def test_gather_program_runs_background_synthesis_for_triggered_workstream(monke
 
     assert artifacts.background_proposals == 1
     assert calls == [("acme", "acme")]
+    # AI action extraction runs under the selected root, not the process default.
+    assert any((programs_root / "acme" / "runtime" / "context_manifests").iterdir())
 
 
 def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypatch, tmp_path: Path) -> None:

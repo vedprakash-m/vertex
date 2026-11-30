@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Reflects implemented state as of 2026-07-08  
-**Companion docs:** [vertex-prd.md](vertex-prd.md) (requirements), [vertex-tech-spec.md](vertex-tech-spec.md) (technical), `specs/bklg.md` (remaining real-data activation work)
+**Companion docs:** [vertex-prd.md](vertex-prd.md) (requirements), [vertex-tech-spec.md](vertex-tech-spec.md) (technical), `specs/plan.md` (remaining work; the July backlog is archived at `.archive/specs/bklg.md`)
 **Scope:** All visual surfaces for Vertex's currently supported Microsoft TPM-program archetypes — newsletter HTML, condensed daily, deck Markdown, reviewer HTML, Teams Markdown, Adaptive Card JSON draft surfaces, freshness report, CLI terminal output, EML files. Binding for layout, color, typography, spacing, and rendering behavior. Broader TPM/EM/global/non-ADO surface expansion is roadmap, not current scope.
 
 ## Changelog
@@ -1274,7 +1274,7 @@ The channel expected-minimum summary reports completeness unavailable with advis
 
 - **`Storage Retention`** — `ok` until quarterly-history volume accumulates; once ≥8 confirmed issues exist with stale journal partitions, flips to `warn` with the exact `vertex archive-journals --program <prog> --before <week>` remediation.
 - **`Trajectory Storage`, `Program SQLite`, `Reality DB`** — always print path, size, WAL size, `journal_mode`, and `integrity_check`; fact-store warns when DB is not under `~/.vertex/<prog>/`.
-- **`DC-01 Root Cleanliness`** — `warn` when stale `.bak`/`.lock` backups remain at root or unrecognized files are present; `info` when `_spike/` exceeds 50 files. `ok` when the root matches the registered whitelist.
+- **`DC-01 Root Cleanliness`** — `warn` when stale `.bak` backups remain at root or unrecognized files are present (`*.lock` files are persistent lock sidecars and are never reported or suggested for deletion); `info` when `_spike/` exceeds 50 files. `ok` when the root matches the registered whitelist.
 - **`DC-02 Runtime Layout`** — tracks transition of platform-owned files to `runtime/`. During the pre-migration transition window: `info` (pre_migration). After migration: `ok` (clean), `warn` (partial), or `fail` (split-brain — same file at root and `runtime/` simultaneously). Split-brain blocks `confirm` in strict mode. DC-02 also appears in the **default `vertex doctor` report** (post-Phase-1-B) as a non-blocking advisory so operators see the migration state without needing `--storage`.
 - **`DC-03 Docs Directory`** — `warn` when a file in `docs/` matches a platform filename pattern (`*.jsonl`, `*_state.*`, `*_registry.*`); `ok` otherwise. The `docs/` directory is the designated home for one-time human documents (decision records, analysis memos, run logs).
 

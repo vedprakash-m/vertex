@@ -19,7 +19,8 @@ Classifications emitted per root entry:
 * ``recognized``      — in ``ROOT_ENTRIES`` (tier shown: T-1..T-8)
 * ``runtime-artifact``— a T-3 file in ``RUNTIME_ARTIFACTS`` (legacy root vs
   canonical ``runtime/`` location reported — the DC-02 split-brain signal)
-* ``clutter``         — ``*.bak*`` / ``*.lock`` / ``*.cp1252bak`` remnants
+* ``clutter``         — ``*.bak*`` / ``*.cp1252bak`` remnants
+* ``lock``            — a persistent ``*.lock`` sidecar (never clutter)
 * ``marker``          — a dotfile tool marker (recognized or unrecognized)
 * ``unrecognized``    — a root entry not in the taxonomy (flag for review)
 
@@ -77,7 +78,9 @@ _AUTHORED_DIR_NAMES = frozenset(
 # Runtime-artifact legacy filenames → artifact metadata.
 _RUNTIME_BY_FILENAME = {a.filename: a for a in RUNTIME_ARTIFACTS}
 
-_CLUTTER_SUFFIXES = (".bak", ".bak2", ".bak3", ".bak4", ".lock", ".cp1252bak")
+_CLUTTER_SUFFIXES = (".bak", ".bak2", ".bak3", ".bak4", ".cp1252bak")
+# Persistent portalocker sidecars; never clutter (deleting a held one splits locking).
+_LOCK_SIDECAR_SUFFIX = ".lock"
 
 
 def _is_clutter(name: str) -> bool:
@@ -106,6 +109,8 @@ def _classify_root_entry(name: str, *, is_dir: bool) -> tuple[str, str | None, d
         return "recognized", _ROOT_TIER_BY_NAME[name], {}
     if _is_clutter(name):
         return "clutter", None, {}
+    if name.endswith(_LOCK_SIDECAR_SUFFIX) and not is_dir:
+        return "lock", None, {}
     if name.startswith("."):
         return "marker", None, {"recognized": False}
     return "unrecognized", None, {}
