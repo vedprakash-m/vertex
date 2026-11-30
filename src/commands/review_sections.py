@@ -20,7 +20,7 @@ from src.core.exceptions import ConfigError
 from src.core.models import ReviewSection, ReviewState, ReviewStatus
 from src.core.models_v2 import ActionItem, ActionStatus
 from src.core.overrides_store import _resolve_artifact_edition
-from src.core.program_fact_store import load_program_facts, project_action_items
+from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_action_items
 from src.core.reviewer_renderer import ReviewerRenderer, ReviewerTrackedEntryRow, ReviewerVitalityRow
 from src.core.review_status_store import get_review_status_path, load_review_status, save_review_status
 from src.core.snapshot_store import ARCHIVE_ROOT
@@ -481,7 +481,7 @@ def _build_remediation_rows(
     workstream_id = section.section_id.removeprefix("ws:")
     program_facts = load_program_facts(
         program_id,
-        db_root=programs_root.parent,
+        db_root=_resolve_fact_db_root(programs_root),
         programs_root=programs_root,
     )
     active_actions = tuple(

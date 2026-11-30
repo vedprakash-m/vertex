@@ -338,3 +338,37 @@ def test_external_report_preflight_rejects_unsafe_program_roots_before_store_acc
 
     with pytest.raises(ConfigError):
         resolve_report_workspace_roots(programs_root=root)
+
+
+_FACT_DB_RESOLVER_OWNERS = (
+    "src.core.program_fact_store", "src.core.action_tracker", "src.core.claim_tracker",
+    "src.core.decision_register", "src.core.dependency_graph", "src.core.milestone_engine",
+    "src.core.risk_register_engine", "src.core.workstream_documents",
+)
+
+
+@pytest.mark.parametrize("owner", _FACT_DB_RESOLVER_OWNERS)
+def test_default_programs_root_resolves_canonical_fact_database(
+    owner: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+    module = importlib.import_module(owner)
+    from src.core.workspace_paths import PROGRAMS_ROOT
+
+    assert module._resolve_fact_db_root(PROGRAMS_ROOT) is None
+
+
+def test_fact_database_root_is_never_the_bare_programs_parent() -> None:
+    """``db_root=<root>.parent`` resolves ``<root>/<program>/vertex.sqlite3``,
+    a second fact database beside the canonical ``vertex-db/<program>`` store."""
+    offenders = []
+    for path in sorted((_REPO_ROOT / "src").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.keyword) or node.arg != "db_root":
+                continue
+            values = [node.value.values[-1]] if isinstance(node.value, ast.BoolOp) else [node.value]
+            for value in values:
+                if isinstance(value, ast.Attribute) and value.attr == "parent":
+                    offenders.append(f"{path.relative_to(_REPO_ROOT).as_posix()}:{node.value.lineno}")
+    assert offenders == []

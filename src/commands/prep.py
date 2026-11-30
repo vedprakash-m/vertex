@@ -39,6 +39,7 @@ from src.core.models import EditionType
 from src.core.models_v2 import ActionItem, ActionStatus, Assumption, AssumptionStatus, Dependency, RiskStatus
 from src.core.overrides_store import load_overrides
 from src.core.program_fact_store import (
+    _resolve_fact_db_root,
     load_program_facts,
     project_action_items,
     project_assumptions,
@@ -211,7 +212,7 @@ def generate_prep_brief(
     item_urls = _build_item_urls(bundle, items)
     program_facts = load_program_facts(
         resolved_v2.program.id,
-        db_root=resolved_reports_root.parent,
+        db_root=_resolve_fact_db_root(programs_root),
         programs_root=programs_root,
         archive_root=resolved_archive_root,
     )
@@ -657,7 +658,7 @@ def _load_all_cross_program_dependencies(*, programs_root: Path, archive_root: P
             loaded_dependencies = project_dependencies(
                 load_program_facts(
                     program_dir.name,
-                    db_root=programs_root.parent,
+                    db_root=_resolve_fact_db_root(programs_root),
                     programs_root=programs_root,
                     archive_root=archive_root,
                 )
@@ -744,7 +745,7 @@ def _build_prep_assumption_lines(
         for entry in project_assumptions(
             load_program_facts(
                 program_id,
-                db_root=programs_root.parent,
+                db_root=_resolve_fact_db_root(programs_root),
                 programs_root=programs_root,
                 archive_root=archive_root,
                 fact_types=("assumption.entry",),

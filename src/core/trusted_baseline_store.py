@@ -308,6 +308,7 @@ def _append_baseline_trust_event_fact(
     from src.core.fact_sor_state import load_fact_sor_state
     from src.core.program_fact_store import (
         FactPrecedence,
+        _resolve_fact_db_root,
         ProgramFactInput,
         ProgramFactStore,
     )
@@ -330,7 +331,7 @@ def _append_baseline_trust_event_fact(
     # store (D-10 is gated on D-05 parity, which means shadow or primary).
     if sor_state is None or sor_state.mode == "legacy":
         return
-    store = ProgramFactStore(resolved.program.id, db_root=programs_root.parent)
+    store = ProgramFactStore(resolved.program.id, db_root=_resolve_fact_db_root(programs_root))
     store.initialize()
     entity_refs = (
         f"BASELINE_EVENT:{edition}:{issue_number}:{action}:{at.isoformat()}",

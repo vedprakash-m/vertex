@@ -28,7 +28,7 @@ from src.core.policy_evaluator import check_cadence, get_cadence_window
 from src.core.models import Confidence, WorkItem
 from src.core.models_v2 import ActionStatus, MilestoneStatus
 from src.core.risk_dedupe import active_risk_entries
-from src.core.program_fact_store import load_program_facts, project_action_items, project_risk_entries
+from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_action_items, project_risk_entries
 from src.core.rev.health import build_program_effective_completeness
 from src.core.risk_register_engine import assess_risk_staleness
 from src.core.signal_review import signal_is_approved_for_evidence
@@ -484,7 +484,7 @@ def _build_status_risk_register_summary(
     as_of: datetime,
 ) -> str | None:
     try:
-        risks = project_risk_entries(load_program_facts(program_id, db_root=programs_root.parent, programs_root=programs_root))
+        risks = project_risk_entries(load_program_facts(program_id, db_root=_resolve_fact_db_root(programs_root), programs_root=programs_root))
     except ConfigError:
         return (
             "unavailable: risk facts could not be loaded (configuration error; "
@@ -712,7 +712,7 @@ def _build_projected_blocker_count(
         tuple(
             action
             for action in project_action_items(
-                load_program_facts(program_id, db_root=programs_root.parent, programs_root=programs_root)
+                load_program_facts(program_id, db_root=_resolve_fact_db_root(programs_root), programs_root=programs_root)
             )
             if action.status in {ActionStatus.PROPOSED, ActionStatus.OPEN, ActionStatus.IN_PROGRESS}
         ),

@@ -341,8 +341,13 @@ def test_ai_suggest_workstreams_returns_empty_when_ai_disabled() -> None:
     assert suggestions == []
 
 
-def test_ai_suggest_workstreams_does_not_require_unused_onboard_assistant(monkeypatch) -> None:
+def test_ai_suggest_workstreams_does_not_require_unused_onboard_assistant(monkeypatch, tmp_path: Path) -> None:
     import src.commands.setup as setup_mod
+    from src.ai.setup_assistant import SetupAssistant
+
+    monkeypatch.setitem(
+        SetupAssistant.suggest_workstreams_from_description.__kwdefaults__, "programs_root", tmp_path / "programs",
+    )
 
     class _FakeFallbackStructuredClient:
         def __init__(self, **_kwargs) -> None:
@@ -786,16 +791,16 @@ def test_setup_assistant_unknown_concept_returns_message() -> None:
     assert "unobtainium" in result.lower()
 
 
-def test_setup_assistant_suggest_workstreams_empty_without_ai() -> None:
+def test_setup_assistant_suggest_workstreams_empty_without_ai(tmp_path: Path) -> None:
     """SetupAssistant returns empty list when no AI client available."""
     from src.ai.setup_assistant import SetupAssistant
 
     assistant = SetupAssistant()  # no client
-    result = assistant.suggest_workstreams_from_description("Platform reliability newsletter")
+    result = assistant.suggest_workstreams_from_description("Platform reliability newsletter", programs_root=tmp_path / "programs")
     assert isinstance(result, list)
 
 
-def test_setup_assistant_from_environment_does_not_build_ai_helper_when_invocation_ai_disabled(monkeypatch) -> None:
+def test_setup_assistant_from_environment_does_not_build_ai_helper_when_invocation_ai_disabled(monkeypatch, tmp_path: Path) -> None:
     from src.ai.setup_assistant import SetupAssistant
 
     calls = {"count": 0}
@@ -817,10 +822,10 @@ def test_setup_assistant_from_environment_does_not_build_ai_helper_when_invocati
 
     assert calls["count"] == 0
     assert isinstance(assistant, SetupAssistant)
-    assert assistant.suggest_workstreams_from_description("Platform reliability newsletter") == []
+    assert assistant.suggest_workstreams_from_description("Platform reliability newsletter", programs_root=tmp_path / "programs") == []
 
 
-def test_setup_assistant_suggest_workstreams_from_description_does_not_call_ai_when_invocation_ai_disabled(monkeypatch) -> None:
+def test_setup_assistant_suggest_workstreams_from_description_does_not_call_ai_when_invocation_ai_disabled(monkeypatch, tmp_path: Path) -> None:
     from src.ai.setup_assistant import SetupAssistant
 
     calls = {"count": 0}
@@ -834,7 +839,7 @@ def test_setup_assistant_suggest_workstreams_from_description_does_not_call_ai_w
 
     set_ai_mode(AIMode.DISABLED)
     try:
-        result = assistant.suggest_workstreams_from_description("Platform reliability newsletter")
+        result = assistant.suggest_workstreams_from_description("Platform reliability newsletter", programs_root=tmp_path / "programs")
     finally:
         set_ai_mode(AIMode.ACTIVE)
 
@@ -842,7 +847,7 @@ def test_setup_assistant_suggest_workstreams_from_description_does_not_call_ai_w
     assert result == []
 
 
-def test_setup_assistant_suggest_workstreams_from_description_uses_injected_client(monkeypatch) -> None:
+def test_setup_assistant_suggest_workstreams_from_description_uses_injected_client(monkeypatch, tmp_path: Path) -> None:
     from src.ai.setup_assistant import SetupAssistant
 
     class _FakeAIClient:
@@ -879,7 +884,7 @@ def test_setup_assistant_suggest_workstreams_from_description_uses_injected_clie
 
     client = _FakeAIClient()
     assistant = SetupAssistant(client=client)
-    result = assistant.suggest_workstreams_from_description("Storage platform reliability and compliance")
+    result = assistant.suggest_workstreams_from_description("Storage platform reliability and compliance", programs_root=tmp_path / "programs")
 
     assert calls["count"] == 0
     assert len(result) == 1

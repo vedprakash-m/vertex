@@ -160,7 +160,7 @@ def _compaction_authority_check(
     if not db_path.exists():
         return DoctorCheck(
             "Compaction Authority",
-            "pass",
+            "ok",
             "No reality database yet; workspace compaction metrics authority check skipped.",
         )
     metrics_root = programs_root.expanduser().resolve().parent / "knowledge" / "metrics"
@@ -180,7 +180,7 @@ def _compaction_authority_check(
         )
     return DoctorCheck(
         "Compaction Authority",
-        "pass",
+        "ok",
         f"Workspace compaction metrics authority resolved cleanly ({metrics_root}).",
     )
 

@@ -71,6 +71,7 @@ from src.core.models_v2 import ActionItem, ActionStatus, Assumption, AssumptionS
 from src.core.narrative_store import load_narratives
 from src.core.overrides_store import _resolve_artifact_edition, load_overrides
 from src.core.program_fact_store import (
+    _resolve_fact_db_root,
     load_program_facts,
     project_action_items,
     project_assumptions,
@@ -1438,7 +1439,7 @@ def _build_milestone_assessments(
     milestones = project_milestones(
         load_program_facts(
             program_id,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
             programs_root=programs_root,
             archive_root=archive_root,
             fact_types=("milestone.entry",),
@@ -1734,7 +1735,7 @@ def _build_assumption_rows(
     assumptions = project_assumptions(
         load_program_facts(
             program_id,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
             programs_root=programs_root,
             archive_root=archive_root,
             fact_types=("assumption.entry",),

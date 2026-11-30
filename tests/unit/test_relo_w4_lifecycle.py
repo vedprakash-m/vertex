@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from src.core.action_tracker import append_action, load_actions
 from src.core.brief_intervention_store import (
     BriefInterventionStatus,
@@ -381,3 +383,45 @@ def test_explicit_terminal_lifecycle_retains_attribution_when_store_closes(
     events = load_action_lifecycle("acme", "action-1", programs_root=roots)
     assert len(events) == 1
     assert events[0].evidence_refs == ("WI:123",)
+
+
+def _closure_fact(roots: Path, action_id: str):
+    from src.core.program_fact_store import _resolve_fact_db_root
+
+    facts = ProgramFactStore("acme", db_root=_resolve_fact_db_root(roots)).snapshot().facts
+    return next(
+        fact for fact in facts
+        if fact.fact_type == "action.lifecycle" and fact.payload["object_id"] == action_id
+    )
+
+
+@pytest.mark.parametrize("path", ["status_update", "explicit_closure"])
+def test_action_closure_lifecycle_cites_its_journal_status_line(tmp_path: Path, path: str) -> None:
+    """A closure event names the exact actions-journal line that records it."""
+    import hashlib
+
+    from src.core.action_tracker import get_actions_path, update_action_status
+    from src.core.fact_lineage_coverage import has_fact_provenance
+
+    roots = tmp_path / "programs"
+    append_action("acme", _action(), roots)
+    if path == "status_update":
+        update_action_status(
+            "acme", "action-1", ActionStatus.CANCELLED, "Superseded by action-2.",
+            updated_by="owner", updated_at=NOW, programs_root=roots,
+        )
+    else:
+        record_action_lifecycle(
+            "acme", "action-1", LifecycleEventKind.CLOSURE,
+            actor="owner", note="Verified complete.", occurred_at=NOW, programs_root=roots,
+        )
+
+    status_line = next(
+        line for line in get_actions_path("acme", roots).read_text(encoding="utf-8").splitlines()
+        if '"record_type":"status_update"' in line
+    )
+    fact = _closure_fact(roots, "action-1")
+    assert fact.source_hash == hashlib.sha256(status_line.encode()).hexdigest()
+    assert fact.source_document_key == hashlib.sha256(b"actions.jsonl\x1faction-1").hexdigest()
+    assert has_fact_provenance(fact)
+
