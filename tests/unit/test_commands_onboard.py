@@ -138,7 +138,7 @@ class _FakeOnboardAssistant:
         assert organization == "your-org"
         assert project == "One"
         assert api_timeout_seconds == 30
-        return (r"One\Storage\AI",)
+        return (r"Contoso\Platform\AI",)
 
     def suggest_scorecards(
         self,
@@ -159,7 +159,7 @@ class _FakeOnboardAssistant:
         assert edition_type == "detailed"
         assert organization == "your-org"
         assert project == "One"
-        assert area_paths == (r"One\Storage\AI",)
+        assert area_paths == (r"Contoso\Platform\AI",)
         assert work_item_types == ("Feature", "Risk", "Scenario", "Key Result")
         assert excluded_states == ("Removed", "Cut")
         assert date_window_days == 14
@@ -288,7 +288,7 @@ def _rich_cli_inputs() -> list[str]:
         "c",
         "",
         "",
-        r"One\Storage\Demo",
+        r"Contoso\Platform\Demo",
         "",
         "",
         "",
@@ -308,7 +308,7 @@ def _rich_cli_inputs() -> list[str]:
         "1",
         "Platform",
         "platform, core",
-        r"One\Storage\Demo",
+        r"Contoso\Platform\Demo",
         "owner@example.com",
         "backup@example.com",
         "Platform execution lane.",
@@ -374,7 +374,7 @@ def _base_cli_inputs(*, archetype_choice: str) -> list[str]:
         "c",
         "",
         "",
-        r"One\Storage\Demo",
+        r"Contoso\Platform\Demo",
         "",
         "",
         "",
@@ -394,7 +394,7 @@ def _base_cli_inputs(*, archetype_choice: str) -> list[str]:
         "1",
         "Platform",
         "platform, core",
-        r"One\Storage\Demo",
+        r"Contoso\Platform\Demo",
         "owner@example.com",
         "backup@example.com",
         "Platform execution lane.",
@@ -527,7 +527,7 @@ def _seed_existing_v2_edition(
                 "ado": {
                     "organization": "your-org",
                     "project": "One",
-                    "area_paths": [r"One\Storage\Existing"],
+                    "area_paths": [r"Contoso\Platform\Existing"],
                     "work_item_types": ["Feature", "Risk"],
                     "excluded_states": ["Removed"],
                     "date_window_days": 21,
@@ -566,7 +566,7 @@ def _seed_existing_v2_edition(
                         "id": "platform",
                         "name": "Platform",
                         "aliases": ["platform"],
-                        "area_paths": [r"One\Storage\Existing"],
+                        "area_paths": [r"Contoso\Platform\Existing"],
                         "dri_email": "owner@example.com",
                         "alternate_owner": "backup@example.com",
                         "description": "Existing workstream.",
@@ -697,7 +697,7 @@ def _seed_existing_v2_edition(
                     {
                         "id": "platform",
                         "name": "Platform",
-                        "area_paths": [r"One\Storage\Existing"],
+                        "area_paths": [r"Contoso\Platform\Existing"],
                         "programs": [program_id],
                     }
                 ],
@@ -794,7 +794,7 @@ def test_onboard_cli_bootstraps_new_edition(monkeypatch, tmp_path: Path) -> None
     assert bundle.config.edition.name == "demo_newsletter"
     assert bundle.config.edition.type == "detailed"
     assert bundle.config.edition.cadence == "weekly"
-    assert bundle.config.ado.area_paths == (r"One\Storage\Demo",)
+    assert bundle.config.ado.area_paths == (r"Contoso\Platform\Demo",)
     assert bundle.config.scorecards[0].dimensions[0].ado_filter == "area_path contains 'Demo' AND type eq 'Feature'"
     assert bundle.program_context is not None
     assert bundle.program_context.program_name == "Storage Demo"
@@ -1165,7 +1165,7 @@ def test_run_onboard_create_ai_prefills_ado_structure_and_style_suggestions(monk
 
     assert "program.yaml" in readme_text
     assert "issue 7 completed with warnings (exit code 2)." in readme_text
-    assert bundle.config.ado.area_paths == (r"One\Storage\AI",)
+    assert bundle.config.ado.area_paths == (r"Contoso\Platform\AI",)
     assert bundle.config.scorecards[0].name == "Delivery Scorecard"
     assert bundle.config.scorecards[0].dimensions[0].name == "Deployment Velocity"
     assert bundle.config.scorecards[0].dimensions[0].ado_filter == "area_path contains 'AI' AND type eq 'Feature'"
@@ -1754,7 +1754,7 @@ def test_onboard_update_continues_real_created_draft_without_rewriting_history(m
         return (WorkItem(
             id=900001, type="Feature", title="Synthetic delivery check", state="Active",
             assigned_to="Synthetic Owner", assigned_to_email="owner@example.com",
-            area_path=r"One\Storage\Demo", iteration_path=r"One\Synthetic", target_date=None,
+            area_path=r"Contoso\Platform\Demo", iteration_path=r"One\Synthetic", target_date=None,
             risk_level=RiskLevel.UNKNOWN, tags=["Safety"], custom_fields={}, fetched_at=timestamp,
         ),), 0
 
@@ -1891,7 +1891,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
         return WorkItem(
             id=900001, type="Feature", title="Synthetic delivery check", state="Active",
             assigned_to="Synthetic Owner", assigned_to_email="owner@example.com",
-            area_path=r"One\Storage\Demo", iteration_path=r"One\Synthetic", target_date=None,
+            area_path=r"Contoso\Platform\Demo", iteration_path=r"One\Synthetic", target_date=None,
             risk_level=RiskLevel.LOW, tags=["Safety"], custom_fields={}, fetched_at=timestamp,
         )
 

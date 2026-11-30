@@ -79,7 +79,9 @@ def _workstream(workstream_id: str, *query_ids: str) -> Workstream:
 
 
 def _is_icm_query(query: KustoQuery) -> bool:
-    return query.database.strip().lower() == "icmdatawarehouse" or query.cluster.strip().lower().startswith("https://icmcluster.")
+    from src.commands.gather_pipeline.icm_signal_stage import is_icm_query
+
+    return is_icm_query(query)
 
 
 def test_load_kusto_queries_applies_signal_source_scope_but_keeps_icm_queries() -> None:
@@ -88,7 +90,7 @@ def test_load_kusto_queries_applies_signal_source_scope_but_keeps_icm_queries() 
         program=_program(),
         knowledge=_knowledge(
             _kusto_query("velocity-p50"),
-            _kusto_query("icm-active", database="IcMDataWarehouse", cluster="https://icmcluster.kusto.windows.net"),
+            _kusto_query("icm-active", database="IcmIncidents", cluster="https://icm.example.kusto.windows.net"),
         ),
         workstreams=(_workstream("acme", "velocity-p50"),),
         apply_signal_source_scope=True,

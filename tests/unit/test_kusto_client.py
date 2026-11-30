@@ -721,7 +721,7 @@ def test_kusto_client_retries_on_429(monkeypatch) -> None:
         lambda: (FlakyAzureKustoClient, _FakeKcsb, _FakeRequestProperties, _FakeCredential),
     )
 
-    rows = client.execute("https://icmcluster.kusto.windows.net", "IcMDataWarehouse", "Incidents | take 1")
+    rows = client.execute("https://icm.example.kusto.windows.net", "IcmIncidents", "Incidents | take 1")
 
     assert rows == [{"IncidentId": 12345, "Severity": 2}]
     assert sleep_calls == [2.0, 4.0]
@@ -789,8 +789,8 @@ def test_build_live_kusto_query_probe_checks_each_cluster_once(monkeypatch) -> N
             ),
             KustoQuery(
                 id="icm-active",
-                cluster="https://icmcluster.kusto.windows.net",
-                database="IcMDataWarehouse",
+                cluster="https://icm.example.kusto.windows.net",
+                database="IcmIncidents",
                 kql="Incidents | take 1",
                 section="Active Incidents",
                 render_as="table",
@@ -802,7 +802,7 @@ def test_build_live_kusto_query_probe_checks_each_cluster_once(monkeypatch) -> N
     assert failed == frozenset()
     assert calls == [
         ("https://adventure.kusto.windows.net", "ExampleDb4", ".show version"),
-        ("https://icmcluster.kusto.windows.net", "IcMDataWarehouse", ".show version"),
+        ("https://icm.example.kusto.windows.net", "IcmIncidents", ".show version"),
     ]
 
 

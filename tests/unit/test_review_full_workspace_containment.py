@@ -11,6 +11,7 @@ import typer
 from src.commands import review_full
 from src.commands import review_sections
 from src.core.exceptions import ConfigError
+from src.core import workspace_paths
 from src.core.workspace_paths import REPO_ROOT
 
 
@@ -252,6 +253,8 @@ def test_review_context_rejects_checkout_root_before_readers(
         (review_sections, "load_bundle"),
     ):
         monkeypatch.setattr(module, target, _forbidden)
+    # A configured checkout root stays refused; the unconfigured repository default is admitted.
+    monkeypatch.setattr(workspace_paths, "_PROGRAMS_ROOT_CONFIGURED", True)
     with pytest.raises(ConfigError, match="outside installation assets"):
         if entrypoint == "review-full":
             review_full.prepare_review_full_context(

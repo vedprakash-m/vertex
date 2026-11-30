@@ -67,12 +67,12 @@ def test_bound_saved_query_wiql_qualifies_scope_filters_for_work_item_links() ->
         since=None,
         additional_clause=(
             "[System.Title] contains 'deployment' "
-            "and [System.AreaPath] under 'One\\Xstore\\XHealth\\Deployment'"
+            "and [System.AreaPath] under 'Contoso\\Platform\\Deployment'"
         ),
     )
 
     assert "Source.[System.Title] contains 'deployment'" in result
-    assert "Source.[System.AreaPath] under 'One\\Xstore\\XHealth\\Deployment'" in result
+    assert "Source.[System.AreaPath] under 'Contoso\\Platform\\Deployment'" in result
     assert "[System.Links.LinkType] = 'System.LinkTypes.Duplicate-Forward'" in result
     assert "Target.[System.TeamProject] = 'One'" in result
     assert " Source.[System.Links.LinkType]" not in result

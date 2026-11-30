@@ -77,7 +77,7 @@ from src.commands.gather_pipeline.kusto_query_helpers import build_kusto_kpi_sig
 from src.commands.gather_pipeline.kusto_query_helpers import build_kusto_signals as _build_kusto_signals_impl
 from src.commands.gather_pipeline.kusto_query_helpers import record_kusto_query_state as _record_kusto_query_state_impl
 from src.commands.gather_pipeline.icm_signal_stage import build_icm_query_signals as _build_icm_query_signals_impl
-from src.commands.gather_pipeline.icm_signal_stage import build_icm_signals as _build_icm_signals_impl
+from src.commands.gather_pipeline.icm_signal_stage import build_icm_signals as _build_icm_signals_impl, is_icm_query
 from src.commands.gather_pipeline.icm_signal_stage import prefer_agency_icm as _prefer_agency_icm_impl
 from src.commands.gather_pipeline.dependency_stage import _DependencyQueryItems
 from src.commands.gather_pipeline.dependency_stage import build_dependency_signals as _build_dependency_signals_impl
@@ -3183,7 +3183,7 @@ def _record_ado_wiql_query_state(
 
 
 def _is_icm_query(query: KustoQuery) -> bool:
-    return query.database.strip().lower() == "icmdatawarehouse" or query.cluster.strip().lower().startswith("https://icmcluster.")
+    return is_icm_query(query)
 
 
 def _prefer_agency_icm(program: Program) -> bool:

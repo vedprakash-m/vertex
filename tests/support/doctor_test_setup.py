@@ -138,7 +138,7 @@ def build_doctor_source(root: Path) -> Path:
             for identifier in ("icm-active", "icm-mttr"):
                 document["queries"].append(dict(
                     document["queries"][0], id=identifier,
-                    cluster="https://icmcluster.example.kusto.windows.net", database="IcMDataWarehouse",
+                    cluster="https://icm.example.kusto.windows.net", database="IcmIncidents",
                 ))
         elif name == "people_directory":
             document["people"].append({"alias": "backup", "email": "backup@example.com", "display_name": "Backup Author"})

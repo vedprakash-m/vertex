@@ -2328,7 +2328,7 @@ def test_persist_program_fact_snapshot_preserves_human_historical_disposition(
                 },
             ),
             created_by="operator.human_evidence",
-            accepted_by="operator:vemishra",
+            accepted_by="operator:synthetic-reviewer",
             gather_run_id="gather-human-disposition",
         ),
         recorded_at=recorded_at,

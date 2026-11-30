@@ -11,10 +11,8 @@ from src.core.failure_taxonomy import safe_failure_suffix
 from src.core.kusto_client import KustoClient
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_templates import KustoTemplateContext, render_kusto_query
+from src.commands.gather_pipeline.icm_signal_stage import is_icm_query
 from src.core.models_v2 import KustoQuery
-
-
-_ICM_KUSTO_CLUSTER = "https://icmcluster.kusto.windows.net"
 
 
 def run_kusto_doctor(
@@ -263,8 +261,7 @@ def icm_kusto_check(queries: tuple[KustoQuery, ...]) -> DoctorCheck | None:
 
 
 def is_icm_kusto_query(query: KustoQuery) -> bool:
-    cluster = query.cluster.strip().lower().rstrip("/")
-    return cluster == _ICM_KUSTO_CLUSTER.removesuffix("/")
+    return is_icm_query(query)
 
 
 def is_kusto_probe_eligible(query: KustoQuery) -> bool:

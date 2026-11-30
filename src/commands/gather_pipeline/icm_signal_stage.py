@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, time, timezone
 import re
 from typing import Any, Callable, Protocol, TypeGuard
+from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 from src.commands.gather_pipeline.ado_pipeline_stage import _parse_datetime
@@ -418,4 +419,6 @@ def extract_work_item_refs(text: str) -> tuple[str, ...]:
 
 
 def is_icm_query(query: KustoQuery) -> bool:
-    return query.database.strip().lower() == "icmdatawarehouse" or query.cluster.strip().lower().startswith("https://icmcluster.")
+    """An IcM query targets a database or cluster whose name starts with ``icm``."""
+    host = urlsplit(query.cluster.strip().lower()).hostname or ""
+    return query.database.strip().lower().startswith("icm") or host.split(".", 1)[0].startswith("icm")

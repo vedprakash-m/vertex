@@ -69,3 +69,16 @@ def test_allowed_match_does_not_mask_later_secret_match() -> None:
         ],
     )
     assert any("secret" in finding for finding in findings)
+
+
+def test_private_names_are_matched_by_digest_without_plaintext(monkeypatch) -> None:
+    import hashlib
+
+    module = _load_module()
+    monkeypatch.setattr(module, "PRIVATE_NAME_DIGESTS", frozenset({hashlib.sha256(b"zorblaxcodename").hexdigest()}))
+
+    flagged = module.scan_lines("src/example.py", ["status = 'ZorblaxCodename_launch'"])
+    clean = module.scan_lines("src/example.py", ["status = 'ordinary_launch'"])
+
+    assert flagged == ["src/example.py:1: private program name"]
+    assert clean == []

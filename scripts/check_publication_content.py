@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -41,9 +42,21 @@ PII_PATTERNS = (
     re.compile(r"[A-Za-z]:\\\\Users\\\\[^\\\\\\s]+"),
     re.compile(r"(?:packagefeedproxy\.microsoft\.io|(?:ms|ms-feed)-feed-[^/]+\.pkgs\.visualstudio\.com)"),
 )
-PRIVATE_NAME_PATTERN = re.compile(
-    r"\b(?:XPF|xpf|Armada|armada|DDPF|ddpf|KRDMA|krdma|Pilotfish|pilotfish|XStore|xstore)\b"
+# Private program and codename tokens are matched by SHA-256 of the lower-cased
+# token, so this public scanner never spells the names it protects.
+PRIVATE_NAME_DIGESTS = frozenset(
+    {
+        "566020fc1376b2c940e9fc71d0c465d39e82fd145682f2256d1d678efeb99c7a",
+        "f55121c29d0ca6ef7af7d7b03bc4670d559fd04325ede332f152619b57899c95",
+        "41d9e2321b704b81620f6697fb78683973e52c0d7276a27f4c7cb124eb270ec8",
+        "2450390502ae370649ec82ef367a588fed70949a081542dac641e9668f93bad1",
+        "f0cb0ee9a455ea369487daf77a1bf7bb2718e529c039e117db0c8b949669c4ad",
+        "39646ebb99158be06bf43cb4f3b11598c1363945c375a0d5e79fc4163c65c448",
+        "c50a025863dcef5a97a7b42eaf2745d9dba0da7f058b41cd873e3d6f9984f4e4",
+        "62d90e3a2a07f51a7549e7eb989af2a8442b3b506837be5321abe91fa9772c10",
+    }
 )
+NAME_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9]+")
 BINARY_SUFFIXES = {
     ".png",
     ".jpg",
@@ -116,7 +129,8 @@ def scan_lines(path: str, lines: Iterable[str]) -> list[str]:
     for line_number, line in enumerate(lines, start=1):
         if any(
             not _is_allowed_match(match)
-            for match in PRIVATE_NAME_PATTERN.finditer(line)
+            for match in NAME_TOKEN_PATTERN.finditer(line)
+            if hashlib.sha256(match.group(0).lower().encode()).hexdigest() in PRIVATE_NAME_DIGESTS
         ):
             findings.append(f"{path}:{line_number}: private program name")
         for pattern in SECRET_PATTERNS:

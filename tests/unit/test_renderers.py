@@ -1187,7 +1187,7 @@ def test_renderers_group_fleet_parity_kusto_sections_once() -> None:
         title="Fleet Parity",
         query_id="acme-fabric-parity-gap-count",
         render_mode="metric_highlight",
-        source_label="1es/AzureDevOps",
+        source_label="ci/AzureDevOps",
         confidence="medium",
         columns=("OpenFabricParityGaps",),
         rows=(),

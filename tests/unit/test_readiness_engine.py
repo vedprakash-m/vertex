@@ -273,7 +273,7 @@ def test_nova_readiness_config_covers_full_default_rd_gate_series() -> None:
   ]
   assert [dimension.id for dimension in config.dimensions[8:]] == [
     "recent_incident_learning",
-    "xstore_launch_risk",
+    "platform_launch_risk",
     "exd_pilot_readiness_risk",
   ]
   assert {

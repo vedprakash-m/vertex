@@ -57,7 +57,7 @@ def test_onboard_assistant_suggest_area_paths_uses_ado_search() -> None:
     assistant = OnboardAssistant(
         client=_FakeAIClient("{}"),
         ado_client_factory=lambda organization, project, timeout: _FakeADOClient(
-            suggestions=(r"One\Storage\Demo", r"One\Storage\Demo\Platform")
+            suggestions=(r"Contoso\Platform\Demo", r"Contoso\Platform\Demo\Platform")
         ),
     )
 
@@ -68,7 +68,7 @@ def test_onboard_assistant_suggest_area_paths_uses_ado_search() -> None:
         api_timeout_seconds=30,
     )
 
-    assert area_paths == (r"One\Storage\Demo", r"One\Storage\Demo\Platform")
+    assert area_paths == (r"Contoso\Platform\Demo", r"Contoso\Platform\Demo\Platform")
 
 
 def test_onboard_assistant_suggest_scorecards_parses_json_output(tmp_path: Path) -> None:
@@ -98,7 +98,7 @@ def test_onboard_assistant_suggest_scorecards_parses_json_output(tmp_path: Path)
     assistant = OnboardAssistant(
         client=client,
         ado_client_factory=lambda organization, project, timeout: _FakeADOClient(
-            suggestions=(r"One\Storage\Demo",),
+            suggestions=(r"Contoso\Platform\Demo",),
             sample_items=[
                 {"WorkItemId": "101", "Title": "Cache warmup safeguard", "WorkItemType": "Feature", "State": "Active"}
             ],
@@ -112,7 +112,7 @@ def test_onboard_assistant_suggest_scorecards_parses_json_output(tmp_path: Path)
         edition_type="detailed",
         organization="your-org",
         project="One",
-        area_paths=(r"One\Storage\Demo",),
+        area_paths=(r"Contoso\Platform\Demo",),
         work_item_types=("Feature", "Risk"),
         excluded_states=("Removed",),
         date_window_days=14,
@@ -212,7 +212,7 @@ def test_onboard_assistant_rejects_non_object_scorecard_suggestion(tmp_path: Pat
             edition_type="detailed",
             organization="your-org",
             project="One",
-            area_paths=(r"One\Storage\Demo",),
+            area_paths=(r"Contoso\Platform\Demo",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -236,7 +236,7 @@ def test_onboard_assistant_rejects_non_list_dimensions(tmp_path: Path) -> None:
             edition_type="detailed",
             organization="your-org",
             project="One",
-            area_paths=(r"One\Storage\Demo",),
+            area_paths=(r"Contoso\Platform\Demo",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -258,7 +258,7 @@ def test_onboard_assistant_rejects_missing_dimensions_list(tmp_path: Path) -> No
             edition_type="detailed",
             organization="your-org",
             project="One",
-            area_paths=(r"One\Storage\Demo",),
+            area_paths=(r"Contoso\Platform\Demo",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -282,7 +282,7 @@ def test_onboard_assistant_rejects_dimension_missing_ado_filter(tmp_path: Path) 
             edition_type="detailed",
             organization="your-org",
             project="One",
-            area_paths=(r"One\Storage\Demo",),
+            area_paths=(r"Contoso\Platform\Demo",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -339,7 +339,7 @@ def test_onboard_assistant_rejects_missing_scorecards_array(tmp_path: Path) -> N
             edition_type="detailed",
             organization="your-org",
             project="One",
-            area_paths=(r"One\Storage\Demo",),
+            area_paths=(r"Contoso\Platform\Demo",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -469,7 +469,7 @@ def test_onboard_assistant_from_environment_returns_empty_suggestions_when_ai_di
             edition_type="detailed",
             organization="contoso",
             project="storage",
-            area_paths=(r"One\Storage\Demo",),
+            area_paths=(r"Contoso\Platform\Demo",),
             work_item_types=("Feature",),
             excluded_states=("Closed",),
             date_window_days=14,

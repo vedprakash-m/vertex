@@ -16,6 +16,6 @@ Return a JSON object with key "program_structure" containing:
 Rules:
   - Every provided area path must appear in exactly one workstream
   - Do not invent area paths not in the input list
-  - Prefer grouping by the 3rd path component (e.g., One\Storage\Compliance → "Compliance")
+  - Prefer grouping by the 3rd path component (e.g., Contoso\Platform\Compliance → "Compliance")
   - If paths are too diverse to group meaningfully, create a "General" workstream
   - Return valid JSON only, no markdown fencing

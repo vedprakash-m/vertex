@@ -15680,8 +15680,8 @@ def test_gather_program_appends_icm_signals_and_auto_reviews_them(monkeypatch, t
         golden_queries=(
             KustoQuery(
                 id="icm-active",
-                cluster="https://icmcluster.example.kusto.windows.net",
-                database="IcMDataWarehouse",
+                cluster="https://icm.example.kusto.windows.net",
+                database="IcmIncidents",
                 kql="Incidents | take 1",
                 section="Active Incidents",
                 render_as="table",
