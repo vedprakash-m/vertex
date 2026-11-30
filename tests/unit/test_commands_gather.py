@@ -16078,6 +16078,7 @@ def _fake_kusto_query_executor(query: KustoQuery) -> list[dict[str, object]]:
 def test_gather_program_runs_background_synthesis_for_triggered_workstream(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     monkeypatch.setattr(gather, "PROGRAMS_ROOT", programs_root)
+    monkeypatch.setattr("src.ai.action_extractor.PROGRAMS_ROOT", programs_root)
 
     program = Program(
         schema_version="2.0",

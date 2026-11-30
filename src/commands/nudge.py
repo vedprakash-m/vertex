@@ -78,7 +78,7 @@ from src.core.communication_budget import (
     assert_nudge_communication_budget,
 )
 from src.core.people_enrichment import maybe_alert_enrichment_due
-from src.core.program_fact_store import append_nudge_event
+from src.core.program_fact_store import _resolve_fact_db_root, append_nudge_event
 from src.core.program_reality import ProgramReality
 from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 from src.core.workstream_registry import load_authored_workstream_registry
@@ -960,7 +960,7 @@ def _orchestrate(
                         "item_ids": [r.work_item_id for sec in sections for grp in sec.groups for r in grp.rows],
                     },
                     recorded_at=now_utc,
-                    db_root=programs_root.parent,
+                    db_root=_resolve_fact_db_root(programs_root),
                 )
             except Exception as exc:
                 warnings_list.append(f"Fact-store nudge.generated write failed: {exc}")
@@ -1337,7 +1337,7 @@ def _cmd_approve_draft(
                 "audience": audience_manifest,
             },
             recorded_at=approved_at,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
         )
     except Exception as exc:
         typer.echo(f"WARNING: nudge fact write failed during draft approval: {exc}", err=True)
@@ -1504,7 +1504,7 @@ def _cmd_mark_sent(
                 "audience": audience_manifest,
             },
             recorded_at=now_utc,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
         )
     except Exception as exc:
         typer.echo(f"WARNING: nudge fact write failed during mark-sent: {exc}", err=True)
@@ -1620,7 +1620,7 @@ def _cmd_import_sent(
                 "audience": audience_manifest,
             },
             recorded_at=now_utc,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
         )
     except Exception as exc:
         typer.echo(f"WARNING: nudge fact write failed during import-sent: {exc}", err=True)

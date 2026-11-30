@@ -71,7 +71,7 @@ def test_onboard_assistant_suggest_area_paths_uses_ado_search() -> None:
     assert area_paths == (r"One\Storage\Demo", r"One\Storage\Demo\Platform")
 
 
-def test_onboard_assistant_suggest_scorecards_parses_json_output() -> None:
+def test_onboard_assistant_suggest_scorecards_parses_json_output(tmp_path: Path) -> None:
     client = _FakeAIClient(
         """
         {
@@ -117,6 +117,7 @@ def test_onboard_assistant_suggest_scorecards_parses_json_output() -> None:
         excluded_states=("Removed",),
         date_window_days=14,
         api_timeout_seconds=30,
+        programs_root=tmp_path / "programs",
     )
 
     assert suggestions.prompt_version == "onboard_structure_assistant.v1"
@@ -127,7 +128,7 @@ def test_onboard_assistant_suggest_scorecards_parses_json_output() -> None:
     assert client.last_system is not None and "Cache warmup safeguard" in client.last_system
 
 
-def test_onboard_assistant_analyze_style_sample_parses_json_output() -> None:
+def test_onboard_assistant_analyze_style_sample_parses_json_output(tmp_path: Path) -> None:
     client = _FakeAIClient(
         """
         {
@@ -149,7 +150,8 @@ def test_onboard_assistant_analyze_style_sample_parses_json_output() -> None:
     assistant = OnboardAssistant(client=client)
 
     suggestions = assistant.analyze_style_sample(
-        "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness."
+        "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness.",
+        programs_root=tmp_path / "programs",
     )
 
     assert suggestions.prompt_version == "onboard_style_assistant.v1"
@@ -162,7 +164,7 @@ def test_onboard_assistant_analyze_style_sample_parses_json_output() -> None:
     assert client.last_prompt_version == "onboard_style_assistant.v1"
 
 
-def test_onboard_assistant_rejects_injected_style_text() -> None:
+def test_onboard_assistant_rejects_injected_style_text(tmp_path: Path) -> None:
     client = _FakeAIClient(
         """
         {
@@ -184,19 +186,20 @@ def test_onboard_assistant_rejects_injected_style_text() -> None:
 
     with pytest.raises(OnboardAssistantError, match="safety pipeline"):
         assistant.analyze_style_sample(
-            "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness."
+            "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness.",
+            programs_root=tmp_path / "programs",
         )
     assert client.last_system is not None and "Vertex onboarding" in client.last_system
 
 
-def test_onboard_assistant_rejects_invalid_json() -> None:
+def test_onboard_assistant_rejects_invalid_json(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient("not-json"))
 
     with pytest.raises(OnboardAssistantError, match="invalid JSON"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_rejects_non_object_scorecard_suggestion() -> None:
+def test_onboard_assistant_rejects_non_object_scorecard_suggestion(tmp_path: Path) -> None:
     assistant = OnboardAssistant(
         client=_FakeAIClient('{"scorecards": ["bad-scorecard"]}'),
         ado_client_factory=lambda organization, project, timeout: _FakeADOClient(suggestions=()),
@@ -214,10 +217,11 @@ def test_onboard_assistant_rejects_non_object_scorecard_suggestion() -> None:
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_onboard_assistant_rejects_non_list_dimensions() -> None:
+def test_onboard_assistant_rejects_non_list_dimensions(tmp_path: Path) -> None:
     assistant = OnboardAssistant(
         client=_FakeAIClient(
             '{"scorecards": [{"name": "Delivery Scorecard", "dimensions": "bad-dimensions"}]}'
@@ -237,10 +241,11 @@ def test_onboard_assistant_rejects_non_list_dimensions() -> None:
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_onboard_assistant_rejects_missing_dimensions_list() -> None:
+def test_onboard_assistant_rejects_missing_dimensions_list(tmp_path: Path) -> None:
     assistant = OnboardAssistant(
         client=_FakeAIClient('{"scorecards": [{"name": "Delivery Scorecard"}]}'),
         ado_client_factory=lambda organization, project, timeout: _FakeADOClient(suggestions=()),
@@ -258,10 +263,11 @@ def test_onboard_assistant_rejects_missing_dimensions_list() -> None:
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_onboard_assistant_rejects_dimension_missing_ado_filter() -> None:
+def test_onboard_assistant_rejects_dimension_missing_ado_filter(tmp_path: Path) -> None:
     assistant = OnboardAssistant(
         client=_FakeAIClient(
             '{"scorecards": [{"name": "Delivery Scorecard", "dimensions": [{"name": "Deployment Velocity"}]}]}'
@@ -281,45 +287,46 @@ def test_onboard_assistant_rejects_dimension_missing_ado_filter() -> None:
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_onboard_assistant_rejects_non_object_risk_framing() -> None:
+def test_onboard_assistant_rejects_non_object_risk_framing(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient('{"risk_framing": "bad-risk-framing", "preferred_patterns": []}'))
 
     with pytest.raises(OnboardAssistantError, match="risk_framing must be an object when provided"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_rejects_non_list_preferred_patterns() -> None:
+def test_onboard_assistant_rejects_non_list_preferred_patterns(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient('{"risk_framing": {}, "preferred_patterns": "bad-patterns"}'))
 
     with pytest.raises(OnboardAssistantError, match="preferred_patterns must be a list when provided"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_rejects_non_string_preferred_pattern_entry() -> None:
+def test_onboard_assistant_rejects_non_string_preferred_pattern_entry(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient('{"risk_framing": {}, "preferred_patterns": [123]}'))
 
     with pytest.raises(OnboardAssistantError, match="preferred_patterns must contain strings only"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_rejects_non_string_voice() -> None:
+def test_onboard_assistant_rejects_non_string_voice(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient('{"voice": 123, "risk_framing": {}, "preferred_patterns": []}'))
 
     with pytest.raises(OnboardAssistantError, match=r"voice must be a non-empty string when provided"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_rejects_blank_risk_framing_stuck() -> None:
+def test_onboard_assistant_rejects_blank_risk_framing_stuck(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient('{"risk_framing": {"stuck": "   "}, "preferred_patterns": []}'))
 
     with pytest.raises(OnboardAssistantError, match=r"risk_framing\.stuck must be a non-empty string when provided"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_rejects_missing_scorecards_array() -> None:
+def test_onboard_assistant_rejects_missing_scorecards_array(tmp_path: Path) -> None:
     assistant = OnboardAssistant(
         client=_FakeAIClient('{}'),
         ado_client_factory=lambda organization, project, timeout: _FakeADOClient(suggestions=()),
@@ -337,17 +344,18 @@ def test_onboard_assistant_rejects_missing_scorecards_array() -> None:
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_onboard_assistant_rejects_missing_preferred_patterns_list() -> None:
+def test_onboard_assistant_rejects_missing_preferred_patterns_list(tmp_path: Path) -> None:
     assistant = OnboardAssistant(client=_FakeAIClient('{"risk_framing": {}}'))
 
     with pytest.raises(OnboardAssistantError, match="must return preferred_patterns as a list"):
-        assistant.analyze_style_sample("A sample paragraph")
+        assistant.analyze_style_sample("A sample paragraph", programs_root=tmp_path / "programs")
 
 
-def test_onboard_assistant_from_environment_falls_back_to_backup_deployment(monkeypatch) -> None:
+def test_onboard_assistant_from_environment_falls_back_to_backup_deployment(monkeypatch, tmp_path: Path) -> None:
     attempts: list[str] = []
 
     class _RuntimeAIClient:
@@ -383,7 +391,8 @@ def test_onboard_assistant_from_environment_falls_back_to_backup_deployment(monk
 
     assistant = OnboardAssistant.from_environment()
     suggestions = assistant.analyze_style_sample(
-        "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness."
+        "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness.",
+        programs_root=tmp_path / "programs",
     )
 
     assert suggestions.voice == "Confident but honest."
@@ -438,14 +447,15 @@ def test_onboard_assistant_from_environment_passes_trace_context_to_runtime_clie
 
     assistant = OnboardAssistant.from_environment(trace_context=trace_context)
     suggestions = assistant.analyze_style_sample(
-        "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness."
+        "Velocity improved from 62% to 81%, but EXGATE remains the gating risk for ramp readiness.",
+        programs_root=tmp_path / "programs",
     )
 
     assert suggestions.voice == "Confident but honest."
     assert seen_trace_contexts == [trace_context]
 
 
-def test_onboard_assistant_from_environment_returns_empty_suggestions_when_ai_disabled(monkeypatch) -> None:
+def test_onboard_assistant_from_environment_returns_empty_suggestions_when_ai_disabled(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         "src.ai.onboard_assistant.FallbackStructuredClient",
         lambda **_kwargs: (_ for _ in ()).throw(AssertionError("FallbackStructuredClient should not be constructed")),
@@ -464,8 +474,9 @@ def test_onboard_assistant_from_environment_returns_empty_suggestions_when_ai_di
             excluded_states=("Closed",),
             date_window_days=14,
             api_timeout_seconds=30,
+            programs_root=tmp_path / "programs",
         )
-        style = assistant.analyze_style_sample("Velocity improved from 62% to 81%.")
+        style = assistant.analyze_style_sample("Velocity improved from 62% to 81%.", programs_root=tmp_path / "programs")
     finally:
         set_ai_mode(AIMode.ACTIVE)
 

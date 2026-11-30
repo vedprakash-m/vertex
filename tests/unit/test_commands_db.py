@@ -980,7 +980,7 @@ def test_storage_doctor_warns_when_external_workspace_lacks_compaction_metrics_a
     assert check.status == "warn"
     assert "knowledge/metrics" in check.detail.replace("\\", "/")
 
-    # Malformed YAML -> warn; valid YAML -> pass; absent DB -> pass
+    # Malformed YAML -> warn; valid YAML -> ok; absent DB -> ok
     bad_metrics = ws / "knowledge" / "metrics"
     bad_metrics.mkdir(parents=True, exist_ok=True)
     bad_yaml = bad_metrics / "broken.yaml"
@@ -1006,7 +1006,7 @@ def test_storage_doctor_warns_when_external_workspace_lacks_compaction_metrics_a
         reality_db_root=ws / "vertex-db",
     )
     valid_check = next(item for item in valid_report.checks if item.label == "Compaction Authority")
-    assert valid_check.status == "pass"
+    assert valid_check.status == "ok"
 
     no_db_report = run_storage_doctor(
         edition_name=EDITION_NAME,
@@ -1016,5 +1016,5 @@ def test_storage_doctor_warns_when_external_workspace_lacks_compaction_metrics_a
         reality_db_root=ws / "empty-vertex-db",
     )
     no_db_check = next(item for item in no_db_report.checks if item.label == "Compaction Authority")
-    assert no_db_check.status == "pass"
+    assert no_db_check.status == "ok"
 

@@ -17,7 +17,7 @@ from src.core.hypothesis_models import AssertionOperator, Hypothesis, Hypothesis
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.models_v2 import Milestone
 from src.core.models_v2 import Assumption, AssumptionStatus, ClaimEntry, KustoQuery
-from src.core.program_fact_store import load_program_facts, project_assumptions, project_milestones
+from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_assumptions, project_milestones
 from src.core.reality_store import RealityStore
 from src.core.source_models import SourceKind, SourceRef
 
@@ -76,7 +76,7 @@ def bootstrap_command(
                 for entry in project_assumptions(
                     load_program_facts(
                         program_id,
-                        db_root=resolved_programs_root.parent,
+                        db_root=_resolve_fact_db_root(resolved_programs_root),
                         programs_root=resolved_programs_root,
                         fact_types=("assumption.entry",),
                     )
@@ -91,7 +91,7 @@ def bootstrap_command(
             project_milestones(
                 load_program_facts(
                     program_id,
-                    db_root=resolved_programs_root.parent,
+                    db_root=_resolve_fact_db_root(resolved_programs_root),
                     programs_root=resolved_programs_root,
                     fact_types=("milestone.entry",),
                 )

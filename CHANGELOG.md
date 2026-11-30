@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-29
+
+| Feature | Change |
+|---|---|
+| Canonical fact database root | Route every fact-store `db_root` through `_resolve_fact_db_root(programs_root)` instead of `programs_root.parent`, and add the default-root check to the `workstream_documents` resolver. Default-root freshness, prep, status, nudge, meeting-close, owner-pack, review, facts, onboard, bootstrap, hypothesis, context-gap solicitation and trusted-baseline paths no longer read or write a second `<root>/<program>/vertex.sqlite3` beside `vertex-db/<program>/`. Test sandboxes keep their existing resolution; explicit external roots retain a documented limitation. |
+| Storage doctor compaction status | `Compaction Authority` reported the undefined status `pass`, so `vertex doctor --storage` raised `KeyError` while printing for any program with a reality database. It now reports `ok`. |
+| Test isolation from the repository programs root | Learning-distiller, onboard-assistant, setup-assistant, AI-proposal CLI and gather background-synthesis tests now write only under `tmp_path`; they previously created synthetic `programs/acme`, `programs/unbound` and `vertex-db/acme` entries in the repository, where operating programs now live. |
+| Action closure provenance | Action closure lifecycle facts now cite their exact actions-journal status line (`source_hash`, `source_document_key`), so closures recorded through status updates or explicit closure events count as lineaged. Other lifecycle writers are unchanged. |
+| Repository-backed program homes | Document the owner decision that the operating programs use the gitignored default `programs/`, `vertex-db/`, `knowledge/` and `reports/` paths, and backfill saved-query `WorkItemLinks` scope qualification and the versioned ADO relation inventory into the Technical Specification. |
+
+Modified files: `src/commands/bootstrap.py`, `src/commands/facts.py`, `src/commands/freshness.py`, `src/commands/hypothesis.py`, `src/commands/meeting_close.py`, `src/commands/nudge.py`, `src/commands/onboard.py`, `src/commands/owner_pack.py`, `src/commands/prep.py`, `src/commands/review_full.py`, `src/commands/review_sections.py`, `src/commands/status.py`, `src/core/context_gap_solicitation.py`, `src/core/trusted_baseline_store.py`, `src/core/workstream_documents.py`, `src/commands/doctor_checks/storage_checks.py`, `src/core/action_tracker.py`, `src/core/risk_register_engine.py`, `specs/vertex-tech-spec.md`. Tests: `tests/contracts/test_workspace_root_authority.py`, `tests/unit/test_relo_w4_lifecycle.py`, `tests/unit/test_commands_db.py`, `tests/unit/test_ai_learning_distiller.py`, `tests/unit/test_ai_onboard_assistant.py`, `tests/unit/test_commands_ai_proposals.py`, `tests/unit/test_commands_gather.py`, `tests/unit/test_commands_setup.py`.
+
 ## 2026-11-27
 
 | Feature | Change |

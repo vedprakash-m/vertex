@@ -566,6 +566,8 @@ def _write_lifecycle_event(
     evidence_refs: tuple[str, ...],
     occurred_at: datetime,
     programs_root: Path,
+    source_document_key: str | None = None,
+    source_hash: str | None = None,
 ) -> LifecycleEvent:
     from src.core.program_fact_store import FactPrecedence, ProgramFactInput, ProgramFactStore
     if occurred_at.utcoffset() is None:
@@ -593,6 +595,8 @@ def _write_lifecycle_event(
             valid_from=occurred_at,
             natural_key=f"{fact_type}:{object_id}:{occurred_at.isoformat()}:{kind.value}",
             created_by=f"vertex.{fact_type}.lifecycle",
+            source_document_key=source_document_key,
+            source_hash=source_hash,
         ),
         recorded_at=occurred_at,
     )

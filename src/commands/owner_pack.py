@@ -32,7 +32,7 @@ from src.core.milestone_engine import (
 from src.core.models import WorkItem
 from src.core.models_v2 import ActionStatus, Program, VitalityAggregate, Workstream
 from src.core.owner_pack import OwnerPack, OwnerPackCalibrationSummary, OwnerPackMilestoneContribution, OwnerPackVitalitySummary, build_owner_pack, get_owner_pack_output_path, validate_owner_pack_editorial, write_owner_pack
-from src.core.program_fact_store import load_program_facts, project_action_items, project_assumptions, project_milestones, project_risk_entries
+from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_action_items, project_assumptions, project_milestones, project_risk_entries
 from src.core.query_builder import ODataFilter
 from src.core.store_factory import build_trajectory_store_for_program_id
 from src.core.telemetry_summary import build_program_telemetry_summary
@@ -51,7 +51,7 @@ def _load_current_assumptions(program_id: str, *, programs_root: Path):
     return project_assumptions(
         load_program_facts(
             program_id,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
             programs_root=programs_root,
             fact_types=("assumption.entry",),
         )
@@ -65,7 +65,7 @@ def _load_current_milestones(program_id: str, *, programs_root: Path):
     return project_milestones(
         load_program_facts(
             program_id,
-            db_root=programs_root.parent,
+            db_root=_resolve_fact_db_root(programs_root),
             programs_root=programs_root,
             fact_types=("milestone.entry",),
         )
@@ -470,7 +470,7 @@ def generate_owner_pack(
         programs_root=resolved_programs_root,
         owner_alias=owner_alias,
     )
-    program_facts = load_program_facts(program_id, db_root=resolved_programs_root.parent, programs_root=resolved_programs_root)
+    program_facts = load_program_facts(program_id, db_root=_resolve_fact_db_root(resolved_programs_root), programs_root=resolved_programs_root)
     open_actions = tuple(
         action
         for action in project_action_items(program_facts)

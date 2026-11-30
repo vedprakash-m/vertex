@@ -29,7 +29,7 @@ from src.core.hypothesis_models import (
 from src.core.metric_models import MetricObservation
 from src.core.journal import PROGRAMS_ROOT
 from src.core.models_v2 import Assumption, AssumptionStatus
-from src.core.program_fact_store import load_program_facts, project_assumptions
+from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_assumptions
 from src.core.reality_store import RealityStore
 from src.core.source_models import SourceKind, SourceRef
 
@@ -764,7 +764,7 @@ def _resolve_assumption(program_id: str, assumption_id: str, *, programs_root: P
             for entry in project_assumptions(
                 load_program_facts(
                     program_id,
-                    db_root=resolved_programs_root.parent,
+                    db_root=_resolve_fact_db_root(resolved_programs_root),
                     programs_root=resolved_programs_root,
                     fact_types=("assumption.entry",),
                 )

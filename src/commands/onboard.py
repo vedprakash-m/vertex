@@ -32,6 +32,7 @@ from src.core.people_registry_writer import (
 )
 from src.core.policy_evaluator import build_default_escalation_rules_document
 from src.core.program_fact_store import (
+    _resolve_fact_db_root,
     load_current_workstreams,
     load_program_facts,
     project_assumptions,
@@ -1837,7 +1838,7 @@ def _ensure_dependencies_migration(program_id: str, paths: OnboardPaths) -> None
     dependencies = project_dependencies(
         load_program_facts(
             program_id,
-            db_root=paths.programs_root.parent,
+            db_root=_resolve_fact_db_root(paths.programs_root),
             programs_root=paths.programs_root,
             fact_types=("dependency.link",),
         )
@@ -1862,7 +1863,7 @@ def _ensure_assumption_seed(program_id: str, program_document: dict[str, Any], p
         project_assumptions(
             load_program_facts(
                 program_id,
-                db_root=paths.programs_root.parent,
+                db_root=_resolve_fact_db_root(paths.programs_root),
                 programs_root=paths.programs_root,
                 fact_types=("assumption.entry",),
             )

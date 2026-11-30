@@ -31,7 +31,7 @@ from src.core.models_v2 import ActionStatus
 from src.core.narrative_store import build_workstream_narrative_history, load_narratives
 from src.core.notification_state_store import ConfirmedNotification, append_confirmed_notify_run, load_latest_notification_state
 from src.core.models import Comment, DRISummary, EditionType, FreshnessReport, NotifyPreview, Revision, ReviewStatus, RiskLevel, Snapshot, WorkItem
-from src.core.program_fact_store import ProgramFactSnapshot, load_program_facts, project_action_items, project_milestones
+from src.core.program_fact_store import _resolve_fact_db_root, ProgramFactSnapshot, load_program_facts, project_action_items, project_milestones
 from src.core.quality_matrix_engine import SliceQualityRecord, build_quality_matrix
 from src.core.review_status_store import load_review_status
 from src.core.ncfl_proposal_store import conflicting_pending_proposals, load_proposals, stale_pending_proposals
@@ -480,7 +480,7 @@ def generate_freshness_report(
         program_facts=(
             load_program_facts(
                 resolved.paths.program_id,
-                db_root=resolved_programs_root.parent,
+                db_root=_resolve_fact_db_root(resolved_programs_root),
                 programs_root=resolved_programs_root,
                 archive_root=resolved_archive_root,
             )
@@ -1060,7 +1060,7 @@ def _build_action_summary_lines(
         return ()
     resolved_program_facts = program_facts or load_program_facts(
         program_id,
-        db_root=programs_root.parent,
+        db_root=_resolve_fact_db_root(programs_root),
         programs_root=programs_root,
         archive_root=archive_root,
     )

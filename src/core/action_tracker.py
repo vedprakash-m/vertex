@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -126,13 +127,28 @@ def record_action_lifecycle(
     )
     if current is None:
         raise StateError(f"Unknown action '{action_id}' for program '{program_id}'.")
+    actor = str(kwargs.pop("actor"))
+    note = kwargs.pop("note", None)
+    occurred_at = kwargs.pop("occurred_at", None) or datetime.now(timezone.utc)
+    provenance = (
+        _status_update_provenance(
+            program_id,
+            ActionStatusUpdate(
+                action_id=action_id, new_status=ActionStatus.DONE, updated_at=occurred_at,
+                updated_by=actor, note=note,
+            ),
+            roots,
+        )
+        if kind is LifecycleEventKind.CLOSURE else {}
+    )
     event = _write_lifecycle_event(
-        program_id, "action.lifecycle", action_id, kind, actor=str(kwargs.pop("actor")),
-        note=kwargs.pop("note", None), effective=kwargs.pop("effective", None),
+        program_id, "action.lifecycle", action_id, kind, actor=actor,
+        note=note, effective=kwargs.pop("effective", None),
         next_review_at=kwargs.pop("next_review_at", None),
         evidence_refs=tuple(kwargs.pop("evidence_refs", ())),
-        occurred_at=kwargs.pop("occurred_at", None) or datetime.now(timezone.utc),
+        occurred_at=occurred_at,
         programs_root=roots,
+        **provenance,
     )
     if kind is LifecycleEventKind.CLOSURE:
         update_action_status(
@@ -317,9 +333,10 @@ def update_action_status(
             evidence_refs=(),
             occurred_at=update.updated_at,
             programs_root=programs_root,
+            **_status_update_provenance(program_id, update, programs_root),
         )
     target = get_actions_path(program_id, programs_root)
-    payload = json.dumps(_status_update_to_record(update), separators=(",", ":")) + os.linesep
+    payload = _status_update_line(update) + os.linesep
     append_jsonl_line(target, payload, max_bytes=_ACTIONS_MAX_BYTES)
     return target
 
@@ -562,6 +579,19 @@ def _action_from_record(record: dict[str, Any], *, program_id: str) -> ActionIte
         resolved_at=_parse_optional_datetime(record.get("resolved_at")),
         resolution_note=_parse_optional_string(record.get("resolution_note"), field_name="resolution_note"),
     )
+
+
+def _status_update_line(update: ActionStatusUpdate) -> str:
+    return json.dumps(_status_update_to_record(update), separators=(",", ":"))
+
+
+def _status_update_provenance(program_id: str, update: ActionStatusUpdate, programs_root: Path) -> dict[str, str]:
+    """Cite the exact actions-journal status line, following the authored-source lineage keys."""
+    journal_name = get_actions_path(program_id, programs_root).name
+    return {
+        "source_document_key": hashlib.sha256(f"{journal_name}\x1f{update.action_id}".encode()).hexdigest(),
+        "source_hash": hashlib.sha256(_status_update_line(update).encode()).hexdigest(),
+    }
 
 
 def _status_update_to_record(update: ActionStatusUpdate) -> dict[str, Any]:

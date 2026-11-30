@@ -25,6 +25,7 @@ from src.core.dependency_graph import load_dependencies
 from src.core.milestone_engine import load_milestones
 from src.core.operation_trace import REF_TYPE_FACT, record_trace_link
 from src.core.program_fact_store import (
+    _resolve_fact_db_root,
     ProgramFactEnvelope,
     ProgramFactInput,
     ProgramFactStore,
@@ -316,7 +317,7 @@ def facts_pin_snapshot(
     reports any post-pin fact writes as material drift, so the operator can
     prove that a confirmed issue's fact-state was not retroactively changed.
     """
-    store = ProgramFactStore(program, db_root=db_root or programs_root.parent)
+    store = ProgramFactStore(program, db_root=db_root or _resolve_fact_db_root(programs_root))
     store.initialize()
     pin = store.pin_snapshot(metadata={"issue_number": issue_number})
     typer.echo(f"Pinned fact snapshot for {program} @ issue #{issue_number} → {pin.snapshot_id}")
@@ -331,7 +332,7 @@ def facts_detect_drift(
     programs_root: Path = typer.Option(PROGRAMS_ROOT, "--programs-root", hidden=True),
 ) -> None:
     """List fact revisions that drifted after a pin (spec §22, Step 8)."""
-    store = ProgramFactStore(program, db_root=db_root or programs_root.parent)
+    store = ProgramFactStore(program, db_root=db_root or _resolve_fact_db_root(programs_root))
     drift = store.detect_drift(snapshot_id)
     typer.echo(f"Drift since {snapshot_id}: {len(drift)} revision(s)")
     for revision in drift:

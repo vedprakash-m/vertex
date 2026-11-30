@@ -25,6 +25,7 @@ import src.ai.deployment_fallback as deployment_fallback
 import src.ai.governance_decision_brief_generator as brief_generator
 import src.ai.risk_proposal_generator as risk_generator
 import src.commands.ai_proposals as ai_proposals
+import cli
 from cli import app
 from src.core.adoption_telemetry import GoldenWorkflow, read_adoption_events
 from src.core.ai_review_proposal_store import load_proposal, load_proposals, stage_proposal
@@ -190,6 +191,7 @@ def _setup_pairing_cli(
     )
     client = _ProposalGenerationClient(_pairing_cli_response(proposal_type, response_ref))
     monkeypatch.setattr(ai_proposals, "PROGRAMS_ROOT", programs_root)
+    monkeypatch.setattr(cli, "PROGRAMS_ROOT", programs_root)
     monkeypatch.setattr(ai_proposals, "get_ai_mode", lambda: ai_proposals.AIMode.ACTIVE)
     monkeypatch.setattr(ai_proposals, "resolve_ai_deployments_for_feature", lambda **kwargs: ("synthetic-deployment",))
     monkeypatch.setattr(ai_proposals, "FallbackAIClient", lambda **kwargs: client)

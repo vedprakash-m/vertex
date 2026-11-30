@@ -31,7 +31,7 @@ from src.core.edition_resolver import load_program
 from src.core.exceptions import QueryError
 from src.core.models import Confidence, RiskLevel, WorkItem
 from src.core.models_v2 import ActionItem, ActionSourceType, ActionStatus, Program, Signal, Workstream
-from src.core.program_fact_store import load_program_facts, project_action_items, project_workstreams
+from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_action_items, project_workstreams
 from src.core.teams_renderer import TeamsRenderer
 from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 from src.m365.agency_bridge import AgencyBridge
@@ -494,7 +494,7 @@ def _queue_actions_for_review(
         for action in project_action_items(
             load_program_facts(
                 program_id,
-                db_root=programs_root.parent,
+                db_root=_resolve_fact_db_root(programs_root),
                 programs_root=programs_root,
                 fact_types=("action.item",),
             )

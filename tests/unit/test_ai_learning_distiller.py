@@ -59,7 +59,7 @@ def _tracking_file(base: Path, slug: str) -> Path:
     return p
 
 
-def test_learning_distiller_parses_rule_proposals_and_skips_existing_rules() -> None:
+def test_learning_distiller_parses_rule_proposals_and_skips_existing_rules(tmp_path: Path) -> None:
     client = _FakeAIClient(
         """
         {
@@ -92,6 +92,7 @@ def test_learning_distiller_parses_rule_proposals_and_skips_existing_rules() -> 
     distillation = distiller.distill(
         editorial_rules=_editorial_rules(),
         tracking_reports=(_tracking_report(issue_number=51), _tracking_report(issue_number=52)),
+        programs_root=tmp_path / "programs",
     )
 
     assert distillation.prompt_version == "learning_distiller.v1"
@@ -149,7 +150,7 @@ def test_learning_distiller_runner_records_released_audit(tmp_path: Path) -> Non
     assert terminals == ["released"]
 
 
-def test_learning_distiller_rejects_unknown_supporting_issue_number() -> None:
+def test_learning_distiller_rejects_unknown_supporting_issue_number(tmp_path: Path) -> None:
         client = _FakeAIClient(
                 """
                 {
@@ -174,6 +175,7 @@ def test_learning_distiller_rejects_unknown_supporting_issue_number() -> None:
                 distiller.distill(
                         editorial_rules=_editorial_rules(),
                         tracking_reports=(_tracking_report(issue_number=51), _tracking_report(issue_number=52)),
+                    programs_root=tmp_path / "programs",
                 )
 
 
@@ -189,7 +191,7 @@ def test_load_tracking_reports_reads_sorted_review_tracking_payloads(tmp_path: P
     assert tracking_reports[0].suggestions[0].suggestion.section_id == "exec_summary"
 
 
-def test_learning_distiller_rejects_injected_rationale() -> None:
+def test_learning_distiller_rejects_injected_rationale(tmp_path: Path) -> None:
         client = _FakeAIClient(
                 """
                 {
@@ -209,10 +211,10 @@ def test_learning_distiller_rejects_injected_rationale() -> None:
         distiller = LearningDistiller(client=client)
 
         with pytest.raises(LearningDistillerError, match="safety pipeline"):
-                distiller.distill(editorial_rules=_editorial_rules(), tracking_reports=(_tracking_report(issue_number=51),))
+                distiller.distill(editorial_rules=_editorial_rules(), tracking_reports=(_tracking_report(issue_number=51),), programs_root=tmp_path / "programs")
 
 
-def test_learning_distiller_rule_value_runs_through_full_safety_pipeline() -> None:
+def test_learning_distiller_rule_value_runs_through_full_safety_pipeline(tmp_path: Path) -> None:
     """D-26: the rule-string path (``proposal.value``) must go through the
     shared ``process_generated_text`` pipeline (PII scrub + injection
     detect + causality sanitize) — not an inline PII+injection pair that
@@ -241,6 +243,7 @@ def test_learning_distiller_rule_value_runs_through_full_safety_pipeline() -> No
         LearningDistiller(client=client_injection).distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
     # (b) + (c) PII scrub + causality sanitize on a clean causal phrase.
@@ -266,6 +269,7 @@ def test_learning_distiller_rule_value_runs_through_full_safety_pipeline() -> No
     distillation = LearningDistiller(client=client_causal).distill(
         editorial_rules=_editorial_rules(),
         tracking_reports=(_tracking_report(issue_number=51),),
+        programs_root=tmp_path / "programs",
     )
     assert len(distillation.proposals) == 1
     value = str(distillation.proposals[0].value)
@@ -276,7 +280,7 @@ def test_learning_distiller_rule_value_runs_through_full_safety_pipeline() -> No
     assert "led to" not in value
 
 
-def test_learning_distiller_scrubs_pii_from_append_value() -> None:
+def test_learning_distiller_scrubs_pii_from_append_value(tmp_path: Path) -> None:
         client = _FakeAIClient(
                 """
                 {
@@ -300,6 +304,7 @@ def test_learning_distiller_scrubs_pii_from_append_value() -> None:
         distillation = distiller.distill(
                 editorial_rules=_editorial_rules(),
                 tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
         assert len(distillation.proposals) == 1
@@ -431,17 +436,18 @@ def test_load_tracking_reports_rejects_missing_dismissed_count(tmp_path: Path) -
         load_tracking_reports(tmp_path)
 
 
-def test_learning_distiller_rejects_invalid_json() -> None:
+def test_learning_distiller_rejects_invalid_json(tmp_path: Path) -> None:
     distiller = LearningDistiller(client=_FakeAIClient("not-json"))
 
     with pytest.raises(LearningDistillerError, match="invalid JSON"):
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_learning_distiller_rejects_invalid_proposal_issue_numbers() -> None:
+def test_learning_distiller_rejects_invalid_proposal_issue_numbers(tmp_path: Path) -> None:
         distiller = LearningDistiller(
                 client=_FakeAIClient(
                         """
@@ -465,10 +471,11 @@ def test_learning_distiller_rejects_invalid_proposal_issue_numbers() -> None:
                 distiller.distill(
                         editorial_rules=_editorial_rules(),
                         tracking_reports=(_tracking_report(issue_number=51),),
+                    programs_root=tmp_path / "programs",
                 )
 
 
-def test_learning_distiller_rejects_boolean_proposal_issue_numbers() -> None:
+def test_learning_distiller_rejects_boolean_proposal_issue_numbers(tmp_path: Path) -> None:
     distiller = LearningDistiller(
         client=_FakeAIClient(
             """
@@ -492,10 +499,11 @@ def test_learning_distiller_rejects_boolean_proposal_issue_numbers() -> None:
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_learning_distiller_rejects_boolean_set_value() -> None:
+def test_learning_distiller_rejects_boolean_set_value(tmp_path: Path) -> None:
     distiller = LearningDistiller(
         client=_FakeAIClient(
             """
@@ -519,10 +527,11 @@ def test_learning_distiller_rejects_boolean_set_value() -> None:
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_learning_distiller_rejects_non_object_proposals() -> None:
+def test_learning_distiller_rejects_non_object_proposals(tmp_path: Path) -> None:
     distiller = LearningDistiller(
         client=_FakeAIClient(
             """
@@ -539,10 +548,11 @@ def test_learning_distiller_rejects_non_object_proposals() -> None:
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_learning_distiller_rejects_missing_proposals_list() -> None:
+def test_learning_distiller_rejects_missing_proposals_list(tmp_path: Path) -> None:
     distiller = LearningDistiller(
         client=_FakeAIClient(
             """
@@ -556,6 +566,7 @@ def test_learning_distiller_rejects_missing_proposals_list() -> None:
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
@@ -642,7 +653,7 @@ def test_proposal_from_payload_rejects_missing_supporting_examples() -> None:
         )
 
 
-def test_learning_distiller_rejects_non_string_supporting_examples() -> None:
+def test_learning_distiller_rejects_non_string_supporting_examples(tmp_path: Path) -> None:
     distiller = LearningDistiller(
         client=_FakeAIClient(
             """
@@ -666,10 +677,11 @@ def test_learning_distiller_rejects_non_string_supporting_examples() -> None:
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_learning_distiller_rejects_blank_supporting_examples() -> None:
+def test_learning_distiller_rejects_blank_supporting_examples(tmp_path: Path) -> None:
     distiller = LearningDistiller(
         client=_FakeAIClient(
             """
@@ -693,10 +705,11 @@ def test_learning_distiller_rejects_blank_supporting_examples() -> None:
         distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
 
 
-def test_learning_distiller_from_environment_falls_back_to_backup_deployment(monkeypatch) -> None:
+def test_learning_distiller_from_environment_falls_back_to_backup_deployment(monkeypatch, tmp_path: Path) -> None:
     attempts: list[str] = []
 
     class _RuntimeAIClient:
@@ -733,6 +746,7 @@ def test_learning_distiller_from_environment_falls_back_to_backup_deployment(mon
     distillation = distiller.distill(
         editorial_rules=_editorial_rules(),
         tracking_reports=(_tracking_report(issue_number=51),),
+        programs_root=tmp_path / "programs",
     )
 
     assert len(distillation.proposals) == 1
@@ -749,7 +763,7 @@ def test_learning_distiller_from_environment_surfaces_vertex_ai_alias_in_missing
         LearningDistiller.from_environment()
 
 
-def test_learning_distiller_from_environment_passes_trace_context_to_runtime_clients(monkeypatch) -> None:
+def test_learning_distiller_from_environment_passes_trace_context_to_runtime_clients(monkeypatch, tmp_path: Path) -> None:
     seen_trace_contexts: list[object] = []
 
     class _RuntimeAIClient:
@@ -787,13 +801,14 @@ def test_learning_distiller_from_environment_passes_trace_context_to_runtime_cli
     distillation = distiller.distill(
         editorial_rules=_editorial_rules(),
         tracking_reports=(_tracking_report(issue_number=51),),
+        programs_root=tmp_path / "programs",
     )
 
     assert len(distillation.proposals) == 1
     assert seen_trace_contexts == [trace_context]
 
 
-def test_learning_distiller_from_environment_returns_empty_distillation_when_ai_disabled(monkeypatch) -> None:
+def test_learning_distiller_from_environment_returns_empty_distillation_when_ai_disabled(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         "src.ai.learning_distiller.FallbackStructuredClient",
         lambda **_kwargs: (_ for _ in ()).throw(AssertionError("FallbackStructuredClient should not be constructed")),
@@ -804,6 +819,7 @@ def test_learning_distiller_from_environment_returns_empty_distillation_when_ai_
         distillation = distiller.distill(
             editorial_rules=_editorial_rules(),
             tracking_reports=(_tracking_report(issue_number=51),),
+            programs_root=tmp_path / "programs",
         )
     finally:
         set_ai_mode(AIMode.ACTIVE)

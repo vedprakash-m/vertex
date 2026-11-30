@@ -336,7 +336,9 @@ def validate_solicitation_draft(program_id: str, draft: Path, *, programs_root: 
         marker = str(message.get("X-Vertex-Solicitation", ""))
         if not draft.stem.startswith(_PACKET_PREFIX) and not marker:
             return False
-        db = get_program_reality_db_path(program_id, db_root=programs_root.parent)
+        from src.core.program_fact_store import _resolve_fact_db_root
+
+        db = get_program_reality_db_path(program_id, db_root=_resolve_fact_db_root(programs_root))
         if any(
             not path.resolve().is_relative_to(programs_root.parent.resolve())
             for path in (db, *(db.with_name(db.name + suffix) for suffix in ("-wal", "-shm", "-journal")))
