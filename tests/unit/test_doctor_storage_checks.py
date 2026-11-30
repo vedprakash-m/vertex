@@ -632,6 +632,24 @@ def test_dc01_warns_on_stale_bak_files(tmp_path: Path) -> None:
     assert "workstreams.yaml.cp1252bak" in result.metadata["files"]
 
 
+def test_dc01_never_reports_persistent_lock_sidecars(tmp_path: Path) -> None:
+    """portalocker sidecars are never deleted by their owners and keep their
+    mtime while held, so age cannot mark them stale; deleting one splits locking."""
+    import os
+
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_minimal_program(programs_root)
+    for name in ("ledger.capture.lock", "fact_store_sor.yaml.capture.lock", "decisions.yaml.lock"):
+        lock = program_dir / name
+        lock.write_bytes(b"")
+        os.utime(lock, (0, 0))
+
+    result = _dc01_root_cleanliness_check("demo", programs_root=programs_root)
+
+    assert result.status == "ok"
+    assert result.metadata["detail"] == "clean"
+
+
 def test_dc01_warns_on_unrecognized_root_entries(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     program_dir = _seed_minimal_program(programs_root)

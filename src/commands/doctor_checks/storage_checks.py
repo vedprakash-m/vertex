@@ -1310,17 +1310,19 @@ def _path_is_within(path: Path, root: Path) -> bool:
 # model) and never a compound string like ``"WARN-stale"`` (invisible to both).
 # ---------------------------------------------------------------------------
 
-_CLUTTER_SUFFIXES = (".bak", ".bak2", ".bak3", ".bak4", ".lock", ".cp1252bak")
-# A .lock file younger than this is considered active (portalocker); older is
-# stale clutter. Matches the inventory script's _CLUTTER_SUFFIXES policy.
-_STALE_LOCK_AGE_SECONDS = 5 * 60
+_CLUTTER_SUFFIXES = (".bak", ".bak2", ".bak3", ".bak4", ".cp1252bak")
+# ``*.lock`` files are persistent portalocker sidecars: their owners never delete
+# them and holding a lock does not change mtime, so age cannot prove staleness and
+# deleting a held sidecar splits mutual exclusion. They are never clutter.
+_LOCK_SIDECAR_SUFFIX = ".lock"
 
 
 def _dc01_root_cleanliness_check(program_id: str, *, programs_root: Path) -> DoctorCheck:
     """DC-01: program-root cleanliness (declutter.md §7).
 
     Three sub-states combined into one check:
-    * DC-01-a: stale ``*.bak*``/``*.lock``/``*.cp1252bak`` at root → warn.
+    * DC-01-a: stale ``*.bak*``/``*.cp1252bak`` at root → warn (``*.lock``
+      sidecars are persistent locks, never reported).
     * DC-01-b: ``_spike/`` size → info if > 50 files (suggest prune).
     * DC-01-c: unrecognized root-level entries (not in the registry-derived
       ``ROOT_WHITELIST``) → warn, with ``metadata.t2_root_count`` feeding the
@@ -1335,9 +1337,6 @@ def _dc01_root_cleanliness_check(program_id: str, *, programs_root: Path) -> Doc
             metadata={"program_id": program_id, "detail": "missing"},
         )
 
-    import time as _time
-
-    now = _time.time()
     stale_files: list[str] = []
     for entry in program_dir.iterdir():
         if not entry.is_file():
@@ -1345,14 +1344,6 @@ def _dc01_root_cleanliness_check(program_id: str, *, programs_root: Path) -> Doc
         name = entry.name
         if not any(name.endswith(suffix) for suffix in _CLUTTER_SUFFIXES):
             continue
-        # A recent .lock may be an active portalocker file; only flag stale ones.
-        if name.endswith(".lock"):
-            try:
-                age = now - entry.stat().st_mtime
-            except OSError:
-                age = 0.0
-            if age < _STALE_LOCK_AGE_SECONDS:
-                continue
         stale_files.append(name)
 
     # _spike/ size (DC-01-b).
@@ -1375,14 +1366,16 @@ def _dc01_root_cleanliness_check(program_id: str, *, programs_root: Path) -> Doc
         # A clutter suffix is already covered by DC-01-a; don't double-report.
         if any(name.endswith(suffix) for suffix in _CLUTTER_SUFFIXES) and name not in stale_files:
             continue
+        if name.endswith(_LOCK_SIDECAR_SUFFIX):
+            continue
         unrecognized.append(name)
 
     if stale_files:
         return DoctorCheck(
             "DC-01 Root Cleanliness",
             "warn",
-            f"{len(stale_files)} stale backup/lock file(s) at root: {', '.join(sorted(stale_files))}. "
-            "Delete manually after lock verification (runtime clutter only; not .bak/.lock of config).",
+            f"{len(stale_files)} stale backup file(s) at root: {', '.join(sorted(stale_files))}. "
+            "Review and remove manually; never delete *.lock sidecars.",
             metadata={
                 "program_id": program_id,
                 "detail": "stale_backup_lock",
@@ -1509,7 +1502,8 @@ def _dc02_runtime_layout_check(
             "warn",
             "stale",
             f"Stale duplicate(s): {', '.join(evidence)} present at root and runtime/. "
-            "Transition window — run --cleanup-legacy after 2 clean DC-02 runs.",
+            "Transition window — run `python scripts/migrate_runtime_dir.py --cleanup-legacy --program <id>` "
+            "after 2 clean DC-02 runs.",
         )
     if not at_root and at_runtime and not missing:
         return _emit("ok", "clean", f"All {total} runtime artifact(s) under runtime/; no legacy at root.")

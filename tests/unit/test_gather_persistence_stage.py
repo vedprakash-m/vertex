@@ -721,7 +721,9 @@ def test_ai_action_fallback_warns_without_program_or_exception_data(
         assert reviews[0][1].decision == "approved"
     factory.assert_called_once_with(program)
     if failure_point == "extraction":
-        extractor.extract_actions.assert_called_once_with(program_id=program_marker, signals=(signal,))
+        extractor.extract_actions.assert_called_once_with(
+            program_id=program_marker, signals=(signal,), programs_root=tmp_path,
+        )
     warnings = [record for record in caplog.records if record.name == persistence_stage.__name__]
     assert len(warnings) == 1
     assert warnings[0].levelname == "WARNING"

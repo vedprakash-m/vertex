@@ -92,7 +92,10 @@ class ActionExtractor:
         )
         return cls(client=client)
 
-    def extract_actions(self, *, program_id: str, signals: tuple[Signal, ...]) -> tuple[ActionItem, ...]:
+    def extract_actions(
+        self, *, program_id: str, signals: tuple[Signal, ...], programs_root: Path | None = None,
+    ) -> tuple[ActionItem, ...]:
+        selected_root = PROGRAMS_ROOT if programs_root is None else programs_root
         transcript_signals = tuple(signal for signal in signals if _supports_ai_extraction(signal))
         if not transcript_signals:
             return ()
@@ -105,7 +108,7 @@ class ActionExtractor:
             try:
                 context = build_pinned_runner_context(
                     program_id,
-                    programs_root=PROGRAMS_ROOT,
+                    programs_root=selected_root,
                     caller="action-extractor",
                     feature=_FEATURE,
                     policy_version=POLICY_VERSION,
@@ -116,7 +119,7 @@ class ActionExtractor:
                 context=context,
                 program_id=program_id,
                 signals=extraction_signals,
-                programs_root=PROGRAMS_ROOT,
+                programs_root=selected_root,
             )
 
         outcome = route_through_tiers(

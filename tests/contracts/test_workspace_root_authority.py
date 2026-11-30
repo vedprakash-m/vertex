@@ -372,3 +372,28 @@ def test_fact_database_root_is_never_the_bare_programs_parent() -> None:
                 if isinstance(value, ast.Attribute) and value.attr == "parent":
                     offenders.append(f"{path.relative_to(_REPO_ROOT).as_posix()}:{node.value.lineno}")
     assert offenders == []
+
+
+@pytest.mark.parametrize("owner", _FACT_DB_RESOLVER_OWNERS)
+@pytest.mark.parametrize("configured_db", [False, True])
+def test_fact_store_and_reality_store_resolve_one_database_for_any_root(
+    owner: str, configured_db: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fact writers and RealityStore/gather open the same file for the default root, and
+    for every root when ``VERTEX_DB_PATH`` is configured. Unconfigured non-default roots
+    still resolve ``programs_root.parent`` (known limitation; fixtures depend on it)."""
+    from src.core.reality_store import get_program_reality_db_path
+    from src.core.workspace_paths import PROGRAMS_ROOT
+
+    if configured_db:
+        monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "configured-db"))
+    else:
+        monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+    module = importlib.import_module(owner)
+    roots = (PROGRAMS_ROOT, tmp_path / "workspace" / "programs") if configured_db else (PROGRAMS_ROOT,)
+    for programs_root in roots:
+        fact_db = get_program_reality_db_path(
+            "fixture", db_root=module._resolve_fact_db_root(programs_root), programs_root=programs_root,
+        )
+        assert fact_db == get_program_reality_db_path("fixture", programs_root=programs_root), (owner, programs_root)
+

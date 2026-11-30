@@ -2083,17 +2083,6 @@ def test_confirm_issue_warns_on_stale_proposed_decisions(repo_root: Path, tmp_pa
     programs_root = reports_root.parent / "programs"
 
     as_of = datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc)
-    generate_report_draft(
-        edition_name=EDITION_NAME,
-        reports_root=reports_root,
-        archive_root=archive_root,
-        programs_root=programs_root,
-        as_of=as_of,
-        work_item_loader=lambda bundle, timestamp: (_confirmable_items(timestamp), 0),
-        open_browser=False,
-    )
-    _seed_high_risk_signal_coverage(programs_root, captured_at=as_of)
-
     save_decisions(
         "acme",
         (
@@ -2118,6 +2107,18 @@ def test_confirm_issue_warns_on_stale_proposed_decisions(repo_root: Path, tmp_pa
         ),
         programs_root=programs_root,
     )
+
+    generate_report_draft(
+        edition_name=EDITION_NAME,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
+        as_of=as_of,
+        work_item_loader=lambda bundle, timestamp: (_confirmable_items(timestamp), 0),
+        open_browser=False,
+    )
+    _seed_high_risk_signal_coverage(programs_root, captured_at=as_of)
+
 
     overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))

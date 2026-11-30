@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Reflects implemented state as of 2026-07-08 — the newsletter read-path closure (`specs/fix-data-flow.md`, archived) landed on top of the 2026-07-07 REV activation proof; remaining work is operator/human-paced (`specs/bklg.md`)
-**Companion specs:** [vertex-tech-spec.md](vertex-tech-spec.md) (technical specification), [vertex-ux-spec.md](vertex-ux-spec.md) (binding for visual design, layout tokens, rendering rules), `specs/bklg.md` (remaining real-data activation work)  
+**Companion specs:** [vertex-tech-spec.md](vertex-tech-spec.md) (technical specification), [vertex-ux-spec.md](vertex-ux-spec.md) (binding for visual design, layout tokens, rendering rules), `specs/plan.md` (remaining work; the July backlog is archived at `.archive/specs/bklg.md`)  
 **Scope split:** This PRD owns product intent, operator workflows, constraints, and acceptance criteria. Exact schemas, module inventories, and implementation signatures live in [vertex-tech-spec.md](vertex-tech-spec.md).  
 
 ## Changelog
@@ -1912,7 +1912,7 @@ The operator-felt promise of REV is not "the pipeline runs" — it is **the acti
 **The four operator benefits this proves the substrate can deliver:**
 1. **Reports assemble themselves from live, validated facts** — the draft cites its sources; "what changed" is computed, not remembered.
 2. **Vertex surfaces source disagreement** before the operator finds out in a meeting (cross-source conflict detection is wired into the REV cycle finalize path).
-3. **Routine review shrinks over time** — consistently-approved signals flow automatically (tracked longitudinally as fleet scale grows; see `specs/bklg.md` §4 non-goals).
+3. **Routine review shrinks over time** — consistently-approved signals flow automatically (tracked longitudinally as fleet scale grows; see `.archive/specs/bklg.md` §4 non-goals).
 4. **The governance loop closes** — confirmed truth writes back into the Plane-1 stores that compile `ProgramContext` (NCFL apply, §12.9 [if present] / `.archive/specs/activation.md` §6.6).
 
 **What remains** is not engineering — it is external provisioning (an Azure Content Safety resource, for the non-degraded clean-cycle authority ladder) and human annotation labor (a dual-labeled, κ-certified corpus for the keystone family). Both are tracked as an executable-gate-mapped feature spec at `specs/bklg.md`, which is the canonical place to check current status (re-run `scripts/verify_activation.py --program <id>` for a live snapshot).
@@ -2256,7 +2256,7 @@ pytest tests/ --run-integration             # Authorized live qualification only
 - `vertex doctor --privacy` — scans journal files for PII violations
 - `tests/contracts/test_journal_privacy.py` — validates gather pipeline cannot produce signals with raw content
 - `signal.schema.json` — `maxLength: 500` on `text` field
-- `governance/privacy-matrix.md` — data-classification matrix, GDPR/CCPA applicability, retention policies, and DPA review checklist (WS-15; DPA review is a `[HUMAN GATE]` in `specs/bklg.md`)
+- `governance/privacy-matrix.md` — data-classification matrix, GDPR/CCPA applicability, retention policies, and DPA review checklist (WS-15; DPA review is a `[HUMAN GATE]` in `.archive/specs/bklg.md`)
 
 ---
 

@@ -98,8 +98,10 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
     )
     if not stage_input.dry_run and stage_input.program.ai is not None and stage_input.program.ai.enabled:
         extracted_actions = list(
-            (stage_input.ai_action_extractor or extract_actions_with_ai)(
-                stage_input.program, non_meeting_signals,
+            stage_input.ai_action_extractor(stage_input.program, non_meeting_signals)
+            if stage_input.ai_action_extractor is not None
+            else extract_actions_with_ai(
+                stage_input.program, non_meeting_signals, programs_root=stage_input.programs_root,
             )
         )
     else:
@@ -319,12 +321,14 @@ def incident_id_from_signal(signal: Signal) -> str | None:
     return None
 
 
-def extract_actions_with_ai(program: Program, signals: tuple[Signal, ...]) -> tuple:
+def extract_actions_with_ai(
+    program: Program, signals: tuple[Signal, ...], *, programs_root: Path | None = None,
+) -> tuple:
     if program.ai is None or not program.ai.enabled or not signals:
         return ()
     try:
         extractor = ActionExtractor.from_program(program)
-        return extractor.extract_actions(program_id=program.id, signals=signals)
+        return extractor.extract_actions(program_id=program.id, signals=signals, programs_root=programs_root)
     except (ActionExtractorError, RuntimeError):
         log.warning("AI action extraction skipped due to an error.")
         return ()
