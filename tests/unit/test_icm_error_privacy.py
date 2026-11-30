@@ -58,7 +58,7 @@ def scenario(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace
     query = KustoQuery(
         id="synthetic-icm",
         cluster="https://example.test",
-        database="IcMDataWarehouse",
+        database="IcmIncidents",
         kql="Incidents | take 1",
         section="Incidents",
         render_as="table",

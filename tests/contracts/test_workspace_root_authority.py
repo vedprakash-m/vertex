@@ -311,14 +311,18 @@ print(json.dumps(seen))
 
 @pytest.mark.parametrize("kind", ["checkout", "installation", "linked-checkout"])
 def test_external_report_preflight_rejects_unsafe_program_roots_before_store_access(
-    tmp_path: Path, kind: str,
+    tmp_path: Path, kind: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from src.core import workspace_paths
     from src.core.workspace_paths import resolve_report_workspace_roots
 
     root = tmp_path / "programs"
     if kind == "checkout":
         (tmp_path / ".git").mkdir()
     elif kind == "installation":
+        # A configured root inside the installation stays refused; the unconfigured
+        # default is the repository-backed home (see the explicit-default test).
+        monkeypatch.setattr(workspace_paths, "_PROGRAMS_ROOT_CONFIGURED", True)
         root = _REPO_ROOT / "programs"
     else:
         checkout = tmp_path / "checkout"
@@ -396,4 +400,27 @@ def test_fact_store_and_reality_store_resolve_one_database_for_any_root(
             "fixture", db_root=module._resolve_fact_db_root(programs_root), programs_root=programs_root,
         )
         assert fact_db == get_program_reality_db_path("fixture", programs_root=programs_root), (owner, programs_root)
+
+
+def test_explicit_default_programs_root_is_not_an_external_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commands that pass the unconfigured default root explicitly operate on the
+    repository-backed program homes; only configured or other roots are external."""
+    from src.core import workspace_paths
+
+    monkeypatch.setattr(workspace_paths, "_PROGRAMS_ROOT_CONFIGURED", False)
+    default = workspace_paths.REPO_ROOT / "programs"
+    monkeypatch.setattr(workspace_paths, "PROGRAMS_ROOT", default)
+    monkeypatch.setattr(workspace_paths, "validate_report_workspace", lambda **_kwargs: None)
+
+    assert workspace_paths.resolve_report_workspace_roots(programs_root=default) == (
+        default, workspace_paths.REPO_ROOT / "reports", workspace_paths.REPO_ROOT / "archive",
+    )
+
+
+def test_configured_repository_programs_root_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import workspace_paths
+
+    monkeypatch.setattr(workspace_paths, "_PROGRAMS_ROOT_CONFIGURED", True)
+    with pytest.raises(ConfigError):
+        workspace_paths.resolve_report_workspace_roots(programs_root=workspace_paths.REPO_ROOT / "programs")
 

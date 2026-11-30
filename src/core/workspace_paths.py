@@ -52,7 +52,11 @@ def resolve_report_workspace_roots(
     archive_root: Path | None = None,
 ) -> tuple[Path, Path, Path]:
     selected_programs_root = PROGRAMS_ROOT if programs_root is None else programs_root
-    external = _PROGRAMS_ROOT_CONFIGURED or programs_root is not None
+    # An explicit root equal to the unconfigured default is the repository-backed
+    # default, not an external workspace; configured or other roots stay guarded.
+    external = _PROGRAMS_ROOT_CONFIGURED or (
+        programs_root is not None and programs_root != REPO_ROOT / "programs"
+    )
     if external:
         validated_programs_root = validate_new_programs_root(selected_programs_root)
         if selected_programs_root != validated_programs_root:

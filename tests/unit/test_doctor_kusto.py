@@ -74,8 +74,8 @@ def test_kusto_validation_check_excludes_icm_and_non_refresh_queries() -> None:
             ),
             KustoQuery(
                 id="acme-icm",
-                cluster="https://icmcluster.kusto.windows.net",
-                database="IcMDataWarehouse",
+                cluster="https://icm.example.kusto.windows.net",
+                database="IcmIncidents",
                 kql="StormEvents | take 1",
                 section="Incidents",
                 render_as="metric",

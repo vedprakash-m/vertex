@@ -327,7 +327,7 @@ def test_historical_issue_guard_does_not_block_new_program_editions(
     app.command()(report.report_command)
 
     result = CliRunner().invoke(app, [
-        "--edition", "armada_weekly", "--issue", "1", "--dry-run", "--offline",
+        "--edition", "synthetic_weekly", "--issue", "1", "--dry-run", "--offline",
     ])
 
     assert result.exit_code == 2, result.output + repr(result.exception)

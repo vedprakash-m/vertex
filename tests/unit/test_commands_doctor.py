@@ -5159,14 +5159,13 @@ def test_run_doctor_warns_when_hygiene_nudge_edition_is_not_email_configured(mon
 
 
 def _pin_check_auth_kusto_targets(knowledge_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("src.commands.doctor_checks.kusto_checks._ICM_KUSTO_CLUSTER", "https://icmcluster.example.invalid")
         golden_queries_path = knowledge_root / "golden_queries.yaml"
         golden_queries_doc = yaml.safe_load(golden_queries_path.read_text(encoding="utf-8"))
         for query in golden_queries_doc["queries"]:
                 if query.get("id") == "velocity-p50":
                         query.update(cluster="https://example.kusto.invalid", database="ExampleDb")
                 elif query.get("id") in {"icm-active", "icm-mttr"}:
-                        query["cluster"] = "https://icmcluster.example.invalid"
+                        query["cluster"] = "https://icm.example.invalid"
         golden_queries_path.write_text(
                 yaml.safe_dump(golden_queries_doc, sort_keys=False, allow_unicode=False),
                 encoding="utf-8",
@@ -5244,7 +5243,7 @@ def test_run_doctor_check_auth_reports_ado_graph_and_agency_status(monkeypatch, 
         assert checks["Kusto Access"].status == "ok"
         assert checks["Kusto Access"].metadata is not None
         assert "https://example.kusto.invalid/ExampleDb" in checks["Kusto Access"].metadata["cluster_targets"]
-        assert "https://icmcluster.example.invalid/IcMDataWarehouse" in checks["Kusto Access"].metadata["cluster_targets"]
+        assert "https://icm.example.invalid/IcmIncidents" in checks["Kusto Access"].metadata["cluster_targets"]
         assert checks["Kusto Validation"].status == "warn"
         assert "icm-mttr" in checks["Kusto Validation"].metadata["excluded_query_ids"]
         assert "icm-mttr" not in checks["Kusto Validation"].metadata["unvalidated_query_ids"]
@@ -5694,7 +5693,7 @@ def test_doctor_check_auth_json_and_csv_include_capability_review_metadata(monke
         assert workiq_check["status"] == "ok"
         kusto_access = next(check for check in payload["checks"] if check["label"] == "Kusto Access")
         assert "https://example.kusto.invalid/ExampleDb" in kusto_access["metadata"]["cluster_targets"]
-        assert "https://icmcluster.example.invalid/IcMDataWarehouse" in kusto_access["metadata"]["cluster_targets"]
+        assert "https://icm.example.invalid/IcmIncidents" in kusto_access["metadata"]["cluster_targets"]
         validation_check = next(check for check in payload["checks"] if check["label"] == "Kusto Validation")
         assert validation_check["status"] == "warn"
         assert "icm-mttr" in validation_check["metadata"]["excluded_query_ids"]
@@ -5717,7 +5716,7 @@ def test_doctor_check_auth_json_and_csv_include_capability_review_metadata(monke
         kusto_access_row = next(row for row in rows if row["label"] == "Kusto Access")
         kusto_access_metadata = json.loads(kusto_access_row["metadata_json"])
         assert "https://example.kusto.invalid/ExampleDb" in kusto_access_metadata["cluster_targets"]
-        assert "https://icmcluster.example.invalid/IcMDataWarehouse" in kusto_access_metadata["cluster_targets"]
+        assert "https://icm.example.invalid/IcmIncidents" in kusto_access_metadata["cluster_targets"]
         validation_row = next(row for row in rows if row["label"] == "Kusto Validation")
         validation_metadata = json.loads(validation_row["metadata_json"])
         assert "icm-mttr" in validation_metadata["excluded_query_ids"]
@@ -8832,7 +8831,6 @@ def test_run_doctor_kusto_warns_when_wired_query_freshness_is_stale(tmp_path: Pa
 
 
 def test_run_doctor_kusto_surfaces_icm_query_readiness(monkeypatch, tmp_path: Path) -> None:
-        monkeypatch.setattr("src.commands.doctor_checks.kusto_checks._ICM_KUSTO_CLUSTER", "https://icmcluster.example.invalid")
         editions_root, programs_root = _seed_kb_layout(tmp_path, query_ids=())
         program_path = programs_root / "demo" / "program.yaml"
         program_doc = yaml.safe_load(program_path.read_text(encoding="utf-8"))
@@ -8844,8 +8842,8 @@ def test_run_doctor_kusto_surfaces_icm_query_readiness(monkeypatch, tmp_path: Pa
         queries_doc["queries"].append(
                 {
                         "id": "icm-active",
-                        "cluster": "https://icmcluster.example.invalid",
-                        "database": "IcMDataWarehouse",
+                        "cluster": "https://icm.example.invalid",
+                        "database": "IcmIncidents",
                         "kql": "Incidents | take 1",
                         "section": "Incidents",
                         "render_as": "table",
@@ -8871,11 +8869,11 @@ def test_run_doctor_kusto_surfaces_icm_query_readiness(monkeypatch, tmp_path: Pa
         assert "icm-active" in checks["IcM via Kusto"].detail
         assert checks["IcM via Kusto"].metadata is not None
         assert checks["IcM via Kusto"].metadata["icm_query_ids"] == ["icm-active"]
-        assert checks["IcM via Kusto"].metadata["cluster_targets"] == ["https://icmcluster.example.invalid/IcMDataWarehouse"]
+        assert checks["IcM via Kusto"].metadata["cluster_targets"] == ["https://icm.example.invalid/IcmIncidents"]
         assert checks["Kusto Probe"].metadata is not None
         assert checks["Kusto Probe"].metadata["cluster_targets"] == [
                 "https://example.kusto.invalid/ExampleDb",
-                "https://icmcluster.example.invalid/IcMDataWarehouse",
+                "https://icm.example.invalid/IcmIncidents",
         ]
 
 

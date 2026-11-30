@@ -165,8 +165,8 @@ def test_build_icm_signals_prefers_agency_when_available() -> None:
 def test_build_icm_signals_falls_back_to_kusto_queries() -> None:
     query = KustoQuery(
         id="icm-active",
-        cluster="https://icmcluster.kusto.windows.net",
-        database="IcMDataWarehouse",
+        cluster="https://icm.example.kusto.windows.net",
+        database="IcmIncidents",
         kql="Incidents | take 1",
         section="Active Incidents",
         render_as="table",
@@ -361,7 +361,7 @@ def test_direct_icm_failure_still_reaches_kusto_fallback(
     query = KustoQuery(
         id="synthetic-icm",
         cluster="https://example.test",
-        database="IcMDataWarehouse",
+        database="IcmIncidents",
         kql="Incidents | take 1",
         section="Incidents",
         render_as="table",
@@ -611,7 +611,7 @@ def test_icm_payload_and_no_signal_warnings_are_safe_and_precise(
     query = KustoQuery(
         id="synthetic-icm",
         cluster="https://example.test",
-        database="IcMDataWarehouse",
+        database="IcmIncidents",
         kql="Incidents | take 1",
         section="Incidents",
         render_as="table",
@@ -712,7 +712,7 @@ def test_icm_payload_fallback_logs_only_when_configured(
     query = KustoQuery(
         id="synthetic-icm",
         cluster="https://example.test",
-        database="IcMDataWarehouse",
+        database="IcmIncidents",
         kql="Incidents | take 1",
         section="Incidents",
         render_as="table",
@@ -796,7 +796,7 @@ def test_icm_invalid_payload_fallback_error_propagates(
     query = KustoQuery(
         id="synthetic-icm",
         cluster="https://example.test",
-        database="IcMDataWarehouse",
+        database="IcmIncidents",
         kql="Incidents | take 1",
         section="Incidents",
         render_as="table",
@@ -823,3 +823,26 @@ def test_icm_invalid_payload_fallback_error_propagates(
             warn_fn=lambda *_a, **_kw: None,
         )
     assert caught.value is failure
+
+
+@pytest.mark.parametrize(
+    ("cluster", "database", "expected"),
+    [
+        ("https://icm.example.kusto.windows.net", "Telemetry", True),
+        ("https://ICMreports.example.kusto.windows.net/", "Telemetry", True),
+        ("https://metrics.example.kusto.windows.net", "IcmIncidents", True),
+        ("https://metrics.example.kusto.windows.net", "Telemetry", False),
+        ("https://telemetry-icm.example.kusto.windows.net", "Telemetry", False),
+    ],
+)
+def test_icm_query_is_recognized_structurally(cluster: str, database: str, expected: bool) -> None:
+    from src.commands.doctor_checks.kusto_checks import is_icm_kusto_query
+
+    query = KustoQuery(
+        id="q", cluster=cluster, database=database, kql="T | take 1", section="S",
+        render_as="table", confidence="high",
+    )
+    assert icm_signal_stage.is_icm_query(query) is expected
+    assert gather._is_icm_query(query) is expected
+    assert is_icm_kusto_query(query) is expected
+

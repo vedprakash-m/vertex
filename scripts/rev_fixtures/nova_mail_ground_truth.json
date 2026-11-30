@@ -23,13 +23,13 @@
     {
       "fact_id": "GT-002-1",
       "event_type": "deployment.rollback",
-      "description": "KRDMA driver update rolled back on Gen8 fleet after Sev2 latency spikes",
-      "key_excerpt": "We rolled back the KRDMA driver update on the Gen8 fleet"
+      "description": "NetDrv driver update rolled back on Gen8 fleet after Sev2 latency spikes",
+      "key_excerpt": "We rolled back the NetDrv driver update on the Gen8 fleet"
     },
     {
       "fact_id": "GT-002-2",
       "event_type": "incident.severity_changed",
-      "description": "Sev2 IcM #78-4421 opened for KRDMA latency spikes",
+      "description": "Sev2 IcM #78-4421 opened for NetDrv latency spikes",
       "key_excerpt": "Sev2 latency spikes were observed across 3 clusters"
     }
   ],
@@ -50,8 +50,8 @@
     {
       "fact_id": "GT-003-3",
       "event_type": "incident.severity_changed",
-      "description": "KRDMA IcM #78-4421 escalated from Sev2 to Sev1 by CAB at 16:45",
-      "key_excerpt": "The Sev2 on KRDMA (IcM #78-4421) was escalated to Sev1 by the CAB at 16:45"
+      "description": "NetDrv IcM #78-4421 escalated from Sev2 to Sev1 by CAB at 16:45",
+      "key_excerpt": "The Sev2 on NetDrv (IcM #78-4421) was escalated to Sev1 by the CAB at 16:45"
     },
     {
       "fact_id": "GT-003-4",
@@ -83,8 +83,8 @@
     {
       "fact_id": "GT-006-1",
       "event_type": "incident.severity_changed",
-      "description": "KRDMA IcM #78-4421 downgraded from Sev1 to Sev3 after mitigation at 21:00 UTC",
-      "key_excerpt": "the KRDMA Sev1 (IcM #78-4421) has been mitigated and downgraded to Sev3 at 21:00 UTC"
+      "description": "NetDrv IcM #78-4421 downgraded from Sev1 to Sev3 after mitigation at 21:00 UTC",
+      "key_excerpt": "the NetDrv Sev1 (IcM #78-4421) has been mitigated and downgraded to Sev3 at 21:00 UTC"
     }
   ],
 
