@@ -36,11 +36,29 @@ def append_workstream_association_records(
     program_id: str,
     records: tuple[WorkstreamAssociationRecord, ...],
     programs_root: Path = PROGRAMS_ROOT,
+    gather_run_id: str | None = None,
 ) -> Path:
+    committed_gather_run_ids = None
+    if gather_run_id is not None:
+        from src.core.gather_run_manifest import get_verified_committed_run_ids  # noqa: PLC0415
+
+        committed_gather_run_ids = get_verified_committed_run_ids(
+            program_id, programs_root=programs_root
+        )
+        if gather_run_id not in committed_gather_run_ids:
+            raise ValueError(
+                "Workstream associations require a verified committed gather run."
+            )
     target = get_workstream_association_log_path(program_id, programs_root)
     for record in records:
         _append_jsonl(target, _record_to_dict(record))
-    _mirror_records_to_fact_store(program_id, records, programs_root=programs_root)
+    _mirror_records_to_fact_store(
+        program_id,
+        records,
+        programs_root=programs_root,
+        gather_run_id=gather_run_id,
+        committed_gather_run_ids=committed_gather_run_ids,
+    )
     return target
 
 
@@ -49,6 +67,8 @@ def _mirror_records_to_fact_store(
     records: tuple[WorkstreamAssociationRecord, ...],
     *,
     programs_root: Path,
+    gather_run_id: str | None,
+    committed_gather_run_ids: frozenset[str] | None,
 ) -> None:
     """Append a ``workstream.association`` fact revision for each record (spec §22 Step 6).
 
@@ -71,6 +91,8 @@ def _mirror_records_to_fact_store(
             program_id,
             record,
             programs_root=programs_root,
+            gather_run_id=gather_run_id,
+            committed_gather_run_ids=committed_gather_run_ids,
         )
 
 

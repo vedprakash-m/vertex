@@ -863,6 +863,7 @@ def confirm_issue(
         issue_number=issue_number,
         program_id=(resolved_v2.program.id if resolved_v2 is not None else None),
         programs_root=programs_root,
+        gather_run_id=draft_state.get("gather_run_id"),
     )
     if workstream_association_warning is not None:
         warnings = warnings + (workstream_association_warning,)

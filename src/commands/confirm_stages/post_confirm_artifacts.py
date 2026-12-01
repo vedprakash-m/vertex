@@ -91,6 +91,7 @@ def record_workstream_associations(
     issue_number: int,
     program_id: str | None,
     programs_root: Path,
+    gather_run_id: str | None = None,
 ) -> tuple[Path | None, str | None]:
     if not program_id:
         return None, None
@@ -114,7 +115,12 @@ def record_workstream_associations(
             )
         if not records:
             return None, None
-        return append_workstream_association_records(program_id, records, programs_root=programs_root), None
+        return append_workstream_association_records(
+            program_id,
+            records,
+            programs_root=programs_root,
+            gather_run_id=gather_run_id,
+        ), None
     except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError) as error:
         return None, f"Workstream association ledger skipped: {error}"
 
