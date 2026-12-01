@@ -14,6 +14,7 @@ from src.core.program_fact_store import (
 from src.core.workstream_association_store import (
     WorkstreamAssociationRecord,
     append_workstream_association_records,
+    get_workstream_association_log_path,
     read_workstream_association_records,
 )
 
@@ -361,6 +362,51 @@ def test_append_workstream_association_fact_restamps_existing_unqualified_revisi
     )
     assert len(association_facts) == 1
     assert association_facts[0].gather_run_id == "gather-approved"
+
+
+def test_append_workstream_association_records_rejects_uncommitted_gather_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.core.gather_run_manifest as manifest
+
+    programs_root = tmp_path / "programs"
+    monkeypatch.setattr(
+        manifest, "get_verified_committed_run_ids", lambda *_a, **_k: frozenset({"other"})
+    )
+
+    with pytest.raises(ValueError, match="verified committed gather run"):
+        append_workstream_association_records(
+            "acme",
+            (_build_association_record(recorded_at=datetime(2026, 6, 8, 12, 0, tzinfo=timezone.utc)),),
+            programs_root=programs_root,
+            gather_run_id="gather-pending",
+        )
+
+    assert not get_workstream_association_log_path("acme", programs_root).exists()
+
+
+def test_append_workstream_association_records_binds_committed_gather_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import src.core.gather_run_manifest as manifest
+
+    programs_root = tmp_path / "programs"
+    monkeypatch.setattr(
+        manifest,
+        "get_verified_committed_run_ids",
+        lambda *_a, **_k: frozenset({"gather-approved"}),
+    )
+
+    append_workstream_association_records(
+        "acme",
+        (_build_association_record(recorded_at=datetime(2026, 6, 8, 12, 0, tzinfo=timezone.utc)),),
+        programs_root=programs_root,
+        gather_run_id="gather-approved",
+    )
+
+    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    facts = [f for f in store.snapshot().facts if f.fact_type == "workstream.association"]
+    assert [f.gather_run_id for f in facts] == ["gather-approved"]
 
 
 def test_project_workstream_associations_round_trips_record_via_fact_store(tmp_path: Path) -> None:
