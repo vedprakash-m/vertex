@@ -368,6 +368,55 @@ def test_record_workstream_associations_warns_on_mismatched_issue_number(monkeyp
     assert "different issue number" in warning
 
 
+def test_record_workstream_associations_forwards_bound_gather_run(
+    monkeypatch, tmp_path: Path
+) -> None:
+    programs_root = tmp_path / "programs"
+    issue_dir = _edition_output(programs_root) / "issue_001"
+    issue_dir.mkdir(parents=True)
+    (issue_dir / "issue_001.workstream_associations.json").write_text(
+        json.dumps(
+            [
+                {
+                    "recorded_at": "2026-06-06T12:00:00+00:00",
+                    "edition": EDITION,
+                    "issue_number": 1,
+                    "workstream_id": "deployment",
+                    "source_type": "review",
+                    "source_slice_id": None,
+                    "section_id": "ws:deployment",
+                    "work_item_id": 123,
+                    "note": "kept",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    captured: dict[str, object] = {}
+
+    def append(*args, **kwargs):
+        captured.update(kwargs)
+        return issue_dir / "workstream_associations.jsonl"
+
+    monkeypatch.setattr(
+        artifacts_module,
+        "append_workstream_association_records",
+        append,
+    )
+
+    path, warning = artifacts_module.record_workstream_associations(
+        edition_name=EDITION,
+        issue_number=1,
+        program_id=PROGRAM_ID,
+        programs_root=programs_root,
+        gather_run_id="gather-bound",
+    )
+
+    assert path is not None
+    assert warning is None
+    assert captured["gather_run_id"] == "gather-bound"
+
+
 def test_record_ncfl_proposals_stages_extracted_proposals(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     reports_root = tmp_path / "reports"

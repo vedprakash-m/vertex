@@ -329,6 +329,40 @@ def test_append_workstream_association_records_with_distinct_recorded_at_writes_
     assert assoc_facts[0].payload["recorded_at"] != assoc_facts[1].payload["recorded_at"]
 
 
+def test_append_workstream_association_fact_restamps_existing_unqualified_revision(
+    tmp_path: Path,
+) -> None:
+    from src.core.program_fact_store import append_workstream_association_fact
+
+    programs_root = tmp_path / "programs"
+    record = _build_association_record(
+        recorded_at=datetime(2026, 6, 8, 12, 0, tzinfo=timezone.utc),
+    )
+    append_workstream_association_fact(
+        "acme",
+        record,
+        programs_root=programs_root,
+    )
+
+    result = append_workstream_association_fact(
+        "acme",
+        record,
+        programs_root=programs_root,
+        gather_run_id="gather-approved",
+        committed_gather_run_ids=frozenset({"gather-approved"}),
+    )
+
+    assert result.action == "superseded"
+    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    association_facts = tuple(
+        fact
+        for fact in store.snapshot().facts
+        if fact.fact_type == "workstream.association"
+    )
+    assert len(association_facts) == 1
+    assert association_facts[0].gather_run_id == "gather-approved"
+
+
 def test_project_workstream_associations_round_trips_record_via_fact_store(tmp_path: Path) -> None:
     """Spec §22 Step 6: ``project_workstream_associations`` returns the
     original ``WorkstreamAssociationRecord`` instances with full field

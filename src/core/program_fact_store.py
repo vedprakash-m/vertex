@@ -1194,6 +1194,8 @@ def append_workstream_association_fact(
     record: WorkstreamAssociationRecord,
     *,
     programs_root: Path | None = None,
+    gather_run_id: str | None = None,
+    committed_gather_run_ids: frozenset[str] | None = None,
 ) -> ProgramFactWriteResult:
     """Append a ``workstream.association`` fact revision mirroring one
     ``WorkstreamAssociationRecord`` row from the JSONL ledger.
@@ -1235,8 +1237,10 @@ def append_workstream_association_fact(
             precedence=FactPrecedence.ACTIVE_PM_JUDGMENT,
             natural_key=natural_key,
             created_by="vertex.workstream_association_store",
+            gather_run_id=gather_run_id,
         ),
         recorded_at=record.recorded_at,
+        committed_gather_run_ids=committed_gather_run_ids,
     )
 
 
@@ -1380,9 +1384,11 @@ class ProgramFactStore:
             restamp_uncommitted = (
                 committed_gather_run_ids is not None
                 and fact.gather_run_id is not None
-                and active_revision.gather_run_id is not None
                 and active_revision.gather_run_id != fact.gather_run_id
-                and active_revision.gather_run_id not in committed_gather_run_ids
+                and (
+                    active_revision.gather_run_id is None
+                    or active_revision.gather_run_id not in committed_gather_run_ids
+                )
             )
             if self._revisions_equivalent(active_revision, fact) and not restamp_uncommitted:
                 return ProgramFactWriteResult(revision=active_revision, action="noop")
