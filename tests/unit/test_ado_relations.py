@@ -77,7 +77,7 @@ def test_related_predecessor_successor_parsed() -> None:
 
 
 def test_dependency_forward_is_the_real_ado_reference_name_and_parses_as_predecessor() -> None:
-    # RELO-W2.1 (specs/relo.md Sec 8.3.2): System.LinkTypes.Dependency-Forward
+    # RELO-W2.1 (Tech Spec §3.4a): System.LinkTypes.Dependency-Forward
     # is the real ADO provider reference name -- before this fix it was
     # classified UNKNOWN, not merely mis-directed.
     edges = parse_relations_for_work_item(

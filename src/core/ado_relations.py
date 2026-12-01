@@ -31,7 +31,7 @@ from src.core.integration_types import (
 # Raw -> typed parsing
 # --------------------------------------------------------------------------------------
 
-#: RELO-W2.1 (specs/relo.md Sec 8.3.2): the current provider reference name
+#: RELO-W2.1 (Tech Spec §3.4a): the current provider reference name
 #: for this link type is ``System.LinkTypes.Dependency-Forward``/
 #: ``Dependency-Reverse`` (the same ``-Forward``/``-Reverse`` suffix
 #: convention every other ADO link-type family in this map already uses --

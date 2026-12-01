@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-11-30 — Backfilled from the retired RELO specification (ADR-0021): §12.13 exception inbox signal set and WCAG 2.2 AA criteria; §12.14 operator readiness and remediation messaging.
 - Last updated: 2026-11-21 — Readiness, doctor and gather output distinguishes unknown, partial, quarantined, checkpoint-incomplete, cancelled and revoked evidence without treating it as full coverage.
 
 - Last updated: 2026-11-21 — Doctor/cockpit surface the same exact completeness reasons; WorkIQ quarantines unknown time/identity without fabricated chronology; Kusto timeout is explicit and stops later local work; SharePoint and scheduled readiness distinguish preparation from authorization. No new reader-visible chrome or live-provider claims are introduced.
@@ -1672,8 +1673,49 @@ Other `--storage` outcomes for the same run: `ok` when every required scope's or
 **`vertex admin bootstrap-legacy-cutoff --program <id> [--at <ISO-8601>]`** — one-time operator action (§4.17 migration step 5) that writes a synthetic committed `gather-legacy-<ULID>` manifest recording `legacy_cutoff_at` (defaults to now). Idempotent; never touches `latest.json`/`latest_full.json`. Unstamped signals/facts at or before the cutoff remain visible once the program later flips `gather.run_manifest_mode` to `enforce`; unstamped records after it are excluded. This command has no preview/`--apply` split — it is additive and safe to re-run, and its own idempotency is the safety mechanism rather than a dry-run gate.
 
 **Confirm dry-run risk-delta preview** (visible whenever a pinned gather run exists, per §9.5 PRD): each row is `new`/`updated`/`no_change`, risk ID, and title, followed by a stable preview hash; a real confirm blocks (rather than silently drafting) if the pinned run is stale, partial, or hash-mismatched against what a prior dry-run reported.
+### 12.13 Exception Inbox CLI (`vertex cockpit exceptions`)
+
+One prioritized local exception queue (`src/core/exception_queue.py`). Render rules for human/JSON/HTML output are in §18.5.
+
+**Signal set:**
+
+| Mode | Kind | Authority source |
+|---|---|---|
+| Default | `needs_input` (unassessed open/escalated risk) | risk register |
+| Default | `overdue_action` | action journal |
+| Default | `stale_risk` | risk register |
+| Default | `partial_dispatch`, `uncertain_dispatch` | actuation outbox |
+| `--extended` | `blocked_draft` | publication manifest |
+| `--extended` | `approval_expiry` | actuation approval |
+| `--extended` | `runtime_incident` | incident journal |
+| `--extended` | `knowledge_proposal` | feedback proposal journal |
+| `--extended` | `source_gap` | context gap journal |
+| `--extended` | `unvalidated_binding` | reality metric binding |
+| `--extended` | `open_claim`, `open_decision_ask` | claim journal |
+
+Ranking: severity 0 (needs input, dispatch, blocked draft) before 1 (action, gap, binding) before 2 (stale); ties break oldest first, then subject ID.
+
+**Per-item fields:** Each row shows kind, subject, reason, evidence, fingerprint, authority source and status, observed diff/preview, expected effect, mutation scope and a fingerprint-bound revalidation command. Each item must also show consequence, confidence, safe options with expected effect, authority required, and expiry/escalation (open: RELO-W4.12).
+
+**Mutation boundary:** Local HTML is read-only and has no controls. Approval, override, reconcile or apply happens only through the authenticated CLI/TUI with revalidated hashes and confirmation.
+
+**Accessibility (WCAG 2.2 AA target, §15.1):** keyboard-only operation; visible focus; semantic landmarks, headings and tables; skip link; screen-reader names and state announcements; non-color-only status and diff cues; sufficient contrast; zoom/reflow; equivalent plain-text CLI output. Automated accessibility and golden-structure tests cover the HTML; changed critical remediation flows also require manual keyboard and screen-reader checks. Human WCAG audit and measured operator proficiency remain unqualified (open: RELO-W4.12).
 
 ---
+
+### 12.14 Operator readiness and remediation messaging
+
+- No percentage appears on an operator surface without its numerator, denominator, window and evidence class (open: RELO-W6.3).
+- Remediation output never certifies: missing or malformed evidence is shown as unavailable or `INSUFFICIENT_EVIDENCE`, and a terminal-state report never implies product-vision completion.
+- Approval, override, reconcile and apply re-enter only through authenticated CLI/TUI execution, which revalidates snapshot and payload hashes; HTML may offer copyable command plans and local links, never controls.
+- Before an operation class leaves shadow (open: RELO-W4.12):
+  - each operator completes role-based training covering blocked-draft semantics, source gaps, evidence/snapshot explanation, exception triage, approval expiry and uncertain-effect reconciliation;
+  - the runbook gives a short guided scenario and the exact halt/escalation route for each permitted remediation;
+  - the operator demonstrates the critical scenarios in a non-production program without privileged shortcuts;
+  - the first two operating cycles have named support coverage and capture confusion, abandonment, override, correction and time-to-resolution telemetry;
+  - adoption is measured by trained and active operators, task completion, exception age, safe-command success, erroneous override attempts, support minutes and residual manual work.
+- Training and support time count against the human time-savings result. A workflow whose operators have not demonstrated proficiency remains advisory.
+
 
 ## §13 EML File Output
 
