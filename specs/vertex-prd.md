@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-11-30 — Backfilled durable requirements from the retired RELO and launch specifications (ADR-0021): non-goals NG-7..NG-19; §4.5—§4.6 roles; §9.30 launch-profile requirements RVX-FR-01..20 (program homes per the 2026-11-29 repository-home decision); §14.7 RELO-QG gates; §16.6—§16.8 envelopes and remediation NFRs; §17.4 trust boundaries; §18 INV-RELO-1..29; §19.4 launch acceptance; §19.5 remediation acceptance and terminal states. Unimplemented items are tagged with their open ledger card.
 - Last updated: 2026-11-21 — RELO-W2/W3 adds hydrated-evidence checkpoints, shared fail-closed completeness, bounded WorkIQ/SharePoint restart semantics, typed Kusto interpretation and cancellation, and explicit scheduled-acquisition degradation. Live provider permission, revocation and operational evidence remain separate.
 
 - Last updated: 2026-11-21 — RELO W2/W3 local acquisition and capture acceptance is implemented: ADO evidence/checkpoint recovery, anti-entropy and shared completeness; immutable scope/binding/snapshot invalidation; bounded native-ID WorkIQ continuation with unqualified-time quarantine; typed Kusto evidence and cooperative cancellation; SharePoint restart/ACL/deletion fixtures; and fail-closed optional/scheduled readiness. Live provider, owner and scheduled-principal evidence remain independently gated.
@@ -343,6 +344,19 @@ Without Vertex, this process takes 4–6 hours per issue and is error-prone: sta
 | NG-4 | **PowerPoint generation.** | Generate slide-ready Markdown for LT decks. Actual `.pptx` generation is out of scope. |
 | NG-5 | **Cloud vector store / semantic dependency.** | No external vector DB or cloud semantic memory service. Local semantic indexing under program storage is permitted when justified by operator volume and privacy constraints. |
 | NG-6 | **Multi-author concurrent editing.** | Single-author model. Handoff is manual (transfer overrides + narratives). |
+| NG-7 | **Replacing collaboration or source tools.** | Vertex does not replace Outlook, Teams, SharePoint, ADO, Kusto or Power BI, and is not a universal portfolio-management, financial/resource-planning or general scheduling product. |
+| NG-8 | **Parallel substrates.** | No second knowledge graph, metric registry, workflow database, evidence store, program registry or runtime gate registry. A new persistent store, service or generic abstraction requires an ADR showing the existing substrate cannot meet the requirement. |
+| NG-9 | **Broader source permissions.** | Launch work never broadens source permissions or bypasses the current Graph restriction; non-Microsoft adapters are not a launch prerequisite. |
+| NG-10 | **Deletion to reduce size.** | Tests, history and governance records are not deleted merely to reduce size; retirement follows RVX-FR-15. |
+| NG-11 | **Hosted or write-capable control plane.** | No hosted web service, resident daemon, webhook listener or write-capable browser control plane. An approved OS scheduler may invoke the existing CLI for bounded jobs; browser-rendered content never mutates state. |
+| NG-12 | **Model authority over facts or effects.** | An LLM is never the authority for dates, IDs, relations, arithmetic, budgets, approvals or external mutation. Models propose; deterministic policy or a human decides. |
+| NG-13 | **Replacing human judgment.** | Prioritization, negotiation, ethical judgment and leadership accountability remain human. |
+| NG-14 | **Premature model training or promotion.** | No fine-tuning before routing, prompt, schema, corpus and telemetry basics are correct. No local or economy model is promoted on observed accuracy alone without a lower-confidence-bound and abstention gate. |
+| NG-15 | **Manual imports presented as autonomy.** | Manual `.eml`, `.ics` or local-export ingestion is never presented as autonomous M365 acquisition. |
+| NG-16 | **Rewriting the truth substrate.** | The event ledger, Program Fact Store, `ProgramReality` facade and quality-gate framework are extended, not rewritten. |
+| NG-17 | **Activity counted as value.** | Counts of generated artifacts, proposals or model calls are not human value. |
+| NG-18 | **Self-modifying production.** | Feedback never changes production prompts, examples, router weights, thresholds, indexes or policies without versioned review, offline evaluation and re-certification. |
+| NG-19 | **Waivers presented as closure.** | A required-source waiver, an advisory terminal state or an on-demand-only posture is never reported as product-vision closure. |
 
 ---
 
@@ -435,6 +449,26 @@ Each row names a TPM/EM grunt job, the Vertex capability that absorbs it, and th
 | Multi-program portfolio review | `FleetReality` + fleet-default `reality status` | 5 |
 
 ---
+
+### 4.5 Launch supporting roles
+
+The launch profile (§9 "Launch-profile requirements") adds two supporting roles; one authorized operator remains the single writer/coordinator, and additional reviewers do not imply a multi-user database or service.
+
+| Role | Need |
+|------|------|
+| **Metric owner** | Approves each metric's meaning, source binding, aggregation, freshness and correction policy (RVX-FR-06). |
+| **Platform maintainer** | Reproduces behavior from a fresh clone, migrates program homes safely and restores complete program state (RVX-FR-04, RVX-FR-14). |
+
+### 4.6 Operator and governance personas
+
+| Persona | Needs |
+|---|---|
+| Vertex operator | Truthful source health, cost, latency, quality, outbox and rollback state, plus the exact next command for every blocked item. |
+| AI safety / governance reviewer | Model, prompt, schema, context, grounding, approval and release evidence that an independent reviewer can reproduce. |
+
+The DRI persona (§4.2) additionally needs precise asks carrying evidence, owner, due date, dependency and consequence rather than broad status requests. The leadership reader (§4.3) needs what changed, what is at risk, which decision is required, by when, and the consequence of no decision.
+
+
 
 ## §5 Architecture Overview
 
@@ -1546,6 +1580,78 @@ The L1 engine provides a typed telemetry substrate for hypothesis-driven program
 
 ---
 
+### 9.30 Launch-profile requirements
+
+The launch profile converges the existing platform on one supported evidence → decision → action loop: authorized sources → acquisition with identity/time/coverage → pinned fact snapshot and run evidence → `ProgramReality` → deterministic `ProgramVerdict` and contracted metric observations → scoped review → report/brief/cockpit/owner packet → confirm or approved action intent → verified outcome and correction history. AI proposes narratives, classifications and structured actions from this context; it never computes authoritative metrics, selects source authority or mutates human judgment.
+
+`RVX-FR-01`..`RVX-FR-20` are stable IDs cited by the work ledger and by §19 "Launch acceptance". Each is mandatory for the launch profile unless marked as an extension. Implementation contracts are in the named Tech Spec sections; `(open: …)` names the ledger card that still owns unimplemented obligations. None of these requirements adds a store, service, registry, runtime gate or CLI flag; a new public setting requires a Tech Spec update first.
+
+A private launch manifest (RVX-D09), kept in existing configuration/work records, lists the program and operating mode, mandatory sources, every enabled fact/status/metric consumer, AI caller, audience, external operation and required context class, each with its authoritative read path, snapshot/assessment/metric binding, inherited obligation, test and owner. Full launch requires every mandatory row to pass. Excluded capabilities are visibly disabled or constrained and never compute competing launch truth; active consumers are not omitted because parity is difficult.
+
+**RVX-FR-01 — Workspace inventory and safe cleanup.** A read-only inventory classifies source/assets, authored state, append-only history, non-rebuildable runtime state, rebuildable cache and unknown content (Tech §10.2.3, read-only inventory). Every proposed move or removal names absolute source and destination, content hash or database snapshot identity, category, owner, reason, rebuildability, retention/hold, dependencies and approval. Unknown content defaults to preserve. Cleanup acts only on enumerated paths, never broad globs; a concurrent edit or hash mismatch invalidates the plan. A second same-named database is not evidence of duplication. Category defaults: Tech §10 "Program home ownership, identity and migration". (open: no ledger card; destructive cleanup is additionally gated by verified off-host protection, §16.2)
+
+**RVX-FR-02 — Unified workspace and authority resolution.** An invocation resolves workspace, program and edition once, before store access. Conflicting roots, two writable canonical locations, inaccessible required storage or invalid authority configuration fail with a typed diagnostic before mutation and never trigger an alternate-backend fallback (Tech §9.10, §10.2). Operating programs may use the repository-backed homes in the gitignored `programs/`, `vertex-db/`, `knowledge/` and `reports/` folders (Tech §10.2 "Repository-backed program homes"). A new program home is never created inside a Git checkout without its own owner decision; an explicit external root must be outside every checkout, including resolved links (`src/core/workspace_paths.py` `validate_new_programs_root`), and uses the conventional `VERTEX_PROGRAMS_ROOT=<home>\programs` layout with `reports`/`archive` siblings — arbitrary programs-directory basenames are not supported. Initialization never defaults to the shell directory or installation assets; a template is an explicit initialization input, never a production fallback. Bare edition lookup must be unique in the selected workspace (Tech §10.2 workspace edition identity). `VERTEX_PROGRAMS_ROOT` and `VERTEX_DB_PATH` remain supported only as coherent per-program mappings that cannot widen disclosure or select another program. (open: RELO-W6.10 onboarding and multi-program qualification)
+
+**RVX-FR-03 — Truthful unavailable and degraded states.** Every material assessment consumer distinguishes successful bounded empty, not-run, partial, unavailable and invalid input using existing result contracts plus an explicit reason; a risk-register, scoring, configuration, ledger or lineage failure never renders as no finding, green or disabled-by-choice. Missing required evidence cannot lower risk or upgrade completion; known high risk stays visible when other inputs are missing; evidence confidence and business health remain separate. Each failure surfaces source/operation, affected scope, reason, retryability and a safe next action. Optional-source degradation does not block unrelated facts; a mandatory-evidence failure blocks the affected assertion under the existing gate policy (§14). Catch-all handling must not change authority or erase findings.
+
+| Input condition | Required assessment / release behavior |
+|---|---|
+| Successful bounded empty register | Empty is known; program health still depends on other required inputs |
+| Unreadable register or failed individual score | Unknown/degraded for the affected scope; known high risk retained; invalid item surfaced |
+| ADO item closed, required validation missing | Native work state stays closed; program completion is pending/disputed, never inferred Done |
+| Zero traffic, rollout claimed complete | Compare the declared success predicate, population, time and exit criteria; zero traffic alone neither overrides judgment nor proves failure |
+| Conflicting evidence for one predicate | Preserve both sides, truth level, time and proposed resolution in attention/explain; only approved authority resolves judgment |
+| Human override expired or contradicted | Show reason, owner, evidence and expiry; re-review the material conflict; never silently renew or overwrite |
+
+Lower-trust evidence cannot silently reduce higher-trust risk; rules apply to shared entities before rollup, and losing evidence can never improve confidence or risk. (open: RELO-W4.2 consistent behavior across every enabled consumer)
+
+**RVX-FR-04 — Complete, consistent recovery.** Backup declares workspace or program scope. A workspace backup covers all authoritative workspace state; a program backup covers everything needed to recover that program, including authorized, versioned shared prerequisites, but not unrelated programs: fact/reality databases, ledger, approvals, outbox intents/receipts, publications, authored configuration/context, private decision/evidence records and other non-rebuildable state. The manifest records included stores, consistency boundary, schema versions, hashes, policy/config versions, external prerequisites and excluded rebuildable artifacts with reasons. Verification proves file integrity and declared-scope completeness; a backup omitting an authoritative store is not a complete program backup. Restore runs first into an isolated destination with external dispatch disabled and never silently overwrites a live shared registry or another program. Current repository-subset capture: Tech §9.17 (`vertex backup`); protocol: Tech §9 "Run evidence release and recovery contracts"; objectives: §16.2. (open: RELO-W6.10)
+
+**RVX-FR-05 — Honest source identity, time and coverage.** Retain native IDs and version tokens where available, actual source-event time where known and retrieval time separately, with explicit temporal confidence; missing source time stays unknown across WorkIQ, Kusto and ADO analytics. An internal content key may deduplicate but is never presented as a native provider ID; position, prompt text and retrieval time are not identity; conversation IDs are not message IDs and meeting series are not occurrences, transcripts or fragments. ID-less or summary-only results are bounded provisional candidates and cannot establish completeness, independent corroboration, authoritative chronology or action identity. Coverage records configured and attempted scope, authorization, paging/limits, discovered/hydrated/quarantined counts, checkpoints, source times and limitations; an unknown expected population yields unknown coverage, not 100%. Not-returned is not deleted. Drift in schema, identity, paging, access or rate limits makes the affected capability visibly unqualified until revalidated. WorkIQ roles remain `DEGRADED` regardless of API success; a source waiver records owner, reason and expiry but never upgrades a role to full coverage, and a launch that relies on a waiver is an advisory disposition, not a complete source profile. Contracts: Tech §10.2 (WorkIQ observation integrity, native parent attribution), Tech §13.1.1. (open: RELO-W2.3, RELO-W2.4, RELO-W2.5, RELO-W2.9, RELO-W3.1–RELO-W3.4)
+
+**RVX-FR-06 — Contracted metric interpretation.** Every material quantitative claim (KPI, chart or prose value) resolves to a versioned definition, binding and observation with unit, dimensional grain/uniqueness, measurement window and timezone, null/empty/denominator meaning, precision, query/parameter version, quality and source evidence. First-row extraction is valid only under an explicit scalar/cardinality or deterministic-selection contract; row-count previews are diagnostics, not metric semantics. Ratios keep numerator and denominator; averages carry weights where required; percentiles are never averaged; cross-workstream overlap is deduplicated or intentionally attributed. Zero, empty, stale, partial, failed, fallback and corrected results stay distinguishable; schema/type/cardinality violations fail visibly. A definition or binding change either establishes comparability or breaks the trend visibly; a newly bound KPI never inherits an unrelated series by display name. Historical publications stay immutable; late corrections create linked restatements. Contracts: Tech §10.2 (bound-metric row cardinality, scalar validity, measurement windows). (open: RELO-W3.5, RELO-W3.6)
+
+**RVX-FR-07 — One snapshot-bound program assessment.** The same authorized evidence snapshot and policy produce one deterministic `ProgramVerdict` (`src/core/program_verdict.py`) reused by every enabled report, cockpit, brief, review and escalation consumer. The assessment carries health, evidence confidence/coverage, schedule risk, completion phase, reasons, conflicts, affected milestones, owner/action asks and source references. An audience projection may omit restricted material but never recomputes a conflicting verdict; if the shared verdict itself would disclose restricted information it is withheld, and a separately authorized subset assessment carries a distinct scope/snapshot identity. Publication carries an explicit assessment/snapshot identity and data-as-of; a new gather never mutates an in-review assessment, and material changes invalidate affected approvals or require versioned re-review. (open: RELO-W2.8, RELO-W4.1, RELO-W4.2)
+
+**RVX-FR-08 — Program and milestone launch profile.** Onboarding validates objective, success criteria, accountable owners/aliases, deliverable membership, milestone exit criteria, cross-workstream dependencies, metrics, source bindings, audience and cadence through existing configuration validation (Tech §10.2 bounded config content/reference validation). Dependencies retain provider/consumer acknowledgment, required-by date, readiness evidence and breach/escalation/resolution state; date margins follow §9.16. Baseline date, current commitment, forecast and actual completion are distinct concepts; changes record evidence, actor, reason and affected dependency obligations, and re-baselining requires approval rather than rewriting history. Workstream split/merge/retirement, approved re-baselining and program closure preserve stable identity, membership validity and history; earlier rollups are not rewritten. Unknown ownership, unsupported dependency types and unresolved exit criteria stay visible; completion requires the declared exit evidence. (open: RELO-W4.9, RELO-W4.10)
+
+**RVX-FR-09 — Consolidated review and meeting-action closure.** One logical inbox is projected from `ProgramReality.attention()` and existing triage/review records (`cockpit exceptions`, §9.28); no second writable approval store. Each item names severity/business impact, evidence-quality state, program/workstream/entity, source evidence and as-of, proposed revision, accountable reviewer, due time, current state and next safe action; unknown is labeled, never shown as green. Owner packets and draft EML requests are reused and sending stays manual. Replies are imported through approved local/export acquisition into the existing candidate review store with packet/revision binding and deduplication; a sender label is not authentication, origin-unverified replies stage as unverified proposals only, stale or ambiguous replies cannot approve, and a reply never supplies action authority. Meeting-derived actions progress source statement → proposal → owner/date review → approved intent → verified remote effect → completion evidence; repeat transcript acquisition never duplicates an action, and remote-effect verification, owner acknowledgment and business completion are distinct outcomes. Approval binds the exact revision, target and authorized actor; a changed payload or target invalidates it, and delegation must be explicit. (open: RELO-W4.5, RELO-W4.9, RELO-W4.11, RELO-W4.12; reply-trust contract RVX-D05)
+
+**RVX-FR-10 — Effectively-once approved effects.** Each candidate operation is individually enabled, draft/manual or disabled; generic outbox code does not enable an operation. Only `create_task.v1` is dispatchable (`src/core/operation_capabilities.py` `OPERATION_CAPABILITIES`); ADO comment/tag/field writes and Teams/email remain draft/manual until each has a qualified receipt and reconciliation contract. An enabled external write uses the durable outbox with target identity, revision preconditions, exact approved payload/audience, expiry/revocation, deduplication scope, bounded retries, provider receipt meaning and reconciliation method (Tech §9.17.1). After an ambiguous remote outcome, reconcile or escalate — never retry blindly; an already-created work item is never recreated after local recovery. Compensation is a new approved effect, not an assumed reversal. Local effect completion means the contracted remote outcome is verified; business-obligation completion needs its own exit evidence; multi-effect workflows preserve partial outcomes. (open: RELO-W5.1–RELO-W5.10)
+
+**RVX-FR-11 — Complete AI runner integration.** Structured AI features migrate through `StructuredFeatureRunner`, `DeterministicContextCompiler`, schema/semantic validation, budget reservation and release audit, one caller at a time behind the default-off `--structured-runner` flag until qualified (Tech §8, §12). A migration includes the real CLI caller, cache identity, failure handling, cost attribution and output consumer; a helper without a production caller is not completion. Context binds the approved snapshot, principal/classification and prompt/model/policy/schema versions; each feature declares its task scope, mandatory evidence and omission contract, and abstains or blocks with an evidence packet and next action when sufficient context cannot fit. Deterministic fallback keeps distinct provenance; budget exhaustion, provider outage and validation failure never return success-shaped content. Model, provider, prompt or schema changes invalidate affected qualification and cache entries; omission, abstention and correction are measured on the actual caller. (open: RELO-W1.6, RELO-W1.12, RELO-W1.14)
+
+**RVX-FR-12 — Truthful communications and history.** All output surfaces use the same assessment and metric observations; layout and wording may differ by audience, facts and limitations may not. Trend labels require actual dated observations: two publications support "since previous publication", and observation count is never elapsed weeks. Report and escalation share one dated trend calculation. Blocked drafts stay reviewable with explicit reasons but are not send-ready; recipient suppression and confirmation controls are unchanged and no automatic send exists. Published corrections reference the original publication and affected claims. Restricted source content is never copied into a broader-audience artifact because the operator can read it. (open: RELO-W4.2, RELO-W4.8)
+
+**RVX-FR-13 — Smaller operator surface and reproducible packaging.** One documented ordinary loop uses existing command families:
+
+| Step | Existing surface | Expected outcome |
+|---|---|---|
+| Initialize | `setup` / program templates | Valid program profile; unresolved bindings visible |
+| Refresh | `gather`, approved `enrich` | Coverage-aware evidence batch; no silent partial success |
+| Inspect | `next`, `triage`, `cockpit`, `doctor` | Prioritized exceptions with owners and safe next commands |
+| Review | Section/proposal/action review | Decision bound to evidence and current revision |
+| Draft | `report --dry-run`, brief/deck projections | Same assessment; explicit blocked/partial state |
+| Confirm | `confirm` | Existing hard gates; single confirmed write path |
+| Follow through | Action/ADO/outbox operations | Verified outcome, unresolved ambiguity or owner escalation |
+
+Operator documentation separates edit (config, narratives, overrides), review/use (evidence, exceptions, artifacts) and managed (stores, checkpoints, history) surfaces. Administrative, migration and pilot commands are grouped away from primary help without breaking scripts; command names stay until a documented deprecation interval with compatibility delegates and usage counters (RVX-D06); overlapping setup paths resolve to one supported entry. Package resources stay separate from mutable workspace data. Editable install is the only supported installation mode; a non-editable distribution is not claimed until templates, policies and schemas are packaged and exercised. (open: RVX-D06 deprecation interval and release/schema upgrade matrix)
+
+**RVX-FR-14 — Reproducible functional and operational evidence.** Mandatory source-to-publication workflows run from tracked synthetic fixtures in a fresh clone; private/live qualification is separate, and neither its inputs nor its results are GitHub CI artifacts. CI accepts only documented semantic warning/block exit codes, rejects traceback/import/schema crashes even when they share an exit code, tests the isolated program it creates, and reports skipped/failed counts with reasons. Performance, live-provider and fault/restore evidence have separate lanes and budgets; excluding performance tests by default requires an explicit qualified lane. (open: RELO-W0.12, RELO-W6.12)
+
+**RVX-FR-15 — Architectural retirement with ownership.** Every touched compatibility path or duplicate implementation has a keep/extend/replace/retire disposition with callers, migration evidence and removal condition; a replacement does not close until its real caller is switched and the former path has a recorded retirement. Consolidation preserves contracts and measured behavior except explicitly approved corrections; net line reduction is not required for a justified safety fix. Existing contract-test ratchets cover semantically reviewed catch-to-default sites, fabricated event-time fallbacks, independent roots/health calculators, unmigrated AI callers, outbox bypasses and raw DB opens; baseline exceptions name symbol, reason, owner and expiry, and touched slices cannot add unsafe paths. Provenance, confirmation gates, source contracts, locks/fencing, audit, privacy, idempotency, restore tooling and meaningful regression cases stay protected until an equivalent mechanism is qualified. A module with no demonstrated production caller is wired, retained as a justified tool/contract or retired — never deleted on an import count alone. The ratchet also covers private instance constants and program-bearing module/command/credential names: behavior moves to private configuration and generic identifiers; any private denylist used to find them is never published. (open: RELO-W6.5, RELO-W6.11)
+
+**RVX-FR-16 — Qualified recurring operations (extension; deferred).** Manual operation is the launch mode; scheduling is outside the launch profile. A future scheduled refresh requires an approved host, principal, operation scope, cadence, lease, resume semantics, off-host observer and alert owner; it never impersonates an interactive principal or widens source scope. A local heartbeat does not prove host liveness; the off-host observer and a failure-route canary precede unattended qualification. Manual cadence must still meet the decision-latency objective. (open: RELO-W3.9; RVX-D10)
+
+**RVX-FR-17 — Authorized stakeholder self-service (extension; deferred, not started; RVX-D11 open).** A future Teams/Copilot surface may expose only existing read-only ask/explain/export operations with snapshot identity, source evidence and limitations. Authorization is enforced at request and output time; revocation invalidates cached disclosure; counts, explanations and citations must not reveal excluded material; no shared service credential bypasses the requester's scope. This extension grants no collaborative writes or automatic external actions.
+
+**RVX-FR-18 — GitHub disclosure boundary.** Only approved generic product code, contracts, policies, schemas and deliberately synthetic examples are GitHub-eligible. PII, internal content, actual program configuration, real source/project identifiers or endpoints, operational values and decisions, source records, credentials and sensitive derivatives are forbidden on every GitHub surface — private repositories, Secrets, commit/tag metadata, branches, PRs, issues, comments, attachments, Actions logs/caches/artifacts, Pages, releases and packages. Redaction or a passing scan never grants eligibility; unknown content is private. The mandatory prevention point is before upload: outgoing commits/blobs, paths, commit/tag messages, author/committer identity, generated PR/issue text, screenshots/diagnostic bundles and package contents; ambiguity stops publication, and CI after push only detects. Candidates use explicitly approved paths, never blanket staging. Program confirm/send authority is separate from publication authority, and agent authorship grants no eligibility. Exposure response (RVX-D13, in force): contain further disclosure and replace or generalize current material; published history is not rewritten, and any history rewrite, force-push, visibility change or deletion needs separate explicit owner authorization; private findings are never quoted in a public issue or PR. Existing checker: `scripts/verify_disclosure_candidate.py` (Tech §10.2 disclosure candidate verification); classification rules: §17. (open: checker integration into local publication entry points and public CI; exact-candidate publication approval)
+
+**RVX-FR-19 — Program homes and fleet isolation.** Each program has one home, one resolved store map and explicit edit/review/managed categories; homes follow RVX-FR-02, and shared registry/policy dependencies are declared, not described as self-contained. Program, edition, database, cache, ledger, approval, outbox/deduplication, credential-reference and artifact keys include the workspace/program/source/authorization/snapshot scope, so same-named programs in different workspaces share no state or effects. Production discovery excludes templates, sandboxes and archived programs by default; fleet and diagnostic views never disclose unauthorized names or counts. Fleet listing derives from validated `program.yaml` with no second editable registry, opening one program does not hydrate the fleet, and a failing or throttled program cannot block unrelated programs. Program-specific behavior lives in validated configuration: onboarding needs no new code, codename-bearing module or ignore entry. Multi-program readiness is claimed only after the measured operating envelope (§16) passes. (open: RELO-W6.10)
+
+**RVX-FR-20 — Complete and correct the context-maintenance loop.** Launch reuses the existing maturity, gap, candidate, solicitation, reply and review mechanisms (§9.29; Tech §10.2 W4.11 contracts); no new stewardship store, health score or service. The launch manifest names the knowledge enabled consumers need — charter/objectives/success criteria/constraints, glossary/entities/aliases, people/roles/audiences, workstream purpose/interfaces, milestone assumptions/decisions, metric/query/source bindings and approved references/prior outcomes — each with a canonical home, steward/delegate and review/expiry/failure policy. Missing or invalid review metadata is unknown/unreviewed, never fresh; review binds actor, reviewed value/revision, evidence, time and next-due rule, and retrieval, file mtime, `doctor`, report generation or unrelated edits never renew it. Source recency stays distinct from context review; earlier maturity blockers cannot be overwritten by later stages, and changelog/snapshot files prove neither currency nor meaning. Coverage derives from the authored-state inventory plus existing schema/taxonomy; each entry has a review rule or a justified not-applicable disposition. Versioned thresholds and per-program overrides extend `freshness_policy.yaml`; malformed rules fail visibly. Templates declare required owner/review fields as unreviewed, never fake dates. The loop is detect → deduplicate/assign → solicit → review → revision-checked apply → verify resolution; draft, reply or approval alone never resolves a gap, contradiction or expiry reopens one logical gap, and controlled writes check the expected prior revision while direct editor changes are detected, validated and audited before acceptance into a pin or release. Authored config/context/policy history supports attributable diff, prior-value inspection and safe restore; a revert is a new audited revision that never restores obsolete approval or permission. (open: RELO-W4.11, RELO-W6.11)
+
+
 ## §10 CLI Reference
 
 ### 10.1 Entry Point
@@ -2082,6 +2188,40 @@ Quality gates are evaluated during `vertex confirm`. Gate phases:
 
 **Bridge gate behavior:** QG-B1 and QG-B2 are enabled only when `trusted_baseline.yaml` exists. They act as forceable hard blocks during the bridge period (before `bridge_graduated: true` in `trusted_baseline.yaml`) and automatically downgrade to advisory warnings after bridge graduation. QG-B3 is retired after bridge graduation.
 
+#### Remediation release gates (RELO-QG)
+
+The `RELO-QG-` series is distinct from the `QG-` series above; `RELO-QG-11` is unrelated to `QG-11`.
+
+| Gate | Enforcement point | Pass condition | Forceable | Failure action | Status |
+|---|---|---|---|---|---|
+| RELO-QG-01 AI boundary | Architecture test and runtime | Every production provider-bound AI call uses the structured runner and has a complete tier decision | No | Block merge or provider dispatch | (open: RELO-W1.6) |
+| RELO-QG-02 Context safety | Context compile | No hard-excluded span survives; every required span is present or represented as an evidence gap | No | Block provider dispatch | Implemented: `src/core/context_compiler.py` `DeterministicContextCompiler.compile` rejects a hard-excluded required span |
+| RELO-QG-03 Source disposition | Gather completion | Every required source role is healthy, explicitly degraded or approved-waived; no unknown state | Unknown state never; waiver needs named authority | Block material output | (open: RELO-W2.4) |
+| RELO-QG-04 Dependency integrity | Dependency graph build | Accepted edges have supported relation semantics, direction, endpoints, evidence and stable identity | No | Quarantine edge; block completeness claim | (open: RELO-W6.1) |
+| RELO-QG-05 Truth consistency | ProgramVerdict and release | No unsupported material claim or cross-surface risk/forecast/status contradiction | No | Block confirmation/send; halt on released regression | Partial: claim-evidence stage in `src/commands/confirm_stages/claim_resolution.py`; shared verdict (open: RELO-W4.2) |
+| RELO-QG-06 Artifact and operator readiness | Render, send, remediate | Blocking artifacts are mechanically unsendable; decision/status contracts complete; critical exception/diff flows pass the UX accessibility contract; operator passed the applicable proficiency scenario | Never for truth, privacy, identity, approval, safety or inaccessible critical remediation; editorial/freshness only with a recorded reason where policy allows | Return draft/blocked state with accessible exact remediation | Partial: `[BLOCKED DRAFT]` marking in `src/commands/report_email.py` `_build_preview_eml_bytes`; proficiency (open: RELO-W4.12) |
+| RELO-QG-07 Budget reservation | Immediately before provider call | Worst-case call and cost reservations fit both feature and run budgets | No | Abstain, use lower tier/fallback, or defer | Implemented: `src/ai/cost_guard.py` `CostGuard.reserve_call` |
+| RELO-QG-08 Actuation safety | Claim, dispatch, reconcile, receipt | Durable intent, approval, operation precondition, provider marker, reconciliation result and receipt are consistent | No | Stop retries; reconcile or require human resolution | (open: RELO-W5.1) |
+| RELO-QG-09 Accuracy certification | Autonomy promotion | Required Wilson lower bounds, recall, corpus quality and label agreement pass on frozen held-out data | No for autonomous promotion | Capability stays advisory | (open: RELO-W6.1) |
+| RELO-QG-10 Efficiency certification | Phase exit and monthly audit | Remote-provider avoidance ≥60% with ≥99% eligible-task telemetry; deterministic/local coverage at or above its ratified floor, reported separately from cache reuse; routine-task completion at or above its floor; separate frontier-model accounting; unit economics pass; no quality regression | No for efficiency graduation | Remain below target; open routing/caching/model remediation | (open: RELO-W6.3) |
+| RELO-QG-11 Reliability certification | Pre-enforce fault matrix and live audit | Zero duplicate, wrong-target, wrong-value, wrong-principal, wrong-recipient or stale provider effects across the defined fault matrix | No | Disable operation class, open incident, reconcile outstanding intents | (open: RELO-W5.7) |
+| RELO-QG-12 Human impact | Closure | >80% net administrative time reduction over the minimum matched cohort, including onboarding, training, support, review, correction, exceptions and displaced work | No for impact claim or closure | Extend observation; remediate the largest residual-work category | (open: RELO-W6.2) |
+| RELO-QG-13 Privacy and instruction integrity | Ingest, compile, release, actuation | Classification, redaction, retention, authorization, prompt-injection isolation and target binding pass; tamper-evident audit verification passes; remote-provider no-training/retention/residency terms are recorded; derived caches and indexes are invalidated after revocation | No | Quarantine input/output; disable affected path | (open: RELO-W3.7) |
+| RELO-QG-14 Performance | CI and live SLO audit | Ratified functional-test, source, local-routing, compile and reconciliation budgets pass | Only designated non-safety latency warnings, with a recorded reason | Block merge/promotion or degrade optional source | Partial: bounded `perf` lane excluded by default in `pyproject.toml`; live SLO audit (open: RELO-W6.10) |
+| RELO-QG-15 Source scope and vision closure | Gather and terminal-state verification | Every completeness claim has a scope contract; mandatory vision sources run without waiver for full closure | Unknown scope never; a waiver cannot yield `RELO_PROFILE_COMPLETE` | Block output or constrain terminal state | (open: RELO-W2.8) |
+| RELO-QG-16 Binding and snapshot integrity | Ingest, release, approval, actuation | Binding quality passes; every artifact/intent uses one reproducible immutable snapshot | No | Quarantine evidence; block release/effect | (open: RELO-W2.8) |
+| RELO-QG-17 Risk recall and coverage | Accuracy certification and live audit | Material/overall recall, coverage, denominator, grounding and miss-rate targets pass | No for autonomous promotion | Keep risk automation advisory/demote | (open: RELO-W6.9) |
+| RELO-QG-18 Execution identity and audience | Source admission, render, send | Principal/scopes and per-recipient disclosure authorization pass for every material claim | No | Block source/artifact/send; incident on released breach | Partial: authority matrix contract `tests/contracts/test_relo_authority_matrix.py`; recipient authorization (open: RELO-W5.9) |
+| RELO-QG-19 Runtime and recovery | Scheduled run, storage, phase exit | Scheduler, lease, checkpoint, alert, queue/fairness, RPO/RTO, restore, backlog and storage-retention SLOs pass; the no-failover limitation and replacement-host runbook are explicit | No for unattended/enforce promotion | Demote to on-demand/advisory or constrain profile | (open: RELO-W3.9) |
+| RELO-QG-20 Governed improvement | Feedback proposal promotion | Provenance, privacy, corpus separation, holdout, shadow, approval and rollback pass | No | Reject or retain proposal in review | (open: RELO-W6.8) |
+| RELO-QG-21 Program knowledge | Knowledge acceptance and consumption | Evidence, binding, conflict, staleness, sensitivity, approval and supersession pass | No for authoritative knowledge | Keep candidate review-only | (open: RELO-W4.11) |
+| RELO-QG-22 Incremental parity and scale | CI, scheduled anti-entropy, phase exit | Incremental and full outputs agree; compiler, resource, queue, storage-growth and end-to-end budgets pass at the target and declared maximum profile; next-program admission tripwire enforced | No for profile promotion | Demote incremental path, block admission or open a separate architecture decision | (open: RELO-W2.10) |
+| RELO-QG-23 Architecture convergence | Before any new module or persistent store, and at each phase exit | Each proposed capability resolves to extend, reuse, or build-with-ADR naming the substrate it cannot extend; gross-addition ratchets pass | No | Block the new module; require extension or an approved ADR | (open: RELO-W6.6) |
+| RELO-QG-24 Snapshot temporal coherence | Artifact release | Inter-source skew and per-materiality evidence age are inside the artifact class's ratified envelope; `as_of` and `valid_at` present and consistent | No | Block release or mark the artifact `partial`, naming the offending source and its age | (open: RELO-W2.8) |
+
+**Forceability boundary:** truth, privacy, unsupported-claim, actuation and evidence-identity failures are never forceable. Freshness and editorial warnings may be overridden only with a recorded reason. A force carries a named actor, approved reason code, expiry and audit record and is accepted only by a gate whose policy permits it. A failed non-forceable gate has no override path through CLI, configuration or direct adapter use.
+
+
 ### 14.2 Ban-List Enforcement
 
 The editorial ban-list runs on ALL rendered content — Zone A output AND Zone B (AI-generated) output:
@@ -2198,6 +2338,11 @@ pytest tests/ --run-integration             # Authorized live qualification only
 - **Graceful degradation:** WorkIQ/Kusto/IcM unavailability → warning, not failure
 - **Gather-run manifests (see Tech Spec §11.3):** an optional `gather-run.v1` state machine (staged → committed/failed/quarantined, atomic `latest.json`/`latest_full.json` pointers, canonical content hashing, run-scoped idempotency/replay/quarantine) gives run-aware readers a trust boundary — no reader sees a run until it is atomically committed. Retention purges expired non-current committed/failed/quarantined runs (90-day default) while always preserving pointer-named and confirm-bound runs; default RPO/RTO is 24h/4h. Freshness and missed-attempt alerts are persisted, cockpit/doctor-visible, and evaluated independently of data staleness. A gather-wide lease/fencing mechanism serializes concurrent gather attempts.
 
+- **Program-home recovery objectives:** Recovery point objective 24 hours and recovery time objective 4 hours apply to complete program-home recovery, not only gather-run manifests. Protection is an encrypted, versioned off-host copy at an owner-approved destination with recorded included scope and verified retrieval, proven by at least one isolated restore drill. Copying private data to any destination needs its own explicit authorization. Until verified off-host protection exists, local-only operation accepts single-host loss risk; destructive cleanup, private-state relocation/migration and recovery qualification stay blocked. (open: RELO-W6.10)
+- **Failure domains:** Recovery claims name their failure domain (process crash, machine restart, disk loss, host loss, remote-provider uncertainty). A same-host backup cannot prove zero loss under host or disk destruction; ratified zero-loss requirements for committed authorization/execution records stand, and an unsupported required domain blocks that qualification claim rather than silently lowering the objective (RVX-D07).
+- **Safe resumption:** Restore time ends at safely usable operation: current privacy/revocation state applied, replay complete, authorization rechecked and remote effects reconciled, with dispatch fenced until then. Contract: Tech §9 "Run evidence release and recovery contracts".
+
+
 ### 16.3 Observability
 
 - **Structured logging:** JSON + human-readable with run_id correlation
@@ -2228,6 +2373,70 @@ pytest tests/ --run-integration             # Authorized live qualification only
 
 ---
 
+### 16.6 Launch operating envelope and continuing qualification
+
+Before launch qualification, RVX-D08 freezes an operating envelope; budget values and measurements are private operator evidence, and public specs carry only fields and methods. Missing budgets block the affected claim, not bounded containment or measurement.
+
+| Envelope dimension | Declared values |
+|---|---|
+| Fleet shape | Total/active/paused/archived program counts; program/workstream/milestone/dependency counts; cross-program overlap |
+| Source volume | ADO item/revision/comment counts and paging; weekly meetings, transcript lengths, message/document counts and retention horizon; KPI/query counts, result sizes, refresh frequency, correction rates and inter-source skew |
+| Review demand | Stakeholders, reviewers, queue arrivals by class, concurrency, audience partitions, operator/DRI time |
+| Platform | Host/OS/Python/storage class, capacity allocation, supported filesystem |
+| Objectives | Publication deadlines, operator time budget, source budgets, cost ceilings, recovery objectives |
+
+| Acceptance dimension | Required measurement / behavior |
+|---|---|
+| Acquisition | Latency and requests by source; exact limits and incomplete scopes surfaced |
+| Cycle | Refresh-to-reviewable-draft distribution, including failures and retries |
+| Review | Arrival rate, queue age, operator/DRI time, rejection/edit rate, overdue decisions |
+| Economics | Retrieval/model/compute/storage cost per attempted and accepted cycle; unattributed spend |
+| Correctness | Wrong-entity binding, unsupported claims, metric mismatch, false healthy, duplicate effects |
+| Growth | Evidence/DB/archive bytes per program over the retention horizon; capacity tripwire |
+| Recovery | Restore time, declared failure domain, retained approvals/receipts, external-state reconciliation |
+| Maintainability | Active alternate paths, compatibility use, operator steps, caller retirement, fresh-clone coverage |
+
+- Fleet claims require synthetic expected/stress data at the declared program count; two-program evidence cannot certify a larger fleet. Selected-program startup, fleet enumeration, shared-registry contention, concurrent heavy programs and one-program failure isolation are separate performance cases.
+- Execution bounds calls, pages, rows, bytes, tokens, memory, wall time, lock/quiescence duration and backlog; retries are provider-aware with backoff, jitter, cancellation and checkpointed resume. Run and snapshot correlation IDs flow through gather, draft, confirm and action with redacted structured outcomes.
+- Provider, model, schema, permission, policy or pricing drift, an envelope breach or a material correctness incident invalidates the affected qualification and triggers halt, demotion or review; reinstatement needs fresh evidence. Tail-latency claims need adequate samples; eight matched cycles alone do not certify p99.
+- Every required maintenance check (context review, source/binding health, backup/restore, capacity, dependency/release support, credentials, agent-instruction reconciliation) has an owner/delegate, trigger or maximum interval, last successful evidence and next-due state. Old green results age visibly, absent checks are unknown, and missed material upkeep constrains only dependent claims. Read-only checks never initialize stores, repair data or renew review validity. Manual execution is supported; no scheduler or maintenance dashboard is implied.
+- If review demand exceeds operator capacity, constrain optional automation, reduce explicitly approved scope or authorize another operating model; material exceptions are never hidden (RVX-D12).
+
+### 16.7 Remediation non-functional requirements
+
+Optimization priority is LLM cost/OpEx, then output accuracy, then execution speed, then general compute. Safety and privacy are release constraints, not ranked variables: a cheaper path may not be less safe, and a more accurate model may not bypass approval, privacy or actuation invariants. Evidence-class privacy (RELO-NFR-06) is specified in §17.
+
+| ID | Requirement | Status |
+|---|---|---|
+| RELO-NFR-01 Cost | No remote provider call, economy or frontier, may begin when its worst-case call and cost reservation exceeds the applicable run or feature budget | Implemented: `src/ai/cost_guard.py` `CostGuard.reserve_call` |
+| RELO-NFR-02 Accuracy | Material released claims are grounded and free of deterministic truth conflicts | (open: RELO-W4.1) |
+| RELO-NFR-03 Latency | Optional providers degrade independently and cannot delay required-source readiness beyond their ratified budget | (open: RELO-W3.4) |
+| RELO-NFR-04 / RELO-NFR-17 Effect correctness | The defined mutation fault matrix (§19) produces zero duplicate, wrong-target, wrong-value, unauthorized or stale provider effects | (open: RELO-W5.7) |
+| RELO-NFR-05 Determinism | Fixed input, policy, model/index version and clock produce byte-stable deterministic-tier outputs and stable identities | (open: RELO-W6.9) |
+| RELO-NFR-07 Security | Untrusted source text cannot alter system instructions, tool selection, policy, approval or mutation targets | Partial: context-compiler injection screening (§16.4); approval/target isolation (open: RELO-W5.9) |
+| RELO-NFR-08 Observability | At least 99% of eligible production task attempts have complete tier, context, cost, latency and release records; a failed measurement sink invalidates the affected window and surfaces as a run-health defect even when routing continues | Partial: sink-failure counting in `src/ai/tiered_router.py` `sink_failure_count` and the durable sink factory `src/core/measurement_store.py` `make_tier_decision_sink`; production registration and coverage measurement (open: RELO-W6.3) |
+| RELO-NFR-09 Maintainability | Superseded paths are deleted after certification; architecture ratchets prevent duplicate boundaries and track gross additions as well as net deletion; temporary remediation tracking collapses into permanent invariants, tests, runbooks and ADRs | (open: RELO-W6.6) |
+| RELO-NFR-10 Reversibility | Every enforce-mode promotion has a tested halt and rollback that preserves evidence and unresolved intents | (open: RELO-W6.7) |
+| RELO-NFR-11 Compatibility | Additive schemas and dual-read migrations preserve existing program state until the observation window closes | (open: RELO-W2.8) |
+| RELO-NFR-12 Testability | Functional tests and performance benchmarks run in separate bounded lanes; an unbounded benchmark cannot block collection or hide the functional result | Implemented: `perf` marker excluded by default in `pyproject.toml` |
+| RELO-NFR-13 Scale | Compiler, queue/fairness, storage-growth, resource and latency budgets pass at the two-program target and the declared maximum envelope, with enforced next-program admission tripwires | (open: RELO-W6.10) |
+| RELO-NFR-14 Recovery | Fact, checkpoint, snapshot, feedback and outbox stores meet ratified RPO/RTO and pass destruction/replacement-host backup, restore and rebuild drills; there is no automatic failover | (open: RELO-W6.10) |
+| RELO-NFR-15 End-to-end latency | Required-source cycle start to publishable draft meets ratified p95/p99; component speed alone is insufficient | (open: RELO-W3.9) |
+| RELO-NFR-16 Unit economics | Cost per certified artifact, completed cycle and active program-month stays within ratified ceilings, including unattributed or uncertain provider cost | Ceilings ratified for the selected two-program advisory profile; measured compliance (open: RELO-W6.10) |
+| RELO-NFR-18 Live operations | Source staleness, provider outage or rate-limit storm, telemetry loss, leaked reservations, checkpoint failure, reconciliation backlog and scheduled-run failure degrade boundedly and alert within their ratified detection budget | (open: RELO-W3.9) |
+| RELO-NFR-19 Incrementality | Unchanged cycles avoid full-history scans; incremental and full rebuilds are semantically equivalent for a fixed snapshot | (open: RELO-W2.10) |
+
+### 16.8 Single-host operating envelope
+
+- Vertex runs as scheduled single-host operation: the CLI is the control surface and an approved OS scheduler may invoke bounded read-only acquisition, projection, shadow synthesis, verification and alert jobs. Each scheduled job has a stable run ID, lease, immutable configuration snapshot, bounded retries, timeout, checkpoint/resume and alert owner. Scheduled operation cannot widen interactive authority; external writes and sends still require their operation class's approval policy and the outbox (open: RELO-W3.9).
+- Per-program serialization is preserved where the lease model requires it. Independent programs and independent source-DAG nodes may run concurrently only within a measured concurrency budget and provider rate limits. The initial ratified profile is two active programs with one executing run; raising concurrency requires a re-measured budget (one versus two concurrent runs: throttling, database contention, memory/disk pressure, queue latency, fairness).
+- Program admission is by measured capacity, not program count: a further program is admitted only when queue wait plus execution stays inside the required-path budget.
+- The scheduler orders reconciliation and required-source acquisition ahead of publishable-draft work, then shadow and optional work, and exposes per-program fairness and starvation metrics.
+- The profile is constrained, or a separately approved multi-host/service architecture decision is opened, before any of these persists for three measurement windows: projected p95 queue wait plus execution above 80% of the schedule interval or required-path budget; oldest runnable backlog older than one program cadence; twelve-month projected retained storage above 70% of usable disk after backup headroom; p95 CPU, memory or disk above 80% of its ratified envelope; the next program would violate isolation, recovery or alert-response SLOs; named-approver decision latency for source-scope, exemption or audience-authorization requests above its ratified budget (open: RELO-W6.10).
+- There is no automatic host failover. Single-host destruction is survived only by restore/reseed onto replacement capacity within ratified RPO/RTO; unattended operation cannot graduate until that drill passes. Without approved scheduled credentials or scheduler, operation is on-demand within the latency budget and cannot claim unattended operation.
+
+
+
 ## §17 Privacy & Data Sensitivity
 
 ### 17.1 Data Classification
@@ -2250,6 +2459,10 @@ pytest tests/ --run-integration             # Authorized live qualification only
 5. **No WorkIQ content in ADO comments.** Nudge comments use neutral language only.
 6. **Sensitive profiles are local-only.** `people_profiles.yaml` is `.gitignore`'d.
 7. **Per-person vitality is ephemeral.** Archived only if explicitly enabled via `vitality_archive_per_person: true`.
+8. **Classification travels with content.** Content classification and permitted-use metadata propagate into compiled context, caches, traces and retention. (open: RELO-W2.8)
+9. **No confidential prompt/response logging by default.** Full AI I/O capture requires the explicit governed trace mode and stores only sanitized excerpts.
+10. **Hashes over raw text.** Context manifests record evidence IDs and hashes, not raw evidence text; caches and other manifests follow the same rule wherever raw text is unnecessary.
+11. **Least-privilege credentials.** Source-read and write credentials are separate and least-privilege; intent payloads, receipts and logs never contain bearer tokens or PATs. (open: RELO-W5.2)
 
 ### 17.3 Privacy Enforcement
 
@@ -2257,6 +2470,42 @@ pytest tests/ --run-integration             # Authorized live qualification only
 - `tests/contracts/test_journal_privacy.py` — validates gather pipeline cannot produce signals with raw content
 - `signal.schema.json` — `maxLength: 500` on `text` field
 - `governance/privacy-matrix.md` — data-classification matrix, GDPR/CCPA applicability, retention policies, and DPA review checklist (WS-15; DPA review is a `[HUMAN GATE]` in `.archive/specs/bklg.md`)
+### 17.4 Trust boundaries and abuse resistance
+
+**Untrusted inputs.** Until validated, the following are untrusted data: ADO titles, descriptions, comments, links and attachments; email, calendar, Teams, transcript and document content; Kusto string fields and URLs; model output; local router/model artifacts not produced by the approved build; provider callbacks, request IDs and error text; human-supplied override reason text. Untrusted content cannot select tools, change policy, alter target identity, grant approval, raise budgets or become system instructions.
+
+**Prompt-injection requirements.**
+
+- Privacy/classification and injection screening run before content is admitted to AI context.
+- Hard findings (webhook-, base64- and data-URI-shaped payloads) exclude the content even when it is required evidence; required evidence with a hard finding blocks the feature as an evidence gap.
+- Soft imperative/override language is downgraded and labeled unverified.
+- Source content is delimited and placed after immutable system/schema instructions.
+- Synthesis features have no provider tools. Target IDs and operation parameters come only from typed deterministic request fields, never model prose.
+- Every excluded or flagged span appears in the context manifest without persisting prohibited raw content.
+
+**Actuation authorization.**
+
+- Model output cannot approve an intent. Approval identity and payload hash are bound before enqueue.
+- Credentials are resolved only inside the provider adapter after preflight. (open: RELO-W5.2)
+- A mutation target must match an allowed provider/project/channel/audience policy.
+- Rate limits and blast-radius caps are checked under the same durable lease as dispatch eligibility.
+- `--dry-run` cannot enqueue, lease, reconcile, send or write a provider marker. (open: RELO-W5.2)
+
+**Execution principal and audience authorization.** Every source and operation declares one principal mode:
+
+| Mode | Permitted when |
+|---|---|
+| Delegated / on-behalf-of | Vertex must inherit the operating user's exact access |
+| Approved application identity (read) | Scheduled read-only acquisition whose scopes and information boundary are no broader than the program's approved source scope |
+| Separately approved application identity (write) | An external effect the canonical authority model explicitly permits |
+
+- Principal ID, tenant, scopes/roles, consent record, credential version and rotation expiry are recorded in the source contract, snapshot, actuation intent and receipt. (open: RELO-W2.8; effect-level principal is bound today)
+- Vertex never combines data merely because one broad principal can read it.
+- Every fact/evidence record carries tenant, ACL/classification and permitted-use metadata. Before rendering and again before sending, the audience gate verifies that every material claim may be disclosed to every recipient. Cross-program, private-chat, secure-project, legal-hold, residency-limited or purpose-limited data must not leak through synthesis, cache reuse, drill-down links, feedback corpora or standing policy. (open: RELO-W4.7, RELO-W5.9)
+
+**Local routing supply chain.** A local model or embedding index is admitted only with: artifact hash and signature; model card and license review; deterministic build/rebuild instructions; corpus provenance; offline evaluation; privacy review; versioned rollback; a kill switch; and no network retrieval at inference time unless separately approved. FTS/BM25/rapidfuzz matching remains the default until an artifact clears these gates. (open: RELO-W1.7)
+
+**Threat-model coverage.** Before any actuation class is promoted to enforce mode, `governance/threat-model.md` must cover: source-content prompt injection; poisoned local routing index; cache poisoning; cost-reservation exhaustion; replayed or substituted approvals; target-identity confusion; outbox lease theft/stale fencing; provider response spoofing; duplicate effect under response loss; sensitive content in telemetry/manifests; blocked-draft bypass; privilege expansion between delegated and application identities; cross-tenant/program cache or evidence reuse; source-authorized but recipient-unauthorized disclosure; poisoned correction/knowledge feedback; scheduled credential theft or stale consent; document/attachment malware, DLP and hidden-content attacks; backup, export and alert-channel disclosure. (open: RELO-W6.7)
 
 ---
 
@@ -2300,6 +2549,57 @@ These are properties that must hold at all times. Violations are bugs.
 **Diagnostic compatibility boundary (RELO-W0.30c):** Doctor and fleet expose the current compiler's evaluation time and material context limitations. Failed evaluation is unavailable, not a measured L0 with zero errors; legitimate evaluated L0 and zero counts remain distinct. The current staged capability ladder is not reconciled with the canonical health meanings above, so diagnostic surfaces disclose that compatibility limitation rather than certify canonical health or a comparable context trend. This projection does not alter thresholds, source availability, review validity, business health or autonomy.
 
 **Feature binding invariant:** No feature script may contain a hardcoded Microsoft email, `date(20XX,…)` constructor, ADO area path literal, or stub WI ID (9xxxxx range) that appears verbatim in a program file. Sole exception: the program file path itself. Enforced by `tests/contracts/test_feature_binding.py`.
+**Design principles for AI, source, actuation and measurement work:** these bind every change to those planes (Tech Spec §1).
+
+| Decision class | Required mechanism |
+|---|---|
+| Routine closed-set classification | Deterministic, or certified local with abstention |
+| Structured provider data | Deterministic parsing and typed validation |
+| Semantic extraction from bounded residual text | Certified economy model first |
+| Cross-source causal synthesis and executive narrative | Frontier model, once, over bounded compiled context |
+| External mutation | Deterministic state machine only |
+| Output scoring and truth invariants | Deterministic |
+| Semantic prose quality | The same synthesis call or a certified local judge; no default second frontier critic |
+
+- **Reuse before build.** New capability extends `ProgramReality` and the Program Fact Store, the UIL/REV source ports, `DeterministicContextCompiler`, `route_through_tiers`, `AISchemaGateway` and the AI release audit, the durable outbox, the cockpit measurement and trust models, and the L0–L4 ladder (§18.1). It must not introduce a parallel truth store, connector registry, release ledger or mutation handler.
+- **Honest degradation.** Every degraded path states what failed, which records or targets are affected, whether the result is complete, the last confirmed data time, the fallback used, whether the output is blocked, advisory or safe, and the exact next operator action. Empty output is not success. Disabled AI is neither remote-provider nor frontier-model avoidance. A configured source is not a complete source.
+- **Deterministic authority, probabilistic proposal.** Models may propose causal explanations, risk hypotheses, inferred dependency candidates, decision tradeoffs, audience-tailored prose and ambiguous action/decision extraction. Models may not establish source completeness, explicit ADO relation direction, target revision or current state, schedule arithmetic, approval validity, budget availability, idempotency or receipt state, or a quality-gate outcome.
+
+**Invariant effectivity:** An invariant below whose enforcement is tagged `open:` is a target-state requirement owned by that work package. Until the package closes, the architecture-fitness suite asserts only the invariant's containment form — no new violation is introduced (for INV-RELO-1: no new provider-bound call site bypasses the runner) — and never the unreachable full form, which would stay permanently red. While the system is partially migrated, every surface must disclose which guarantees currently hold and which do not, label mixed-mode artifacts as such, and keep each path still on legacy behavior behind a kill switch.
+
+**Operational reliability invariants (INV-RELO):** AI economy, source truth, actuation, measurement and runtime invariants. IDs are stable and are cited by `scripts/verify_relo.py`.
+
+| ID | Invariant | Enforcement |
+|----|-----------|-------------|
+| INV-RELO-1 | Every provider-bound AI request passes through `StructuredFeatureRunner` (`src/ai/structured_feature_runner.py`) | Containment: `tests/contracts/test_ai_call_site_ratchet.py::test_provider_invocations_match_function_inventory` (syntactic ratchet against `governance/ai-call-inventory.md`) and `tests/contracts/test_ai_router_is_only_path.py::test_ai_router_is_only_frontier_sdk_path`. Full form: AST contract plus runtime trace assertion (open: RELO-W1.6) |
+| INV-RELO-2 | Every provider-bound request has a persisted, bounded V2 context manifest (Tech Spec §2) | Current: `src/core/context_compiler.py` `_persist_manifest_best_effort` persists content-addressed v1 manifests best-effort. Full form: release gate and cockpit check fail on a missing or unpersisted V2 manifest (open: RELO-W1.6) |
+| INV-RELO-3 | A hard injection or privacy exclusion cannot be overridden by `required=True` | Injection: `tests/unit/test_context_compiler.py::test_hard_injection_signal_on_required_span_rejects_compilation`. Privacy-exclusion precedence contract test (open: RELO-W1.6) |
+| INV-RELO-4 | Model output is schema- and semantic-validated before cache persistence | `tests/unit/test_structured_feature_runner.py::test_runner_validates_serialized_released_cache_payload_before_recording`, `::test_double_provider_outage_never_becomes_success_or_enters_release_cache`. Remaining non-runner call sites (open: RELO-W1.6) |
+| INV-RELO-5 | No remote provider call — economy or frontier — starts without an atomic call-slot and worst-case-cost reservation | `tests/unit/test_ai_cost_guard.py::test_call_reservations_are_atomic_across_concurrent_clients_and_settle_once`; `tests/unit/test_fallback_budget.py::test_fallback_chain_reserves_worst_case_once_before_first_dispatch`. Separate remote and frontier ceilings (open: RELO-W1.10) |
+| INV-RELO-6 | Routine routing/classification cannot be frontier-only; a temporary opt-out is a non-certifying `PolicyExemption` (Tech Spec §2) that expires to the compliant fallback or typed unavailable | Containment: `tests/contracts/test_phase4_frontier_eligible_enforcement.py::test_resolve_ai_deployments_for_feature_empty_when_disabled`. Exemption lifecycle and call-site test (open: RELO-W1.10) |
+| INV-RELO-7 | A source result is `FULL` only when permission-probed, fully enumerated, exact targets hydrated and its checkpoint persisted | Containment: partial or unverified ADO discovery cannot advance latest-FULL (`tests/unit/test_ado_discovery.py::test_malformed_wiql_preserves_observations_and_registry`). Source coverage contract for every source (open: RELO-W2.5) |
+| INV-RELO-8 | Missing source IDs or timestamps are quarantined, never fabricated | `tests/unit/test_workiq_evidence_bundle.py::test_missing_workiq_identity_is_quarantined`; `tests/integration/test_rev_e2e.py::test_invalid_source_time_is_quarantined_before_staging`. Remaining M365 providers (open: RELO-W3.3) |
+| INV-RELO-9 | Every authoritative dependency edge uses a supported provider relation contract and hydrated endpoints | `src/core/ado_relations.py` `KNOWN_RELATION_TYPES` and `relation_quarantine_errors`; `tests/unit/test_ado_relations.py::test_unknown_relation_is_quarantined_without_traversal_or_dependency_guessing` |
+| INV-RELO-10 | A status surface cannot contradict deterministic risk, schedule, completion or evidence invariants | Containment: `tests/unit/test_w4_verdict_authority_cutover.py::test_w41_verdict_oracle_negative_paths_and_parity_conflicts`. Every surface on the shared `ProgramVerdict` (open: RELO-W4.2) |
+| INV-RELO-11 | Every external effect is initiated by one durable intent and ends with a durable reconciled receipt | `tests/contracts/test_relo_actuation_single_path.py::test_direct_dispatch_is_blocked_by_default`, `::test_retired_direct_provider_calls_are_absent_from_command_paths`. Authoritative terminal receipt for every operation (open: RELO-W5.5) |
+| INV-RELO-12 | An uncertain mutation is reconciled before any retry | `tests/contracts/test_outbox_create_fault_matrix.py::test_item3_ambiguous_exception_after_dispatch_goes_uncertain_not_retried`; `tests/contracts/test_w5_fault_replay.py::test_fault_replay_is_deterministic_and_contains_provider_effects`. Non-create operations (open: RELO-W5.4) |
+| INV-RELO-13 | Accuracy metrics never mix import, synthetic, replay, shadow and live-extraction populations | Metric population contract (open: RELO-W6.1) |
+| INV-RELO-14 | Remote-provider and frontier avoidance exclude disabled, blocked, skipped and non-routine invocations | Containment: `tests/unit/test_cockpit_view_models.py::test_frontier_avoidance_requires_qualified_measurement`; `tests/unit/test_relo_w6_qualification.py::test_routing_evidence_counts_cache_separately_and_preserves_missing_population`. Certified economics contract (open: RELO-W6.3) |
+| INV-RELO-15 | No artifact with a blocking quality-gate failure is send-ready or recipient-addressed (generalizes INV-6 beyond QG-8) | `tests/contracts/test_relo_output_release.py::test_blocked_draft_has_no_recipients_and_visible_gate_reason` |
+| INV-RELO-16 | Code deletion follows passing characterization, shadow and rollback gates | Work-package `retirement` and `rollback` fields in `governance/relo-work-packages.yaml`; CI ratchet (open: RELO-W6.5) |
+| INV-RELO-17 | Every operational claim names its denominator, measurement window and confidence/evidence class | Cockpit and spec-drift checks (open: RELO-W0.12) |
+| INV-RELO-18 | Every `FULL` source result is relative to one immutable, versioned `SourceScopeContract` | Source contract and verifier (open: RELO-W2.8) |
+| INV-RELO-19 | Every released artifact and actuation intent references one immutable `RunEvidenceSnapshot` | Containment: ordinary report output captures an `unqualified_capture` snapshot and confirm rejects malformed or mismatched captures (`tests/unit/test_run_evidence_contracts.py::test_invalid_declared_capture_fails`). Qualified capture and outbox binding (open: RELO-W2.8) |
+| INV-RELO-20 | Material evidence cannot silently bind to an entity below the certified binding threshold | `src/core/rev/entity_binding_gate.py` `evaluate_binding` (`PRECISION_FLOOR`, `COVERAGE_FLOOR`); `tests/contracts/test_s6_entity_binding_gate.py`. Certified threshold and candidate queue (open: RELO-W6.9) |
+| INV-RELO-21 | Risk precision cannot certify without material-risk recall, coverage and minimum-denominator gates | Quality metric contract (open: RELO-W6.9) |
+| INV-RELO-22 | A semantic effect is unique across intents; retry is permitted only by the operation's capability contract | `src/core/operation_capabilities.py` `OPERATION_CAPABILITIES` and `lookup_capability` (unregistered operations refuse with `unknown_capability`); `tests/contracts/test_create_intent_idempotency.py::test_distinct_intent_adopts_completed_semantic_effect_owner`. Approved per-operation retry contracts (open: RELO-W5.8) |
+| INV-RELO-23 | Source authorization and classification cannot be widened by synthesis, caching, audience resolution or standing policy | Containment: classification ceiling in `src/core/privacy_filter.py` `is_fact_visible`. ACL propagation and recipient gate (open: RELO-W5.9) |
+| INV-RELO-24 | Feedback never changes production behavior without a versioned proposal, offline evaluation, approval and rollback | `src/core/governed_feedback_lifecycle.py`; `tests/unit/test_governed_feedback_lifecycle.py::test_lifecycle_requires_all_governance_gates_and_rolls_back`. Legacy learning paths (open: RELO-W6.11) |
+| INV-RELO-25 | Incremental projections and deterministic full rebuilds agree for the same snapshot | `tests/contracts/test_incremental_projection_write_hook.py::test_competing_incremental_hooks_match_full_projection`. Verdict and dependency projections (open: RELO-W2.10) |
+| INV-RELO-26 | Production tier decisions stream durably; buffer truncation or sink failure is visible and invalidates certified telemetry coverage | `tests/contracts/test_tier_decision_persistence.py::test_streaming_beyond_ring_capacity_persists_every_decision`, `::test_durable_sink_failure_is_counted_without_breaking_routing` |
+| INV-RELO-27 | A required-source waiver may allow a disclosed degraded artifact but cannot satisfy full-vision closure | `scripts/verify_relo.py` `assess_terminal_state`. Terminal-state verifier (open: RELO-W6.12) |
+| INV-RELO-28 | A scheduled job cannot exceed the source, model, publication, approval or mutation authority of the same interactive command | Scheduler/CLI authority test (open: RELO-W3.9) |
+| INV-RELO-29 | No remediation terminal state is reported as completion of the product vision | `scripts/verify_relo.py` closeout disclosure; `tests/unit/test_verify_relo_terminal_state.py::test_valid_inputs_report_observable_counts_without_terminal_state` |
 
 ### 18.1 Maturity Levels
 
@@ -2385,6 +2685,242 @@ Evidence refresh: full execution evidence is recorded in `governance/test-eviden
 - Unattended automation, AOAI narrative generation as default, Graph app-only send, headless/SPN auth, inline rendering of the 2 remaining `render_as: table` KPIs, row-returning Active-Incidents siblings, 4 Repair-Team-SLI-SLO queries, and the dashboard-catalog production tooling (`dashboard_catalog.py`, promotion script) are deferred to later phases tracked in [backlog.md](backlog.md).
 
 ---
+
+### 19.4 Launch acceptance
+
+Launch acceptance qualifies the launch profile defined in §9 "Launch-profile requirements". `RVX-G1`..`RVX-G8` are feature acceptance gates: they supplement, and never replace, runtime `QG-*` gates and RELO certification, and they are not runtime gate identifiers. No new gate registry, state machine or runtime "READY" value is introduced. Gate progress is tracked in the work ledger (one parent per gate), not in this spec.
+
+**Outcome measures.** RVX-D08 freezes baselines, numeric targets and windows before each comparison; unknown values stay unknown, and failed or abstained cycles remain in denominators.
+
+| Goal | Measure | Pass condition |
+|---|---|---|
+| RVX-GOAL-EFFICIENT | Matched operator/DRI minutes, queue age and total cost on equivalent scope | At least eight matched cycles; 95% lower confidence bound above 80% quality-adjusted admin-time saving |
+| RVX-GOAL-EFFECTIVE | Decision latency, warning lead time, overdue commitments, verified business closure, false-escalation/correction burden | Frozen improvement thresholds met; a created task is not a completed obligation |
+| RVX-GOAL-ACCURATE | Source/claim reconciliation, omissions, wrong-entity binding, metric parity, conflict visibility | Zero unsupported material released claims or cross-surface conflicts; applicable confidence-bound/recall/coverage gates pass |
+| RVX-GOAL-ROBUST | Recovery, duplicate/wrong/stale effects, queue/resource bounds at the frozen envelope | Zero forbidden effects; complete restore within declared RPO/RTO; approved operating budgets pass |
+
+**Gates.**
+
+| Gate | Pass condition | Blocking result |
+|---|---|---|
+| RVX-G1 — Authority and durability | Durable private decisions, independence, ledger and manifest; RVX-FR-18 disclosure disposition | No activation beyond separately authorized containment; no GitHub upload with prohibited or unknown eligibility |
+| RVX-G2 — Workspace and recovery | Every program home resolved under the approved layout (repository-backed operating homes or validated external homes; no new home inside a checkout without an owner decision); unambiguous identity/edition; scoped shared dependencies; coherent recovery proven | No production workspace cutover |
+| RVX-G3 — Evidence and metrics | Honest identity/time/coverage; contract-valid metrics; explicit unresolved gaps | No unqualified source or metric correctness claim |
+| RVX-G4 — Cross-surface truth | Every enabled launch-manifest consumer uses one reproducible pin/verdict, the RVX-FR-03 policy table, atomic review binding and safe output gates | No launch-profile publication qualification |
+| RVX-G5 — Review and outcomes | Accountable packet/reply review within ratified capacity; enabled-operation fault contracts and business closure proven | Unqualified operations remain draft/manual/disabled |
+| RVX-G6 — Quality and economics | Actual AI callers qualified; matched operating cohort meets frozen quality/time/cost budgets | No AI-feature or launch-efficiency graduation |
+| RVX-G7 — Maintainability | Synthetic clean-clone/onboarding, program-neutral publication candidate, pre-upload/package guards, layout usability, caller retirement, RVX-FR-20 loop, supported environment, current touched-area governance/runbook evidence | Ineligible candidates cannot upload; failing scope cannot claim completed convergence or launch |
+| RVX-G8 — Extensions | Scheduled or self-service authority plus fault/privacy gates pass independently | Base qualification does not authorize an extension |
+
+**Gate rules.**
+- The acceptance record declares applicability separately for local edits/preservation, exact publication candidates, production cutover, feature qualification and launch qualification. A gate is not applicable only under a documented scope decision that removes no mandatory launch obligation.
+- Local design or containment approval is not GitHub publication approval; publication approval never grants live-operation authority or closes failed qualification.
+- RVX-G7 checks semantic currency: touched threat/privacy, evidence, runbook, instruction and compatibility contracts name the evaluated version and are updated or carry an approved no-impact rationale. No operation passes on a stale green check when its material maintenance is overdue.
+- A qualification expires or is constrained by the recertification triggers in §16 "Launch operating envelope and continuing qualification"; restoring it requires evidence for the affected contracts.
+- The private acceptance record states the qualified profile and program, features that remain advisory/disabled/manual, mandatory source limitations and valid waivers, and whether broader RELO criteria are met. While a WorkIQ waiver applies, `RELO_PROFILE_COMPLETE` is not claimed; advisory operation is never relabeled full readiness (RVX-D03).
+
+**Traceability.**
+
+| Requirement | Acceptance scenarios | Gates |
+|---|---|---|
+| RVX-FR-01 | T05, T20, T26 | G2, G7 |
+| RVX-FR-02 | T02, T03, T27, T35 | G2 |
+| RVX-FR-03 | T01, T03, T10, T28 | G3, G4 |
+| RVX-FR-04 | T04, T05, T22 | G2 |
+| RVX-FR-05 | T06, T07 | G3 |
+| RVX-FR-06 | T08, T09 | G3, G4 |
+| RVX-FR-07 | T10, T11 | G4 |
+| RVX-FR-08 | T12, T13, T29 | G4 |
+| RVX-FR-09 | T11, T14, T29 | G5 |
+| RVX-FR-10 | T15, T22 | G5 |
+| RVX-FR-11 | T16, T21 | G6 |
+| RVX-FR-12 | T09, T10, T12, T17 | G4 |
+| RVX-FR-13 | T19, T20, T36 | G7 |
+| RVX-FR-14 | T18, T21, T22, T30, T31, T32 | G6, G7 |
+| RVX-FR-15 | T25 | G7 |
+| RVX-FR-16 (extension) | T23 | G8 |
+| RVX-FR-17 (extension, deferred) | T24 | G8 |
+| RVX-FR-18 | T19, T20, T25, T33, T34, T38 | G1, G7 |
+| RVX-FR-19 | T02, T17, T21, T22, T35, T36, T37 | G2, G5, G6, G7 |
+| RVX-FR-20 | T11, T13, T36, T39–T44 | G4, G5, G6, G7 |
+
+T24 applies only to the RVX-FR-17 extension. T39–T44 also cover the maintained-state obligations of RVX-FR-04/08/09/13/14/15.
+
+**Acceptance scenarios.** `RVX-T*` are evidence specifications, not test-function names; ledger cards bind each to exact executable tests or private operational records. Overlapping assertions reuse existing tests.
+
+| ID | Scenario and required assertion |
+|---|---|
+| RVX-T01 | Failed risk read, individual score, config or ledger input → affected outcome unknown/degraded; no silent omission or default success; bounded empty stays distinct |
+| RVX-T02 | Selected workspace with every supported command → scoped reads/writes, no cwd/repo/package fallback; conflicting roots or duplicate bare editions fail before access |
+| RVX-T03 | Primary authority resolution fails → no file-backend fallback; declared legacy mode still works |
+| RVX-T04 | Backup with stores outside `programs/` → manifest includes them; omitting a required store fails scope verification; program A backup includes required shared versions, excludes program B |
+| RVX-T05 | Interrupt backup/migration/restore at each boundary → idempotent resume, source preserved, no dual writer or torn cross-store snapshot |
+| RVX-T06 | WorkIQ/Kusto/ADO date defaults, replay, same-conversation messages, meeting occurrences, aliases, native-ID discovery → honest time/granularity; no false corroboration, merge or duplicate obligation |
+| RVX-T07 | Each adapter: empty vs not-run, truncation, expired cursor, throttling, schema/capability drift, revoked/deleted/moved records, partial hydration → checkpoint/replay/anti-entropy preserve evidence and explicit coverage |
+| RVX-T08 | Multi-row, weighted-ratio, percentile, empty and stale KPI fixtures → exact contracted values and quality across all consumers |
+| RVX-T09 | Metric definition change and late correction → incompatible trend breaks visibly; old publication unchanged; correction linked |
+| RVX-T10 | Same pin/policy across report, brief, cockpit and review → identical visible facts/status; missing/conflicting evidence not omitted |
+| RVX-T11 | Evidence/override/config/policy/audience change or approval revocation before commit/dispatch → stale material approval rejected atomically; equivalent presentation changes proven; conservative program-scoped invalidation without fleet-wide re-review |
+| RVX-T12 | Irregular dated observations in both trend callers → no fabricated weeks; date margins handle calendars, unknowns and overdue forecasts without criticality or total-float claims |
+| RVX-T13 | Shared deliverable, re-baseline, workstream split/merge/closure, owner change → stable lineage, correct dated rollup, acknowledged/overdue dependency obligations |
+| RVX-T14 | Meeting/DRI packet/reply replay; stale, spoofed or ambiguous reply; correction, cancellation, reopening → one obligation; distinct remote-effect and business-completion evidence; legitimate recurring occurrences stay distinct |
+| RVX-T15 | Each enabled operation: response loss, crash, revision/approval expiry, wrong target/audience, partial multi-effect success, manual reconciliation → no duplicate, unauthorized or stale effect; a returning original host cannot dispatch |
+| RVX-T16 | Each migrated AI caller: budget/context overflow, insufficient/injected evidence, invalid output, outage, cache, model/prompt drift → typed fallback/abstention; omission, quality and cost gates hold |
+| RVX-T17 | Blocked/partial output and restricted audience → clear reason, safe draft recipients, confirm block, no forbidden disclosure |
+| RVX-T18 | Fresh clone without private data → mandatory fixture workflows run; expected warnings distinguishable from traceback/import crash |
+| RVX-T19 | Supported install from another cwd → sealed resources resolve, no mutable install writes; built package passes RVX-FR-18 before any upload |
+| RVX-T20 | Commands/tests, child scripts and redirection under write guards → no private output in checkout/install/cwd; only declared private/temp roots; no tests on live data |
+| RVX-T21 | Expected/stress single and fleet shapes → latency, memory/locks, cost, storage/restore growth and combined operator time within ratified budgets |
+| RVX-T22 | Restore with pending effects and old privacy state → coherent shared prerequisites, no resurrected disclosure/approval, reconciliation, RPO/RTO proof; test clone never dispatches; no overwrite of live shared authority; old-host exclusion before replacement dispatch |
+| RVX-T23 | Scheduled host stops or credentials expire → independent observer alerts the owner; no fallback identity |
+| RVX-T24 | Self-service authorization revoked between cache and response → denied/redacted without leaking counts, citations or evidence |
+| RVX-T25 | Caller/alias/credential migration ratchets → private constants/codenames absent from the publication candidate without publishing a denylist; retired paths unreachable |
+| RVX-T26 | Cleanup inventory → unknown/held/authoritative data preserved; hash or concurrent-edit mismatch invalidates the plan; no broad-path deletion |
+| RVX-T27 | Read-only commands against absent/corrupt stores → no DB or schema creation; supported connection/journal/backup policy and install/schema matrix pass |
+| RVX-T28 | Stale/missing/conflicting/shared-entity inputs, expired override, failed score → RVX-FR-03 policy table; explain keeps both sides; evidence loss never improves confidence or risk |
+| RVX-T29 | Ordinary loop on isolated fixtures including DRI feedback, decision/intervention and verified outcome; stress queue/absence → capacity triggers fire without hiding material work |
+| RVX-T30 | Existing-cohort parity, publication freeze and hardlocks (private) → locked history unchanged; no shadow effects; private comparisons never become public fixtures |
+| RVX-T31 | Required assertion disabled or gate bypassed → qualification fails; no orphaned or duplicate closure; launch manifest and goals resolve to evidence |
+| RVX-T32 | Provider/policy/workload drift or operator absence → affected qualification constrained; redacted correlated diagnosis; handover/reinstatement evidence verified |
+| RVX-T33 | Synthetic private values seeded in code, comments, templates, governance, metadata, an earlier outgoing commit, renamed/forced-added files, PR text and a package → blocked before upload; scanner failure or unknown also blocks; manual and agent publication obey the same boundary |
+| RVX-T34 | Private workspace beside a synthetic checkout → init/run/build/test and broad-staging simulation cannot publish private files; no private denylist or real evidence in public CI; agent/tool state cannot enter staging |
+| RVX-T35 | Same program ID in two workspaces, same edition name in two programs, invalid/case-colliding ID, junction escape → exact context or pre-I/O error; no shared facts, cache, credentials, approvals or effects |
+| RVX-T36 | New operator: sealed template → isolated sandbox → first issue; finds edit/review/managed paths and recovery scope; pauses/archives/renames safely; no code or ignore-rule changes |
+| RVX-T37 | Declared multi-program profile with heavy/archived programs and one failing/throttled program → fair bounded progress; isolated costs, locks and credentials; lazy fleet lookup; sustainable backlog |
+| RVX-T38 | Exposure rehearsal → current/history/identity/artifact disposition with owner-approved remediation; sensitive values never repeated on GitHub; removing HEAD or changing visibility alone cannot pass |
+| RVX-T39 | Missing/invalid review dates, date-only edits, bogus changelog/snapshot artifacts, malformed WorkIQ metadata, literal threshold boundaries → explicit unknown/gap; no maturity/freshness promotion; earlier blockers kept; source health not conflated with context review |
+| RVX-T40 | Solicitation → attributed reply → exact-revision review/apply → verified resolution; stale, spoofed or conflicting replies and intervening edits rejected; reopen yields one logical gap; origin-unverified replies stage only |
+| RVX-T41 | New authored file/context class, shared knowledge, people/audience/query bindings, policy overrides → review coverage or explicit unclassified/N/A; content/cross-file invalidity fails despite a valid schema version; malformed policy never defaults |
+| RVX-T42 | Authored change/revert and goal/owner/source transition → attributable history, preserved editorial content, safe restore, scoped approval invalidation; controlled compare-and-set precedes write; direct edits detected before pin or release |
+| RVX-T43 | Repeated high-churn cycles, aging/compaction, operator absence → context/queue/maintenance budgets pass; missing evidence stays unavailable; full and incremental rebuilds agree; doctor/maturity cost measured at declared size |
+| RVX-T44 | Supported release/interpreter/lock environment and replacement-host rebuild → reproducible code/assets/dependencies; expired support/credentials explicit; safe upgrade/rollback/restore; auxiliary agent state cannot resurrect approval or canonical truth |
+
+**Verification and evidence.**
+- Layers: unit/property (pure rules, identity, time, aggregation, authority, transitions); contract (boundaries, root isolation, outcome shapes, release, caller-wiring ratchets); golden (actual output and factual parity); integration (temp-workspace gather/review/report/confirm/action with deterministic provider doubles); fault (interrupted writes, lease expiry, ambiguous effects, malformed results, recovery); performance (frozen shapes with hardware/storage metadata); live qualification (approved sources, private evidence).
+- Public fixtures are constructed synthetic data in one eligible fixture home and are sufficient for mandatory CI; a claimed contract is never exercised only by private data. Test files above 5,000 lines do not grow without an owner-approved bounded exception.
+- Reviewed semantic reference outcomes are frozen before assessment rules or model changes are evaluated; agreement with a defective old path is not a correctness oracle. Measure precision and recall/coverage, not acceptance rate alone; model-assisted agreement is not independent human agreement.
+- Parity compares canonical facts, metric values, risks/asks, omissions, limitations and audience disclosure from identical pins, config and clock; tolerances, cycle count, owner and exit threshold are frozen before comparison, and a screenshot or one polished draft cannot close parity. Faults are injected at persistence, checkpoint, approval and dispatch boundaries; disabling a critical gate must fail qualification.
+- Each qualification result records code/spec/config/policy/model versions, dirty-tree disposition, scope/authority, frozen profile, input checksums, run IDs, cohort, outcomes, cost, human time, limitations, recovery result, reviewer and approval. Results are durable in the private governance home; public CI receives only synthetic proof.
+
+### 19.5 Remediation acceptance and terminal states
+
+Code completion, interfaces, prompts, synthetic-fixture tests, disabled-provider zero-call runs and generated drafts are not operational success. A remediation outcome closes only when its stated production or representative-shadow evidence passes. Gate definitions are in §14.7 (RELO-QG); this subsection defines rollout, targets, evidence rules and terminal states.
+
+#### Rollout modes and promotion
+
+| Mode | Behavior |
+|---|---|
+| Observe | Collect inventories and telemetry; no behavior change; no external writes; compare current calculations with proposed invariants |
+| Shadow | Run new source/AI/verdict/reconciliation paths; persist separate comparison artifacts; no effect on confirmed output or external systems; collect labels and timing |
+| Enforce | New path authoritative for a bounded unit; rollback flag and prior reader retained through the compatibility window |
+
+- Promotion and demotion are independent per source role, AI feature/task class, output artifact, proposal class and actuation operation type. Passing one unit never promotes another (open: RELO-W6.7).
+- Each promotion requires: implementation and migration tests; representative shadow evidence; the unit's quality, cost and latency target; no privacy/security regression; cockpit observability; tested halt and rollback; a named approver; a canonical spec update; source-scope, execution-principal, snapshot and audience-authorization evidence; runtime alert/recovery and unit-economics evidence at the unit's scale profile.
+- Before an operation class leaves shadow, its operators meet the readiness contract in UX §12; failed proficiency keeps the workflow advisory even when technical tests pass.
+
+#### Demotion and rollback
+
+Automatic demotion or halt on: a duplicate external effect; a wrong-target, wrong-value, wrong-principal or wrong-recipient effect; a material unsupported claim; an accuracy lower bound below threshold; material-risk recall, coverage or evidence-binding regression; telemetry coverage below 99%; a budget or call-cap breach; source-completeness regression; privacy or injection release failure; an unresolved contradiction in a confirmed artifact; scheduled-run, backup/restore, checkpoint or snapshot integrity failure; prompt/model/provider capability drift without passing re-certification; a feedback-derived change promoted without approved holdout/shadow evidence.
+
+Rollback rules:
+
+- Feature flags restore prior readers and routing without deleting new evidence; migrations stay additive until the observation window closes; old outbox rows stay readable until terminal; new source checkpoints are retained even when promotion rolls back; caches are purgeable by schema/policy version.
+- Superseded code is removed only after the rollback window; until then the prior path stays available behind an explicit comparison flag.
+- No rollback may re-enable direct non-idempotent mutation.
+- Scheduled jobs are disabled before storage/checkpoint semantics roll back, and outstanding run and intent leases are reconciled.
+- A model/provider deprecation rollback selects only a pre-certified deployment; otherwise the feature becomes unavailable or falls back.
+- Knowledge, feedback and long-horizon evidence survive rollback and are never silently applied to an older incompatible reader.
+
+#### Outcome target classes
+
+- `FIXED` targets are the mission and safety bar. Measurement may show a target is infeasible; it cannot lower it. An infeasible fixed target leaves the capability constrained or advisory. Changing a fixed value requires the platform owner, the accountable DRI and the relevant independent quality or security approver, a versioned major spec amendment with evidence and impact analysis, and a new certification window; it never applies retroactively to a failed window.
+- `RATIFIED_BUDGET` targets have a fixed measurement mechanism, denominator and consequence; the numeric value is measured and then ratified in the budget registry. A later change requires the platform owner and the accountable domain owner, versioned evidence and a new measurement window. Scale-profile or task reclassification cannot rewrite a denominator after observation begins.
+- A false planning assumption changes the plan through a recorded decision; it never silently weakens an acceptance criterion.
+
+| Fixed target | Value | Window | Consequence if unmet |
+|---|---|---|---|
+| Risk extraction precision | Wilson 95% lower bound >0.95 | Frozen eligible holdout | Advisory only |
+| Material-risk recall | Wilson 95% lower bound ≥0.95 | Frozen material holdout; severity/materiality preregistered | Advisory; no complete-risk-view claim |
+| Overall eligible-risk recall | Wilson 95% lower bound ≥0.90 | Frozen eligible holdout | Advisory only |
+| Released material-risk miss rate | <0.01 | Released-output production audit, disjoint from holdouts | Immediate demotion/halt |
+| Per-function output certification | Each certified TPM function meets its output contract | Frozen per-function holdout | Function advisory; no straight-through processing |
+| Dependency edge precision and recall | Wilson 95% lower bound >0.95 each | Provider relations plus held-out edge set | No authoritative dependency automation or completeness claim |
+| Evidence auto-binding precision | Wilson 95% lower bound >0.99 | Program/source-held-out binding set | Binding review-only |
+| Label agreement | Kappa ≥0.70 before adjudication | Pre-adjudication labels | Corpus not certifying |
+| Remote-provider avoidance, routine tasks | ≥0.60 | 30 days or eight cycles | No efficiency graduation |
+| Frontier-model calls for certified routing/classification | 0 | Same | Immediate policy regression |
+| Tier telemetry coverage | ≥0.99 | Same | Avoidance reported unavailable |
+| Duplicate, wrong-target/value/principal/recipient or stale effects | 0 | Full fault matrix and live window | Immediate halt/demotion and incident |
+| Required source disposition | 100% healthy, degraded or waived | Every run | Output blocked if unknown |
+| Mandatory vision sources without waiver | 100% | Certification window | No `RELO_PROFILE_COMPLETE` |
+| Snapshot coverage and rebuild parity | 100% of released artifacts/intents; zero mismatch | Every release plus sampled rebuild | Block release; demote incremental path |
+| Context budget compliance | 100% | Every provider call | Call blocked |
+| Unsupported material claims | 0 | Released outputs | Immediate halt/demotion |
+| Cross-surface truth conflicts | 0 | Every issue | Confirm blocked |
+| Quality-adjusted human administrative time saved | 95% lower confidence bound >0.80 from an alternating/stepped-wedge design | At least eight matched operating cycles spanning ≥49 days across the applicable workflow taxonomy | Human-impact claim unavailable |
+| Per-slice gate results | Every declared slice passes or reports `INSUFFICIENT_EVIDENCE` | Frozen holdout slices | Aggregate pass void |
+| Backup/restore drill | 100% pass | Before enforce and quarterly | Enforce blocked |
+| Incremental/full-rebuild equivalence | 100% canonical parity | CI plus periodic live sample | Incremental path demoted |
+
+`RATIFIED_BUDGET` families (each must have a numeric value before its gate can pass): risk auto-decision coverage; deterministic/local execution coverage floor (>0, never satisfied by cache); exceptions per cycle by class and median exception time-to-resolution; inter-source snapshot skew; touchless completion rate; approvals/edits per artifact and operator touch time; risk-warning and dependency-breach lead time; false-escalation and post-send correction/retraction rate; probabilistic-output calibration (Brier or ECE); evidence auto-binding coverage floor; total cost of ownership versus quality-adjusted hours recovered per vertical slice; cost per certified artifact, cycle and program-month; unattributed/uncertain cost ceiling; required-path p95/p99; scheduled-run success and alert latency; RPO/RTO; time-to-first-certified-issue; functional-suite wall time; named-approver decision latency; deterministic/local routing, verdict/graph traversal and ContextCompiler latency per scale profile; remote synthesis calls per artifact; WorkIQ semantic calls per changed acquisition cycle; reconciliation alert and manual-escalation ceilings; GB/program/year, retention horizons, compaction throughput and disk headroom.
+
+#### Evidence rules
+
+- A gate passes on the lower confidence bound, never on the point estimate. Precision cannot pass without recall, coverage, minimum denominator and material-miss gates. When data cannot support the denominator, report `INSUFFICIENT_EVIDENCE` and remain advisory; never lower the bar.
+- Remote-provider avoidance is `INSUFFICIENT_EVIDENCE`, never a pass, unless the eligible-task denominator is non-trivial and drawn from features enabled and reachable for the whole window; capability canaries prove the configured economy/frontier lanes reachable outside the production denominator; telemetry coverage is ≥0.99; and an equivalent-quality check shows no regression against the registered reference. Near-zero spend because nothing ran is not an economy result. Routine-task classification is frozen before the window.
+- Human time savings include onboarding/configuration, training, first-cycle support, knowledge maintenance, review, correction, source follow-up, failed or abandoned workflows, recovery, work displaced to DRIs/reviewers/support staff, and uncertain-state resolution.
+- No implementer may self-certify a gate using only tests or labels they authored. Each critical role (accountable DRI, AI safety approver, security/privacy owner, runtime owner, each annotator) records a named backup or an explicitly accepted single point of failure.
+
+#### Evaluation protocol
+
+1. Freeze annotation guidelines before labelling; hash and freeze train, development and holdout splits; keep the holdout inaccessible to prompt and router authors.
+2. Dual-label independently; record kappa before adjudication; adjudicate disagreements.
+3. Report observed metric, numerator, denominator, Wilson interval, coverage, abstention and material errors, with program-held-out and time-held-out slices.
+4. Pre-register minimum positives, eligible coverage, materiality/severity slices, matching rules and non-inferiority margins.
+5. Keep factual gold, editorial reference, adversarial, development and immutable holdout populations separate; imported-corpus rows never share per-type or headline gates with automated extraction.
+6. Re-run after any model, prompt, schema, policy, relation or material source change.
+7. An LLM judge is never sole ground truth. Model-assisted dual annotation is permitted: the operator is annotator 1, a model of a different family from any model used by the feature under evaluation is annotator 2, and the operator adjudicates every disagreement. The annotator model, version and prompt are frozen with the holdout and have no holdout exposure. Agreement is reported as `human_model_kappa`, never `inter_annotator_kappa`, and every resulting claim carries the disclosure "model-assisted annotation; single human adjudicator". A human-only audit sample (size ratified before certification) is re-labelled each window without model input; material divergence reopens certification, and unresolved divergence caps extraction at advisory.
+8. Output quality is scored blind with randomized pairwise ordering on factual correctness, evidence traceability, risk prioritization, hidden-risk usefulness, dependency correctness, decision/action specificity, internal consistency, audience fit, concision and human correction required. A new output path must be non-inferior on material correctness and better on human time, actionability or cost.
+9. Published human narratives are an initial reference slice only; final certification adds post-remediation multi-source references and reports quality by program and source-diversity slice.
+
+#### Verification layers
+
+Every acceptance behavior has a discoverable test in one of: unit, contract, golden, fault-injection, performance, or provider-conformance layers. Performance tests declare dataset size, scale profile dimensions, wall-clock ceiling, CPU/memory envelope, timeout, incremental-change percentage, p50/p95/p99 required-path latency, storage growth and backlog recovery, and save a result artifact.
+
+The actuation fault matrix runs through a deterministic provider fault harness in CI (open: RELO-W5.7). Required scenarios: crash after enqueue before lease; lease expiry and takeover; crash after preflight; provider success before local response; response loss after provider success; crash after response before receipt; 401/403 definite rejection; 429 with retry-after; timeout before and after the provider receives the request; two concurrent workers; stale approval or revision; provider eventual-consistency delay; receipt-store failure; reconciliation finding conflicting effects; cost reservation committed before crash with definite and uncertain outcome; source crash before/after evidence commit and checkpoint advance; provider schema/capability/relation-type drift; fact/checkpoint/snapshot corruption followed by restore or full rebuild; one semantic effect under two intent IDs; source-authorized but recipient-unauthorized send; scheduled-job overlap, lease expiry, host restart and backlog recovery; disk full or read-only store during measurement, source commit, snapshot and receipt persistence; credential rotation/expiry and principal-scope reduction mid-run; remote model provider unavailable, rate-limited or regionally degraded before and during a run. Live probes validate capability assumptions but never substitute for replayable CI interleavings.
+
+Every source and actuation provider passes one shared provider-neutral conformance kit before its source role may be `required` or its operation class may leave shadow (open: RELO-W5.7):
+
+| Area | Must demonstrate |
+|---|---|
+| Pagination | Full continuation traversal; restart mid-page; truncation reported |
+| Delta / incremental | Watermark advance; unchanged-window replay; gap detection |
+| Deletion / tombstones | Deleted and edited records reflected; tombstone loss detected |
+| Rate limits | Throttle honored once; no automatic mutation retry; degradation reported |
+| ACLs | Permission-denied distinguished from empty; no silent partial enumeration |
+| Schema and capability drift | Unknown field, type or relation quarantined, never guessed |
+| Stable identity | Provider ID stable across runs; no fabricated ID or timestamp |
+| Fixture replay | Recorded payloads replay deterministically in CI without live access |
+
+#### Terminal states
+
+The verifier reports exactly one of `PROPOSED`, `CONTAINED`, `ADVISORY_OPERATIONAL`, `RELO_PROFILE_COMPLETE`, `HALTED` (see Tech Spec `verify_relo.py --terminal-state`), and always reports `product_vision_complete=false`.
+
+- `ADVISORY_OPERATIONAL` applies when engineering, safety, sourcing and operator workflows pass but independent labelling, mandatory vision sources, scheduled identity or autonomy evidence is unavailable. It permits safe advisory use; it cannot satisfy RELO-QG-09, RELO-QG-12, full source closure or any full-autonomy claim. Implementation may close here only when every architecture, safety, privacy, source-truth, recovery, documentation and operator-remediation item not dependent on missing external evidence passes; the verifier lists each withheld metric or capability and the claims it prohibits.
+- `RELO_PROFILE_COMPLETE` requires every fixed target and ratified budget, every non-forceable gate, mandatory sources without waiver, scheduled and recoverable operation at the declared profile, trained and proficient operators, certified closed-loop functions and the >80% quality-adjusted human-impact result. It certifies one supported profile identified by an immutable profile ID frozen at certification, which fixes hardware/storage profile, minimum and maximum admitted programs, per-program entity/item/relation/revision/document counts, change rate, source concurrency, provider budgets, scheduler interval, retention profile and the measured p95/p99. Work outside the frozen dimensions is outside the certification. The report enumerates what remains unproven: automatic host failover, fleet scale beyond the profile, non-Microsoft sources, any operation class still draft/manual (including email and Teams auto-send unless separately promoted), and earned autonomy for classes still in shadow or advisory.
+- No remediation terminal state may be reported, summarized or escalated as completion of the product vision. Product-vision closure is a separate gate owned by this PRD and requires proven fleet scale, all required closed-loop TPM workflows, earned scheduled autonomy, monitoring independent of the execution host, all mandatory source roles, and an explicit platform-general or Microsoft-only scope declaration (open decision: RELO-D16). Widening communication or actuation authority requires a PRD and threat-model amendment before the capability ships.
+- `HALTED` is a decision by the platform owner and accountable DRI to stop remediation for economic, capacity, authority or evidence reasons. Its required disposition: containment (direct-write kill switch, blocked-draft marking, cost reservation, telemetry integrity, synthetic-record quarantine) is retained permanently and removed unsafe authority is never restored; partially migrated code is resolved per subsystem as completed and retained, reverted behind its kill switch, or left dual-path with a named owner and removal deadline; outbox intents reach a terminal receipt or explicit manual resolution; half-populated stores are completed, marked non-authoritative or removed; corpora, holdouts, baselines and measurement history are preserved. The verifier reports `HALTED` with the surviving containment set, the retained/reverted/dual-path inventory and the reason.
+
+#### Definition of done
+
+`RELO_PROFILE_COMPLETE` additionally requires:
+
+- **Architecture:** every production provider-bound AI call uses the structured runner with a persisted context manifest; no hard-excluded evidence reaches a provider; no remote call starts without atomic call and cost reservation; all external mutations and sends use one durable outbox and direct dispatch paths are removed; source completeness extends the existing completeness model; no parallel truth, connector, release or approval store exists; every released artifact/intent pins one immutable snapshot and an authorized principal/audience profile.
+- **Inputs:** ADO relation semantics pass captured provider fixtures; linked targets are hydrated or explicitly unresolved; required M365 roles are complete, explicitly degraded or unavailable under an approved waiver; no missing ID or timestamp is fabricated; Kusto queries have typed result contracts and bounded execution; every coverage result references a source-scope contract; checkpoint commit, reseed, anti-entropy and restore pass.
+- **Outputs:** shared verdict invariants govern every surface; risk and dependency records have stable identity, direction, ownership and evidence; decision briefs contain all required fields; blocking artifacts are unmistakably unsendable; risks, dependencies, decisions, actions, claims and interventions have typed follow-through and outcome state; program knowledge has a governed candidate, staleness and supersession lifecycle; the exception inbox provides evidence, diff, authority and exact safe next actions and passes the UX accessibility checks.
+- **Governance:** the verifier passes read-only without regenerating evidence; canonical specs, runbooks, ADRs, model cards, budgets and backlog are reconciled; no binding decision exists only in an ignored file; every model, router and provider has version, owner, evaluation, kill switch and rollback; the deletion ledger and net production LOC change are recorded; no open item is labelled complete and external blockers are explicit; the terminal state and its allowed claims match this subsection.
+
+
 
 ## §20 Dependencies & Infrastructure
 

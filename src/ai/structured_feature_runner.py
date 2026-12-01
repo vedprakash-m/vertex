@@ -1,4 +1,4 @@
-"""RELO-F1 (specs/relo.md Sec 8.1): the mandatory structured-feature boundary.
+"""RELO-F1 (Tech Spec §12.1c): the mandatory structured-feature boundary.
 
 Every existing AI-adjacent primitive this composes already exists and is
 independently tested: ``src.ai.tiered_router.route_through_tiers``-style

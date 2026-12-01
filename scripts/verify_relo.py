@@ -815,6 +815,8 @@ def _decision_table_ids(specification: str) -> set[str]:
 
 
 def _spec_repo_root(spec_path: Path) -> Path:
+    if spec_path.parent.name == "specs" and spec_path.parent.parent.name == ".archive":
+        return spec_path.parent.parent.parent
     return spec_path.parent.parent if spec_path.parent.name == "specs" else spec_path.parent
 
 

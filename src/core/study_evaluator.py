@@ -1,7 +1,7 @@
 """RELO-W6.1 / W6.2 matched-cycle study & Decision M agreement evaluator (Zone A pure).
 
 Implements the mathematical and protocol acceptance predicates specified in
-specs/re-re-vertex.md §7 and specs/re-vertex.md §0.6:
+PRD §19.5 (evaluation protocol) and Tech Spec §10.2.2 (`vertex readiness study`):
 - Decision M (`W6.1`): Stratified dual-label audit with minimum 60 items per
   stratum; >=2 divergences pause model-assisted labeling for that stratum and
   expand required re-verification sample size to 120.

@@ -15,6 +15,7 @@ from scripts.verify_relo import (
     _check_evidence_packets,
     _check_deployment_vars,
     _check_spec_size_budget,
+    _spec_repo_root,
     lint_specification,
     lint_work_packages,
     main,
@@ -511,6 +512,14 @@ def test_evidence_packet_preflight_rejects_malformed_ledger_linkage(tmp_path) ->
     )
 
     assert all(not row.passed and "ledger" in row.detail for row in results)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["specs/relo.md", ".archive/specs/relo-20261130.md", "relo.md"],
+)
+def test_spec_repo_root_resolves_live_archived_and_bare_specs(tmp_path, relative) -> None:
+    assert _spec_repo_root(tmp_path / relative) == tmp_path
 
 
 def test_spec_size_budget_passes_within_ratified_ceilings(tmp_path) -> None:

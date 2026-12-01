@@ -866,7 +866,7 @@ _LINKED_RELATION_KINDS: frozenset[RelationKind] = frozenset({
 
 @dataclass(frozen=True, slots=True)
 class LinkedItemExpansionResult:
-    """RELO-W2.2 (specs/relo.md Sec 8.3.2 hydration bullet, "external target
+    """RELO-W2.2 (Tech Spec §3.4b hydration, "external target
     fixture resolved"): ``expand_with_linked_items`` only follows work-item-
     shaped relation URLs by design (its purpose is work-item graph
     expansion, not general relation traversal -- ``ado_relations.py``'s
