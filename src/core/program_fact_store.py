@@ -387,6 +387,7 @@ def promote_uncommitted_gather_signal_facts(
     promoted_at: datetime,
     programs_root: Path = PROGRAMS_ROOT,
     db_root: Path | None = None,
+    fact_candidates: tuple[tuple[str, str], ...] = (),
 ) -> tuple[ProgramFactWriteResult, ...]:
     from src.core.gather_run_manifest import get_verified_committed_run_ids
 
@@ -396,14 +397,17 @@ def promote_uncommitted_gather_signal_facts(
     )
     if gather_run_id not in committed_run_ids:
         return ()
+    candidate_set = set(fact_candidates)
+    if not candidate_set:
+        return ()
     store = ProgramFactStore(
         program_id,
         db_root=db_root if db_root is not None else _resolve_fact_db_root(programs_root),
     )
-    snapshot = store.snapshot(as_of=promoted_at)
+    snapshot = store.snapshot()
     results: list[ProgramFactWriteResult] = []
     for fact in snapshot.facts:
-        if fact.fact_type not in {"action.item", "decision.entry"}:
+        if (fact.fact_type, fact.natural_key) not in candidate_set:
             continue
         if fact.gather_run_id is None or fact.gather_run_id in committed_run_ids:
             continue
