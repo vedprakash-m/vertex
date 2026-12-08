@@ -264,7 +264,7 @@ def _project_events_to_sqlite_locked(
                 "INSERT INTO projection_meta (schema_version, built_at, event_watermark, as_of, knowledge_as_of, coverage_earliest, coverage_latest, projector_version, event_input_digest, acknowledged_gaps_digest, derived_state_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     PROJECTION_SCHEMA_VERSION,
-                    datetime.now(timezone.utc).isoformat(),
+                    _projection_built_at(visible_events, as_of=as_of),
                     watermark,
                     as_of.isoformat() if as_of is not None else None,
                     knowledge_as_of.isoformat() if knowledge_as_of is not None else None,
@@ -515,7 +515,7 @@ def _incremental_fold(
             "UPDATE projection_meta SET event_watermark = ?, built_at = ?, coverage_earliest = ?, coverage_latest = ?, event_input_digest = ?, acknowledged_gaps_digest = ?, derived_state_sha256 = ?",
             (
                 new_watermark,
-                datetime.now(timezone.utc).isoformat(),
+                _projection_built_at(visible_events, as_of=as_of),
                 coverage_earliest,
                 coverage_latest,
                 _event_input_digest(program_id, visible_events),
@@ -562,7 +562,7 @@ def project_events_to_memory(
             "INSERT INTO projection_meta (schema_version, built_at, event_watermark, as_of, knowledge_as_of, coverage_earliest, coverage_latest, projector_version, event_input_digest, acknowledged_gaps_digest, derived_state_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 PROJECTION_SCHEMA_VERSION,
-                datetime.now(timezone.utc).isoformat(),
+                _projection_built_at(visible_events, as_of=as_of),
                 watermark,
                 as_of.isoformat() if as_of is not None else None,
                 knowledge_as_of.isoformat() if knowledge_as_of is not None else None,
@@ -684,6 +684,20 @@ def collapse_orphan_links(rows: list[dict[str, Any]] | tuple[dict[str, Any], ...
 
 def get_current_projection_path(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> Path:
     return programs_root / program_id / "ledger" / "projections" / "current.sqlite3"
+
+
+def _projection_built_at(
+    events: tuple[EventEnvelope, ...],
+    *,
+    as_of: datetime | None,
+) -> str:
+    if as_of is not None:
+        selected = as_of
+    elif events:
+        selected = max(event.recorded_at for event in events)
+    else:
+        return "1970-01-01T00:00:00+00:00"
+    return selected.astimezone(timezone.utc).isoformat()
 
 
 @contextmanager
