@@ -77,6 +77,19 @@ def test_score_vitality_computes_richness_and_aggregates() -> None:
     assert summary.freshness_known_items == 2
 
 
+def test_score_vitality_counts_only_actual_risk_evidence() -> None:
+    as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
+    base = replace(_item(100, changed_at=as_of), risk_level=RiskLevel.UNKNOWN, tags=["Safety"])
+    risk_tagged = replace(base, id=101, tags=["At Risk"])
+
+    unrelated_score = score_vitality((base,), as_of=as_of)[0]
+    risk_tag_score = score_vitality((risk_tagged,), as_of=as_of)[0]
+
+    assert "risk_assessment" in unrelated_score.richness_missing
+    assert "risk_assessment" not in risk_tag_score.richness_missing
+    assert risk_tag_score.richness_score == unrelated_score.richness_score + 15
+
+
 def test_score_vitality_uses_pre_workiq_formula_when_signals_are_sparse() -> None:
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
     recent_comment = (
