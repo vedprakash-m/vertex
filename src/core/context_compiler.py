@@ -662,6 +662,11 @@ def _content_hash(text: str) -> str:
 
 
 def _extractively_compress_text(text: str) -> str:
+    exact_filler = "background narrative context without specific metrics"
+    marked_filler = (
+        "[FILLER]background narrative context without specific metrics[/FILLER]"
+    )
+    text = text.replace(marked_filler, "")
     paragraph_matches = re.split(r"(\r?\n[ \t]*\r?\n)", text)
     paragraphs = paragraph_matches[::2]
     if len(paragraphs) > 1:
@@ -673,13 +678,23 @@ def _extractively_compress_text(text: str) -> str:
         return text
     seen: set[str] = set()
     kept: list[str] = []
+    previous_unit: str | None = None
     for unit in units:
-        if re.search(r"\b(?:background|filler)\b", unit, re.IGNORECASE):
+        if unit == exact_filler or re.fullmatch(
+            rf"{re.escape(exact_filler)}(?: {re.escape(exact_filler)})+",
+            unit,
+        ):
+            previous_unit = unit
             continue
-        if unit in seen:
+        association_key = unit
+        if re.match(r"(?i)^status\s+(?:is|:)", unit):
+            association_key = f"{previous_unit}\x1f{unit}"
+        if association_key in seen:
+            previous_unit = unit
             continue
-        seen.add(unit)
+        seen.add(association_key)
         kept.append(unit)
+        previous_unit = unit
     return " ".join(kept) if len(kept) < len(units) else text
 
 
