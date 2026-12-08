@@ -41,6 +41,7 @@ def run_default_doctor_report(
     archive_root: Path,
     templates_root: Path,
     fix: bool,
+    live: bool = True,
     ado_probe: Callable[..., ADOProbeResult] | None,
     load_bundle_fn: Callable[..., Any],
     validate_slice_contracts_fn: Callable[[Any], Any],
@@ -115,16 +116,35 @@ def run_default_doctor_report(
         ).checks
     )
 
-    probe_result = (ado_probe or probe_ado_access_fn)(bundle)
-    checks.append(
-        DoctorCheck(
-            "ADO Access",
-            "ok" if probe_result.reachable else "fail",
-            probe_result.detail,
+    if live:
+        probe_result = (ado_probe or probe_ado_access_fn)(bundle)
+        checks.append(
+            DoctorCheck(
+                "ADO Access",
+                "ok" if probe_result.reachable else "fail",
+                probe_result.detail,
+            )
         )
-    )
-    checks.append(token_check_fn(probe_result))
-    checks.append(mail_preview_check_fn())
+        checks.append(token_check_fn(probe_result))
+        checks.append(mail_preview_check_fn())
+    else:
+        checks.extend((
+            DoctorCheck(
+                "ADO Access",
+                "info",
+                "Offline doctor skipped the live ADO probe; rerun with `--live`.",
+            ),
+            DoctorCheck(
+                "Token",
+                "info",
+                "Offline doctor skipped token probing; rerun with `--live`.",
+            ),
+            DoctorCheck(
+                "Mail Preview",
+                "info",
+                "Offline doctor skipped mail-capability probing; rerun with `--live`.",
+            ),
+        ))
     resolved = resolve_edition_fn(
         edition_name,
         editions_root=editions_root,

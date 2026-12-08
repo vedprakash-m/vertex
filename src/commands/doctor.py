@@ -142,6 +142,7 @@ from src.commands.doctor_checks.fact_store_flip_checks import run_flip_parity_do
 from src.commands.doctor_checks.fact_store_flip_checks import run_flip_status_doctor as _run_flip_status_doctor
 from src.commands.doctor_checks.storage_checks import (
     run_storage_doctor as _run_storage_doctor,
+    run_ai_proposals_doctor as _run_ai_proposals_doctor,
     _dc02_runtime_layout_check,
 )
 from src.commands.doctor_checks.source_waiver_checks import run_source_waiver_doctor as _run_source_waiver_doctor
@@ -224,6 +225,8 @@ _METRIC_BINDING_REVALIDATION_DAYS = 30
 def doctor_command(
     edition: str | None = typer.Option(None, "--edition", help="Edition name. Uses the only configured edition when omitted."),
     fix: bool = typer.Option(False, "--fix", help="Auto-create missing overrides.yaml when possible."),
+    live: bool = typer.Option(False, "--live", help="Allow doctor to perform live ADO and mail-capability probes."),
+    record: bool = typer.Option(False, "--record", help="Record context-gap observations during --context; reads remain unchanged otherwise."),
     check_auth: bool = typer.Option(False, "--check-auth", help="Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability."),
     operator_gates: bool = typer.Option(False, "--operator-gates", help="Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities."),
     platform_readiness: bool = typer.Option(False, "--platform-readiness", help="Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN."),
@@ -249,6 +252,7 @@ def doctor_command(
     consistency: bool = typer.Option(False, "--consistency", help="Validate trusted baseline, confirmed archive, and review-state issue alignment."),
     checkpoints: bool = typer.Option(False, "--checkpoints", help="Validate checkpoint inventory and whether the latest checkpoint covers the mutable program stores needed for rollback."),
     storage: bool = typer.Option(False, "--storage", help="Validate journal retention posture, trajectory footprint, and SQLite storage health."),
+    ai_proposals: bool = typer.Option(False, "--ai-proposals", help="Inspect pending AI proposal TTLs; with --fix, mark expired proposals as EXPIRED."),
     flip_status: bool = typer.Option(False, "--flip-status", help="Report the current Fact Store source-of-record posture for the resolved edition (legacy, dual, or fact-store)."),
     flip_parity: bool = typer.Option(False, "--flip-parity", help="Compare legacy mutable-state projections against Fact Store projections for one confirmed issue."),
     fact_parity: bool = typer.Option(False, "--fact-parity", help="Check whether enough dual-read parity cycles have been logged for the resolved program (reads fact_store.dual_read_cycles from platform_state.yaml, default 5)."),
@@ -324,6 +328,8 @@ def doctor_command(
 
     if fix_hints and not context:
         raise typer.BadParameter("--fix-hints requires --context.")
+    if record and not context:
+        raise typer.BadParameter("--record requires --context.")
     if issue is not None and not (flip_parity or confirm_readiness):
         raise typer.BadParameter("--issue requires --flip-parity or --confirm-readiness.")
 
@@ -352,6 +358,8 @@ def doctor_command(
     report = run_doctor(
         edition_name=edition,
         fix=fix,
+        live=live,
+        record=record,
         check_auth=check_auth,
         operator_gates=operator_gates,
         platform_readiness=platform_readiness,
@@ -377,6 +385,7 @@ def doctor_command(
         consistency=consistency,
         checkpoints=checkpoints,
         storage=storage,
+        ai_proposals=ai_proposals,
         flip_status=flip_status,
         flip_parity=flip_parity,
         fact_parity=fact_parity,
@@ -426,6 +435,7 @@ def doctor_command(
         consistency=consistency,
         checkpoints=checkpoints,
         storage=storage,
+        ai_proposals=ai_proposals,
         flip_status=flip_status,
         flip_parity=flip_parity,
         fact_parity=fact_parity,
@@ -477,6 +487,8 @@ _build_doctor_payload = build_doctor_payload
 def run_doctor(
     edition_name: str | None = None,
     fix: bool = False,
+    live: bool = False,
+    record: bool = False,
     check_auth: bool = False,
     operator_gates: bool = False,
     platform_readiness: bool = False,
@@ -502,6 +514,7 @@ def run_doctor(
     consistency: bool = False,
     checkpoints: bool = False,
     storage: bool = False,
+    ai_proposals: bool = False,
     flip_status: bool = False,
     flip_parity: bool = False,
     fact_parity: bool = False,
@@ -545,9 +558,9 @@ def run_doctor(
         default_reports_root=REPORTS_ROOT,
     )
     resolved_reality_db_root = _resolve_runtime_db_root(reality_db_root, programs_root=resolved_programs_root)
-    if sum(1 for option in (check_auth, operator_gates, platform_readiness, kb, context, ids, cadence, channels, privacy, kusto, milestones, dependencies, actions, risks, escalations, decisions, assumptions, readiness, semantic_index, personas, metric_bindings, consistency, checkpoints, storage, flip_status, flip_parity, fact_parity, fact_bridge, fact_deserialization, confirm_readiness, adapter_cert, charts, source_waivers, watch_sources, catchup_log, nudge, circuit_breakers, sharepoint, schedule_health) if option) > 1:
+    if sum(1 for option in (check_auth, operator_gates, platform_readiness, kb, context, ids, cadence, channels, privacy, kusto, milestones, dependencies, actions, risks, escalations, decisions, assumptions, readiness, semantic_index, personas, metric_bindings, consistency, checkpoints, storage, ai_proposals, flip_status, flip_parity, fact_parity, fact_bridge, fact_deserialization, confirm_readiness, adapter_cert, charts, source_waivers, watch_sources, catchup_log, nudge, circuit_breakers, sharepoint, schedule_health) if option) > 1:
         raise typer.BadParameter(
-            "Choose only one of --check-auth, --operator-gates, --platform-readiness, --kb, --context, --ids, --cadence, --channels, --privacy, --kusto, --milestones, --dependencies, --actions, --risks, --escalations, --decisions, --assumptions, --readiness, --semantic-index, --personas, --metric-bindings, --consistency, --checkpoints, --storage, --flip-status, --flip-parity, --fact-parity, --fact-bridge, --fact-deserialization, --confirm-readiness, --adapter-cert, --charts, --source-waivers, --watch-sources, --catchup-log, --nudge, --circuit-breakers, --sharepoint, or --schedule-health."
+            "Choose only one of --check-auth, --operator-gates, --platform-readiness, --kb, --context, --ids, --cadence, --channels, --privacy, --kusto, --milestones, --dependencies, --actions, --risks, --escalations, --decisions, --assumptions, --readiness, --semantic-index, --personas, --metric-bindings, --consistency, --checkpoints, --storage, --ai-proposals, --flip-status, --flip-parity, --fact-parity, --fact-bridge, --fact-deserialization, --confirm-readiness, --adapter-cert, --charts, --source-waivers, --watch-sources, --catchup-log, --nudge, --circuit-breakers, --sharepoint, or --schedule-health."
         )
     if watch_source_values and not watch_sources:
         raise typer.BadParameter("--source requires --watch-sources.")
@@ -555,6 +568,8 @@ def run_doctor(
         raise typer.BadParameter("--kb-check-origins requires --kb.")
     if reset_circuit_breakers and not circuit_breakers:
         raise typer.BadParameter("--reset-circuit-breakers requires --circuit-breakers.")
+    if record and not context:
+        raise typer.BadParameter("--record requires --context.")
     if flip_parity and issue_number is None:
         raise typer.BadParameter("--flip-parity requires --issue.")
     if check_auth:
@@ -601,6 +616,7 @@ def run_doctor(
             programs_root=resolved_programs_root,
             editions_root=resolved_editions_root,
             fix_hints=fix_hints,
+            record=record,
         )
     # Source-waiver governance is fleet-scoped: it audits every program's
     # policy file and does not consume an edition.  Resolve it before the
@@ -745,6 +761,20 @@ def run_doctor(
             programs_root=resolved_programs_root,
             archive_root=resolved_archive_root,
             reality_db_root=resolved_reality_db_root,
+        )
+    if ai_proposals:
+        resolved = resolve_edition(
+            resolved_edition,
+            editions_root=resolved_editions_root,
+            programs_root=resolved_programs_root,
+        )
+        if resolved is None:
+            raise typer.BadParameter(f"Unknown edition '{resolved_edition}'.")
+        return _run_ai_proposals_doctor(
+            program_id=resolved.program.id,
+            fix=fix,
+            programs_root=resolved_programs_root,
+            now=now,
         )
     if flip_status:
         resolved = resolve_edition(
@@ -937,6 +967,7 @@ def run_doctor(
         archive_root=resolved_archive_root,
         templates_root=resolved_templates_root,
         fix=fix,
+        live=live or ado_probe is not None,
         ado_probe=ado_probe,
         load_bundle_fn=load_bundle,
         validate_slice_contracts_fn=validate_slice_contracts,
@@ -1253,12 +1284,14 @@ def _run_rev_health(
 def _run_context_doctor(
     *, edition_name: str | None, programs_root: Path, editions_root: Path,
     fix_hints: bool = False,
+    record: bool = False,
 ) -> DoctorReport:
     return _run_context_doctor_impl(
         edition_name=edition_name,
         programs_root=programs_root,
         editions_root=editions_root,
         fix_hints=fix_hints,
+        record=record,
     )
 def _run_id_doctor(*, edition_name: str, reports_root: Path, editions_root: Path, programs_root: Path) -> DoctorReport:
     return _run_id_doctor_impl(

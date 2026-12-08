@@ -38,8 +38,6 @@ REQUIRED_QUALITY_DIMENSIONS = (
 )
 LEARNING_PATHS = (
     "src/ai/edit_learner.py",
-    "src/ai/learning_distiller.py",
-    "src/commands/confirm_stages/learning_distiller.py",
 )
 
 

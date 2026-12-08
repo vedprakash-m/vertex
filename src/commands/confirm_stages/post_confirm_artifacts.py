@@ -15,10 +15,7 @@ from typing import Any
 from uuid import uuid5, NAMESPACE_URL
 
 from src.ai.draft_reviewer import build_suggestion_tracking_report, render_tracking_summary, review_artifact_from_payload
-from src.ai.learning_distiller import LearningDistillerError, load_tracking_reports, render_learning_markdown, render_learning_summary
-from src.commands.confirm_stages.learning_distiller import build_default_learning_distiller, build_learning_distillation_trace_context
-from src.commands.report import _write_output_json, _write_output_text
-from src.core.config_loader import EditorialRules
+from src.commands.report import _write_output_json
 from src.core.edition_resolver import resolve_edition, get_program_output_dir
 from src.core.governed_feedback_lifecycle import (
     FeedbackKind,
@@ -149,47 +146,6 @@ def record_ncfl_proposals(
         programs_root=programs_root,
     )
     return get_proposals_path(program_id, issue_number, programs_root=programs_root), len(proposals)
-
-
-def record_learning_distillation(
-    *,
-    edition_name: str,
-    issue_number: int,
-    editorial_rules: EditorialRules,
-    programs_root: Path,
-) -> tuple[Path | None, Path | None, str | None, str | None]:
-    current_tracking_path = get_program_output_dir(edition_name, programs_root=programs_root) / f"issue_{issue_number:03d}" / f"issue_{issue_number:03d}.review_tracking.json"
-    if not current_tracking_path.exists():
-        return None, None, None, None
-
-    try:
-        tracking_reports = load_tracking_reports(get_program_output_dir(edition_name, programs_root=programs_root))
-        if not tracking_reports:
-            return None, None, None, None
-        resolved = resolve_edition(edition_name, programs_root=programs_root)
-        distiller = build_default_learning_distiller(
-            trace_context=build_learning_distillation_trace_context(
-                edition_name=edition_name,
-                issue_number=issue_number,
-            )
-        )
-        distillation = distiller.distill(
-            editorial_rules=editorial_rules,
-            tracking_reports=tracking_reports,
-            program_id=resolved.program.id if resolved is not None else None,
-            programs_root=programs_root,
-        )
-        learning_md_path = _write_output_text(
-            get_program_output_dir(edition_name, programs_root=programs_root) / f"issue_{issue_number:03d}" / f"issue_{issue_number:03d}.learning.md",
-            render_learning_markdown(distillation),
-        )
-        learning_json_path = _write_output_json(
-            get_program_output_dir(edition_name, programs_root=programs_root) / f"issue_{issue_number:03d}" / f"issue_{issue_number:03d}.learning.json",
-            distillation,
-        )
-        return learning_md_path, learning_json_path, render_learning_summary(distillation), None
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError, LearningDistillerError) as error:
-        return None, None, None, f"AI learning distillation skipped: {error}"
 
 
 def record_governed_feedback_for_v2(

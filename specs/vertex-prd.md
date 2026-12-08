@@ -1824,7 +1824,6 @@ All AI-generated text passes through a mandatory 4-stage pipeline (`process_gene
 |--------|---------|
 | `draft_reviewer.py` | Pre-publish advisory: data gaps, cross-issue flags, structural issues |
 | `governed_feedback_lifecycle.py` | Stores approved typed feedback and versioned offline proposal/evaluation/approval/rollback state; legacy edit-pattern readers are forensic compatibility only |
-| `learning_distiller.py` | Distills repeated corrections into editorial rule proposals |
 
 ### 11.5 Routing & Onboarding
 

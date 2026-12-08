@@ -159,6 +159,7 @@ def run_context_doctor(
     programs_root: Path,
     editions_root: Path,
     fix_hints: bool = False,
+    record: bool = False,
 ) -> DoctorReport:
     """Validate cross-file program context invariants and staleness policy."""
     today = datetime.now(timezone.utc).date()
@@ -323,19 +324,20 @@ def run_context_doctor(
                 f" {len(stale_pending)} proposal{'s are' if len(stale_pending) != 1 else ' is'}"
                 f" stale (>2 issues old) from issue{'s' if len(stale_issue_numbers) != 1 else ''} [{stale_issue_list}]."
             )
-            append_context_gap(
-                feature="doctor --context",
-                program=program_id,
-                lane=None,
-                field="ncfl.pending_proposals",
-                severity="quality_degraded",
-                message=(
-                    f"{len(stale_pending)} NCFL proposal{'s are' if len(stale_pending) != 1 else ' is'} pending"
-                    f" for more than 2 issues; oldest pending issue {min(stale_issue_numbers):03d}."
-                ),
-                impact_estimate="medium",
-                programs_root=programs_root,
-            )
+            if record:
+                append_context_gap(
+                    feature="doctor --context",
+                    program=program_id,
+                    lane=None,
+                    field="ncfl.pending_proposals",
+                    severity="quality_degraded",
+                    message=(
+                        f"{len(stale_pending)} NCFL proposal{'s are' if len(stale_pending) != 1 else ' is'} pending"
+                        f" for more than 2 issues; oldest pending issue {min(stale_issue_numbers):03d}."
+                    ),
+                    impact_estimate="medium",
+                    programs_root=programs_root,
+                )
         checks.append(DoctorCheck("NCFL proposals", "warn", detail))
     else:
         checks.append(DoctorCheck("NCFL proposals", "ok", "0 pending context proposals"))
@@ -378,13 +380,14 @@ def run_context_doctor(
         load_yaml_document(program_dir / "kpis.yaml").get("kpis", [])
         if (program_dir / "kpis.yaml").exists() else []
     )
-    emit_context_gaps(
-        program_id=program_id,
-        registry_entries=registry_entries,
-        kpis_list=kpis_list,
-        today=today,
-        programs_root=programs_root,
-    )
+    if record:
+        emit_context_gaps(
+            program_id=program_id,
+            registry_entries=registry_entries,
+            kpis_list=kpis_list,
+            today=today,
+            programs_root=programs_root,
+        )
 
     cadence_issues = check_evidence_cadence_gaps(registry_entries, as_of=today)
     checks.extend(cadence_issues)

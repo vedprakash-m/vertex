@@ -160,6 +160,8 @@ def test_actual_ado_doctor_cli_omits_response_details(
     args = ["doctor", "--edition", "acme_weekly", "--format", output_format]
     if mode == "check-auth":
         args.append("--check-auth")
+    else:
+        args.append("--live")
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1, (result.output, result.exception)
     assert _PRIVATE not in result.output
