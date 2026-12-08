@@ -79,7 +79,7 @@ def test_assess_additive_commitment_revisions_preserve_existing_outputs(monkeypa
     _set_program_storage_backend(programs_root, program_id="demo", storage_backend="sqlite")
     if with_archive:
         _seed_milestone_archive(programs_root)
-    store = ProgramFactStore("demo", db_root=tmp_path)
+    store = ProgramFactStore("demo", db_root=tmp_path / "vertex-db")
     first = next(fact for fact in store.snapshot().facts if fact.payload["id"] == "m1")
     expected_revisions = [first]
     for target in ("2027-05-10", "2026-05-10"):
@@ -139,7 +139,7 @@ def test_assess_commitment_revisions_use_selected_snapshot_cutoff(monkeypatch, t
     _set_program_storage_backend(programs_root, program_id="demo", storage_backend="sqlite")
     snapshot = load_program_facts("demo", programs_root=programs_root)
     first = next(fact for fact in snapshot.facts if fact.payload["id"] == "m1")
-    store = ProgramFactStore("demo", db_root=tmp_path)
+    store = ProgramFactStore("demo", db_root=tmp_path / "vertex-db")
     later = store.append_fact(ProgramFactInput(
         fact_type=first.fact_type, entity_refs=first.entity_refs, payload={**first.payload, "target_date": "2030-05-10"},
         precedence=first.precedence, created_by="synthetic-later",
@@ -159,7 +159,7 @@ def test_assess_commitment_revisions_use_selected_snapshot_cutoff(monkeypatch, t
 def test_assess_shim_does_not_fabricate_commitment_revisions(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     _seed_milestones(programs_root)
-    store = ProgramFactStore("demo", db_root=tmp_path)
+    store = ProgramFactStore("demo", db_root=tmp_path / "vertex-db")
     with store._connect() as connection:
         connection.execute("DELETE FROM program_fact_revisions")
     report = milestones_module.build_milestone_assessment_report(
@@ -194,7 +194,7 @@ def test_assess_commitment_read_errors_surface(monkeypatch, tmp_path: Path) -> N
 def test_assess_malformed_historical_commitment_date_is_visible(monkeypatch, tmp_path: Path, malformed_date: object) -> None:
     programs_root = tmp_path / "programs"
     _seed_milestones(programs_root)
-    store = ProgramFactStore("demo", db_root=tmp_path)
+    store = ProgramFactStore("demo", db_root=tmp_path / "vertex-db")
     current = next(row for row in store.snapshot().facts if row.payload["id"] == "m1")
     fact = ProgramFactInput(
         fact_type=current.fact_type, entity_refs=current.entity_refs,
