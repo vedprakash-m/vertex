@@ -2,6 +2,10 @@
 
 **Issue {{ edition.issue_number }}**  
 Data as of {{ edition.ado_data_as_of | format_datetime("%b %d %Y, %H:%M UTC") }}
+{% if health and health.status_note %}
+
+> {{ health.status_note }}
+{% endif %}
 
 {% set health_state = health.health_state if health else "NEEDS INPUT" %}
 

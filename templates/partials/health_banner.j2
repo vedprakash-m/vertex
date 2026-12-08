@@ -33,6 +33,7 @@
       {% if health_state == "HEALTHY" %}
       <p style="margin:0 0 6px 0; font-size:14px; line-height:1.5; font-weight:400; color:{{ state_fg }};">All {{ health.total_count }} dimensions at Low or Done.{% if health.healthy_streak >= 2 %} {{ health.healthy_streak | ordinal }} consecutive healthy week.{% endif %}</p>
       {% elif health.bluf %}<p style="margin:0 0 6px 0; font-size:14px; line-height:1.5; font-weight:400; color:{{ state_fg }};">{{ health.bluf }}</p>{% endif %}
+      {% if health.status_note %}<p style="margin:0 0 6px 0; font-size:13px; line-height:1.5; font-weight:600; color:{{ state_fg }};">{{ health.status_note }}</p>{% endif %}
       {% if health.needs_input_count %}<p style="margin:0 0 6px 0; font-size:14px; line-height:1.5; color:{{ state_fg }};">{{ health.needs_input_count }} dimension{% if health.needs_input_count != 1 %}s{% endif %} need{% if health.needs_input_count == 1 %}s{% endif %} input; health assessment is incomplete.</p>{% elif not health.total_count %}<p style="margin:0 0 6px 0; font-size:14px; line-height:1.5; color:{{ state_fg }};">No dimension assessments available.</p>{% endif %}
       {% if health.risk_render_warning %}<p style="margin:0 0 8px 0; padding:8px 10px; background-color:#FEE2E2; border:1px solid #DC2626; font-size:13px; line-height:1.5; color:#991B1B;">{{ health.risk_render_warning }}</p>{% endif %}
       {% if health.risk_register_summary %}
