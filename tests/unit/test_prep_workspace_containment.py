@@ -173,7 +173,7 @@ def test_nested_prep_fact_readers_keep_selected_archive(
     facts.assert_called_once()
     assert facts.call_args.kwargs["archive_root"] == archive_root
     assert facts.call_args.kwargs["programs_root"] == programs_root
-    assert facts.call_args.kwargs["db_root"] == tmp_path
+    assert facts.call_args.kwargs["db_root"] == tmp_path / "vertex-db"
 
 
 def test_direct_prep_command_preserves_human_output(
@@ -276,5 +276,5 @@ def test_all_dependency_reader_preserves_invalid_program_behavior(
     else:
         assert prep._load_all_cross_program_dependencies(programs_root=programs_root) == ()
     facts.assert_called_once_with(
-        "demo", db_root=tmp_path, programs_root=programs_root, archive_root=None,
+        "demo", db_root=tmp_path / "vertex-db", programs_root=programs_root, archive_root=None,
     )
