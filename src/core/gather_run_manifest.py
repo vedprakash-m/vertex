@@ -56,6 +56,7 @@ QUERY_RESULTS_FILENAME = "query_results.json"
 ORPHAN_INDEX_FILENAME = "orphan_index.json"
 LATEST_POINTER_FILENAME = "latest.json"
 LATEST_FULL_POINTER_FILENAME = "latest_full.json"
+FACT_PROMOTION_CANDIDATES_FILENAME = "fact_promotion_candidates.json"
 
 # Windows can transiently hold a just-closed file handle while the directory
 # promotion happens. Retrying only the atomic rename (never a copy/delete)
@@ -704,6 +705,64 @@ def _write_pointer(path: Path, *, run_id: str, manifest_hash: str) -> None:
     _write_atomic_json(path, {"run_id": run_id, "manifest_hash": manifest_hash})
 
 
+def write_staging_fact_promotion_candidates(
+    program_id: str,
+    run_id: str,
+    candidates: tuple[tuple[str, str], ...],
+    *,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> Path | None:
+    run_dir = get_staging_run_dir(program_id, run_id, programs_root=programs_root)
+    if not run_dir.exists():
+        return None
+    path = run_dir / FACT_PROMOTION_CANDIDATES_FILENAME
+    _write_atomic_json(
+        path,
+        {
+            "schema_version": "1.0",
+            "program_id": program_id,
+            "run_id": run_id,
+            "facts": [
+                {"fact_type": fact_type, "natural_key": natural_key}
+                for fact_type, natural_key in sorted(set(candidates))
+            ],
+        },
+    )
+    return path
+
+
+def read_committed_fact_promotion_candidates(
+    program_id: str,
+    run_id: str,
+    *,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> tuple[tuple[str, str], ...]:
+    path = get_committed_run_dir(program_id, run_id, programs_root=programs_root) / FACT_PROMOTION_CANDIDATES_FILENAME
+    if not path.exists():
+        return ()
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid fact promotion candidates in {path}.") from error
+    if not isinstance(payload, dict):
+        raise ValueError(f"Invalid fact promotion candidates in {path}.")
+    if payload.get("program_id") != program_id or payload.get("run_id") != run_id:
+        raise ValueError(f"Fact promotion candidates do not match committed run {run_id}.")
+    raw_facts = payload.get("facts")
+    if not isinstance(raw_facts, list):
+        raise ValueError(f"Invalid fact promotion candidates in {path}.")
+    candidates: list[tuple[str, str]] = []
+    for raw in raw_facts:
+        if not isinstance(raw, dict):
+            raise ValueError(f"Invalid fact promotion candidate in {path}.")
+        fact_type = raw.get("fact_type")
+        natural_key = raw.get("natural_key")
+        if not isinstance(fact_type, str) or not fact_type or not isinstance(natural_key, str) or not natural_key:
+            raise ValueError(f"Invalid fact promotion candidate in {path}.")
+        candidates.append((fact_type, natural_key))
+    return tuple(sorted(set(candidates)))
+
+
 def commit_staging_run(
     manifest: GatherRunManifest,
     *,
@@ -744,11 +803,17 @@ def commit_staging_run(
         )
     from src.core.program_fact_store import promote_uncommitted_gather_signal_facts
 
+    fact_candidates = read_committed_fact_promotion_candidates(
+        manifest.program_id,
+        manifest.run_id,
+        programs_root=programs_root,
+    )
     promote_uncommitted_gather_signal_facts(
         manifest.program_id,
         gather_run_id=manifest.run_id,
         promoted_at=finished_at,
         programs_root=programs_root,
+        fact_candidates=fact_candidates,
     )
     return committed
 
