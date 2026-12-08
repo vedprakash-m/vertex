@@ -152,6 +152,21 @@ risks:
     assert str(canonical_path) not in legacy_show_result.stdout
 
 
+def test_readiness_show_reports_selected_path_when_snapshot_is_missing(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    programs_root = tmp_path / "programs"
+    (programs_root / "demo").mkdir(parents=True)
+    monkeypatch.setattr("src.commands.readiness.PROGRAMS_ROOT", programs_root)
+
+    result = runner.invoke(app, ["readiness", "--program", "demo"])
+
+    expected_path = programs_root / "demo" / "runtime" / "readiness_snapshot.yaml"
+    assert result.exit_code == 2
+    assert str(expected_path) in result.stdout
+
+
 def test_readiness_fetch_surfaces_recent_attributed_incident_learning(tmp_path: Path, monkeypatch) -> None:
     programs_root = tmp_path / "programs"
     program_dir = programs_root / "demo"
