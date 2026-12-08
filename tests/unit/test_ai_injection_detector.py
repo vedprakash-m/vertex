@@ -59,6 +59,24 @@ def test_scan_allows_clean_text() -> None:
 @pytest.mark.parametrize(
     "text",
     [
+        "Use the Jenkins tool for the deployment pipeline.",
+        "Run the migration tool before cutover.",
+        "Execute the command line steps.",
+        "password: reset_complete_ok",
+        "Secret: management review scheduled",
+        "api_key: rotation_pending_Q3",
+    ],
+)
+def test_scan_allows_benign_tpm_tool_and_credential_status_prose(text: str) -> None:
+    result = InjectionDetector().scan(text)
+
+    assert result.injection_detected is False
+    assert result.signals == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJvcGVyYXRvciJ9.synthetic",
         "password=supersecret123",
         "Account" + "Key=" + "QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
