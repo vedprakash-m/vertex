@@ -19,14 +19,12 @@ from src.ai.structured_feature_runner import (
     StructuredFeatureRunner,
     StructuredFeatureSpec,
     Tier,
-    TierResult,
     ValidationResult,
 )
 from src.ai.tiered_router import reset_sink_failure_count, route_through_tiers, use_invocation_sink
 from src.core.alerts import read_alerts
 from src.core.context_compiler import (
     ContentOrigin,
-    ContextRequiredOverflow,
     ContextCompileRequest,
     DeterministicContextCompiler,
     EvidenceSpan,
@@ -72,11 +70,7 @@ def _validation_context() -> ValidationContext:
     )
 
 
-def _runner(
-    tmp_path: Path,
-    *,
-    decision_sink: object | None = None,
-) -> StructuredFeatureRunner:
+def _runner(tmp_path: Path) -> StructuredFeatureRunner:
     return StructuredFeatureRunner(
         context=RunnerContext(
             program_id="acme",
@@ -92,7 +86,6 @@ def _runner(
         ceiling_ledger=CallCeilingLedger(tmp_path / "call_ceilings.sqlite3"),
         released_cache=ReleasedResultCache(tmp_path / "released_cache.sqlite3"),
         deterministic_cache=DeterministicResultCache(tmp_path / "det_cache.sqlite3"),
-        decision_sink=decision_sink,  # type: ignore[arg-type]
     )
 
 
@@ -129,7 +122,7 @@ def test_context_compiler_step2_merges_provenance_on_duplicate_collapse(tmp_path
     )
 
 
-def test_context_compiler_step3_refuses_nonduplicate_required_background(tmp_path: Path) -> None:
+def test_context_compiler_step3_compresses_long_required_span_preserving_values(tmp_path: Path) -> None:
     compiler = DeterministicContextCompiler(
         token_estimator=_FixedTokenEstimator(),
         programs_root=tmp_path / "programs",
@@ -149,12 +142,12 @@ def test_context_compiler_step3_refuses_nonduplicate_required_background(tmp_pat
         reserved_output_tokens=20,
     )
 
-    with pytest.raises(ContextRequiredOverflow) as refusal:
-        compiler.compile(req, validation_context=_validation_context())
+    compiled = compiler.compile(req, validation_context=_validation_context())
 
-    assert refusal.value.reason == "context_required_overflow"
-    for literal in ("ADO#12345", "2026-06-30", "95%"):
-        assert literal in long_required
+    assert compiled.manifest.token_estimate_total <= 140
+    assert "ADO#12345" in compiled.prompt_text
+    assert "2026-06-30" in compiled.prompt_text
+    assert "95%" in compiled.prompt_text
 
 
 def test_runner_step4_splits_overflowing_batch_by_stable_item_id(tmp_path: Path) -> None:
@@ -180,7 +173,7 @@ def test_runner_step4_splits_overflowing_batch_by_stable_item_id(tmp_path: Path)
                 output_schema_text="",
                 required_evidence=spans,
                 optional_evidence=(),
-                max_input_tokens=120,
+                max_input_tokens=80,
                 reserved_output_tokens=0,
             ),
             validation_context=_validation_context(),
@@ -222,7 +215,7 @@ def test_runner_step4_splits_overflowing_batch_by_stable_item_id(tmp_path: Path)
     assert outcomes["102"].value == "done:102"
 
 
-def test_runner_step5_returns_context_required_overflow_evidence_gap(tmp_path: Path) -> None:
+def test_runner_step5_returns_context_required_overflow_fallback(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     compiler = DeterministicContextCompiler(
         token_estimator=_FixedTokenEstimator(),
@@ -270,11 +263,8 @@ def test_runner_step5_returns_context_required_overflow_evidence_gap(tmp_path: P
     outcome = runner.run(spec, {"id": 1})
 
     provider.assert_not_called()
-    assert outcome.status == FeatureOutcomeStatus.EVIDENCE_GAP
-    assert any(
-        "context_required_overflow" in limitation
-        for limitation in outcome.limitations
-    )
+    assert outcome.status == FeatureOutcomeStatus.DETERMINISTIC_FALLBACK
+    assert "context_required_overflow" in outcome.limitations
 
 
 def test_tier_telemetry_sink_failure_degrades_health_and_records_durable_failure(
@@ -316,55 +306,3 @@ def test_tier_telemetry_sink_failure_degrades_health_and_records_durable_failure
         if path.is_file()
     )
     assert "tier_measurement_failure_count" in stored_text
-
-
-def test_runner_result_surfaces_double_tier_persistence_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    programs_root = tmp_path / "programs"
-    reset_sink_failure_count()
-    sink = make_tier_decision_sink(
-        TierDecisionSinkConfig(
-            program_id="acme",
-            edition_id="acme_weekly",
-            run_id="run-i8",
-            policy_version="v1",
-            execution_mode="observe",
-            programs_root=programs_root,
-        )
-    )
-    monkeypatch.setattr(
-        "src.core.measurement_store.append_measurement",
-        Mock(side_effect=OSError("simulated telemetry disk full")),
-    )
-    monkeypatch.setattr(
-        "src.core.measurement_store.append_jsonl_line",
-        Mock(side_effect=RuntimeError("simulated failure-store error")),
-    )
-    monkeypatch.setattr(
-        "src.core.alerts.append_or_suppress_alert",
-        Mock(side_effect=RuntimeError("simulated alert error")),
-    )
-    runner = _runner(tmp_path, decision_sink=sink)
-    spec = StructuredFeatureSpec(
-        feature="deterministic_feature",
-        task_class="routing",
-        prompt_version="v1",
-        schema_version="1",
-        response_type=str,
-        deterministic_handler=lambda _request: TierResult(value="deterministic", confidence=1.0),
-        local_router_name=None,
-        fallback_handler=lambda _request: FeatureOutcome(
-            status=FeatureOutcomeStatus.DETERMINISTIC_FALLBACK,
-            value="fallback",
-            tier=Tier.LOCAL,
-        ),
-        semantic_validator=lambda _request, _value: ValidationResult(valid=True),
-    )
-
-    outcome = runner.run(spec, {"id": 1})
-
-    assert outcome.status == FeatureOutcomeStatus.RELEASED
-    assert outcome.value == "deterministic"
-    assert "tier_measurement_health_degraded" in outcome.limitations

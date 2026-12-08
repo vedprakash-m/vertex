@@ -277,6 +277,51 @@ def test_double_tier_health_persistence_failure_preserves_original_error_and_run
     assert "double-failure-run" in finding.detail
 
 
+def test_in_process_health_failure_cannot_mask_original_tier_sink_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        measurement_store,
+        "append_measurement",
+        Mock(side_effect=OSError("synthetic primary write failure")),
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "append_jsonl_line",
+        Mock(side_effect=RuntimeError("synthetic failure-store error")),
+    )
+    monkeypatch.setattr(
+        "src.core.alerts.append_or_suppress_alert",
+        Mock(side_effect=RuntimeError("synthetic alert error")),
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "_record_in_process_tier_measurement_failure",
+        Mock(side_effect=RuntimeError("synthetic in-process retention error")),
+    )
+    sink = make_tier_decision_sink(
+        TierDecisionSinkConfig(
+            program_id="acme",
+            edition_id=None,
+            run_id="in-process-failure-run",
+            execution_mode="enforce",
+            programs_root=tmp_path,
+        )
+    )
+    decision = TierDecision(
+        feature="test_feature",
+        tier=Tier.DETERMINISTIC,
+        outcome=RouteOutcome.DETERMINISTIC_HIT,
+        confidence=1.0,
+        frontier_called=False,
+        trace_id="in-process-failure-run",
+        recorded_at="2026-07-11T12:08:00+00:00",
+    )
+
+    with pytest.raises(OSError, match="synthetic primary write failure"):
+        sink(decision)
+
+
 def test_durable_sink_failure_excludes_surviving_row_from_efficiency(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
