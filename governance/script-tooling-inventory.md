@@ -70,6 +70,7 @@ Restore or extend tooling only through a current, reviewed feature or maintenanc
 | `scripts/run_relo_w6_shadow_harness.py` | On-demand | Runs the scoped RELO-W6 shadow/evaluation harness. |
 | `scripts/run_rev_judge.py` | On-demand | Runs the REV judge/evaluation workflow. |
 | `scripts/run_test_partition.py` | Active | CI test-partition runner. |
+| `scripts/safety_sandbox.py` | On-demand | Runs the S-0 synthetic copy-and-compare harness for an explicit child command; it is not an OS sandbox or maintained production entrypoint. |
 | `scripts/setup_test_program.py` | Active | Creates the synthetic test-program fixture used by CI and tests. |
 | `scripts/triage_mypy_baseline.py` | Historical | Applied historical mypy-baseline triage; current mypy configuration does not invoke it. |
 | `scripts/trust_census.py` | On-demand | Census of program signals, review decisions, and management fact families. |
