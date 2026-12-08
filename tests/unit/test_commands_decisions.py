@@ -838,7 +838,7 @@ def _seed_decision_and_get_natural_key(programs_root: Path) -> str:
     save_decisions("demo", (entry,), programs_root=programs_root)
 
     # Load back to get the natural_key from the fact store
-    db_root = programs_root.parent
+    db_root = programs_root.parent / "vertex-db"
     snapshot = load_program_facts("demo", programs_root=programs_root, db_root=db_root)
     for fact in snapshot.facts:
         if fact.fact_type == "decision.entry":
@@ -967,7 +967,7 @@ def test_link_outcome_persisted_to_fact_store(monkeypatch, tmp_path: Path) -> No
     assert result.exit_code == 0, result.stdout
 
     # Reload from fact store to verify persistence
-    db_root = programs_root.parent
+    db_root = programs_root.parent / "vertex-db"
     snapshot = load_program_facts("demo", programs_root=programs_root, db_root=db_root)
     linked_facts = [
         f for f in snapshot.facts
