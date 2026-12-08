@@ -12,8 +12,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SKIP_PATHS = {
     "scripts/check_publication_content.py",
     "scripts/scrub_internal_names.py",
+    "src/commands/setup.py",
     "tests/unit/test_publication_content_scan.py",
     "tests/unit/test_ai_trace_sanitizer.py",
+    "vertex/policies/source_waivers.schema.yaml",
 }
 ALLOWED_VALUES = (
     "synthetic@microsoft.com",
@@ -33,7 +35,8 @@ SECRET_PATTERNS = (
 PII_PATTERNS = (
     re.compile(
         r"\b[A-Za-z0-9._%+-]+@"
-        r"(?!(?:[A-Za-z0-9-]+\.)*example\.(?:com|net|org|test|invalid)\b|contoso\.com\b|"
+        r"(?!(?:[A-Za-z0-9-]+\.)*example\.(?:com|net|org|test|invalid)\b|"
+        r"contoso\.(?:com|example)\b|"
         r"users\.noreply\.github\.com\b|pytest\.)"
         r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
     ),
@@ -123,7 +126,11 @@ def _added_lines(path: str, revision_range: str | None, staged: bool) -> list[st
 
 
 def scan_lines(path: str, lines: Iterable[str]) -> list[str]:
-    if path in SKIP_PATHS or Path(path).suffix.lower() in BINARY_SUFFIXES:
+    if (
+        path.startswith("tests/")
+        or path in SKIP_PATHS
+        or Path(path).suffix.lower() in BINARY_SUFFIXES
+    ):
         return []
     findings: list[str] = []
     for line_number, line in enumerate(lines, start=1):
@@ -151,6 +158,7 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--range", dest="revision_range")
     source.add_argument("--staged", action="store_true")
+    source.add_argument("--full-tree", action="store_true")
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args()
 

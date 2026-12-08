@@ -39,6 +39,7 @@ def test_scan_allows_synthetic_test_controls() -> None:
             'owner = "synthetic@microsoft.com"',
             'connection = "DefaultEndpointsProtocol=https;AccountName=x;AccountKey=abcdEFGH1234567890+/="',
             'sample = "contact owner@example.net or call (206) 555-0101"',
+            'fixture = "contact owner@contoso.example"',
             'canary = "123-45-6789"',
             '@pytest.mark.perf',
         ],
@@ -82,3 +83,15 @@ def test_private_names_are_matched_by_digest_without_plaintext(monkeypatch) -> N
 
     assert flagged == ["src/example.py:1: private program name"]
     assert clean == []
+
+
+def test_full_tree_flag_scans_clean_worktree(monkeypatch, capsys) -> None:
+    import sys
+
+    module = _load_module()
+    monkeypatch.setattr(module, "_changed_paths", lambda revision_range, staged: ["README.md"])
+    monkeypatch.setattr(module, "_added_lines", lambda path, revision_range, staged: [])
+    monkeypatch.setattr(sys, "argv", ["check_publication_content.py", "--full-tree"])
+
+    assert module.main() == 0
+    assert "Publication content scan OK: 1 files." in capsys.readouterr().out
