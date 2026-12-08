@@ -1146,18 +1146,24 @@ def test_build_render_payload_ranks_what_changed_rows_by_spec_priority() -> None
 
 def test_workstream_items_render_table_in_html_and_bullets_in_teams() -> None:
     original = _render_context()
+    items = tuple(
+        _work_item(
+            901000 + index,
+            f"Deployment item {index}",
+            RiskLevel.HIGH,
+            date(2026, 5, 20),
+        )
+        for index in range(1, 7)
+    )
     workstream = replace(
         original.workstreams[0],
-        items=(
-            _work_item(
-                901001,
-                "Deployment item",
-                RiskLevel.HIGH,
-                date(2026, 5, 20),
-            ),
-        ),
+        items=items,
     )
-    context = replace(original, workstreams=(workstream,))
+    item_urls = {
+        item.id: f"https://dev.azure.com/your-org/One/_workitems/edit/{item.id}"
+        for item in items
+    }
+    context = replace(original, workstreams=(workstream,), item_urls=item_urls)
     payload = build_render_payload(context)
     html = HTMLRenderer("acme_weekly").render_fragment(
         "partials/workstream.j2",
@@ -1169,8 +1175,13 @@ def test_workstream_items_render_table_in_html_and_bullets_in_teams() -> None:
     assert "Owner" in html
     assert "Status" in html
     assert "ADO" in html
-    assert "Deployment item" in html
-    assert "- **Deployment item**" in teams
+    for index in range(1, 6):
+        assert f"Deployment item {index}" in html
+        assert f"- **Deployment item {index}**" in teams
+        assert f'href="{item_urls[901000 + index]}"' in html
+        assert f"[ADO#{901000 + index}]({item_urls[901000 + index]})" in teams
+    assert "Deployment item 6" not in html
+    assert "Deployment item 6" not in teams
     assert "Owner:" in teams
     assert "Status:" in teams
 
