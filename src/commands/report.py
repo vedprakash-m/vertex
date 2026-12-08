@@ -90,7 +90,6 @@ from src.commands.report_health import _compute_trajectory
 from src.commands.report_health import _edition_label
 from src.commands.report_health import _resolve_health_bluf
 from src.commands.report_health import _resolve_leadership_ask
-from src.commands.report_output import format_report_pipeline_progress_detail
 from src.commands.report_output import _to_jsonable
 from src.commands.report_output import _ado_item_base_url
 from src.commands.report_output import _ado_saved_query_base_url
@@ -101,6 +100,12 @@ from src.commands.report_output import _write_report_adaptive_cards as _write_re
 from src.commands.report_output import _write_output_json
 from src.commands.report_output import _write_output_text
 from src.commands.report_output import _write_workstream_snapshot_artifacts
+from src.commands.report_pipeline_progress import (
+    _build_report_pipeline_progress_callback,
+    _emit_report_pipeline_progress,
+    _format_report_pipeline_progress_detail,
+    _safe_length,
+)
 from src.commands.report_scorecards import _apply_scorecard_trend_annotation as _apply_scorecard_trend_annotation_impl
 from src.commands.report_scorecards import _build_scorecard_data as _build_scorecard_data_impl
 from src.commands.report_scorecards import _build_scorecard_packets
@@ -981,52 +986,6 @@ def _report_pipeline_stages(resolved_edition_type: EditionType | None):
     if resolved_edition_type == EditionType.LOOKBACK:
         return (_LookbackStage(),)
     return (FetchStage(), ComputeStage(), MilestoneStage(), RiskStage(), ActionStage(), NarrativeStage(), AIStage(), RenderStage(), ValidationStage(), _OutputStage())
-
-
-def _emit_report_pipeline_progress(stage, index: int, total: int, before_ctx: StageContext, after_ctx: StageContext, elapsed_seconds: float) -> None:
-    del before_ctx
-    detail = _format_report_pipeline_progress_detail(stage.name(), after_ctx)
-    suffix = f" | {detail}" if detail else ""
-    typer.echo(f"[{index}/{total}] {stage.name():<10} {elapsed_seconds:0.2f}s{suffix}")
-
-
-def _build_report_pipeline_progress_callback(
-    *,
-    show_progress: bool,
-    trace_logger: RunLoggerAdapter | None,
-):
-    if not show_progress and trace_logger is None:
-        return None
-
-    def _progress(stage, index: int, total: int, before_ctx: StageContext, after_ctx: StageContext, elapsed_seconds: float) -> None:
-        if show_progress:
-            _emit_report_pipeline_progress(stage, index, total, before_ctx, after_ctx, elapsed_seconds)
-        if trace_logger is not None:
-            detail = _format_report_pipeline_progress_detail(stage.name(), after_ctx)
-            trace_logger.info(
-                "report stage completed",
-                extra={
-                    "stage": stage.name(),
-                    "step_index": index,
-                    "step_count": total,
-                    "elapsed_seconds": round(elapsed_seconds, 3),
-                    "detail": detail,
-                },
-            )
-
-    return _progress
-
-
-def _format_report_pipeline_progress_detail(stage_name: str, ctx: StageContext) -> str:
-    return format_report_pipeline_progress_detail(stage_name, ctx, safe_length=_safe_length)
-
-def _safe_length(value: object) -> int | None:
-    if value is None:
-        return None
-    try:
-        return len(value)  # type: ignore[arg-type]
-    except TypeError:
-        return None
 
 
 def _build_stage_request_context(
