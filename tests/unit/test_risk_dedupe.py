@@ -6,7 +6,12 @@ from pathlib import Path
 
 from src.core.models_v2 import RiskCategory, RiskEntry, RiskImpact, RiskProbability, RiskStatus
 from src.core.program_fact_store import load_program_facts, project_risk_entries
-from src.core.risk_dedupe import RiskDedupeFinding, derive_risk_dedupe_key, detect_risk_duplicates
+from src.core.risk_dedupe import (
+    RiskDedupeFinding,
+    derive_risk_dedupe_key,
+    detect_risk_duplicates,
+    merge_inactive_duplicate_provenance,
+)
 from src.core.risk_register_engine import _risk_entry_to_record, load_risk_register, save_risk_register
 
 _LIFECYCLE = {
@@ -99,11 +104,32 @@ def test_unset_fields_keep_saved_yaml_byte_identical(tmp_path: Path) -> None:
     assert not any(f"{name}:" in text for name in _LIFECYCLE)
 
 
-def test_derive_dedupe_key_normalizes_title_owner_and_work_items() -> None:
+def test_derive_dedupe_key_excludes_evidence_lineage() -> None:
     a = _risk(title="  Firmware   Sign-off LAG! ", owner_alias="Maintainer")
-    b = _risk(title="firmware sign off lag", owner_alias="maintainer", linked_work_item_ids=(900001, 900002))
-    assert derive_risk_dedupe_key(a) == derive_risk_dedupe_key(b) == "firmware sign off lag|maintainer|900001,900002"
-    assert derive_risk_dedupe_key(_risk(linked_work_item_ids=())) == "firmware sign off lag|maintainer|"
+    b = _risk(
+        title="firmware sign off lag",
+        owner_alias="maintainer",
+        linked_work_item_ids=(900003,),
+    )
+    assert derive_risk_dedupe_key(a) == derive_risk_dedupe_key(b) == "firmware sign off lag|maintainer"
+
+
+def test_derived_identity_merges_inactive_lineage_while_observation_key_stays_distinct() -> None:
+    active = _risk("active", linked_work_item_ids=(900001,))
+    inactive = _risk(
+        "inactive",
+        status=RiskStatus.CLOSED,
+        linked_work_item_ids=(900002,),
+    )
+
+    merged, merged_into = merge_inactive_duplicate_provenance((inactive, active))
+
+    assert merged_into == {"inactive": "active"}
+    assert next(entry for entry in merged if entry.id == "active").linked_work_item_ids == (
+        900001,
+        900002,
+    )
+    assert detect_risk_duplicates((active, replace(inactive, status=RiskStatus.OPEN))) == ()
 
 
 def test_detect_duplicates_groups_by_explicit_or_derived_key_without_mutation() -> None:
