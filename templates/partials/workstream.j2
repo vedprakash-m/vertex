@@ -38,6 +38,27 @@
       {% if ws.blurb %}
       {% if executive_style | default(false) %}{{ ws.blurb | rich_text_html | executive_html }}{% else %}{{ ws.blurb | rich_text_html }}{% endif %}
       {% endif %}
+      {% if ws.items %}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; margin:0 0 12px 0; border:1px solid #E5E7EB;">
+        <tr>
+          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">Item</th>
+          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">Owner</th>
+          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">Status</th>
+          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">ADO</th>
+        </tr>
+        {% for item in ws.items[:5] %}
+        <tr>
+          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#111827;">{{ item.title }}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#4B5563;">{{ item.assigned_to or "Unowned" }}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#4B5563;">{{ item.state or "Unknown" }}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#2563EB;">
+            {% set item_url = item_urls.get(item.id) %}
+            {% if item_url %}<a href="{{ item_url }}" style="color:#2563EB; text-decoration:underline;">ADO#{{ item.id }}</a>{% else %}ADO#{{ item.id }}{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %}
       {% if ws.kpi_tiles %}
       {% include "partials/kpi_bar.j2" %}
       {% endif %}

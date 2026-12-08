@@ -13,6 +13,7 @@ points it calls (``validate_weekly_summary_card_request``,
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ import typer
 
 from src.commands.report import _artifact_url, _build_item_urls, _write_output_json
 from src.core.archive_store import ConfirmedIssueArchivePaths
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.edition_resolver import get_program_output_dir, get_program_output_root, PROGRAMS_ROOT
 from src.core.models import EditionType, ReportData
 from src.m365.adaptive_card_renderer import AdaptiveCardRenderer
@@ -93,6 +95,10 @@ def write_confirm_weekly_summary_card(
         report=report,
         item_urls=_build_item_urls(bundle, report.items),
         report_html_url=report_html_url,
+    )
+    assert_bundle_rendered_artifacts_clean(
+        {"adaptive_card_weekly_summary": json.dumps(payload, sort_keys=True)},
+        bundle,
     )
     card_path = program_output_dir / f"issue_{issue_number:03d}" / f"issue_{issue_number:03d}.weekly_summary.json"
     return _write_output_json(card_path, payload), payload

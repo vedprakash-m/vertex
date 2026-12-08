@@ -256,6 +256,34 @@ def compute_all_outcome_metrics(
     )
 
 
+def build_outcome_cycle_record(
+    program_id: str,
+    *,
+    cycle_id: str,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> dict[str, object]:
+    """Capture one cycle's OM-1/2/4/5 values without adding thresholds."""
+    return {
+        "schema_version": "1.0",
+        "cycle_id": cycle_id,
+        "program_id": program_id,
+        "metrics": [
+            {
+                "metric_id": metric.metric_id,
+                "confidence": metric.confidence.value,
+                "value": metric.value,
+                "unit": metric.unit,
+                "detail": metric.detail,
+                "evidence_refs": list(metric.evidence_refs),
+            }
+            for metric in compute_all_outcome_metrics(
+                program_id,
+                programs_root=programs_root,
+            )
+        ],
+    }
+
+
 #: specs/backlog.md BL-C6, decided with the operator 2026-07-26: the
 #: mandatory re-baseline gate's live-canary observation window starts today
 #: rather than being backdated to 2026-07-22 (when its preconditions,
