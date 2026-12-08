@@ -1861,7 +1861,9 @@ def detect_dependency_cascades(
 ) -> tuple[DependencyCascade, ...]
 ```
 
-When a signal or drift pattern fires on a `from_item` in program `key_dependencies`, surfaces downstream impact in the affected workstream. **Single-hop only** — no transitive closure.
+When a signal or drift pattern fires on a `from_item` in program
+`key_dependencies`, it surfaces downstream impact in the affected workstream
+through at most two dependency edges.
 
 ### 6.4 Coverage Gap Detection (`src/core/coverage_gap.py`)
 
@@ -1913,7 +1915,7 @@ def detect_anticipated_questions(
 Deterministic Layer 1: matches drift patterns against reader `cares_about` topics. Yields `AnticipationFinding` records for AI Layer 2 question generation.
 ### 6.8 Dependency Graph (`src/core/dependency_graph.py`)
 
-`build_dependency_dag()` builds the edge DAG; `compute_blast_radius(trigger, dependencies, max_hops=2)` traverses downstream edges breadth-first by edge ID (the §6.3 cascade detector remains single-hop). `load_inbound_cross_program_dependencies()` reads inbound edges from the shared `dependencies.yaml` and other programs. `record_dependency_lifecycle()` records lifecycle events (breach → schedule `BLOCKED`; closure → `RESOLVED`).
+`build_dependency_dag()` builds the edge DAG; `compute_blast_radius(trigger, dependencies, max_hops=2)` traverses downstream edges breadth-first by edge ID, matching the §6.3 cascade detector's two-hop limit. `load_inbound_cross_program_dependencies()` reads inbound edges from the shared `dependencies.yaml` and other programs. `record_dependency_lifecycle()` records lifecycle events (breach → schedule `BLOCKED`; closure → `RESOLVED`).
 
 **Edge evidence:** `Dependency.evidence_tier` (`DependencyEvidenceTier`: `authoritative_relation` > `authored` > `source_statement` > `eta_co_movement` > `inferred_comention`) keeps explicit provider relations, authored edges and inferred edges distinguishable. An `inferred_comention` edge never exceeds `Confidence.LOW` and cannot become an authoritative dependency or actuation. A missing provider link is a source-hygiene gap, not proof that no dependency exists. Grounded cross-source inference may propose a candidate edge with exact supporting spans, competing entity bindings, confidence and review state; it becomes authoritative only through standing policy or human approval.
 
@@ -2233,17 +2235,22 @@ review-gating and signal persistence remain shared.
 
 ```python
 RISK_COLORS = {
-    "high":    {"bg": "#E97132", "fg": "#FFFFFF", "icon": "🔴", "border": "#FFFFFF"},
-    "medium":  {"bg": "#FFE699", "fg": "#000000", "icon": "🟡", "border": "#BF8F00"},
-    "low":     {"bg": "#B4E5A2", "fg": "#000000", "icon": "🟢", "border": "#4EA72E"},
-    "done":    {"bg": "#4EA72E", "fg": "#FFFFFF", "icon": "✅", "border": "#FFFFFF"},
-    "unknown": {"bg": "#C00000", "fg": "#FFFFFF", "icon": "⚪", "border": "#FFFFFF"},  # Also displayed as "Blocked"
+    "blocked": {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "Blocked"},
+    "high":    {"bg": "#E97132", "fg": "#000000", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
+    "medium":  {"bg": "#FFE699", "fg": "#000000", "border": "#BF8F00", "icon": "🟡", "label": "Medium"},
+    "low":     {"bg": "#B4E5A2", "fg": "#000000", "border": "#4EA72E", "icon": "🟢", "label": "Low"},
+    "done":    {"bg": "#4EA72E", "fg": "#000000", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
+    "unknown": {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "⚪", "label": "Needs Input"},
 }
 
 DELTA_COLORS = {
-    "risk_up": "#991B1B", "risk_down": "#065F46", "new": "#1E40AF",
-    "closed": "#4B5563", "eta_changed": "#92400E", "owner_changed": "#4B5563",
-    "unchanged": "#9CA3AF",
+    "risk_up":       {"bg": "#FEE2E2", "fg": "#B91C1C"},
+    "risk_down":     {"bg": "#D1FAE5", "fg": "#047857"},
+    "new":           {"bg": "#DBEAFE", "fg": "#1E40AF"},
+    "closed":        {"bg": "#D1FAE5", "fg": "#047857"},
+    "eta_changed":   {"bg": "#FEF3C7", "fg": "#92400E"},
+    "owner_changed": {"bg": "#FEF3C7", "fg": "#92400E"},
+    "unchanged":     {"bg": "#F3F4F6", "fg": "#4B5563"},
 }
 ```
 
