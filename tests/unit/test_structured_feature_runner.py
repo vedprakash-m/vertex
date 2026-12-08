@@ -18,7 +18,14 @@ import pytest
 
 from src.ai.ai_mode import AIMode
 from src.ai import structured_feature_runner as runner_module
-from src.ai.client import AIClient, AIClientError, BudgetExceeded
+from src.ai.client import (
+    AIClient,
+    AIClientError,
+    AIPreflightError,
+    BudgetConfigurationError,
+    BudgetExceeded,
+    BudgetStateError,
+)
 from src.ai.deployment_fallback import FallbackAIClient
 from src.ai import context_tokenizers
 from src.ai.context_tokenizers import TiktokenTokenEstimator
@@ -357,6 +364,53 @@ def test_budget_exceeded_from_provider_falls_back_non_retryable(tmp_path: Path) 
 
     assert outcome.status == FeatureOutcomeStatus.DETERMINISTIC_FALLBACK
     assert "budget_exceeded" in outcome.limitations
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+@pytest.mark.parametrize(
+    ("error_type", "limitation"),
+    [
+        (BudgetExceeded, "budget_exceeded"),
+        (BudgetConfigurationError, "budget_configuration_invalid"),
+        (BudgetStateError, "budget_state_invalid"),
+        (AIPreflightError, "ai_preflight_failed"),
+    ],
+)
+def test_non_frontier_provider_refusal_records_non_frontier_decision(
+    tmp_path: Path,
+    batch: bool,
+    error_type: type[Exception],
+    limitation: str,
+) -> None:
+    decisions: list[runner_module.TierDecision] = []
+    provider = Mock(side_effect=error_type("synthetic refusal"))
+    if batch:
+        spec = _batchable_spec(
+            tmp_path,
+            call_provider_batch=provider,
+            frontier_route=False,
+        )
+    else:
+        spec = _spec(
+            tmp_path,
+            build_context=lambda _request: ContextBuildResult(compiled=_compiled()),
+            call_provider=provider,
+            frontier_route=False,
+        )
+    runner = _runner(tmp_path, frontier_eligible=False, decision_sink=decisions.append)
+
+    outcomes = (
+        list(runner.run_batch(spec, ["request"]).values())
+        if batch
+        else [runner.run(spec, "request")]
+    )
+
+    assert all(outcome.status == FeatureOutcomeStatus.DETERMINISTIC_FALLBACK for outcome in outcomes)
+    assert all(outcome.limitations == (limitation,) for outcome in outcomes)
+    assert len(decisions) == 1
+    assert decisions[0].tier == Tier.NONE
+    assert decisions[0].outcome == RouteOutcome.SKIPPED
+    assert decisions[0].frontier_called is False
 
 
 def test_provider_exception_returns_unavailable_and_retryable(tmp_path: Path) -> None:
