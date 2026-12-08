@@ -13,6 +13,50 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _PARENT_ID = re.compile(r"^RELO-W\d+\.\d+$")
+_RVX_GATE_ID = re.compile(r"^RVX-G[1-8]$")
+
+RVX_GATE_ROWS = (
+    {
+        "id": "RVX-G1",
+        "pass_condition": "Durable private decisions, independence, ledger and manifest; RVX-FR-18 disclosure disposition",
+        "blocking_result": "No activation beyond separately authorized containment; no GitHub upload with prohibited or unknown eligibility",
+    },
+    {
+        "id": "RVX-G2",
+        "pass_condition": "Every program home resolved under the approved layout; unambiguous identity/edition; scoped shared dependencies; coherent recovery proven",
+        "blocking_result": "No production workspace cutover",
+    },
+    {
+        "id": "RVX-G3",
+        "pass_condition": "Honest identity/time/coverage; contract-valid metrics; explicit unresolved gaps",
+        "blocking_result": "No unqualified source or metric correctness claim",
+    },
+    {
+        "id": "RVX-G4",
+        "pass_condition": "Every enabled launch-manifest consumer uses one reproducible pin/verdict and safe output gates",
+        "blocking_result": "No launch-profile publication qualification",
+    },
+    {
+        "id": "RVX-G5",
+        "pass_condition": "Accountable packet/reply review; enabled-operation fault contracts and business closure proven",
+        "blocking_result": "Unqualified operations remain draft/manual/disabled",
+    },
+    {
+        "id": "RVX-G6",
+        "pass_condition": "Actual AI callers qualified; matched operating cohort meets frozen quality/time/cost budgets",
+        "blocking_result": "No AI-feature or launch-efficiency graduation",
+    },
+    {
+        "id": "RVX-G7",
+        "pass_condition": "Synthetic clean-clone/onboarding, package guards, caller retirement and current runbook evidence",
+        "blocking_result": "Ineligible candidates cannot upload or claim completed convergence",
+    },
+    {
+        "id": "RVX-G8",
+        "pass_condition": "Scheduled or self-service authority plus fault/privacy gates pass independently",
+        "blocking_result": "Base qualification does not authorize an extension",
+    },
+)
 
 
 def _ratio(completed: int, total: int) -> float:
@@ -29,14 +73,53 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, int | float]:
     }
 
 
-def derive(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
+def derive(
+    repo_root: Path = REPO_ROOT,
+    *,
+    gate_records: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     ledger_path = repo_root / "governance" / "relo-work-packages.yaml"
-    document = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
+    try:
+        document = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        document = {"work_items": []}
     cards = document.get("work_items") if isinstance(document, dict) else None
     if not isinstance(cards, list) or any(not isinstance(card, dict) for card in cards):
         raise ValueError("relo-work-packages.yaml must contain a work_items list")
 
-    rows = [card for card in cards if isinstance(card.get("id"), str)]
+    gate_cards = {
+        card["id"]: card
+        for card in cards
+        if isinstance(card.get("id"), str) and _RVX_GATE_ID.fullmatch(card["id"])
+    }
+    rows = [
+        card
+        for card in cards
+        if isinstance(card.get("id"), str)
+        and not _RVX_GATE_ID.fullmatch(card["id"])
+    ]
+    gate_records = gate_records or {}
+    rvx_gate_rows = []
+    for gate in RVX_GATE_ROWS:
+        gate_id = gate["id"]
+        ledger_card = gate_cards.get(gate_id)
+        record = gate_records.get(gate_id)
+        status = (
+            record.get("status")
+            if isinstance(record, dict) and isinstance(record.get("status"), str)
+            else ledger_card.get("status")
+            if isinstance(ledger_card, dict) and isinstance(ledger_card.get("status"), str)
+            else "missing"
+        )
+        rvx_gate_rows.append(
+            {
+                "id": gate_id,
+                "status": status,
+                "applicable": True,
+                "pass_condition": gate["pass_condition"],
+                "blocking_result": gate["blocking_result"],
+            }
+        )
     parents = [card for card in rows if _PARENT_ID.fullmatch(card["id"])]
     children = [card for card in rows if not _PARENT_ID.fullmatch(card["id"])]
     by_id = {card["id"]: card for card in rows}
@@ -85,6 +168,7 @@ def derive(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "open_children": sorted(
             card["id"] for card in children if card.get("status") != "completed"
         ),
+        "rvx_gate_rows": rvx_gate_rows,
     }
 
 
@@ -122,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
             result["all_rows"],
         )
     )
+    print("RVX gate rows: " + ", ".join(
+        f"{row['id']}={row['status']}" for row in result["rvx_gate_rows"]
+    ))
     classes = result["open_parent_by_class"]
     states = result["acceptance_parent_by_status"]
     print(

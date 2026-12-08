@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from scripts.derive_l2_traceability import derive
+
+
+def _write_synthetic_prd(path: Path) -> None:
+    fr_rows = "\n".join(
+        f"| RVX-FR-{index:02d} | T{index:02d} | G{((index - 1) % 8) + 1} |"
+        for index in range(1, 21)
+    )
+    scenario_rows = "\n".join(
+        f"| RVX-T{index:02d} | Synthetic assertion {index:02d} |"
+        for index in range(1, 45)
+    )
+    path.write_text(
+        "**Version:** 1.0\n\n"
+        "## 19.4 Launch acceptance\n\n"
+        "**Traceability.**\n\n"
+        "| Requirement | Acceptance scenarios | Gates |\n"
+        "|---|---|---|\n"
+        f"{fr_rows}\n\n"
+        "**Acceptance scenarios.**\n\n"
+        "| ID | Scenario and required assertion |\n"
+        "|---|---|\n"
+        f"{scenario_rows}\n",
+        encoding="utf-8",
+    )
+
+
+def test_synthetic_traceability_counts_coverage_and_results_separately(tmp_path: Path) -> None:
+    prd = tmp_path / "vertex-prd.md"
+    _write_synthetic_prd(prd)
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "RVX-T01": {"status": "passed", "evidence": "tests/unit/test_l2_traceability.py"},
+                "RVX-T02": {"status": "failed", "evidence": "tests/unit/test_l2_traceability.py"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = derive(prd, evidence_records=evidence)
+
+    assert result["coverage"]["requirements"] == {"total": 20, "mapped": 20}
+    assert result["coverage"]["scenarios"] == {"total": 44, "mapped": 2}
+    assert result["results"]["passed"] == 1
+    assert result["results"]["failed"] == 1
+    assert result["results"]["missing"] == 42
+    assert len(result["requirements"]) == 20
+    assert len(result["scenarios"]) == 44
+
+
+def test_real_prd_19_4_matrix_contains_20_requirements_and_44_scenarios() -> None:
+    prd = Path(__file__).resolve().parents[2] / "specs" / "vertex-prd.md"
+    result = derive(prd)
+
+    assert result["coverage"]["requirements"]["total"] == 20
+    assert result["coverage"]["scenarios"]["total"] == 44
