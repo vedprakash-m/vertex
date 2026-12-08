@@ -215,9 +215,8 @@ def _source_inventory(spec: SandboxCopySpec) -> dict[str, InventoryEntry]:
 
 
 def _candidate_root(spec: SandboxCopySpec, cwd: Path | None) -> Path:
-    explicit = spec.repo_root.resolve()
-    inherited = (cwd or Path.cwd()).resolve()
-    root = explicit if (explicit / "src" / "core" / "edition_resolver.py").is_file() else inherited
+    del cwd
+    root = spec.repo_root.resolve()
     if not (root / "src" / "core" / "edition_resolver.py").is_file():
         raise ValueError("A Vertex code root is required for candidate path resolution.")
     return root
@@ -572,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
         resolved_paths=args.resolved_path,
     )
     print(_result_json(result))
-    if result.path_escapes:
+    if result.path_escapes or (not result.command_started and result.returncode == 2):
         return 2
     if result.protected_changes or result.returncode:
         return 1
