@@ -23,8 +23,8 @@ Usage::
 Flags:
     --program <id>   Operate on a single program (default with --execute/--rollback/--cleanup-legacy: all).
     --all             Operate on every program under PROGRAMS_ROOT that has legacy runtime files at root.
-    --execute         Actually move files (default is dry-run). Implied by --rollback/--cleanup-legacy.
-    --dry-run         Show what would happen; no writes (default unless --execute/--rollback/--cleanup-legacy).
+    --execute         Actually perform writes; required for cleanup application.
+    --dry-run         Show what would happen; no writes (default unless --execute).
     --verify          Report which programs have runtime files at root; no moves (read-only).
     --rollback        Reverse the migration using the root manifest.
     --force           --rollback: bypass ONLY the 30-day age check (never the mtime/hash guard).
@@ -54,6 +54,7 @@ import json
 import os
 import sqlite3
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -159,7 +160,66 @@ def _table_content_hash(rows: list[tuple[object, ...]]) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
-def _merge_analytics_databases(legacy_path: Path, canonical_path: Path) -> dict[str, object]:
+def _remove_sqlite_sidecars(path: Path) -> None:
+    for sidecar in _sqlite_sidecars(path):
+        sidecar.unlink(missing_ok=True)
+
+
+def _sqlite_superset_report(legacy_path: Path, canonical_path: Path) -> dict[str, dict[str, object]]:
+    if not canonical_path.exists():
+        raise RuntimeError("canonical SQLite database is missing")
+    legacy_connection = sqlite3.connect(str(legacy_path), timeout=3.0)
+    canonical_connection = sqlite3.connect(str(canonical_path), timeout=3.0)
+    legacy_connection.row_factory = sqlite3.Row
+    canonical_connection.row_factory = sqlite3.Row
+    report: dict[str, dict[str, object]] = {}
+    try:
+        canonical_tables = set(_sqlite_tables(canonical_path))
+        for table_name in _sqlite_tables(legacy_path):
+            if table_name not in canonical_tables:
+                raise RuntimeError(f"canonical SQLite database is missing table {table_name!r}")
+            legacy_info = _sqlite_table_info(legacy_connection, table_name)
+            canonical_info = _sqlite_table_info(canonical_connection, table_name)
+            legacy_columns = tuple(str(row["name"]) for row in legacy_info)
+            canonical_columns = {str(row["name"]) for row in canonical_info}
+            missing = tuple(column for column in legacy_columns if column not in canonical_columns)
+            if missing:
+                raise RuntimeError(
+                    f"canonical SQLite table {table_name!r} is missing columns: "
+                    + ", ".join(missing)
+                )
+            legacy_rows = _table_rows(legacy_connection, table_name, legacy_columns)
+            canonical_rows = _table_rows(canonical_connection, table_name, legacy_columns)
+            missing_rows = sorted(set(legacy_rows) - set(canonical_rows), key=repr)
+            if missing_rows:
+                raise RuntimeError(
+                    f"canonical SQLite table {table_name!r} is missing "
+                    f"{len(missing_rows)} legacy row(s)"
+                )
+            report[table_name] = {
+                "legacy_rows": len(legacy_rows),
+                "canonical_rows": len(canonical_rows),
+                "content_sha256": _table_content_hash(canonical_rows),
+            }
+        return report
+    finally:
+        legacy_connection.close()
+        canonical_connection.close()
+
+
+def _validate_analytics_merge(legacy_path: Path, canonical_path: Path) -> dict[str, dict[str, object]]:
+    with tempfile.TemporaryDirectory(prefix="vertex-analytics-parity-") as temp_root:
+        temp_legacy = Path(temp_root) / "legacy.sqlite3"
+        temp_canonical = Path(temp_root) / "canonical.sqlite3"
+        _sqlite_backup(legacy_path, temp_legacy)
+        _sqlite_backup(canonical_path, temp_canonical)
+        return _merge_analytics_databases(temp_legacy, temp_canonical)
+
+
+def _merge_analytics_databases(
+    legacy_path: Path,
+    canonical_path: Path,
+) -> dict[str, dict[str, object]]:
     if not canonical_path.exists():
         raise RuntimeError("canonical analytics database is missing")
     legacy_connection = sqlite3.connect(str(legacy_path), timeout=3.0)
@@ -486,6 +546,18 @@ def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> l
     for name, legacy in files:
         art = RUNTIME_ARTIFACTS_BY_NAME[name]
         dest = runtime_dir / art.filename
+        if dest.exists():
+            if name not in SQLITE_ARTIFACT_NAMES:
+                log.append(f"  {pid}: ABORT runtime/{art.filename} already exists (refusing overwrite)")
+                return log
+            try:
+                if name == "vertex_analytics":
+                    _validate_analytics_merge(legacy, dest)
+                else:
+                    _sqlite_superset_report(legacy, dest)
+            except (OSError, RuntimeError, sqlite3.Error) as error:
+                log.append(f"  {pid}: ABORT cannot migrate over runtime/{art.filename}: {error}")
+                return log
         # Record the LEGACY mtime+hash observed before/while moving (R-8: stamp
         # at move time so a verify/execute race is detected on the next run).
         files_record[name] = {
@@ -494,12 +566,35 @@ def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> l
             "legacy_before_move": _file_record(legacy),
         }
         # Move the file plus SQLite sidecars together (R-2).
-        if name in SQLITE_ARTIFACT_NAMES:
+        if dest.exists():
+            merge_report = None
+            if name == "vertex_analytics":
+                backup = dest.with_name(dest.name + ".pre_merge.sqlite3")
+                if not backup.exists():
+                    _sqlite_backup(dest, backup)
+                merge_report = _merge_analytics_databases(legacy, dest)
+                files_record[name]["analytics_merge"] = {
+                    "backup_rel": str(backup.relative_to(program_dir)),
+                    "backup_sha256": _sha256_file(backup),
+                    "canonical_after_merge": _file_record(dest),
+                    "tables": merge_report,
+                }
+                log.append(f"  {pid}: merged {art.filename} into existing runtime copy")
+            else:
+                files_record[name]["sqlite_superset"] = _sqlite_superset_report(legacy, dest)
+                files_record[name]["migration_collision"] = True
+                log.append(f"  {pid}: verified runtime/{art.filename} supersedes legacy SQLite")
+        elif name in SQLITE_ARTIFACT_NAMES:
             _move_db_with_sidecars(legacy, dest)
         else:
             legacy.replace(dest)
         # Stamp canonical mtime+hash immediately after moving.
-        files_record[name]["canonical_after_move"] = _file_record(dest)
+        merge = files_record[name].get("analytics_merge")
+        files_record[name]["canonical_after_move"] = (
+            merge["canonical_after_merge"]
+            if isinstance(merge, dict)
+            else _file_record(dest)
+        )
         moved.append((name, legacy, dest))
         log.append(f"  {pid}: moved {legacy.name} -> runtime/{art.filename}")
 
@@ -555,11 +650,14 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
             changed.append(f"{name} (canonical missing)")
             continue
         merge = rec.get("analytics_merge")
+        cleanup = rec.get("cleanup")
         recorded = (
             merge.get("canonical_after_merge", {})
             if isinstance(merge, dict)
             else rec.get("canonical_after_move", {})
         )
+        if isinstance(cleanup, dict) and isinstance(cleanup.get("canonical_after_cleanup"), dict):
+            recorded = cleanup["canonical_after_cleanup"]
         cur = _file_record(canonical)
         if cur["sha256"] != recorded.get("sha256") or cur["mtime"] != recorded.get("mtime"):
             changed.append(f"{name} (canonical changed since migration)")
@@ -591,12 +689,47 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
             continue
         canonical = runtime_dir / art.filename
         legacy = program_dir / art.filename
+        cleanup = rec.get("cleanup")
+        if isinstance(cleanup, dict):
+            legacy_backup = program_dir / str(cleanup["legacy_backup_rel"])
+            if not legacy_backup.exists():
+                log.append(f"  {pid}: ABORT pre-cleanup legacy backup missing: {legacy_backup}")
+                return log
+            canonical_backup_rel = cleanup.get("canonical_backup_rel")
+            canonical_backup = (
+                program_dir / str(canonical_backup_rel)
+                if isinstance(canonical_backup_rel, str)
+                else None
+            )
+            if canonical_backup is not None and not canonical_backup.exists():
+                log.append(f"  {pid}: ABORT pre-cleanup canonical backup missing: {canonical_backup}")
+                return log
+            _remove_sqlite_sidecars(legacy)
+            legacy_backup.replace(legacy)
+            if canonical_backup is not None:
+                _remove_sqlite_sidecars(canonical)
+                canonical_backup.replace(canonical)
+            moved_back += 1
+            log.append(f"  {pid}: restored pre-cleanup SQLite copies for {art.filename}")
+            continue
+        if rec.get("migration_collision"):
+            moved_back += 1
+            log.append(f"  {pid}: retained pre-existing canonical and legacy copies for {art.filename}")
+            continue
         if not canonical.exists():
             continue
         merge = rec.get("analytics_merge")
         if name == "vertex_analytics" and isinstance(merge, dict):
             backup = program_dir / str(merge["backup_rel"])
+            _remove_sqlite_sidecars(canonical)
+            if not backup.exists():
+                log.append(f"  {pid}: ABORT analytics pre-merge backup missing: {backup}")
+                return log
             backup.replace(canonical)
+            _remove_sqlite_sidecars(legacy)
+            moved_back += 1
+            log.append(f"  {pid}: restored pre-merge canonical analytics while retaining legacy")
+            continue
         if name in SQLITE_ARTIFACT_NAMES:
             _move_db_with_sidecars(canonical, legacy)
         else:
@@ -639,40 +772,79 @@ def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: boo
             continue
         recorded = rec.get("legacy_before_move", {})
         cur = _file_record(legacy)
-        if cur["sha256"] != recorded.get("sha256") or cur["mtime"] != recorded.get("mtime"):
+        legacy_changed = (
+            cur["sha256"] != recorded.get("sha256")
+            or cur["mtime"] != recorded.get("mtime")
+        )
+        if legacy_changed and name not in SQLITE_ARTIFACT_NAMES:
             log.append(f"  {pid}: skip {art.filename} (legacy changed since migration — not stale)")
             skipped += 1
             continue
-        if name == "vertex_analytics" and execute:
+        merge_report: dict[str, dict[str, object]] | None = None
+        if name == "vertex_analytics":
             try:
-                backup = canonical.with_name(canonical.name + ".pre_merge.sqlite3")
-                if not backup.exists():
-                    _sqlite_backup(canonical, backup)
-                merge_report = _merge_analytics_databases(legacy, canonical)
-                rec["analytics_merge"] = {
-                    "backup_rel": str(backup.relative_to(program_dir)),
-                    "backup_sha256": _sha256_file(backup),
-                    "canonical_after_merge": _file_record(canonical),
-                    "tables": merge_report,
-                }
-                manifest_changed = True
-                log.append(
-                    f"  {pid}: merged {sum(int(row['inserted']) for row in merge_report.values())} "
-                    f"legacy analytics row(s) into runtime/{art.filename}"
+                merge_report = (
+                    _validate_analytics_merge(legacy, canonical)
+                    if not execute
+                    else _validate_analytics_merge(legacy, canonical)
                 )
             except (OSError, RuntimeError, sqlite3.Error) as error:
-                log.append(f"  {pid}: ABORT analytics merge for {art.filename}: {error}")
-                skipped += 1
-                continue
-        elif name == "vertex_analytics" and not execute:
+                log.append(f"  {pid}: ABORT analytics parity/merge for {art.filename}: {error}")
+                return log
+        elif name in SQLITE_ARTIFACT_NAMES:
+            try:
+                sqlite_report = _sqlite_superset_report(legacy, canonical)
+            except (OSError, RuntimeError, sqlite3.Error) as error:
+                log.append(f"  {pid}: ABORT SQLite superset check for {art.filename}: {error}")
+                return log
+            rec["sqlite_superset"] = sqlite_report
+            manifest_changed = True
+        if name == "vertex_analytics" and not execute:
             log.append(
                 f"  {pid}: (dry-run) would verify and merge legacy analytics tables into "
                 f"runtime/{art.filename} before cleanup"
             )
         if execute:
+            if name in SQLITE_ARTIFACT_NAMES:
+                cleanup: dict[str, object] = {
+                    "legacy_before_cleanup": _file_record(legacy),
+                    "canonical_before_cleanup": _file_record(canonical),
+                }
+                legacy_backup = legacy.with_name(legacy.name + ".pre_cleanup.sqlite3")
+                if not legacy_backup.exists():
+                    _sqlite_backup(legacy, legacy_backup)
+                cleanup["legacy_backup_rel"] = str(legacy_backup.relative_to(program_dir))
+                cleanup["legacy_backup_sha256"] = _sha256_file(legacy_backup)
+                if name == "vertex_analytics":
+                    canonical_backup = canonical.with_name(canonical.name + ".pre_merge.sqlite3")
+                    if not canonical_backup.exists():
+                        _sqlite_backup(canonical, canonical_backup)
+                    merge_report = _merge_analytics_databases(legacy, canonical)
+                    cleanup["canonical_backup_rel"] = str(canonical_backup.relative_to(program_dir))
+                    cleanup["canonical_backup_sha256"] = _sha256_file(canonical_backup)
+                    cleanup["canonical_after_cleanup"] = _file_record(canonical)
+                    rec["analytics_merge"] = {
+                        **cleanup,
+                        "backup_rel": str(canonical_backup.relative_to(program_dir)),
+                        "backup_sha256": _sha256_file(canonical_backup),
+                        "canonical_after_merge": cleanup["canonical_after_cleanup"],
+                        "tables": merge_report,
+                    }
+                    inserted = sum(
+                        int(str(table["inserted"]))
+                        for table in merge_report.values()
+                    )
+                    log.append(
+                        f"  {pid}: merged {inserted} legacy analytics row(s) "
+                        f"into runtime/{art.filename}"
+                    )
+                else:
+                    cleanup["canonical_after_cleanup"] = _file_record(canonical)
+                rec["cleanup"] = cleanup
+                _write_manifest(program_dir, manifest)
+                manifest_changed = False
+                _remove_sqlite_sidecars(legacy)
             legacy.unlink()
-            for sidecar in _sqlite_sidecars(legacy):
-                sidecar.unlink(missing_ok=True)
             deleted += 1
             log.append(f"  {pid}: deleted stale legacy {art.filename}")
         else:
