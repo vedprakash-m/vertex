@@ -97,6 +97,206 @@ def _file_record(path: Path) -> dict[str, object]:
     }
 
 
+def _quote_identifier(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _sqlite_tables(path: Path) -> tuple[str, ...]:
+    connection = sqlite3.connect(str(path))
+    try:
+        return tuple(
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        )
+    finally:
+        connection.close()
+
+
+def _sqlite_table_info(
+    connection: sqlite3.Connection,
+    table_name: str,
+) -> list[sqlite3.Row]:
+    return list(connection.execute(f"PRAGMA table_info({_quote_identifier(table_name)})").fetchall())
+
+
+def _sqlite_backup(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source_connection = sqlite3.connect(str(source), timeout=3.0)
+    try:
+        destination_connection = sqlite3.connect(str(destination))
+        try:
+            source_connection.backup(destination_connection)
+        finally:
+            destination_connection.close()
+    finally:
+        source_connection.close()
+
+
+def _table_rows(
+    connection: sqlite3.Connection,
+    table_name: str,
+    columns: tuple[str, ...],
+) -> list[tuple[object, ...]]:
+    selected = ", ".join(_quote_identifier(column) for column in columns)
+    return [
+        tuple(row)
+        for row in connection.execute(
+            f"SELECT {selected} FROM {_quote_identifier(table_name)}"
+        ).fetchall()
+    ]
+
+
+def _table_content_hash(rows: list[tuple[object, ...]]) -> str:
+    payload = json.dumps(
+        sorted(rows, key=repr),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
+def _merge_analytics_databases(legacy_path: Path, canonical_path: Path) -> dict[str, object]:
+    if not canonical_path.exists():
+        raise RuntimeError("canonical analytics database is missing")
+    legacy_connection = sqlite3.connect(str(legacy_path), timeout=3.0)
+    canonical_connection = sqlite3.connect(str(canonical_path), timeout=3.0)
+    legacy_connection.row_factory = sqlite3.Row
+    canonical_connection.row_factory = sqlite3.Row
+    revision_columns = (
+        "updated_at",
+        "recorded_at",
+        "generated_at",
+        "confirmed_at",
+        "applied_at",
+        "sent_at",
+        "overridden_at",
+    )
+    reports: dict[str, dict[str, object]] = {}
+    try:
+        canonical_connection.execute("BEGIN IMMEDIATE")
+        for table_name in _sqlite_tables(legacy_path):
+            legacy_info = _sqlite_table_info(legacy_connection, table_name)
+            legacy_columns = tuple(str(row["name"]) for row in legacy_info)
+            canonical_tables = {
+                row[0]
+                for row in canonical_connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            }
+            if table_name not in canonical_tables:
+                create_sql = legacy_connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                    (table_name,),
+                ).fetchone()
+                if create_sql is None or not create_sql[0]:
+                    raise RuntimeError(f"cannot recreate analytics table {table_name!r}")
+                canonical_connection.execute(str(create_sql[0]))
+            canonical_info = _sqlite_table_info(canonical_connection, table_name)
+            canonical_columns = tuple(str(row["name"]) for row in canonical_info)
+            missing = tuple(column for column in legacy_columns if column not in canonical_columns)
+            if missing:
+                raise RuntimeError(
+                    f"canonical analytics table {table_name!r} is missing legacy columns: "
+                    + ", ".join(missing)
+                )
+            primary_key_columns = tuple(
+                str(row["name"])
+                for row in sorted(
+                    (item for item in legacy_info if int(item["pk"]) > 0),
+                    key=lambda item: int(item["pk"]),
+                )
+            )
+            legacy_rows = _table_rows(legacy_connection, table_name, legacy_columns)
+            canonical_rows = _table_rows(canonical_connection, table_name, legacy_columns)
+            canonical_by_key = {
+                tuple(row[legacy_columns.index(column)] for column in primary_key_columns): row
+                for row in canonical_rows
+            } if primary_key_columns else {row: row for row in canonical_rows}
+            placeholders = ", ".join("?" for _ in legacy_columns)
+            column_sql = ", ".join(_quote_identifier(column) for column in legacy_columns)
+            inserted = 0
+            updated = 0
+            unchanged = 0
+            canonical_wins = 0
+            for row in legacy_rows:
+                key = (
+                    tuple(row[legacy_columns.index(column)] for column in primary_key_columns)
+                    if primary_key_columns
+                    else row
+                )
+                existing = canonical_by_key.get(key)
+                if existing is None:
+                    canonical_connection.execute(
+                        f"INSERT INTO {_quote_identifier(table_name)} ({column_sql}) "
+                        f"VALUES ({placeholders})",
+                        row,
+                    )
+                    canonical_by_key[key] = row
+                    inserted += 1
+                    continue
+                if tuple(existing) == tuple(row):
+                    unchanged += 1
+                    continue
+                revision_column = next(
+                    (
+                        column
+                        for column in revision_columns
+                        if column in legacy_columns
+                        and row[legacy_columns.index(column)] is not None
+                        and existing[legacy_columns.index(column)] is not None
+                    ),
+                    None,
+                )
+                if revision_column is None:
+                    raise RuntimeError(
+                        f"analytics table {table_name!r} has an ambiguous content conflict for key {key!r}"
+                    )
+                revision_index = legacy_columns.index(revision_column)
+                if str(row[revision_index]) > str(existing[revision_index]):
+                    assignments = ", ".join(
+                        f"{_quote_identifier(column)} = ?"
+                        for column in legacy_columns
+                        if column not in primary_key_columns
+                    )
+                    update_columns = tuple(
+                        column for column in legacy_columns if column not in primary_key_columns
+                    )
+                    predicate = " AND ".join(
+                        f"{_quote_identifier(column)} = ?" for column in primary_key_columns
+                    )
+                    canonical_connection.execute(
+                        f"UPDATE {_quote_identifier(table_name)} SET {assignments} WHERE {predicate}",
+                        tuple(row[legacy_columns.index(column)] for column in update_columns) + key,
+                    )
+                    canonical_by_key[key] = row
+                    updated += 1
+                else:
+                    canonical_wins += 1
+            final_rows = _table_rows(canonical_connection, table_name, legacy_columns)
+            reports[table_name] = {
+                "legacy_rows": len(legacy_rows),
+                "canonical_rows": len(final_rows),
+                "primary_key": list(primary_key_columns),
+                "inserted": inserted,
+                "updated": updated,
+                "unchanged": unchanged,
+                "canonical_wins": canonical_wins,
+                "content_sha256": _table_content_hash(final_rows),
+            }
+        canonical_connection.commit()
+        return reports
+    except Exception:
+        canonical_connection.rollback()
+        raise
+    finally:
+        legacy_connection.close()
+        canonical_connection.close()
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -354,7 +554,12 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
         if not canonical.exists():
             changed.append(f"{name} (canonical missing)")
             continue
-        recorded = rec.get("canonical_after_move", {})
+        merge = rec.get("analytics_merge")
+        recorded = (
+            merge.get("canonical_after_merge", {})
+            if isinstance(merge, dict)
+            else rec.get("canonical_after_move", {})
+        )
         cur = _file_record(canonical)
         if cur["sha256"] != recorded.get("sha256") or cur["mtime"] != recorded.get("mtime"):
             changed.append(f"{name} (canonical changed since migration)")
@@ -366,6 +571,14 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
             log.append(f"      {c}")
         log.append("  (the mtime/hash guard is never bypassed; --force only bypasses the 30-day age check)")
         return log
+
+    for name, rec in files.items():
+        merge = rec.get("analytics_merge")
+        if name == "vertex_analytics" and isinstance(merge, dict):
+            backup = program_dir / str(merge["backup_rel"])
+            if not backup.exists():
+                log.append(f"  {pid}: ABORT analytics pre-merge backup missing: {backup}")
+                return log
 
     if not execute:
         log.append(f"  {pid}: (dry-run) would move {len(files)} file(s) back to root")
@@ -380,6 +593,10 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
         legacy = program_dir / art.filename
         if not canonical.exists():
             continue
+        merge = rec.get("analytics_merge")
+        if name == "vertex_analytics" and isinstance(merge, dict):
+            backup = program_dir / str(merge["backup_rel"])
+            backup.replace(canonical)
         if name in SQLITE_ARTIFACT_NAMES:
             _move_db_with_sidecars(canonical, legacy)
         else:
@@ -402,6 +619,7 @@ def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: boo
     runtime_dir = get_runtime_dir(pid, programs_root=programs_root)
     deleted = 0
     skipped = 0
+    manifest_changed = False
     for name, rec in files.items():
         art = RUNTIME_ARTIFACTS_BY_NAME.get(name)
         if not art:
@@ -425,6 +643,32 @@ def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: boo
             log.append(f"  {pid}: skip {art.filename} (legacy changed since migration — not stale)")
             skipped += 1
             continue
+        if name == "vertex_analytics" and execute:
+            try:
+                backup = canonical.with_name(canonical.name + ".pre_merge.sqlite3")
+                if not backup.exists():
+                    _sqlite_backup(canonical, backup)
+                merge_report = _merge_analytics_databases(legacy, canonical)
+                rec["analytics_merge"] = {
+                    "backup_rel": str(backup.relative_to(program_dir)),
+                    "backup_sha256": _sha256_file(backup),
+                    "canonical_after_merge": _file_record(canonical),
+                    "tables": merge_report,
+                }
+                manifest_changed = True
+                log.append(
+                    f"  {pid}: merged {sum(int(row['inserted']) for row in merge_report.values())} "
+                    f"legacy analytics row(s) into runtime/{art.filename}"
+                )
+            except (OSError, RuntimeError, sqlite3.Error) as error:
+                log.append(f"  {pid}: ABORT analytics merge for {art.filename}: {error}")
+                skipped += 1
+                continue
+        elif name == "vertex_analytics" and not execute:
+            log.append(
+                f"  {pid}: (dry-run) would verify and merge legacy analytics tables into "
+                f"runtime/{art.filename} before cleanup"
+            )
         if execute:
             legacy.unlink()
             for sidecar in _sqlite_sidecars(legacy):
@@ -434,6 +678,15 @@ def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: boo
         else:
             deleted += 1
             log.append(f"  {pid}: (dry-run) would delete stale legacy {art.filename}")
+    if manifest_changed:
+        _write_manifest(program_dir, manifest)
+    remaining_legacy = any(
+        (program_dir / RUNTIME_ARTIFACTS_BY_NAME[name].filename).exists()
+        for name in files
+        if name in RUNTIME_ARTIFACTS_BY_NAME
+    )
+    if deleted == 0 and not remaining_legacy:
+        log.append(f"  {pid}: nothing to do")
     log.append(f"  {pid}: cleanup {deleted} deleted, {skipped} skipped")
     return log
 
@@ -477,14 +730,17 @@ def main(argv: list[str] | None = None) -> int:
         return rc
 
     if args.cleanup_legacy:
-        execute = args.execute or not args.dry_run
+        execute = args.execute and not args.dry_run
         targets = [programs_root / args.program] if args.program else _list_programs(programs_root)
+        rc = 0
         for program_dir in targets:
             if not program_dir.exists():
                 continue
             for line in _cleanup_legacy_program(program_dir, programs_root, execute):
                 print(line)
-        return 0
+                if "ABORT" in line:
+                    rc = 1
+        return rc
 
     # Default action: migrate (dry-run unless --execute).
     if not args.all and not args.program:
