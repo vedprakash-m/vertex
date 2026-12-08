@@ -318,7 +318,8 @@ _STATE_MARKER_RE = re.compile(r"<!--\s*state\s*-->", re.IGNORECASE)
 def strip_state_marker(value: str | None) -> str:
     if value is None:
         return ""
-    return re.sub(r"\n{3,}", "\n\n", _STATE_MARKER_RE.sub("\n\n", value)).strip()
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n{3,}", "\n\n", _STATE_MARKER_RE.sub("\n\n", normalized)).strip()
 
 
 def rich_text_html(value: str | None) -> Markup:

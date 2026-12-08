@@ -24,6 +24,12 @@ def test_strip_state_marker_removes_render_internal_marker() -> None:
     assert strip_state_marker("What moved.\n\n<!-- state -->\n\nWhere we are.") == "What moved.\n\nWhere we are."
 
 
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+def test_strip_state_marker_normalizes_line_endings(line_ending: str) -> None:
+    text = line_ending.join(("What moved: A.", "", "<!-- state -->", "", "Where we are: B."))
+    assert strip_state_marker(text) == "What moved: A.\n\nWhere we are: B."
+
+
 def test_legacy_uppercase_risk_renders_as_needs_input() -> None:
     risk = RiskLevel("UNKNOWN")
 
