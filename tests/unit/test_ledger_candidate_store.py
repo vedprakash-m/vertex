@@ -147,6 +147,38 @@ def test_triage_decision_preserves_approval_event_id(tmp_path) -> None:
     assert decisions == (decision,)
 
 
+def test_candidate_reads_remain_jsonl_authoritative_when_sqlite_cache_is_unavailable(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from src.core.ledger import candidate_sqlite_store
+
+    append_candidate(_candidate("cand-1"), programs_root=tmp_path)
+    append_triage_decision(
+        CandidateDecisionRecord(
+            candidate_id="cand-1",
+            kind="approved",
+            decided_at=datetime(2026, 6, 11, tzinfo=timezone.utc),
+            triage_actor="operator",
+        ),
+        program_id="acme",
+        programs_root=tmp_path,
+    )
+
+    def unavailable(*_args, **_kwargs):
+        raise AssertionError("SQLite candidate cache must not be the read authority")
+
+    monkeypatch.setattr(candidate_sqlite_store, "sqlite_load_candidates", unavailable)
+    monkeypatch.setattr(candidate_sqlite_store, "sqlite_load_decisions", unavailable)
+
+    assert [row.candidate_id for row in load_pending_candidates("acme", programs_root=tmp_path)] == [
+        "cand-1"
+    ]
+    assert [row.kind for row in load_triage_decisions("acme", programs_root=tmp_path)] == [
+        "approved"
+    ]
+
+
 def test_append_candidate_rejects_invalid_source_ref(tmp_path) -> None:
     candidate = _candidate("cand-1")
 

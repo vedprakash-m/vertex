@@ -233,8 +233,14 @@ def append_triage_decision(
 
 
 def load_pending_candidates(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> tuple[CandidateEvent, ...]:
-    db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root)
-    rows = _sqls.sqlite_load_candidates(db_dir)
+    rows = _load_authoritative_jsonl_records(
+        get_pending_path(program_id, programs_root=programs_root),
+        stem="pending",
+    )
+    rows = sorted(
+        rows,
+        key=lambda row: (str(row.get("staged_at", "")), str(row.get("candidate_id", ""))),
+    )
     candidates: list[CandidateEvent] = []
     for row in rows:
         validate_jsonl_row(
@@ -264,13 +270,31 @@ def load_pending_candidates(program_id: str, *, programs_root: Path = PROGRAMS_R
 
 
 def load_triage_decisions(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> tuple[CandidateDecisionRecord, ...]:
-    db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root)
-    rows = _sqls.sqlite_load_decisions(db_dir)
+    rows = _load_authoritative_jsonl_records(
+        get_triaged_path(program_id, programs_root=programs_root),
+        stem="triaged",
+    )
+    rows = sorted(
+        rows,
+        key=lambda row: (str(row.get("decided_at", "")), str(row.get("candidate_id", ""))),
+    )
     decisions: list[CandidateDecisionRecord] = []
     for row in rows:
         validate_jsonl_row(row, ("candidate_id", "kind", "decided_at", "triage_actor"), field_name="triage decision")
         decisions.append(_decision_from_record(row))
     return tuple(decisions)
+
+
+def _load_authoritative_jsonl_records(current_path: Path, *, stem: str) -> list[dict[str, Any]]:
+    from src.core.jsonl_utils import list_rotated_jsonl_paths
+
+    paths = list(list_rotated_jsonl_paths(current_path.parent / "rotated", stem=stem))
+    if current_path.exists():
+        paths.append(current_path)
+    rows: list[dict[str, Any]] = []
+    for path in paths:
+        rows.extend(read_jsonl_records(path))
+    return rows
 
 
 def active_candidates(
