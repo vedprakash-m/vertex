@@ -62,6 +62,7 @@ from src.core.context_compiler import (
     ContentOrigin,
     ContextCompileRejected,
     ContextCompileRequest,
+    ContextRequiredOverflow,
     ContextManifest,
     DeterministicContextCompiler,
     DeterministicTokenEstimator,
@@ -4234,6 +4235,52 @@ def test_runner_counts_durable_sink_failure_without_changing_provider_outcome(
         assert rows[0]["frontier_called"] is True
 
 
+def test_runner_result_surfaces_double_tier_persistence_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.core.measurement_store as measurement_store
+
+    sink = measurement_store.make_tier_decision_sink(
+        measurement_store.TierDecisionSinkConfig(
+            program_id="acme",
+            edition_id="acme_weekly",
+            run_id="run-1",
+            execution_mode="enforce",
+            programs_root=tmp_path,
+        )
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "append_measurement",
+        Mock(side_effect=OSError("synthetic primary failure")),
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "append_jsonl_line",
+        Mock(side_effect=RuntimeError("synthetic failure-store error")),
+    )
+    monkeypatch.setattr(
+        "src.core.alerts.append_or_suppress_alert",
+        Mock(side_effect=RuntimeError("synthetic alert error")),
+    )
+    runner = _runner(
+        tmp_path,
+        decision_sink=sink,
+    )
+    spec = _spec(
+        tmp_path,
+        deterministic_handler=lambda _request: TierResult(
+            value="deterministic", confidence=1.0
+        ),
+    )
+
+    outcome = runner.run(spec, "request")
+
+    assert outcome.status == FeatureOutcomeStatus.RELEASED
+    assert outcome.value == "deterministic"
+    assert "tier_measurement_health_degraded" in outcome.limitations
+
+
 @pytest.mark.parametrize("invalid", [None, False, {"private": "synthetic"}])
 def test_batch_blocks_unexpected_provider_types_per_item(tmp_path: Path, invalid: object) -> None:
     provider = Mock(return_value=BatchProviderResult(
@@ -4787,6 +4834,38 @@ def test_batch_calls_provider_once_for_multiple_items(tmp_path: Path) -> None:
     assert results["item-a"].value == "released-item-a"
     assert results["item-b"].value == "released-item-b"
     assert results["item-c"].value == "released-item-c"
+
+
+def test_batch_required_overflow_splits_by_stable_item_id(tmp_path: Path) -> None:
+    build_attempts: list[tuple[str, ...]] = []
+    provider_attempts: list[tuple[str, ...]] = []
+
+    def build(requests: list[str]) -> ContextBuildResult:
+        build_attempts.append(tuple(requests))
+        if len(requests) > 1:
+            raise ContextRequiredOverflow(
+                "context_required_overflow: required evidence cannot fit"
+            )
+        return ContextBuildResult(compiled=_compiled())
+
+    def provider(requests: list[str], _compiled_context) -> BatchProviderResult[str]:
+        provider_attempts.append(tuple(requests))
+        return BatchProviderResult(
+            responses={item_id: f"released-{item_id}" for item_id in requests}
+        )
+
+    spec = _batchable_spec(
+        tmp_path,
+        build_batch_context=build,
+        call_provider_batch=provider,
+    )
+
+    results = _runner(tmp_path).run_batch(spec, ["item-b", "item-a"])
+
+    assert build_attempts == [("item-b", "item-a"), ("item-a",), ("item-b",)]
+    assert provider_attempts == [("item-a",), ("item-b",)]
+    assert results["item-a"].value == "released-item-a"
+    assert results["item-b"].value == "released-item-b"
 
 
 def test_batch_preserves_per_item_partial_failure(tmp_path: Path) -> None:
@@ -5394,7 +5473,12 @@ def test_context_rejection_guidance_preserves_required_evidence(
         return_value=BatchProviderResult(responses={"item-a": "unexpected", "item-b": "unexpected"})
         if batch else "unexpected"
     )
-    fallback = Mock()
+    overflow_fallback = FeatureOutcome(
+        status=FeatureOutcomeStatus.DETERMINISTIC_FALLBACK,
+        value="fallback",
+        tier=Tier.LOCAL,
+    )
+    fallback = Mock(return_value=overflow_fallback if rejection == "overflow" else None)
     runner = _runner(tmp_path)
     reserve = Mock()
     monkeypatch.setattr(runner._ceiling_ledger, "reserve_frontier_call", reserve)
@@ -5409,17 +5493,26 @@ def test_context_rejection_guidance_preserves_required_evidence(
         outcomes = [runner.run(spec, "item-a")]
 
     for outcome in outcomes:
-        assert outcome.status == FeatureOutcomeStatus.EVIDENCE_GAP
-        assert outcome.tier == Tier.NONE
-        assert outcome.value is None
-        assert outcome.retryable is False
-        assert expected_detail in outcome.limitations[0]
-        assert outcome.next_action == (
-            "Review the rejection details and resolve the issue without dropping required evidence "
-            "or bypassing safety checks."
-        )
+        if rejection == "overflow":
+            assert outcome.status == FeatureOutcomeStatus.DETERMINISTIC_FALLBACK
+            assert outcome.tier == Tier.LOCAL
+            assert outcome.value == "fallback"
+            assert outcome.limitations == ("context_required_overflow",)
+        else:
+            assert outcome.status == FeatureOutcomeStatus.EVIDENCE_GAP
+            assert outcome.tier == Tier.NONE
+            assert outcome.value is None
+            assert outcome.retryable is False
+            assert expected_detail in outcome.limitations[0]
+            assert outcome.next_action == (
+                "Review the rejection details and resolve the issue without dropping required evidence "
+                "or bypassing safety checks."
+            )
     provider.assert_not_called()
-    fallback.assert_not_called()
+    if rejection == "overflow":
+        assert fallback.call_count == len(outcomes)
+    else:
+        fallback.assert_not_called()
     reserve.assert_not_called()
     if rejection in {"invalid-budget", "invalid-estimate"}:
         assert not (tmp_path / "programs").exists()

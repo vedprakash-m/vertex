@@ -51,8 +51,11 @@ from src.core.ledger.event_log import EventEnvelope, read_events
 from src.core.ledger.durable_outbox_store import OutboxError, read_status_counts
 from src.core.measurement_store import (
     TIER_DECISIONS_REL,
+    TIER_MEASUREMENT_FAILURES_REL,
     MeasurementReadError,
+    read_in_process_tier_measurement_failures,
     read_measurements,
+    read_tier_measurement_failures,
     tier_decision_store_path,
 )
 from src.core.proposal_autonomy_ladder import PROPOSAL_CLASSES, resolve_ceiling
@@ -246,6 +249,52 @@ def _build_economics_summary(
     telemetry_rows = read_ai_telemetry(program_id, programs_root=programs_root)
     frontier_cost_usd = sum((row.cost_usd or 0.0) for row in telemetry_rows)
     context_tokens_in = sum((row.tokens_in or 0) for row in telemetry_rows)
+    tier_measurement_degraded = False
+    in_process_tier_measurement_failures = read_in_process_tier_measurement_failures(
+        program_id, programs_root=programs_root
+    )
+    try:
+        tier_measurement_failures = read_tier_measurement_failures(
+            program_id, programs_root=programs_root
+        )
+    except MeasurementReadError:
+        tier_measurement_degraded = True
+        tier_failure_detail = (
+            "Tier-measurement failure health is unavailable, so efficiency ratios "
+            "are excluded from certification."
+        )
+    else:
+        tier_measurement_degraded = bool(
+            tier_measurement_failures or in_process_tier_measurement_failures
+        )
+        tier_failure_run_ids = tuple(dict.fromkeys(
+            tuple(str(row["run_id"]) for row in tier_measurement_failures)
+            + tuple(
+                failure.run_id
+                for failure in in_process_tier_measurement_failures
+            )
+        ))
+        tier_failure_detail = (
+            f"Tier-measurement sink failures were recorded for run(s): "
+            f"{', '.join(tier_failure_run_ids)}. The affected efficiency window is "
+            f"excluded from certification. "
+            f"{len(in_process_tier_measurement_failures)} failure(s) are in-process "
+            "only because durable health and alert persistence both failed."
+        )
+    if tier_measurement_degraded:
+        findings.append(
+            CockpitFinding(
+                finding_id="economics.tier_decisions.degraded",
+                area="economics",
+                status="warn",
+                summary="AI tier-routing efficiency is unqualified.",
+                detail=tier_failure_detail,
+                owner=None,
+                next_command=None,
+                evidence_refs=(TIER_MEASUREMENT_FAILURES_REL,),
+                observed_at=observed_at,
+            )
+        )
 
     try:
         tier_rows = read_measurements(tier_decision_store_path(program_id, programs_root=programs_root))
@@ -273,7 +322,8 @@ def _build_economics_summary(
     if tier_rows:
         total_decisions = len(tier_rows)
         cache_hits = sum(1 for row in tier_rows if row.get("chosen_tier") == "cache" or row.get("cache_hit") is True)
-        cache_hit_rate = cache_hits / total_decisions
+        if not tier_measurement_degraded:
+            cache_hit_rate = cache_hits / total_decisions
         findings.append(
             CockpitFinding(
                 finding_id="economics.tier_decisions.unqualified",
@@ -905,6 +955,70 @@ def _build_reliability_summary(
     """Project local actuation status counts and existing ledger-based metrics."""
     findings: list[CockpitFinding] = []
     duplicate_preventions = sum(1 for event in events if event.event_type == "actuation.duplicate_prevented.v1")
+    in_process_tier_measurement_failures = read_in_process_tier_measurement_failures(
+        program_id, programs_root=programs_root
+    )
+    try:
+        tier_measurement_failures = read_tier_measurement_failures(
+            program_id, programs_root=programs_root
+        )
+    except MeasurementReadError:
+        tier_measurement_failure_count = None
+        findings.append(CockpitFinding(
+            finding_id="reliability.tier_measurement.unavailable",
+            area="reliability",
+            status="warn",
+            summary="AI tier-measurement health is unavailable.",
+            detail=(
+                "The tier-measurement failure store could not be read safely. "
+                "Efficiency windows cannot be certified until integrity is restored."
+            ),
+            owner=None,
+            next_command=None,
+            evidence_refs=(TIER_MEASUREMENT_FAILURES_REL,),
+            observed_at=observed_at,
+        ))
+    else:
+        tier_measurement_failure_count = sum(
+            int(row["tier_measurement_failure_count"])
+            for row in tier_measurement_failures
+        )
+        in_process_count = len(in_process_tier_measurement_failures)
+        tier_measurement_failure_count += in_process_count
+        if tier_measurement_failure_count:
+            run_ids = tuple(dict.fromkeys(
+                tuple(
+                    str(row["run_id"])
+                    for row in tier_measurement_failures
+                    if isinstance(row.get("run_id"), str)
+                )
+                + tuple(
+                    failure.run_id
+                    for failure in in_process_tier_measurement_failures
+                )
+            ))
+            findings.append(CockpitFinding(
+                finding_id="reliability.tier_measurement.degraded",
+                area="reliability",
+                status="warn",
+                summary="AI tier-measurement health is degraded.",
+                detail=(
+                    f"{tier_measurement_failure_count} tier-measurement sink failure(s) recorded"
+                    f" for run(s): {', '.join(run_ids) or 'unknown'}. "
+                    f"{in_process_count} failure(s) are in-process only after durable "
+                    "health and alert persistence both failed. "
+                    "The affected efficiency window is excluded from certification."
+                ),
+                owner=None,
+                next_command=(
+                    f"vertex cockpit explain --program {program_id} "
+                    "--finding reliability.tier_measurement.degraded"
+                    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", program_id)
+                    else None
+                ),
+                evidence_refs=(TIER_MEASUREMENT_FAILURES_REL,),
+                observed_at=observed_at,
+            ))
     try:
         counts = _read_actuation_status_counts(program_id, programs_root=programs_root)
     except (sqlite3.InternalError, sqlite3.NotSupportedError, sqlite3.ProgrammingError):
@@ -1002,6 +1116,7 @@ def _build_reliability_summary(
         dead_letter_count=counts.get("dead_letter", 0) if counts is not None else None,
         duplicate_preventions=duplicate_preventions,
         audit_coverage=om4.value,
+        tier_measurement_failure_count=tier_measurement_failure_count,
     )
     findings.append(
         CockpitFinding(

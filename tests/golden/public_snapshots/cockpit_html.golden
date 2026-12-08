@@ -63,7 +63,7 @@
         <dt>Observed</dt><dd>2026-07-12T08:00:00+00:00</dd>
         <dt>Exception class</dt><dd>blocked_draft</dd>
         <dt>Snapshot</dt><dd>generated 2026-07-12T08:00:00+00:00;
-          input hash <code>1d19eeea6d70eb0f30d1076dd3100f71440c32f5a35d93a34065f0aa3df5482c</code></dd>
+          input hash <code>38e0f0fb808e189fcb80b6ef87b5695df7ce026f0773eb08861206fb6e298e2b</code></dd>
         <dt>Confidence</dt><dd>not available</dd>
         <dt>Safe options</dt><dd><ul><li>Re-run the read-only finding explanation against current inputs.</li><li>Do not execute a recorded next command until the owning CLI/TUI revalidates payload, authority, target, revision, audience and policy state.</li></ul></dd>
         <dt>Expected effect</dt><dd>Rechecks the current finding before any operator action. The cockpit view itself performs no mutation or dispatch.</dd>
