@@ -612,9 +612,36 @@ def test_apply_manifest_updates_entries_and_logs_audit_signals(tmp_path: Path) -
     assert not read_signals("demo", programs_root=programs_root)
 
 
-def test_live_writer_denies_unadmitted_create_before_provider_call(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "admission_state",
+    [
+        "missing",
+        "revoked",
+        "expired",
+        "evidence_expired",
+        "payload_mismatch",
+        "disabled_policy",
+    ],
+)
+def test_live_writer_denies_unqualified_create_before_provider_call(
+    tmp_path: Path, admission_state: str,
+) -> None:
     programs_root = tmp_path / "programs"
     applied_at = datetime(2026, 5, 13, 18, 0, tzinfo=timezone.utc)
+    if admission_state == "missing":
+        _enable_create_policy(programs_root)
+        task = _qualified_create_payload()
+    else:
+        task = _admit_live_create(
+            programs_root,
+            applied_at=applied_at,
+            proposal_id="prop-live-denied",
+            intent_id="intent-live-denied",
+            reason="action-denied",
+            admission_state=admission_state,
+        )
+        if admission_state == "disabled_policy":
+            _enable_create_policy(programs_root, enabled=False)
     proposal = ADOUpdateProposal(
         id="prop-live-denied",
         program_id="demo",
@@ -629,16 +656,17 @@ def test_live_writer_denies_unadmitted_create_before_provider_call(tmp_path: Pat
                 action="create_task",
                 field_or_tag="Task",
                 current_value=None,
-                proposed_value=json.dumps(_qualified_create_payload()),
+                proposed_value=json.dumps(task),
                 reason="action-denied",
-                operation_intent_id="intent-1",
+                operation_intent_id=(
+                    "intent-1" if admission_state == "missing" else "intent-live-denied"
+                ),
             ),
         ),
     )
     manifest_path = write_proposal_manifest(proposal, programs_root=programs_root)
     client = _FakeADOClient(rows_by_id={})
     client.organization = "fixture"
-    client._vertex_synthetic_provider = False
     writer = ADOWriter(client, programs_root=programs_root)
     provider_calls: list[str] = []
     writer._dispatch_create_task_outbox_entry = lambda entry: provider_calls.append(  # type: ignore[method-assign]
@@ -659,6 +687,7 @@ def test_live_writer_dispatches_an_explicitly_admitted_create(
     applied_at = datetime(2026, 5, 13, 18, 0, tzinfo=timezone.utc)
     payload = _admit_live_create(
         programs_root,
+        applied_at=applied_at,
         proposal_id="prop-live-approved",
         intent_id="intent-live-approved",
         reason="action-approved",
@@ -686,7 +715,6 @@ def test_live_writer_dispatches_an_explicitly_admitted_create(
     manifest_path = write_proposal_manifest(proposal, programs_root=programs_root)
     client = _FakeADOClient(rows_by_id={})
     client.organization = "fixture"
-    client._vertex_synthetic_provider = False
     writer = ADOWriter(client, programs_root=programs_root)
     provider_calls: list[str] = []
 
@@ -716,27 +744,13 @@ def test_live_writer_dispatches_an_explicitly_admitted_create(
 def _admit_live_create(
     programs_root: Path,
     *,
+    applied_at: datetime,
     proposal_id: str,
     intent_id: str,
     reason: str,
+    admission_state: str = "approved",
 ) -> dict[str, Any]:
-    policy_path = programs_root / "demo" / "policies" / "actuation_rules.yaml"
-    policy_path.parent.mkdir(parents=True, exist_ok=True)
-    policy_path.write_text(
-        "\n".join(
-            (
-                "actuation:",
-                "  enabled: true",
-                "rules:",
-                f"  - id: allow-create",
-                "    adapter: ado",
-                "    operation: work_item_create",
-                "    gate: same_system",
-                "    enabled: true",
-            )
-        ),
-        encoding="utf-8",
-    )
+    _enable_create_policy(programs_root)
     task = {
         "title": "Synthetic",
         "tags": f"vertex-intent-{intent_id}",
@@ -794,9 +808,64 @@ def _admit_live_create(
         effect_id=semantic_effect_id,
         target_identity=str(authorized_effect["target_identity"]),
     )
+    approval_payload = dict(payload)
+    approval_payload.pop("semantic_effect_id")
+    approval_payload.pop("target_identity")
+    approval_payload.pop("causal_occurrence_id")
+    payload_sha256 = hashlib.sha256(
+        json.dumps(
+            approval_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    approval_at = applied_at - timedelta(minutes=5)
+    expires_at = applied_at + timedelta(minutes=30)
+    evidence_expires_at = expires_at
+    if admission_state == "expired":
+        expires_at = applied_at
+    elif admission_state == "evidence_expired":
+        evidence_expires_at = applied_at
+    revoked_at = (
+        applied_at.isoformat()
+        if admission_state == "revoked"
+        else None
+    )
+    approval_hash = (
+        "mismatched-payload"
+        if admission_state == "payload_mismatch"
+        else payload_sha256
+    )
     db_path = outbox_db_path("demo", programs_root=programs_root)
     with open_program_db_with_retry(db_path, durability="strict") as connection:
         connection.executescript(_APPROVAL_SCHEMA_SQL)
+        connection.execute(
+            """
+            INSERT INTO outbox_approvals (
+                approval_id, intent_id, revision, semantic_effect_key, payload_sha256,
+                approval_policy_version, approver_actor, approver_principal,
+                approver_machine, approver_session, evidence_snapshot_id,
+                evidence_expires_at, approved_at, expires_at, revoked_at
+            ) VALUES (?, ?, 1, ?, ?, 'synthetic-policy-v1', 'tester',
+                      'operator:fixture', 'fixture-host', 'fixture-session',
+                      'synthetic-evidence-v1', ?, ?, ?, ?)
+            """,
+            (
+                f"approval:{intent_id}",
+                intent_id,
+                semantic_effect_id,
+                approval_hash,
+                evidence_expires_at.isoformat(),
+                approval_at.isoformat(),
+                expires_at.isoformat(),
+                revoked_at,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO outbox_current_approvals (intent_id, approval_id, revision) VALUES (?, ?, 1)",
+            (intent_id, f"approval:{intent_id}"),
+        )
         connection.execute(
             """
             INSERT INTO outbox_admissions (
@@ -813,19 +882,35 @@ def _admit_live_create(
                 intent_id,
                 f"approval:{intent_id}",
                 semantic_effect_id,
-                hashlib.sha256(enqueued.payload_json.encode("utf-8")).hexdigest(),
+                payload_sha256,
                 "retained-effect",
                 authorized_effect["target_identity"],
                 reason,
                 proposal_id,
-                "2026-05-13T17:55:00+00:00",
+                approval_at.isoformat(),
             ),
         )
-    return {
-        "title": "Synthetic",
-        "tags": f"vertex-intent-{intent_id}",
-        "authorized_effect": authorized_effect,
-    }
+    return task | {"authorized_effect": authorized_effect}
+
+
+def _enable_create_policy(programs_root: Path, *, enabled: bool = True) -> None:
+    policy_path = programs_root / "demo" / "policies" / "actuation_rules.yaml"
+    policy_path.parent.mkdir(parents=True, exist_ok=True)
+    policy_path.write_text(
+        "\n".join(
+            (
+                "actuation:",
+                f"  enabled: {'true' if enabled else 'false'}",
+                "rules:",
+                "  - id: allow-create",
+                "    adapter: ado",
+                "    operation: work_item_create",
+                "    gate: same_system",
+                "    enabled: true",
+            )
+        ),
+        encoding="utf-8",
+    )
 
 
 @pytest.mark.parametrize(
