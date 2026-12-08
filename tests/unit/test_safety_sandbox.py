@@ -160,3 +160,25 @@ def test_sandbox_detects_mutation_of_named_source_state(tmp_path: Path) -> None:
     assert [change.path for change in result.protected_changes] == [
         "source:knowledge/people_directory.yaml"
     ]
+
+
+def test_sandbox_resolves_paths_in_candidate_process(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from src.core import edition_resolver
+
+    spec = _synthetic_source(tmp_path)
+
+    def _parent_decoy(*_args, **_kwargs):
+        raise AssertionError("Parent resolver must not validate the child candidate.")
+
+    monkeypatch.setattr(edition_resolver, "resolve_edition_paths", _parent_decoy)
+    result = run_sandbox(
+        spec,
+        command=(sys.executable, "-c", "assert True"),
+        cwd=Path(__file__).resolve().parents[2],
+    )
+
+    assert result.command_started
+    assert result.returncode == 0
+    assert result.ok
