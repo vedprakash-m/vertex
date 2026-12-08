@@ -506,4 +506,3 @@ def test_sandbox_rejects_explicit_invalid_repo_root_even_with_valid_cwd(
     assert proc.returncode == 2
     assert not marker.exists(), "CLI with explicit invalid repo_root must not start child even with valid cwd"
     assert not run_root.exists(), "CLI with explicit invalid repo_root must fail before probe/copy"
-
