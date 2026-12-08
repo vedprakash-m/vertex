@@ -14,6 +14,17 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _PARENT_ID = re.compile(r"^RELO-W\d+\.\d+$")
 _RVX_GATE_ID = re.compile(r"^RVX-G[1-8]$")
+_RVX_GATE_STATUSES = frozenset({
+    "missing",
+    "planned",
+    "partial",
+    "blocked",
+    "completed",
+    "passed",
+    "failed",
+    "deferred",
+    "advisory",
+})
 
 RVX_GATE_ROWS = (
     {
@@ -81,8 +92,10 @@ def derive(
     ledger_path = repo_root / "governance" / "relo-work-packages.yaml"
     try:
         document = yaml.safe_load(ledger_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        document = {"work_items": []}
+    except (OSError, yaml.YAMLError) as error:
+        raise ValueError(
+            f"Unable to read governance/relo-work-packages.yaml: {error}"
+        ) from error
     cards = document.get("work_items") if isinstance(document, dict) else None
     if not isinstance(cards, list) or any(not isinstance(card, dict) for card in cards):
         raise ValueError("relo-work-packages.yaml must contain a work_items list")
@@ -104,18 +117,34 @@ def derive(
         gate_id = gate["id"]
         ledger_card = gate_cards.get(gate_id)
         record = gate_records.get(gate_id)
-        status = (
-            record.get("status")
-            if isinstance(record, dict) and isinstance(record.get("status"), str)
-            else ledger_card.get("status")
-            if isinstance(ledger_card, dict) and isinstance(ledger_card.get("status"), str)
-            else "missing"
+        source = record if isinstance(record, dict) else ledger_card
+        status = source.get("status") if isinstance(source, dict) else None
+        status = status if isinstance(status, str) else "missing"
+        status = status.strip().lower()
+        if status not in _RVX_GATE_STATUSES:
+            raise ValueError(f"{gate_id}: invalid gate status {status!r}")
+        evidence_pointer = (
+            source.get("evidence")
+            or source.get("evidence_pointer")
+            or source.get("evidence_ref")
+            if isinstance(source, dict)
+            else None
         )
+        applicable = (
+            source.get("applicable")
+            if isinstance(source, dict) and isinstance(source.get("applicable"), bool)
+            else False
+        )
+        if status in {"completed", "passed"} and (
+            not isinstance(evidence_pointer, str) or not evidence_pointer.strip()
+        ):
+            raise ValueError(f"{gate_id}: evidence pointer required for status {status}")
         rvx_gate_rows.append(
             {
                 "id": gate_id,
                 "status": status,
-                "applicable": True,
+                "applicable": applicable,
+                "evidence_pointer": evidence_pointer,
                 "pass_condition": gate["pass_condition"],
                 "blocking_result": gate["blocking_result"],
             }
