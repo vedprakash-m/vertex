@@ -14,6 +14,14 @@ EXCLUDED_MODULES = {
     "provider.py",
 }
 
+NARRATIVE_REPORTING_CALLERS = {
+    "src/ai/anticipation_engine.py",
+    "src/ai/blurb_generator.py",
+    "src/ai/exec_summary_drafter.py",
+    "src/ai/summary_generator.py",
+    "src/commands/report_lookback.py",
+}
+
 
 def _module_has_llm_call(module: ast.Module) -> bool:
     return any(
@@ -131,4 +139,30 @@ def test_no_ai_module_reimplements_safety_pipeline_inline() -> None:
         "D-26: these modules re-implement the PII+injection safety pair inline "
         "and must route through process_generated_text instead "
         "(see src/ai/_pipeline.py): " + ", ".join(violations)
+    )
+
+
+def test_report_narrative_callers_supply_explicit_grounding_scope() -> None:
+    """TSD-G01: report-facing narrative output cannot use safety-only mode."""
+    violations: list[str] = []
+    for relative_path in sorted(NARRATIVE_REPORTING_CALLERS):
+        file_path = REPO_ROOT / relative_path
+        module = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        calls = [
+            node
+            for node in ast.walk(module)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "process_generated_text"
+        ]
+        if not calls:
+            violations.append(f"{relative_path}: missing pipeline call")
+            continue
+        for call in calls:
+            if not any(keyword.arg == "allowed_items" for keyword in call.keywords):
+                violations.append(f"{relative_path}:{call.lineno}")
+
+    assert violations == [], (
+        "TSD-G01: report narrative callers must pass allowed_items to "
+        "process_generated_text: " + ", ".join(violations)
     )

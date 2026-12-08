@@ -344,7 +344,7 @@ def test_anticipate_questions_no_program_id_falls_back_on_oversized_request() ->
     # specs/backlog.md BL-C2: the no-program_id branch previously never
     # bounds-checked the outbound request at all.
     client = _FakeClient(
-        '{"question": "What moved the ramp timeline again?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence."}'
+        '{"question": "What moved the ramp timeline again for WI:900001?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence for WI:900001."}'
     )
     kwargs = _base_kwargs(client=client)
     kwargs["workstreams"] = (
@@ -469,14 +469,14 @@ def test_anticipate_questions_records_released_terminal_when_program_id_provided
     from src.core.ledger.event_log import read_events
 
     client = _FakeClient(
-        '{"question": "What moved the ramp timeline again?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence."}'
+        '{"question": "What moved the ramp timeline again for WI:900001?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence for WI:900001."}'
     )
     anticipated = anticipate_questions(
         **_base_kwargs(client=client), program_id="acme", programs_root=tmp_path
     )
 
     eta_drift_question = next(question for question in anticipated if question.confidence == Confidence.HIGH)
-    assert eta_drift_question.question == "What moved the ramp timeline again?"
+    assert eta_drift_question.question == "What moved the ramp timeline again for WI:900001?"
 
     events = read_events("acme", programs_root=tmp_path)
     release_decisions = [event for event in events if event.event_type == "ai.release_decision.v1"]
@@ -486,7 +486,7 @@ def test_anticipate_questions_records_released_terminal_when_program_id_provided
 
 def test_anticipate_questions_repeat_identical_request_hits_the_cache(tmp_path) -> None:
     client = _FakeClient(
-        '{"question": "What moved the ramp timeline again?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence."}'
+        '{"question": "What moved the ramp timeline again for WI:900001?", "suggested_response": "Name the blocker, owner, checkpoint, and consequence for WI:900001."}'
     )
     kwargs = _base_kwargs(client=client)
 
@@ -496,7 +496,11 @@ def test_anticipate_questions_repeat_identical_request_hits_the_cache(tmp_path) 
 
     first_question = next(question for question in first if question.confidence == Confidence.HIGH)
     second_question = next(question for question in second if question.confidence == Confidence.HIGH)
-    assert first_question.question == second_question.question == "What moved the ramp timeline again?"
+    assert (
+        first_question.question
+        == second_question.question
+        == "What moved the ramp timeline again for WI:900001?"
+    )
     # Distinct anticipation findings for this reader/data (eta_drift plus a
     # no-recent-signals finding, since signals=()) each make their own AI
     # call the first time; the second identical invocation must be served
