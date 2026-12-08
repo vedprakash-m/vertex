@@ -14,7 +14,7 @@ from src.core.models import ReviewSection, ReviewState, ReviewStatus, RiskLevel,
 from src.core.models import ScorecardEvidencePacket, Snapshot, SnapshotItem, WorkItem, Workstream
 from src.core.template_contract_loader import TemplateFamilyContract, TemplateSectionRule
 from src.core.teams_renderer import TeamsRenderer
-from src.core.view_models import Citation, EditionMeta, HealthSummary, KpiTile, KustoMetric, KustoSectionData, KustoTableCell
+from src.core.view_models import Citation, ContinuityRenderData, EditionMeta, HealthSummary, KpiTile, KustoMetric, KustoSectionData, KustoTableCell
 from src.core.view_models import ScorecardData, Top3Item, WorkstreamData
 
 
@@ -1162,6 +1162,39 @@ def test_teams_renderer_renders_markdown_sections() -> None:
     assert rendered.index("## Executive Summary") < rendered.index("## Deployment")
     assert rendered.index("## Deployment") < rendered.index("## Fleet Health")
     assert "Manifest 12345678" in rendered
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+def test_rendered_exec_summary_surfaces_strip_state_marker(line_ending: str) -> None:
+    original = _render_context()
+    context = replace(
+        original,
+        report=replace(
+            original.report,
+            exec_summary_text=line_ending.join(("What moved: A.", "", "<!-- state -->", "", "Where we are: B.")),
+        ),
+        continuity=ContinuityRenderData(
+            brand_name=None,
+            brand_header_url=None,
+            edition_intro=None,
+            cadence_note="",
+            scorecard_bands=(),
+            jump_links=(),
+            chapters=(),
+        ),
+    )
+
+    html = HTMLRenderer("acme_weekly").render(context)
+    teams = TeamsRenderer("acme_weekly").render(context)
+    continuity = HTMLRenderer("acme_weekly").render(replace(context, layout_mode="continuity"))
+
+    assert "<!-- state -->" not in html
+    assert "<!-- state -->" not in teams
+    assert "<!-- state -->" not in continuity
+    assert "What moved" in continuity
+    assert "A." in continuity
+    assert "Where we are" in continuity
+    assert "B." in continuity
 
 
 def test_renderers_group_fleet_parity_kusto_sections_once() -> None:
