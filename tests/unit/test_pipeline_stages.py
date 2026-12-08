@@ -24,6 +24,7 @@ from src.core.models_v2 import DependencyType, Milestone, MilestoneAssessment, M
 from src.core.pipeline import StageContext, capture_milestone_trajectory_snapshot
 from src.core.section_proposal_store import append_proposal
 from src.core.sqlite_stores import SQLiteSignalStore, SQLiteTrajectoryStore
+from src.core.truth_levels import TruthLevel
 from src.core.stages import action_stage as action_stage_module
 from src.core.stages.action_stage import ActionStage
 from src.core.stages.compute_stage import ComputeStage
@@ -982,6 +983,65 @@ def test_render_stage_populates_render_outputs(repo_root: Path, tmp_path: Path) 
     assert render_ctx.render_state.report.manifest_id
     assert render_ctx.render_state.snapshot.items
     assert render_ctx.render_state.rendered_strings["html"] == render_ctx.render_state.html_body
+
+
+def test_render_stage_applies_min_truth_fallback_to_focused_editions(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    reports_root = _stage_pipeline_workspace(tmp_path)
+    archive_root = tmp_path / "archive"
+    disable_kusto_in_report_copy(reports_root)
+    request_ctx = report_module._build_stage_request_context(
+        edition_name=EDITION_NAME,
+        issue_number=None,
+        reseed=False,
+        no_seed=False,
+        dry_run=False,
+        offline=False,
+        diff_mode=False,
+        as_of=datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc),
+        edition_type_override="focused",
+        lookback_range=None,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=tmp_path / "programs",
+        work_item_loader=lambda bundle, timestamp: load_cassette_work_items("cold_start", timestamp),
+        kusto_query_executor=None,
+        section_filter_ids=(),
+        open_browser=False,
+    )
+    ctx = ResolutionStage().execute(request_ctx)
+    for stage in (FetchStage(), ComputeStage(), MilestoneStage(), NarrativeStage(), AIStage()):
+        ctx = stage.execute(ctx)
+    unconfirmed_reality = SimpleNamespace(
+        risks=lambda: (
+            SimpleNamespace(
+                truth_level=TruthLevel.RAW_OBSERVED,
+                record=SimpleNamespace(linked_work_item_ids=(900001,)),
+            ),
+        ),
+        decisions=lambda: (),
+        assumptions=lambda: (),
+        milestones=lambda: (),
+        dependencies=lambda: (),
+    )
+    ctx = replace(
+        ctx,
+        signal_context=SimpleNamespace(
+            program_reality=unconfirmed_reality,
+            dependency_cascades=(),
+        ),
+        render_exec_summary_text="Unconfirmed executive narrative.",
+    )
+
+    rendered = RenderStage().execute(ctx)
+
+    assert rendered.render_exec_summary_text == "No confirmed facts available for this summary period."
+    assert rendered.render_state is not None
+    assert rendered.render_state.report.exec_summary_text == rendered.render_exec_summary_text
+    assert rendered.render_exec_summary_text in rendered.render_state.html_body
+    assert rendered.render_exec_summary_text in rendered.render_state.markdown_body
 
 
 def _chart_gate_render_context(tmp_path: Path) -> StageContext:
