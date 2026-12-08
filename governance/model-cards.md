@@ -65,7 +65,6 @@ known_limitations:
 | decision_brief_advisor | gpt-4o | gpt-4o | 2026-06-09 | 2026-09-09 | platform-sre |
 | exec_summary_drafter | gpt-4o | gpt-4o | 2026-06-09 | 2026-09-09 | platform-sre |
 | intent_router | gpt-4o-mini | gpt-4o-mini | 2026-06-09 | 2026-09-09 | platform-sre |
-| learning_distiller | gpt-4o | gpt-4o | 2026-06-09 | 2026-09-09 | platform-sre |
 | m365_topic_router | gpt-4o-mini | gpt-4o-mini | 2026-06-09 | 2026-09-09 | platform-sre |
 | onboard_assistant | gpt-4o | gpt-4o | 2026-06-09 | 2026-09-09 | platform-sre |
 | prose_event_extractor | gpt-4o | gpt-4o | 2026-07-09 | 2026-10-07 | platform-sre |

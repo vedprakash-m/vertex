@@ -43,6 +43,7 @@ def doctor_tip(
     consistency: bool,
     checkpoints: bool,
     storage: bool,
+    ai_proposals: bool = False,
     flip_status: bool = False,
     flip_parity: bool = False,
     fact_parity: bool = False,
@@ -101,6 +102,8 @@ def doctor_tip(
         return "Tip: Re-run `vertex doctor --checkpoints --edition <name>` after any non-dry-run confirm or rollback rehearsal."
     if storage:
         return "Tip: Re-run `vertex doctor --storage --edition <name>` after journal archival, retention-policy changes, or SQLite maintenance work."
+    if ai_proposals:
+        return "Tip: Re-run `vertex doctor --ai-proposals --edition <name>` after reviewing pending proposals, or add `--fix` to expire proposals past their TTL."
     if flip_status:
         return "Tip: Re-run `vertex doctor --flip-status --edition <name>` after fact-store backfills, parity checks, or source-of-record changes."
     if flip_parity:

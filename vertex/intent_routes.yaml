@@ -838,6 +838,7 @@ commands:
       flags:
       - --actions
       - --adapter-cert
+      - --ai-proposals
       - --assumptions
       - --cadence
       - --catchup-log
@@ -863,6 +864,7 @@ commands:
       - --kb
       - --kb-check-origins
       - --kusto
+      - --live
       - --metric-bindings
       - --milestones
       - --nudge
@@ -872,6 +874,7 @@ commands:
       - --privacy
       - --ranked
       - --readiness
+      - --record
       - --refactor-status
       - --reset-circuit-breakers
       - --rev-health

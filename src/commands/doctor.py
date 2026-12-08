@@ -435,6 +435,7 @@ def doctor_command(
         consistency=consistency,
         checkpoints=checkpoints,
         storage=storage,
+        ai_proposals=ai_proposals,
         flip_status=flip_status,
         flip_parity=flip_parity,
         fact_parity=fact_parity,

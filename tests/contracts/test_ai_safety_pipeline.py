@@ -105,10 +105,8 @@ def test_no_ai_module_reimplements_safety_pipeline_inline() -> None:
     """D-26 regression guard: a module must not call ``scan_text(...)`` and
     ``InjectionDetector().scan(...)`` directly — that pair omits the
     causality-sanitization stage (and grounding) that the canonical
-    ``process_generated_text`` wrapper applies. This was the bypass in
-    ``src/ai/learning_distiller.py::_optional_ai_rule_string`` (closed rev. 339);
-    the contract freezes the rule so the inline pair cannot return under a
-    different name.
+    ``process_generated_text`` wrapper applies. The contract freezes the rule
+    so the former inline-pair bypass cannot return under a different name.
 
     The wrapper modules themselves (``_pipeline.py``, ``pii_scrubber.py``,
     ``injection_detector.py``) are the implementation and are excluded.
