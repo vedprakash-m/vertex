@@ -1345,7 +1345,6 @@ ADO diagnostics and update workflows.
 | Option | Type | Required | Default | Description |
 |---|---|---|---|---|
 | --proposal TEXT | text | Yes |  | Proposal id or manifest path. |
-| --yes | boolean | No | False | Apply without interactive confirmation. |
 
 #### `vertex ado reconcile`
 

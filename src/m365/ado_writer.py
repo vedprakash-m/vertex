@@ -24,6 +24,7 @@ from src.core.actuation_outbox import (
     enqueue_create_task_intent,
     outbox_db_path,
     reconcile_uncertain_create_task,
+    require_live_ado_create_admission,
 )
 from src.core.actuation_reconciliation import (
     AuthorizedEffect,
@@ -351,6 +352,21 @@ class ADOWriter:
             retained_payload["semantic_effect_id"] = effect_id
             retained_payload["target_identity"] = authorized_effect.target_identity
             outbox_payload_json = json.dumps(retained_payload)
+            try:
+                retained_admission = require_live_ado_create_admission(
+                    proposal.program_id,
+                    effect_id=effect_id,
+                    programs_root=self._programs_root,
+                    now=applied_at,
+                )
+            except OutboxError as error:
+                return replace(
+                    entry,
+                    entry_status="failed",
+                    operation_intent_id=operation_intent_id,
+                    status_reason=f"ADO task creation lacks approval admission: {error}",
+                )
+            admitted_outbox_id = retained_admission.outbox_id
 
             # Search-before-create/retry: only when a prior attempt was
             # persisted (attempted_at set). A never-attempted entry has
@@ -370,7 +386,7 @@ class ADOWriter:
                             "operation intent was not authorized."
                         ),
                     )
-                if entry.outbox_id is not None and entry.outbox_id != idempotency_key:
+                if entry.outbox_id is not None and entry.outbox_id != admitted_outbox_id:
                     return replace(
                         entry, entry_status="failed",
                         status_reason="Create intent or destination changed; reconciliation required before recovery.",
@@ -380,11 +396,18 @@ class ADOWriter:
                         outbox_db_path(proposal.program_id, programs_root=self._programs_root),
                         entry.outbox_id,
                     )
+                    try:
+                        retained_payload_matches = (
+                            retained is not None
+                            and json.loads(retained.payload_json) == json.loads(outbox_payload_json)
+                        )
+                    except (TypeError, json.JSONDecodeError):
+                        retained_payload_matches = False
                     if (
                         retained is None
                         or retained.domain != ACTUATION_DISPATCH_DOMAIN
                         or retained.correlation_id != entry.outbox_id
-                        or retained.payload_json != outbox_payload_json
+                        or not retained_payload_matches
                     ):
                         return replace(
                             entry, entry_status="failed",
@@ -557,7 +580,7 @@ class ADOWriter:
             # inline POST. Enqueue is idempotent on operation_intent_id, so a
             # crash-retry with the same (already-persisted) intent id reuses
             # the existing row instead of enqueueing a duplicate.
-            enqueued = enqueue_create_task_intent(
+            enqueued = retained_admission or enqueue_create_task_intent(
                 program_id=proposal.program_id,
                 idempotency_key=idempotency_key,
                 operation_intent_id=operation_intent_id,
@@ -674,6 +697,7 @@ class ADOWriter:
                     owner=dispatch_owner,
                     dispatch_fn=self._dispatch_create_task_outbox_entry,
                     programs_root=self._programs_root,
+                    admission_now=applied_at,
                 )
             except LeaseHeldByAnotherOwner as error:
                 return replace(

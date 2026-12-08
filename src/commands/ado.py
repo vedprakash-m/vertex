@@ -137,17 +137,11 @@ def ado_propose_command(
 @app.command("apply")
 def ado_apply_command(
     proposal: str = typer.Option(..., "--proposal", help="Proposal id or manifest path."),
-    yes: bool = typer.Option(False, "--yes", help="Apply without interactive confirmation."),
 ) -> None:
     manifest_path = _resolve_proposal_manifest(proposal, programs_root=PROGRAMS_ROOT)
     loaded_proposal, _ = read_proposal_manifest(manifest_path)
-    batch_rule = _batch_approval_rule_for_action_type(
-        loaded_proposal.program_id,
-        action_type=loaded_proposal.update_type,
-        programs_root=PROGRAMS_ROOT,
-    )
     pending_entries = sum(1 for entry in loaded_proposal.entries if entry.entry_status in {"pending", "failed"})
-    if pending_entries and not yes and batch_rule is None:
+    if pending_entries:
         if not typer.confirm(f"Apply {pending_entries} update(s) to ADO from proposal {loaded_proposal.id}?", default=False):
             _record_ado_apply_declined_audit(
                 loaded_proposal,
@@ -161,11 +155,6 @@ def ado_apply_command(
                 programs_root=PROGRAMS_ROOT,
             )
             raise typer.Exit(code=1)
-    if batch_rule is not None:
-        typer.echo(
-            f"Using promoted batch approval rule {batch_rule.proposal.rule_id} "
-            f"for {loaded_proposal.update_type}."
-        )
 
     artifacts = apply_ado_proposal(
         proposal,
@@ -1308,22 +1297,6 @@ def _matching_promoted_signal_approval_rule(
         if rule.proposal.action_type.strip().lower() == normalized_action_type:
             return rule
     return None
-
-
-def _batch_approval_rule_for_action_type(
-    program_id: str,
-    *,
-    action_type: str,
-    programs_root: Path,
-) -> PromotedSignalApprovalRule | None:
-    rule = _matching_promoted_signal_approval_rule(
-        program_id,
-        action_type=action_type,
-        programs_root=programs_root,
-    )
-    if rule is None or rule.proposal.recommended_mode != "batch_approval":
-        return None
-    return rule
 
 
 def _should_record_ado_apply_audit(artifacts: ADOApplyArtifacts) -> bool:
