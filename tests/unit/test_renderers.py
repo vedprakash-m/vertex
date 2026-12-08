@@ -1144,6 +1144,37 @@ def test_build_render_payload_ranks_what_changed_rows_by_spec_priority() -> None
     ]
 
 
+def test_workstream_items_render_table_in_html_and_bullets_in_teams() -> None:
+    original = _render_context()
+    workstream = replace(
+        original.workstreams[0],
+        items=(
+            _work_item(
+                901001,
+                "Deployment item",
+                RiskLevel.HIGH,
+                date(2026, 5, 20),
+            ),
+        ),
+    )
+    context = replace(original, workstreams=(workstream,))
+    payload = build_render_payload(context)
+    html = HTMLRenderer("acme_weekly").render_fragment(
+        "partials/workstream.j2",
+        **{**payload, "ws": workstream},
+    )
+    teams = TeamsRenderer("acme_weekly").render(context)
+
+    assert "Item" in html
+    assert "Owner" in html
+    assert "Status" in html
+    assert "ADO" in html
+    assert "Deployment item" in html
+    assert "- **Deployment item**" in teams
+    assert "Owner:" in teams
+    assert "Status:" in teams
+
+
 def test_teams_renderer_renders_markdown_sections() -> None:
     renderer = TeamsRenderer("acme_weekly")
     rendered = renderer.render(_render_context())
