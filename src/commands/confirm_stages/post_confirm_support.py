@@ -209,7 +209,7 @@ def write_context_snapshot_for_issue(
     if prior_issue_entry is not None:
         try:
             prior_snapshot = load_context_snapshot(
-                program_id, edition_id, prior_issue_entry.issue_number, archive_root=programs_root
+                program_id, edition_id, prior_issue_entry.issue_number, programs_root=programs_root
             )
             if prior_snapshot is not None and prior_snapshot.context_maturity_level > context_maturity_level:
                 typer.echo(
@@ -236,7 +236,7 @@ def write_context_snapshot_for_issue(
             decisions=decisions,
             confirmed_at=confirmed_at,
             plane1_change_count_since_prior=plane1_change_count,
-            archive_root=programs_root,
+            programs_root=programs_root,
             context_maturity_level=context_maturity_level,
         )
     except Exception as exc:

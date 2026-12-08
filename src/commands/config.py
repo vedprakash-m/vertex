@@ -905,10 +905,4 @@ _CONFIG_KEY_SPECS: dict[str, ConfigKeySpec] = {
         parser=_parse_int(minimum=1),
         description="Advisory threshold for active audit row count.",
     ),
-    "gather.backend": ConfigKeySpec(
-        path="gather.backend",
-        default_value="sync",
-        parser=_parse_enum("sync", "async"),
-        description="Gather execution backend.",
-    ),
 }

@@ -99,6 +99,15 @@ def load_nudge_config(
     hygiene_raw = raw.get("hygiene") or {}
     if not isinstance(hygiene_raw, dict):
         hygiene_raw = {}
+    supported_hygiene_keys = {"cooldown_days", "comment_window_days"}
+    unsupported_hygiene_keys = sorted(set(hygiene_raw) - supported_hygiene_keys)
+    if unsupported_hygiene_keys:
+        warnings.warn(
+            f"[nudge:{program_id}] unsupported hygiene key(s) are ignored: "
+            + ", ".join(unsupported_hygiene_keys),
+            DeprecationWarning,
+            stacklevel=3,
+        )
     hygiene_cooldown = _pos_int(hygiene_raw.get("cooldown_days"), _DEFAULT_COOLDOWN_DAYS) if hygiene_raw.get("cooldown_days") is not None else None
     hygiene_comment_window = _pos_int(hygiene_raw.get("comment_window_days"), _DEFAULT_COMMENT_WINDOW_DAYS) if hygiene_raw.get("comment_window_days") is not None else None
 
@@ -158,6 +167,8 @@ def load_nudge_config(
         # 2.0: hygiene. values are canonical (existing behavior)
         global_cooldown = hygiene_cooldown if hygiene_cooldown is not None else _DEFAULT_COOLDOWN_DAYS
         comment_window = hygiene_comment_window if hygiene_comment_window is not None else _DEFAULT_COMMENT_WINDOW_DAYS
+    if fh_comment_window is None and hygiene_comment_window is None:
+        comment_window = 7
 
     # Determine if this is new-format (has sections) or old-format (legacy flat keys)
     has_new_sections = isinstance(fh.get("sections"), list)
@@ -339,7 +350,7 @@ def _parse_new_format(
     )
 
     status_kw = _str_list(fh.get("status_keywords"))
-    risk_ot = _str_list(fh.get("risk_on_track_values"))
+    risk_ot = _str_list(fh.get("risk_on_track_values")) or ["On Track", "on track"]
 
     brand = str(fh.get("brand_label") or _DEFAULT_BRAND_LABEL).strip()
     subject = str(fh.get("email_subject_label") or _DEFAULT_SUBJECT_LABEL).strip()
@@ -547,7 +558,7 @@ def _parse_legacy_shim(
     )
 
     status_kw = _str_list(fh.get("status_keywords"))
-    risk_ot = _str_list(fh.get("risk_on_track_values"))
+    risk_ot = _str_list(fh.get("risk_on_track_values")) or ["On Track", "on track"]
 
     brand = str(fh.get("brand_label") or _DEFAULT_BRAND_LABEL).strip()
     subject = str(fh.get("email_subject_label") or _DEFAULT_SUBJECT_LABEL).strip()
