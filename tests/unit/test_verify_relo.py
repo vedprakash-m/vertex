@@ -55,6 +55,31 @@ def test_verify_relo_is_read_only_and_reports_expected_checks(tmp_path) -> None:
     assert after == before
 
 
+def test_completed_card_cannot_cite_missing_test(tmp_path) -> None:
+    governance = tmp_path / "governance"
+    governance.mkdir()
+    specs = tmp_path / "specs"
+    specs.mkdir()
+    spec_path = specs / "relo.md"
+    spec_path.write_text("**Version:** 1.0\n\n- **v1.0 — today:** note\n\n## Table of Contents\n\n## 1. One\n", encoding="utf-8")
+    ledger = governance / "relo-work-packages.yaml"
+    ledger.write_text(
+        """
+schema_version: "1"
+work_items:
+  - id: RELO-W5.1
+    status: completed
+    evidence: "Characterization: tests/unit/test_missing_relo.py"
+""",
+        encoding="utf-8",
+    )
+
+    result = lint_work_packages(tmp_path, spec_path=spec_path)
+
+    assert result.passed is False
+    assert "missing test" in result.detail
+
+
 def test_deployment_check_fails_on_malformed_yaml(tmp_path) -> None:
     # A text-only deployment check misses invalid YAML indentation.
     config = tmp_path / "program.yaml"
