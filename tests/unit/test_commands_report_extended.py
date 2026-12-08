@@ -4262,8 +4262,8 @@ def test_generate_report_draft_lookback_appends_ai_retrospective_synthesis(monke
                     "insights": [
                         {
                             "category": "AI synthesis",
-                            "title": "Checkpoint risk is chronically unmanaged",
-                            "detail": "Repeated target slips and sustained high deployment-velocity risk point to a systemic checkpoint-planning gap rather than isolated execution noise.",
+                            "title": "Checkpoint risk is chronically unmanaged [#451]",
+                            "detail": "Repeated target slips and sustained high deployment-velocity risk point to a systemic checkpoint-planning gap rather than isolated execution noise [#451].",
                         }
                     ]
                 }
@@ -4309,8 +4309,8 @@ def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
                     "insights": [
                         {
                             "category": "AI synthesis",
-                            "title": "Coordination with outside@example.test is failing",
-                            "detail": "Repeated escalations to outside@example.test show the same dependency handoff is stuck.",
+                            "title": "Coordination with outside@example.test is failing [#451]",
+                            "detail": "Repeated escalations to outside@example.test show the same dependency handoff is stuck [#451].",
                         }
                     ]
                 }
@@ -4340,7 +4340,19 @@ def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
                 generated_at=datetime(2026, 4, 7, 18, 0, tzinfo=timezone.utc),
                 ado_data_as_of=datetime(2026, 4, 7, 18, 0, tzinfo=timezone.utc),
                 edition_type=EditionType.LOOKBACK,
-                items=(),
+                items=(
+                    SnapshotItem(
+                        id=451,
+                        type="Feature",
+                        title="Checkpoint readiness keeps slipping",
+                        state="Active",
+                        assigned_to="Operator",
+                        area_path="ExampleProject\\Acme",
+                        target_date=date(2026, 5, 1),
+                        risk_level=RiskLevel.HIGH,
+                        tags=[],
+                    ),
+                ),
                 scorecards=(),
             ),
             Snapshot(
@@ -4348,7 +4360,19 @@ def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
                 generated_at=datetime(2026, 4, 14, 18, 0, tzinfo=timezone.utc),
                 ado_data_as_of=datetime(2026, 4, 14, 18, 0, tzinfo=timezone.utc),
                 edition_type=EditionType.LOOKBACK,
-                items=(),
+                items=(
+                    SnapshotItem(
+                        id=451,
+                        type="Feature",
+                        title="Checkpoint readiness keeps slipping",
+                        state="Active",
+                        assigned_to="Operator",
+                        area_path="ExampleProject\\Acme",
+                        target_date=date(2026, 5, 1),
+                        risk_level=RiskLevel.HIGH,
+                        tags=[],
+                    ),
+                ),
                 scorecards=(),
             ),
         ),

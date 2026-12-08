@@ -54,6 +54,16 @@ def test_ground_text_preserves_valid_citations() -> None:
     assert result.grounded_sentences[0].match_type == "explicit"
 
 
+def test_ground_text_accepts_spaced_ado_citation() -> None:
+    result = ground_text(
+        "Deployment velocity improved per ADO #101.",
+        (_item(101, "Deployment velocity improved"),),
+    )
+
+    assert result.grounded_text == "Deployment velocity improved per ADO #101."
+    assert result.cited_work_item_ids == (101,)
+
+
 def test_ground_text_rejects_invalid_citations() -> None:
     with pytest.raises(GroundingError, match="999"):
         ground_text(

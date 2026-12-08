@@ -10,7 +10,7 @@ from src.core.verbosity_enforcer import split_sentences
 
 
 _CITATION_PATTERN = re.compile(
-    r"(?:\[#|WI:|WI-|ADO#|ADO-)(\d+)\]?",
+    r"(?:\[#|WI:|WI-|ADO\s*#|ADO-)(\d+)\]?",
     re.IGNORECASE,
 )
 _TRAILING_PUNCTUATION = re.compile(r"([.!?]+)$")

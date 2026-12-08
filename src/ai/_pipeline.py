@@ -22,7 +22,7 @@ class ProcessedAIText:
 def process_generated_text(
     text: str,
     *,
-    allowed_items: Sequence[GroundingInput] | None = None,
+    allowed_items: Sequence[GroundingInput] | None,
 ) -> ProcessedAIText:
     """Apply safety processing and optional mandatory narrative grounding.
 

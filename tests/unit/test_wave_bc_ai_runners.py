@@ -250,15 +250,21 @@ def test_program_synthesizer_runner_parity_and_rejection(tmp_path: Path) -> None
     request = ProgramSynthesisRequest(
         program_id="demo",
         as_of=datetime(2026, 7, 1, tzinfo=timezone.utc),
-        items=(SynthesisInputItem(category="strategic_risk", item_id="risk-1", summary="Vendor delay."),),
+        items=(
+            SynthesisInputItem(
+                category="strategic_risk",
+                item_id="risk-1",
+                summary="Vendor delay WI:701.",
+            ),
+        ),
         coverage_notes=("note",),
     )
     payload = {
-        "through_line": "Vendor delay threatens target date.",
-        "long_poles": ["risk-1"],
-        "facts": ["Vendor X reported a delay."],
-        "inferences": ["The delay may push the milestone."],
-        "recommendations": [{"text": "Escalate vendor delay.", "evidence_refs": ["risk-1"]}],
+        "through_line": "Vendor delay threatens target date [#701].",
+        "long_poles": ["risk-1 [#701]"],
+        "facts": ["Vendor X reported a delay [#701]."],
+        "inferences": ["The delay may push the milestone [#701]."],
+        "recommendations": [{"text": "Escalate vendor delay [#701].", "evidence_refs": ["risk-1"]}],
     }
     legacy = generate_program_synthesis(
         request, client=_StaticClient(payload), programs_root=tmp_path / "legacy",
@@ -445,13 +451,13 @@ def test_summary_generator_and_synthesizer_runners_and_commands(
 
     # 2. WorkstreamSynthesizer parity + empty refusal + synthesize command opt-in.
     synth_payload = {
-        "overall_assessment": "Networking remains the gating lane.",
+        "overall_assessment": "Networking remains the gating lane [#1234].",
         "proposed_risk": "high",
         "confidence": "medium",
-        "key_findings": ["Target date slipped again."],
+        "key_findings": ["Target date slipped again [#1234]."],
         "evidence_refs": ["sig-1"],
-        "open_questions": ["Who owns sign-off?"],
-        "recommended_actions": ["Lock next validation checkpoint."],
+        "open_questions": ["Who owns sign-off [#1234]?"],
+        "recommended_actions": ["Lock next validation checkpoint [#1234]."],
     }
     legacy_synth = WorkstreamSynthesizer(client=_StaticClient(synth_payload)).generate(
         program=program,
