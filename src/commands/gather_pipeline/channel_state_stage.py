@@ -87,6 +87,13 @@ def build_gather_channel_states(
             last_error=latest_errors_by_source.get("icm"),
         ),
     }
+    states["ado"].update(
+        build_uil_ado_channel_state(
+            program_id,
+            programs_root=programs_root,
+            format_optional_datetime=format_optional_datetime,
+        )
+    )
     for uil_channel in UIL_CHANNEL_ENV_FLAGS:
         if uil_channel not in states:
             states[uil_channel] = {}
