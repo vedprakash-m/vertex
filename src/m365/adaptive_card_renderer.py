@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from src.core.jinja_filters import strip_state_marker
 from src.core.models import DRISummary, ReportData, RiskLevel, WorkItem
 from src.core.reviewer_renderer import ReviewerSectionData
 
@@ -375,7 +376,7 @@ class AdaptiveCardRenderer:
 
 
 def _normalize_card_text(value: str) -> str:
-    collapsed = " ".join(segment.strip() for segment in value.replace("<!-- state -->", " ").split())
+    collapsed = " ".join(segment.strip() for segment in strip_state_marker(value).split())
     return collapsed[:500]
 
 

@@ -141,6 +141,31 @@ risks:
     assert "QG-RD-compliance-attestation" in show_result.stdout
     assert "Score: 6/6 passed" in show_result.stdout
 
+    canonical_path = program_dir / "runtime" / "readiness_snapshot.yaml"
+    legacy_path = program_dir / "readiness_snapshot.yaml"
+    canonical_path.replace(legacy_path)
+
+    legacy_show_result = runner.invoke(app, ["readiness", "--program", "demo"])
+
+    assert legacy_show_result.exit_code == 0
+    assert str(legacy_path) in legacy_show_result.stdout
+    assert str(canonical_path) not in legacy_show_result.stdout
+
+
+def test_readiness_show_reports_selected_path_when_snapshot_is_missing(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    programs_root = tmp_path / "programs"
+    (programs_root / "demo").mkdir(parents=True)
+    monkeypatch.setattr("src.commands.readiness.PROGRAMS_ROOT", programs_root)
+
+    result = runner.invoke(app, ["readiness", "--program", "demo"])
+
+    expected_path = programs_root / "demo" / "runtime" / "readiness_snapshot.yaml"
+    assert result.exit_code == 2
+    assert str(expected_path) in result.stdout
+
 
 def test_readiness_fetch_surfaces_recent_attributed_incident_learning(tmp_path: Path, monkeypatch) -> None:
     programs_root = tmp_path / "programs"

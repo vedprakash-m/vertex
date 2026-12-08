@@ -8,6 +8,7 @@ never silently promote to a stronger confidence tier (INV-ADF-11).
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from src.core.outcome_metrics import (
     compute_om2_duplicate_entities,
     compute_om4_audit_coverage,
     compute_om5_operator_friction,
+    build_outcome_cycle_record,
 )
 from src.core.quality_gates.ai_release_audit import (
     AIRunState,
@@ -199,3 +201,34 @@ def test_compute_all_outcome_metrics_returns_om1_2_4_5_in_order(tmp_path: Path) 
         "om4_audit_coverage",
         "om5_operator_friction",
     ]
+
+
+def test_build_outcome_cycle_record_captures_metrics_without_thresholds(tmp_path: Path) -> None:
+    record = build_outcome_cycle_record(
+        "acme",
+        cycle_id="cycle-001",
+        programs_root=tmp_path / "programs",
+    )
+
+    assert record["cycle_id"] == "cycle-001"
+    assert [metric["metric_id"] for metric in record["metrics"]] == [
+        "om1_hallucination_rate",
+        "om2_duplicate_entities",
+        "om4_audit_coverage",
+        "om5_operator_friction",
+    ]
+    assert all("threshold" not in metric for metric in record["metrics"])
+
+
+def test_outcome_cycle_fixture_has_no_thresholds() -> None:
+    fixture_path = Path(__file__).resolve().parents[1] / "data" / "outcome_cycle_cycle-001.json"
+    record = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    assert record["cycle_id"] == "cycle-001"
+    assert [metric["metric_id"] for metric in record["metrics"]] == [
+        "om1_hallucination_rate",
+        "om2_duplicate_entities",
+        "om4_audit_coverage",
+        "om5_operator_friction",
+    ]
+    assert all("threshold" not in metric for metric in record["metrics"])

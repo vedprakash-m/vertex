@@ -402,6 +402,7 @@ All value objects use `@dataclass(frozen=True, slots=True)` unless mutation is r
 
 ```python
 class RiskLevel(EnumParserMixin, str, Enum):
+    BLOCKED = "blocked"
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
@@ -1253,10 +1254,18 @@ An exemption is a durable, versioned record, not a boolean flag: exemption ID, e
 ### 3.1 Authentication (`src/core/ado_client.py`)
 
 **Auth waterfall** (first success wins):
-1. PAT from environment variable (`ADO_PAT` by default)
-2. `DefaultAzureCredential` (if `azure-identity` installed)
-3. `AzureCliCredential` (if `azure-identity` installed)
-4. Raise `AuthError`
+
+1. When `VERTEX_ADO_AUTH_MODE=pat`, use `ADO_PAT` (or the configured PAT
+   environment variable) and fail if it is absent; do not fall through.
+2. When `VERTEX_ADO_AUTH_MODE=azure-cli`, use `AzureCliCredential` and fail if
+   it cannot acquire an ADO token; do not fall through.
+3. With no explicit mode, try `AzureCliCredential`, then
+   `DefaultAzureCredential` (when `azure-identity` is installed), then PAT from
+   the configured environment variable.
+4. Raise `AuthError` if no credential succeeds.
+
+`VERTEX_ADO_AUTH_MODE` accepts only `pat` or `azure-cli`; any other nonempty
+value fails before credential selection.
 
 The `auth_method` attribute records which method succeeded.
 
@@ -1313,11 +1322,11 @@ REST enrichment batches revisions by chunks of 50 items.
 
 | Rule | Requirement |
 |---|---|
-| Target identity | A target title must never be inferred from relation display metadata; a target's title comes only from hydrating that target. Relation attributes are preserved separately from target fields. (open: RELO-W2.1) |
+| Target identity | A target title must never be inferred from relation display metadata; a target's title comes only from hydrating that target. Relation attributes are preserved separately from target fields. |
 | Unsupported relations | Unknown, new or unsupported relation names stay visible as quarantined evidence and are never traversed or counted as dependencies. |
 | Relation-type inventory | The reviewed name set is versioned (`KNOWN_RELATION_TYPES_VERSION`). Captured fixtures prove known payload behavior only; promotion of the inventory requires fixtures **plus** enumeration of the provider's relation-types metadata from each pilot program's ADO projects. (open: RELO-W2.1) |
-| Linked-target hydration | Newly reached work-item targets are batch-hydrated through ordinary discovery (`expand_with_linked_items`), following children, related links and both dependency directions under explicit depth/node/edge budgets (`traverse_relations`). |
-| Traversal outcome | Traversal reports `complete`, `truncated`, `permission_denied` and unresolved-target details per seed; a relation-fetch failure must not be silently reduced to an empty link set. Cross-team/workstream ownership of each endpoint and a stable edge identity with its evidence are preserved. (open: RELO-W2.2) |
+| Linked-target hydration | Newly reached work-item targets are batch-hydrated through ordinary discovery (`expand_with_linked_items`), following hierarchy parents/children, related, affects, duplicate and both dependency directions under explicit depth/node/edge budgets (`traverse_relations`). |
+| Traversal outcome | Traversal reports `complete`, `truncated`, `permission_denied` or `unresolved` per seed and retains unresolved target IDs. Provider denials, omissions and failures become explicit integration errors; they are not silently reduced to an empty link set. Cross-team/workstream ownership of each endpoint and a stable edge identity with its evidence are preserved. |
 
 ### 3.4b ADO rich hydration tiers and subresource positions
 
@@ -1626,7 +1635,12 @@ Zone-A engine that every program-status surface consumes. Retained observation, 
 
 ### 4.8 Risk Model and Lifecycle (`src/core/risk_register_engine.py`)
 
-- Risk identity must be stable across cycles and must exclude evidence lineage: new evidence attaches to an immutable risk revision, not a new risk. Merge, split, alias and supersession that resolve identity-key collisions require human review. (Identity-key composition: see a4 coverage CONFLICT C-1.)
+- Risk identity must be stable across cycles and derives only from normalized
+  title and lowercased owner. It excludes evidence lineage and linked work-item
+  IDs: new evidence attaches to an immutable risk revision, not a new risk.
+  The previous title/owner/work-item key remains observation-only for duplicate
+  findings. Merge, split, alias and supersession that resolve identity-key
+  collisions require human review.
 - Each active risk carries title/statement, state, probability/impact or explicit `unassessed`, category, owner, mitigation and due date, review SLA and last review, evidence refs, linked items/dependencies/milestones, confidence/truth level, dedupe key, supersedes/superseded-by, mitigation actions, contingency trigger, residual risk, escalation state and outcome/effectiveness. The optional `RiskEntry` lifecycle fields and observe-only `risk_dedupe.py` findings are specified in §9 (RELO-W4.3); mitigation actions, review SLA and truth level remain open (open: RELO-W4.3).
 - Machine-derived findings create candidates (`RiskImpact.UNASSESSED`/`RiskProbability.UNASSESSED`); only approved policy or human review promotes an authoritative risk judgment.
 - `record_risk_lifecycle()` appends a `LifecycleEvent` (`breach`, `escalation`, `mitigation_effectiveness`, `revisit`, `closure`) with actor, evidence refs and optional next review, then applies the matching register transition (escalation → `ESCALATED`; effectiveness → effective/ineffective; revisit → last reviewed; closure → `CLOSED` with outcome). `load_risk_lifecycle()` reads it with optional `as_of`.
@@ -1848,7 +1862,9 @@ def detect_dependency_cascades(
 ) -> tuple[DependencyCascade, ...]
 ```
 
-When a signal or drift pattern fires on a `from_item` in program `key_dependencies`, surfaces downstream impact in the affected workstream. **Single-hop only** — no transitive closure.
+When a signal or drift pattern fires on a `from_item` in program
+`key_dependencies`, it surfaces downstream impact in the affected workstream
+through at most two dependency edges.
 
 ### 6.4 Coverage Gap Detection (`src/core/coverage_gap.py`)
 
@@ -1900,7 +1916,7 @@ def detect_anticipated_questions(
 Deterministic Layer 1: matches drift patterns against reader `cares_about` topics. Yields `AnticipationFinding` records for AI Layer 2 question generation.
 ### 6.8 Dependency Graph (`src/core/dependency_graph.py`)
 
-`build_dependency_dag()` builds the edge DAG; `compute_blast_radius(trigger, dependencies, max_hops=2)` traverses downstream edges breadth-first by edge ID (the §6.3 cascade detector remains single-hop). `load_inbound_cross_program_dependencies()` reads inbound edges from the shared `dependencies.yaml` and other programs. `record_dependency_lifecycle()` records lifecycle events (breach → schedule `BLOCKED`; closure → `RESOLVED`).
+`build_dependency_dag()` builds the edge DAG; `compute_blast_radius(trigger, dependencies, max_hops=2)` traverses downstream edges breadth-first by edge ID, matching the §6.3 cascade detector's two-hop limit. `load_inbound_cross_program_dependencies()` reads inbound edges from the shared `dependencies.yaml` and other programs. `record_dependency_lifecycle()` records lifecycle events (breach → schedule `BLOCKED`; closure → `RESOLVED`).
 
 **Edge evidence:** `Dependency.evidence_tier` (`DependencyEvidenceTier`: `authoritative_relation` > `authored` > `source_statement` > `eta_co_movement` > `inferred_comention`) keeps explicit provider relations, authored edges and inferred edges distinguishable. An `inferred_comention` edge never exceeds `Confidence.LOW` and cannot become an authoritative dependency or actuation. A missing provider link is a source-hygiene gap, not proof that no dependency exists. Grounded cross-source inference may propose a candidate edge with exact supporting spans, competing entity bindings, confidence and review state; it becomes authoritative only through standing policy or human approval.
 
@@ -2220,17 +2236,22 @@ review-gating and signal persistence remain shared.
 
 ```python
 RISK_COLORS = {
-    "high":    {"bg": "#E97132", "fg": "#FFFFFF", "icon": "🔴", "border": "#FFFFFF"},
-    "medium":  {"bg": "#FFE699", "fg": "#000000", "icon": "🟡", "border": "#BF8F00"},
-    "low":     {"bg": "#B4E5A2", "fg": "#000000", "icon": "🟢", "border": "#4EA72E"},
-    "done":    {"bg": "#4EA72E", "fg": "#FFFFFF", "icon": "✅", "border": "#FFFFFF"},
-    "unknown": {"bg": "#C00000", "fg": "#FFFFFF", "icon": "⚪", "border": "#FFFFFF"},  # Also displayed as "Blocked"
+    "blocked": {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "Blocked"},
+    "high":    {"bg": "#E97132", "fg": "#000000", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
+    "medium":  {"bg": "#FFE699", "fg": "#000000", "border": "#BF8F00", "icon": "🟡", "label": "Medium"},
+    "low":     {"bg": "#B4E5A2", "fg": "#000000", "border": "#4EA72E", "icon": "🟢", "label": "Low"},
+    "done":    {"bg": "#4EA72E", "fg": "#000000", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
+    "unknown": {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "⚪", "label": "Needs Input"},
 }
 
 DELTA_COLORS = {
-    "risk_up": "#991B1B", "risk_down": "#065F46", "new": "#1E40AF",
-    "closed": "#4B5563", "eta_changed": "#92400E", "owner_changed": "#4B5563",
-    "unchanged": "#9CA3AF",
+    "risk_up":       {"bg": "#FEE2E2", "fg": "#B91C1C"},
+    "risk_down":     {"bg": "#D1FAE5", "fg": "#047857"},
+    "new":           {"bg": "#DBEAFE", "fg": "#1E40AF"},
+    "closed":        {"bg": "#D1FAE5", "fg": "#047857"},
+    "eta_changed":   {"bg": "#FEF3C7", "fg": "#92400E"},
+    "owner_changed": {"bg": "#FEF3C7", "fg": "#92400E"},
+    "unchanged":     {"bg": "#F3F4F6", "fg": "#4B5563"},
 }
 ```
 
@@ -2891,8 +2912,11 @@ string fields (`dedupe_key`, `supersedes`, `superseded_by`, `escalation_state`,
 `contingency_trigger`, `residual_risk`, `outcome`, `effectiveness`), all defaulting
 to `None` and omitted from register YAML and fact payloads when unset, so existing
 registers and content hashes stay byte-identical. `src/core/risk_dedupe.py`
-derives `dedupe_key` from the normalized title, lowercased owner and sorted work
-item IDs, and `detect_risk_duplicates` returns sorted observe-only findings
+derives `dedupe_key` from the normalized title and lowercased owner only. The
+previous title/owner/sorted-work-item key is retained solely as an observe-only
+fallback for duplicate findings; evidence lineage and linked work-item changes
+do not change the target identity. `detect_risk_duplicates` returns sorted
+observe-only findings
 (duplicates, supersede chains, merges, forks, cycles, dangling references)
 without mutating or dropping risks. `RiskStage` retains these findings as
 diagnostic warnings in the selected report risk context. Cockpit refuses a
@@ -4026,7 +4050,11 @@ def resolve_edition(edition_id, editions_root=None, programs_root=None) -> Resol
 
 **Area path aggregation:** If `edition.ado.area_paths` set → use directly. Otherwise: filter workstreams by `workstream_filter` (modes: `all`/`include`/`exclude`), collect + sort + deduplicate area paths.
 
-**Config merge:** Edition overrides program defaults field-by-field. Absent edition fields inherit from program. Implemented via `dataclasses.replace()`.
+**Config merge:** Edition overrides program defaults field-by-field. Absent
+edition fields inherit from the program. Mapping values merge recursively through
+`_merge_mapping`; explicit `null` values remain explicit, while list and scalar
+values replace the inherited value. The resolved typed models are then built
+from the merged documents.
 
 **ADO proposal TTL contract:** `program.yaml -> ado.proposal_ttl_hours` is parsed into the shared ADO config model with a default of `72`. That shared TTL governs `comment`, `vitality_nudge`, and `vitality_tag` proposal expiry when `vertex ado propose` resolves a program/edition.
 
@@ -4246,7 +4274,11 @@ stale_block_days: 30
 
 ### 10.7 Edition YAML Schema
 
-All editions carry `schema_version: "2.0"`. Required fields: `id`, `program_id`, `type`, `altitude`, `cadence`. Key optional fields: `layout_mode` (default `"dashboard"`), `scorecard_sort` (default `"risk_desc"`), `ado` overrides, `ai` overrides, `distribution`, `brand_name`, `cadence_note`, `forecast_enabled`, `workstream_filter`.
+All editions carry `schema_version: "2.0"`. Required fields: `id`, `program_id`,
+`name`, `type`, `altitude`, `cadence`. Key optional fields: `layout_mode`
+(default `"dashboard"`), `scorecard_sort` (default `"risk_desc"`), `ado`
+overrides, `ai` overrides, `distribution`, `brand_name`, `cadence_note`,
+`forecast_enabled`, `workstream_filter`.
 
 **KPI chart selection (`kpi_charts`, RELO-W3.5):** optional `list[str]` of program KPI ids. Selected KPI charts are appended after golden queries in declared order. A duplicate id, an id colliding with a golden query, an unknown id or a non-string entry raises `ConfigError` at load time. Absent or empty selects no KPI charts.
 
@@ -5557,7 +5589,14 @@ Promotion is refused unless privacy, contamination, development, frozen-holdout,
 
 ### 12.7 Feature Policy (`ai_policy.yaml`)
 
-**`frontier_eligible` kill switch:** `ai_policy.yaml` carries a `frontier_eligible: bool` field per feature. This is an operator kill switch — not metadata. It is enforced in `deployment_fallback.py::resolve_ai_deployments_for_feature` **before** any AI client object is constructed. When `frontier_eligible: false`, the feature receives only a standard-tier deployment; the frontier-model path is completely bypassed. Setting the flag in YAML is sufficient; no code change is required. This lets operators disable frontier-model exposure for a feature without a code deploy.
+**`frontier_eligible` kill switch:** `ai_policy.yaml` carries a
+`frontier_eligible: bool` field per feature. This is an operator kill switch,
+not metadata. It is enforced in
+`deployment_fallback.py::resolve_ai_deployments_for_feature` **before** any AI
+client object is constructed and in the structured runner. When
+`frontier_eligible: false`, the feature receives no frontier deployment and
+follows its deterministic fallback path; frontier calls are blocked. Setting
+the flag in YAML disables AI for that feature without a code change.
 
 **`AI_PROPOSAL_TTL_DAYS = 14`:** Constant defined in `ai_proposal_store.py`. Controls the garbage-collection horizon for pending AI proposals. Proposals older than 14 days are surfaced as expired by `vertex doctor --ai-proposals` and are eligible for automatic pruning on the next doctor run with `--fix`. Changing this constant requires a code change + redeploy.
 **Runner policy fields:** `src/core/policy_loader.py::AIFeaturePolicy` also loads, per feature with `ai_features.default` fallback: `local_router` (registered `LocalRouter` name, blank = none), `max_remote_calls_per_run` and `max_frontier_calls_per_run` (nonnegative integer call-count ceilings; absent = unbounded). The shipped default and `kb_update_planner` set both ceilings to `1`. These are count ceilings enforced by `CallCeilingLedger` (Structured Feature Runner section, §12), distinct from the dollar ceilings `ai.budget_usd_per_run`/`ai.budget_usd_per_feature` (§16.4).
@@ -6195,7 +6234,7 @@ def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateRepor
 | **QG-10** | High-risk items with ADO state changes since last confirmed issue have authored narrative coverage | Yes | 2 |
 | **QG-11** | No contradictions between current ADO state and prior-issue claim assertions | **No** | 3 |
 | **QG-12** | Scorecard dimensions at High risk for ≥3 consecutive confirmed issues have escalation narrative coverage | Yes | 2 |
-| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 2 |
+| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 3 |
 | **QG-18** | Rendered email HTML must remain Outlook-safe: no `<style>` blocks, no flex/grid inline layout, table styling stays inline, and inline hex colors stay within the canonical palette | Yes | 2 |
 | **QG-14** | High-risk scorecard dimensions have a next-best-action item or explicit override note | Yes | 2 |
 | **QG-15** | Open actions in signal journal have both an owner and a due date | Yes | 2 |
@@ -6204,15 +6243,23 @@ def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateRepor
 | **QG-B1** | Prior trusted section roster preserved or explicitly retired via overrides | Yes | 2 |
 | **QG-B2** | Prior trusted scorecard composition preserved or explicitly revised via overrides | Yes | 2 |
 | **QG-B3** | Seeded narratives differ from trusted baseline or have explicit section approval | Yes | 2 |
-| **CG-01–09** | Continuity layout structural checks | No | 2 |
+| **CG-01** | Continuity health banner is absent above scorecards | **No** | 3 |
+| **CG-02** | Continuity decision strip is not rendered as a standalone section | **No** | 3 |
+| **CG-03** | Continuity “What Changed” card feed is absent from published output | **No** | 3 |
+| **CG-04** | Continuity navigation uses the approved jump-to-section structure | **No** | 3 |
+| **CG-05** | Continuity scorecard and section block order is preserved | **No** | 3 |
+| **CG-06** | Continuity cadence note precedes scorecards | **No** | 3 |
+| **CG-07** | Continuity output contains no visible authoring-tool attribution | **No** | 3 |
+| **CG-08** | Continuity snapshot ribbon is absent between the jump list and first chapter | **No** | 3 |
+| **CG-09** | Continuity issue number appears only in the title line | **No** | 3 |
 | **QG-20** | Chart freshness advisory: cache age > TTL (warn only) | Yes | 2 |
 | **QG-21** | Decoded PNG size ≤ 102400 bytes (100 KiB) per chart | **No** | 3 |
 | **QG-22** | Chart publish-blocking freshness: cache too stale when `chart_blocks_publish=true` | **No** | 3 |
-| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 2 |
+| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 1 |
 | **QG-24** | Metric injection failure — one or more KPI sections failed to render data (soft warn) | Yes | 2 |
 | **QG-25** | Email signal yield zero across 3+ consecutive gather cycles for active workstreams (circuit breaker) | Yes | 2 |
 
-**`--force` overrides QG-1, QG-2, QG-3, QG-7, QG-9, QG-10, QG-12, QG-14, QG-15, QG-16, QG-17, QG-18, QG-19, QG-23, QG-24, QG-25, QG-B1, QG-B2, and QG-B3. QG-4, QG-5, QG-6, QG-8, QG-11, and QG-13 are never overridable. The five-level `Blocked` risk/status renders as NEEDS INPUT and is admitted only through QG-8; only the soft gates listed here accept a reasoned `--force` override (RELO-D8). Bridge gates (QG-B1, QG-B2, QG-B3) evaluate only when a trusted baseline exists.**
+**`--force` overrides QG-1, QG-2, QG-3, QG-7, QG-9, QG-10, QG-12, QG-14, QG-15, QG-16, QG-17, QG-18, QG-19, QG-23, QG-24, QG-25, QG-B1, QG-B2, and QG-B3. QG-4, QG-5, QG-6, QG-8, QG-11, and QG-13 are never overridable. The six-level `RiskLevel` renders `BLOCKED` as "Blocked" and `UNKNOWN` as "Needs Input"; only `UNKNOWN` is admitted through QG-8's missing-risk gate. Only the soft gates listed here accept a reasoned `--force` override (RELO-D8). Bridge gates (QG-B1, QG-B2, QG-B3) evaluate only when a trusted baseline exists.**
 
 This table predates QG-26 (external-dependency state), QG-27 (truth-level/material-dispute), QG-28 (KPI degradation), and QG-WS5B (AI budget) — see §1.3 for their one-line descriptions and `src/core/quality_gates/` for implementation. **QG-29 is the fail-closed AI release-audit gate** (§12.1a) — `src/core/quality_gates/ai_release_audit.py` implements it, live across every structured AI generator; `gate_registry.py` reserved the ID from unrelated work while it was being built.
 

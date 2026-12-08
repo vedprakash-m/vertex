@@ -353,7 +353,7 @@ class RenderStage:
             new_high_count=new_high_count,
             healthy_streak=healthy_streak,
             status_note=(
-                f"Offline - data may be stale. Using {ctx.offline_source_label}."
+                f"Offline - data may be stale as of {ctx.data_as_of.isoformat()}. Using {ctx.offline_source_label}."
                 if ctx.offline_source_label is not None
                 else None
             ),
@@ -509,15 +509,14 @@ class RenderStage:
             ado_base_url=support.ado_item_base_url(ctx.bundle),
         )
 
-        title = support.format_edition_title(ctx.bundle, ctx.resolved_issue_number, ctx.data_as_of)
+        if ctx.offline_source_label is not None:
+            offline_title_date = ctx.started_at
+            title = support.format_edition_title(ctx.bundle, ctx.resolved_issue_number, offline_title_date)
+        else:
+            title = support.format_edition_title(ctx.bundle, ctx.resolved_issue_number, ctx.data_as_of)
         subject_signal = support.subject_signal(ctx.dimension_risks, ctx.top_items, ctx.auto_suggestions, ctx.scorecard_deltas)
         email_subject = title if ctx.bundle.config.executive_style else support.build_email_subject(title, health, subject_signal)
         email_preheader = support.build_email_preheader(health, health.bluf, ctx.top_items or ctx.auto_suggestions)
-        offline_note = (
-            f"Offline - data may be stale. Using {ctx.offline_source_label}."
-            if ctx.offline_source_label is not None
-            else ""
-        )
         milestone_rows = ()
         if (
             ctx.resolved_v2 is not None
@@ -720,6 +719,8 @@ class RenderStage:
             "html": html_body,
             **({"projector_html": projector_html} if projector_html is not None else {}),
             "markdown": markdown_body,
+            "subject": email_subject,
+            "preheader": email_preheader,
             "exec_summary": ctx.render_exec_summary_text,
             **{f"workstream:{section_id}": blurb for section_id, blurb in ctx.render_workstream_blurbs.items()},
         }

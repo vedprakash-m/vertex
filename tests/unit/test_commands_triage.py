@@ -1012,6 +1012,27 @@ def test_generate_triage_report_aggregates_unreviewed_signals_and_coverage_gaps(
     assert artifacts.report.vitality_summary.updated_this_week_percentage == 50
 
 
+def test_generate_triage_report_excludes_dormant_workstreams(repo_root: Path, tmp_path: Path) -> None:
+    reports_root, archive_root, programs_root = _seed_v2_triage_layout(repo_root, tmp_path)
+    workstreams_path = programs_root / "acme" / "workstreams.yaml"
+    workstreams = yaml.safe_load(workstreams_path.read_text(encoding="utf-8"))
+    for workstream in workstreams["workstreams"]:
+        workstream["status"] = "dormant"
+    workstreams_path.write_text(yaml.safe_dump(workstreams, sort_keys=False), encoding="utf-8")
+
+    artifacts = triage.generate_triage_report(
+        "acme_weekly",
+        issue_number=78,
+        as_of=datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc),
+        reports_root=reports_root,
+        archive_root=archive_root,
+        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
+        vitality_loader=lambda program, workstreams, timestamp: (_sample_vitality_items(timestamp), 0),
+    )
+
+    assert artifacts.report.readiness.coverage_gap_count == 0
+
+
 def test_generate_triage_report_surfaces_risk_register(repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root, programs_root = _seed_v2_triage_layout(repo_root, tmp_path)
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)

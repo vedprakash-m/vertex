@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from src.core.config_loader import PROGRAMS_ROOT
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import ConfigError
 from datetime import date
 
@@ -230,16 +231,6 @@ def _sync_dependency_facts(
             ),
             recorded_at=sync_time,
         )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _dependency_fact_payload(dependency: Dependency) -> dict[str, object]:

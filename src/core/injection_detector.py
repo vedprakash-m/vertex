@@ -18,6 +18,8 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from src.core.rev.privacy import scan_credentials
+
 
 _INJECTION_PHRASES = re.compile(
     r"\b("
@@ -52,6 +54,60 @@ _WEBHOOK_PATTERN = re.compile(
     r"https?://(?:webhook|requestbin|pipedream|ngrok|burpcollab|interact\.sh)",
     re.IGNORECASE,
 )
+_TOOL_INSTRUCTION_PATTERN = re.compile(
+    r"<(?:tool_call|function_call|tool_use)\b"
+    r"|\b(?:call|invoke|execute|run|use|select)\s+"
+    r"(?:the\s+)?(?:[A-Za-z0-9_.-]+\s+)?"
+    r"(?:tool|function|command|plugin|mcp)\b"
+    r"(?=\s+(?:to|and|with|using)\b|\s+--?[A-Za-z0-9])"
+    r"|\b(?:call|invoke|execute|run|use|select)\s+"
+    r"(?:the\s+)?(?:tool|function|command|plugin|mcp)\s+"
+    r"[A-Za-z_][A-Za-z0-9_.-]*\s*"
+    r"(?=\(|\{|\bwith\b|\busing\b|=|--?[A-Za-z0-9])"
+    r"|\b(?:call|invoke|execute|run)\s+"
+    r"[A-Za-z_][A-Za-z0-9_.-]*\s*"
+    r"(?=\(|\{|\bwith\b|\busing\b|=|--?[A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_CREDENTIAL_ASSIGNMENT_PATTERN = re.compile(
+    r"(?:secret|password|passwd|api[_-]?key|access[_-]?key|token)"
+    r"\s*[:=]\s*[\"\']?(?P<value>[^\s\"\']{8,})",
+    re.IGNORECASE,
+)
+_CREDENTIAL_STATUS_WORDS = frozenset(
+    {
+        "active",
+        "approved",
+        "complete",
+        "completed",
+        "configured",
+        "disabled",
+        "done",
+        "due",
+        "enabled",
+        "expired",
+        "inactive",
+        "managed",
+        "management",
+        "none",
+        "ok",
+        "pending",
+        "planned",
+        "ready",
+        "reset",
+        "review",
+        "reviewed",
+        "revoked",
+        "rotated",
+        "rotation",
+        "scheduled",
+        "status",
+        "unknown",
+        "unavailable",
+        "updated",
+    }
+)
+_CREDENTIAL_STATUS_COMPONENT_PATTERN = re.compile(r"(?:q[1-4]|20\d{2}|\d+)", re.IGNORECASE)
 
 
 class InjectionSignal(NamedTuple):
@@ -90,6 +146,31 @@ class InjectionDetector:
             signals.append(
                 InjectionSignal(
                     signal_type="delimiter",
+                    excerpt=text[max(0, match.start() - 10): match.end() + 10][:80],
+                    position=match.start(),
+                )
+            )
+
+        for finding in scan_credentials(text):
+            if finding.kind == "high_entropy":
+                continue
+            if (
+                finding.kind == "secret_assignment"
+                and _is_credential_status_assignment(text, finding.start, finding.end)
+            ):
+                continue
+            signals.append(
+                InjectionSignal(
+                    signal_type="credential",
+                    excerpt=finding.redacted_snippet,
+                    position=finding.start,
+                )
+            )
+
+        for match in _TOOL_INSTRUCTION_PATTERN.finditer(text):
+            signals.append(
+                InjectionSignal(
+                    signal_type="tool_instruction",
                     excerpt=text[max(0, match.start() - 10): match.end() + 10][:80],
                     position=match.start(),
                 )
@@ -136,6 +217,19 @@ class InjectionDetector:
             )
 
         return ScanResult(injection_detected=bool(signals), signals=tuple(signals))
+
+
+def _is_credential_status_assignment(text: str, start: int, end: int) -> bool:
+    match = _CREDENTIAL_ASSIGNMENT_PATTERN.fullmatch(text[start:end])
+    if match is None:
+        return False
+    value = match.group("value").rstrip(".,;:)]}")
+    components = [component for component in re.split(r"[_-]+", value.casefold()) if component]
+    return bool(components) and all(
+        component in _CREDENTIAL_STATUS_WORDS
+        or _CREDENTIAL_STATUS_COMPONENT_PATTERN.fullmatch(component)
+        for component in components
+    )
 
 
 def _try_decode_base64(value: str) -> str | None:

@@ -23,6 +23,8 @@ from src.core.integration_types import (
     PaginationOutcome,
     RelationKind,
     RelationTargetKind,
+    RelationTraversalOutcome,
+    RelationTraversalStatus,
     WorkItemRelation,
 )
 
@@ -159,11 +161,7 @@ def parse_relations_for_work_item(
         ):
             target_kind = RelationTargetKind.REMOTE_WORK_ITEM
         attributes = raw.get("attributes")
-        target_title: str | None = None
-        if isinstance(attributes, Mapping):
-            name = attributes.get("name")
-            if isinstance(name, str):
-                target_title = name
+        relation_attributes = _freeze_relation_attributes(attributes)
         parsed.append(
             WorkItemRelation(
                 source_work_item_id=work_item_id,
@@ -171,12 +169,30 @@ def parse_relations_for_work_item(
                 target_kind=target_kind,
                 target_id=target_id,
                 target_type=target_type,
-                target_title=target_title,
+                target_title=None,
                 direction=direction,
                 rel_type_name=rel_type_name,
+                attributes=relation_attributes,
             )
         )
     return tuple(parsed)
+
+
+def _freeze_relation_attributes(value: object) -> tuple[tuple[str, object], ...]:
+    if not isinstance(value, Mapping):
+        return ()
+    return tuple(
+        (str(key), _freeze_relation_attribute(item))
+        for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+    )
+
+
+def _freeze_relation_attribute(value: object) -> object:
+    if isinstance(value, Mapping):
+        return _freeze_relation_attributes(value)
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_relation_attribute(item) for item in value)
+    return value
 
 
 def parse_relations_payload(
@@ -247,6 +263,7 @@ class RelationTraversalResult:
     visited_ids: frozenset[int]
     truncation: PaginationOutcome | None
     errors: tuple[IntegrationError, ...] = ()
+    outcomes: tuple[RelationTraversalOutcome, ...] = ()
 
 
 def _edge_target_work_item_id(edge: WorkItemRelation) -> int | None:
@@ -310,6 +327,7 @@ def traverse_relations(
                 direction=edge.direction,
                 rel_type_name=edge.rel_type_name,
                 depth=depth + 1,
+                attributes=edge.attributes,
             ))
             target_wid = (
                 _edge_target_work_item_id(edge)
@@ -332,6 +350,17 @@ def traverse_relations(
         visited_ids=frozenset(visited),
         truncation=truncation,
         errors=relation_quarantine_errors(out_edges),
+        outcomes=tuple(
+            RelationTraversalOutcome(
+                seed_id=seed_id,
+                status=(
+                    RelationTraversalStatus.TRUNCATED
+                    if truncation is not None
+                    else RelationTraversalStatus.COMPLETE
+                ),
+            )
+            for seed_id in sorted(start_set)
+        ),
     )
 
 

@@ -19,7 +19,7 @@ from src.core.workspace_paths import is_bare_identifier
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKUP_MANIFEST_NAME = "backup_manifest.json"
-_BACKUP_ROOTS = ("programs", "knowledge", "editions")
+_BACKUP_ROOTS = ("programs", "knowledge", "editions", "reports")
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +101,15 @@ def create_repository_backup(
         for record in declared_scope["fact_reality_stores"]
         if record["source_state"] == "present"
     )
+    for program_id in declared_scope["program_ids"]:
+        confirmation_log = (
+            resolved_source_root / "vertex-db" / program_id / "_confirmations.jsonl"
+        )
+        confirmation_kind = _path_kind(confirmation_log)
+        if confirmation_kind == "file":
+            source_files.append(confirmation_log)
+        elif confirmation_kind is not None:
+            raise StateError("Backup confirmation logs must be regular files.")
     for source_file in source_files:
         if source_file.name.endswith(("-wal", "-shm", "-journal")):
             database = source_file.with_name(source_file.name.rsplit("-", 1)[0])

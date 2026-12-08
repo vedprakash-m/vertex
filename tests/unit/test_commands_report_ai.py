@@ -21,6 +21,40 @@ from src.core.program_reality import FactAssessment, ProgramReality
 from src.core.truth_levels import TruthLevel
 
 
+def test_load_guarded_review_evidence_preserves_custom_altitude_inputs(tmp_path: Path) -> None:
+    signal = Signal(
+        id="custom-signal",
+        timestamp=datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc),
+        source="ado/revision",
+        program_id="acme",
+        workstream_id="acme",
+        entity_refs=("WI:101",),
+        text="Custom altitude evidence",
+        raw_ref="custom-signal",
+        confidence=Confidence.LOW,
+    )
+    loader = Mock(
+        return_value=SimpleNamespace(
+            altitude="program-review",
+            approved_signals=(signal,),
+            drift_patterns=(),
+        )
+    )
+
+    result = report_ai._load_guarded_review_evidence(
+        edition_name="custom_weekly",
+        bundle=SimpleNamespace(),
+        items=(),
+        as_of=datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc),
+        previous_snapshot=None,
+        reports_root=tmp_path,
+        load_report_signal_context=loader,
+    )
+
+    assert result.approved_signals == (signal,)
+    assert result.drift_patterns == ()
+
+
 @pytest.mark.parametrize("error_type", [AIPreflightError, BudgetExceeded, BudgetConfigurationError, BudgetStateError])
 @pytest.mark.parametrize("origin", ["factory", "provider"])
 @pytest.mark.parametrize("failure_deployment", ["primary", "backup"])
