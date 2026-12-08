@@ -24,7 +24,7 @@ Architecture decision records, superseded plans, and completed feature specs: `.
 - **Single write path:** only `snapshot_store.write_confirmed()` writes confirmed snapshots; only `commands/confirm.py` calls it.
 - **Narratives:** per-section Markdown in `narratives/issue_NNN/*.md`; same editing surface from Phase 1A through Phase 2 AI.
 - **Overrides:** structured risk levels, `top_3_now`, metadata in `overrides/issue_NNN.yaml`; never narrative prose.
-- **Config:** Tech Spec §8.1 is binding; PRD config examples are illustrative only.
+- **Config:** Tech Spec §10 is binding; PRD config examples are illustrative only.
 - **ADO data:** use `ADOClient` (`src/core/ado_client.py`) directly via script or CLI for all work items, area paths, queries, etc. It provides exact OData/REST/WIQL results; do not use WorkIQ's non-deterministic M365 NL search. Use WorkIQ only for M365 data without a direct API path (emails, Teams messages, meeting transcripts).
 - **CLI:** Typer subcommands, not argparse flags:
   ```
