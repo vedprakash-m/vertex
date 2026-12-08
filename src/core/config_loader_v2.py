@@ -327,6 +327,10 @@ def _queries_from_knowledge(knowledge: KnowledgeStore, *, program_id: str) -> li
                 "reference_url": query.reference_url,
                 "chart_blocks_publish": query.chart_blocks_publish,
                 "chart_cache_ttl_hours": query.chart_cache_ttl_hours,
+                "chart_renderer_id": query.chart_renderer_id,
+                "chart_config": query.chart_config,
+                "attachment": asdict(query.attachment) if query.attachment is not None else None,
+                "fallback_on_empty_rows": query.fallback_on_empty_rows,
             }
         )
         if query.result_limits is not None:
@@ -381,6 +385,10 @@ def _kpi_chart_queries(resolved: ResolvedEdition, *, golden_ids: set[str]) -> li
                 "reference_url": query.reference_url,
                 "chart_blocks_publish": query.chart_blocks_publish or required,
                 "chart_cache_ttl_hours": query.chart_cache_ttl_hours,
+                "chart_renderer_id": query.chart_renderer_id,
+                "chart_config": query.chart_config,
+                "attachment": asdict(query.attachment) if query.attachment is not None else None,
+                "fallback_on_empty_rows": query.fallback_on_empty_rows,
                 "kpi_chart": True,
             }
         )
