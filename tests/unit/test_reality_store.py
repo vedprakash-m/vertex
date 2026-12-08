@@ -241,6 +241,19 @@ def test_get_program_reality_db_path_env_var_still_wins_over_the_default(tmp_pat
     assert path == configured / "acme" / "vertex.sqlite3"
 
 
+def test_get_program_reality_db_path_reads_programs_root_after_import(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root = tmp_path / "selected-workspace" / "programs"
+    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+    monkeypatch.setenv("VERTEX_PROGRAMS_ROOT", str(programs_root))
+
+    path = get_program_reality_db_path("acme")
+
+    assert path == programs_root.parent / "vertex-db" / "acme" / "vertex.sqlite3"
+
+
 def test_get_program_reality_db_path_explicit_db_root_wins_over_everything(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "should-not-be-used"))
     explicit = tmp_path / "explicit-db-root"
