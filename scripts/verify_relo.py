@@ -37,6 +37,7 @@ _HEADING_ID_RE = re.compile(r"^#{3,6}\s+(RELO-[A-Z]\d+(?:\.\d+)?)\b", re.MULTILI
 _CARD_ID_RE = re.compile(r"^id:\s+(RELO-W\d+\.\d+[a-z])\s*$", re.MULTILINE)
 _PARENT_CARD_ID_RE = re.compile(r"^RELO-W\d+\.\d+$")
 _CHILD_CARD_ID_RE = re.compile(r"^RELO-W\d+\.\d+[a-z]$")
+_TEST_PATH_RE = re.compile(r"(?:tests|scripts)/[A-Za-z0-9_./-]+\.py(?:::[A-Za-z0-9_:-]+)?")
 _PHASE_TABLE_ERROR = "phase work-item definition table is missing or malformed"
 _WORK_PACKAGE_STATUSES = frozenset({"planned", "partial", "blocked", "completed", "deferred"})
 _W0_STARTABILITY = frozenset({
@@ -1065,6 +1066,10 @@ def lint_work_packages(repo_root: Path, *, spec_path: Path) -> CheckResult:
             )
             if _OPEN_ACCEPTANCE_RE.search(completion_text):
                 findings.append(f"{identifier}: completed status contradicts open acceptance evidence")
+            for test_ref in sorted(set(_TEST_PATH_RE.findall(completion_text))):
+                test_path = test_ref.split("::", 1)[0]
+                if not (repo_root / test_path).is_file():
+                    findings.append(f"{identifier}: missing test {test_path}")
         if card.get("current_parent") is True and not (
             isinstance(identifier, str)
             and re.fullmatch(r"RELO-W0\.\d+", identifier)
