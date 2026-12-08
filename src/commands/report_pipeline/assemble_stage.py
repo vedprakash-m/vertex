@@ -245,6 +245,7 @@ from src.core.kusto_client import build_live_kusto_query_executor
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_rendering import KustoQueryExecutor, build_kusto_sections, build_offline_kpi_chart_sections, chart_pipeline_enabled
 from src.core.kusto_templates import KustoTemplateContext
+from src.core.ban_list_validator import PolicyProfile
 from src.core.manifest_writer import build_run_manifest, write_run_manifest
 from src.core.narrative_store import build_workstream_narrative_history
 from src.core.notification_state_store import load_latest_notification_state
@@ -1982,6 +1983,7 @@ def _generate_lookback_draft(
             suggested_subject="",
             generated_at=started_at,
             blocking_gate_ids=tuple(result.gate_id for result in qg_report.failing_results),
+            ban_list_profile=PolicyProfile.RETROSPECTIVE,
         ),
     )
     html_path = _write_output_text(issue_dir / f"issue_{resolved_issue_number:03d}.html", html_body)
