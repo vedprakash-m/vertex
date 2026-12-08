@@ -350,6 +350,7 @@ from src.m365.registry_id_discovery import (
 from src.m365.teams_reader import TeamsReader
 from src.m365.transcript_reader import TranscriptReader
 from src.m365.workiq_ask_support import validate_structured_discovery_payload_with_diagnostics
+from src.m365.workiq_retriever import WorkIQRunBudget
 
 
 class _GatherActorKwargs(TypedDict, total=False):
@@ -3716,6 +3717,18 @@ def _build_workiq_signals(
     if not query_plans:
         raise typer.BadParameter(f"Program '{program_id}' is missing workiq query configuration.")
     started_at = monotonic()
+    immediately_exhausted = (
+        total_budget_seconds is not None
+        and total_budget_seconds <= 0
+    )
+    workiq_run_budget = WorkIQRunBudget.from_retrieval_config(
+        program.m365.retrieval,
+        started_at=started_at,
+        wall_clock_override=(
+            None if immediately_exhausted else total_budget_seconds
+        ),
+        clock=monotonic,
+    )
     tracked_workstream_ids_by_m365_id = _tracked_workstream_ids_by_m365_id(
         registry_artifacts,
         feedback_events=feedback_events if programs_root is not None else (),
@@ -3728,14 +3741,17 @@ def _build_workiq_signals(
     for plan in query_plans:
         allow_unknown_source_time = False
         effective_timeout = timeout_seconds
-        if total_budget_seconds is not None:
-            remaining_budget = total_budget_seconds - (monotonic() - started_at)
-            if remaining_budget <= 0:
-                signals.append(_build_workiq_plan_budget_signal(
-                    program_id=program_id, as_of=as_of, integration_error_sink=integration_error_sink))
-                break
-            budget_capped_timeout = max(1, int(remaining_budget))
-            effective_timeout = budget_capped_timeout if effective_timeout is None else min(effective_timeout, budget_capped_timeout)
+        remaining_budget = (
+            None
+            if immediately_exhausted
+            else workiq_run_budget.reserve_call()
+        )
+        if remaining_budget is None:
+            signals.append(_build_workiq_plan_budget_signal(
+                program_id=program_id, as_of=as_of, integration_error_sink=integration_error_sink))
+            break
+        budget_capped_timeout = max(1, int(remaining_budget))
+        effective_timeout = budget_capped_timeout if effective_timeout is None else min(effective_timeout, budget_capped_timeout)
         if plan.mcp_tool is None:
             try:
                 payload = bridge_client.ask_workiq(

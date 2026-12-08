@@ -16,6 +16,7 @@ from src.commands.report_deck import _build_deck_dependency_proposal_rows
 from src.commands.report import _ado_item_base_url, _build_deck_ask_rows, _build_deck_assumption_rows, _build_deck_charter_lines, _build_deck_decision_rows, _build_deck_issue_rows, _build_deck_risk_rows, _build_scorecard_data, _build_scorecard_packets, _format_edition_title, _load_eta_forecasts, _load_previous_snapshot, _write_output_text
 from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
 from src.core.action_tracker import assess_action_staleness
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.claim_tracker import load_open_claims, load_open_decision_asks
 from src.core.delta_engine import build_deltas
 from src.core.forecast_engine import ETAForecast
@@ -257,6 +258,7 @@ def generate_deck_companion(
         closed_ask_rows=closed_ask_rows,
     )
     markdown_body = DeckRenderer(edition_name, reports_root=resolved_reports_root).render(deck_context)
+    assert_bundle_rendered_artifacts_clean({"deck": markdown_body}, bundle)
     markdown_path = _write_output_text(
         get_program_output_dir(edition_name, programs_root=resolved_programs_root) / f"issue_{resolved_issue_number:03d}" / f"issue_{resolved_issue_number:03d}.deck.md",
         markdown_body,
