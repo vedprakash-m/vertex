@@ -2596,8 +2596,9 @@ def test_generate_report_draft_v2_ai_seeds_empty_continuity_narratives_from_roll
     assert artifacts.report.exec_summary_text == "AI exec summary seeded from rolling summaries."
     assert artifacts.report.workstream_blurbs["deployment_readiness"] == "AI narrative for Deployment Readiness."
     exec_context = "\n".join(exec_calls[0]["supplemental_context"])
-    assert exec_calls and "Rolling summary [acme]" in exec_context
-    assert exec_calls and "Rolling summary [diagnostics_surface]" in exec_context
+    assert exec_calls and "Reality substrate confidence:" in exec_context
+    assert exec_calls and "Rolling summary [acme]" not in exec_context
+    assert exec_calls and "Rolling summary [diagnostics_surface]" not in exec_context
     assert exec_calls and "Recent calibration [" not in exec_context
     assert exec_calls and "Recent prompt " not in exec_context
     assert exec_calls and "Model leaderboard [" not in exec_context

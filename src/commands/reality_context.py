@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Callable
 
 from src.ai.context_budget import estimate_tokens
 from src.core.program_reality import FactAssessment, ProgramReality
@@ -260,6 +260,7 @@ def build_reality_assessment_summary(
     reality: ProgramReality,
     *,
     max_tokens: int = REALITY_CONTEXT_MAX_TOKENS,
+    assessment_filter: Callable[[tuple[FactAssessment, ...]], tuple[FactAssessment, ...] | str] | None = None,
 ) -> RealityAssessmentSummary:
     """Condense a program's reality substrate into a token-bounded summary.
 
@@ -295,6 +296,9 @@ def build_reality_assessment_summary(
     for accessor_name, accessor in accessors:
         try:
             assessments = accessor()
+            if assessment_filter is not None:
+                filtered = assessment_filter(assessments)
+                assessments = filtered if isinstance(filtered, tuple) else ()
         except Exception as exc:
             family = _family_key(accessor_name)
             unavailable_families.append(family)
