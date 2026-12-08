@@ -430,12 +430,23 @@ def test_report_command_runs_offline_dry_run_in_external_workspace(
     narrative_dir = get_narratives_dir(
         "acme_weekly", issue, reports_root, programs_root=programs_root,
     )
+    narrative_dir.mkdir(parents=True, exist_ok=True)
     (narrative_dir / "exec_summary.md").write_text("Synthetic offline summary.\n", encoding="utf-8")
-    overrides_path = get_overrides_path("acme_weekly", reports_root, issue_number=issue)
-    overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
+    seed_path = get_overrides_path(
+        "acme_weekly", reports_root, programs_root=programs_root
+    )
+    overrides_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+    overrides_payload["issue_number"] = issue
     for scorecard in overrides_payload["scorecards"].values():
         for dimension in scorecard.values():
             dimension["risk"] = "low"
+    overrides_path = get_overrides_path(
+        "acme_weekly",
+        reports_root,
+        issue_number=issue,
+        programs_root=programs_root,
+    )
+    overrides_path.parent.mkdir(parents=True, exist_ok=True)
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False), encoding="utf-8")
     confirm_result = confirm.confirm_issue(
         "acme_weekly", issue, dry_run=True, reports_root=reports_root,

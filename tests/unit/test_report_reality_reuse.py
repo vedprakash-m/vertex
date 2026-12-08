@@ -312,6 +312,18 @@ def test_nonempty_milestone_health_and_lineage_survive_reuse(
     assert result.milestone_warnings == ()
 
 
+def test_dry_run_milestone_stage_does_not_emit_context_gaps(
+    report_context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, _loader, _reality, _ = report_context
+    emitter = Mock()
+    monkeypatch.setattr(milestone_stage, "_emit_coverage_gap_findings", emitter)
+
+    milestone_stage.MilestoneStage().execute(replace(ctx, dry_run=True))
+
+    emitter.assert_not_called()
+
+
 def test_retrying_failed_milestone_does_not_leave_previous_retained_reality(
     report_context,
 ) -> None:

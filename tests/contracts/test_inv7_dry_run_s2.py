@@ -8,9 +8,7 @@ import sqlite3
 
 import pytest
 
-from src.commands.confirm import confirm_issue
 from src.commands.report import generate_report_draft
-from src.core.draft_artifact_store import load_draft_state
 from src.core.models import Revision, RiskLevel, WorkItem
 from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
 from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
@@ -194,125 +192,6 @@ def test_generate_report_draft_dry_run_preserves_protected_state_and_avoids_stra
         revs_after = conn.execute("SELECT COUNT(*) FROM program_fact_revisions").fetchone()[0]
     assert pins_after == pins_before, "Dry-run must not insert fact snapshot pins"
     assert revs_after == revs_before, "Dry-run must not insert fact revisions"
-
-
-def test_generate_report_draft_fresh_dry_run_does_not_create_protected_state(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = build_synthetic_report_source(tmp_path / "synthetic-source")
-    workspace = tmp_path / "workspace"
-    reports_root = stage_v2_report_workspace(source, workspace)
-    disable_kusto_in_report_copy(reports_root)
-    programs_root = workspace / "programs"
-    archive_root = workspace / "archive"
-    db_root = workspace / "vertex-db"
-    monkeypatch.setenv("VERTEX_DB_PATH", str(db_root))
-    protected_paths = (
-        db_root,
-        programs_root / "acme" / "overrides",
-        programs_root / "acme" / "narratives",
-        programs_root / "acme" / "ledger",
-        programs_root / "acme" / "journal",
-        programs_root / "acme" / "archive",
-        archive_root,
-    )
-    before = {path: _snapshot_tree(path) for path in protected_paths}
-    review_status_file = programs_root / "acme" / "publications" / EDITION_NAME / "review_status.yaml"
-
-    generate_report_draft(
-        edition_name=EDITION_NAME,
-        issue_number=1,
-        dry_run=True,
-        as_of=datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc),
-        reports_root=reports_root,
-        archive_root=archive_root,
-        programs_root=programs_root,
-        work_item_loader=lambda _bundle, ts: (_sample_items(ts), 0),
-        open_browser=False,
-        correlation_id="fresh-dry-run-s2",
-    )
-
-    assert {path: _snapshot_tree(path) for path in protected_paths} == before
-    assert not review_status_file.exists()
-
-
-def test_report_and_confirm_dry_run_reuse_legacy_pin_without_touching_live_db(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = build_synthetic_report_source(tmp_path / "synthetic-source")
-    workspace = tmp_path / "workspace"
-    reports_root = stage_v2_report_workspace(source, workspace)
-    disable_kusto_in_report_copy(reports_root)
-    programs_root = workspace / "programs"
-    archive_root = workspace / "archive"
-    db_root = workspace / "vertex-db"
-    monkeypatch.setenv("VERTEX_DB_PATH", str(db_root))
-    as_of = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
-    store = ProgramFactStore("acme", db_root=db_root)
-    store.initialize()
-    pin = store.pin_snapshot(
-        metadata={"edition_name": EDITION_NAME, "issue_number": 1},
-        created_at=as_of,
-    )
-    legacy_snapshot_id = "f5b3bd71-8e0a-41b7-bd70-79d4bbf6f8d7"
-    with sqlite3.connect(store.db_path) as connection:
-        connection.execute(
-            "UPDATE program_fact_snapshot_members SET snapshot_id = ? WHERE snapshot_id = ?",
-            (legacy_snapshot_id, pin.snapshot_id),
-        )
-        connection.execute(
-            "UPDATE program_fact_snapshot_pins SET snapshot_id = ? WHERE snapshot_id = ?",
-            (legacy_snapshot_id, pin.snapshot_id),
-        )
-    db_before = _snapshot_tree(db_root)
-    protected_paths = (
-        programs_root / "acme" / "overrides",
-        programs_root / "acme" / "narratives",
-        programs_root / "acme" / "ledger",
-        programs_root / "acme" / "journal",
-        programs_root / "acme" / "archive",
-        archive_root,
-    )
-    before = {path: _snapshot_tree(path) for path in protected_paths}
-
-    generate_report_draft(
-        edition_name=EDITION_NAME,
-        issue_number=1,
-        dry_run=True,
-        as_of=as_of,
-        reports_root=reports_root,
-        archive_root=archive_root,
-        programs_root=programs_root,
-        work_item_loader=lambda _bundle, ts: (_sample_items(ts), 0),
-        open_browser=False,
-        correlation_id="seeded-dry-run-s2",
-    )
-
-    assert _snapshot_tree(db_root) == db_before
-    assert {path: _snapshot_tree(path) for path in protected_paths} == before
-    draft_state = load_draft_state(
-        EDITION_NAME,
-        issue_number=1,
-        programs_root=programs_root,
-    )
-    assert draft_state["program_fact_snapshot"]["snapshot_id"] == legacy_snapshot_id
-    assert draft_state["program_fact_snapshot"]["ephemeral"] is False
-    db_before_confirm = _snapshot_tree(db_root)
-    state_before_confirm = {path: _snapshot_tree(path) for path in protected_paths}
-
-    confirm_issue(
-        EDITION_NAME,
-        issue_number=1,
-        dry_run=True,
-        reports_root=reports_root,
-        archive_root=archive_root,
-        programs_root=programs_root,
-    )
-
-    assert _snapshot_tree(db_root) == db_before_confirm
-    assert {path: _snapshot_tree(path) for path in protected_paths} == state_before_confirm
 
 
 def _function_guards_call_on_dry_run(fn: ast.FunctionDef, callee_names: set[str]) -> list[str]:

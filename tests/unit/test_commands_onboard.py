@@ -1975,7 +1975,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     )
     initial = store.append_fact(fact).revision
     report_module.generate_report_draft(
-        edition, issue_number=1, dry_run=True, as_of=as_of, programs_root=programs,
+        edition, issue_number=1, dry_run=False, as_of=as_of, programs_root=programs,
         reports_root=reports, archive_root=archive, work_item_loader=acquire,
     )
     overrides_path = get_overrides_path(edition, reports, issue_number=1, programs_root=programs)

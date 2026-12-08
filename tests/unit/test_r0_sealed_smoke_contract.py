@@ -118,7 +118,7 @@ def _seed_cached_snapshot(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        dry_run=True,
+        dry_run=False,
         as_of=as_of,
         projector_preview=projector_preview,
         work_item_loader=lambda _bundle, ts: (_sample_items(ts)[:1], 0),

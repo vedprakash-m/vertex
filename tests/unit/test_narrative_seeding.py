@@ -220,7 +220,7 @@ def test_generate_report_draft_reseed_replaces_seedable_narratives(repo_root, tm
         edition_name=EDITION_NAME,
         issue_number=2,
         reseed=True,
-        dry_run=True,
+        dry_run=False,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=(tmp_path / "programs"),
@@ -267,10 +267,8 @@ def test_generate_report_draft_no_seed_skips_trusted_baseline_seeding(repo_root,
     )
 
     target_dir = reports_root.parent / "programs" / "acme" / "narratives" / "issue_002"
-    rendered_exec_summary = (target_dir / "exec_summary.md").read_text(encoding="utf-8")
 
-    assert "<!-- SEEDED from Issue 001" not in rendered_exec_summary
-    assert "Prior exec summary text." not in rendered_exec_summary
+    assert not target_dir.exists()
     assert not (target_dir / ".seeding_manifest.json").exists()
     assert artifacts.report.exec_summary_text != "Prior exec summary text."
 
@@ -295,7 +293,7 @@ def test_generate_report_draft_respects_no_seed_sentinel(repo_root, tmp_path) ->
         programs_root=reports_root.parent / "programs",
     )
 
-    generate_report_draft(
+    artifacts = generate_report_draft(
         edition_name=EDITION_NAME,
         issue_number=2,
         dry_run=True,
@@ -307,10 +305,9 @@ def test_generate_report_draft_respects_no_seed_sentinel(repo_root, tmp_path) ->
         open_browser=False,
     )
 
-    rendered_exec_summary = (target_dir / "exec_summary.md").read_text(encoding="utf-8")
-
-    assert "<!-- SEEDED from Issue 001" not in rendered_exec_summary
+    assert not (target_dir / "exec_summary.md").exists()
     assert not (target_dir / ".seeding_manifest.json").exists()
+    assert artifacts.report.exec_summary_text != "Prior exec summary text."
 
 
 def test_generate_report_draft_reconciles_existing_next_issue_from_published_sidecar(repo_root, tmp_path) -> None:
@@ -342,7 +339,7 @@ def test_generate_report_draft_reconciles_existing_next_issue_from_published_sid
     artifacts = generate_report_draft(
         edition_name=EDITION_NAME,
         issue_number=2,
-        dry_run=True,
+        dry_run=False,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=(tmp_path / "programs"),
