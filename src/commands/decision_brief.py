@@ -20,7 +20,7 @@ from src.core.config_loader import REPORTS_ROOT, load_bundle
 from src.core.decision_brief_engine import DecisionBrief, build_decision_brief
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths, get_program_output_dir
 from src.core.exceptions import ConfigError, RenderError, StateError
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.models_v2 import SectionRevisionStatus
 from src.core.section_proposal_store import load_proposals
 from src.core.snapshot_store import ARCHIVE_ROOT
@@ -279,8 +279,7 @@ def _render_decision_brief_html(*, brief: DecisionBrief, edition_name: str) -> s
         lstrip_blocks=True,
         undefined=StrictUndefined,
     )
-    environment.filters.update(JINJA_FILTERS)
-    environment.globals.update(JINJA_GLOBALS)
+    configure_jinja_environment(environment)
     try:
         template = environment.get_template("decision_brief.j2")
     except TemplateNotFound as exc:

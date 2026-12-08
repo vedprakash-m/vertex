@@ -29,6 +29,7 @@ from src.core.eml_writer import build_eml_bytes, write_eml
 from src.core.evidence_engine import build_evidence
 from src.core.incident_learning_synthesizer import IncidentRefPattern, build_incident_ref_patterns, normalize_incident_ref
 from src.core.exceptions import AuthError, ConfigError, QueryError, StateError
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.dependency_graph import dependency_target_label
 from src.core.incident_journal_store import read_incident_entries
 from src.core.journal import get_weekly_journal_path
@@ -1490,7 +1491,7 @@ def _escalation_template_environment() -> Environment:
         trim_blocks=True,
         lstrip_blocks=True,
     )
-    return environment
+    return configure_jinja_environment(environment)
 
 
 def _render_escalation_email_html(*, edition_name: str, preview: EscalationPreview) -> str:
