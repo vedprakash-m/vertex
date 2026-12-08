@@ -918,6 +918,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --range INTEGER RANGE | integer range | No |  | Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted. |
 | --sections TEXT | text | No |  | Limit rendered detail sections to these section ids. Repeat or comma-separate values; ws:<id> is accepted. |
 | --stdout | boolean | No | False | Emit compact JSON manifest to stdout. |
+| --no-open | boolean | No | False | Generate report outputs without opening the rendered HTML. |
 | --format TEXT | text | No | json | Stdout payload format: json, html, or md. |
 | --verbose | boolean | No | False | Include evidence packet details in --stdout json output. |
 
@@ -958,6 +959,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --range INTEGER RANGE | integer range | No |  | Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted. |
 | --sections TEXT | text | No |  | Limit rendered detail sections to these section ids. Repeat or comma-separate values; ws:<id> is accepted. |
 | --stdout | boolean | No | False | Emit compact JSON manifest to stdout. |
+| --no-open | boolean | No | False | Generate report outputs without opening the rendered HTML. |
 | --format TEXT | text | No | json | Stdout payload format: json, html, or md. |
 | --verbose | boolean | No | False | Include evidence packet details in --stdout json output. |
 

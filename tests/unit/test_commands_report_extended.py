@@ -1587,6 +1587,68 @@ def test_report_cli_send_draft_surfaces_transport_error(monkeypatch, repo_root: 
     assert "Missing GRAPH_TENANT_ID for Graph mail send." in result.output
 
 
+def test_report_cli_send_draft_surfaces_config_error_without_sending(
+    monkeypatch, repo_root: Path, tmp_path: Path
+) -> None:
+    reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    sent_messages = []
+
+    monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
+    monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
+    monkeypatch.setattr("src.commands.report.ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(
+        "src.commands.report._load_live_work_items",
+        lambda bundle, timestamp: (_sample_items(timestamp), 0),
+    )
+    monkeypatch.setattr("src.commands.report.webbrowser.open", lambda url: True)
+    monkeypatch.setattr(
+        "src.commands.report._build_draft_email_message",
+        lambda bundle, artifacts: (_ for _ in ()).throw(
+            ConfigError("Rendered draft contains a blocked editorial term.")
+        ),
+    )
+    monkeypatch.setattr(
+        "src.commands.report._build_draft_email_sender",
+        lambda: (lambda message: sent_messages.append(message)),
+    )
+
+    result = runner.invoke(
+        app,
+        ["report", "--edition", EDITION_NAME, "--send-draft"],
+    )
+
+    assert result.exit_code == 2
+    assert "Rendered draft contains a blocked editorial term." in result.output
+    assert sent_messages == []
+
+
+def test_report_cli_no_open_suppresses_browser_launch(
+    monkeypatch, repo_root: Path, tmp_path: Path
+) -> None:
+    reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    opened_urls: list[str] = []
+
+    monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
+    monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
+    monkeypatch.setattr("src.commands.report.ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(
+        "src.commands.report._load_live_work_items",
+        lambda bundle, timestamp: (_sample_items(timestamp), 0),
+    )
+    monkeypatch.setattr(
+        "src.commands.report.webbrowser.open",
+        lambda url: opened_urls.append(url) or True,
+    )
+
+    result = runner.invoke(
+        app,
+        ["report", "--edition", EDITION_NAME, "--dry-run", "--no-open"],
+    )
+
+    assert result.exit_code == 3
+    assert opened_urls == []
+
+
 def test_report_cli_ai_review_requires_dry_run(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
 
