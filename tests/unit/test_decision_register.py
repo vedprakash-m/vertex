@@ -35,7 +35,7 @@ def test_save_and_load_decisions_round_trip(tmp_path: Path) -> None:
     save_decisions("demo", (entry,), programs_root=programs_root)
 
     assert load_decisions("demo", programs_root=programs_root) == (entry,)
-    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
     assert len(project_decision_entries(snapshot)) == 1
     assert project_decision_entries(snapshot)[0].id == entry.id
 
@@ -110,7 +110,7 @@ def test_save_decisions_closes_removed_fact_entries(tmp_path: Path) -> None:
     save_decisions("demo", (existing,), programs_root=programs_root)
     save_decisions("demo", (), programs_root=programs_root)
 
-    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert project_decision_entries(snapshot) == ()
 
