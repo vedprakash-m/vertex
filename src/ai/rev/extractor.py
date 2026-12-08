@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
-from src.ai._pipeline import AIPipelineError
+from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai.client import AIClientError
 from src.core.policy_loader import load_ai_feature_policy
 from src.ai.deployment_fallback import (
@@ -781,15 +781,31 @@ def _parse_llm_rev_payload(
         event_type = str(item.get("event_type", "")).strip()
         if not event_type or event_type not in MATERIAL_EVENT_TYPES:
             continue
-        raw_payload = item.get("payload", {})
-        if not isinstance(raw_payload, dict):
-            raw_payload = {}
         excerpt = str(item.get("excerpt", "")).strip()
+        if not excerpt:
+            continue
         excerpt_start_raw = item.get("excerpt_start")
         try:
             confidence = float(item.get("extraction_confidence", 0.7))
         except (ValueError, TypeError):
             confidence = 0.7
+
+        try:
+            safe_excerpt = process_generated_text(excerpt).text
+            raw_payload = item.get("payload", {})
+            if not isinstance(raw_payload, dict):
+                raw_payload = {}
+            safe_payload = _sanitize_rev_model_value(raw_payload)
+            rationale_raw = str(item.get("rationale", "")).strip()
+            safe_rationale = (
+                process_generated_text(rationale_raw).text
+                if rationale_raw
+                else ""
+            )
+        except AIPipelineError:
+            continue
+        if safe_excerpt != excerpt or not isinstance(safe_payload, dict):
+            continue
 
         # Grounding: verify excerpt is a real substring of canonical_text.
         span = _ground_excerpt(excerpt, excerpt_start_raw, canonical_text)
@@ -809,15 +825,14 @@ def _parse_llm_rev_payload(
         # activation.md §6.12 / O-21: 1-sentence rationale = the verbatim
         # grounded quote (truncated) that supports this extraction. Enables
         # EXPLAIN-min at triage and quality-regression rollback.
-        rationale_raw = str(item.get("rationale", "")).strip()
         rationale = (
-            rationale_raw
+            safe_rationale
             or (grounded_excerpt[:160].strip() + ("…" if len(grounded_excerpt) > 160 else ""))
             or None
         )
         claims.append(ExtractedClaim(
             event_type=event_type,
-            payload=dict(raw_payload),
+            payload=dict(safe_payload),
             evidence_spans=(evidence_span,),
             extraction_confidence=min(max(confidence, 0.0), 1.0),
             extraction_model=LLM_MODEL,
@@ -837,6 +852,21 @@ def _parse_llm_rev_payload(
         seen.add(key)
         unique.append(claim)
     return tuple(unique)
+
+
+def _sanitize_rev_model_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return process_generated_text(value).text
+    if isinstance(value, dict):
+        return {
+            key: _sanitize_rev_model_value(child)
+            for key, child in value.items()
+        }
+    if isinstance(value, list):
+        return [_sanitize_rev_model_value(child) for child in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_rev_model_value(child) for child in value)
+    return value
 
 
 def _ground_excerpt(

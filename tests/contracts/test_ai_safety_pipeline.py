@@ -68,7 +68,7 @@ def _module_has_inline_safety_reimplementation(module: ast.Module) -> bool:
 
 def test_ai_modules_with_llm_calls_use_shared_safety_pipeline() -> None:
     violations: list[str] = []
-    for file_path in sorted(AI_ROOT.glob("*.py")):
+    for file_path in sorted(AI_ROOT.rglob("*.py")):
         if file_path.name in EXCLUDED_MODULES:
             continue
         module = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
