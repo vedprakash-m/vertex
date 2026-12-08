@@ -139,7 +139,10 @@ def _rev_fact_stores(
         "custom-root" if mode == "custom-root" else "programs"
     )
     if mode == "default":
+        from src.core import fact_db_root
+
         monkeypatch.setattr(program_fact_store, "PROGRAMS_ROOT", programs_root)
+        monkeypatch.setattr(fact_db_root, "PROGRAMS_ROOT", programs_root)
         resolve_path = program_fact_store.get_program_reality_db_path
 
         def resolve_default(
