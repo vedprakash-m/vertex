@@ -472,7 +472,7 @@ class Comment:
     created_date: datetime
     text: str
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class WorkItem:
     id: int; type: str; title: str; state: str
     assigned_to: str | None; assigned_to_email: str | None
@@ -483,9 +483,9 @@ class WorkItem:
     fetched_at: datetime
 ```
 
-`WorkItem` is a frozen, slotted value object. Its nested post-fetch `list` and
-`dict` fields remain intentionally mutable to support enrichment after fetch;
-the dataclass binding itself cannot be reassigned.
+`WorkItem` is a slotted mutable post-fetch value object. Its `list` and `dict`
+fields remain intentionally mutable to support enrichment after fetch; this is
+an explicit exemption from the default frozen-value-object convention.
 
 ### 2.3 Evidence & Attribution
 
@@ -638,9 +638,9 @@ class TrajectoryPoint:
 
 The `Signal` boundary matches `source` literally and case-sensitively, then
 enforces the source-specific cap before journal, cache or render admission. The
-limit is 4000 when `source` exactly equals `calendar`, `email`, `engms`,
-`lt_deck`, `sharepoint` or `teams`, or starts with `m365/`, `meeting/` or
-`workiq/`; every other source string is limited to 500 characters.
+limit is 4000 when `source` exactly equals `workiq`, `workiq/email`,
+`workiq/teams`, `teams`, `m365/meeting_transcript`, `engms` or `sharepoint`;
+every other source string is limited to 500 characters.
 `Signal.__post_init__` raises `ValueError` above the selected limit, and
 `reports/schemas/signal.schema.json` applies the same `if`/`then`/`else`
 constraint. PII scrubbing remains mandatory through the existing admission
