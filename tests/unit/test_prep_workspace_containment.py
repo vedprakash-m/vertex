@@ -253,7 +253,7 @@ def test_dependency_diagram_preserves_node_and_edge_deduplication(
     assert lines.count('  other_target["other:target"]') == 1
     assert lines.count("  source -->|ACTIVE blocks| other_target") == 2
     loader.assert_called_once_with(
-        program_id="demo", programs_root=tmp_path / "programs", max_hops=3, archive_root=None,
+        program_id="demo", programs_root=tmp_path / "programs", max_hops=2, archive_root=None,
     )
 
 

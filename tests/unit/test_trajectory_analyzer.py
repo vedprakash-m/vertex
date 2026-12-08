@@ -21,6 +21,25 @@ def test_analyze_trajectories_detects_high_severity_eta_drift() -> None:
     assert patterns[0].occurrences == 3
 
 
+def test_analyze_trajectories_requires_net_forward_eta_slip() -> None:
+    backward_only = (
+        _target_point(date(2026, 5, 1), date(2026, 5, 30)),
+        _target_point(date(2026, 5, 2), date(2026, 5, 20)),
+        _target_point(date(2026, 5, 3), date(2026, 5, 10)),
+    )
+    net_forward = (
+        _target_point(date(2026, 5, 1), date(2026, 5, 10)),
+        _target_point(date(2026, 5, 2), date(2026, 5, 20)),
+        _target_point(date(2026, 5, 3), date(2026, 5, 15)),
+    )
+
+    assert analyze_trajectories({1001: backward_only}, as_of=date(2026, 5, 10)) == ()
+    patterns = analyze_trajectories({1002: net_forward}, as_of=date(2026, 5, 10))
+    assert len(patterns) == 1
+    assert patterns[0].pattern == "eta_drift"
+    assert patterns[0].occurrences == 1
+
+
 def test_analyze_trajectories_requires_three_reassignments_for_pattern() -> None:
     two_reassignments = (
         TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="a", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
@@ -39,6 +58,17 @@ def test_analyze_trajectories_requires_three_reassignments_for_pattern() -> None
     assert at_threshold[0].pattern == "chronic_reassign"
     assert at_threshold[0].severity == "medium"
     assert at_threshold[0].occurrences == 3
+
+
+def _target_point(point_date: date, target_date: date) -> TrajectoryPoint:
+    return TrajectoryPoint(
+        date=point_date,
+        state="Active",
+        assigned_to="owner",
+        target_date=target_date,
+        risk_level=RiskLevel.MEDIUM,
+        area_path="One\\Adventure\\Acme",
+    )
 
 
 def _load_points(path: Path) -> tuple[TrajectoryPoint, ...]:

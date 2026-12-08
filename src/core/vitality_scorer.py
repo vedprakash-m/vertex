@@ -18,6 +18,7 @@ _ACTION_VERB_RE = re.compile(r"\b(update|ship|resolve|mitigate|review|complete|c
 _DATE_TOKEN_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", re.IGNORECASE)
 _OWNER_TOKEN_RE = re.compile(r"\b(owner|dri|team|@)\b", re.IGNORECASE)
 _BLOCKER_TOKEN_RE = re.compile(r"\b(blocked|blocker|dependency|waiting|ask|need)\b", re.IGNORECASE)
+_RISK_TAGS = frozenset({"blocked", "blocker", "high risk", "risk", "at risk"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,7 +230,11 @@ def _richness_score(item: WorkItem, *, as_of: datetime, owner_alias: str | None)
     else:
         missing.append("recent_comment")
 
-    if item.risk_level != RiskLevel.UNKNOWN or bool(item.tags):
+    if (
+        item.risk_level != RiskLevel.UNKNOWN
+        or item.risk_assessment is not None
+        or bool(_RISK_TAGS.intersection(tag.strip().lower() for tag in item.tags))
+    ):
         score += 15
     else:
         missing.append("risk_assessment")
