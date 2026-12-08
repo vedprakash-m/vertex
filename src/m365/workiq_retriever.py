@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from math import ceil
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from src.core.models import Enrichment
 from src.core.workiq_freshness import (
@@ -52,6 +52,7 @@ class WorkIQRunBudget:
     max_wall_clock_seconds: int
     calls_made: int = 0
     started_at: float | None = None
+    clock: Callable[[], float] | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -63,8 +64,10 @@ class WorkIQRunBudget:
             or self.max_wall_clock_seconds < 1
         ):
             raise ValueError("Invalid WorkIQ per-run retrieval budget")
+        if self.clock is None:
+            self.clock = monotonic
         if self.started_at is None:
-            self.started_at = monotonic()
+            self.started_at = self.clock()
 
     @classmethod
     def from_retrieval_config(
@@ -73,6 +76,7 @@ class WorkIQRunBudget:
         *,
         started_at: float | None = None,
         wall_clock_override: int | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> "WorkIQRunBudget":
         """Build the shared call/wall-clock budget from one program policy."""
         max_calls = config.max_calls_per_cycle if config is not None else 40
@@ -85,12 +89,18 @@ class WorkIQRunBudget:
                 wall_clock_override,
             )
         if started_at is None:
-            return cls(max_calls, max_wall_clock_seconds)
-        return cls(max_calls, max_wall_clock_seconds, started_at=started_at)
+            return cls(max_calls, max_wall_clock_seconds, clock=clock)
+        return cls(
+            max_calls,
+            max_wall_clock_seconds,
+            started_at=started_at,
+            clock=clock,
+        )
 
     def remaining_seconds(self) -> float:
         assert self.started_at is not None
-        return self.max_wall_clock_seconds - (monotonic() - self.started_at)
+        assert self.clock is not None
+        return self.max_wall_clock_seconds - (self.clock() - self.started_at)
 
     def reserve_call(self) -> float | None:
         if self.calls_made >= self.max_calls:
