@@ -14,7 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 from src.core.rev.entity_types import EntityType
 from src.core.rev.identity import CanonicalItemIdentity, HydrationLocator
@@ -81,6 +82,69 @@ class HydratedContent:
     metadata_only: bool = False
     retrieved_at: datetime | None = None
     correlation_id: str = ""
+
+
+class EvidenceAdmissionStatus(str, Enum):
+    PASSED = "passed"
+    DENIED = "denied"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceAdmissionDecision:
+    """Result of a complete malware, DLP and privacy admission scan."""
+
+    scanner_id: str
+    policy_version: str
+    malware: EvidenceAdmissionStatus
+    dlp: EvidenceAdmissionStatus
+    privacy: EvidenceAdmissionStatus
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.scanner_id, str) or not self.scanner_id.strip():
+            raise ValueError("scanner_id must not be blank")
+        if not isinstance(self.policy_version, str):
+            raise TypeError("policy_version must be a string")
+        if not all(
+            isinstance(check, EvidenceAdmissionStatus)
+            for check in (self.malware, self.dlp, self.privacy)
+        ):
+            raise TypeError("admission checks must be EvidenceAdmissionStatus values")
+
+    @property
+    def checks(self) -> tuple[EvidenceAdmissionStatus, ...]:
+        return (self.malware, self.dlp, self.privacy)
+
+    @property
+    def admitted(self) -> bool:
+        return bool(self.policy_version.strip()) and all(
+            check is EvidenceAdmissionStatus.PASSED for check in self.checks
+        )
+
+    @property
+    def denied(self) -> bool:
+        return any(check is EvidenceAdmissionStatus.DENIED for check in self.checks)
+
+
+class EvidenceAdmissionScanner(Protocol):
+    """Governed admission scan for external document evidence.
+
+    A successful result represents three independently completed checks:
+    malware, DLP, and privacy. Unsupported or unavailable scan evidence must
+    not be represented as passed.
+    """
+
+    def scan(
+        self,
+        content: bytes,
+        *,
+        source_type: EntityType,
+        source_id: str,
+        mime_type: str,
+        route_metadata: Mapping[str, Any],
+        correlation_id: str,
+    ) -> PortResult[EvidenceAdmissionDecision]:
+        ...
 
 
 class CandidateEnumerator(Protocol):

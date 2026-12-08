@@ -44,10 +44,10 @@ def configure_scorecard_labels(labels: Mapping[str, Any] | None) -> None:
 
 RISK_COLORS: dict[RiskLevel, dict[str, str]] = {
     RiskLevel.BLOCKED: {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "Blocked"},
-    RiskLevel.HIGH:    {"bg": "#E97132", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
+    RiskLevel.HIGH:    {"bg": "#E97132", "fg": "#000000", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
     RiskLevel.MEDIUM:  {"bg": "#FFE699", "fg": "#000000", "border": "#BF8F00", "icon": "🟡", "label": "Medium"},
     RiskLevel.LOW:     {"bg": "#B4E5A2", "fg": "#000000", "border": "#4EA72E", "icon": "🟢", "label": "Low"},
-    RiskLevel.DONE:    {"bg": "#4EA72E", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
+    RiskLevel.DONE:    {"bg": "#4EA72E", "fg": "#000000", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
     RiskLevel.UNKNOWN: {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "⚪", "label": "Needs Input"},
 }
 

@@ -25,6 +25,8 @@ def apply_altitude_guard(
     signal_entries = tuple(signals)
     drift_entries = tuple(drift_patterns)
 
+    if not normalized_altitude:
+        raise ValueError(f"Unsupported altitude: {altitude}")
     if normalized_altitude == "street":
         return AltitudeGuardResult(signals=signal_entries, drift_patterns=drift_entries)
     if normalized_altitude == "helicopter":
@@ -41,7 +43,7 @@ def apply_altitude_guard(
             signals=tuple(signal for signal in signal_entries if _signal_matches_item(signal, escalation_item_id)),
             drift_patterns=tuple(pattern for pattern in drift_entries if pattern.work_item_id == escalation_item_id),
         )
-    raise ValueError(f"Unsupported altitude: {altitude}")
+    return AltitudeGuardResult(signals=signal_entries, drift_patterns=drift_entries)
 
 
 def _include_satellite_signal(signal: Signal) -> bool:

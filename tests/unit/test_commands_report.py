@@ -5938,6 +5938,45 @@ def test_generate_report_draft_readiness_uses_visible_newsletter_items(repo_root
     assert artifacts.draft_readiness.coverage_gap_count == 0
 
 
+def test_generate_report_draft_readiness_excludes_dormant_workstreams(repo_root: Path, tmp_path: Path) -> None:
+    reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    programs_root = tmp_path / "programs"
+    as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
+
+    baseline = generate_report_draft(
+        edition_name=EDITION_NAME,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
+        as_of=as_of,
+        edition_type_override="focused",
+        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
+        open_browser=False,
+    )
+    assert baseline.draft_readiness is not None
+    assert baseline.draft_readiness.coverage_gap_count > 0
+
+    workstreams_path = programs_root / "acme" / "workstreams.yaml"
+    workstreams = yaml.safe_load(workstreams_path.read_text(encoding="utf-8"))
+    for workstream in workstreams["workstreams"]:
+        workstream["status"] = "dormant"
+    workstreams_path.write_text(yaml.safe_dump(workstreams, sort_keys=False), encoding="utf-8")
+
+    artifacts = generate_report_draft(
+        edition_name=EDITION_NAME,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
+        as_of=as_of,
+        edition_type_override="focused",
+        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
+        open_browser=False,
+    )
+
+    assert artifacts.draft_readiness is not None
+    assert artifacts.draft_readiness.coverage_gap_count == 0
+
+
 def test_generate_report_draft_readiness_counts_visible_section_prose_as_coverage(repo_root: Path, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)

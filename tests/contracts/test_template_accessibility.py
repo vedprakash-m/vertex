@@ -36,7 +36,7 @@ from jinja2 import Environment, FileSystemLoader
 import pytest
 
 from src.core.html_renderer import HTMLRenderer
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS, risk_label
+from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS, RISK_COLORS, risk_label
 from src.core.models import ReviewState, RiskLevel
 from src.core.view_models import (
     AdoVitalityAccountabilityRow,
@@ -288,6 +288,19 @@ def _contrast_ratio(fg_hex: str, bg_hex: str) -> float:
 
 
 _WCAG_AA_NORMAL_TEXT_MIN_CONTRAST = 4.5
+
+
+def test_canonical_risk_chip_colors_meet_wcag_aa_contrast() -> None:
+    violations: list[str] = []
+    for level, palette in RISK_COLORS.items():
+        ratio = _contrast_ratio(palette["fg"], palette["bg"])
+        if ratio < _WCAG_AA_NORMAL_TEXT_MIN_CONTRAST:
+            violations.append(
+                f"{level.value}: foreground {palette['fg']} on "
+                f"{palette['bg']} = {ratio:.2f}"
+            )
+
+    assert not violations, "Insufficient canonical risk-chip contrast:\n" + "\n".join(violations)
 
 _HEALTH_STATES: tuple[tuple[str, HealthSummary], ...] = (
     ("HEALTHY", HealthSummary(overall_risk=RiskLevel.LOW, high_count=0, medium_count=0, low_count=3, done_count=1, total_count=4, delta_direction="unchanged", prior_counts=None)),
