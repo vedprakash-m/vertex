@@ -609,7 +609,7 @@ class Signal:
     program_id: str
     workstream_id: str | None
     entity_refs: tuple[str, ...]  # Format: ("WI:<work_item_id>", "P:<person_id>")
-    text: str                # ≤500 chars, PII-scrubbed
+    text: str                # 4000 chars for WorkIQ/M365-derived sources; 500 otherwise
     raw_ref: str | None      # Opaque source reference
     confidence: Confidence
     metadata: dict[str, Any] | None
@@ -635,6 +635,13 @@ class TrajectoryPoint:
     target_date: date | None; risk_level: RiskLevel
     area_path: str; tags: tuple[str, ...] = ()
 ```
+
+The `Signal` admission boundary enforces the source-specific text cap before
+the value reaches journal, cache or render consumers: WorkIQ/M365-derived
+signals allow at most 4000 characters; every other source allows at most 500.
+PII scrubbing remains mandatory and runs through the existing admission
+pipeline; a higher cap for richer M365 content does not permit raw or
+un-scrubbed text.
 
 ### 2.8 V2 Program Models
 
