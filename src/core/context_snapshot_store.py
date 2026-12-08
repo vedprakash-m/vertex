@@ -84,11 +84,13 @@ def write_context_snapshot(
     confirmed_at: datetime,
     plane1_change_count_since_prior: int,
     *,
-    archive_root: Path,
+    programs_root: Path | None = None,
+    archive_root: Path | None = None,
     context_maturity_level: int = 0,
 ) -> Path:
     """Write a context snapshot for a confirmed issue."""
-    snapshot_dir = archive_root / program_id / "archive" / edition_id / "context_snapshots"
+    resolved_programs_root = _resolve_programs_root(programs_root, archive_root)
+    snapshot_dir = resolved_programs_root / program_id / "archive" / edition_id / "context_snapshots"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     path = snapshot_dir / f"issue_{issue_number:03d}.context.json"
 
@@ -159,10 +161,16 @@ def load_context_snapshot(
     edition_id: str,
     issue_number: int,
     *,
-    archive_root: Path,
+    programs_root: Path | None = None,
+    archive_root: Path | None = None,
 ) -> ContextSnapshot | None:
     """Load a context snapshot, returning None if it doesn't exist."""
-    path = _snapshot_path(program_id, edition_id, issue_number, archive_root=archive_root)
+    path = _snapshot_path(
+        program_id,
+        edition_id,
+        issue_number,
+        programs_root=_resolve_programs_root(programs_root, archive_root),
+    )
     if not path.exists():
         return None
     try:
@@ -177,16 +185,27 @@ def _snapshot_path(
     edition_id: str,
     issue_number: int,
     *,
-    archive_root: Path,
+    programs_root: Path,
 ) -> Path:
     return (
-        archive_root
+        programs_root
         / program_id
         / "archive"
         / edition_id
         / "context_snapshots"
         / f"issue_{issue_number:03d}.context.json"
     )
+
+
+def _resolve_programs_root(
+    programs_root: Path | None,
+    archive_root: Path | None,
+) -> Path:
+    if programs_root is not None:
+        return programs_root
+    if archive_root is not None:
+        return archive_root
+    raise TypeError("programs_root is required")
 
 
 def _normalize_datetime(dt: datetime) -> datetime:
