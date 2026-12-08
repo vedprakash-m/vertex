@@ -124,4 +124,3 @@ def test_full_tree_reports_non_utf8_file(tmp_path: Path) -> None:
     else:
         raise AssertionError("full-tree scan silently skipped a non-UTF8 file")
 
-
