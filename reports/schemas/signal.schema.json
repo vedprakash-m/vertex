@@ -45,8 +45,7 @@
     },
     "text": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 500
+      "minLength": 1
     },
     "raw_ref": {
       "type": ["string", "null"]
@@ -65,5 +64,31 @@
       "type": ["string", "null"]
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "src": {
+            "pattern": "^(calendar|email|engms|lt_deck|sharepoint|teams|m365/.*|meeting/.*|workiq/.*)$"
+          }
+        },
+        "required": ["src"]
+      },
+      "then": {
+        "properties": {
+          "text": {
+            "maxLength": 4000
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "text": {
+            "maxLength": 500
+          }
+        }
+      }
+    }
+  ]
 }
