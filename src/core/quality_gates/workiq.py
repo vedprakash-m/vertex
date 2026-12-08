@@ -37,7 +37,7 @@ from typing import Any, Mapping
 from src.core.evidence_models import WorkstreamEvidence, parse_workiq_latest_date
 from src.core.evidence_store import load_evidence_records
 from src.core.jsonl_utils import read_jsonl_records
-from src.core.models_v2 import Signal, TeamsMeetingSeries, Workstream
+from src.core.models_v2 import Signal, TeamsMeetingSeries, Workstream, is_m365_source
 from src.core.quality_gates.models import GateEvaluation, QualityGateReport
 from src.core.signal_review import signal_needs_review
 from src.core.store_factory import build_signal_store_for_program_id
@@ -50,13 +50,9 @@ _DEFAULT_SOURCE_THRESHOLDS_HOURS: dict[str, int] = {
     "kusto": 168,
 }
 
-_M365_SOURCE_PREFIXES: tuple[str, ...] = ("workiq", "teams", "transcript")
-
-
 def is_m365_signal(signal: Signal) -> bool:
     """True for WorkIQ / Teams / transcript signals (the M365 namespace)."""
-    source = (signal.source or "").lower()
-    return any(source == prefix or source.startswith(prefix + "/") or source == prefix for prefix in _M365_SOURCE_PREFIXES)
+    return is_m365_source(signal.source or "")
 
 
 # ── QG-WIQ-1 ──────────────────────────────────────────────────────────────────

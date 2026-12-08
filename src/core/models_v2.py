@@ -976,19 +976,19 @@ class CatchupEvent:
 
 _DEFAULT_SIGNAL_TEXT_LIMIT = 500
 _M365_SIGNAL_TEXT_LIMIT = 4000
-_M365_SIGNAL_SOURCES = frozenset({
-    "calendar",
-    "email",
-    "engms",
-    "lt_deck",
-    "sharepoint",
-    "teams",
-})
-_M365_SIGNAL_SOURCE_PREFIXES = ("m365/", "meeting/", "workiq/")
+_M365_SIGNAL_SOURCE_PREFIXES = ("workiq", "teams", "transcript")
+
+
+def is_m365_source(source: str) -> bool:
+    normalized = source.lower()
+    return any(
+        normalized == prefix or normalized.startswith(f"{prefix}/")
+        for prefix in _M365_SIGNAL_SOURCE_PREFIXES
+    )
 
 
 def _signal_text_limit(source: str) -> int:
-    if source in _M365_SIGNAL_SOURCES or source.startswith(_M365_SIGNAL_SOURCE_PREFIXES):
+    if is_m365_source(source):
         return _M365_SIGNAL_TEXT_LIMIT
     return _DEFAULT_SIGNAL_TEXT_LIMIT
 
