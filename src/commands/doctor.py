@@ -24,22 +24,32 @@ from src.commands.doctor_checks.auth_checks import run_auth_doctor as _run_auth_
 from src.commands.doctor_checks.action_checks import run_action_doctor as _run_action_doctor_impl
 from src.commands.doctor_checks.cadence_checks import describe_cadence_status
 from src.commands.doctor_checks.cadence_checks import run_cadence_doctor as _run_cadence_doctor_impl
-from src.commands.doctor_checks.capability_checks import run_capability_review_check as _run_capability_review_check_impl
 from src.commands.doctor_checks.catchup_log_checks import run_catchup_log_doctor as _run_catchup_log_doctor_impl
 from src.commands.doctor_checks.channel_composition import run_channel_doctor as _run_channel_doctor_impl
+from src.commands.doctor_checks.channel_adapters import (
+    _ado_pr_coverage_check,
+    _artifact_is_missing_m365_id,
+    _capability_review_check,
+    _channel_delta_check,
+    _channel_detail_check,
+    _channel_health_snapshot,
+    _channel_last_error,
+    _extract_kusto_failed_target,
+    _hygiene_nudge_check,
+    _m365_discovery_check,
+    _m365_registry_promotion_check,
+    _m365_registry_review_check,
+    _summarize_m365_discovery,
+    _summarize_m365_discovery_comparison,
+    _summarize_m365_registry_review,
+)
 from src.commands.doctor_checks.channel_quality_checks import conversion_fidelity_check as _conversion_fidelity_check
 from src.commands.doctor_checks.channel_quality_checks import eta_credibility_check as _eta_credibility_check
 from src.commands.doctor_checks.channel_runtime_support_checks import channel_auth_failure_detail as _channel_auth_failure_detail
 from src.commands.doctor_checks.channel_runtime_support_checks import current_doctor_kusto_targets as _current_doctor_kusto_targets
 from src.commands.doctor_checks.channel_source_health_checks import slice_source_health_check as _slice_source_health_check
-from src.commands.doctor_checks.channel_surface_checks import ado_pr_coverage_check as _ado_pr_coverage_check_impl
-from src.commands.doctor_checks.channel_surface_checks import channel_detail_check as _channel_detail_check_impl
-from src.commands.doctor_checks.channel_surface_checks import extract_kusto_failed_target as _extract_kusto_failed_target_impl
-from src.commands.doctor_checks.channel_surface_checks import channel_last_error as _channel_last_error_impl
 from src.commands.doctor_checks.channel_surface_checks import uil_registry_check as _uil_registry_check
 from src.commands.doctor_checks.channel_surface_checks import uil_registry_checks as _uil_registry_checks
-from src.commands.doctor_checks.channel_delta_checks import channel_delta_check as _channel_delta_check_impl
-from src.commands.doctor_checks.channel_delta_checks import channel_health_snapshot as _channel_health_snapshot_impl
 from src.commands.doctor_checks.circuit_breaker_checks import default_breaker_snapshot
 from src.commands.doctor_checks.circuit_breaker_checks import describe_circuit_breaker_snapshot
 from src.commands.doctor_checks.circuit_breaker_checks import display_path
@@ -78,7 +88,6 @@ from src.commands.doctor_checks.dependency_checks import validate_dependency_ref
 from src.commands.doctor_checks.decision_checks import run_decision_doctor as _run_decision_doctor_impl
 from src.commands.doctor_checks.escalation_checks import run_escalation_doctor as _run_escalation_doctor_impl
 from src.commands.doctor_checks.governance_checks import run_config_governance_check as _run_config_governance_check_impl
-from src.commands.doctor_checks.hygiene_checks import run_hygiene_nudge_check as _run_hygiene_nudge_check_impl
 from src.commands.doctor_checks.id_checks import run_id_doctor as _run_id_doctor_impl
 from src.commands.doctor_checks.id_checks import load_dependency_workstream_ids as _load_dependency_workstream_ids_impl
 from src.commands.doctor_checks.id_checks import load_scorecard_dimension_bindings as _load_scorecard_dimension_bindings
@@ -99,13 +108,6 @@ from src.commands.doctor_checks.milestone_checks import run_milestone_doctor as 
 from src.commands.doctor_checks.yaml_support import _raise_if_unsafe_doctor_yaml
 from src.commands.doctor_checks.metric_binding_checks import run_metric_binding_doctor as _run_metric_binding_doctor_impl
 from src.commands.doctor_checks.m365_review_checks import build_m365_registry_review_metadata as _build_m365_registry_review_metadata_impl
-from src.commands.doctor_checks.m365_review_checks import artifact_is_missing_m365_id as _artifact_is_missing_m365_id_impl
-from src.commands.doctor_checks.m365_review_checks import m365_discovery_check as _m365_discovery_check_impl
-from src.commands.doctor_checks.m365_review_checks import m365_registry_promotion_check as _m365_registry_promotion_check_impl
-from src.commands.doctor_checks.m365_review_checks import m365_registry_review_check as _m365_registry_review_check_impl
-from src.commands.doctor_checks.m365_review_checks import summarize_m365_discovery as _summarize_m365_discovery_impl
-from src.commands.doctor_checks.m365_review_checks import summarize_m365_discovery_comparison as _summarize_m365_discovery_comparison_impl
-from src.commands.doctor_checks.m365_review_checks import summarize_m365_registry_review as _summarize_m365_registry_review_impl
 from src.commands.doctor_checks.models import ADOProbeResult, DoctorCheck, DoctorReport, directory_size, format_bytes
 from src.commands.doctor_checks.operator_gate_composition import run_operator_gates_doctor as _run_operator_gates_doctor_impl
 from src.commands.doctor_checks.operator_gate_followup_checks import operator_gate_checkpoint_creation_check as _operator_gate_checkpoint_creation_check_impl
@@ -1036,47 +1038,16 @@ def _run_channel_doctor(*, edition_name: str, reports_root: Path, editions_root:
     )
 
 
-def _ado_pr_coverage_check(workstreams: tuple[Any, ...]) -> DoctorCheck:
-    return _ado_pr_coverage_check_impl(workstreams)
 
 
-def _channel_detail_check(
-    channel_name: str,
-    entry: dict[str, Any],
-    *,
-    current_kusto_targets: tuple[str, ...] = (),
-) -> DoctorCheck:
-    return _channel_detail_check_impl(
-        channel_name,
-        entry,
-        current_kusto_targets=current_kusto_targets,
-        channel_auth_failure_detail_fn=_channel_auth_failure_detail,
-    )
 
 
-def _channel_last_error(
-    channel_name: str,
-    entry: dict[str, Any],
-    *,
-    current_kusto_targets: tuple[str, ...] = (),
-) -> str | None:
-    return _channel_last_error_impl(
-        channel_name,
-        entry,
-        current_kusto_targets=current_kusto_targets,
-    )
 
 
-def _extract_kusto_failed_target(last_error: str) -> str | None:
-    return _extract_kusto_failed_target_impl(last_error)
 
 
-def _m365_discovery_check(entry: dict[str, Any], *, previous_entry: dict[str, Any] | None = None) -> DoctorCheck:
-    return _m365_discovery_check_impl(entry, previous_entry=previous_entry)
 
 
-def _summarize_m365_discovery(entry: dict[str, Any]) -> str:
-    return _summarize_m365_discovery_impl(entry)
 
 
 def _build_m365_registry_review_metadata(program_id: str, *, programs_root: Path) -> dict[str, Any]:
@@ -1094,70 +1065,22 @@ def _build_m365_registry_review_metadata(program_id: str, *, programs_root: Path
     )
 
 
-def _artifact_is_missing_m365_id(artifact: M365RegistryArtifact) -> bool:
-    return _artifact_is_missing_m365_id_impl(artifact)
 
 
-def _summarize_m365_registry_review(metadata: dict[str, Any]) -> str:
-    return _summarize_m365_registry_review_impl(metadata)
 
 
-def _m365_registry_review_check(metadata: dict[str, Any]) -> DoctorCheck:
-    return _m365_registry_review_check_impl(metadata)
 
 
-def _m365_registry_promotion_check(metadata: dict[str, Any]) -> DoctorCheck:
-    return _m365_registry_promotion_check_impl(metadata)
 
 
-def _channel_delta_check(
-    *,
-    previous_gathered_at: datetime,
-    current_channels: dict[str, dict[str, Any]],
-    previous_channels: dict[str, dict[str, Any]],
-    current_failed_queries: list[str],
-    previous_query_states: dict[str, dict[str, Any]],
-    current_stale_queries: list[str],
-    current_frozen_queries: list[str],
-    current_m365_discovery: dict[str, Any],
-    previous_m365_discovery: dict[str, Any],
-) -> DoctorCheck:
-    return _channel_delta_check_impl(
-        previous_gathered_at=previous_gathered_at,
-        current_channels=current_channels,
-        previous_channels=previous_channels,
-        current_failed_queries=current_failed_queries,
-        previous_query_states=previous_query_states,
-        current_stale_queries=current_stale_queries,
-        current_frozen_queries=current_frozen_queries,
-        current_m365_discovery=current_m365_discovery,
-        previous_m365_discovery=previous_m365_discovery,
-    )
 
 
-def _channel_health_snapshot(channel_entries: dict[str, dict[str, Any]]) -> tuple[list[str], list[str], int | None]:
-    return _channel_health_snapshot_impl(channel_entries)
 
 
-def _summarize_m365_discovery_comparison(entry: dict[str, Any], previous_entry: dict[str, Any] | None) -> str:
-    return _summarize_m365_discovery_comparison_impl(entry, previous_entry)
 
 
-def _capability_review_check(
-    program_id: str | None,
-    programs_root: Path,
-    *,
-    warn_on_incomplete: bool = False,
-) -> DoctorCheck | None:
-    return _run_capability_review_check_impl(
-        program_id,
-        programs_root,
-        warn_on_incomplete=warn_on_incomplete,
-    )
 
 
-def _hygiene_nudge_check(*, resolved, programs_root: Path) -> DoctorCheck | None:
-    return _run_hygiene_nudge_check_impl(resolved=resolved, programs_root=programs_root)
 
 
 def _run_auth_doctor(
