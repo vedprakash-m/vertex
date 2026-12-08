@@ -66,6 +66,13 @@ Risk Load: {{ '%.1f' | format(health.risk_load) }}{% if health.risk_load_incompl
 ## Executive Summary
 {% if report.exec_summary_text | default('') | trim %}
 {{ report.exec_summary_text | strip_state_marker }}
+{% if exec_summary_citations %}
+{% if exec_summary_citations | length <= 3 %}
+Sources: {% for citation in exec_summary_citations %}[{{ citation.display_label }}]({{ citation.ado_url }}){% if not loop.last %} · {% endif %}{% endfor %}
+{% else %}
+{{ exec_summary_citations | length }} ADO sources cited.
+{% endif %}
+{% endif %}
 {% else %}
 No confirmed facts available for this summary period.
 {% endif %}

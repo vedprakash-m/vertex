@@ -7,6 +7,15 @@
     <td style="padding:0 0 12px 0; font-size:14px; line-height:1.6; color:#111827;">
       {% if report.exec_summary_text | default('') | trim %}
         {% if executive_style | default(false) %}{{ report.exec_summary_text | rich_text_html | executive_html }}{% else %}{{ report.exec_summary_text | rich_text_html }}{% endif %}
+        {% if exec_summary_citations %}
+          <p style="margin:8px 0 0 0; font-size:12px; line-height:1.5; color:#6B7280;">
+            {% if exec_summary_citations | length <= 3 %}
+              Sources: {% for citation in exec_summary_citations %}<a href="{{ citation.ado_url }}" style="color:#6B7280; text-decoration:underline;">{{ citation.display_label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}
+            {% else %}
+              {{ exec_summary_citations | length }} ADO sources cited.
+            {% endif %}
+          </p>
+        {% endif %}
       {% else %}
         <p style="margin:0; font-size:13px; line-height:1.6; font-style:italic; color:#6B7280;">No confirmed facts available for this summary period.</p>
       {% endif %}
