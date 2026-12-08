@@ -190,7 +190,7 @@ def test_config_validate_accepts_canonical_slice_contract_v11(monkeypatch, tmp_p
     assert assessments["slice_contracts"]["version"] == "1.1"
 
 
-def test_config_migrate_dry_run_reports_changes_without_writing(monkeypatch, tmp_path: Path) -> None:
+def test_config_migrate_dry_run_refuses_newer_minor_versions(monkeypatch, tmp_path: Path) -> None:
     programs_root = _seed_program(tmp_path)
     _seed_edition_and_contracts(programs_root, edition_schema_version="2.1", readiness_schema_version="1.2")
     monkeypatch.setattr("src.commands.config.PROGRAMS_ROOT", programs_root)
@@ -205,11 +205,8 @@ def test_config_migrate_dry_run_reports_changes_without_writing(monkeypatch, tmp
 
     result = runner.invoke(app, ["config", "migrate", "--edition", "acme_weekly", "--dry-run"])
 
-    assert result.exit_code == 0
-    assert "Dry-run: would perform the following config schema migrations:" in result.stdout
-    assert "run onboard V3 migration for acme_weekly" in result.stdout
-    assert "normalize edition schema_version to 2.0" in result.stdout
-    assert "normalize readiness schema_version to 1.0" in result.stdout
+    assert result.exit_code == 2
+    assert "newer than the supported baseline" in result.stderr
     assert calls == []
     program_doc = yaml.safe_load((programs_root / "acme" / "program.yaml").read_text(encoding="utf-8"))
     readiness_doc = yaml.safe_load((programs_root / "acme" / "readiness.yaml").read_text(encoding="utf-8"))
@@ -219,7 +216,7 @@ def test_config_migrate_dry_run_reports_changes_without_writing(monkeypatch, tmp
     assert edition_doc["schema_version"] == "2.1"
 
 
-def test_config_migrate_applies_program_and_minor_schema_updates(monkeypatch, tmp_path: Path) -> None:
+def test_config_migrate_refuses_newer_minor_before_program_write(monkeypatch, tmp_path: Path) -> None:
     programs_root = _seed_program(tmp_path)
     _seed_edition_and_contracts(programs_root, edition_schema_version="2.1", readiness_schema_version="1.2")
     monkeypatch.setattr("src.commands.config.PROGRAMS_ROOT", programs_root)
@@ -238,20 +235,15 @@ def test_config_migrate_applies_program_and_minor_schema_updates(monkeypatch, tm
 
     result = runner.invoke(app, ["config", "migrate", "--edition", "acme_weekly"])
 
-    assert result.exit_code == 0
-    assert "Applied config schema migrations:" in result.stdout
-    assert calls == [("acme_weekly", programs_root.parent / "reports")]
+    assert result.exit_code == 2
+    assert "newer than the supported baseline" in result.stderr
+    assert calls == []
     program_doc = yaml.safe_load((programs_root / "acme" / "program.yaml").read_text(encoding="utf-8"))
     readiness_doc = yaml.safe_load((programs_root / "acme" / "readiness.yaml").read_text(encoding="utf-8"))
     edition_doc = yaml.safe_load((programs_root.parent / "editions" / "acme_weekly.yaml").read_text(encoding="utf-8"))
-    assert program_doc["schema_version"] == "3.0"
-    assert readiness_doc["schema_version"] == "1.0"
-    assert edition_doc["schema_version"] == "2.0"
-
-    validate_result = runner.invoke(app, ["config", "validate", "--edition", "acme_weekly", "--format", "json"])
-    assert validate_result.exit_code == 0
-    payload = json.loads(validate_result.stdout)
-    assert payload["status"] == "ok"
+    assert program_doc["schema_version"] == "2.0"
+    assert readiness_doc["schema_version"] == "1.2"
+    assert edition_doc["schema_version"] == "2.1"
 
 
 def _seed_program(tmp_path: Path) -> Path:
