@@ -291,6 +291,7 @@ def resolve_edition(
     *,
     editions_root: Path | None = None,
     programs_root: Path = PROGRAMS_ROOT,
+    read_only: bool = False,
 ) -> ResolvedEdition | None:
     paths = resolve_edition_paths(
         edition_id,
@@ -317,6 +318,7 @@ def resolve_edition(
         programs_root=programs_root,
         raw_workstreams=raw_workstreams,
         workstreams_path=paths.program_dir / "workstreams.yaml",
+        read_only=read_only,
     )
     scorecards = _parse_scorecards(raw_scorecards, paths.program_dir / "scorecards.yaml")
 
@@ -339,17 +341,21 @@ def _load_resolved_workstreams(
     programs_root: Path,
     raw_workstreams: dict[str, Any],
     workstreams_path: Path,
+    read_only: bool = False,
 ) -> tuple[Workstream, ...]:
     from src.core.program_fact_store import load_current_workstreams
+    from src.core.workstream_documents import load_workstreams_document
 
     authored_order = {
         workstream_id: index
         for index, workstream_id in enumerate(_raw_workstream_ids(raw_workstreams))
     }
-    workstreams = load_current_workstreams(program_id, programs_root=programs_root)
+    workstreams = (
+        ()
+        if read_only
+        else load_current_workstreams(program_id, programs_root=programs_root)
+    )
     if not workstreams:
-        from src.core.workstream_documents import load_workstreams_document
-
         return load_workstreams_document(raw_workstreams, workstreams_path)
     fallback_index = len(authored_order)
     return tuple(

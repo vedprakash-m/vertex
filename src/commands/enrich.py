@@ -88,7 +88,12 @@ def enrich_command(
     programs_root = _PROGRAMS_ROOT
     editions_root = _EDITIONS_ROOT
 
-    resolved = resolve_edition(edition, editions_root=editions_root, programs_root=programs_root)
+    resolved = resolve_edition(
+        edition,
+        editions_root=editions_root,
+        programs_root=programs_root,
+        read_only=dry_run,
+    )
     if resolved is None:
         typer.echo(f"ERROR: Edition '{edition}' not found.", err=True)
         raise typer.Exit(1)
@@ -101,7 +106,8 @@ def enrich_command(
         )
 
     program_id = resolved.paths.program_id
-    _ctx = load_program_context(program_id, programs_root=programs_root, editions_root=editions_root)
+    if not dry_run:
+        load_program_context(program_id, programs_root=programs_root, editions_root=editions_root)
 
     # Parse since window
     since_days = _parse_since(since)
@@ -953,6 +959,7 @@ def _emit_enrich_signal(
 
     sanitized = sanitize_workiq_evidence(evidence)
     text = (sanitized.narrative_summary or "WorkIQ extraction summary unavailable.")[:500]
+    source_ref = next(iter(evidence.source_refs), None)
     sig = Signal(
         id=signal_id,
         timestamp=as_of,
@@ -961,7 +968,7 @@ def _emit_enrich_signal(
         workstream_id=lane_id,
         entity_refs=tuple(evidence.blocking_items),
         text=text,
-        raw_ref=f"enrich:{lane_id}:{as_of.date().isoformat()}",
+        raw_ref=source_ref.canonical_id if source_ref and source_ref.canonical_id else signal_id,
         confidence=Confidence.MEDIUM,
         metadata={
             "source_type": "enrich",
