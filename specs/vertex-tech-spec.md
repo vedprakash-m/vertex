@@ -472,7 +472,7 @@ class Comment:
     created_date: datetime
     text: str
 
-@dataclass(slots=True)  # Mutable — enriched post-fetch
+@dataclass(frozen=True, slots=True)
 class WorkItem:
     id: int; type: str; title: str; state: str
     assigned_to: str | None; assigned_to_email: str | None
@@ -482,6 +482,12 @@ class WorkItem:
     revisions: list[Revision]; comments: list[Comment]
     fetched_at: datetime
 ```
+
+`WorkItem` is a frozen, slotted post-fetch value object. Its nested `list` and
+`dict` fields remain intentionally mutable to support enrichment after fetch;
+replacement of the containing object uses `dataclasses.replace(...)`. This
+preserves field-level immutability at the work-item boundary without claiming
+deep immutability of its nested containers.
 
 ### 2.3 Evidence & Attribution
 
@@ -605,13 +611,10 @@ class Signal:
     program_id: str
     workstream_id: str | None
     entity_refs: tuple[str, ...]  # Format: ("WI:<work_item_id>", "P:<person_id>")
-    text: str                # ≤500 chars, PII-scrubbed
+    text: str                # 4000 chars for WorkIQ/M365-derived sources; 500 otherwise
     raw_ref: str | None      # Opaque source reference
     confidence: Confidence
-    metadata: SignalMetadata | None
-
-# Typed metadata discriminated by source:
-SignalMetadata = ADOFieldChangeMetadata | KustoMetadata | WorkIQMetadata | IcMMetadata | dict
+    metadata: dict[str, Any] | None
 
 @dataclass(frozen=True, slots=True)
 class SignalReviewDecision:
@@ -621,10 +624,12 @@ class SignalReviewDecision:
 
 @dataclass(frozen=True, slots=True)
 class SignalUsageMarker:
+    signal_id: str
+    issue_number: int
+    edition_id: str
+    manifest_id: str
+    used_at: datetime
     record_type: Literal["usage_marker"] = "usage_marker"
-    signal_id: str; event_type: Literal["used_in_issue"]
-    edition_id: str; issue_number: int
-    confirmed_at: datetime; manifest_id: str
 
 @dataclass(frozen=True, slots=True)
 class TrajectoryPoint:
@@ -632,6 +637,20 @@ class TrajectoryPoint:
     target_date: date | None; risk_level: RiskLevel
     area_path: str; tags: tuple[str, ...] = ()
 ```
+
+`is_m365_source(source)` normalizes the runtime source with `source.lower()`
+and selects the three 4000-character namespaces `workiq`, `teams` and
+`transcript`: an exact match or a slash-delimited descendant
+(`<namespace>/...`) qualifies. Every other source is limited to 500
+characters, including `m365/meeting_transcript`, `calendar`, `email`,
+`engms`, `lt_deck` and `sharepoint`. The persisted
+`reports/schemas/signal.schema.json` rule matches the same exact-or-descendant
+namespace shape case-insensitively with an explicit character-class pattern.
+Both runtime and persisted validation reject text above the selected cap.
+`Signal.__post_init__` raises `ValueError` above the selected limit, and
+the schema applies the corresponding literal `if`/`then`/`else` constraint.
+PII scrubbing remains mandatory through the existing admission pipeline; the
+higher content-source cap does not permit raw or un-scrubbed text.
 
 ### 2.8 V2 Program Models
 
@@ -758,13 +777,17 @@ class HygieneItem:
     workstream_id: str | None
 
 @dataclass(frozen=True, slots=True)
-class WorkstreamCoverageAlert:
-    workstream_id: str
-    workstream_name: str
-    active_item_count: int
-    min_required: int
-    workstream_lead_alias: str | None
-    workstream_lead_email: str | None
+class HygieneCoverageAlert:
+    recipient_alias: str
+    recipient_email: str
+    recipient_display_name: str
+    total_items: int
+    items_missing_multiple_fields: int
+    required_fields: tuple[str, ...]
+    observed_ratio: float
+    threshold_ratio: float
+    summary_text: str
+    confidence: Confidence
 
 class SectionRevisionStatus(EnumParserMixin, str, Enum):
     PENDING = "pending"
@@ -869,12 +892,12 @@ class VitalityAggregate:
 ### 2.10a Context Maturity Models (`src/core/program_context.py`, `src/core/context_snapshot_store.py`, `src/core/context_gap_store.py`)
 
 ```python
-class ContextMaturityLevel(int, Enum):
-    L0_CRITICAL = 0    # Critical invariant errors — unusable
-    L1_ERRORS   = 1    # Schema/structure errors — degraded
-    L2_GAPS     = 2    # Critical context gaps — quality impacted
-    L3_WARNINGS = 3    # Non-critical warnings — reduced accuracy
-    L4_HEALTHY  = 4    # Zero errors and critical warnings
+class MaturityLevel(int, Enum):
+    L0 = 0  # Skeleton
+    L1 = 1  # Structural
+    L2 = 2  # Operational
+    L3 = 3  # Intelligent
+    L4 = 4  # Self-Sustaining
 
 @dataclass(frozen=True, slots=True)
 class StalenessFlag:
@@ -896,7 +919,7 @@ class InvariantViolation:
 @dataclass(frozen=True, slots=True)
 class ProgramContext:
     program_id: str
-    maturity_level: ContextMaturityLevel
+    maturity_level: MaturityLevel
     invariant_violations: tuple[InvariantViolation, ...]
     staleness_flags: tuple[StalenessFlag, ...]  # only non-ok entries
 
@@ -910,7 +933,7 @@ class ContextSnapshot:
     workstreams: tuple[dict, ...]  # serialized Workstream snapshots
     decisions: tuple[dict, ...]   # serialized DecisionEntry snapshots
     plane1_change_count_since_prior: int  # Plane 1 changes since prior confirm
-    context_maturity_level: int = 0  # ContextMaturityLevel.value
+    context_maturity_level: int = 0  # MaturityLevel.value
 
 @dataclass(frozen=True, slots=True)
 class ContextGapRecord:
@@ -1403,8 +1426,8 @@ Each subresource (item, revisions, comments, relations, attachment metadata) kee
 
 ### 3.5 Retry & Circuit Breaker
 
-- **Retryable:** 429, 5xx, `ConnectionError` → exponential backoff `0.5s · 2^n + jitter(0..0.3)`, max 5 attempts
-- **Retry-After header:** Honored when present
+- **Read retries:** `urllib3.util.retry.Retry(total=5, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET", "POST"), respect_retry_after_header=True)`. The read session retries safe GET and read-only WIQL/batch POST requests and honors `Retry-After`; no explicit jitter is configured.
+- **Mutation retries:** the mutation session uses `max_retries=0`. On a 429, `ADOWriter` honors `Retry-After` once as a delay, then fails closed without retrying the write.
 - **Per-call timeout:** Configurable (default 30s)
 - **Circuit breaker** (`src/core/circuit_breaker.py`): file-backed state (`CLOSED` → `OPEN` → `HALF_OPEN`). Opens after `failure_threshold` consecutive failures; recovers after `recovery_timeout`.
 
@@ -1536,7 +1559,10 @@ def build_evidence(
 ### 4.3 Scorecard Engine (`src/core/scorecard_engine.py`)
 
 ```python
-_RISK_PRIORITY = {HIGH: 5, MEDIUM: 4, UNKNOWN: 3, LOW: 2, DONE: 1}
+_RISK_PRIORITY = {
+    BLOCKED: 6, HIGH: 5, MEDIUM: 4, UNKNOWN: 3,
+    LOW: 2, DONE: 1,
+}
 
 def build_scorecard(
     items: tuple[WorkItem, ...] | list[WorkItem],
@@ -1573,7 +1599,8 @@ value      := "'" [^']* "'"
 ```
 
 **Derived risk:** `max(item.risk_level for matched_items)` using `_RISK_PRIORITY`
-ordering (High > Medium > Unknown > Low > Done); no matched items yields Unknown.
+ordering (Blocked > High > Medium > Unknown > Low > Done); no matched items
+yields Unknown.
 An unassessed matched peer prevents an assessed Low/Done subset from becoming
 the dimension verdict. Known High/Medium findings remain visible; counts and
 item identities retain the full matched set. Override application remains in
@@ -3074,11 +3101,12 @@ string fields (`dedupe_key`, `supersedes`, `superseded_by`, `escalation_state`,
 `contingency_trigger`, `residual_risk`, `outcome`, `effectiveness`), all defaulting
 to `None` and omitted from register YAML and fact payloads when unset, so existing
 registers and content hashes stay byte-identical. `src/core/risk_dedupe.py`
-derives `dedupe_key` from the normalized title and lowercased owner only. The
-previous title/owner/sorted-work-item key is retained solely as an observe-only
-fallback for duplicate findings; evidence lineage and linked work-item changes
-do not change the target identity. `detect_risk_duplicates` returns sorted
-observe-only findings
+derives the persisted `dedupe_key` with `derive_risk_dedupe_key()` from the
+normalized title and lowercased owner only, excluding linked-work-item lineage.
+The previous title/owner/sorted-work-item key is retained solely as an
+observe-only fallback for duplicate findings. Evidence lineage and linked
+work-item changes do not change the target identity. `detect_risk_duplicates`
+returns sorted findings
 (duplicates, supersede chains, merges, forks, cycles, dangling references)
 without mutating or dropping risks. `RiskStage` retains these findings as
 diagnostic warnings in the selected report risk context. Cockpit refuses a
