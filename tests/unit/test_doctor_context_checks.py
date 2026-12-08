@@ -80,6 +80,29 @@ def test_context_doctor_discloses_absent_optional_registry_without_changing_heal
     )
 
 
+def test_context_doctor_records_gaps_only_when_requested(monkeypatch, tmp_path: Path) -> None:
+    root = _diagnostic_workspace(tmp_path)
+    program = root / "test_prog"
+    recorded: list[dict[str, object]] = []
+    monkeypatch.setattr(context_checks, "emit_context_gaps", lambda **kwargs: recorded.append(kwargs))
+
+    context_checks.run_context_doctor(
+        edition_name="test_weekly",
+        programs_root=root,
+        editions_root=program / "editions",
+        record=False,
+    )
+    assert recorded == []
+
+    context_checks.run_context_doctor(
+        edition_name="test_weekly",
+        programs_root=root,
+        editions_root=program / "editions",
+        record=True,
+    )
+    assert len(recorded) == 1
+
+
 @pytest.mark.parametrize("format", ["human", "json", "csv"])
 def test_context_doctor_absent_registry_is_visible_in_each_cli_format(
     monkeypatch, tmp_path: Path, format: str,
@@ -787,6 +810,7 @@ def test_run_context_doctor_emits_fix_hints_and_coverage(monkeypatch, tmp_path: 
         programs_root=tmp_path / "programs",
         editions_root=tmp_path / "editions",
         fix_hints=True,
+        record=True,
     )
 
     labels = [check.label for check in report.checks]
@@ -1030,6 +1054,7 @@ def test_run_context_doctor_surfaces_pending_ncfl_proposals(monkeypatch, tmp_pat
         edition_name=None,
         programs_root=tmp_path / "programs",
         editions_root=tmp_path / "editions",
+        record=True,
     )
 
     ncfl_check = next(check for check in report.checks if check.label == "NCFL proposals")
@@ -1076,6 +1101,7 @@ def test_run_context_doctor_flags_stale_pending_ncfl_proposals(monkeypatch, tmp_
         edition_name=None,
         programs_root=tmp_path / "programs",
         editions_root=tmp_path / "editions",
+        record=True,
     )
 
     ncfl_check = next(check for check in report.checks if check.label == "NCFL proposals")

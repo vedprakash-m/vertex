@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -44,6 +44,7 @@ from src.ai.edit_learner import get_edit_patterns_path
 from src.core.action_tracker import get_actions_path
 from src.core.ai_proposal_store import (
     AI_PROPOSAL_TTL_DAYS,
+    expire_stale_ai_proposals,
     get_ai_proposals_path,
     load_ai_proposals,
     oldest_pending_proposal_age_days,
@@ -1288,6 +1289,79 @@ def _ai_proposal_queue_check(program_id: str, *, programs_root: Path) -> DoctorC
             "program_id": program_id,
         },
     )
+
+
+def run_ai_proposals_doctor(
+    *,
+    program_id: str,
+    fix: bool,
+    programs_root: Path,
+    now: datetime | None = None,
+) -> DoctorReport:
+    current_time = now or datetime.now(timezone.utc)
+    cutoff = current_time - timedelta(days=AI_PROPOSAL_TTL_DAYS)
+    pending = tuple(
+        load_ai_proposals(
+            program_id,
+            status=AIProposalStatus.PENDING,
+            programs_root=programs_root,
+        )
+    )
+    expired_ids = tuple(
+        proposal.id for proposal in pending if proposal.created_at < cutoff
+    )
+    expired = (
+        expire_stale_ai_proposals(
+            program_id,
+            resolved_at=current_time,
+            programs_root=programs_root,
+        )
+        if fix
+        else ()
+    )
+    pruned_ids = tuple(proposal.id for proposal in expired)
+    remaining = tuple(
+        load_ai_proposals(
+            program_id,
+            status=AIProposalStatus.PENDING,
+            programs_root=programs_root,
+        )
+    )
+    if expired_ids and not fix:
+        check = DoctorCheck(
+            "AI Proposal Queue",
+            "warn",
+            (
+                f"{len(expired_ids)} pending AI proposal(s) exceeded the "
+                f"{AI_PROPOSAL_TTL_DAYS}-day TTL: {', '.join(expired_ids)}. "
+                "Rerun with --fix to expire them."
+            ),
+            metadata={
+                "program_id": program_id,
+                "expired_ids": list(expired_ids),
+                "pending_count": len(remaining),
+                "ttl_days": AI_PROPOSAL_TTL_DAYS,
+            },
+        )
+    else:
+        check = DoctorCheck(
+            "AI Proposal Queue",
+            "ok",
+            (
+                f"Expired {len(pruned_ids)} stale AI proposal(s); "
+                f"{len(remaining)} pending."
+                if fix and pruned_ids
+                else f"{len(remaining)} pending AI proposal(s); no stale proposals found."
+            ),
+            metadata={
+                "program_id": program_id,
+                "expired_ids": list(expired_ids),
+                "pruned_ids": list(pruned_ids),
+                "pending_count": len(remaining),
+                "ttl_days": AI_PROPOSAL_TTL_DAYS,
+            },
+        )
+    return DoctorReport(edition=program_id, checks=(check,))
 
 
 def _path_is_within(path: Path, root: Path) -> bool:

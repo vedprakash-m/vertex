@@ -22,7 +22,6 @@ The 8 command sites identified in the spec are:
   6. review_full.py
   7. summarize.py
   8. synthesize.py
-  9. confirm_stages/learning_distiller.py
 
 Migration rule: each `_build_*_client` / `_build_*_extractor` / `_build_*_generator`
 helper that takes `trace_context=` must wrap its AI client construction in
@@ -62,11 +61,6 @@ MIGRATION_SITES: list[tuple[str, str, str]] = [
     ("src/commands/onboard.py", "_build_onboard_assistant", "OnboardAssistant"),
     ("src/commands/review_full.py", "_build_anticipation_client", "FallbackStructuredClient"),
     ("src/commands/report_pipeline/assemble_stage.py", "_create_ai_client", "AIClient"),
-    (
-        "src/commands/confirm_stages/learning_distiller.py",
-        "build_learning_distiller",
-        "LearningDistiller",
-    ),
 ]
 
 

@@ -32,6 +32,7 @@ _EXPECTED_BRANCH_RUNNERS = {
     "consistency": "DoctorReport",
     "checkpoints": "_run_checkpoint_doctor",
     "storage": "_run_storage_doctor",
+    "ai_proposals": "_run_ai_proposals_doctor",
     "watch_sources": "_run_watch_source_doctor",
     "catchup_log": "_run_catchup_log_doctor",
     "nudge": "DoctorReport",

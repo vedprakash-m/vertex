@@ -134,16 +134,21 @@ def get_triaged_path(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) ->
     return get_candidate_dir(program_id, programs_root=programs_root) / "triaged.jsonl"
 
 
-def _get_candidate_db_dir(program_id: str, *, programs_root: Path) -> Path:
+def _get_candidate_db_dir(
+    program_id: str, *, programs_root: Path, materialize: bool = True
+) -> Path:
     """Return the SQLite db dir for ``program_id``, initializing + migrating from JSONL on first use."""
     db_dir = get_candidate_dir(program_id, programs_root=programs_root)
     db_path = _sqls.candidate_db_path(db_dir)
-    if not db_path.exists():
+    pending_path = get_pending_path(program_id, programs_root=programs_root)
+    triaged_path = get_triaged_path(program_id, programs_root=programs_root)
+    has_legacy_state = pending_path.exists() or triaged_path.exists()
+    if not db_path.exists() and (materialize or has_legacy_state):
         _sqls.init_candidate_db(db_dir)
         _sqls.migrate_jsonl_to_sqlite(
             db_dir,
-            pending_path=get_pending_path(program_id, programs_root=programs_root),
-            triaged_path=get_triaged_path(program_id, programs_root=programs_root),
+            pending_path=pending_path,
+            triaged_path=triaged_path,
         )
     return db_dir
 

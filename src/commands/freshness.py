@@ -423,7 +423,8 @@ def generate_freshness_report(
     }
 
     loader = work_item_loader or _load_live_freshness_items
-    breaker = CircuitBreaker(state_path=_breaker_state_path(resolved_programs_root, edition_name))
+    breaker_path = _breaker_state_path(resolved_programs_root, edition_name)
+    breaker = CircuitBreaker(state_path=breaker_path)
     items, _ado_calls, stale_banner = _load_items_with_fallback(
         bundle=bundle,
         as_of=data_as_of,
@@ -431,6 +432,7 @@ def generate_freshness_report(
         previous_snapshot=previous_snapshot,
         loader=loader,
         breaker=breaker,
+        persist_success=breaker_path.exists(),
     )
     previous_notification_state = None if stale_banner is not None else load_latest_notification_state(
         edition=edition_name,
@@ -586,6 +588,7 @@ def _load_items_with_fallback(
     previous_snapshot: Snapshot | None,
     loader: FreshnessLoader,
     breaker: CircuitBreaker,
+    persist_success: bool = True,
 ) -> tuple[tuple[WorkItem, ...], int, str | None]:
     allow_request, is_probe = breaker.should_allow_request(now=as_of)
     if not allow_request:
@@ -601,7 +604,8 @@ def _load_items_with_fallback(
             return (_snapshot_to_work_items(previous_snapshot), 0, _build_stale_banner(previous_snapshot))
         raise
 
-    breaker.record_success(is_probe=is_probe, now=as_of)
+    if persist_success:
+        breaker.record_success(is_probe=is_probe, now=as_of)
     return (items, ado_calls, None)
 
 

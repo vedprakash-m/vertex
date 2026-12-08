@@ -231,7 +231,7 @@
 | External connectors | `connector_config.py`, `connector_polling.py`, `external_connector.py`, `external_dependency.py`, `connectors/` (package: `github_issues.py`, `sharepoint_lists.py`), `provider_registry.py` (`ProviderRegistry` — D-23: the legacy `CONNECTOR_REGISTRY` dict is unified here; `register_connector`/`resolve_connector`/`connector_types()` are the authoritative connector-registry paths) |
 | Infrastructure | `observability.py`, `retry.py`, `circuit_breaker.py` |
 
-**Zone B (`src/ai/`):** `_pipeline.py`, `client.py`, `llm_trace.py`, `cost_guard.py`, `context_budget.py`, `blurb_generator.py`, `exec_summary_drafter.py`, `summary_generator.py`, `anticipation_engine.py`, `draft_reviewer.py`, `edit_learner.py` (`append_evidence_correction()`, `load_evidence_corrections()` — ME-04 human-correction capture for evidence feedback loop), `learning_distiller.py`, `intent_router.py`, `onboard_assistant.py`, `setup_assistant.py`, `backfill_extractor.py`, `claim_extractor.py`, `m365_topic_router.py`, `content_extractor.py` (`ContentExtractionAgent`, `ExtractionContext` — Phase 1-4 evidence pipeline), `decision_brief_advisor.py` (LLM-as-judge per decision item), `tiered_router.py` (Tier 0→1→2 centralized router), `deployment_fallback.py`, `provider.py`, `request_router.py`, `prompt_registry.py`, `synthesizer.py`, `ai_mode.py`, `ai_stage.py`, `action_extractor.py`, `grounding.py`, `injection_detector.py`
+**Zone B (`src/ai/`):** `_pipeline.py`, `client.py`, `llm_trace.py`, `cost_guard.py`, `context_budget.py`, `blurb_generator.py`, `exec_summary_drafter.py`, `summary_generator.py`, `anticipation_engine.py`, `draft_reviewer.py`, `edit_learner.py` (`append_evidence_correction()`, `load_evidence_corrections()` — ME-04 human-correction capture for evidence feedback loop), `intent_router.py`, `onboard_assistant.py`, `setup_assistant.py`, `backfill_extractor.py`, `claim_extractor.py`, `m365_topic_router.py`, `content_extractor.py` (`ContentExtractionAgent`, `ExtractionContext` — Phase 1-4 evidence pipeline), `decision_brief_advisor.py` (LLM-as-judge per decision item), `tiered_router.py` (Tier 0→1→2 centralized router), `deployment_fallback.py`, `provider.py`, `request_router.py`, `prompt_registry.py`, `synthesizer.py`, `ai_mode.py`, `ai_stage.py`, `action_extractor.py`, `grounding.py`, `injection_detector.py`
 
 AI drafting contract note: approved `WorkstreamEvidenceBundle` inputs now include M365 evidence summaries, ADO comments, Kusto metrics, IcM signals, lookback intelligence, freshness timestamps, approved ADO telemetry summaries, approved reference-doc updates, and approved prior-issue feedback threads. `blurb_generator.py` preserves cited source refs for rendered section footnotes; `exec_summary_drafter.py` consumes the same governed context at exec altitude.
 
@@ -2070,7 +2070,7 @@ Every function also declares a minimum straight-through completion rate, a corre
 
 **Prohibitions:** No online weight update and no prompt/index self-edit. Holdout examples must never be injected as few-shot content. Every promoted proposal has a version, owner, evidence, slice results, expiry/review date, kill switch and rollback.
 
-**Legacy learning code:** `src/ai/edit_learner.py` and `src/ai/learning_distiller.py` dispositions are specified in §12. A complete retained/replaced/deleted disposition for every legacy learning path, and promotion qualification, remain open (open: RELO-W6.11, RELO-W6.8).
+**Legacy learning code:** `src/ai/edit_learner.py` is retained only for forensic compatibility; the legacy distiller and its confirm-stage adapter are deleted. Typed governed-feedback promotion qualification remains open (open: RELO-W6.8).
 
 ---
 
@@ -5831,7 +5831,6 @@ def load_latest_released_program_synthesis(program_id: str, *, programs_root: Pa
 - `draft_reviewer.py`: Three passes — data gaps, leadership questions, structural checks → `DraftReviewReport`
 - `governed_feedback_lifecycle.py`: Typed `FeedbackTelemetry`; versioned offline proposal/evaluation/approval/shadow/promotion/rollback state
 - `edit_learner.py`: Retained legacy forensic reader/writer only; no confirm writer and no AI prompt consumer
-- `learning_distiller.py`: Explicit offline proposal tooling only; never invoked by confirm and never an automatic policy writer
 - Salience refresh and intervention ranking ignore legacy edit-pattern observations; only typed event inputs remain active in those projections. `author_salience.yaml` schema 2.0 rejects older edit-derived caches as unavailable until an eligible refresh
 
 Promotion is refused unless privacy, contamination, development, frozen-holdout, digest-bound human approval and shadow results are present. Holdout examples are marked as excluded from runtime examples. Every active version carries owner, evidence, expiry/review date, kill switch and rollback plan; expired active versions are unavailable.
@@ -6859,7 +6858,7 @@ Clock injection (`datetime(2025,11,10,17,0,0,UTC)`), seeded UUIDs, sort-before-e
 | Losing context-compiler pilot/baseline path | Preregistered comparison |
 | Repeated WorkIQ discovery and duplicate provider paths | Durable enumeration path |
 | Duplicate risk normalizers and `_risk_rank` helpers | Focused-scan parity |
-| `src/ai/edit_learner.py`, `src/ai/learning_distiller.py`, `src/commands/confirm_stages/learning_distiller.py` | Characterization, privacy audit, typed-feedback parity, governed-improvement replacement |
+| `src/ai/edit_learner.py` | Forensic retention; no runtime prompt consumer |
 | `src/ai/draft_reviewer.py` (re-evaluate) | Deterministic release checks retained; offline blind/human evaluation |
 
 **Maintainability gates.**

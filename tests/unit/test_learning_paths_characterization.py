@@ -6,28 +6,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.ai.edit_learner import append_edit_patterns, build_edit_patterns, read_edit_patterns
-from src.ai.learning_distiller import LearningDistiller
-from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.feedback.trust_profile_store import _read_edit_patterns as trust_profile_read_edit_patterns
 from src.core.governed_feedback_lifecycle import FeedbackKind, load_feedback_observations
 from src.core.review_packs import StructuredFeedback, record_structured_feedback
-
-
-def _editorial_rules() -> EditorialRules:
-    return EditorialRules(
-        schema_version="1.0",
-        stale_warn_days=14,
-        stale_block_days=30,
-        banned_phrases=("as a result",),
-        banned_openings=("This week",),
-        verbosity=VerbositySettings(
-            workstream_blurb_max_sentences=3,
-            workstream_blurb_max_words=60,
-            exec_bullet_max_words=25,
-            exec_max_bullets=3,
-            scorecard_summary_max_sentences=3,
-        ),
-    )
 
 
 def test_governed_structured_feedback_uses_approved_hash_only_telemetry(tmp_path: Path) -> None:
@@ -49,15 +30,6 @@ def test_governed_structured_feedback_uses_approved_hash_only_telemetry(tmp_path
     assert observations[0].after_value.value_type == "sha256"
     assert observations[0].approved_by == "dri@example.com"
     assert not (tmp_path / "acme" / "reviews").exists()
-
-
-def test_learning_distiller_without_client_proposes_nothing_and_leaves_rules_unchanged() -> None:
-    rules = _editorial_rules()
-
-    distillation = LearningDistiller(client=None).distill(editorial_rules=rules, tracking_reports=())
-
-    assert distillation.proposals == ()
-    assert rules == _editorial_rules()
 
 
 def test_legacy_edit_patterns_have_forensic_readers_only(tmp_path: Path) -> None:

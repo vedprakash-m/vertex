@@ -318,8 +318,6 @@ def _passing_packets() -> dict[str, dict]:
         }
         for path in (
             "src/ai/edit_learner.py",
-            "src/ai/learning_distiller.py",
-            "src/commands/confirm_stages/learning_distiller.py",
         )
     ]
     packets["RELO-W6.11"] = w611
@@ -954,8 +952,6 @@ def test_traceability_and_learning_repository_links_are_checked(tmp_path: Path) 
 def test_learning_disposition_inventory_is_explicit_and_no_self_update(tmp_path: Path) -> None:
     for path in (
         "src/ai/edit_learner.py",
-        "src/ai/learning_distiller.py",
-        "src/commands/confirm_stages/learning_distiller.py",
     ):
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -965,8 +961,6 @@ def test_learning_disposition_inventory_is_explicit_and_no_self_update(tmp_path:
 
     assert {row["path"] for row in inventory["paths"]} == {
         "src/ai/edit_learner.py",
-        "src/ai/learning_distiller.py",
-        "src/commands/confirm_stages/learning_distiller.py",
     }
     assert all(not row["runtime_mutation_allowed"] for row in inventory["paths"])
     assert all(not row["runtime_prompt_consumer"] for row in inventory["paths"])
