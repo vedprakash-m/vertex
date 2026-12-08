@@ -61,3 +61,53 @@ def test_real_prd_19_4_matrix_contains_20_requirements_and_44_scenarios() -> Non
 
     assert result["coverage"]["requirements"]["total"] == 20
     assert result["coverage"]["scenarios"]["total"] == 44
+
+
+def test_text_only_scenario_mention_is_not_coverage(tmp_path: Path) -> None:
+    prd = tmp_path / "vertex-prd.md"
+    _write_synthetic_prd(prd)
+    tests_root = tmp_path / "tests"
+    tests_root.mkdir()
+    (tests_root / "test_docs.py").write_text(
+        "# RVX-T01 appears only in documentation text.\n",
+        encoding="utf-8",
+    )
+
+    result = derive(prd, repo_root=tmp_path)
+
+    scenario = next(row for row in result["scenarios"] if row["id"] == "RVX-T01")
+    assert scenario["coverage"] is False
+
+
+def test_structured_scenario_marker_is_coverage(tmp_path: Path) -> None:
+    prd = tmp_path / "vertex-prd.md"
+    _write_synthetic_prd(prd)
+    tests_root = tmp_path / "tests"
+    tests_root.mkdir()
+    (tests_root / "test_marker.py").write_text(
+        'import pytest\n\n@pytest.mark.rvx_scenario("RVX-T01")\ndef test_t01():\n    assert True\n',
+        encoding="utf-8",
+    )
+
+    result = derive(prd, repo_root=tmp_path)
+
+    scenario = next(row for row in result["scenarios"] if row["id"] == "RVX-T01")
+    assert scenario["coverage"] is True
+    assert "tests/test_marker.py" in scenario["mappings"][0]
+
+
+def test_passed_evidence_requires_pointer(tmp_path: Path) -> None:
+    prd = tmp_path / "vertex-prd.md"
+    _write_synthetic_prd(prd)
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text(
+        json.dumps({"RVX-T01": {"status": "passed"}}),
+        encoding="utf-8",
+    )
+
+    try:
+        derive(prd, repo_root=tmp_path, evidence_records=evidence)
+    except ValueError as exc:
+        assert "evidence pointer" in str(exc)
+    else:
+        raise AssertionError("passed evidence without a pointer was accepted")

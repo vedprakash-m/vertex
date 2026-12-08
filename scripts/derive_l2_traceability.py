@@ -10,6 +10,12 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FR_ROW_RE = re.compile(r"^RVX-FR-\d+$")
 T_ROW_RE = re.compile(r"^RVX-T\d+$")
+_SCENARIO_MARKER_RE = re.compile(
+    r"(?:pytest\.mark\.rvx_scenario\s*\(\s*[\"'](RVX-T\d+)[\"']"
+    r"|rvx_scenario\s*=\s*[\"'](RVX-T\d+)[\"']"
+    r"|RVX_SCENARIO\s*=\s*[\"'](RVX-T\d+)[\"'])",
+    re.IGNORECASE,
+)
 
 
 def _table_rows(content: str, header_marker: str) -> list[list[str]]:
@@ -56,11 +62,17 @@ def _parse_evidence_records(path: Path | None) -> dict[str, dict[str, str]]:
     records: dict[str, dict[str, str]] = {}
     for identifier, value in data.items():
         if isinstance(identifier, str) and isinstance(value, dict):
-            records[identifier] = {
+            record = {
                 str(key): str(entry)
                 for key, entry in value.items()
                 if entry is not None
             }
+            status = record.get("status")
+            if status not in {"passed", "failed", "deferred", "advisory", "missing"}:
+                raise ValueError(f"{identifier}: invalid evidence status {status!r}")
+            if status != "missing" and not record.get("evidence"):
+                raise ValueError(f"{identifier}: evidence pointer required for status {status}")
+            records[identifier] = record
     return records
 
 
@@ -88,8 +100,12 @@ def _repo_test_mappings(repo_root: Path) -> dict[str, list[str]]:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        for identifier in set(re.findall(r"RVX-T\d+", text)):
-            mappings.setdefault(identifier, []).append(path.relative_to(repo_root).as_posix())
+        for marker in _SCENARIO_MARKER_RE.finditer(text):
+            identifier = next((group for group in marker.groups() if group), None)
+            if identifier:
+                mappings.setdefault(identifier.upper(), []).append(
+                    path.relative_to(repo_root).as_posix()
+                )
     return mappings
 
 

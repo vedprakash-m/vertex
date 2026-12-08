@@ -122,7 +122,7 @@ def test_rvx_gate_rows_are_separate_from_relo_parent_counts(tmp_path: Path) -> N
     cards = [
         {"id": "RELO-W1.1", "status": "completed", "class": "AGENT_READY", "depends_on": []},
         {"id": "RELO-W1.2", "status": "planned", "class": "NEEDS_JUDGMENT", "depends_on": []},
-        {"id": "RVX-G1", "status": "completed", "class": "AGENT_READY", "depends_on": []},
+        {"id": "RVX-G1", "status": "planned", "class": "NEEDS_DECISION", "depends_on": [], "applicable": True},
         {"id": "RVX-G2", "status": "planned", "class": "NEEDS_DECISION", "depends_on": []},
     ]
     _write_ledger(tmp_path / "governance" / "relo-work-packages.yaml", cards)
@@ -142,3 +142,40 @@ def test_rvx_gate_rows_are_separate_from_relo_parent_counts(tmp_path: Path) -> N
         "RVX-G7",
         "RVX-G8",
     }
+
+
+def test_missing_ledger_fails_closed(tmp_path: Path) -> None:
+    try:
+        derive(tmp_path)
+    except ValueError as exc:
+        assert "relo-work-packages.yaml" in str(exc)
+    else:
+        raise AssertionError("missing ledger was treated as zero progress")
+
+
+def test_invalid_gate_status_or_missing_evidence_fails_closed(tmp_path: Path) -> None:
+    _write_ledger(
+        tmp_path / "governance" / "relo-work-packages.yaml",
+        [{"id": "RVX-G1", "status": "promoted", "applicable": True, "evidence": "tests/unit/test_l2_traceability.py", "depends_on": []}],
+    )
+
+    try:
+        derive(tmp_path)
+    except ValueError as exc:
+        assert "gate status" in str(exc)
+    else:
+        raise AssertionError("invalid gate status was accepted")
+
+
+def test_completed_gate_without_evidence_fails_closed(tmp_path: Path) -> None:
+    _write_ledger(
+        tmp_path / "governance" / "relo-work-packages.yaml",
+        [{"id": "RVX-G1", "status": "completed", "applicable": True, "depends_on": []}],
+    )
+
+    try:
+        derive(tmp_path)
+    except ValueError as exc:
+        assert "evidence pointer" in str(exc)
+    else:
+        raise AssertionError("completed gate without evidence was accepted")
