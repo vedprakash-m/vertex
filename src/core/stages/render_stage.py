@@ -353,7 +353,7 @@ class RenderStage:
             new_high_count=new_high_count,
             healthy_streak=healthy_streak,
             status_note=(
-                f"Offline - data may be stale. Using {ctx.offline_source_label}."
+                f"Offline - data may be stale as of {ctx.data_as_of.isoformat()}. Using {ctx.offline_source_label}."
                 if ctx.offline_source_label is not None
                 else None
             ),
@@ -514,7 +514,7 @@ class RenderStage:
         email_subject = title if ctx.bundle.config.executive_style else support.build_email_subject(title, health, subject_signal)
         email_preheader = support.build_email_preheader(health, health.bluf, ctx.top_items or ctx.auto_suggestions)
         offline_note = (
-            f"Offline - data may be stale. Using {ctx.offline_source_label}."
+            f"Offline - data may be stale as of {ctx.data_as_of.isoformat()}. Using {ctx.offline_source_label}."
             if ctx.offline_source_label is not None
             else ""
         )

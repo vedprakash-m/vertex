@@ -806,7 +806,6 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
                 archive_root=resolved_archive_root,
             )
             data_as_of = offline_cache.snapshot.ado_data_as_of
-            started_at = offline_cache.snapshot.ado_data_as_of
             items = _build_offline_work_items(offline_cache.snapshot)
             ado_calls = 0
             offline_source_label = offline_cache.source_label
