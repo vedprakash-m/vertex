@@ -130,29 +130,6 @@ def _invalid_copy_destinations(spec: SandboxCopySpec) -> tuple[Path, ...]:
     return tuple(dict.fromkeys(invalid))
 
 
-def _validate_source_edition(spec: SandboxCopySpec) -> None:
-    from src.core.edition_resolver import resolve_edition_paths
-
-    source = resolve_edition_paths(
-        spec.edition_id,
-        programs_root=spec.program_home.resolve().parent,
-    )
-    if source is None:
-        raise ValueError(f"Edition is unavailable in the source program home: {spec.edition_id}")
-    program_home = spec.program_home.resolve()
-    if source.program_id != spec.program_id or any(
-        not path.resolve().is_relative_to(program_home)
-        for path in (
-            source.edition_path,
-            source.program_dir,
-            source.knowledge_dir,
-            source.archive_dir,
-            source.publications_dir,
-        )
-    ):
-        raise ValueError("Source edition paths do not resolve inside the selected program home.")
-
-
 def prepare_sandbox(spec: SandboxCopySpec) -> SandboxLayout:
     invalid = _invalid_copy_destinations(spec)
     if invalid:
@@ -160,7 +137,6 @@ def prepare_sandbox(spec: SandboxCopySpec) -> SandboxLayout:
     _require_external_run_root(spec)
     if spec.issue_number < 1:
         raise ValueError("Issue number must be a positive integer.")
-    _validate_source_edition(spec)
     program_home = spec.program_home.resolve()
     fact_db = spec.fact_db.resolve()
     knowledge_root = spec.knowledge_root.resolve()
@@ -238,50 +214,84 @@ def _source_inventory(spec: SandboxCopySpec) -> dict[str, InventoryEntry]:
     return inventory
 
 
-def _resolve_sandbox_paths(
-    spec: SandboxCopySpec, layout: SandboxLayout
-) -> tuple[tuple[Path, ...], tuple[str, ...]]:
-    previous_programs_root = os.environ.get("VERTEX_PROGRAMS_ROOT")
-    previous_db_path = os.environ.get("VERTEX_DB_PATH")
-    os.environ["VERTEX_PROGRAMS_ROOT"] = str(layout.programs_root)
-    os.environ["VERTEX_DB_PATH"] = str(layout.fact_db)
-    try:
-        from src.core.edition_resolver import resolve_edition_paths
-        from src.core.reality_store import get_program_reality_db_path
+def _candidate_root(spec: SandboxCopySpec, cwd: Path | None) -> Path:
+    explicit = spec.repo_root.resolve()
+    inherited = (cwd or Path.cwd()).resolve()
+    root = explicit if (explicit / "src" / "core" / "edition_resolver.py").is_file() else inherited
+    if not (root / "src" / "core" / "edition_resolver.py").is_file():
+        raise ValueError("A Vertex code root is required for candidate path resolution.")
+    return root
 
-        resolved = resolve_edition_paths(spec.edition_id, programs_root=layout.programs_root)
-        if resolved is None:
-            raise ValueError(f"Edition is unavailable in the sandbox: {spec.edition_id}")
-        if resolved.program_id != spec.program_id:
-            raise ValueError("Resolved edition program does not match the copied program.")
-        fact_db = get_program_reality_db_path(
-            resolved.program_id,
-            programs_root=layout.programs_root,
-        )
-    finally:
-        if previous_programs_root is None:
-            os.environ.pop("VERTEX_PROGRAMS_ROOT", None)
-        else:
-            os.environ["VERTEX_PROGRAMS_ROOT"] = previous_programs_root
-        if previous_db_path is None:
-            os.environ.pop("VERTEX_DB_PATH", None)
-        else:
-            os.environ["VERTEX_DB_PATH"] = previous_db_path
 
-    issue_output = resolved.publications_dir / f"issue_{spec.issue_number:03d}"
-    resolved_paths = (
-        resolved.edition_path,
-        resolved.program_dir,
-        resolved.knowledge_dir,
-        layout.knowledge_root,
-        resolved.archive_dir,
-        resolved.publications_dir,
-        issue_output,
-        fact_db,
-        layout.run_root / "reports",
+def _probe_paths(
+    *,
+    candidate_root: Path,
+    environment: dict[str, str],
+    edition_id: str,
+    issue_number: int,
+    expected_program_id: str,
+    shared_knowledge_root: Path,
+    run_root: Path,
+) -> tuple[tuple[Path, ...], tuple[str, ...], subprocess.CompletedProcess[str]]:
+    probe = r"""
+import json
+import os
+from pathlib import Path
+from src.core.edition_resolver import resolve_edition_paths
+from src.core.reality_store import get_program_reality_db_path
+
+edition_id, program_id, issue_number = os.environ["VERTEX_SANDBOX_EDITION"], os.environ["VERTEX_SANDBOX_PROGRAM"], int(os.environ["VERTEX_SANDBOX_ISSUE"])
+programs_root = Path(os.environ["VERTEX_PROGRAMS_ROOT"])
+resolved = resolve_edition_paths(edition_id, programs_root=programs_root)
+if resolved is None:
+    raise RuntimeError("Edition is unavailable in the selected candidate workspace.")
+if resolved.program_id != program_id:
+    raise RuntimeError("Resolved edition program does not match the selected program.")
+issue_output = resolved.publications_dir / f"issue_{issue_number:03d}"
+payload = {
+    "paths": [
+        str(resolved.edition_path),
+        str(resolved.program_dir),
+        str(resolved.knowledge_dir),
+        str(Path(os.environ["VERTEX_SANDBOX_SHARED_KNOWLEDGE"])),
+        str(resolved.archive_dir),
+        str(resolved.publications_dir),
+        str(issue_output),
+        str(get_program_reality_db_path(program_id, programs_root=programs_root)),
+        str(Path(os.environ["VERTEX_SANDBOX_RUN_ROOT"]) / "reports"),
+    ],
+    "allow": f"{issue_output.as_posix()}/**",
+}
+print("__VERTEX_SANDBOX_PATHS__" + json.dumps(payload, sort_keys=True))
+"""
+    probe_environment = dict(environment)
+    probe_environment.update(
+        VERTEX_SANDBOX_EDITION=edition_id,
+        VERTEX_SANDBOX_PROGRAM=expected_program_id,
+        VERTEX_SANDBOX_ISSUE=str(issue_number),
+        VERTEX_SANDBOX_SHARED_KNOWLEDGE=str(shared_knowledge_root),
+        VERTEX_SANDBOX_RUN_ROOT=str(run_root),
+        PYTHONDONTWRITEBYTECODE="1",
     )
-    approved_pattern = f"{issue_output.relative_to(layout.run_root).as_posix()}/**"
-    return resolved_paths, (approved_pattern,)
+    completed = subprocess.run(
+        [sys.executable, "-B", "-c", probe],
+        cwd=candidate_root,
+        env=probe_environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    marker = "__VERTEX_SANDBOX_PATHS__"
+    if completed.returncode != 0 or marker not in completed.stdout:
+        return (), (), completed
+    payload = json.loads(completed.stdout.split(marker, 1)[1].strip().splitlines()[0])
+    paths = tuple(Path(value) for value in payload["paths"])
+    issue_output = Path(payload["allow"].removesuffix("/**")).resolve()
+    try:
+        relative_issue_output = issue_output.relative_to(run_root.resolve()).as_posix()
+    except ValueError:
+        return paths, (), completed
+    return paths, (f"{relative_issue_output}/**",), completed
 
 
 def _path_escapes(run_root: Path, paths: Sequence[Path]) -> tuple[Path, ...]:
@@ -338,6 +348,7 @@ def run_sandbox(
 ) -> SandboxRunResult:
     if not command:
         raise ValueError("Sandbox command must not be empty.")
+
     invalid = _invalid_copy_destinations(spec)
     if invalid:
         return SandboxRunResult(
@@ -347,16 +358,27 @@ def run_sandbox(
             path_escapes=invalid,
             protected_changes=(),
         )
-    source_before = _source_inventory(spec)
-    layout = prepare_sandbox(spec)
-    paths, approved_patterns = _resolve_sandbox_paths(spec, layout)
-    escapes = _path_escapes(layout.run_root, (*paths, *resolved_paths))
+
+    try:
+        candidate_root = _candidate_root(spec, cwd)
+    except ValueError as error:
+        return SandboxRunResult(
+            layout=_sandbox_layout(spec),
+            command_started=False,
+            returncode=2,
+            path_escapes=(),
+            protected_changes=(),
+            stderr=str(error),
+        )
+
+    layout = _sandbox_layout(spec)
+    expected_bindings = {
+        "VERTEX_PROGRAMS_ROOT": layout.programs_root.resolve(),
+        "VERTEX_DB_PATH": layout.fact_db.resolve(),
+    }
+    escapes: tuple[Path, ...] = ()
     if environment:
-        bound_paths = {
-            "VERTEX_PROGRAMS_ROOT": layout.programs_root.resolve(),
-            "VERTEX_DB_PATH": layout.fact_db.resolve(),
-        }
-        for key, expected in bound_paths.items():
+        for key, expected in expected_bindings.items():
             raw = environment.get(key)
             if raw is None:
                 continue
@@ -372,18 +394,104 @@ def run_sandbox(
             protected_changes=(),
         )
 
-    before = inventory_files(layout.run_root)
     child_environment = dict(os.environ)
     if environment:
         child_environment.update(environment)
+    python_path = child_environment.get("PYTHONPATH")
+    child_environment.update(
+        PYTHONPATH=(
+            str(candidate_root)
+            if not python_path
+            else f"{candidate_root}{os.pathsep}{python_path}"
+        ),
+        PYTHONUTF8="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    source_before = _source_inventory(spec)
+
+    source_environment = dict(child_environment)
+    source_environment.update(
+        VERTEX_PROGRAMS_ROOT=str(spec.program_home.resolve().parent),
+        VERTEX_DB_PATH=str(spec.fact_db.resolve()),
+    )
+    source_paths, _, source_probe = _probe_paths(
+        candidate_root=candidate_root,
+        environment=source_environment,
+        edition_id=spec.edition_id,
+        issue_number=spec.issue_number,
+        expected_program_id=spec.program_id,
+        shared_knowledge_root=spec.knowledge_root.resolve(),
+        run_root=layout.run_root,
+    )
+    if source_probe.returncode != 0:
+        return SandboxRunResult(
+            layout=layout,
+            command_started=False,
+            returncode=source_probe.returncode,
+            path_escapes=(),
+            protected_changes=(),
+            stdout=source_probe.stdout,
+            stderr=source_probe.stderr,
+        )
+    source_program_paths = (
+        source_paths[0],
+        source_paths[1],
+        source_paths[2],
+        *source_paths[4:7],
+    )
+    source_escapes = _path_escapes(spec.program_home.resolve(), source_program_paths)
+    if (
+        source_paths[3].resolve() != spec.knowledge_root.resolve()
+        or source_paths[7].resolve() != spec.fact_db.resolve()
+    ):
+        source_escapes = (*source_escapes, source_paths[3], source_paths[7])
+    if source_escapes:
+        return SandboxRunResult(
+            layout=layout,
+            command_started=False,
+            returncode=2,
+            path_escapes=source_escapes,
+            protected_changes=(),
+        )
+
+    layout = prepare_sandbox(spec)
     child_environment.update(
         VERTEX_PROGRAMS_ROOT=str(layout.programs_root),
         VERTEX_DB_PATH=str(layout.fact_db),
-        PYTHONUTF8="1",
     )
+    paths, approved_patterns, sandbox_probe = _probe_paths(
+        candidate_root=candidate_root,
+        environment=child_environment,
+        edition_id=spec.edition_id,
+        issue_number=spec.issue_number,
+        expected_program_id=spec.program_id,
+        shared_knowledge_root=layout.knowledge_root,
+        run_root=layout.run_root,
+    )
+    if sandbox_probe.returncode != 0:
+        return SandboxRunResult(
+            layout=layout,
+            command_started=False,
+            returncode=sandbox_probe.returncode,
+            path_escapes=(),
+            protected_changes=(),
+            stdout=sandbox_probe.stdout,
+            stderr=sandbox_probe.stderr,
+        )
+    escapes = _path_escapes(layout.run_root, (*paths, *resolved_paths))
+    if escapes:
+        return SandboxRunResult(
+            layout=layout,
+            command_started=False,
+            returncode=2,
+            path_escapes=escapes,
+            protected_changes=(),
+        )
+
+    before = inventory_files(layout.run_root)
     completed = subprocess.run(
         list(command),
-        cwd=cwd,
+        cwd=candidate_root,
         env=child_environment,
         capture_output=True,
         text=True,
