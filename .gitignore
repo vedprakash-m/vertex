@@ -14,6 +14,7 @@ build/
 # Tool state directories (local-only; contain workspace paths and session state)
 .antigravitycli/
 .vertex/
+.rollback_sandbox/
 .codex/
 .agents/
 .claude/
