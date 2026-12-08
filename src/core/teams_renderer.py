@@ -6,7 +6,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFo
 
 from src.core.exceptions import RenderError
 from src.core.html_renderer import REPORTS_ROOT, TEMPLATES_ROOT, RenderContext, build_render_payload
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS
+from src.core.jinja_filters import configure_jinja_environment
 
 
 class TeamsRenderer:
@@ -24,8 +24,7 @@ class TeamsRenderer:
             lstrip_blocks=False,
             undefined=StrictUndefined,
         )
-        self.environment.filters.update(JINJA_FILTERS)
-        self.environment.globals.update(JINJA_GLOBALS)
+        configure_jinja_environment(self.environment)
 
     def render(self, context: RenderContext) -> str:
         return self.render_template("base.teams.j2", **build_render_payload(context))
