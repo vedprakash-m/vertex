@@ -44,7 +44,7 @@
       </table>
       {% endif %}
       {% include "partials/milestone_rows.j2" %}
-      {% set summary_text = report.exec_summary_text | replace('\r\n', '\n') | replace('<!-- state -->', '\n\n') %}
+      {% set summary_text = report.exec_summary_text | strip_state_marker %}
       {% for paragraph in summary_text.split('\n\n') %}
       {% set paragraph_text = paragraph.strip() %}
       {% if paragraph_text %}
