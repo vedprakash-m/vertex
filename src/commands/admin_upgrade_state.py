@@ -50,8 +50,7 @@ def upgrade_state_command(
 ) -> None:
     if dry_run and apply:
         raise typer.BadParameter("Use either --dry-run or --apply, not both.")
-    # Match the sibling `migrate-legacy-state` default: no flag means apply.
-    do_apply = apply or not dry_run
+    do_apply = apply
 
     artifacts = run_upgrade_state(
         program_id=program,

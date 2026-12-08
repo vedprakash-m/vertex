@@ -6,7 +6,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from cli import app
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.models import ConfirmedDimension, EditionType, RunManifest, RiskLevel, Snapshot, SnapshotItem
 from src.core.semantic_index import get_semantic_index_path, load_semantic_index_state
 

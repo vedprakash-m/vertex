@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "cycle_id": "cycle-001",
+  "program_id": "acme",
+  "metrics": [
+    {
+      "metric_id": "om1_hallucination_rate",
+      "confidence": "unavailable",
+      "value": null,
+      "unit": null,
+      "detail": "Synthetic fixture: no published-fact grounding evidence is available.",
+      "evidence_refs": []
+    },
+    {
+      "metric_id": "om2_duplicate_entities",
+      "confidence": "unavailable",
+      "value": null,
+      "unit": null,
+      "detail": "Synthetic fixture: provider-correlated duplicate outcomes are not available.",
+      "evidence_refs": []
+    },
+    {
+      "metric_id": "om4_audit_coverage",
+      "confidence": "unavailable",
+      "value": null,
+      "unit": null,
+      "detail": "Synthetic fixture: no consumed AI run receipts are present.",
+      "evidence_refs": []
+    },
+    {
+      "metric_id": "om5_operator_friction",
+      "confidence": "unavailable",
+      "value": null,
+      "unit": null,
+      "detail": "Synthetic fixture: no pre-registered timing protocol exists.",
+      "evidence_refs": []
+    }
+  ]
+}

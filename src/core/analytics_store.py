@@ -1286,7 +1286,7 @@ def _decision_rows_as_of(
         program_id,
         edition_id,
         issue_number,
-        archive_root=programs_root,
+        programs_root=programs_root,
     )
     if snapshot is not None:
         context_rows = _decision_rows_from_context_snapshot(snapshot, issue_number=issue_number, as_of=as_of)

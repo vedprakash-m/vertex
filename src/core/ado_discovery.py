@@ -14,7 +14,7 @@ from src.core.ado_saved_query_helpers import append_wiql_clause as _append_wiql_
 from src.core.ado_saved_query_helpers import extract_saved_query_wiql as _extract_saved_query_wiql
 from src.core.config_loader import PROGRAMS_ROOT
 from src.core.exceptions import QueryError, WIQLResponseError
-from src.core.failure_taxonomy import safe_failure_suffix
+from src.core.failure_taxonomy import FailureCategory, classify_exception, safe_failure_suffix
 from src.core.integration_types import (
     ChannelConfig,
     ChannelRegistration,
@@ -29,6 +29,8 @@ from src.core.integration_types import (
     RegistrationStatus,
     RelationKind,
     RelationTargetKind,
+    RelationTraversalOutcome,
+    RelationTraversalStatus,
     ScopeStatus,
     ScopeStatusKind,
     WIQLPaginationOutcome,
@@ -854,11 +856,14 @@ def _tag_clause(tag: str) -> str:
 # FR-SG-29: Graph-based scope expansion
 # ---------------------------------------------------------------------------
 
-# Scope expansion follows children, related items, and both dependency directions.
-# Provider names and aliases are classified only by ado_relations' inventory.
+# Scope expansion follows children, related, affects, duplicate and both
+# dependency directions. Provider names and aliases are classified only by
+# ado_relations' inventory.
 _LINKED_RELATION_KINDS: frozenset[RelationKind] = frozenset({
     RelationKind.HIERARCHY_PARENT,
     RelationKind.RELATED,
+    RelationKind.AFFECTS,
+    RelationKind.DUPLICATE,
     RelationKind.PREDECESSOR,
     RelationKind.SUCCESSOR,
 })
@@ -875,11 +880,13 @@ class LinkedItemExpansionResult:
     external link riding one of those relation types) is no longer silently
     dropped with zero trace -- it is counted here so a caller can see it was
     encountered and skipped, not simply absent. ``errors`` reports quarantined
-    unknown relation types without adding their targets to ``linked_ids``."""
+    relation types and provider failures without presenting them as a complete
+    empty graph."""
 
     linked_ids: frozenset[int]
     external_target_count: int
     errors: tuple[IntegrationError, ...] = ()
+    outcomes: tuple[RelationTraversalOutcome, ...] = ()
 
 
 def expand_with_linked_items(
@@ -888,37 +895,103 @@ def expand_with_linked_items(
     *,
     max_depth: int = 1,
 ) -> LinkedItemExpansionResult:
-    """Return work-item IDs linked by child, related, or either dependency direction.
+    """Return work-item IDs linked by supported graph relation kinds.
 
     Only performs one hop by default (max_depth=1) to avoid unbounded traversal.
     ``linked_ids`` contains ONLY the new IDs that were not in seed_ids.
-    Silently suppresses errors for individual items so a partial fetch does not
-    abort the gather pipeline.
+    Provider failures remain non-fatal, but are surfaced per seed through
+    ``outcomes`` and ``errors`` instead of becoming an apparently complete
+    empty graph.
     """
     if not seed_ids or max_depth < 1:
-        return LinkedItemExpansionResult(linked_ids=frozenset(), external_target_count=0)
+        return LinkedItemExpansionResult(
+            linked_ids=frozenset(),
+            external_target_count=0,
+            outcomes=tuple(
+                RelationTraversalOutcome(
+                    seed_id=seed_id,
+                    status=RelationTraversalStatus.COMPLETE,
+                )
+                for seed_id in sorted(seed_ids)
+            ),
+        )
 
     discovered: set[int] = set()
     external_target_count = 0
     errors: list[IntegrationError] = []
     frontier: frozenset[int] = seed_ids
+    origins_by_item = {seed_id: {seed_id} for seed_id in seed_ids}
+    permission_denied_seeds: set[int] = set()
+    unresolved_by_seed: dict[int, set[int]] = {seed_id: set() for seed_id in seed_ids}
 
     for _ in range(max_depth):
         if not frontier:
             break
         try:
             relation_items = client.get_work_item_relations(list(frontier))
-        except Exception:  # noqa: BLE001 – partial failure is acceptable
+        except Exception as exc:  # noqa: BLE001 – partial failure is surfaced below
+            classification = classify_exception(exc)
+            for item_id in sorted(frontier):
+                seed_ids_for_item = origins_by_item.get(item_id, {item_id})
+                if classification.category is FailureCategory.PERMISSION:
+                    permission_denied_seeds.update(seed_ids_for_item)
+                for seed_id in seed_ids_for_item:
+                    unresolved_by_seed[seed_id].add(item_id)
+                errors.append(IntegrationError(
+                    source="ado",
+                    stage="linked_item_expansion",
+                    message=(
+                        "Relation fetch denied by provider."
+                        if classification.category is FailureCategory.PERMISSION
+                        else "Relation fetch unresolved; provider did not return a traversal result."
+                    ),
+                    retryable=classification.retryable,
+                    operator_action=classification.next_command,
+                    ref_id=str(item_id),
+                    ref_kind="work_item",
+                    failure_category=classification.category,
+                ))
             break
 
+        returned_ids = {
+            int(item["id"])
+            for item in relation_items
+            if isinstance(item, dict)
+            and not isinstance(item.get("id"), bool)
+            and isinstance(item.get("id"), int)
+        }
+        for item_id in sorted(frontier - returned_ids):
+            for seed_id in origins_by_item.get(item_id, {item_id}):
+                unresolved_by_seed[seed_id].add(item_id)
+            errors.append(IntegrationError(
+                source="ado",
+                stage="linked_item_expansion",
+                message="Relation target omitted from provider response.",
+                retryable=True,
+                operator_action="Retry relation discovery; compare provider scope and requested work-item IDs.",
+                ref_id=str(item_id),
+                ref_kind="work_item",
+                failure_category=FailureCategory.UNKNOWN,
+            ))
+
         new_ids: set[int] = set()
-        relations = parse_relations_payload(relation_items)
+        relations = parse_relations_payload(
+            item
+            for item in relation_items
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), int)
+            and not isinstance(item.get("id"), bool)
+            and int(item["id"]) in frontier
+        )
         errors.extend(relation_quarantine_errors(relations))
         for relation in relations:
             if relation.relation_kind not in _LINKED_RELATION_KINDS:
                 continue
             if relation.target_kind is RelationTargetKind.WORK_ITEM:
                 linked_id = int(relation.target_id)
+                origins_by_item.setdefault(linked_id, set()).update(
+                    origins_by_item.get(relation.source_work_item_id, {relation.source_work_item_id})
+                )
                 if linked_id not in seed_ids and linked_id not in discovered:
                     new_ids.add(linked_id)
             else:
@@ -931,4 +1004,18 @@ def expand_with_linked_items(
         linked_ids=frozenset(discovered),
         external_target_count=external_target_count,
         errors=tuple(errors),
+        outcomes=tuple(
+            RelationTraversalOutcome(
+                seed_id=seed_id,
+                status=(
+                    RelationTraversalStatus.PERMISSION_DENIED
+                    if seed_id in permission_denied_seeds
+                    else RelationTraversalStatus.UNRESOLVED
+                    if unresolved_by_seed[seed_id]
+                    else RelationTraversalStatus.COMPLETE
+                ),
+                unresolved_target_ids=tuple(sorted(unresolved_by_seed[seed_id])),
+            )
+            for seed_id in sorted(seed_ids)
+        ),
     )

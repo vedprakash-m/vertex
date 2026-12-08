@@ -8,6 +8,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-08 — Complete RELO-W1.2 context overflow and telemetry: preserve merged provenance on deduplicated spans, safely compress repeated required text, split overflowing batches by stable item ID, emit the `context_required_overflow` terminal reason when required evidence still cannot fit, and persist compiler measurements. Tier-decision sink failures now append durable degraded-health records, raise run alerts and disqualify surviving same-window efficiency ratios (§12.1b, §12.2a).
 - Last updated: 2026-11-30 — Backfilled durable contracts from the retired RELO and launch specifications (ADR-0021): §1.5 planes; §2.12 run-evidence, verdict, actuation and governed-learning models; §3.4b, §5.4—§5.7 source truth; §4.7—§4.11, §6.8—§6.15 program truth, knowledge and feedback; §9.17.1 effectively-once actuation; §9.18—§9.21; §10.8 program-home ownership; §11.7 scheduled runtime; §12.1c structured feature runner; §15.4; §16.6 measurement; §17.4 deletion ratchets. Unimplemented items are tagged with their open ledger card.
 - Last updated: 2026-11-29 — §10: repository-backed homes for operating programs (owner decision) and the canonical fact-database root contract after removing 27 bare `programs_root.parent` fact `db_root` call sites; §3.4a: saved-query `WorkItemLinks` scope qualification and the versioned relation inventory (backfilled from the archived operational-compatibility spec).
 - Last updated: 2026-11-21 — Persist fallback-chain feature/run/deployment scope with conservative cost holds and expose a read-only cross-restart recovery snapshot. Released-result caches now retain durable cache-key, feature and principal revocations, refuse post-verification row replacement, and preserve existing explicit one-row eviction semantics (§12.1a, §12.5).
@@ -222,7 +223,7 @@
 | ADO write-back | `ado_proposal.py`, `ado_reconcile.py`, `ado_status.py` |
 | Agent protocols | `agents/_base.py` |
 | M365 Discovery | `m365_router_interface.py`, `keyword_topic_router.py`, `m365_registry_store.py`, `m365_signal_corpus.py`, `m365_discovery_support.py`, `discovery_intent.py`, `source_candidate_store.py`, `discovery_resolution.py`, `source_intent_audit.py` |
-| Integration (UIL) | `integration_types.py`, `integration_protocol.py`, `channel_registry_store.py`, `channel_wiring.py`, `ado_discovery.py`, `ado_hydration.py`, `ado_signal_extractor.py`, `teams_discovery.py`, `teams_hydration.py`, `teams_signal_extractor.py`, `kusto_discovery.py`, `kusto_hydration.py`, `kusto_signal_extractor.py`, `icm_discovery.py`, `icm_hydration.py`, `icm_signal_extractor.py` |
+| Integration (UIL) | `integration_types.py`, `integration_protocol.py`, `channel_registry_store.py`, `channel_wiring.py`, `ado_discovery.py`, `ado_hydration.py`, `ado_signal_extractor.py`, `kusto_discovery.py`, `kusto_hydration.py`, `kusto_signal_extractor.py` |
 | Context maturity | `program_context.py`, `context_snapshot_store.py`, `plane1_changelog.py`, `context_gap_store.py`, `staleness_check.py` |
 | Hint engine & governance | `ado_narrative_hint_engine.py`, `exec_summary_diff_engine.py`, `ado_pr_client.py`, `engms_signal_extractor.py` |
 | Signal fidelity & fact layer | `program_fact_store.py` (also Stores), `chronicle.py`, `checkpoint_store.py`, `source_health.py`, `signal_ranking.py`, `maturity_engine.py`, `conversion_fidelity.py`, `measurement_spine.py`, `entity_resolution.py`, `review_packs.py`, `cold_start_accelerator.py` |
@@ -234,7 +235,7 @@
 
 AI drafting contract note: approved `WorkstreamEvidenceBundle` inputs now include M365 evidence summaries, ADO comments, Kusto metrics, IcM signals, lookback intelligence, freshness timestamps, approved ADO telemetry summaries, approved reference-doc updates, and approved prior-issue feedback threads. `blurb_generator.py` preserves cited source refs for rendered section footnotes; `exec_summary_drafter.py` consumes the same governed context at exec altitude.
 
-**Zone C (`src/m365/`):** `agency_bridge.py`, `ado_writer.py`, `enricher.py`, `backfill_m365.py`, `graph_mail_client.py`, `graph_calendar_client.py`, `graph_send_client.py`, `teams_reader.py`, `transcript_reader.py`, `local_kb_reader.py` (`read_local_kb_enrichments` — KB enrichment for evidence pipeline), `icm_client.py`, `adaptive_card_renderer.py`, `workiq_ask_support.py`, `workiq_calendar_discovery.py`, `workiq_mail_discovery.py`, `email_discovery.py`, `email_hydration.py`, `registry_id_discovery.py`, `series_id_resolver.py`, `discovery_diagnostics.py`, `autonomous_registry_discovery.py`, `teams_webhook_client.py`
+**Zone C (`src/m365/`):** `agency_bridge.py`, `ado_writer.py`, `enricher.py`, `backfill_m365.py`, `graph_mail_client.py`, `graph_calendar_client.py`, `graph_send_client.py`, `teams_reader.py`, `teams_discovery.py`, `teams_hydration.py`, `transcript_reader.py`, `local_kb_reader.py` (`read_local_kb_enrichments` — KB enrichment for evidence pipeline), `icm_client.py`, `icm_discovery.py`, `icm_hydration.py`, `adaptive_card_renderer.py`, `workiq_ask_support.py`, `workiq_calendar_discovery.py`, `workiq_mail_discovery.py`, `email_discovery.py`, `email_hydration.py`, `registry_id_discovery.py`, `series_id_resolver.py`, `discovery_diagnostics.py`, `autonomous_registry_discovery.py`, `teams_webhook_client.py`. Zone A retains typed extractors/projections such as `teams_signal_extractor.py` and `icm_signal_extractor.py`.
 
 ### 1.3 Key Structural Properties
 
@@ -402,6 +403,7 @@ All value objects use `@dataclass(frozen=True, slots=True)` unless mutation is r
 
 ```python
 class RiskLevel(EnumParserMixin, str, Enum):
+    BLOCKED = "blocked"
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
@@ -471,7 +473,7 @@ class Comment:
     created_date: datetime
     text: str
 
-@dataclass(slots=True)  # Mutable — enriched post-fetch
+@dataclass(frozen=True, slots=True)
 class WorkItem:
     id: int; type: str; title: str; state: str
     assigned_to: str | None; assigned_to_email: str | None
@@ -482,14 +484,21 @@ class WorkItem:
     fetched_at: datetime
 ```
 
+`WorkItem` is a frozen, slotted post-fetch value object. Its nested `list` and
+`dict` fields remain intentionally mutable to support enrichment after fetch;
+replacement of the containing object uses `dataclasses.replace(...)`. This
+preserves field-level immutability at the work-item boundary without claiming
+deep immutability of its nested containers.
+
 ### 2.3 Evidence & Attribution
 
 ```python
 @dataclass(frozen=True, slots=True)
 class Enrichment:
-    source: Literal["mail", "transcript", "teams_chat", "calendar"]
-    source_id: str; author: str; timestamp: datetime
+    source: Literal["mail", "transcript", "teams_chat", "calendar", "local_kb"]
+    source_id: str; author: str; timestamp: datetime | None
     excerpt: str; permalink: str | None
+    body_text: str | None = None
 
 @dataclass(frozen=True, slots=True)
 class EvidencePacket:
@@ -585,6 +594,11 @@ class RunManifest:
     ado_calls: int; ai_calls: int; ai_cost_usd: float
     freshness_summary: dict[str, int]
     qg_results: dict[str, bool]; git_sha: str | None
+    ai_cost_by_model: dict[str, float]
+    notes: tuple[str, ...]
+    metadata: dict[str, Any]
+    gather_run_id: str | None
+    gather_run_hash: str | None
 ```
 
 ### 2.7 V2 Signal Models (`src/core/models_v2.py`)
@@ -598,13 +612,10 @@ class Signal:
     program_id: str
     workstream_id: str | None
     entity_refs: tuple[str, ...]  # Format: ("WI:<work_item_id>", "P:<person_id>")
-    text: str                # ≤500 chars, PII-scrubbed
+    text: str                # 4000 chars for WorkIQ/M365-derived sources; 500 otherwise
     raw_ref: str | None      # Opaque source reference
     confidence: Confidence
-    metadata: SignalMetadata | None
-
-# Typed metadata discriminated by source:
-SignalMetadata = ADOFieldChangeMetadata | KustoMetadata | WorkIQMetadata | IcMMetadata | dict
+    metadata: dict[str, Any] | None
 
 @dataclass(frozen=True, slots=True)
 class SignalReviewDecision:
@@ -614,10 +625,12 @@ class SignalReviewDecision:
 
 @dataclass(frozen=True, slots=True)
 class SignalUsageMarker:
+    signal_id: str
+    issue_number: int
+    edition_id: str
+    manifest_id: str
+    used_at: datetime
     record_type: Literal["usage_marker"] = "usage_marker"
-    signal_id: str; event_type: Literal["used_in_issue"]
-    edition_id: str; issue_number: int
-    confirmed_at: datetime; manifest_id: str
 
 @dataclass(frozen=True, slots=True)
 class TrajectoryPoint:
@@ -626,37 +639,92 @@ class TrajectoryPoint:
     area_path: str; tags: tuple[str, ...] = ()
 ```
 
+`is_m365_source(source)` normalizes the runtime source with `source.lower()`
+and selects the three 4000-character namespaces `workiq`, `teams` and
+`transcript`: an exact match or a slash-delimited descendant
+(`<namespace>/...`) qualifies. Every other source is limited to 500
+characters, including `m365/meeting_transcript`, `calendar`, `email`,
+`engms`, `lt_deck` and `sharepoint`. The persisted
+`reports/schemas/signal.schema.json` rule matches the same exact-or-descendant
+namespace shape case-insensitively with an explicit character-class pattern.
+Both runtime and persisted validation reject text above the selected cap.
+`Signal.__post_init__` raises `ValueError` above the selected limit, and
+the schema applies the corresponding literal `if`/`then`/`else` constraint.
+PII scrubbing remains mandatory through the existing admission pipeline; the
+higher content-source cap does not permit raw or un-scrubbed text.
+
 ### 2.8 V2 Program Models
 
 ```python
 @dataclass(frozen=True, slots=True)
 class Program:
-    id: str; name: str; mission: str; current_phase: str
-    pillars: tuple[str, ...]; key_dependencies: tuple[Dependency, ...]
-    glossary: dict[str, str]; writing_style: WritingStyle
-    tone_calibration: ToneCalibration
+    schema_version: str; id: str; name: str
+    chapter_namespace: str | None
+    maturity_level: int
+    objective: str | None; mission: str | None; current_phase: str | None
+    pillars: tuple[str, ...]
+    glossary: dict[str, str] | None
+    writing_style: WritingStyle | None
+    tone_calibration: ToneCalibration | None
     leadership_readers: tuple[LeadershipReader, ...]
-    recurring_themes: tuple[str, ...]
-    ado: ADOConfig; ai: AIConfig | None = None
+    key_dependencies: tuple[LegacyDependency, ...]
+    author_defaults: AuthorConfig | None
+    distribution_defaults: DistributionConfig | None
+    ado: ADOConfig | None
+    ai: AIConfig | None = None
     kusto: KustoConfig | None = None; m365: M365Config | None = None
+    source_confidence_order: tuple[str, ...]
+    storage_backend: str
+    expected_gather_cadence_hours: float | None
+    golden_queries: tuple[str, ...]
+    min_channel_completeness_pct: int
+    backfill_max_days: int
+    gather: GatherActivationConfig
+    knowledge_scopes: tuple[str, ...]
 
 @dataclass(frozen=True, slots=True)
 class Workstream:
     id: str; name: str; aliases: tuple[str, ...]
-    description: str; why_it_matters: str
-    area_paths: tuple[str, ...]; team_ids: tuple[str, ...]
-    pm_owner: str; eng_owner: str | None; alternate: str | None
-    style_note: str; leadership_sensitivity: Literal["high", "medium", "low"]
-    status: Literal["active", "dormant", "closed"]
+    description: str | None; why_it_matters: str | None
+    area_paths: tuple[str, ...]
+    ado_team: str | None
+    ado_pipeline_ids: tuple[str, ...]; ado_repository_ids: tuple[str, ...]
+    pm_owner: str | None; eng_owner: str | None; accountable_owner: str | None
+    responsible_owners: tuple[str, ...]; dri_email: str | None
+    alternate_owner: str | None
+    always_notify: tuple[str, ...]
+    history_summary: str | None; leadership_sensitivity: str | None
+    current_blocker: str | None
     ado_saved_query_ids: tuple[str, ...] = ()
     signal_sources: WorkstreamSignalSources | None = None
+    accountable_email: str | None = None
+    consulted_owners: tuple[str, ...] = ()
+    informed_owners: tuple[str, ...] = ()
+    last_reviewed_date: date | None = None
+    owner_person_id: str | None = None
+    status: str = "active"
 
 @dataclass(frozen=True, slots=True)
 class EditionConfig:
-    id: str; program_id: str; name: str
-    type: EditionType; altitude: str
-    cadence: Literal["daily", "weekly", "biweekly", "monthly", "quarterly", "ad-hoc"]
-    # ... (see PRD §8.1 for full field list)
+    schema_version: str
+    id: str; program_id: str; name: str; type: str; altitude: str; cadence: str
+    send_day: str | None; send_time_local: str | None; timezone: str | None
+    author: AuthorConfig | None; distribution: DistributionConfig | None
+    ado: dict[str, Any] | None; ai: dict[str, Any] | None
+    kusto: dict[str, Any] | None; m365: dict[str, Any] | None
+    workstream_filter: WorkstreamFilter | None
+    brand_name: str | None; brand_header_url: str | None; scope_note: str | None
+    scorecard_sort: str = "risk_desc"
+    scorecard_plain_text_only: bool = False
+    layout_mode: str = "dashboard"
+    cadence_note: dict[str, str] | None = None
+    ado_fetch_timeout_seconds: int | None = None
+    forecast_enabled: bool = False
+    mobile_safe_scorecards: str | None = None
+    type_scale_v2: bool = False
+    executive_style: bool = False
+    calibration_pilot: bool = False
+    audience_scope_ids: tuple[str, ...] = ()
 ```
 
 Altitude values are open-vocabulary strings used by templates to choose section depth, such as `helicopter` (weekly tactical), `satellite` (LT/quarterly strategic), and `street` (daily/nudge ground-level). Programs may introduce additional values; `doctor --ids` validates only that the value is non-empty.
@@ -710,13 +778,17 @@ class HygieneItem:
     workstream_id: str | None
 
 @dataclass(frozen=True, slots=True)
-class WorkstreamCoverageAlert:
-    workstream_id: str
-    workstream_name: str
-    active_item_count: int
-    min_required: int
-    workstream_lead_alias: str | None
-    workstream_lead_email: str | None
+class HygieneCoverageAlert:
+    recipient_alias: str
+    recipient_email: str
+    recipient_display_name: str
+    total_items: int
+    items_missing_multiple_fields: int
+    required_fields: tuple[str, ...]
+    observed_ratio: float
+    threshold_ratio: float
+    summary_text: str
+    confidence: Confidence
 
 class SectionRevisionStatus(EnumParserMixin, str, Enum):
     PENDING = "pending"
@@ -821,12 +893,12 @@ class VitalityAggregate:
 ### 2.10a Context Maturity Models (`src/core/program_context.py`, `src/core/context_snapshot_store.py`, `src/core/context_gap_store.py`)
 
 ```python
-class ContextMaturityLevel(int, Enum):
-    L0_CRITICAL = 0    # Critical invariant errors — unusable
-    L1_ERRORS   = 1    # Schema/structure errors — degraded
-    L2_GAPS     = 2    # Critical context gaps — quality impacted
-    L3_WARNINGS = 3    # Non-critical warnings — reduced accuracy
-    L4_HEALTHY  = 4    # Zero errors and critical warnings
+class MaturityLevel(int, Enum):
+    L0 = 0  # Skeleton
+    L1 = 1  # Structural
+    L2 = 2  # Operational
+    L3 = 3  # Intelligent
+    L4 = 4  # Self-Sustaining
 
 @dataclass(frozen=True, slots=True)
 class StalenessFlag:
@@ -848,7 +920,7 @@ class InvariantViolation:
 @dataclass(frozen=True, slots=True)
 class ProgramContext:
     program_id: str
-    maturity_level: ContextMaturityLevel
+    maturity_level: MaturityLevel
     invariant_violations: tuple[InvariantViolation, ...]
     staleness_flags: tuple[StalenessFlag, ...]  # only non-ok entries
 
@@ -862,7 +934,7 @@ class ContextSnapshot:
     workstreams: tuple[dict, ...]  # serialized Workstream snapshots
     decisions: tuple[dict, ...]   # serialized DecisionEntry snapshots
     plane1_change_count_since_prior: int  # Plane 1 changes since prior confirm
-    context_maturity_level: int = 0  # ContextMaturityLevel.value
+    context_maturity_level: int = 0  # MaturityLevel.value
 
 @dataclass(frozen=True, slots=True)
 class ContextGapRecord:
@@ -1253,10 +1325,18 @@ An exemption is a durable, versioned record, not a boolean flag: exemption ID, e
 ### 3.1 Authentication (`src/core/ado_client.py`)
 
 **Auth waterfall** (first success wins):
-1. PAT from environment variable (`ADO_PAT` by default)
-2. `DefaultAzureCredential` (if `azure-identity` installed)
-3. `AzureCliCredential` (if `azure-identity` installed)
-4. Raise `AuthError`
+
+1. When `VERTEX_ADO_AUTH_MODE=pat`, use `ADO_PAT` (or the configured PAT
+   environment variable) and fail if it is absent; do not fall through.
+2. When `VERTEX_ADO_AUTH_MODE=azure-cli`, use `AzureCliCredential` and fail if
+   it cannot acquire an ADO token; do not fall through.
+3. With no explicit mode, try `AzureCliCredential`, then
+   `DefaultAzureCredential` (when `azure-identity` is installed), then PAT from
+   the configured environment variable.
+4. Raise `AuthError` if no credential succeeds.
+
+`VERTEX_ADO_AUTH_MODE` accepts only `pat` or `azure-cli`; any other nonempty
+value fails before credential selection.
 
 The `auth_method` attribute records which method succeeded.
 
@@ -1301,7 +1381,8 @@ def build_odata_filter(
 | `GET /_apis/wit/workItems/{id}/comments?api-version=7.1-preview.4` | Discussion comments |
 | `POST /_apis/wit/workItemsBatch?api-version=7.1` (≤200 IDs) | Batch field expansion |
 
-REST enrichment batches revisions by chunks of 50 items.
+REST enrichment batches work items in chunks of 200; revision/comment detail is
+bounded independently by the shared pagination page cap.
 
 ### 3.4a Saved-Query Scope and Relation Inventory
 
@@ -1313,11 +1394,11 @@ REST enrichment batches revisions by chunks of 50 items.
 
 | Rule | Requirement |
 |---|---|
-| Target identity | A target title must never be inferred from relation display metadata; a target's title comes only from hydrating that target. Relation attributes are preserved separately from target fields. (open: RELO-W2.1) |
+| Target identity | A target title must never be inferred from relation display metadata; a target's title comes only from hydrating that target. Relation attributes are preserved separately from target fields. |
 | Unsupported relations | Unknown, new or unsupported relation names stay visible as quarantined evidence and are never traversed or counted as dependencies. |
 | Relation-type inventory | The reviewed name set is versioned (`KNOWN_RELATION_TYPES_VERSION`). Captured fixtures prove known payload behavior only; promotion of the inventory requires fixtures **plus** enumeration of the provider's relation-types metadata from each pilot program's ADO projects. (open: RELO-W2.1) |
-| Linked-target hydration | Newly reached work-item targets are batch-hydrated through ordinary discovery (`expand_with_linked_items`), following children, related links and both dependency directions under explicit depth/node/edge budgets (`traverse_relations`). |
-| Traversal outcome | Traversal reports `complete`, `truncated`, `permission_denied` and unresolved-target details per seed; a relation-fetch failure must not be silently reduced to an empty link set. Cross-team/workstream ownership of each endpoint and a stable edge identity with its evidence are preserved. (open: RELO-W2.2) |
+| Linked-target hydration | Newly reached work-item targets are batch-hydrated through ordinary discovery (`expand_with_linked_items`), following hierarchy parents/children, related, affects, duplicate and both dependency directions under explicit depth/node/edge budgets (`traverse_relations`). |
+| Traversal outcome | Traversal reports `complete`, `truncated`, `permission_denied` or `unresolved` per seed and retains unresolved target IDs. Provider denials, omissions and failures become explicit integration errors; they are not silently reduced to an empty link set. Cross-team/workstream ownership of each endpoint and a stable edge identity with its evidence are preserved. |
 
 ### 3.4b ADO rich hydration tiers and subresource positions
 
@@ -1346,8 +1427,8 @@ Each subresource (item, revisions, comments, relations, attachment metadata) kee
 
 ### 3.5 Retry & Circuit Breaker
 
-- **Retryable:** 429, 5xx, `ConnectionError` → exponential backoff `0.5s · 2^n + jitter(0..0.3)`, max 5 attempts
-- **Retry-After header:** Honored when present
+- **Read retries:** `urllib3.util.retry.Retry(total=5, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET", "POST"), respect_retry_after_header=True)`. The read session retries safe GET and read-only WIQL/batch POST requests and honors `Retry-After`; no explicit jitter is configured.
+- **Mutation retries:** the mutation session uses `max_retries=0`. On a 429, `ADOWriter` honors `Retry-After` once as a delay, then fails closed without retrying the write.
 - **Per-call timeout:** Configurable (default 30s)
 - **Circuit breaker** (`src/core/circuit_breaker.py`): file-backed state (`CLOSED` → `OPEN` → `HALF_OPEN`). Opens after `failure_threshold` consecutive failures; recovers after `recovery_timeout`.
 
@@ -1428,7 +1509,9 @@ Compact aggregates become evidence; raw tables are investigation-only and do not
 ### 4.1 Delta Engine (`src/core/delta_engine.py`)
 
 ```python
-TERMINAL_STATES = {"closed", "done", "resolved", "completed", "removed", "cut"}
+TERMINAL_WORK_ITEM_STATES = {
+    "closed", "done", "resolved", "completed", "removed", "cut",
+}
 
 def build_deltas(
     current_items: tuple[WorkItem, ...] | list[WorkItem],
@@ -1436,7 +1519,7 @@ def build_deltas(
     issue_number: int,
     previous_issue_number: int | None,
     evidence_by_item: dict[int, EvidencePacket] | None = None,
-    terminal_states: tuple[str, ...] = tuple(sorted(TERMINAL_STATES)),
+    terminal_states: tuple[str, ...] = tuple(sorted(TERMINAL_WORK_ITEM_STATES)),
 ) -> DeltaSet
 ```
 
@@ -1471,12 +1554,16 @@ def build_evidence(
 | Revisions AND comments in window | `HIGH` | `TIER1` |
 | Revisions OR comments (one present) | `MEDIUM` | `TIER1` |
 | Only enrichments | `LOW` | `TIER3` |
+| Parsed `changed_date` evidence in window, without revisions/comments/enrichments | `LOW` | `TIER3` |
 | Nothing in window | `NONE` | `TIER3` |
 
 ### 4.3 Scorecard Engine (`src/core/scorecard_engine.py`)
 
 ```python
-_RISK_PRIORITY = {HIGH: 5, MEDIUM: 4, UNKNOWN: 3, LOW: 2, DONE: 1}
+_RISK_PRIORITY = {
+    BLOCKED: 6, HIGH: 5, MEDIUM: 4, UNKNOWN: 3,
+    LOW: 2, DONE: 1,
+}
 
 def build_scorecard(
     items: tuple[WorkItem, ...] | list[WorkItem],
@@ -1507,13 +1594,14 @@ counts, overrides and linked-dimension presentation retain existing logic.
 ```
 filter     := predicate ( ("AND" | "OR") predicate )*
 predicate  := field_name operator value
-field_name := "area_path" | "tag" | "type" | "state" | "assigned_to" | "risk_level"
+field_name := "area_path" | "tag" | "title" | "type" | "state" | "assigned_to" | "risk_level"
 operator   := "contains" | "eq" | "ne"
 value      := "'" [^']* "'"
 ```
 
 **Derived risk:** `max(item.risk_level for matched_items)` using `_RISK_PRIORITY`
-ordering (High > Medium > Unknown > Low > Done); no matched items yields Unknown.
+ordering (Blocked > High > Medium > Unknown > Low > Done); no matched items
+yields Unknown.
 An unassessed matched peer prevents an assessed Low/Done subset from becoming
 the dimension verdict. Known High/Medium findings remain visible; counts and
 item identities retain the full matched set. Override application remains in
@@ -1545,10 +1633,11 @@ def build_freshness_report(
 ) -> FreshnessReport
 ```
 
-**Key rules (28 total, FR-20 through FR-47):**
+**Key rules (15 registered IDs):**
 
 | Rule | Severity | Trigger |
 |------|----------|---------|
+| FR-20 | `info` | ADO data unavailable for the selected item |
 | FR-46 | `block` | Active item with no assigned owner |
 | FR-21 | `block` | `target_date` in the past (overdue) |
 | FR-43 | `block` | Target date ≤5 business days away |
@@ -1626,7 +1715,12 @@ Zone-A engine that every program-status surface consumes. Retained observation, 
 
 ### 4.8 Risk Model and Lifecycle (`src/core/risk_register_engine.py`)
 
-- Risk identity must be stable across cycles and must exclude evidence lineage: new evidence attaches to an immutable risk revision, not a new risk. Merge, split, alias and supersession that resolve identity-key collisions require human review. (Identity-key composition: see a4 coverage CONFLICT C-1.)
+- Risk identity must be stable across cycles and derives only from normalized
+  title and lowercased owner. It excludes evidence lineage and linked work-item
+  IDs: new evidence attaches to an immutable risk revision, not a new risk.
+  The previous title/owner/work-item key remains observation-only for duplicate
+  findings. Merge, split, alias and supersession that resolve identity-key
+  collisions require human review.
 - Each active risk carries title/statement, state, probability/impact or explicit `unassessed`, category, owner, mitigation and due date, review SLA and last review, evidence refs, linked items/dependencies/milestones, confidence/truth level, dedupe key, supersedes/superseded-by, mitigation actions, contingency trigger, residual risk, escalation state and outcome/effectiveness. The optional `RiskEntry` lifecycle fields and observe-only `risk_dedupe.py` findings are specified in §9 (RELO-W4.3); mitigation actions, review SLA and truth level remain open (open: RELO-W4.3).
 - Machine-derived findings create candidates (`RiskImpact.UNASSESSED`/`RiskProbability.UNASSESSED`); only approved policy or human review promotes an authoritative risk judgment.
 - `record_risk_lifecycle()` appends a `LifecycleEvent` (`breach`, `escalation`, `mitigation_effectiveness`, `revisit`, `closure`) with actor, evidence refs and optional next review, then applies the matching register transition (escalation → `ESCALATED`; effectiveness → effective/ineffective; revisit → last reviewed; closure → `CLOSED` with outcome). `load_risk_lifecycle()` reads it with optional `as_of`.
@@ -1693,15 +1787,22 @@ Source-specific fingerprinting:
 |--------|----------------------|
 | `ado/odata` | source, raw_ref, entity_refs, field, prior, current |
 | `ado/revision` | source, raw_ref, entity_refs, revision_number |
-| `kusto` | source, query_id, entity_refs, event_timestamp |
+| `ado/comment` | source, work_item_id, comment_id |
+| `ado/wiql` | source, query_id, entity_refs, date |
+| `ado/pr` | source, program_id, workstream_id, repository_ids, date |
+| `kusto` / `kusto_kpi` | source, query_id, entity_refs, event_timestamp |
 | `workiq/*` | source, message_id, entity_refs |
 | `icm` | source, incident_id, entity_refs |
 | `manual` | source, sha256(normalized_text), entity_refs |
 | `vertex/ado_update` | source, proposal_id, work_item_id, update_type |
 | `vertex/freshness` | source, program_id, work_item_id, finding_type, date |
+| `vertex/catchup` | catchup origin and source-specific identity, or program/work-item/kind/date/text hash fallback |
 | fallback | source, raw_ref, entity_refs, stable_json(metadata), text |
 
 Format: `"|".join(normalized_parts)` — parts lowercased, tuples comma-joined, `None` → empty.
+Emitted `ado/pipeline`, `ado/sprint`, `ado/analytics`, `ado/graph`, and
+`ado/dependency` sources retain the documented fallback until a dedicated
+fingerprint rule is ratified; no hidden family rule is implied.
 
 **Manifest-backed identity normalization (RELO-W2.3, partial):** Before deduplication, gather widens candidate workstream references and classifies candidates, and classifies the existing comparison signals without rewriting them. New canonical IDs are calculated from the same normalized content used for comparison; downstream extractors now receive classified manifest-backed candidates. Fallback fingerprints include classification metadata, so new fallback IDs can differ from IDs produced before this correction. Manifest-off behavior and historical records remain unchanged. The rolling comparison baseline can include failed runs and omit older committed signals; normalization alone does not establish committed-aware replay. The separate SQLite collision guard is described in §11.3.
 
@@ -1717,7 +1818,9 @@ def backfill_trajectory_points(program_id, work_item_id, points, ...) -> int
 def read_trajectory(program_id, work_item_id, *, start=None, end=None, ...) -> tuple[TrajectoryPoint, ...]
 ```
 
-**Change detection:** `_has_material_change()` compares `state, assigned_to, target_date, risk_level, area_path, tags`. Returns `False` (skip write) if all identical.
+**Change detection:** `_has_material_change()` compares `state`, `assigned_to`,
+`target_date`, `risk_level`, `risk_assessment`, `risk_assessment_comment`,
+`area_path`, and `tags`. Returns `False` (skip write) if all are identical.
 
 **Backfill dedup:** Builds set of existing `(date, state, assigned_to, target_date, risk_level, area_path, tags)` tuples; only novel points appended.
 
@@ -1848,7 +1951,9 @@ def detect_dependency_cascades(
 ) -> tuple[DependencyCascade, ...]
 ```
 
-When a signal or drift pattern fires on a `from_item` in program `key_dependencies`, surfaces downstream impact in the affected workstream. **Single-hop only** — no transitive closure.
+When a signal or drift pattern fires on a `from_item` in program
+`key_dependencies`, it surfaces downstream impact in the affected workstream
+through at most two dependency edges.
 
 ### 6.4 Coverage Gap Detection (`src/core/coverage_gap.py`)
 
@@ -1867,8 +1972,8 @@ Active items (state ∉ excluded, age > `min_age_days`, not in dormant workstrea
 
 ```python
 def build_velocity_metrics(
-    trajectories_by_item: dict[int, tuple[TrajectoryPoint, ...]],
-    as_of: date, window_days: int = 90,
+    trajectories_by_item: Mapping[int, tuple[TrajectoryPoint, ...]],
+    *, as_of: date, window_days: int,
 ) -> VelocityMetrics | None
 ```
 
@@ -1883,7 +1988,9 @@ def load_scorecard_trends(
 ) -> dict[tuple[str, str], ScorecardTrend]
 ```
 
-Loads last N confirmed scorecards from archive. Per-dimension: current risk, prior sequence, direction (improving/stable/worsening), consecutive-high count.
+Loads last N confirmed scorecards from archive. Per-dimension: current risk,
+prior sequence, direction (`improving | stable | worsening | unknown`) and
+consecutive-high count.
 
 Undated fallback displays do not establish an elapsed-time window. Report prior/current comparisons render exactly two actual samples and label their direction relative to the prior issue. Escalation history renders at most the last four actual samples, with observation-count and net-change labels; fewer than two samples or an unknown value in the displayed sample set yields no trend. `BLOCKED` ranks above `HIGH` in these comparison helpers. Repeated samples and unsupported four-week/chronicity labels are not permitted. Dated-window trend qualification is a separate contract.
 
@@ -1891,16 +1998,21 @@ Undated fallback displays do not establish an elapsed-time window. Report prior/
 
 ```python
 def detect_anticipated_questions(
-    readers: tuple[LeadershipReader, ...],
-    workstreams: ..., drift_patterns: ...,
-    approved_signals: ..., summaries: ..., dependencies: ...,
+    *, readers: tuple[LeadershipReader, ...],
+    workstreams: tuple[WorkstreamData, ...],
+    drift_patterns: tuple[DriftPattern, ...],
+    approved_signals: tuple[Signal, ...],
+    summaries: dict[str, str],
+    dependencies: tuple[Dependency, ...] = (),
+    as_of: datetime | None = None,
+    max_questions: int = 5,
 ) -> tuple[AnticipationFinding, ...]
 ```
 
 Deterministic Layer 1: matches drift patterns against reader `cares_about` topics. Yields `AnticipationFinding` records for AI Layer 2 question generation.
 ### 6.8 Dependency Graph (`src/core/dependency_graph.py`)
 
-`build_dependency_dag()` builds the edge DAG; `compute_blast_radius(trigger, dependencies, max_hops=2)` traverses downstream edges breadth-first by edge ID (the §6.3 cascade detector remains single-hop). `load_inbound_cross_program_dependencies()` reads inbound edges from the shared `dependencies.yaml` and other programs. `record_dependency_lifecycle()` records lifecycle events (breach → schedule `BLOCKED`; closure → `RESOLVED`).
+`build_dependency_dag()` builds the edge DAG; `compute_blast_radius(trigger, dependencies, max_hops=2)` traverses downstream edges breadth-first by edge ID, matching the §6.3 cascade detector's two-hop limit. `load_inbound_cross_program_dependencies()` reads inbound edges from the shared `dependencies.yaml` and other programs. `record_dependency_lifecycle()` records lifecycle events (breach → schedule `BLOCKED`; closure → `RESOLVED`).
 
 **Edge evidence:** `Dependency.evidence_tier` (`DependencyEvidenceTier`: `authoritative_relation` > `authored` > `source_statement` > `eta_co_movement` > `inferred_comention`) keeps explicit provider relations, authored edges and inferred edges distinguishable. An `inferred_comention` edge never exceeds `Confidence.LOW` and cannot become an authoritative dependency or actuation. A missing provider link is a source-hygiene gap, not proof that no dependency exists. Grounded cross-source inference may propose a candidate edge with exact supporting spans, competing entity bindings, confidence and review state; it becomes authoritative only through standing policy or human approval.
 
@@ -1968,10 +2080,11 @@ Every function also declares a minimum straight-through completion rate, a corre
 
 ```python
 def score_vitality(
-    items: tuple[WorkItem, ...], as_of: datetime,
-    workstream_resolver: ..., leakage: LeakageReport | None = None,
-    exempt_aliases: tuple[str, ...] = (),
-    sparse_workiq_threshold: int = 5,
+    items: tuple[WorkItem, ...], *,
+    as_of: datetime,
+    workstream_resolver: Callable[[WorkItem], str | None] | None = None,
+    leakage: LeakageReport | None = None,
+    leakage_signal_threshold: int = 5,
 ) -> tuple[VitalityScore, ...]
 ```
 
@@ -2002,7 +2115,7 @@ def score_vitality(
 
 **Best-documented touch window:** Draft and confirmation count retained revision and comment timestamps in the inclusive seven-day window ending at the report's ADO data-as-of time. Timestamps are normalized to UTC, with naive values treated as UTC. The count describes retained history and does not establish that the ADO history is complete; item selection and scoring are unchanged.
 
-**Exclusions:** Terminal states (Resolved/Closed/Removed/Done/Completed/Cut). Initial states (New/Proposed) with age <7 days. Aliases marked `exempt_from_vitality`.
+**Exclusions:** Terminal states (Resolved/Closed/Removed/Done/Completed/Cut). Initial states (New/Proposed) with age <7 days. Callers derive effective exemptions with `effective_vitality_exempt_aliases()`, combining configured `exempt_aliases` with people-directory entries marked `exempt_from_vitality`.
 
 ### 7.2 Leakage Detector (`src/core/leakage_detector.py`)
 
@@ -2014,7 +2127,9 @@ def detect_leakage(
 ) -> LeakageReport
 ```
 
-1. Filter to high-confidence entity-linked WorkIQ signals only
+1. Operate on the approved entity-linked WorkIQ signal set supplied by the
+   caller; `load_approved_workiq_signals()` performs the `workiq/` source-family
+   filter before this detector
 2. For each `WI:<id>` reference: check for post-signal ADO update in trajectory
 3. No post-signal ADO update → leakage event (information flowed via email/Teams but not ADO)
 4. Per-owner ratio: `leaks / total_signals_for_owner`
@@ -2034,13 +2149,19 @@ Shared helpers for meaningful-update classification:
 ### 8.1 Template Hierarchy
 
 Jinja2 `FileSystemLoader` search path (in order):
-1. `templates/` (global)
+1. `reports/<edition>/templates/` (selected edition overlay)
+2. `templates/` (global)
 
-**Base templates (4):**
+**Base/support templates (6):**
 - `base.email.j2` — 680px outer / 640px content table, Segoe UI font stack, inline CSS
-- `base.deck.j2` — Markdown deck format
 - `base.reviewer.j2` — Two-pane reviewer HTML (CSS vars, light theme)
+- `base.review_section.j2` — reviewer section shell
 - `base.teams.j2` — Teams/Adaptive Card Markdown
+- `decision_brief.j2` — standalone decision brief
+- `proposals_review.j2` — proposal review surface
+
+Standalone root templates additionally include `escalation.j2`,
+`meeting_close.teams.j2`, and `_kusto_tile.j2`.
 
 **Archetype templates (7):**
 - `archetypes/detailed.j2` — full weekly newsletter
@@ -2051,7 +2172,12 @@ Jinja2 `FileSystemLoader` search path (in order):
 - `archetypes/lookback.j2` — quarterly retrospective
 - `archetypes/digest.j2` — digest variant
 
-**Partial templates (24):** `nav_bar.j2`, `health_banner.j2`, `top_3_now.j2`, `what_changed.j2`, `scorecard.j2`, `exec_summary.j2`, `workstream.j2`, `risk_chip.j2`, `delta_badge.j2`, `verify_chip.j2`, `provenance_footer.j2`, `ado_vitality.j2`, `vitality_reviewer.j2`, `reviewer_anticipated_questions.j2`, `brand_header.j2`, `cadence_note.j2`, `continuity_chapter.j2`, `continuity_exec_summary.j2`, `continuity_provenance_comment.j2`, `continuity_scorecard_band.j2`, `edition_intro.j2`, `jump_to_section.j2`, `kusto_section.j2`, `orientation_footer.j2`
+**Partial templates (38):** the `templates/partials/*.j2` inventory is generated
+by `scripts/derive_spec_counts.py`-style filesystem inventory rather than a
+hand-maintained count. It includes the stable contract partials (`health_banner`,
+`scorecard`, `exec_summary`, `workstream`, continuity partials and provenance)
+plus support partials for Kusto groups, KPI bars, chart bodies, projector
+typography, review calibration and nudge rendering.
 
 ### 8.2 Archetype Selection
 
@@ -2070,7 +2196,8 @@ For `DECK` edition type, `DeckRenderer` is used instead of `HTMLRenderer`.
 
 ### 8.3 RenderContext (`src/core/html_renderer.py`)
 
-The master render payload (frozen dataclass, ~35 fields):
+The master render payload (frozen dataclass; the code definition is
+authoritative):
 
 | Field | Type |
 |-------|------|
@@ -2106,6 +2233,9 @@ The master render payload (frozen dataclass, ~35 fields):
 | `workspace_root` | `str \| None` |
 | `mobile_safe_scorecards` | `str \| None` |
 | `show_footer` | `bool` |
+| `hidden_render_sections` | `frozenset[str]` |
+| `exec_summary_chart` | `KustoSectionData \| None` |
+| `projector_profile` | `bool` |
 
 **Shared report health presentation:** `report_health._build_health_summary()`
 retains all dimensions in `total_count`, including unclassified/Unknown
@@ -2125,7 +2255,7 @@ without overriding explicit author asks/BLUF or Top3 items. Empty reports
 request assessment. No new persisted snapshot schema, full verdict engine,
 forecast/trust policy or authority is introduced.
 
-### 8.3a DraftState (`src/commands/report.py`)
+### 8.3a DraftState (`src/commands/report_pipeline/assemble_stage.py`)
 
 The internal draft state model used for `--diff` mode comparison. Serialized to `issue_NNN.draft.json`.
 
@@ -2137,17 +2267,31 @@ class DraftState:
     ado_data_as_of: datetime
     edition_type: EditionType
     items: tuple[WorkItem, ...]
-    workstream_blurbs: dict[str, str]
-    kusto_sections: tuple[KustoSectionData, ...]
-    override_snapshot: dict[str, dict[str, dict[str, Any]]]
-    top_3_now: tuple[str, ...]
-    exec_summary_text: str
+    workstream_blurbs: dict[str, str] = field(default_factory=dict)
+    ai_prompt_versions: dict[str, str] = field(default_factory=dict)
+    ai_confidences: dict[str, str] = field(default_factory=dict)
+    ai_trace_run_id: str | None = None
+    kusto_sections: tuple[KustoSectionData, ...] = ()
+    override_snapshot: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    program_fact_snapshot: ProgramFactSnapshotDraftState | None = None
+    run_evidence_snapshot_sha256: str | None = None
+    program_verdict_observation_sha256: str | None = None
+    chart_gate_evidence_sha256: str | None = None
+    routed_chart_sections: tuple[KustoSectionData, ...] | None = None
+    top_3_now: tuple[str, ...] = ()
+    exec_summary_text: str = ""
+    gather_run_id: str | None = None
+    gather_run_hash: str | None = None
+    program_context_sha256: str | None = None
 ```
 
 ### 8.4 Section Dispatch
 
 `_build_ordered_sections` maps section IDs to `RenderSection` objects with `kind` values:
-`"health"`, `"provenance"`, `"top_3"`, `"exec_summary"`, `"selected_changes"`, `"scorecard"`, `"kusto"`, `"ado_vitality"`, `"workstream"`
+`"health"`, `"provenance"`, `"top_3"`, `"exec_summary"`, `"charter_review"`,
+`"assumption_lifecycle"`, `"incident_learning"`,
+`"retrospective_intelligence"`, `"selected_changes"`, `"scorecard"`,
+`"kusto"`, `"kusto_group"`, `"ado_vitality"`, and `"workstream"`.
 
 Section IDs use namespacing: `scorecard:<anchor>`, `kusto:<id>`, `workstream:<id>`.
 
@@ -2220,17 +2364,22 @@ review-gating and signal persistence remain shared.
 
 ```python
 RISK_COLORS = {
-    "high":    {"bg": "#E97132", "fg": "#FFFFFF", "icon": "🔴", "border": "#FFFFFF"},
-    "medium":  {"bg": "#FFE699", "fg": "#000000", "icon": "🟡", "border": "#BF8F00"},
-    "low":     {"bg": "#B4E5A2", "fg": "#000000", "icon": "🟢", "border": "#4EA72E"},
-    "done":    {"bg": "#4EA72E", "fg": "#FFFFFF", "icon": "✅", "border": "#FFFFFF"},
-    "unknown": {"bg": "#C00000", "fg": "#FFFFFF", "icon": "⚪", "border": "#FFFFFF"},  # Also displayed as "Blocked"
+    "blocked": {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "Blocked"},
+    "high":    {"bg": "#E97132", "fg": "#000000", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
+    "medium":  {"bg": "#FFE699", "fg": "#000000", "border": "#BF8F00", "icon": "🟡", "label": "Medium"},
+    "low":     {"bg": "#B4E5A2", "fg": "#000000", "border": "#4EA72E", "icon": "🟢", "label": "Low"},
+    "done":    {"bg": "#4EA72E", "fg": "#000000", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
+    "unknown": {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "⚪", "label": "Needs Input"},
 }
 
 DELTA_COLORS = {
-    "risk_up": "#991B1B", "risk_down": "#065F46", "new": "#1E40AF",
-    "closed": "#4B5563", "eta_changed": "#92400E", "owner_changed": "#4B5563",
-    "unchanged": "#9CA3AF",
+    "risk_up":       {"bg": "#FEE2E2", "fg": "#B91C1C"},
+    "risk_down":     {"bg": "#D1FAE5", "fg": "#047857"},
+    "new":           {"bg": "#DBEAFE", "fg": "#1E40AF"},
+    "closed":        {"bg": "#D1FAE5", "fg": "#047857"},
+    "eta_changed":   {"bg": "#FEF3C7", "fg": "#92400E"},
+    "owner_changed": {"bg": "#FEF3C7", "fg": "#92400E"},
+    "unchanged":     {"bg": "#F3F4F6", "fg": "#4B5563"},
 }
 ```
 
@@ -2263,8 +2412,8 @@ The chart pipeline extends Kusto sections (`render_as: chart_image`) with a gath
 
 ```python
 class ChartRendererRegistry:
-    def register(self, renderer_id: str, builder: ChartBuilder) -> None  # renderer_id must contain "::"
-    def get_renderer(self, renderer_id: str) -> ChartBuilder | None
+    def register(self, renderer_id: str, renderer: ChartBuilder) -> None  # renderer_id must contain "::"
+        def get_renderer(self, renderer_id: str | None) -> ChartBuilder
     def merge(self, other: ChartRendererRegistry) -> None
 
 def build_default_registry() -> ChartRendererRegistry  # auto-discovers CHART_RENDERERS in src/core/charts/*
@@ -2324,10 +2473,15 @@ are treated as corrupt on read without rewriting them. This does not qualify
 other diagnostics or cache filenames as PII-safe.
 
 ```python
-def write_chart_cache(edition_root, query_id, rows, *, pii_prescrubbed: bool, captured_at, ttl_hours) -> None
-def load_chart_cache(edition_root, query_id) -> ChartCacheEntry | None
-def chart_cache_age_hours(edition_root, query_id) -> float | None
-def evict_stale_caches(edition_root, *, max_age_hours: int = 168) -> int
+def write_chart_cache(
+    program_id: str, query_id: str, rows: list[dict[str, Any]],
+    captured_at: datetime, chart_config_hash: str, *,
+    programs_root: Path, pii_prescrubbed: bool,
+    query_contract_hash: str | None = None,
+) -> Path | None
+def load_chart_cache(program_id: str, query_id: str, *, programs_root: Path) -> ChartCacheEntry | None
+def chart_cache_age_hours(entry: ChartCacheEntry, now: datetime | None = None) -> float
+def evict_stale_caches(program_id: str, *, programs_root: Path, max_age_hours: int = 168) -> int
 ```
 
 #### Rendering Decision (kusto_rendering.py)
@@ -2418,12 +2572,11 @@ other layout placement and full confirmation-time evaluation remain unresolved.
 
 For ordinary chart-bound dashboard drafts, confirmation restores retained chart
 images and replays executive-summary and matching visible-workstream placements.
-In draft and confirmation, a chart targeting a missing or invisible workstream
-falls back to standalone; this can change its placement and order at confirmation.
-Draft and confirmation can reconstruct different dashboard chapter rosters, so a
-reviewed chapter chart may fall back even when its draft target was visible.
-Confirmation applies the current `removed_sections` render filter, so a routed
-executive chart hidden with its section is not reintroduced after review.
+In draft and confirmation, a chart targeting a missing, hidden or invisible
+workstream creates a publish-blocking placement failure; it is never rerouted
+to standalone. Confirmation applies the current `removed_sections` render
+filter, so a routed executive chart hidden with its section is not reintroduced
+after review.
 The narrative HTML template also honors explicit executive-summary removal
 for a chart attached to that section.
 Existing standalone chart fields are also restored for legacy drafts, which
@@ -2449,7 +2602,7 @@ grouped metric rows do not rely on an unavailable parent-loop property.
 ### 9.1 Snapshot Store (`src/core/snapshot_store.py`)
 
 ```python
-ARCHIVE_ROOT = REPO_ROOT / "programs"  # Archive lives under programs/<prog>/archive/<edition>/
+ARCHIVE_ROOT = REPO_ROOT / "archive"  # legacy compatibility root; canonical program reads resolve selected archive paths
 LOCK_MAX_AGE = 1800  # 30 minutes
 
 def write_confirmed(
@@ -2573,7 +2726,7 @@ Rolling per-workstream Markdown at `programs/<prog>/summaries/ws_<id>.md`.
 
 ```python
 def load_summary(program_id, workstream_id, ...) -> RollingSummary | None
-def save_summary(program_id, summary: RollingSummary, ...) -> None
+def save_summary(program_id, summary: RollingSummary, ...) -> Path
 ```
 
 `RollingSummary` embeds JSON metadata block in Markdown header.
@@ -2619,8 +2772,16 @@ Vertex supports two storage backends for signal and trajectory stores, selectabl
 **`src/core/store_factory.py`** — dispatches store construction based on `storage_backend`:
 
 ```python
-def build_signal_store(program_id, storage_backend, programs_root=PROGRAMS_ROOT) -> SignalStore
-def build_trajectory_store(program_id, storage_backend, programs_root=PROGRAMS_ROOT) -> TrajectoryStore
+def build_signal_store(
+    *, storage_backend: str | None = None,
+    program_id: str | None = None,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> SignalStore
+def build_trajectory_store(
+    *, storage_backend: str | None = None,
+    program_id: str | None = None,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> TrajectoryStore
 ```
 
 For invocations using `resolve_sor_aware_backend`, an explicit backend override wins; otherwise a program in primary fact-SoR mode selects SQLite and valid legacy/shadow modes use the program's configured backend. Calls without a program retain the existing file default. Authority-resolution failures propagate before either backend is constructed: an unreadable or malformed authority record is not permission to read an alternate store. This does not migrate program-specific configuration-based helpers or change explicit override authority.
@@ -2694,9 +2855,9 @@ The `vertex.metric-definition-semantic.v1` fingerprint uses the existing canonic
 
 ### 9.12 Channel Registry Store (`src/core/channel_registry_store.py`)
 
-Per-program SQLite database at `programs/<prog>/channel_registry.sqlite3`. WAL mode on network filesystems; DELETE journal mode fallback on `Q:` / UNC paths. `busy_timeout=5000`. `SCHEMA_VERSION = "1"`.
+Per-program SQLite database at `programs/<prog>/channel_registry.sqlite3`. WAL mode on network filesystems; DELETE journal mode fallback on `Q:` / UNC paths. `busy_timeout=5000`. `SCHEMA_VERSION = "2"`.
 
-**7 tables:**
+**13 tables (11 registry/discovery tables plus the two ADO checkpoint tables):**
 
 | Table | Purpose |
 |-------|---------|
@@ -2707,12 +2868,18 @@ Per-program SQLite database at `programs/<prog>/channel_registry.sqlite3`. WAL m
 | `scope_state` | Last-seen completeness and discovery timestamp per scope |
 | `registry_feedback` | Governance feedback events (migrated from `M365RoutingFeedbackEvent`; 180-day retention) |
 | `schema_meta` | Schema version guard — fail-closed on unknown version with data |
+| `source_intents` | Declared source intent identity and lifecycle |
+| `source_candidates` | Discovered source candidates and source identity |
+| `candidate_intent_matches` | Candidate-to-intent bindings |
+| `discovery_attempts` | Per-attempt discovery evidence and result |
+| `ado_hydration_checkpoints` | Current ADO subresource checkpoint rows |
+| `ado_hydration_checkpoints_legacy_v1` | Preserved legacy checkpoints; never v2 authority |
 
 **Key invariants:**
 - `ref_id` format validated per `ref_kind` at write boundary (`_REFID_VALIDATORS`).
 - `metadata` values constrained to `dict[str, str | int | float | bool | None]` — no nested objects.
 - `mark_hydration_failed()` transitions registration to `STALE` after 3 consecutive failures.
-- Shrinkage guard: `ShrinkageGuardError` fires when FULL discovery removes >40% of active registrations; signals still produced from existing registry.
+- Shrinkage guard: `ShrinkageGuardError` fires when FULL discovery removes at least 30% of active registrations and at least 5 registrations, unless `accept_shrinkage=True`.
 - `ensure_schema()` is idempotent; unknown `SCHEMA_VERSION` with data raises `SchemaVersionError` (fail-closed).
 - `apply_discovery_result()` handles FULL (authoritative replacement), INCREMENTAL (additive), and PARTIAL (scoped additive) completeness modes.
 - Expired registrations auto-retired after 2× TTL for incremental channels.
@@ -2762,31 +2929,55 @@ def write_context_snapshot(
 
 def load_context_snapshot(
     program_id: str, edition_id: str, issue_number: int,
+    *,
     archive_root: Path,
 ) -> ContextSnapshot | None
 ```
 
-`write_context_snapshot` serializes milestone, risk, workstream, and decision records into `ContextSnapshot` (including `context_maturity_level` and `plane1_change_count_since_prior`) atomically. Used by `confirm.py` to enable maturity regression detection (§13.2): if the current context maturity level is lower than the prior confirmed issue's snapshot, confirm emits a `⚠ Context maturity regression` warning on stderr.
+`write_context_snapshot` atomically serializes schema `1.1` milestone, risk,
+workstream and decision records into `ContextSnapshot`, including
+`context_maturity_level` and `plane1_change_count_since_prior`. `archive_root`
+is keyword-only on both read and write. Used by `confirm.py` to enable
+maturity regression detection (§13.2): if the current context maturity level
+is lower than the prior confirmed issue's snapshot, confirm emits a
+`⚠ Context maturity regression` warning on stderr.
 
 ### 9.14 Plane 1 Changelog (`src/core/plane1_changelog.py`)
 
-Append-only JSONL audit trail of field-level mutations to the 20 Plane 1 program YAML files (§22 E1).
+Append-only JSONL audit trail of field-level mutations to the five tracked
+Plane 1 entity families: milestone, risk, workstream, decision and assumption
+(§22 E1).
 
 **Storage:**
 - Changelog: `programs/<prog>/changelog/plane1_changes.jsonl`
-- Last-seen snapshot: `programs/<prog>/changelog/plane1_last_seen.json`
+- Last-seen snapshot: `programs/<prog>/_state/plane1_last_seen.json`
 
 ```python
+def compute_plane1_changes(...) -> list[Plane1ChangeRecord]
 def append_plane1_changes(
-    program_id: str, changes: list[dict], programs_root: Path = PROGRAMS_ROOT,
-) -> Path
+    program_id: str,
+    changes: list[Plane1ChangeRecord],
+    *,
+    programs_root: Path,
+) -> None
 
 def write_plane1_last_seen(
-    program_id: str, snapshot: dict, programs_root: Path = PROGRAMS_ROOT,
-) -> Path
+    program_id: str,
+    snapshot: dict[str, dict[str, Any]],
+    *,
+    programs_root: Path,
+) -> None
+
+def load_plane1_changes(
+    program_id: str, *, programs_root: Path, since: datetime | None = None,
+) -> list[Plane1ChangeRecord]
 ```
 
-Called by `gather.py` after loading the Plane 1 bundle: computes a field-level diff against `plane1_last_seen.json`, appends changed fields to `plane1_changes.jsonl`, then updates the last-seen snapshot.
+`gather_program`'s finalization stage loads the prior snapshot, computes a
+field-level diff, appends changed fields, shadow-writes the current snapshot
+as Program Fact Store facts, and then updates the last-seen snapshot.
+`context diff` and confirmation read the changelog; compute-stage processing
+converts retained rows into signals.
 
 ### 9.15 Context Gap Store (`src/core/context_gap_store.py`)
 
@@ -2796,22 +2987,42 @@ Append-only JSONL feedback store for context gaps detected at feature-run time (
 
 ```python
 def append_context_gap(
-    feature: str, program: str,
-    field: str, message: str,
+    *,
+    feature: str,
+    program: str,
+    field: str,
+    message: str,
     lane: str | None = None,
     severity: str = "quality_degraded",
-    impact_estimate: str | None = None,
+    impact_estimate: str = "medium",
     programs_root: Path = PROGRAMS_ROOT,
     deduplicate: bool = True,
     dedup_window_days: int = 7,
 ) -> Path
 
-def load_context_gaps(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> list[ContextGapRecord]
+def load_context_gaps(
+    program: str,
+    *,
+    programs_root: Path = PROGRAMS_ROOT,
+    since: datetime | None = None,
+    impact_filter: str | None = None,
+) -> list[ContextGapRecord]
 
 def rank_context_gaps(gaps: list[ContextGapRecord], *, programs_root: Path | None = None) -> list[RankedGap]
+def append_context_gap_resolution(
+    resolution: ContextGapResolution, *, programs_root: Path = PROGRAMS_ROOT,
+) -> Path
+def load_context_gap_resolutions(
+    program: str, *, programs_root: Path = PROGRAMS_ROOT,
+) -> tuple[ContextGapResolution, ...]
 ```
 
 `rank_context_gaps` deduplicates by `(feature, field, lane)`, sums occurrences into `count`, and sorts by impact (`high` > `medium` > `low` > `None`) then by `count` descending. `vertex doctor --context --ranked` reads and surfaces ranked context gaps, labeling counts as recorded observations rather than gather cycles or elapsed time.
+
+Resolution rows are retained separately at
+`programs/<prog>/_feedback/context_gap_resolutions.jsonl`. A ranked gap is
+hidden only while a retained resolution is at least as recent as the last
+observation and the selected registry still contains the exact applied value.
 
 With append deduplication enabled, the recent-fingerprint check and append share the existing file lock, so cooperating writers cannot both append the same recent gap. Disabling deduplication retains append behavior.
 
@@ -2891,8 +3102,12 @@ string fields (`dedupe_key`, `supersedes`, `superseded_by`, `escalation_state`,
 `contingency_trigger`, `residual_risk`, `outcome`, `effectiveness`), all defaulting
 to `None` and omitted from register YAML and fact payloads when unset, so existing
 registers and content hashes stay byte-identical. `src/core/risk_dedupe.py`
-derives `dedupe_key` from the normalized title, lowercased owner and sorted work
-item IDs, and `detect_risk_duplicates` returns sorted observe-only findings
+derives the persisted `dedupe_key` with `derive_risk_dedupe_key()` from the
+normalized title and lowercased owner only, excluding linked-work-item lineage.
+The previous title/owner/sorted-work-item key is retained solely as an
+observe-only fallback for duplicate findings. Evidence lineage and linked
+work-item changes do not change the target identity. `detect_risk_duplicates`
+returns sorted findings
 (duplicates, supersede chains, merges, forks, cycles, dangling references)
 without mutating or dropping risks. `RiskStage` retains these findings as
 diagnostic warnings in the selected report risk context. Cockpit refuses a
@@ -2945,7 +3160,8 @@ CREATE TABLE program_fact_revisions (
     projection_history_json TEXT NOT NULL,   -- array of issue/artifact references
     proposed_against_revision_id TEXT,       -- Proposed Revision linkage (INV-SG-11)
     created_by TEXT NOT NULL                 -- 'vertex' | pipeline stage name
-    -- F2 additions (ALTER TABLE): privacy_classification TEXT DEFAULT 'internal', accepted_by TEXT
+    privacy_classification TEXT DEFAULT 'internal',
+    accepted_by TEXT
 );
 CREATE INDEX idx_program_fact_current
   ON program_fact_revisions(program_id, natural_key, review_state, superseded_at);
@@ -3005,7 +3221,7 @@ When the milestone shim is selected for a full load, an absent optional `milesto
 | Phase | Status | Description |
 |-------|--------|-------------|
 | F1 Unified read | **Shipped** | Shim over YAML/JSONL; SQLite tables initialized; W1 commands migrated |
-| F2 Shadow write | In progress | Unified read API and draft snapshot pinning are shipped; shadow-write foundation is landed; confirm-time shadow writes, `privacy_classification` + `accepted_by` schema migration, and `confirmed_*` → materialized view remain pending |
+| F2 Shadow write | In progress | Unified read API, draft snapshot pinning, `privacy_classification` and `accepted_by` are shipped, and the shadow-write foundation is landed; confirm-time shadow writes and `confirmed_*` → materialized view remain pending |
 | F2b Shadow isolation / family mode | Complete | All projectors filter accepted facts, per-family SoR resolution is implemented, divergence is reported per family, and shadow/primary isolation is contract-tested. |
 | F3 Flip to SoR | Policy accepted / gated by evidence | ADR-0006 accepts the `source_authority.yaml` family map and `sor_flip` defaults. `evaluate_family_flip_gate()` runs only on complete cycles and requires clean-cycle evidence (`clean_cycles_to_flip=5`, `critical_zero=true`, bounded divergence tolerance, rollback posture). YAML/JSONL remain authoritative until the family gate passes. |
 | F4 Override→fact | Pending | `Judgment` fact type; Issue 78 backfill; `❓ Needs input` treadmill eliminated |
@@ -3118,7 +3334,7 @@ All 13 data-model quality gates are registered and enforced. Hard-block gates en
 
 ### 9.17.1 Common Persistence Kernel (CPK) — arch-fix.md Part A, Phases 0–1
 
-Foundational persistence primitives closing the architecture-remediation program's Phase 0/1 (see `.archive/specs/arch-fix.md` for the full audit trail and `.archive/specs/bklg.md` §7 for remaining Phase 2/2b/3 work). These exist as reusable Zone A infrastructure — they are not yet wired into any AI-safety or actuation call path (that wiring is the remaining `arch-fix` work).
+Foundational persistence primitives closing the architecture-remediation program's Phase 0/1 (see `.archive/specs/arch-fix.md` for the full audit trail and `.archive/specs/bklg.md` §7 for remaining Phase 2/2b/3 work). These exist as reusable Zone A infrastructure. ADO `create_task.v1` is wired through the local admission/outbox/receipt path; AI-safety and the other registered provider operations retain their separately documented wiring and qualification gaps.
 
 **Event-log hardening.** `event_log.py`'s append path was O(n) per write (a full `read_events()` re-scan for the hash chain plus a full-file `_count_lines()` for the index line number). It now maintains a small, self-healing O(1) tail cache (`programs/<id>/ledger/events/_tail.json` — last event hash, last `recorded_at`, active file name/size/line-count) that falls back to the exact prior full-scan behavior whenever the cache is missing, stale, or doesn't name the currently-resolved target file (rotation, cross-process drift, first-ever write). The cache is a pure write-path optimization; every reader (`read_events`, `verify_event_log`, projections) still derives truth from the JSONL files, never the cache. `event_index.py` now opens through `open_program_db()` (network-aware WAL/DELETE journal-mode selection) instead of hardcoding `PRAGMA journal_mode=WAL`.
 
@@ -3146,7 +3362,7 @@ it does not extend to other ledger stores or repair historical records.
 
 **Create pre-dispatch fence (RELO-W5.1 containment):** Before the create callback, the existing attached transaction checks the retained leased row and workspace owner/token/acquisition/expiry against the observed handles and a clock sampled after locking. Changed, missing, expired or naive lease evidence refuses before the callback; a row that cannot be parsed raises `LeaseNoLongerCurrent` with the parsing error chained. On lost evidence the dispatcher retains the workspace lease; otherwise its cleanup releases only the unchanged handle. Generic `mark_dispatched` and expiry comparisons outside the separate shared outbox scheduling containment remain unchanged. Identical reused handle values are indistinguishable, and a worker paused after this local check can still invoke the provider after takeover. This is not external provider fencing, cross-host recovery qualification or generalized actuation.
 
-**Terminal containment (RELO-W5.1b):** Every automatic transition checks the current row status inside its existing immediate transaction, after owner/token admission. All six true terminals (`uncertain_remote_state`, `failed_terminal`, `compensation_required`, `dead_letter`, `manually_resolved`, `completed`) reject automatic mutation, including a late success from the same owner/token. Explicit manual closeout remains separate. Create-task dispatch rejects a missing or currently non-dispatchable requested row before acquiring a workspace lease or draining unrelated backlog; uncertainty retains its unresolved return and completion retains repeat refusal. Existing direct leased-to-completed registry handling is unchanged. This establishes neither a complete predecessor-state matrix nor remote reconciliation, retry or compensation authority.
+**Terminal containment (RELO-W5.1b):** Every automatic transition checks the current row status inside its existing immediate transaction, after owner/token admission. All seven true terminals (`uncertain_remote_state`, `failed_terminal`, `compensation_required`, `dead_letter`, `manually_resolved`, `completed`, `cancelled`) reject automatic mutation, including a late success from the same owner/token. Explicit manual closeout remains separate. Create-task dispatch rejects a missing or currently non-dispatchable requested row before acquiring a workspace lease or draining unrelated backlog; uncertainty retains its unresolved return and completion retains repeat refusal. Existing direct leased-to-completed registry handling is unchanged. This establishes neither a complete predecessor-state matrix nor remote reconciliation, retry or compensation authority.
 
 **Transition ordering (RELO-W5.1b follow-through):** The same transaction now enforces predecessor states after owner/token and terminal checks: `dispatched` from `leased`; `succeeded` from `dispatched`; `audited` from `succeeded`; `completed` from `audited` (or `leased` outside the `actuation_dispatch` domain for existing local registry delivery). Retryable failure requires `leased`, never a recorded dispatched effect; terminal failure permits `leased`/`dispatched`, uncertainty requires `dispatched`, compensation requires `succeeded`/`audited`, and dead-letter permits `leased`/`failed_retryable`. Unknown/current-repeat/out-of-order states refuse with `OutboxError` and no row mutation. The prior paragraph's predecessor-matrix exclusion is historical and superseded by this bounded guard; remote reconciliation, receipt authentication, lease-expiry guarantees and completed-effect correctness remain unqualified. Actual create dispatch uses the guard before its provider callback, including a state changed after lease selection; local registry delivery/replay remains unchanged.
 
@@ -3194,7 +3410,7 @@ it does not extend to other ledger stores or repair historical records.
 | `semantic_effect_key` (`sek1:` prefix) | program + provider + tenant + project + versioned operation + `target_identity` + `causal_occurrence_id` + `desired_effect_hash` of the operation-normalized payload | Deduplicates one external effect across intents, retries and policy revalidation | `src/core/operation_capabilities.py` `semantic_effect_key`, `normalize_semantic_payload`, `desired_effect_hash` |
 | `effect_id_v1` | operation + target + normalized payload (approval and audience excluded) | First-row binding in `outbox_effects` | `src/core/actuation_outbox.py` `effect_id_v1` |
 | Intent ID (`operation_intent_id`) | Unique per proposal/approval attempt | Lifecycle identity; never part of semantic identity | — |
-| Outbox idempotency key | `program_id:org/project:operation:target_identity:operation_intent_id` | Outbox row key | `src/core/operation_capabilities.py` `provider_request_key` (byte-identical to `actuation_idempotency_key`) |
+| Outbox/provider request key | `program_id:org/project:operation:target_identity:operation_intent_id` | Outbox row and capability-level request identity | `src/core/operation_capabilities.py` `provider_request_key` (byte-identical to `actuation_idempotency_key`) |
 | Approval | Immutable approval event bound to the exact payload hash, principal, audience, preconditions and policy revision | Authorizes one effect | `src/core/actuation_approval_store.py` `create_actuation_approval` |
 | Provider-native request key | Supplied only where the operation's verified capability supports one | Provider-side deduplication | (open: RELO-W5.8) |
 
@@ -3381,9 +3597,14 @@ A gather never mutates a pin. An older pin is releasable only within the artifac
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPORTS_ROOT = REPO_ROOT / "reports"
 EDITIONS_ROOT = REPO_ROOT / "editions"  # legacy fallback; primary path is programs/<id>/editions/
-PROGRAMS_ROOT = REPO_ROOT / "programs"
 SCHEMAS_ROOT = REPORTS_ROOT / "schemas"
+CORE_SCHEMAS_ROOT = REPO_ROOT / "src" / "core" / "schemas"
+PROGRAMS_ROOT  # imported from src.core.workspace_paths
 ```
+
+`workspace_paths.PROGRAMS_ROOT` is captured once at module import. It resolves
+from `VERTEX_PROGRAMS_ROOT` when configured; the compatibility default is
+`REPO_ROOT / "programs"`.
 
 ### 10.2 Edition Resolution (`src/core/edition_resolver.py`)
 
@@ -4026,7 +4247,11 @@ def resolve_edition(edition_id, editions_root=None, programs_root=None) -> Resol
 
 **Area path aggregation:** If `edition.ado.area_paths` set → use directly. Otherwise: filter workstreams by `workstream_filter` (modes: `all`/`include`/`exclude`), collect + sort + deduplicate area paths.
 
-**Config merge:** Edition overrides program defaults field-by-field. Absent edition fields inherit from program. Implemented via `dataclasses.replace()`.
+**Config merge:** Edition overrides program defaults field-by-field. Absent
+edition fields inherit from the program. Mapping values merge recursively through
+`_merge_mapping`; explicit `null` values remain explicit, while list and scalar
+values replace the inherited value. The resolved typed models are then built
+from the merged documents.
 
 **ADO proposal TTL contract:** `program.yaml -> ado.proposal_ttl_hours` is parsed into the shared ADO config model with a default of `72`. That shared TTL governs `comment`, `vitality_nudge`, and `vitality_tag` proposal expiry when `vertex ado propose` resolves a program/edition.
 
@@ -4117,7 +4342,13 @@ Custom dimensions use the same payload shape as built-in dimensions. If a custom
 | `result_column` | string | Optional preferred Kusto result column |
 | `risk_level` | string | Optional risk threshold parsed through `RiskLevel` |
 
-`vertex readiness fetch` writes the evaluated snapshot to `programs/<prog>/readiness_snapshot.yaml` with `schema_version`, `program_id`, `fetched_at`, `snapshot_max_age_days`, `content_sha256`, and the ordered `dimensions` payload. Snapshot reads fail closed on unsupported schema versions or hash mismatches.
+`vertex readiness fetch` writes the evaluated snapshot to
+`programs/<prog>/runtime/readiness_snapshot.yaml` with `schema_version`,
+`program_id`, `fetched_at`, `snapshot_max_age_days`, `content_sha256`, and the
+ordered `dimensions` payload. Snapshot reads fail closed on unsupported schema
+versions or hash mismatches. Program-owned runtime readers and writers resolve
+registered T-3 artifacts through `src/core/program_paths.py`; legacy root
+locations are read compatibility paths, never competing canonical writers.
 
 `vertex readiness study --evidence <file>` reads a local JSON object with `cycles` and `strata` arrays. Each cycle supplies `cycle_id`, ISO `week_start`, `baseline_minutes`, `assisted_minutes` and Boolean `quality_passed`. It may supply `quality_adjusted_minutes_saved`. Each stratum supplies a unique `stratum_id`, integer `sample_count` and `divergence_count`, and may supply Boolean `reverified_after_pause`. The command skips the usual startup effects and returns JSON with scope `statistical_evaluation`. Exit 0 means the supplied measurements meet the evaluator thresholds, exit 1 reports unmet thresholds and exit 2 reports invalid evidence. Study eligibility, baseline approval and launch qualification remain separate recorded decisions.
 
@@ -4128,7 +4359,9 @@ Custom dimensions use the same payload shape as built-in dimensions. If a custom
 3. `programs/<prog>/journal/autonomy_audit.jsonl` is the durable governance primary for L2+ approvals/rejections, mirrored into `vertex_analytics.sqlite3`.
 4. `programs/<prog>/journal/incident_journal.jsonl` is the append-only incident-learning store populated by `vertex gather --icm` and consumed by lookback/history/brief/triage/readiness/decision workflows.
 5. `programs/<prog>/_feedback/author_salience.yaml` and `programs/<prog>/_feedback/signal_approval_rules.yaml` store learned-but-governed local feedback policy state.
-6. `programs/<prog>/vertex_analytics.sqlite3` and semantic-index state files are maintained by confirm-time projection plus explicit `vertex migrate --rebuild-analytics` and `vertex index` operator flows.
+6. `programs/<prog>/runtime/vertex_analytics.sqlite3` and semantic-index state
+   files are maintained by confirm-time projection plus explicit
+   `vertex migrate --rebuild-analytics` and `vertex index` operator flows.
 
 #### 10.2.3 Program Directory Taxonomy (`src/core/program_paths.py`, declutter.md §5)
 
@@ -4173,9 +4406,13 @@ The program root `programs/<id>/` is partitioned into lifecycle tiers. The singl
 | `editorial_rules` | `EditorialRules` |
 | `review` | `ReviewSettings` |
 | `program_context` | `NarrativeProgramContext \| None` |
+| `program` | `Program` |
 | `template_contract` | `TemplateContract \| None` |
 | `slice_contracts` | `tuple[SliceContract, ...] \| None` |
+| `program_id` | `str \| None` |
+| `chapter_namespace` | `str \| None` |
 | `chapter_contract` | `ChapterContract \| None` |
+| `persona_registry` | `PersonaRegistry \| None` |
 
 **Latest-FULL admission (RELO-W2.4d):** The latest-FULL reader reuses committed-candidate status/program/run/schema/hash admission for pointer and scan paths. Invalid explicit selected evidence fails; ordinary noncommitted scan entries remain excluded. Existing malformed/missing-pointer recovery, FULL filtering, ordering and query-less historical compatibility remain unchanged. A failed run cannot masquerade as a newer FULL capture to invalidate a confirmation pin; this is not complete source enumeration.
 
@@ -4190,10 +4427,12 @@ The program root `programs/<id>/` is partitioned into lifecycle tiers. The singl
 ```python
 def load_knowledge(knowledge_root, fallback_root=None) -> KnowledgeStore
 def load_program_knowledge(program_id, ...) -> KnowledgeStore
-def validate_knowledge(store) -> list[str]
+def validate_knowledge(store, *, known_program_ids=()) -> None
 ```
 
 Resolution: `knowledge/` (shared root) → `programs/<prog>/knowledge/` (fallback). Validates referential integrity: team_ids, alias refs, workstream_ids, program refs.
+Validation raises `ValueError` with the collected problems; a successful call
+returns `None`. `load_knowledge` invokes validation before returning the store.
 
 **KB preview baseline (RELO-W4.11d):** Each `KbFileChange` captures required `before_exists` with its retained `before_text`. `preflight_kb_update(preview)` checks all local targets' existence/content before any directory, file write or success audit; changes, disappearance, newly appeared files or unreadable targets raise existing `StateError` with safe target/regenerate-and-review guidance. Empty existing files are not missing files. Direct apply repeats the preflight; mixed shared-factual commands preflight before shared writes and expose failure through existing `typer.BadParameter`/exit 2. Shared-only behavior and review authority are unchanged. This is not locking or atomic multi-store application: a later race may leave shared effects committed while local revalidation rejects.
 
@@ -4234,6 +4473,13 @@ stale_warn_days: 14
 stale_block_days: 30
 ```
 
+`schema_version`, `stale_warn_days` and `stale_block_days` are required and
+missing direct-key input raises rather than receiving implicit defaults.
+`load_editorial_rules_for_program` translates supported missing-file and
+selected-program load failures into `ConfigError`; `banned_phrases`,
+`banned_openings` and absent optional verbosity fields retain their documented
+defaults.
+
 ### 10.6 Contract Files
 
 | File | Purpose |
@@ -4246,7 +4492,11 @@ stale_block_days: 30
 
 ### 10.7 Edition YAML Schema
 
-All editions carry `schema_version: "2.0"`. Required fields: `id`, `program_id`, `type`, `altitude`, `cadence`. Key optional fields: `layout_mode` (default `"dashboard"`), `scorecard_sort` (default `"risk_desc"`), `ado` overrides, `ai` overrides, `distribution`, `brand_name`, `cadence_note`, `forecast_enabled`, `workstream_filter`.
+All editions carry `schema_version: "2.0"`. Required fields: `id`, `program_id`,
+`name`, `type`, `altitude`, `cadence`. Key optional fields: `layout_mode`
+(default `"dashboard"`), `scorecard_sort` (default `"risk_desc"`), `ado`
+overrides, `ai` overrides, `distribution`, `brand_name`, `cadence_note`,
+`forecast_enabled`, `workstream_filter`.
 
 **KPI chart selection (`kpi_charts`, RELO-W3.5):** optional `list[str]` of program KPI ids. Selected KPI charts are appended after golden queries in declared order. A duplicate id, an id colliding with a golden query, an unknown id or a non-string entry raises `ConfigError` at load time. Absent or empty selects no KPI charts.
 
@@ -4406,15 +4656,19 @@ Resume checks actual state and hashes rather than replaying completed moves; int
 
 ### 11.1 Report Pipeline (`src/commands/report.py`)
 
-**Entry:** `report_command(edition, issue, dry_run, reseed, no_seed, diff_mode, send_draft, ai_review, no_ai, as_of, edition_type, lookback_range, stdout, format, verbose)`
+**Entry:** `report_command` accepts `--edition`, `--issue`, `--dry-run`,
+`--projector-preview`, `--reseed`, `--no-seed`, `--offline`, `--diff`,
+`--send-draft`, `--ai-review`, `--no-ai`, `--structured-runner`, `--as-of`,
+`--edition-type`, `--range`, repeatable/comma-separated `--sections`,
+`--stdout`, `--format` and `--verbose`.
 
 `--send-draft` is incompatible with `--dry-run`: an explicit preview send requires a non-dry run, which may write local run state. For `report` and `draft`, the parsed conflicting flags skip root workspace preflight, AI-mode reset, telemetry registration, scheduled maintenance and catchup before the command reports the error; normal invocations retain their startup behavior. Module-import environment loading is unchanged.
 `--reseed` is a dry-run-only operator flag that deletes seedable draft narratives and seed-like overrides for the target issue before trusted-baseline seeding runs again.
 `--no-seed` suppresses trusted-baseline narrative seeding for the current run so the draft falls back to scaffold templates or existing authored narratives. A `.no-seed` sentinel file in the target issue narrative directory provides the same behavior without changing the command line.
 
-**`generate_report_draft()` — 74-step pipeline:**
+**`generate_report_draft()` — staged pipeline:**
 
-| Phase | Steps | Key Operations |
+| Phase | Stages | Key Operations |
 |-------|-------|---------------|
 | **Resolution** (1–10) | Load bundle, resolve V2 edition, read archive index, determine issue number, load previous snapshot |
 | **Data fetch** (11–13) | Early return for LOOKBACK; fetch ADO items via OData plus best-effort saved-query hydration with persisted ADO integration diagnostics and batched ADO analytics-history backfill; load ETA forecasts |
@@ -4458,6 +4712,12 @@ def confirm_issue(
     edition_name: str, issue_number: int,
     dry_run: bool = False, force: bool = False,
     ack_forecast: bool = False, ack_stale_approval: bool = False,
+    untrusted: bool = False, untrusted_reason: str | None = None,
+    legacy_regex_extractor: bool = False,
+    post_weekly_summary_card: bool = False,
+    skip_ncfl: bool = False, use_structured_runner: bool = False,
+    reports_root: Path | None = None, archive_root: Path | None = None,
+    output_root: Path | None = None, programs_root: Path | None = None,
     ...,
 ) -> ConfirmResult
 ```
@@ -4465,6 +4725,13 @@ def confirm_issue(
 **Flags:**
 - `--force`: override all forceable gates (QG-1, QG-9, QG-24 are forceable=True); use when nudge was sent this cycle and owners haven't yet updated ADO.
 - `--ack-forecast`: pre-acknowledge ETA forecast warnings that would otherwise require interactive confirmation mid-confirm; use when the forecast shift is understood and the confirm should be non-interactive.
+- `--ack-stale-approval`: acknowledge that ADO changed after approval when
+  the operator has reviewed the new data.
+- `--untrusted --reason`: archive without advancing the trusted continuity
+  baseline.
+- `--legacy-regex-extractor`, `--structured-runner`,
+  `--post-weekly-summary-card` and `--skip-ncfl`: select explicit compatibility,
+  runner, notification-preview and NCFL behavior.
 
 **Transaction steps:**
 1. Load bundle, draft state, overrides
@@ -4496,9 +4763,19 @@ def gather_program(
 4. Build candidate signals from: ADO revisions, freshness findings, WorkIQ (opt-in), Kusto (opt-in), IcM (opt-in)
 5. **Echo-chamber guard:** `dedupe_signals(candidates, existing)` → prevents Vertex's own ADO writes from re-ingesting as signals
 6. Write new signals via `append_signal()`
-7. **Auto-review:** `_is_auto_approved_signal(signal)` → append `approved` to `reviews.jsonl` with `reviewed_by="system"`. ADO, validated Kusto, IcM, manual, vertex/freshness are auto-approved. WorkIQ and unvalidated Kusto require human review. **FR-SG-38 population auto-approval:** `compute_auto_approval_policies(signals, review_states, min_sample=10, ceiling_rate=0.8, floor_rate=0.2)` — when ≥10 signals from a source have been reviewed at ≥80% approval rate (and >20% floor), all remaining PENDING signals from that source are promoted to AUTO_APPROVED in `persistence_stage.py` during this same gather.
+7. **Auto-review:** the persistence stage appends `approved` rows with
+   `reviewed_by="system"` for source classes admitted by the current
+   auto-approval policy. ADO, validated Kusto, IcM, manual and
+   vertex/freshness paths are admitted; WorkIQ and unvalidated Kusto remain
+   human-review inputs. **FR-SG-38 population auto-approval:**
+   `compute_auto_approval_policies(signals, review_states, min_sample=10,
+   ceiling_rate=0.8, floor_rate=0.2)` promotes remaining PENDING rows from an
+   eligible source to `AUTO_APPROVED` during the same gather.
 8. **Trajectory updates:** for each item, build trajectory point → `append_trajectory_point()`
-9. **Plane 1 changelog** (§22 E1): diff loaded Plane 1 bundle against `changelog/plane1_last_seen.json`; append field-level changes to `changelog/plane1_changes.jsonl`; update `plane1_last_seen.json`
+9. **Plane 1 changelog** (§22 E1): diff the loaded Plane 1 bundle against
+   `_state/plane1_last_seen.json`; append field-level changes to
+   `changelog/plane1_changes.jsonl`, shadow-write the selected snapshot into
+   the Program Fact Store, then update `_state/plane1_last_seen.json`
 10. **Evidence extraction** (`--extract-evidence` flag, ME-02): if enabled, calls `run_evidence_extraction_stage()` from `gather_pipeline/evidence_extraction_stage.py`. Filters transcript signals, groups by workstream lane, and invokes `ContentExtractionAgent` per lane. Admitted `WorkstreamEvidence` is written to `programs/<prog>/journal/evidence_store.jsonl` through the shared writer behind `persist_evidence()`, and the stage attempts to record an `EvidenceQualityRecord` in `evidence_quality.jsonl` (ME-05). Zone C `AgencyBridge` is injected as a callable; default factory is `_AgencyBridge = AgencyBridge` (lazy import).
 
 **AI action fallback diagnostic:** If optional AI action-extractor setup or extraction raises the existing caught `ActionExtractorError` or `RuntimeError`, gather continues without AI-derived actions and emits a fixed warning without the program ID, exception text or traceback. Other exceptions and successful extraction are unchanged. This does not sanitize provider-internal logs or other diagnostics.
@@ -4576,7 +4853,7 @@ Where:
 | `ado apply` | `ado.py` | Apply proposal via locked manifest with concurrency guard |
 | `ado reconcile` | `ado.py` | Read-only Vertex vs ADO state comparison |
 | `gather` | `gather.py` | Evidence ingestion from ADO/WorkIQ/Kusto/IcM plus optional dependency-scout refresh. `--extract-evidence` flag triggers ME-02 evidence extraction stage post-gather. |
-| `enrich` | `enrich.py` | **ME-03.** Standalone evidence enrichment command: `vertex enrich --edition <name> [--since <date>] [--dry-run]`. Loads workstream registry, builds per-lane WorkIQ queries, invokes `AgencyBridge`, parses `WorkstreamEvidence` from AI response, and persists via `persist_evidence()`. Dry-run prints output without writing. `--since` restricts the evidence window (default: 7 days). Idempotent: re-running for the same window updates confidence without duplication. |
+| `enrich` | `enrich.py` | **ME-03.** Standalone evidence enrichment: `vertex enrich --edition <name> [--lane <id>] [--since 7d] [--dry-run] [--accept] [--format human\|json] [--batch/--no-batch]`. Loads workstream registry lanes, builds WorkIQ queries, extracts `WorkstreamEvidence`, and persists through `persist_evidence()` outside dry-run. `--since` accepts day syntax and defaults to `7d`; dry-run still may write WorkIQ budget and circuit-breaker state. |
 | `summarize` | `summarize.py` | AI rolling workstream summaries from approved signals |
 | `dependencies` | `dependencies.py` | Proposal-only dependency scout review, accept, and dismiss flow |
 | `prep` | `prep.py` | Meeting prep brief for satellite editions |
@@ -4695,9 +4972,9 @@ def process_generated_text(
 
 **4-stage sequential pipeline:**
 1. **PII scrub** (`safety/pii_scrubber.py`): strip non-MS emails, phones, SSNs → `scrubbed_text`
-2. **Injection detection** (`safety/injection_detector.py`): regex scan for prompt injection phrases, delimiters, base64, data URIs, webhooks → reject with `AIPipelineError`
+2. **Injection detection** (`src/core/injection_detector.py`): regex scan for prompt injection phrases, delimiters, base64, data URIs, webhooks → reject with `AIPipelineError`
 3. **Causality sanitization** (`safety/causality_sanitizer.py`): rewrite causal claims ("caused by" → "observed with")
-4. **Grounding** (`safety/grounding.py`): every sentence must cite an allowed `WorkItem`; uncitable sentences removed
+4. **Grounding** (`src/ai/grounding.py`): every sentence must cite an allowed `WorkItem`; uncitable sentences removed
 
 **Mandatory enforcement:** Every `src/ai/` generation path must call `process_generated_text()`. Direct re-implementation of any pipeline stage inline is prohibited. `tests/contracts/test_ai_safety_pipeline.py` enforces this via AST scan of all `src/ai/` modules — any AI output path that bypasses the wrapper fails the contract test. There is no opt-out path.
 
@@ -4705,7 +4982,20 @@ def process_generated_text(
 
 ### 12.1a AI Safety Boundary — schema gateway, semantic validation, fail-closed release audit (`src/core/ai_schema_gateway.py`, `src/core/quality_gates/ai_release_audit.py`)
 
-The per-feature AI Safety Boundary named in `.archive/specs/arch-fix.md` (originally `AF-1`/`AF-2`/`AF-3`) was built and shipped as part of the `arch-data-fix` program (see `.archive/specs/arch-data-fix.md` ADF-F09/ADF-W2.8). **Corrected 2026-07-22 (specs/bklg.md BL-C2):** this section previously claimed the boundary was "live across every structured AI generator," naming only 6 features — a 2026-07-21 audit found that claim overstated (the REV extractor/judge path and several other production call sites bypassed the boundary entirely) and reopened BL-C2 as a full coverage epic. That epic is now closed: every `production`-classified call site in `governance/ai-call-inventory.md` (`risk_proposal_generator`, `decision_brief_advisor`'s baseline path, `program_synthesizer`'s production path, `top_three_candidate_generator`, `governance_decision_brief_generator`, `dependency_blast_radius_generator`, `blurb_generator`, `claim_extractor`, `exec_summary_drafter`, `summary_generator`, `synthesizer`, `intent_router`, `m365_topic_router`, `lookback_retrospective`, and `anticipation_engine`) runs the full bounds-check → semantic-validation → QG-29 lifecycle sequence below, verified by direct code read and a ratchet test (`tests/contracts/test_ai_call_site_ratchet.py`) rather than re-asserted from this row's own prior text. **One stated, honest exception**: `anticipation_engine`'s `program_id is None` branch (used by `review_full.py`, which can legitimately run without a resolved program) applies bounds/semantic validation but cannot write a durable QG-29 audit record — there is no program to attribute one to. `advisory`/`evaluation`-classified sites (e.g. `decision_brief_advisor`'s pilot path, `program_synthesizer`'s evaluation path, `rev_judge`) intentionally carry a reduced bar per the inventory's own classification, not a gap.
+The per-feature AI Safety Boundary named in `.archive/specs/arch-fix.md`
+(originally `AF-1`/`AF-2`/`AF-3`) is documented by
+`governance/ai-call-inventory.md`. That inventory deliberately separates two
+questions: the provider-expression disposition (`runner-adopted`, `legacy` or
+`infrastructure`) and the separate application-consumer gate
+(`opt-in-production`, runner-required or pilot/evaluation). `runner-adopted`
+means the provider expression is owned by `StructuredFeatureRunner`; it does
+not by itself claim that every application consumer is enabled for
+production. The consumer baseline is the binding source for those gates.
+Production-classified call sites and their current compatibility paths retain
+the bounds-check → semantic-validation → QG-29 lifecycle sequence described
+below. **One stated exception:** `anticipation_engine`'s
+`program_id is None` branch applies bounds and semantic validation but cannot
+write a durable QG-29 audit record because no program exists to own it.
 
 **AISchemaGateway (`src/core/ai_schema_gateway.py`)** — schema-only bounds checking (deliberately never queries the Fact Store, keeping it a pure structural gate):
 ```python
@@ -5005,9 +5295,9 @@ unreleased; prior released synthesis history remains unchanged. This does not
 promote the pilot or qualify production runner/snapshot/principal integration.
 **Required-evidence admissibility.** Only compact authoritative facts may be marked required: target entity identity and current revision; explicit approved facts needed to answer the request; quality/safety instructions; the output schema; and a material unresolved contradiction or evidence gap. Whole narrative files, full risk registers, entire knowledge stores and every item summary must not be required evidence. A required span hard-excluded by injection screening rejects compilation as an evidence gap.
 
-**Overflow sequence.** On overflow the compiler must, in order: (1) remove optional spans by deterministic salience and quotas; (2) collapse repeated facts while merging provenance; (3) apply bounded extractive compression to long required facts without changing values; (4) split a batch by stable item ID where allowed; (5) otherwise return deterministic fallback with `context_required_overflow`. No unbounded prompt path is permitted. Steps 1 and 2 are implemented except provenance merging — duplicate collapse keeps the highest-authority span and records the others as `redundant_duplicate` exclusions because `EvidenceSpan` has no provenance list; steps 3–5 and the `context_required_overflow` reason are not implemented (open: RELO-W1.2).
+**Overflow sequence.** On overflow the compiler must, in order: (1) remove optional spans by deterministic salience and quotas; (2) collapse repeated facts while merging provenance; (3) apply bounded extractive compression to long required facts without changing values; (4) split a batch by stable item ID where allowed; (5) otherwise reject the attempt with the typed `context_required_overflow` reason. No unbounded prompt path is permitted. Duplicate collapse retains the highest-authority rendering, merges unique provenance references and records every loser as `redundant_duplicate`. Required-span compression is conservative: it collapses whitespace and removes only repeated normalized extractive units; it never rewrites a retained literal or value. If a required context still does not fit, the compiler raises `ContextRequiredOverflow`; batched callers deterministically bisect that chunk by stable item ID and produce the same typed rejection for an unsplittable item (RELO-W1.2).
 
-**Context telemetry.** Every compilation must record raw candidate tokens, rendered included tokens, reserved output, included/excluded evidence counts, exclusion reasons, source distribution, dedupe ratio, compile latency, truncation, evidence gaps and the manifest persistence outcome. `ContextManifest` carries included IDs, `ExcludedSpan` reasons (`quota_exceeded | token_budget | redundant_duplicate | injection_excluded | privacy_filtered`), `source_distribution`, `token_estimate_total`, `reserved_tokens`, `truncated` and `compile_ms`; raw candidate tokens, dedupe ratio, evidence-gap records and a durable persistence outcome are not yet recorded (open: RELO-W1.2).
+**Context telemetry.** Every successful compilation records raw candidate count and tokens, rendered included tokens, reserved output, included/excluded evidence counts, exclusion reasons, source distribution, dedupe ratio, compile latency, truncation, evidence gaps, merged provenance references and the manifest persistence outcome. `ContextManifest` carries included IDs, `ExcludedSpan` reasons (`quota_exceeded | token_budget | redundant_duplicate | injection_excluded | privacy_filtered`), `source_distribution`, `token_estimate_total`, `reserved_tokens`, `truncated`, `compile_ms`, `raw_candidate_count`, `raw_candidate_tokens`, `included_evidence_count`, `excluded_evidence_count`, `dedupe_ratio`, `evidence_gaps`, `manifest_persistence_outcome`, `compressed_required_count` and `included_provenance_refs`. Persistence remains best-effort; its actual `persisted`, `existing` or `failed` result is returned on the in-memory manifest, while a newly persisted manifest records the expected `persisted` outcome. A failed persistence attempt does not turn the context into a success-shaped durable audit record (RELO-W1.2).
 
 **Complexity and scale contract.** "Normal artifact" is not an acceptance category. Compiler benchmark classes are defined by candidate-span count, total raw bytes/tokens, provenance references per dedupe group, source count and required-span count. Provisional lower-bound classes are 1,000 spans / 250,000 raw tokens; 10,000 spans / 2,500,000 raw tokens; the observed p99 live artifact class; and at least 2× the projected post-remediation p99 evidence volume for the declared scale profile (including full-revision, document, attachment and long-horizon inputs). The compiler must stream candidate metadata, bound retained text and use indexed/content-hash dedupe rather than pairwise comparison. Above the certified envelope it must return `context_scale_exceeded`, record the scale dimensions and apply stable partitioning or deterministic fallback, never an unbounded slow path. The whole-prefix packing bound (`ContextPackingUnavailable`, §12.1a) is implemented; ratified classes and `context_scale_exceeded` are not (open: RELO-W6.10).
 
@@ -5108,14 +5398,24 @@ The released-model key must include feature, normalized request hash, context ha
 class AIClient:
     TIMEOUT_SECONDS = 20
     MAX_RETRIES = 2
-    INPUT_COST_PER_1K_TOKENS = 0.0002
-    OUTPUT_COST_PER_1K_TOKENS = 0.00125
 
-    def __init__(self, deployment, temperature, budget_usd, *, endpoint=None, api_key=None)
-    def chat(self, system, user, max_tokens=800, *, prompt_version=None) -> str
+    def __init__(
+        self, deployment, temperature, budget_usd, *,
+        endpoint=None, api_key=None, api_version=None,
+        requests_per_minute=None, trace_context=None, ...
+    )
+    def chat(
+        self, system, user, *, max_tokens=800, prompt_version=None,
+    ) -> str
+    def structured(
+        self, system, user, *, parser, max_tokens=800, prompt_version=None,
+    )
 ```
 
-Budget guard: `_spent_usd >= _budget_usd` → raises `BudgetExceeded`. Cost computed per-call from token counts.
+Budget guard: `_spent_usd >= _budget_usd` → raises `BudgetExceeded`.
+Model input/output prices are loaded from the model-cost policy for the
+selected deployment, not held as `AIClient` constants. Cost is computed
+per call from the resolved policy and provider-reported token counts.
 For a traced, guarded request, the client refuses before run reservation or
 dispatch when its applicable process-local settled spend, retained reservation
 estimates and estimated next-call cost exceed its feature budget. Equality
@@ -5454,7 +5754,12 @@ class AIResultCacheKey:
 def get_ai_result(key: AIResultCacheKey, *, programs_root: Path) -> CachedAIResult | None
 def put_ai_result(key: AIResultCacheKey, value: Any, *, programs_root: Path) -> None
 ```
-An identical request (same program, feature, canonical input, prompt/policy version, model, compiled-context manifest hash, and output schema version) is served from cache rather than re-calling the provider — the key's breadth means any of those seven dimensions changing invalidates the entry, so a prompt-version bump or a context-compile difference can never silently serve a stale result.
+An identical request (same program, feature, canonical input, prompt/policy
+version, model, compiled-context manifest hash, and output schema version) is
+served from cache rather than re-calling the provider. The eight-field key
+means changing any of those dimensions invalidates the entry, so a
+prompt-version bump or a context-compile difference cannot silently serve a
+stale result.
 
 The shared REV/AI file cache preserves the existing filename for ordinary delimiter-free ordered keys. Keys containing `|`, the empty tuple and the single-empty-string tuple use a separately prefixed fingerprint over canonical ordered JSON; their older ambiguous files are not read and may cause a later admitted provider call. Labeled reads and writes require one unique label per key component and reject violations before filesystem access; unlabeled non-strict reads and empty tuples remain supported. If an ordinary key's legacy filename holds a different stored identity, an ordinary read logs a content-free warning and misses without touching or pruning that file; a strict read raises. A subsequent write uses the separate fingerprint rather than overwriting the foreign file, and reads prefer that entry. Normal TTL/LRU eviction remains in effect, so writes can still evict older files. The fingerprint encodes values, not label names: different label schemas for the same kind and ordered values are not isolated, although the current REV and AI wrappers use fixed labels per kind. This does not establish cache-entry authentication, release authorization, input-equivalence proof or W1.5 qualification.
 
@@ -5463,9 +5768,15 @@ The shared REV/AI file cache preserves the existing filename for ordinary delimi
 def record_trace_link(*, program_id, correlation_id, workflow_id, run_id, stage, ref_type, ref_id, programs_root) -> None
 def load_operation_trace(program_id, correlation_id, *, programs_root) -> OperationTrace  # aggregates all events sharing the id
 ```
-Minted once per pipeline run (`report_command`, `gather_program`, the rev pipeline) and threaded through that run's stages; standalone single-item CLI mutations and pilot-only commands do not mint one today (recorded as an open Class B question in `.archive/specs/arch-data-fix.md` §11.10, not yet decided). Every call is best-effort (`if correlation_id:` guard, wrapped in a broad `except Exception: pass`) — a trace link is observability, never a write blocker.
+Pipeline commands (`report_command`, `gather_program`, and the REV pipeline)
+mint one correlation identity and thread it through their stages. Current
+standalone callers also mint identities for selected fact, meeting-close and
+review-debrief mutations where their implementation records a trace. Every
+link remains best-effort (`if correlation_id:` and local exception
+containment); it is observability, never a write blocker, and absence does not
+authorize treating a mutation as traced.
 
-**Durable tier telemetry requirement.** The in-memory decision log is diagnostic only. Every production tier decision must be persisted as a checksummed `TierDecisionRecord` (`src/core/measurement_store.py`; `runtime/tier_decisions.jsonl`, with `execution_class`, `deployment_id`, `model_version`, `policy_version`, `context_hash`, tokens, cost and `execution_mode`) synchronously or through a crash-safe local queue before the feature returns. A sink failure must increment a durable `tier_measurement_failure_count`, mark run health degraded, alert within the runtime SLO and exclude the window from efficiency certification, while routing continues. The current process-local `sink_failure_count()` satisfies none of these durability obligations (open: RELO-W6.3).
+**Durable tier telemetry requirement.** The in-memory decision log is diagnostic only. Every production tier decision must be persisted as a checksummed `TierDecisionRecord` (`src/core/measurement_store.py`; `runtime/tier_decisions.jsonl`, with `execution_class`, `deployment_id`, `model_version`, `policy_version`, `context_hash`, tokens, cost and `execution_mode`) synchronously or through a crash-safe local queue before the feature returns. A production sink write failure appends an independent checksummed `TierMeasurementFailureRecord` to `runtime/tier_measurement_failures.jsonl`, marks the run health `degraded`, attempts the entity-scoped `tier_measurement_failure` alert immediately and re-raises to the router while routing continues. The cockpit reads the durable failure store without repair: a surviving tier row in an affected window is not used for cache or frontier-efficiency ratios, and malformed or unavailable health evidence makes those ratios unavailable. The process-local `sink_failure_count()` remains diagnostic and is not the durable health authority (RELO-W6.3).
 
 
 ### 12.2b ProgramSynthesis — Shared Program-Level Synthesis Contract (`src/core/program_synthesis.py`, `src/ai/program_synthesizer.py`)
@@ -5548,15 +5859,28 @@ Promotion is refused unless privacy, contamination, development, frozen-holdout,
   On these preflight and refresh reads, invalid JSON, a non-object payload, a missing or foreign edition, or missing or non-object `runs` raises a fixed, content-free `StateError`; its standard traceback suppresses the original exception, but the exception context remains accessible. Invalid UTF-8 retains the existing `UnicodeDecodeError` behavior. This does not claim that every read or filesystem error has a fixed diagnostic. A genuinely absent projection may be created; a valid projection retains other legacy-only run entries, but they are not migrated into SQLite or restored if previously lost, and SQLite-first reads do not include them. A failure after preflight or during refresh does not roll back the preceding ledger transaction. The selected reservation cleanup may release its SQLite row while JSON remains stale or ahead if replacement already occurred; a later successful projection can catch up. Other reservation failures can leave a committed row without a returned handle, and settlement or WorkIQ spend can already be committed after a provider response. Inspect and reconcile before retrying; no general repair or reconciliation is automatic.
 - Standalone WorkIQ enrichment currently uses an optional check-then-record guard, not an atomic reservation. In batched cluster prefetch, `BudgetExceeded` stops prefetch and, as fail-closed containment, stops all later lane work: no per-lane or extraction-callback WorkIQ call, lane-result recording or evidence persistence follows. The command reports `WorkIQ budget exceeded` on stdout; JSON output is then an object with an empty `results` list and a `stopped` message instead of the usual list. Whether already-prefetched cluster responses may be salvaged as partial results remains undecided. Other check failures propagate. Provider failures retain the query-estimate recording path, while a recording failure after either provider success or failure propagates without a second recording attempt or a later cluster call. SQLite may already contain the recorded estimate when projection fails; no reconciliation is automatic. This does not cover every WorkIQ invocation: per-thread retrieval and the extraction callback are not passed this guard, and the guard is absent when AI is disabled or its configured run budget is finite and nonpositive. When AI is enabled, NaN and both infinities reach constructor validation and are rejected before registry loading or bridge setup. WorkIQ budget authority, concurrency, provider billing and complete call coverage remain open.
 - `context_budget.py`: Token-budget management; truncates dated updates/comments to fit LLM windows
-- `llm_trace.py`: Every AI call → JSONL (tokens, latency, cost, model, caller)
+- `llm_trace.py`: opt-in metadata trace for AI calls that reach its wrapper;
+  `VERTEX_LLM_TRACE` enables append to `llm_trace.jsonl` (tokens, latency,
+  cost, model and caller). Trace writes are best effort and are not a complete
+  provider-call denominator.
 
 ### 12.6 Prompt Templates
 
-10 versioned `.txt` files in `src/ai/prompts/`: `anticipation_question.v1`, `backfill_extractor.v1`, `exec_summary_drafter.v1`, `intent_router.v1`, `onboard_structure_assistant.v1`, `onboard_style_assistant.v1`, `setup_explainer.v1`, `setup_ws_suggest.v1`, `summary_generator.v1`, `workstream_blurb.v1`
+The prompt registry contains 33 versioned `.txt` assets plus `registry.yaml`
+under `src/ai/prompts/`. The registry is authoritative; prompt inventory and
+version membership must be derived from those files rather than copied here as
+a closed list.
 
 ### 12.7 Feature Policy (`ai_policy.yaml`)
 
-**`frontier_eligible` kill switch:** `ai_policy.yaml` carries a `frontier_eligible: bool` field per feature. This is an operator kill switch — not metadata. It is enforced in `deployment_fallback.py::resolve_ai_deployments_for_feature` **before** any AI client object is constructed. When `frontier_eligible: false`, the feature receives only a standard-tier deployment; the frontier-model path is completely bypassed. Setting the flag in YAML is sufficient; no code change is required. This lets operators disable frontier-model exposure for a feature without a code deploy.
+**`frontier_eligible` kill switch:** `ai_policy.yaml` carries a
+`frontier_eligible: bool` field per feature. This is an operator kill switch,
+not metadata. It is enforced in
+`deployment_fallback.py::resolve_ai_deployments_for_feature` **before** any AI
+client object is constructed and in the structured runner. When
+`frontier_eligible: false`, the feature receives no frontier deployment and
+follows its deterministic fallback path; frontier calls are blocked. Setting
+the flag in YAML disables AI for that feature without a code change.
 
 **`AI_PROPOSAL_TTL_DAYS = 14`:** Constant defined in `ai_proposal_store.py`. Controls the garbage-collection horizon for pending AI proposals. Proposals older than 14 days are surfaced as expired by `vertex doctor --ai-proposals` and are eligible for automatic pruning on the next doctor run with `--fix`. Changing this constant requires a code change + redeploy.
 **Runner policy fields:** `src/core/policy_loader.py::AIFeaturePolicy` also loads, per feature with `ai_features.default` fallback: `local_router` (registered `LocalRouter` name, blank = none), `max_remote_calls_per_run` and `max_frontier_calls_per_run` (nonnegative integer call-count ceilings; absent = unbounded). The shipped default and `kb_update_planner` set both ceilings to `1`. These are count ceilings enforced by `CallCeilingLedger` (Structured Feature Runner section, §12), distinct from the dollar ceilings `ai.budget_usd_per_run`/`ai.budget_usd_per_feature` (§16.4).
@@ -6194,7 +6518,7 @@ def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateRepor
 | **QG-10** | High-risk items with ADO state changes since last confirmed issue have authored narrative coverage | Yes | 2 |
 | **QG-11** | No contradictions between current ADO state and prior-issue claim assertions | **No** | 3 |
 | **QG-12** | Scorecard dimensions at High risk for ≥3 consecutive confirmed issues have escalation narrative coverage | Yes | 2 |
-| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 2 |
+| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 3 |
 | **QG-18** | Rendered email HTML must remain Outlook-safe: no `<style>` blocks, no flex/grid inline layout, table styling stays inline, and inline hex colors stay within the canonical palette | Yes | 2 |
 | **QG-14** | High-risk scorecard dimensions have a next-best-action item or explicit override note | Yes | 2 |
 | **QG-15** | Open actions in signal journal have both an owner and a due date | Yes | 2 |
@@ -6203,15 +6527,23 @@ def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateRepor
 | **QG-B1** | Prior trusted section roster preserved or explicitly retired via overrides | Yes | 2 |
 | **QG-B2** | Prior trusted scorecard composition preserved or explicitly revised via overrides | Yes | 2 |
 | **QG-B3** | Seeded narratives differ from trusted baseline or have explicit section approval | Yes | 2 |
-| **CG-01–09** | Continuity layout structural checks | No | 2 |
+| **CG-01** | Continuity health banner is absent above scorecards | **No** | 3 |
+| **CG-02** | Continuity decision strip is not rendered as a standalone section | **No** | 3 |
+| **CG-03** | Continuity “What Changed” card feed is absent from published output | **No** | 3 |
+| **CG-04** | Continuity navigation uses the approved jump-to-section structure | **No** | 3 |
+| **CG-05** | Continuity scorecard and section block order is preserved | **No** | 3 |
+| **CG-06** | Continuity cadence note precedes scorecards | **No** | 3 |
+| **CG-07** | Continuity output contains no visible authoring-tool attribution | **No** | 3 |
+| **CG-08** | Continuity snapshot ribbon is absent between the jump list and first chapter | **No** | 3 |
+| **CG-09** | Continuity issue number appears only in the title line | **No** | 3 |
 | **QG-20** | Chart freshness advisory: cache age > TTL (warn only) | Yes | 2 |
 | **QG-21** | Decoded PNG size ≤ 102400 bytes (100 KiB) per chart | **No** | 3 |
 | **QG-22** | Chart publish-blocking freshness: cache too stale when `chart_blocks_publish=true` | **No** | 3 |
-| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 2 |
+| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 1 |
 | **QG-24** | Metric injection failure — one or more KPI sections failed to render data (soft warn) | Yes | 2 |
 | **QG-25** | Email signal yield zero across 3+ consecutive gather cycles for active workstreams (circuit breaker) | Yes | 2 |
 
-**`--force` overrides QG-1, QG-2, QG-3, QG-7, QG-9, QG-10, QG-12, QG-14, QG-15, QG-16, QG-17, QG-18, QG-19, QG-23, QG-24, QG-25, QG-B1, QG-B2, and QG-B3. QG-4, QG-5, QG-6, QG-8, QG-11, and QG-13 are never overridable. The five-level `Blocked` risk/status renders as NEEDS INPUT and is admitted only through QG-8; only the soft gates listed here accept a reasoned `--force` override (RELO-D8). Bridge gates (QG-B1, QG-B2, QG-B3) evaluate only when a trusted baseline exists.**
+**`--force` overrides QG-1, QG-2, QG-3, QG-7, QG-9, QG-10, QG-12, QG-14, QG-15, QG-16, QG-17, QG-18, QG-19, QG-23, QG-24, QG-25, QG-B1, QG-B2, and QG-B3. QG-4, QG-5, QG-6, QG-8, QG-11, and QG-13 are never overridable. The six-level `RiskLevel` renders `BLOCKED` as "Blocked" and `UNKNOWN` as "Needs Input"; only `UNKNOWN` is admitted through QG-8's missing-risk gate. Only the soft gates listed here accept a reasoned `--force` override (RELO-D8). Bridge gates (QG-B1, QG-B2, QG-B3) evaluate only when a trusted baseline exists.**
 
 This table predates QG-26 (external-dependency state), QG-27 (truth-level/material-dispute), QG-28 (KPI degradation), and QG-WS5B (AI budget) — see §1.3 for their one-line descriptions and `src/core/quality_gates/` for implementation. **QG-29 is the fail-closed AI release-audit gate** (§12.1a) — `src/core/quality_gates/ai_release_audit.py` implements it, live across every structured AI generator; `gate_registry.py` reserved the ID from unrelated work while it was being built.
 
@@ -6249,13 +6581,18 @@ Word count: `len(re.findall(r'\b\w+\b', text))`. Sentence split: `re.split(r'(?<
 ```
 VertexError (base)
 ├── ConfigError        — invalid configuration
+│   └── PersonaSchemaError
 ├── AuthError          — authentication failure
+│   └── CredentialExpired
 ├── QueryError         — external query failure
+│   ├── WIQLResponseError
 │   ├── QueryTimeoutError
 │   └── MutationOutcomeUnknown  — ambiguous external-mutation outcome; never blind-retried
 ├── RenderError        — template rendering failure
 ├── ConfirmError       — archive promotion failure
-└── StateError         — workflow state inconsistency
+├── StateError         — workflow state inconsistency
+│   └── StateConsistencyError
+└── VertexMigrationError — layout migration state inconsistency
 ```
 
 ### 15.2 Degradation Strategy
@@ -6318,8 +6655,10 @@ Per-issue audit record with: `manifest_id`, `issue_number`, `edition`, timestamp
 
 ### 16.3 LLM Trace (`src/ai/llm_trace.py`)
 
-Every AI call logged to JSONL: edition, run_id, caller module, model, prompt version, token counts (prompt/completion/total), latency_ms, cost_usd, timestamp.
-The current opt-in metadata trace is best effort. Failures within its write
+When `VERTEX_LLM_TRACE` is nonblank, calls that reach `llm_trace()` append:
+edition, run_id, caller module, model, prompt version, token counts
+(prompt/completion/total), latency_ms, cost_usd and timestamp. The trace is
+opt-in and best effort. Failures within its write
 block produce a content-free warning; this is not durable trace evidence or
 a run-health or release-audit record.
 
@@ -6458,7 +6797,19 @@ do not hard-code them. The required selection is owned by
 
 **Public cockpit baselines (RELO-W0.33a):** Fixed authored synthetic cockpit terminal/HTML snapshots use reviewed files in `tests/golden/public_snapshots/`, not ignored operator baselines. Missing baselines fail without creating directories or files; only explicit `--update-golden` creates or replaces output. Regression tests also preserve existing mismatched baselines. These comparisons establish synthetic byte-level parity, not real-program visual or operational qualification.
 
-**Exception inbox and vertical evaluation (RELO-W4.12/13):** `cockpit exceptions [--extended]` ranks current authority-labelled evidence, including retained rotated actions and non-repairing claim reads. Human/JSON/HTML rows expose source authority/status, evidence, observed diff, expected no-mutation effect and a fingerprint-bound `cockpit exception` revalidation command. Extended mode covers claims, blocked drafts, approval expiry, runtime incidents, knowledge proposals, source/context gaps and unvalidated bindings. Missing/pruned history remains explicitly incomplete and malformed retained input fails rather than repairing. The static HTML contains semantic landmarks, a skip link and no controls; human WCAG and operator proficiency remain unqualified. `readiness vertical-evaluate` evaluates status, dependency and meeting-close factual non-inferiority plus evidence-backed cost/review-time metrics, but refuses qualification without separately verified D9, owner, blind-audit, live-cycle and real-program evidence.
+**Exception inbox and vertical evaluation (RELO-W4.12/13):** `cockpit
+exceptions [--extended]` ranks the current, non-rotated action journal plus
+the selected current risk register and, in extended mode, retained
+operational exception sources including non-repairing claim reads.
+Rotated/pruned actions remain outside this queue unless a future caller opts
+into them explicitly. Human/JSON/HTML rows expose source authority/status,
+evidence, observed diff, expected no-mutation effect and a fingerprint-bound
+`cockpit exception` revalidation command. Extended mode covers claims,
+blocked drafts, approval expiry, runtime incidents, knowledge proposals,
+source/context gaps and unvalidated bindings. Missing/pruned history remains
+explicitly incomplete and malformed retained input fails rather than
+repairing. The static HTML contains semantic landmarks, a skip link and no
+controls; human WCAG and operator proficiency remain unqualified.
 
 **Retained exception scan (RELO-W4.12b):** `cockpit show --program <id> --as-of <timezone-aware-ISO> --format human|json|html` and `cockpit explain --program <id> --as-of <timezone-aware-ISO> --finding <id>` inspect one retained snapshot without rebuilding, persistence, alert/adoption writes or browser launch. HTML is emitted to stdout and requires `--as-of`; fresh `show` retains human/JSON behavior and is not qualified as fully non-mutating by `--no-persist`. A pure selector orders blocked findings before warnings, preserving recorded order within each status; the terminal action glance uses at most three distinct commands from that ordering. JSON preserves stored finding order, schema and input hash. Selected-root containment, program identity and retained timestamp are checked; absent history is unavailable, while unreadable, malformed or inconsistent selected history fails without older/current fallback. The same strict history failures reach existing build/compare callers; retained build still writes `cockpit.html`. This historical scan is distinct from the current authority-labelled inbox.
 
@@ -6480,7 +6831,7 @@ Clock injection (`datetime(2025,11,10,17,0,0,UTC)`), seeded UUIDs, sort-before-e
 |----------|------|-----------|
 | Zone boundary | `test_import_boundaries.py` | AST scan: zero `src.ai` or `src.m365` imports in `src/core/` |
 | Journal immutability | Unit tests | Journal files never modified; review decisions in sidecar |
-| Single write path | Code review | Only `snapshot_store.write_confirmed()` writes snapshots |
+| Single write path | `test_inv2_write_confirmed_single_write_path` | Only `snapshot_store.write_confirmed()` writes confirmed snapshots, and only `commands/confirm.py` calls it |
 | Signal dedup | `test_signal_dedup.py` | Same fingerprint → deduplicated; different sources → both kept |
 | Single external mutation path | `test_relo_actuation_single_path.py` | Direct actuation dispatch is refused even with an environment override; retired direct provider calls are absent from command paths; `ado_writer.py` has exactly one provider request primitive |
 | Legacy dual-path ratchet | `test_legacy_path_retirement.py` | D-16 `cost_guard.json` projection write frozen at one site; SQLite read precedes JSON fallback; governance tokens present in this spec |
@@ -6519,6 +6870,20 @@ Clock injection (`datetime(2025,11,10,17,0,0,UTC)`), seeded UUIDs, sort-before-e
 - Ratchets apply to gross figures, not only net: production LOC added and removed separately; counts of new persistent stores, registries, wrappers and background workers; new third-party dependencies; new persistent schemas; abstractions retired. Every new persistent boundary requires an ADR. (open: RELO-W6.5)
 
 **Dual-path retirement.** The tracked authority for dual-path retirement is this specification plus `tests/contracts/test_legacy_path_retirement.py`; the human-facing `docs/legacy-retirement-ledger.md` is a local mirror. To retire an entry: (1) confirm its retirement trigger (no remaining consumers); (2) delete the legacy path and its dead helpers in one atomic change; (3) change the contract to assert the legacy path is absent (ceiling 0) and remove the entry; (4) mark the underlying debt item resolved here.
+
+**RELO-W6.6 canonical closure trace.** Before a deletion or card closure,
+the qualification packet names every closed card and maps each one exactly
+once to a permanent `canonical_target` and `permanent_surface`:
+`spec_invariant`, `governance_decision`, `budget`, `test`, `runbook`, or
+`evidence_ledger`. The mapping's `evidence_ref` must identify a real
+qualification artifact. `temporary_binding_only_refs` is empty: no binding
+decision may remain only in an archived or temporary specification. A
+mapping without a closed card, or a closed card without a mapping, fails.
+For each replaced repository path, the packet also retains the exact old and
+new paths, caller inventory, shadow evidence, test artifacts, qualified
+dependency gate, rollback window and bounded production LOC. A valid mapping
+or manifest is evidence for a later deletion decision; it is not deletion
+permission.
 
 
 ### 17.5 Execution
@@ -6559,7 +6924,7 @@ beautifulsoup4>=4.12     # HTML parsing
 soupsieve>=4.0           # Patched Beautiful Soup selector dependency
 icalendar>=5.0           # Calendar (.ics) parsing
 portalocker>=3.1.1       # Cross-platform file locking
-pypdf>=5.7.0             # PDF text extraction
+pypdf>=6.21.4            # PDF text extraction
 python-docx>=1.1         # Word document generation
 PyYAML>=6.0.2            # YAML parsing
 requests>=2.32.3         # HTTP client
@@ -6574,12 +6939,12 @@ Current repo-managed base dependency count: 17 packages in `pyproject.toml`'s `[
 ### 18.2 Optional Dependencies (`pyproject.toml` — `[project.optional-dependencies]`)
 
 ```
-dev       = pip-audit, pytest, pytest-cov, pytest-xdist, pytest-mock, mypy   # Test/lint/supply-chain tooling
-ai        = openai, tiktoken             # Azure OpenAI + tokenizer (Zone B)
-ai-local  = rapidfuzz==3.14.6            # Tier-1 local fuzzy-match fallback (semantic_index)
-m365      = msgraph-sdk, opentelemetry-api>=1.45.2  # Graph and its patched telemetry dependency (Zone C)
-kusto     = azure-kusto-data              # Azure Data Explorer (Zone A/C)
-render    = matplotlib                    # Chart generation (Zone A)
+dev       = pip-audit>=2.7.0, pytest>=8.3.0, pytest-cov>=7.1.0, pytest-xdist>=3.6.0, pytest-mock>=3.14.0, mypy>=1.10.0
+ai        = openai>=1.30.0, tiktoken>=0.7.0
+ai-local  = rapidfuzz==3.14.6            # current local fuzzy/FTS fallback; no local-inference engine
+m365      = msgraph-sdk>=1.15.0, opentelemetry-api>=1.45.2
+kusto     = azure-kusto-data>=4.3
+render    = matplotlib>=3.8
 ```
 
 ### 18.3 Package Config (`pyproject.toml`)
@@ -6594,6 +6959,9 @@ requires-python = ">=3.11.5"
 [project.scripts]
 vx = "cli:app"
 vertex = "cli:app"
+
+[tool.setuptools]
+py-modules = ["cli"]
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -69,34 +69,10 @@ from src.core.workstream_association_store import WorkstreamAssociationRecord, r
 from src.core.workstream_documents import _parse_workstreams
 from src.core.workspace_paths import PROGRAMS_ROOT
 from src.core.workspace_lease import cooperative_capture_fence
+from src.core.fact_db_root import _resolve_fact_db_root
 
 
 _LOG = logging.getLogger(__name__)
-
-
-def _resolve_fact_db_root(programs_root: Path | None) -> Path | None:
-    """Resolve the ``db_root`` to pass to ``ProgramFactStore``/``get_program_reality_db_path``.
-
-    Mirrors ``milestone_engine._resolve_fact_db_root``: when ``programs_root``
-    is the default production root, defer to ``None`` so
-    ``get_program_reality_db_path`` applies its own canonical resolution
-    (``programs_root.parent / "vertex-db"``) instead of the bare
-    ``programs_root.parent`` used here previously -- a mismatch that caused
-    fact-store reads and writes to silently target two different SQLite
-    files (see specs/arch-data-fix.md; the PS-14 class of split-brain bug).
-    A caller-supplied sandboxed ``programs_root`` (e.g. a test tmp dir ending
-    in "programs") still resolves to its parent, preserving prior behavior.
-    Configured database authority takes precedence over this implicit root.
-    """
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root is None:
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 class FactReviewState(StrEnum):
@@ -378,6 +354,77 @@ class ProgramFactRevision:
 class ProgramFactWriteResult:
     revision: ProgramFactRevision
     action: str
+
+
+def promote_uncommitted_gather_signal_facts(
+    program_id: str,
+    *,
+    gather_run_id: str,
+    promoted_at: datetime,
+    programs_root: Path = PROGRAMS_ROOT,
+    db_root: Path | None = None,
+    fact_candidates: tuple[tuple[str, str], ...] = (),
+) -> tuple[ProgramFactWriteResult, ...]:
+    from src.core.gather_run_manifest import get_verified_committed_run_ids
+
+    committed_run_ids = get_verified_committed_run_ids(
+        program_id,
+        programs_root=programs_root,
+    )
+    if gather_run_id not in committed_run_ids:
+        return ()
+    candidate_set = set(fact_candidates)
+    if not candidate_set:
+        return ()
+    store = ProgramFactStore(
+        program_id,
+        db_root=db_root if db_root is not None else _resolve_fact_db_root(programs_root),
+    )
+    snapshot = store.snapshot()
+    results: list[ProgramFactWriteResult] = []
+    for fact in snapshot.facts:
+        if (fact.fact_type, fact.natural_key) not in candidate_set:
+            continue
+        if fact.gather_run_id is None or fact.gather_run_id in committed_run_ids:
+            continue
+        results.append(
+            store.append_fact(
+                ProgramFactInput(
+                    fact_type=fact.fact_type,
+                    entity_refs=fact.entity_refs,
+                    payload=fact.payload,
+                    scope=fact.scope,
+                    source_signal_ids=fact.source_signal_ids,
+                    confidence=fact.confidence,
+                    precedence=fact.precedence,
+                    review_state=fact.review_state,
+                    lifecycle_state=fact.lifecycle_state,
+                    valid_from=fact.valid_from,
+                    valid_until=fact.valid_until,
+                    projection_history=fact.projection_history,
+                    natural_key=fact.natural_key,
+                    created_by=fact.created_by,
+                    privacy_classification=fact.privacy_classification,
+                    accepted_by=fact.accepted_by,
+                    write_authority=fact.write_authority,
+                    domain_event_id=fact.domain_event_id,
+                    candidate_id=fact.candidate_id,
+                    source_document_key=fact.source_document_key,
+                    source_hash=fact.source_hash,
+                    evidence_ref=fact.evidence_ref,
+                    approval_event_id=fact.approval_event_id,
+                    source_event_id=fact.source_event_id,
+                    projector_version=fact.projector_version,
+                    extractor_version=fact.extractor_version,
+                    redaction_status=fact.redaction_status,
+                    retention_class=fact.retention_class,
+                    gather_run_id=gather_run_id,
+                ),
+                recorded_at=promoted_at,
+                committed_gather_run_ids=committed_run_ids,
+            )
+        )
+    return tuple(results)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1384,13 +1431,18 @@ class ProgramFactStore:
             restamp_uncommitted = (
                 committed_gather_run_ids is not None
                 and fact.gather_run_id is not None
+                and fact.gather_run_id in committed_gather_run_ids
                 and active_revision.gather_run_id != fact.gather_run_id
                 and (
                     active_revision.gather_run_id is None
                     or active_revision.gather_run_id not in committed_gather_run_ids
                 )
             )
-            if self._revisions_equivalent(active_revision, fact) and not restamp_uncommitted:
+            content_equivalent = self._revisions_equivalent(
+                active_revision,
+                replace(fact, gather_run_id=active_revision.gather_run_id),
+            )
+            if content_equivalent and not restamp_uncommitted:
                 return ProgramFactWriteResult(revision=active_revision, action="noop")
 
             if _PRECEDENCE_ORDER[fact.precedence] < _PRECEDENCE_ORDER[active_revision.precedence]:
@@ -2706,8 +2758,12 @@ def _build_baseline_trust_event_facts(
         _shim_fact_revision(
             program_id=program_id,
             fact_type="baseline.trust_event",
-            entity_refs=(f"BASELINE_EVENT:{entry.issue}:{entry.action}:{entry.at.isoformat()}",),
+            entity_refs=(
+                f"BASELINE_EVENT:{baseline.edition}:{entry.issue}:"
+                f"{entry.action}:{entry.at.isoformat()}",
+            ),
             payload={
+                "edition": baseline.edition,
                 "issue": entry.issue,
                 "at": _serialize_datetime(entry.at),
                 "by": entry.by,

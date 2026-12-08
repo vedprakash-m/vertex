@@ -20,10 +20,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable
 
 from src.core.exceptions import StateError
@@ -40,8 +43,11 @@ DEFAULT_MEASUREMENT_MAX_BYTES = 8 * 1024 * 1024  # 8 MiB
 
 #: Store paths relative to ``programs/<id>/`` (Section 9.6).
 TIER_DECISIONS_REL = "runtime/tier_decisions.jsonl"
+TIER_MEASUREMENT_FAILURES_REL = "runtime/tier_measurement_failures.jsonl"
 RUN_TELEMETRY_REL = "runtime/run_telemetry.jsonl"
 AI_TELEMETRY_REL = "_state/ai_telemetry.jsonl"
+
+log = logging.getLogger(__name__)
 
 
 class MeasurementReadError(StateError):
@@ -139,8 +145,68 @@ class TierDecisionRecord:
         return payload
 
 
+@dataclass(frozen=True, slots=True)
+class TierMeasurementFailureRecord:
+    schema_version: str
+    program_id: str
+    edition_id: str | None
+    run_id: str
+    feature: str
+    execution_mode: str
+    tier_measurement_failure_count: int
+    health_status: str
+    recorded_at: str
+    failure_class: str
+
+    def to_payload(self) -> dict[str, Any]:
+        payload = {
+            "schema_version": self.schema_version,
+            "program_id": self.program_id,
+            "edition_id": self.edition_id,
+            "run_id": self.run_id,
+            "feature": self.feature,
+            "execution_mode": self.execution_mode,
+            "tier_measurement_failure_count": self.tier_measurement_failure_count,
+            "health_status": self.health_status,
+            "recorded_at": self.recorded_at,
+            "failure_class": self.failure_class,
+        }
+        payload["record_checksum"] = compute_record_checksum(payload)
+        return payload
+
+
+_IN_PROCESS_TIER_MEASUREMENT_FAILURES: deque[
+    tuple[str, TierMeasurementFailureRecord]
+] = deque(maxlen=2048)
+_IN_PROCESS_TIER_MEASUREMENT_FAILURE_LOCK = Lock()
+
+
+def _record_in_process_tier_measurement_failure(
+    failure: TierMeasurementFailureRecord, *, programs_root: Path,
+) -> None:
+    scope = str((programs_root / failure.program_id).resolve())
+    with _IN_PROCESS_TIER_MEASUREMENT_FAILURE_LOCK:
+        _IN_PROCESS_TIER_MEASUREMENT_FAILURES.append((scope, failure))
+
+
+def read_in_process_tier_measurement_failures(
+    program_id: str, *, programs_root: Path,
+) -> tuple[TierMeasurementFailureRecord, ...]:
+    scope = str((programs_root / program_id).resolve())
+    with _IN_PROCESS_TIER_MEASUREMENT_FAILURE_LOCK:
+        return tuple(
+            failure
+            for selected_scope, failure in _IN_PROCESS_TIER_MEASUREMENT_FAILURES
+            if selected_scope == scope
+        )
+
+
 def tier_decision_store_path(program_id: str, *, programs_root: Path) -> Path:
     return programs_root / program_id / TIER_DECISIONS_REL
+
+
+def tier_measurement_failure_store_path(program_id: str, *, programs_root: Path) -> Path:
+    return programs_root / program_id / TIER_MEASUREMENT_FAILURES_REL
 
 
 def append_measurement(
@@ -186,6 +252,34 @@ def read_measurements(path: Path) -> tuple[dict[str, Any], ...]:
         raise MeasurementReadError("Measurement store is unreadable or corrupt.") from None
     if not all(verify_record_checksum(row) for row in rows):
         raise MeasurementReadError("Measurement store contains an invalid record checksum.")
+    return rows
+
+
+def read_tier_measurement_failures(
+    program_id: str, *, programs_root: Path,
+) -> tuple[dict[str, Any], ...]:
+    rows = read_measurements(
+        tier_measurement_failure_store_path(program_id, programs_root=programs_root)
+    )
+    for row in rows:
+        count = row.get("tier_measurement_failure_count")
+        if (
+            row.get("schema_version") != MEASUREMENT_SCHEMA_VERSION
+            or row.get("program_id") != program_id
+            or not isinstance(row.get("run_id"), str)
+            or not row.get("run_id")
+            or not isinstance(row.get("feature"), str)
+            or not row.get("feature")
+            or row.get("health_status") != "degraded"
+            or not isinstance(count, int)
+            or isinstance(count, bool)
+            or count <= 0
+            or not isinstance(row.get("recorded_at"), str)
+            or not isinstance(row.get("failure_class"), str)
+        ):
+            raise MeasurementReadError(
+                "Measurement store contains an invalid tier measurement failure record."
+            )
     return rows
 
 
@@ -253,7 +347,61 @@ def make_tier_decision_sink(config: TierDecisionSinkConfig):
             recorded_at=decision.recorded_at,
             execution_class=getattr(decision, "execution_class", None),
         )
-        append_measurement(store_path, record)
+        try:
+            append_measurement(store_path, record)
+        except Exception as error:
+            failure = TierMeasurementFailureRecord(
+                schema_version=MEASUREMENT_SCHEMA_VERSION,
+                program_id=config.program_id,
+                edition_id=config.edition_id,
+                run_id=config.run_id,
+                feature=decision.feature,
+                execution_mode=config.execution_mode,
+                tier_measurement_failure_count=1,
+                health_status="degraded",
+                recorded_at=utc_now_iso(),
+                failure_class=type(error).__name__,
+            )
+            failure_store_persisted = False
+            try:
+                payload = failure.to_payload()
+                append_jsonl_line(
+                    tier_measurement_failure_store_path(
+                        config.program_id, programs_root=config.programs_root
+                    ),
+                    json.dumps(payload, default=str) + os.linesep,
+                )
+                failure_store_persisted = True
+            except Exception:
+                log.warning("measurement_store: unable to persist tier measurement failure health")
+            alert_persisted = False
+            try:
+                from src.core.alerts import append_or_suppress_alert
+
+                append_or_suppress_alert(
+                    program_id=config.program_id,
+                    category="tier_measurement_failure",
+                    entity_type="run",
+                    entity_id=config.run_id,
+                    severity="warn",
+                    message="Tier-decision telemetry persistence failed; run health is degraded.",
+                    next_command=f"vertex cockpit show --program {config.program_id}",
+                    programs_root=config.programs_root,
+                    context={"feature": decision.feature},
+                )
+                alert_persisted = True
+            except Exception:
+                log.warning("measurement_store: unable to persist tier measurement failure alert")
+            if not failure_store_persisted and not alert_persisted:
+                try:
+                    _record_in_process_tier_measurement_failure(
+                        failure, programs_root=config.programs_root
+                    )
+                except Exception:
+                    log.warning(
+                        "measurement_store: unable to retain in-process tier measurement health"
+                    )
+            raise
 
     _sink.config = config  # type: ignore[attr-defined]
     _sink.store_path = store_path  # type: ignore[attr-defined]
@@ -269,16 +417,21 @@ __all__ = [
     "MEASUREMENT_SCHEMA_VERSION",
     "DEFAULT_MEASUREMENT_MAX_BYTES",
     "TIER_DECISIONS_REL",
+    "TIER_MEASUREMENT_FAILURES_REL",
     "RUN_TELEMETRY_REL",
     "AI_TELEMETRY_REL",
     "TierDecisionRecord",
+    "TierMeasurementFailureRecord",
     "TierDecisionSinkConfig",
     "compute_record_checksum",
     "verify_record_checksum",
     "tier_decision_store_path",
+    "tier_measurement_failure_store_path",
     "append_measurement",
     "append_measurements",
     "read_measurements",
+    "read_in_process_tier_measurement_failures",
+    "read_tier_measurement_failures",
     "make_tier_decision_sink",
     "utc_now_iso",
 ]

@@ -30,10 +30,11 @@ from src.core.ado_client import ADOClient
 from src.core.ado_semantics import latest_meaningful_ado_update
 from src.core.audience_scope_recipients import merge_audience_scope_recipients, refuse_removed_primary_bcc_recipient, resolve_audience_scope_recipients
 from src.core.business_days import business_days_since
-from src.core.context_gap_store import append_context_gap
+from src.core.context_gap_store import append_context_gap; from src.core.ban_list_validator import assert_rendered_artifacts_clean_for_program
 from src.core.edition_resolver import PROGRAMS_ROOT, get_legacy_nudge_output, get_nudge_paths, get_program_output_dir
 from src.core.eml_writer import build_eml_bytes, write_eml_atomic
 from src.core.exceptions import AuthError, ConfigError, QueryError, RenderError, StateError
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.jsonl_utils import append_jsonl_line
 from src.core.knowledge_store import load_program_knowledge
 from src.core.models import WorkItem
@@ -916,7 +917,7 @@ def _orchestrate(
         except (ConfigError, RenderError) as exc:
             raise RenderError(str(exc)) from exc
 
-        md_body = _render_full_hygiene_plaintext(artifacts_for_render)
+        md_body = _render_full_hygiene_plaintext(artifacts_for_render); assert_rendered_artifacts_clean_for_program({"nudge_subject": subject, "nudge_html": html_body, "nudge_text": md_body}, program_id, programs_root)
         to_emails = tuple(r.email for r in to_recipients)
         bcc_emails = tuple(r.email for r in bcc_recipients)
 
@@ -2289,13 +2290,14 @@ def _build_leadership_rollup(
 
 
 def _hygiene_template_environment(templates_root: Path) -> Environment:
-    return Environment(
+    environment = Environment(
         loader=FileSystemLoader(str(templates_root)),
         undefined=StrictUndefined,
         autoescape=select_autoescape(enabled_extensions=("html", "xml", "j2"), default_for_string=True),
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    return configure_jinja_environment(environment)
 
 
 def _render_full_hygiene_html(

@@ -5,7 +5,6 @@ from typing import Callable
 
 
 UIL_CHANNEL_ENV_FLAGS: dict[str, str] = {
-    "ado": "VERTEX_UIL_ADO",
     "kusto": "VERTEX_UIL_KUSTO",
     "teams": "VERTEX_UIL_TEAMS",
     "icm": "VERTEX_UIL_ICM",

@@ -9,6 +9,7 @@ without updating this registry.
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -237,6 +238,78 @@ def _gate_call_text(source: str, gate_id_pos: int) -> str:
             if started and depth == 0:
                 return source[call_start : i + 1] if gate_id_pos <= i else ""
     return ""
+
+
+def _literal_call_arg(call: ast.Call, name: str, position: int) -> object:
+    for keyword in call.keywords:
+        if keyword.arg == name:
+            return ast.literal_eval(keyword.value)
+    if position < len(call.args):
+        return ast.literal_eval(call.args[position])
+    raise LookupError(name)
+
+
+def _runtime_failure_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, int]]:
+    registry: dict[str, set[tuple[bool, int]]] = {}
+    package_dir = REPO_ROOT / "src/core/quality_gates"
+    for path in package_dir.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if not isinstance(node.func, ast.Name) or node.func.id != "GateEvaluation":
+                continue
+            try:
+                gate_id = _literal_call_arg(node, "gate_id", 0)
+                passed = _literal_call_arg(node, "passed", 1)
+                exit_code = _literal_call_arg(node, "exit_code", 3)
+                forceable = _literal_call_arg(node, "forceable", 4)
+            except (LookupError, ValueError):
+                forceable = False
+                try:
+                    gate_id = _literal_call_arg(node, "gate_id", 0)
+                    passed = _literal_call_arg(node, "passed", 1)
+                    exit_code = _literal_call_arg(node, "exit_code", 3)
+                except (LookupError, ValueError):
+                    continue
+            if gate_id in gate_ids and passed is False:
+                registry.setdefault(str(gate_id), set()).add((bool(forceable), int(exit_code)))
+
+    inconsistent = {gate_id: values for gate_id, values in registry.items() if len(values) != 1}
+    assert inconsistent == {}, f"Inconsistent runtime gate contracts: {inconsistent}"
+    return {gate_id: values.pop() for gate_id, values in registry.items()}
+
+
+def _tech_spec_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, int]]:
+    spec_source = (REPO_ROOT / "specs" / "vertex-tech-spec.md").read_text(encoding="utf-8")
+    section = re.search(
+        r"^### 14\.1 Gate Registry\s*$\n(?P<body>.*?)(?=^### 14\.2\b)",
+        spec_source,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    assert section is not None
+
+    registry: dict[str, tuple[bool, int]] = {}
+    for line in section.group("body").splitlines():
+        if not line.startswith("| **"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        gate_id = cells[0].strip("*")
+        if gate_id not in gate_ids:
+            continue
+        forceable = {"Yes": True, "No": False, "**No**": False}[cells[2]]
+        registry[gate_id] = (forceable, int(cells[3]))
+    return registry
+
+
+def test_tech_spec_gate_table_matches_runtime_registry() -> None:
+    gate_ids = {
+        "QG-17",
+        *(f"CG-{index:02d}" for index in range(1, 10)),
+        "QG-23",
+    }
+
+    assert _tech_spec_gate_registry(gate_ids) == _runtime_failure_gate_registry(gate_ids)
 
 
 def test_gate_scan_ignores_ids_outside_gate_calls() -> None:

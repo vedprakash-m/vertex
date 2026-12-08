@@ -670,7 +670,10 @@ def test_risk_stage_synthetic_bridged_fact_renders_trust_badge(tmp_path: Path) -
         },
         source_ref=OperatorAssertionRef(asserted_by="synthetic-fixture", asserted_at=when),
     )
-    append_bridged_risk_event(event, db_root=programs_root.parent)
+    append_bridged_risk_event(
+        event,
+        db_root=programs_root.parent / "vertex-db",
+    )
 
     reality = ProgramReality.load(
         "acme", programs_root=programs_root, as_of=when,

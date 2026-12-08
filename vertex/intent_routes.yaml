@@ -43,8 +43,7 @@ commands:
   ado:
     subcommands:
       apply:
-        flags:
-        - --yes
+        flags: []
         value_options:
         - --proposal
       discover-repos:

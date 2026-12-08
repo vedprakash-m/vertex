@@ -90,7 +90,6 @@ from src.commands.report_health import _compute_trajectory
 from src.commands.report_health import _edition_label
 from src.commands.report_health import _resolve_health_bluf
 from src.commands.report_health import _resolve_leadership_ask
-from src.commands.report_output import format_report_pipeline_progress_detail
 from src.commands.report_output import _to_jsonable
 from src.commands.report_output import _ado_item_base_url
 from src.commands.report_output import _ado_saved_query_base_url
@@ -101,6 +100,12 @@ from src.commands.report_output import _write_report_adaptive_cards as _write_re
 from src.commands.report_output import _write_output_json
 from src.commands.report_output import _write_output_text
 from src.commands.report_output import _write_workstream_snapshot_artifacts
+from src.commands.report_pipeline_progress import (
+    _build_report_pipeline_progress_callback,
+    _emit_report_pipeline_progress,
+    _format_report_pipeline_progress_detail,
+    _safe_length,
+)
 from src.commands.report_scorecards import _apply_scorecard_trend_annotation as _apply_scorecard_trend_annotation_impl
 from src.commands.report_scorecards import _build_scorecard_data as _build_scorecard_data_impl
 from src.commands.report_scorecards import _build_scorecard_packets
@@ -231,7 +236,14 @@ from src.core.people_enrichment import maybe_alert_enrichment_due
 from src.core.edition_resolver import filter_workstreams, resolve_edition, resolve_edition_paths, get_program_output_dir
 from src.core.eml_writer import write_eml
 from src.core.evidence_engine import build_evidence
-from src.core.exceptions import AuthError, ConfigError, QueryError, QueryTimeoutError, StateError
+from src.core.exceptions import (
+    AuthError,
+    ConfigError,
+    QueryError,
+    QueryTimeoutError,
+    SnapshotCorruptionError,
+    StateError,
+)
 from src.core.workspace_paths import REPO_ROOT, resolve_report_workspace_roots
 from src.core.forecast_engine import ForecastAssessment, build_forecast_assessment
 from src.core.freshness_engine import build_freshness_report
@@ -478,7 +490,10 @@ def report_command(
         raise typer.BadParameter("--reseed cannot be combined with --no-seed.")
     resolved_option_type = EditionType.from_string(edition_type) if edition_type is not None else None
     if projector_preview and (not dry_run or resolved_option_type in {EditionType.DECK, EditionType.LOOKBACK}): raise typer.BadParameter("--projector-preview requires a newsletter --dry-run.")
-    programs_root, reports_root, archive_root = _preflight_report_workspace()
+    try:
+        programs_root, reports_root, archive_root = _preflight_report_workspace()
+    except typer.Exit as error:
+        raise typer.Exit(code=3 if error.exit_code == 2 else error.exit_code) from error
     load_result = load_bundle_with_mode(edition, reports_root=reports_root, programs_root=programs_root)
     if str(load_result.bundle.config.edition.type).strip().lower() == "nudge":
         raise typer.BadParameter("Use 'vertex nudge --program <id>' for type: nudge editions.")
@@ -577,13 +592,16 @@ def report_command(
         )
     except QueryTimeoutError as error:
         typer.echo(str(error))
-        raise typer.Exit(code=4)
+        raise typer.Exit(code=3)
+    except SnapshotCorruptionError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=4) from error
     except StateError as error:
         typer.echo(str(error), err=True)
-        raise typer.Exit(code=2) from error
+        raise typer.Exit(code=3) from error
     except (AuthError, ConfigError, QueryError) as error:
         typer.echo(str(error))
-        raise typer.Exit(code=2)
+        raise typer.Exit(code=3)
 
     # ADF-W5.14: a real, completed (non-dry-run) report generation is the
     # weekly_report golden workflow's adoption moment -- a --dry-run is a
@@ -751,7 +769,7 @@ def report_command(
                 typer.echo(f"Draft email sent to {bundle.config.author.email}.")
             except (AuthError, QueryError, StateError) as error:
                 typer.echo(str(error))
-                raise typer.Exit(code=3 if isinstance(error, StateError) else 2)
+                raise typer.Exit(code=3)
 
     typer.echo(f"Draft issue {artifacts.issue_number:03d} generated for {edition}.")
     if artifacts.email_subject:
@@ -981,52 +999,6 @@ def _report_pipeline_stages(resolved_edition_type: EditionType | None):
     if resolved_edition_type == EditionType.LOOKBACK:
         return (_LookbackStage(),)
     return (FetchStage(), ComputeStage(), MilestoneStage(), RiskStage(), ActionStage(), NarrativeStage(), AIStage(), RenderStage(), ValidationStage(), _OutputStage())
-
-
-def _emit_report_pipeline_progress(stage, index: int, total: int, before_ctx: StageContext, after_ctx: StageContext, elapsed_seconds: float) -> None:
-    del before_ctx
-    detail = _format_report_pipeline_progress_detail(stage.name(), after_ctx)
-    suffix = f" | {detail}" if detail else ""
-    typer.echo(f"[{index}/{total}] {stage.name():<10} {elapsed_seconds:0.2f}s{suffix}")
-
-
-def _build_report_pipeline_progress_callback(
-    *,
-    show_progress: bool,
-    trace_logger: RunLoggerAdapter | None,
-):
-    if not show_progress and trace_logger is None:
-        return None
-
-    def _progress(stage, index: int, total: int, before_ctx: StageContext, after_ctx: StageContext, elapsed_seconds: float) -> None:
-        if show_progress:
-            _emit_report_pipeline_progress(stage, index, total, before_ctx, after_ctx, elapsed_seconds)
-        if trace_logger is not None:
-            detail = _format_report_pipeline_progress_detail(stage.name(), after_ctx)
-            trace_logger.info(
-                "report stage completed",
-                extra={
-                    "stage": stage.name(),
-                    "step_index": index,
-                    "step_count": total,
-                    "elapsed_seconds": round(elapsed_seconds, 3),
-                    "detail": detail,
-                },
-            )
-
-    return _progress
-
-
-def _format_report_pipeline_progress_detail(stage_name: str, ctx: StageContext) -> str:
-    return format_report_pipeline_progress_detail(stage_name, ctx, safe_length=_safe_length)
-
-def _safe_length(value: object) -> int | None:
-    if value is None:
-        return None
-    try:
-        return len(value)  # type: ignore[arg-type]
-    except TypeError:
-        return None
 
 
 def _build_stage_request_context(

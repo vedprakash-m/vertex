@@ -6,7 +6,11 @@ from typing import Any
 
 from src.core.calibration_engine import compute_calibration_for_edition, write_calibration_prior
 from src.core.exceptions import ConfirmError
-from src.core.trusted_baseline_store import advance_trusted_baseline, record_untrusted_issue
+from src.core.trusted_baseline_store import (
+    advance_trusted_baseline,
+    load_trusted_baseline,
+    record_untrusted_issue,
+)
 
 
 def apply_baseline_followthrough(
@@ -67,6 +71,21 @@ def apply_baseline_followthrough(
                 editions_root=editions_root,
                 programs_root=programs_root,
             )
+            current = load_trusted_baseline(
+                edition_name,
+                editions_root=editions_root,
+                programs_root=programs_root,
+            )
+            if (
+                current is not None
+                and current.trusted_issue_number is not None
+                and current.trusted_issue_number != issue_number
+            ):
+                warnings = warnings + (
+                    f"Trusted baseline remains on issue {current.trusted_issue_number:03d}; "
+                    f"confirmed issue {issue_number:03d} did not advance it. "
+                    "Review continuity before the next report.",
+                )
         except Exception as exc:
             raise ConfirmError(
                 f"Archived issue {issue_number:03d}, but failed to advance the trusted baseline: {exc}"

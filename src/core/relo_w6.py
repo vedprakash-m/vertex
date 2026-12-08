@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -52,6 +53,16 @@ class W6VerificationResult:
 
     def to_payload(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class W6TerminalTrustedBinding:
+    program_id: str
+    candidate_sha: str
+    acceptance_record_id: str
+    acceptance_record_sha256: str
+    packet_binding_sha256: str
+    product_vision_owner_decision_ref: str
 
 
 _Validator = Callable[[dict[str, Any], list[str], list[str]], tuple[dict[str, Any], list[str]]]
@@ -178,6 +189,7 @@ def verify_w6_packet(
     payload: object,
     *,
     repo_root: Path | None = None,
+    trusted_terminal_binding: W6TerminalTrustedBinding | None = None,
 ) -> W6VerificationResult:
     """Validate one W6 packet and report mechanics, never certification."""
     missing: list[str] = []
@@ -207,6 +219,8 @@ def verify_w6_packet(
     else:
         _validate_artifacts(artifacts, repo_root=repo_root, missing=missing, invalid=invalid)
     owner_status = _validate_owner(payload.get("owner_disposition"), missing, invalid)
+    if card_id == "RELO-W6.12" and owner_status != "approved":
+        failed.append("terminal_owner_approval_required")
 
     validator = _VALIDATORS[card_id]
     card_measurements, card_failures = validator(payload, missing, invalid)
@@ -223,6 +237,11 @@ def verify_w6_packet(
         )
 
     if card_id == "RELO-W6.12":
+        _validate_terminal_binding(
+            payload,
+            trusted_terminal_binding,
+            invalid=invalid,
+        )
         classification = _classify_terminal(payload, missing=missing, invalid=invalid, failed=failed)
     elif missing or invalid or failed or captured_at is None:
         classification = "not_qualified"
@@ -337,9 +356,13 @@ def build_w6_routing_evidence(
     }
 
 
-def terminal_state_from_evidence(payload: dict[str, Any]) -> dict[str, Any]:
+def terminal_state_from_evidence(
+    payload: dict[str, Any],
+    *,
+    trusted_binding: W6TerminalTrustedBinding | None = None,
+) -> dict[str, Any]:
     """Evaluate exact terminal semantics from an explicitly supplied packet."""
-    result = verify_w6_packet(payload)
+    result = verify_w6_packet(payload, trusted_terminal_binding=trusted_binding)
     return {
         "terminal_state": (
             payload.get("requested_terminal_state")
@@ -353,6 +376,186 @@ def terminal_state_from_evidence(payload: dict[str, Any]) -> dict[str, Any]:
         "invalid_fields": list(result.invalid_fields),
         "limitations": list(result.limitations),
     }
+
+
+def build_w6_terminal_evidence_packet(
+    acceptance_records: list[dict[str, Any]],
+    *,
+    trusted_binding: W6TerminalTrustedBinding | None = None,
+    requested_terminal_state: str,
+    program_id: str | None = None,
+    candidate_sha: str | None = None,
+) -> dict[str, Any]:
+    """Project one candidate-bound acceptance record into the W6.12 contract."""
+    if trusted_binding is None and program_id is not None and candidate_sha is not None:
+        record_candidates = [
+            record
+            for record in acceptance_records
+            if isinstance(record, dict)
+            and record.get("program_id") == program_id
+            and record.get("candidate_sha") == candidate_sha
+            and record.get("requested_terminal_state") == requested_terminal_state
+        ]
+        if len(record_candidates) != 1:
+            raise ValueError("Acceptance records must bind exactly one selected packet.")
+        record = record_candidates[0]
+        if (
+            not isinstance(record.get("evidence"), dict)
+            or _is_blank(record["evidence"].get("product_vision_owner_decision_ref"))
+        ):
+            raise ValueError(
+                "Selected acceptance record requires evidence.product_vision_owner_decision_ref."
+            )
+        trusted_binding = W6TerminalTrustedBinding(
+            program_id=program_id,
+            candidate_sha=candidate_sha,
+            acceptance_record_id=str(record.get("record_id")),
+            acceptance_record_sha256=w6_terminal_acceptance_record_sha256(record),
+            packet_binding_sha256=w6_terminal_packet_binding_sha256(record),
+            product_vision_owner_decision_ref=record["evidence"][
+                "product_vision_owner_decision_ref"
+            ],
+        )
+    if not isinstance(trusted_binding, W6TerminalTrustedBinding):
+        raise TypeError(
+            "trusted_binding or program_id and candidate_sha must be supplied."
+        )
+    if _is_blank(trusted_binding.program_id):
+        raise ValueError("program_id must be a non-empty string.")
+    if not _commit_sha(trusted_binding.candidate_sha):
+        raise ValueError("candidate_sha must be a full 40- or 64-character commit SHA.")
+    if _is_blank(trusted_binding.acceptance_record_id):
+        raise ValueError("acceptance_record_id must be a non-empty string.")
+    if not _sha256_hex(trusted_binding.acceptance_record_sha256):
+        raise ValueError("acceptance_record_sha256 must be a full SHA-256 digest.")
+    if not _sha256_hex(trusted_binding.packet_binding_sha256):
+        raise ValueError("packet_binding_sha256 must be a full SHA-256 digest.")
+    if not _reviewed_product_vision_ref(
+        trusted_binding.product_vision_owner_decision_ref
+    ):
+        raise ValueError(
+            "product_vision_owner_decision_ref must be a reviewed identity."
+        )
+    if requested_terminal_state not in {
+        "PROPOSED",
+        "CONTAINED",
+        "ADVISORY_OPERATIONAL",
+        "RELO_PROFILE_COMPLETE",
+        "HALTED",
+    }:
+        raise ValueError("requested_terminal_state is unsupported.")
+
+    selected: list[dict[str, Any]] = []
+    for index, record in enumerate(acceptance_records):
+        if not isinstance(record, dict):
+            raise TypeError(f"Acceptance record {index + 1} must be a mapping.")
+        if record.get("schema_version") != SCHEMA_VERSION:
+            raise ValueError(f"Acceptance record {index + 1} schema_version must be '1'.")
+        if _is_blank(record.get("record_id")):
+            raise ValueError(f"Acceptance record {index + 1} requires record_id.")
+        if _is_blank(record.get("program_id")):
+            raise ValueError(f"Acceptance record {index + 1} requires program_id.")
+        if not _commit_sha(record.get("candidate_sha")):
+            raise ValueError(f"Acceptance record {index + 1} requires a valid candidate_sha.")
+        if (
+            record.get("record_id") == trusted_binding.acceptance_record_id
+            and record.get("program_id") == trusted_binding.program_id
+            and record.get("candidate_sha") == trusted_binding.candidate_sha
+            and record.get("requested_terminal_state") == requested_terminal_state
+        ):
+            selected.append(record)
+    if len(selected) != 1:
+        raise ValueError("Acceptance records must bind exactly one selected packet.")
+
+    record = selected[0]
+    for field in ("captured_at", "owner_disposition", "artifacts", "evidence"):
+        if field not in record:
+            raise ValueError(f"Selected acceptance record requires {field}.")
+    if (
+        not isinstance(record["owner_disposition"], dict)
+        or record["owner_disposition"].get("status") != "approved"
+    ):
+        raise ValueError("Selected acceptance record requires owner approval.")
+    if (
+        not isinstance(record["evidence"], dict)
+        or _is_blank(record["evidence"].get("product_vision_owner_decision_ref"))
+    ):
+        raise ValueError(
+            "Selected acceptance record requires evidence.product_vision_owner_decision_ref."
+        )
+    if (
+        record["evidence"]["product_vision_owner_decision_ref"]
+        != trusted_binding.product_vision_owner_decision_ref
+    ):
+        raise ValueError(
+            "Selected acceptance record product_vision_owner_decision_ref does not match "
+            "the reviewed identity."
+        )
+    acceptance_record_sha256 = w6_terminal_acceptance_record_sha256(record)
+    if acceptance_record_sha256 != trusted_binding.acceptance_record_sha256:
+        raise ValueError(
+            "Selected acceptance record does not match the trusted acceptance_record_sha256."
+        )
+    packet_binding_sha256 = w6_terminal_packet_binding_sha256(record)
+    if packet_binding_sha256 != trusted_binding.packet_binding_sha256:
+        raise ValueError(
+            "Selected acceptance record does not match the trusted packet_binding_sha256."
+        )
+    packet = build_w6_evidence_template("RELO-W6.12")
+    packet.update({
+        "packet_id": (
+            f"{trusted_binding.acceptance_record_id}:{trusted_binding.candidate_sha}"
+        ),
+        "captured_at": record["captured_at"],
+        "owner_disposition": record["owner_disposition"],
+        "artifacts": record["artifacts"],
+        "requested_terminal_state": requested_terminal_state,
+        "evidence": record["evidence"],
+        "halt_reason": record.get("halt_reason", ""),
+        "profile_id": record.get("profile_id", ""),
+        "acceptance_record_id": trusted_binding.acceptance_record_id,
+        "acceptance_record_sha256": trusted_binding.acceptance_record_sha256,
+        "packet_binding_sha256": trusted_binding.packet_binding_sha256,
+        "program_id": trusted_binding.program_id,
+        "candidate_sha": trusted_binding.candidate_sha,
+    })
+    verification = verify_w6_packet(
+        packet,
+        trusted_terminal_binding=trusted_binding,
+    )
+    if verification.classification != requested_terminal_state:
+        findings = (
+            verification.missing_fields,
+            verification.invalid_fields,
+            verification.failed_gates,
+        )
+        raise ValueError(f"Selected acceptance record does not admit {requested_terminal_state}: {findings}.")
+    return packet
+
+
+def w6_terminal_acceptance_record_sha256(record: dict[str, Any]) -> str:
+    """Hash the complete supplied acceptance record."""
+    encoded = json.dumps(
+        record,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def w6_terminal_packet_binding_sha256(record: dict[str, Any]) -> str:
+    """Hash the exact acceptance fields projected into a W6.12 packet."""
+    normalized = _terminal_acceptance_record_payload(record)
+    encoded = json.dumps(
+        normalized,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _validate_w61(payload: dict[str, Any], missing: list[str], invalid: list[str]) -> tuple[dict[str, Any], list[str]]:
@@ -1243,10 +1446,52 @@ def _validate_w612(payload: dict[str, Any], missing: list[str], invalid: list[st
             "evidence_preserved",
         )):
             failed.append("halt_disposition_predicates")
+    withheld_full_authority: list[str] = []
+    withheld_metrics_and_capabilities: list[str] = []
+    if state == "ADVISORY_OPERATIONAL":
+        withheld_full_authority = [
+            field
+            for field in (
+                "independent_labeling_available",
+                "mandatory_vision_sources_available",
+                "scheduled_identity_available",
+                "autonomy_evidence_available",
+            )
+            if evidence.get(field) is not True
+        ]
+        for field in (
+            *(
+                "independent_labeling_available",
+                "mandatory_vision_sources_available",
+                "scheduled_identity_available",
+                "autonomy_evidence_available",
+            ),
+            "fixed_targets_passed",
+            "ratified_budgets_passed",
+            "non_forceable_gates_passed",
+            "mandatory_sources_no_waiver",
+            "scheduled_recoverable_operation",
+            "operators_proficient",
+            "closed_loop_functions_certified",
+            "quality_adjusted_human_impact_lcb_above_080",
+        ):
+            if evidence.get(field) is not True and field not in withheld_metrics_and_capabilities:
+                withheld_metrics_and_capabilities.append(field)
+        explicit_withheld = evidence.get("withheld_metrics_and_capabilities", [])
+        if not isinstance(explicit_withheld, list):
+            invalid.append("evidence.withheld_metrics_and_capabilities")
+        else:
+            for item in explicit_withheld:
+                if _is_blank(item):
+                    invalid.append("evidence.withheld_metrics_and_capabilities")
+                elif item not in withheld_metrics_and_capabilities:
+                    withheld_metrics_and_capabilities.append(str(item))
     return {
         "requested_terminal_state": state,
         "product_vision_complete": False,
         "profile_id": payload.get("profile_id"),
+        "withheld_full_authority_predicates": withheld_full_authority,
+        "withheld_metrics_and_capabilities": withheld_metrics_and_capabilities,
     }, failed
 
 
@@ -1316,6 +1561,87 @@ def _validate_artifacts(
                 invalid.append(f"{prefix}.path")
             elif digest and hashlib.sha256(candidate.read_bytes()).hexdigest() != digest:
                 invalid.append(f"{prefix}.sha256_mismatch")
+
+
+def _validate_terminal_binding(
+    payload: dict[str, Any],
+    binding: W6TerminalTrustedBinding | None,
+    *,
+    invalid: list[str],
+) -> None:
+    if binding is None:
+        invalid.append("trusted_terminal_binding")
+        return
+    if not isinstance(binding, W6TerminalTrustedBinding):
+        invalid.append("trusted_terminal_binding")
+        return
+    if (
+        _is_blank(binding.program_id)
+        or not _commit_sha(binding.candidate_sha)
+        or _is_blank(binding.acceptance_record_id)
+        or not _sha256_hex(binding.acceptance_record_sha256)
+        or not _sha256_hex(binding.packet_binding_sha256)
+        or not _reviewed_product_vision_ref(
+            binding.product_vision_owner_decision_ref
+        )
+    ):
+        invalid.append("trusted_terminal_binding")
+        return
+    expected = {
+        "program_id": binding.program_id,
+        "candidate_sha": binding.candidate_sha,
+        "acceptance_record_id": binding.acceptance_record_id,
+        "acceptance_record_sha256": binding.acceptance_record_sha256,
+        "packet_binding_sha256": binding.packet_binding_sha256,
+        "packet_id": (
+            f"{binding.acceptance_record_id}:{binding.candidate_sha}"
+        ),
+    }
+    for field, value in expected.items():
+        if payload.get(field) != value:
+            invalid.append("trusted_terminal_binding")
+    evidence = payload.get("evidence")
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("product_vision_owner_decision_ref")
+        != binding.product_vision_owner_decision_ref
+    ):
+        invalid.append("trusted_terminal_binding")
+    try:
+        packet_record = _terminal_acceptance_record_payload({
+            "schema_version": payload.get("schema_version"),
+            "record_id": payload.get("acceptance_record_id"),
+            "program_id": payload.get("program_id"),
+            "candidate_sha": payload.get("candidate_sha"),
+            "requested_terminal_state": payload.get("requested_terminal_state"),
+            "captured_at": payload.get("captured_at"),
+            "owner_disposition": payload.get("owner_disposition"),
+            "artifacts": payload.get("artifacts"),
+            "evidence": evidence,
+            "halt_reason": payload.get("halt_reason", ""),
+            "profile_id": payload.get("profile_id", ""),
+        })
+        digest = w6_terminal_packet_binding_sha256(packet_record)
+        if digest != binding.packet_binding_sha256:
+            invalid.append("trusted_terminal_binding")
+    except (TypeError, ValueError):
+        invalid.append("trusted_terminal_binding")
+
+
+def _terminal_acceptance_record_payload(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema_version": record.get("schema_version"),
+        "record_id": record.get("record_id"),
+        "program_id": record.get("program_id"),
+        "candidate_sha": record.get("candidate_sha"),
+        "requested_terminal_state": record.get("requested_terminal_state"),
+        "captured_at": record.get("captured_at"),
+        "owner_disposition": record.get("owner_disposition"),
+        "artifacts": record.get("artifacts"),
+        "evidence": record.get("evidence"),
+        "halt_reason": record.get("halt_reason", ""),
+        "profile_id": record.get("profile_id", ""),
+    }
 
 
 def _validate_repository_links(
@@ -1486,14 +1812,45 @@ def _is_blank(value: object) -> bool:
     return not isinstance(value, str) or not value.strip()
 
 
+def _commit_sha(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) in {40, 64}
+        and all(character in "0123456789abcdefABCDEF" for character in value)
+    )
+
+
+def _sha256_hex(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdefABCDEF" for character in value)
+    )
+
+
+def _reviewed_product_vision_ref(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    if value.startswith("sha256:"):
+        return _sha256_hex(value.removeprefix("sha256:"))
+    return re.fullmatch(
+        r"specs/k13/L12-decision-CAP-v\d+-\d{8}-L12\.md",
+        value,
+    ) is not None
+
+
 __all__ = [
     "LEARNING_PATHS",
     "SCHEMA_VERSION",
     "W6_CARD_IDS",
+    "W6TerminalTrustedBinding",
     "W6VerificationResult",
     "build_learning_disposition_inventory",
-    "build_w6_routing_evidence",
     "build_w6_evidence_template",
+    "build_w6_routing_evidence",
+    "build_w6_terminal_evidence_packet",
     "terminal_state_from_evidence",
     "verify_w6_packet",
+    "w6_terminal_acceptance_record_sha256",
+    "w6_terminal_packet_binding_sha256",
 ]

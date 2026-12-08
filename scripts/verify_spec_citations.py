@@ -195,8 +195,8 @@ CITATIONS: tuple[Citation, ...] = (
     ),
     Citation(
         claim="PS-14: fact-store default program root now defers db_root to canonical database resolution instead of blindly using programs_root.parent",
-        path="src/core/program_fact_store.py",
-        line=93,
+        path="src/core/fact_db_root.py",
+        line=16,
         must_contain="if programs_root == PROGRAMS_ROOT:",
     ),
     Citation(

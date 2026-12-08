@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 
 from src.core.config_loader import ReportBundle
 from src.core.models import EditionType, ReportData, WorkItem
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.pipeline import StageContext
 from src.core.quality_matrix_engine import QualityMatrix
 from src.core.workstream_registry import build_workstream_association_records, build_workstream_issue_snapshot, load_workstream_registry, render_workstream_issue_snapshot_markdown
@@ -228,6 +229,10 @@ def _write_report_adaptive_cards(
         report=report,
         item_urls=item_urls,
         report_html_url=report_html_url,
+    )
+    assert_bundle_rendered_artifacts_clean(
+        {"adaptive_card_weekly_summary": json.dumps(payload, sort_keys=True)},
+        bundle,
     )
     card_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return (card_path,)
