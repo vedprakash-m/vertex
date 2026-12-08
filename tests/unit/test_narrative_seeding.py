@@ -31,6 +31,47 @@ def test_explicit_narrative_seeding_uses_selected_local_source(tmp_path) -> None
     assert not reports.exists()
 
 
+def test_explicit_narrative_seed_preview_preserves_selected_source(tmp_path) -> None:
+    from tests.unit.test_narrative_store import _selected_artifact_root
+    from src.core._db import database_read_snapshot
+    from src.core import narrative_store as store
+
+    root = _selected_artifact_root(tmp_path)
+    reports, archive = tmp_path / "reports", tmp_path / "archive"
+    store.write_narrative_section(
+        "fixture_weekly",
+        1,
+        "exec_summary",
+        "selected source",
+        reports,
+        programs_root=root,
+    )
+    before = {
+        path: path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+
+    with database_read_snapshot():
+        preview = store.preview_narratives_from_prior(
+            "fixture_weekly",
+            target_issue_number=2,
+            source_issue_number=1,
+            valid_filenames={"exec_summary.md"},
+            removed_section_ids=set(),
+            reports_root=reports,
+            archive_root=archive,
+            programs_root=root,
+        )
+
+    assert preview["exec_summary.md"].strip() == "selected source"
+    assert {
+        path: path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    } == before
+
+
 def test_explicit_published_sync_preserves_selected_local_fallback(tmp_path) -> None:
     from tests.unit.test_narrative_store import _selected_artifact_root
     from src.core import narrative_store as store
@@ -116,6 +157,43 @@ def test_generate_report_draft_seeds_narratives_from_trusted_prior_issue(repo_ro
     assert manifest_payload["source_issue"] == 1
     assert manifest_payload["source_path"] == "program_local"
     assert manifest_payload["files"]["exec_summary.md"]["source_hash"].startswith("sha256:")
+
+
+def test_generate_report_draft_dry_run_previews_narrative_seed(repo_root, tmp_path) -> None:
+    reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    archive_root = tmp_path / "archive"
+    disable_kusto_in_report_copy(reports_root)
+    programs_root = tmp_path / "programs"
+
+    prior_dir = programs_root / "acme" / "narratives" / "issue_001"
+    prior_dir.mkdir(parents=True, exist_ok=True)
+    (prior_dir / "exec_summary.md").write_text(
+        "Prior dry-run exec summary.", encoding="utf-8"
+    )
+    advance_trusted_baseline(
+        EDITION_NAME,
+        1,
+        established_at=datetime(2026, 5, 13, 8, 0, tzinfo=timezone.utc),
+        established_by="operator",
+        editions_root=tmp_path / "editions",
+        programs_root=programs_root,
+    )
+
+    artifacts = generate_report_draft(
+        edition_name=EDITION_NAME,
+        issue_number=2,
+        dry_run=True,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
+        as_of=datetime(2026, 5, 13, 18, 0, tzinfo=timezone.utc),
+        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
+        open_browser=False,
+    )
+
+    assert artifacts.report.exec_summary_text == "Prior dry-run exec summary."
+    assert not (programs_root / "acme" / "narratives" / "issue_002").exists()
+    assert not (programs_root / "acme" / "overrides" / "issue_002.yaml").exists()
 
 
 def test_generate_report_draft_reseed_replaces_seedable_narratives(repo_root, tmp_path) -> None:

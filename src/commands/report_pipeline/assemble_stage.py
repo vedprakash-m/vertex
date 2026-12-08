@@ -253,7 +253,7 @@ from src.core.observability import RunLoggerAdapter, configure_file_logging, get
 from src.core.models import AttributionTier, Comment, Confidence, ConfirmedDimension, DeltaKind, DeltaSet, DimensionRisk, EditionType, ItemDelta
 from src.core.models import EvidencePacket, FreshnessReport, ProgramContext, ReportData, ReviewSection, ReviewState
 from src.core.models import ReviewStatus, Revision, RiskLevel, RunManifest, ScorecardDelta, ScorecardEvidencePacket, Snapshot, SnapshotItem, WorkItem
-from src.core.narrative_store import REMOVED_SECTION_MARKER, get_narratives_dir, load_narratives, merge_narratives
+from src.core.narrative_store import REMOVED_SECTION_MARKER, get_narratives_dir, inject_narrative_placeholders, load_narratives, merge_narratives
 from src.core.overrides_store import DecisionStripAck, DimensionOverride, OverridesDocument, ScorecardOverrides, Top3NowEntry
 from src.core.overrides_store import _resolve_artifact_edition, apply_pending_overrides, get_overrides_path, load_overrides, merge_overrides
 from src.core.pipeline import StageContext, run_pipeline
@@ -1444,6 +1444,7 @@ def _generate_lookback_draft(
     archive_root: Path,
     open_browser: bool,
     offline: bool = False,
+    dry_run: bool = False,
     gather_run_id: str | None = None,
     gather_run_hash: str | None = None,
     programs_root: Path | None = None,
@@ -1543,16 +1544,31 @@ def _generate_lookback_draft(
         deltas=deltas,
         scorecard_deltas=scorecard_deltas,
     )
-    narratives_dir = merge_narratives(
-        edition_name,
-        resolved_issue_number,
-        templates={"exec_summary.md": default_exec_summary},
-        reports_root=reports_root,
-        programs_root=artifact_programs_root,
-    )
-    loaded_narratives = load_narratives(
-        edition_name, resolved_issue_number, reports_root=reports_root, programs_root=artifact_programs_root,
-    )
+    if dry_run:
+        narratives_dir = get_narratives_dir(
+            edition_name,
+            resolved_issue_number,
+            reports_root=reports_root,
+            programs_root=artifact_programs_root,
+        )
+        loaded_narratives = inject_narrative_placeholders(
+            edition_name,
+            resolved_issue_number,
+            {"exec_summary.md": default_exec_summary},
+            reports_root=reports_root,
+            programs_root=artifact_programs_root,
+        )
+    else:
+        narratives_dir = merge_narratives(
+            edition_name,
+            resolved_issue_number,
+            templates={"exec_summary.md": default_exec_summary},
+            reports_root=reports_root,
+            programs_root=artifact_programs_root,
+        )
+        loaded_narratives = load_narratives(
+            edition_name, resolved_issue_number, reports_root=reports_root, programs_root=artifact_programs_root,
+        )
     exec_summary_text = loaded_narratives.get("exec_summary.md", default_exec_summary).strip()
     review_status = _ensure_review_status(
         edition_name=edition_name,
@@ -1561,6 +1577,7 @@ def _generate_lookback_draft(
         skipped_section_ids=set(),
         reports_root=reports_root,
         programs_root=artifact_programs_root,
+        persist=not dry_run,
     )
     review_status_path = get_review_status_path(
         edition_name, reports_root=reports_root, programs_root=artifact_programs_root,
@@ -2057,6 +2074,7 @@ def _generate_lookback_draft(
                 issue_number=resolved_issue_number,
                 generated_at=started_at,
                 db_root=_runtime_db_root_for_reports(reports_root, programs_root=artifact_programs_root),
+                dry_run=dry_run,
             ),
             top_3_now=top_3_now,
             exec_summary_text=exec_summary_text,

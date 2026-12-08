@@ -36,6 +36,7 @@ from typing import Callable, Iterator
 import portalocker
 
 from src.core._db import (
+    database_read_snapshot_active,
     database_read_snapshot_lock_path,
     open_program_db_with_retry as open_program_db,
 )
@@ -50,6 +51,9 @@ _capture_state = local()
 @contextmanager
 def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
     """Exclude cooperating access for these resources until the scope exits."""
+    if database_read_snapshot_active():
+        yield
+        return
     try:
         paths = tuple(sorted({path.resolve() for path in resources}, key=lambda path: os.path.normcase(str(path))))
     except OSError as error:

@@ -15,7 +15,7 @@ import time
 from typing import Any, Iterator, Literal, TypedDict
 from uuid import uuid4
 
-from src.core._db import open_program_db
+from src.core._db import database_read_snapshot_path, open_program_db
 from src.core.archive_store import load_skipped_issues_for_program
 from src.core.exceptions import ConfigError
 from src.core.assumption_tracker import load_assumptions
@@ -1359,7 +1359,11 @@ class ProgramFactStore:
         db_root: Path | None = None,
     ) -> None:
         self._program_id = program_id.strip()
-        self._db_path = get_program_reality_db_path(self._program_id, home_root=home_root, db_root=db_root)
+        source_db_path = get_program_reality_db_path(self._program_id, home_root=home_root, db_root=db_root)
+        self._db_path = database_read_snapshot_path(source_db_path)
+        if self._db_path != source_db_path:
+            with open_program_db(self._db_path, durability="strict") as connection:
+                self._initialize_schema(connection)
 
     @property
     def db_path(self) -> Path:
@@ -1723,6 +1727,45 @@ class ProgramFactStore:
             membership_version=2,
             content_sha256=content_sha256,
         )
+        metadata_json = json.dumps(pin.metadata, sort_keys=True)
+        connection_context = (
+            open_program_db(self._db_path, read_only=True)
+            if read_only
+            else self._connect()
+        )
+        with connection_context as connection:
+            existing = connection.execute(
+                """
+                SELECT snapshot_id, program_id, created_at, pinned_recorded_at,
+                       pinned_revision_count, metadata_json, membership_version,
+                       content_sha256
+                FROM program_fact_snapshot_pins
+                WHERE program_id = ? AND content_sha256 = ?
+                  AND metadata_json = ?
+                  AND snapshot_as_of IS NOT NULL
+                  AND snapshot_valid_at IS NOT NULL
+                  AND membership_version IN (1, 2)
+                  AND (
+                    SELECT COUNT(*)
+                    FROM program_fact_snapshot_members
+                    WHERE snapshot_id = program_fact_snapshot_pins.snapshot_id
+                  ) = pinned_revision_count
+                ORDER BY created_at ASC, snapshot_id ASC
+                LIMIT 1
+                """,
+                (self._program_id, pin.content_sha256, metadata_json),
+            ).fetchone()
+        if existing is not None:
+            pin = FactSnapshotPin(
+                snapshot_id=existing["snapshot_id"],
+                program_id=existing["program_id"],
+                created_at=_deserialize_datetime(existing["created_at"]) or pin.created_at,
+                pinned_recorded_at=_deserialize_datetime(existing["pinned_recorded_at"]),
+                pinned_revision_count=int(existing["pinned_revision_count"]),
+                metadata=_loads_json_object(existing["metadata_json"]),
+                membership_version=existing["membership_version"],
+                content_sha256=existing["content_sha256"],
+            )
         return pin, snapshot
 
     def pin_snapshot(
