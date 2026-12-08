@@ -1384,13 +1384,18 @@ class ProgramFactStore:
             restamp_uncommitted = (
                 committed_gather_run_ids is not None
                 and fact.gather_run_id is not None
+                and fact.gather_run_id in committed_gather_run_ids
                 and active_revision.gather_run_id != fact.gather_run_id
                 and (
                     active_revision.gather_run_id is None
                     or active_revision.gather_run_id not in committed_gather_run_ids
                 )
             )
-            if self._revisions_equivalent(active_revision, fact) and not restamp_uncommitted:
+            content_equivalent = self._revisions_equivalent(
+                active_revision,
+                replace(fact, gather_run_id=active_revision.gather_run_id),
+            )
+            if content_equivalent and not restamp_uncommitted:
                 return ProgramFactWriteResult(revision=active_revision, action="noop")
 
             if _PRECEDENCE_ORDER[fact.precedence] < _PRECEDENCE_ORDER[active_revision.precedence]:
