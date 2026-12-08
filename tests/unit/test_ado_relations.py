@@ -357,6 +357,7 @@ def test_quarantine_preserves_usable_known_relations_and_depth_budget() -> None:
     assert result.visited_ids == frozenset({100, 200, 300, 400, 500})
     assert result.errors == ()
     assert result.truncation is None
+    assert result.outcomes[0].status.value == "complete"
 
 
 def test_shared_parser_preserves_missing_targets_and_malformed_entry_handling() -> None:
@@ -376,12 +377,13 @@ def test_traversal_preserves_invalid_work_item_target_without_following() -> Non
     assert result.errors == ()
 
 
-def test_attributes_name_becomes_target_title() -> None:
+def test_attributes_name_is_preserved_without_becoming_target_title() -> None:
     edges = parse_relations_for_work_item(
         500,
         [_raw_relation("System.LinkTypes.Related", "vstfs:///WorkItemTracking/WorkItem/501", name="Sibling epic")],
     )
-    assert edges[0].target_title == "Sibling epic"
+    assert edges[0].target_title is None
+    assert edges[0].attributes == (("name", "Sibling epic"),)
 
 
 def test_missing_rel_skipped() -> None:
@@ -479,6 +481,7 @@ def test_max_nodes_truncation() -> None:
     assert result.truncation is not None
     assert isinstance(result.truncation, PaginationOutcome)
     assert result.truncation.is_truncated is True
+    assert result.outcomes[0].status.value == "truncated"
 
 
 def test_max_edges_truncation() -> None:
