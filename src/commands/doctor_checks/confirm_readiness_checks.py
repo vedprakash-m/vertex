@@ -31,6 +31,7 @@ from src.core.overrides_store import (
     _detect_latest_v2_issue_number,
     _parse_dimension_override,
     _parse_scorecards,
+    _resolve_pending_override_issue_number,
 )
 from src.core.snapshot_store import get_archive_root
 from src.core.workspace_paths import validate_report_workspace
@@ -77,6 +78,10 @@ def run_confirm_readiness_doctor(
         overrides_path = _latest_overrides_path(
             overrides_dir,
             issue_number=issue_number,
+            edition_name=edition_name,
+            program_id=program_id,
+            editions_root=editions_root,
+            programs_root=programs_root,
         )
         if overrides_path is None or not overrides_path.exists():
             checks.append(DoctorCheck(
@@ -265,7 +270,11 @@ def run_confirm_readiness_doctor(
             ):
                 raise ConfigError("Archive index has an invalid shape")
             index = _parse_archive_index_payload(configured_archive_edition, index_payload)
-            if index.edition != configured_archive_edition:
+            allowed_archive_editions = {
+                configured_archive_edition,
+                f"{program_id}_newsletter",
+            }
+            if index.edition not in allowed_archive_editions:
                 raise ConfigError("Archive index edition does not match the selected edition")
             confirmed_count = sum(entry.kind == "confirmed" for entry in index.issues)
         if confirmed_count:
@@ -314,13 +323,22 @@ def _latest_overrides_path(
     overrides_dir: Path,
     *,
     issue_number: int | None = None,
+    edition_name: str,
+    program_id: str,
+    editions_root: Path,
+    programs_root: Path,
 ) -> Path | None:
-    """Return the selected or latest overrides YAML, or None."""
-    issue_number = (
-        issue_number
-        if issue_number is not None
-        else _detect_latest_v2_issue_number(overrides_dir.parent)
-    )
+    """Return the explicit, active-draft, or latest overrides YAML."""
+    if issue_number is None:
+        paths = resolve_edition_paths(
+            edition_name,
+            editions_root=editions_root,
+            programs_root=programs_root,
+        )
+        if paths is not None and paths.program_id == program_id:
+            issue_number = _resolve_pending_override_issue_number(paths.publications_dir)
+    if issue_number is None:
+        issue_number = _detect_latest_v2_issue_number(overrides_dir.parent)
     return overrides_dir / f"issue_{issue_number:03d}.yaml" if issue_number is not None else None
 
 

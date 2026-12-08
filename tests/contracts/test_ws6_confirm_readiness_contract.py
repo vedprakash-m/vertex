@@ -141,6 +141,37 @@ def test_confirm_readiness_targets_selected_issue(tmp_path: Path) -> None:
     assert next(c for c in issue_two.checks if c.label == "Overrides").status == "ok"
 
 
+def test_confirm_readiness_without_issue_targets_active_draft(
+    tmp_path: Path,
+    readiness_workspace: tuple[Path, Path, datetime],
+) -> None:
+    _, program_dir, _ = readiness_workspace
+    _write_readiness_edition(tmp_path, program_dir)
+    overrides_dir = program_dir / "overrides"
+    (overrides_dir / "issue_082.yaml").write_text(
+        yaml.safe_dump({"dimensions": {"performance": {"risk": "low"}}}),
+        encoding="utf-8",
+    )
+    (overrides_dir / "issue_084.yaml").write_text(
+        yaml.safe_dump({"dimensions": {"performance": {"risk": "❓ Needs input"}}}),
+        encoding="utf-8",
+    )
+    draft_path = (
+        program_dir
+        / "publications"
+        / "synthetic_weekly"
+        / "issue_082"
+        / "issue_082.draft.json"
+    )
+    draft_path.parent.mkdir(parents=True)
+    draft_path.write_text("{}", encoding="utf-8")
+
+    check = _override_check(_readiness_report(tmp_path, readiness_workspace))
+
+    assert check.status == "ok"
+    assert "issue_082.yaml" in check.detail
+
+
 def test_confirm_readiness_names_each_nested_scorecard_dimension_needing_risk_input(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     prog_dir = programs_root / "myprog"
@@ -300,6 +331,32 @@ def test_confirm_readiness_archive_ok_when_index_exists(tmp_path: Path) -> None:
     assert archive_check.status == "ok"
     assert archive_check.metadata is not None
     assert archive_check.metadata["confirmed_count"] == 2
+
+
+def test_confirm_readiness_accepts_legacy_newsletter_archive_edition(
+    tmp_path: Path,
+    readiness_workspace: tuple[Path, Path, datetime],
+) -> None:
+    _, program_dir, now = readiness_workspace
+    _write_readiness_edition(tmp_path, program_dir)
+    _write_overrides(program_dir, {"performance": "low"})
+    archive_dir = program_dir / "archive" / "synthetic_weekly"
+    archive_dir.mkdir(parents=True)
+    (archive_dir / "index.json").write_text(
+        json.dumps({
+            "edition": "myprog_newsletter",
+            "issues": [
+                {"issue_number": 1, "generated_at": now.isoformat(), "kind": "confirmed"},
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    check = _archive_check(_readiness_report(tmp_path, readiness_workspace))
+
+    assert check.status == "ok"
+    assert check.metadata is not None
+    assert check.metadata["confirmed_count"] == 1
 
 
 def test_confirm_readiness_run_doctor_has_parameter() -> None:
