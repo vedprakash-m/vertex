@@ -198,7 +198,9 @@ def test_candidates_hydrate_through_existing_sharepoint_hydrator() -> None:
     hydrated = hydrator.hydrate(enumerated.value[0], correlation_id="c")
 
     assert isinstance(hydrated, Success)
-    assert "Launch is on track." in hydrated.value.canonical_text
+    assert hydrated.value.metadata_only is True
+    assert hydrated.value.canonical_text == "notes.txt"
+    assert hydrated.value.route_metadata["fallback_reason"] == "admission_scan_unavailable"
 
 
 def test_hydrated_fixture_preserves_acl_without_claiming_authorization() -> None:
