@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from src.core.baseline_lock import assert_issue_unlocked
 from src.core.edition_resolver import PROGRAMS_ROOT, list_editions_for_program
+from src.core.exceptions import SnapshotCorruptionError, StateError
 from src.core.models import ArchiveEntry, ArchiveIndex, RunManifest, Snapshot
 from src.core.models_v2 import SkippedIssueEntry, VitalityArchiveEntry
 from src.core.snapshot_store import ARCHIVE_ROOT, ArchiveLock, find_orphaned_staging, get_archive_root, read_snapshot
@@ -148,16 +149,43 @@ def load_previous_confirmed_snapshot(
     *,
     programs_root: Path | None = None,
 ) -> tuple[Snapshot | None, int | None]:
-    previous_entry = find_latest_confirmed_entry(
-        read_archive_index(edition, archive_root, programs_root=programs_root),
-        before_issue_number=issue_number,
+    index = read_archive_index(edition, archive_root, programs_root=programs_root)
+    candidates = sorted(
+        (
+            entry
+            for entry in index.issues
+            if entry.kind == "confirmed" and entry.issue_number < issue_number
+        ),
+        key=lambda entry: entry.issue_number,
+        reverse=True,
     )
-    if previous_entry is None or previous_entry.snapshot_path is None:
+    if not candidates:
         return None, None
-    snapshot_path = Path(previous_entry.snapshot_path)
-    if not snapshot_path.exists():
-        return None, None
-    return read_snapshot(snapshot_path), previous_entry.issue_number
+    corrupt_issues: list[int] = []
+    for previous_entry in candidates:
+        if previous_entry.snapshot_path is None:
+            corrupt_issues.append(previous_entry.issue_number)
+            continue
+        snapshot_path = Path(previous_entry.snapshot_path)
+        if not snapshot_path.exists():
+            corrupt_issues.append(previous_entry.issue_number)
+            continue
+        try:
+            return read_snapshot(snapshot_path), previous_entry.issue_number
+        except (
+            json.JSONDecodeError,
+            KeyError,
+            OSError,
+            StateError,
+            TypeError,
+            ValueError,
+        ):
+            corrupt_issues.append(previous_entry.issue_number)
+    issue_list = ", ".join(str(issue) for issue in corrupt_issues)
+    raise SnapshotCorruptionError(
+        f"No valid confirmed snapshot is available for '{edition}' before issue "
+        f"{issue_number}; corrupt or missing candidate issues: {issue_list}."
+    )
 
 
 def read_scorecard_history(

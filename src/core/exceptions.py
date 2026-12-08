@@ -70,6 +70,10 @@ class StateError(VertexError):
     """Raised when file-backed workflow state is missing, locked, or inconsistent."""
 
 
+class SnapshotCorruptionError(StateError):
+    """Raised when no valid confirmed snapshot is available after walk-back."""
+
+
 class StateConsistencyError(StateError):
     """Raised when archive, review, or baseline state disagree about the latest issue."""
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,7 +16,9 @@ from src.core.communication_budget import CommunicationBudgetPolicy
 from src.core.config_loader_v2 import _queries_from_knowledge
 from src.core.context_snapshot_store import write_context_snapshot
 from src.core.exceptions import ConfigError
+from src.core.models import Confidence
 from src.core.models_v2 import AttachmentConfig, KustoQuery
+from src.core.models_v2 import ReviewPolicy
 from src.core.template_contract_loader import load_template_contract
 from src.core.uil_channel_flags import UIL_CHANNEL_ENV_FLAGS, uil_ado_enabled
 from tests.unit.test_config_loader import _write_demo_v2_layout
@@ -225,3 +228,79 @@ def test_nudge_legacy_hygiene_keys_warn_without_being_silently_ignored() -> None
                 programs_root=programs_root,
                 templates_root=_make_templates_root(root),
             )
+
+
+def test_kusto_empty_row_fallback_preserves_longstanding_disabled_default() -> None:
+    query = KustoQuery(
+        id="synthetic",
+        cluster="cluster",
+        database="database",
+        kql="Table | take 1",
+        section="synthetic",
+        render_as="table",
+        confidence=Confidence.HIGH,
+    )
+
+    assert query.fallback_on_empty_rows is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    (
+        ("1", True),
+        ("0", False),
+        ("true", False),
+        ("", False),
+    ),
+)
+def test_vertex_charts_environment_flag_semantics_are_stable(
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    expected: bool,
+) -> None:
+    from src.commands import chart_gather
+
+    monkeypatch.setenv("VERTEX_CHARTS", value)
+    module = importlib.reload(chart_gather)
+
+    assert module._VERTEX_CHARTS_ENABLED is expected
+
+
+def test_signal_auto_approval_floor_includes_exact_boundary() -> None:
+    from src.core.models_v2 import Signal, SignalReviewDecision
+    from src.core.signal_review import compute_auto_approval_policies
+
+    signals = tuple(
+        Signal(
+            id=f"signal-{index}",
+            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            source="ado/revision",
+            program_id="demo",
+            workstream_id="demo",
+            entity_refs=(f"WI:{index}",),
+            text="Synthetic",
+            raw_ref=f"ado:{index}",
+            confidence="high",
+            review_policy=ReviewPolicy.AUTO_APPROVED,
+        )
+        for index in range(10)
+    )
+    reviews = {
+        signal.id: SignalReviewDecision(
+            signal_id=signal.id,
+            decision="approved" if index < 2 else "deferred",
+            reviewed_by="operator",
+            reviewed_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        )
+        for index, signal in enumerate(signals)
+    }
+
+    recommendations = compute_auto_approval_policies(
+        signals,
+        reviews,
+        floor_rate=0.2,
+        min_sample=10,
+    )
+
+    assert recommendations
+    assert all(policy == ReviewPolicy.PENDING for policy in recommendations.values())
