@@ -674,28 +674,31 @@ def _extractively_compress_text(text: str) -> str:
             return paragraphs[0]
         return text
     units = re.split(r"(?<=[.!?])[ \t]+", text)
+    trailing_whitespace_match = re.search(r"[ \t]+$", text)
+    trailing_whitespace = (
+        trailing_whitespace_match.group(0)
+        if trailing_whitespace_match is not None
+        else ""
+    )
+    if units[-1] == "":
+        units.pop()
     if len(units) <= 1:
         return text
-    seen: set[str] = set()
     kept: list[str] = []
-    previous_unit: str | None = None
+    removed_filler = False
     for unit in units:
         if unit == exact_filler or re.fullmatch(
             rf"{re.escape(exact_filler)}(?: {re.escape(exact_filler)})+",
             unit,
         ):
-            previous_unit = unit
+            removed_filler = True
             continue
-        association_key = unit
-        if re.match(r"(?i)^status\s+(?:is|:)", unit):
-            association_key = f"{previous_unit}\x1f{unit}"
-        if association_key in seen:
-            previous_unit = unit
-            continue
-        seen.add(association_key)
         kept.append(unit)
-        previous_unit = unit
-    return " ".join(kept) if len(kept) < len(units) else text
+    if kept and all(unit == kept[0] for unit in kept[1:]):
+        return kept[0] + trailing_whitespace
+    if removed_filler:
+        return " ".join(kept)
+    return text
 
 
 def _excluded(span: EvidenceSpan, *, reason: str) -> ExcludedSpan:
