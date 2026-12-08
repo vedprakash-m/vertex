@@ -29,6 +29,13 @@ from src.core.kb_updates import (
 )
 from src.core.knowledge_store import load_knowledge
 from src.core.program_fact_store import load_program_facts, project_workstreams
+from src.core.people_entity_schema import (
+    AliasStatus,
+    CanonicalEntity,
+    EntitiesDocument,
+    EntityAlias,
+    write_entities_document,
+)
 from src.core.workstream_documents import save_workstreams_document
 
 _NOW = datetime(2026, 7, 20, tzinfo=timezone.utc)
@@ -127,6 +134,96 @@ def test_validate_program_kb_passes_with_clean_data(tmp_path: Path) -> None:
     knowledge = validate_program_kb("acme", programs_root=programs_root)
 
     assert len(knowledge.people_directory) == 1
+
+
+@pytest.mark.parametrize("stakeholder_name", ["Alice Smith", "A. Smith"])
+def test_validate_program_kb_resolves_workstream_stakeholders_via_people_registry(
+    tmp_path: Path,
+    stakeholder_name: str,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_minimal_program(programs_root, "acme")
+    knowledge_root = tmp_path / "knowledge"
+    knowledge_root.mkdir()
+    write_entities_document(
+        knowledge_root / "entities.yaml",
+        EntitiesDocument(
+            schema_version="2.0",
+            entities=(
+                CanonicalEntity(
+                    workspace_id="workspace:synthetic",
+                    entity_id="person:alice",
+                    entity_type="person",
+                    canonical_name="Alice Smith",
+                    aliases=(
+                        EntityAlias(
+                            value="A. Smith",
+                            kind="vertex::alias",
+                            status=AliasStatus.ACTIVE,
+                            valid_from=None,
+                            valid_until=None,
+                            source="test",
+                            source_ref=None,
+                            recorded_at=_NOW,
+                            verified_at=_NOW,
+                            verified_by_principal="steward",
+                        ),
+                    ),
+                    scope="org",
+                    created_at=_NOW,
+                ),
+            ),
+        ),
+    )
+    (program_dir / "workstream_registry.yaml").write_text(
+        'schema_version: "1.0"\n'
+        "workstreams:\n"
+        '  - id: "delivery"\n'
+        "    stakeholders:\n"
+        f'      - name: "{stakeholder_name}"\n'
+        '        role: "reviewer"\n',
+        encoding="utf-8",
+    )
+
+    validate_program_kb("acme", programs_root=programs_root)
+
+
+def test_validate_program_kb_does_not_accept_fuzzy_registry_stakeholder_names(
+    tmp_path: Path,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_minimal_program(programs_root, "acme")
+    knowledge_root = tmp_path / "knowledge"
+    knowledge_root.mkdir()
+    write_entities_document(
+        knowledge_root / "entities.yaml",
+        EntitiesDocument(
+            schema_version="2.0",
+            entities=(
+                CanonicalEntity(
+                    workspace_id="workspace:synthetic",
+                    entity_id="person:alice",
+                    entity_type="person",
+                    canonical_name="Alice Smith",
+                    aliases=(),
+                    scope="org",
+                    created_at=_NOW,
+                ),
+            ),
+        ),
+    )
+    (program_dir / "workstream_registry.yaml").write_text(
+        'schema_version: "1.0"\n'
+        "workstreams:\n"
+        '  - id: "delivery"\n'
+        "    stakeholders:\n"
+        '      - name: "Alic Smit"\n'
+        '        role: "reviewer"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="Unknown registry stakeholder 'Alic Smit'"):
+        validate_program_kb("acme", programs_root=programs_root)
 
 
 def test_validate_program_kb_raises_on_unknown_charter_stakeholder(tmp_path: Path) -> None:
