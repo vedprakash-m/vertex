@@ -105,6 +105,17 @@ def test_trajectory_probability_never_exceeds_forecast_cap() -> None:
     assert probability == 0.95
 
 
+def test_trajectory_probability_caps_three_or_more_slips() -> None:
+    probability, confidence = _trajectory_probability(
+        prior_slips=3,
+        base_probability=0.95,
+        pattern_penalty=0.2,
+    )
+
+    assert probability == 0.95
+    assert confidence is Confidence.LOW
+
+
 def test_forecast_etas_defaults_to_utc_date(monkeypatch) -> None:
     class RecordingDateTime(datetime):
         observed_tz = None

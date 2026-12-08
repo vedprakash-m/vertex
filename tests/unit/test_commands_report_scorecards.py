@@ -1,16 +1,26 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import inspect
 from pathlib import Path
 
 import pytest
 
-from src.commands import report_scorecards
+from src.commands import prep, report_scorecards
 from src.core.exceptions import ConfigError
 from src.core.fact_sor_state import save_fact_sor_state
 from src.core.models_v2 import Dependency, DependencyStatus, DependencyType
 from src.core.dependency_graph import save_dependencies
 from src.core.program_reality import ProgramReality
+
+
+def test_dependency_risk_and_prep_share_two_hop_default() -> None:
+    prep_default = inspect.signature(
+        prep._build_prep_dependency_diagram_lines,
+    ).parameters["max_hops"].default
+
+    assert report_scorecards._DEPENDENCY_RISK_MAX_HOPS == 2
+    assert prep_default == 2
 
 
 def test_load_reachable_dependency_network_ignores_unrelated_action_loader_failures(monkeypatch, tmp_path: Path) -> None:
