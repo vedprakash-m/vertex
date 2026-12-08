@@ -54,6 +54,7 @@ def run_confirm_readiness_doctor(
     editions_root: Path,
     archive_root: Path,
     cadence: str = "weekly",
+    issue_number: int | None = None,
     now: datetime | None = None,
 ) -> DoctorReport:
     """Return a DoctorReport on selected local confirmation prerequisites.
@@ -73,7 +74,10 @@ def run_confirm_readiness_doctor(
     program_dir = programs_root / program_id
     overrides_dir = program_dir / "overrides"
     try:
-        overrides_path = _latest_overrides_path(overrides_dir)
+        overrides_path = _latest_overrides_path(
+            overrides_dir,
+            issue_number=issue_number,
+        )
         if overrides_path is None or not overrides_path.exists():
             checks.append(DoctorCheck(
                 label="Overrides",
@@ -221,8 +225,11 @@ def run_confirm_readiness_doctor(
                 reports_root=programs_root.parent / "reports",
                 archive_root=archive_root,
             )
+        configured_archive_edition = paths.edition_id if paths is not None else edition_name
         archive_index_path = get_archive_root(
-            edition_name, archive_root, programs_root=selected_programs_root,
+            configured_archive_edition,
+            archive_root,
+            programs_root=selected_programs_root,
         ) / "index.json"
         selected_home = (
             paths.program_dir
@@ -257,8 +264,8 @@ def run_confirm_readiness_doctor(
                 )
             ):
                 raise ConfigError("Archive index has an invalid shape")
-            index = _parse_archive_index_payload(edition_name, index_payload)
-            if index.edition != edition_name:
+            index = _parse_archive_index_payload(configured_archive_edition, index_payload)
+            if index.edition != configured_archive_edition:
                 raise ConfigError("Archive index edition does not match the selected edition")
             confirmed_count = sum(entry.kind == "confirmed" for entry in index.issues)
         if confirmed_count:
@@ -303,9 +310,17 @@ def run_confirm_readiness_doctor(
 # --------------------------------------------------------------------------
 
 
-def _latest_overrides_path(overrides_dir: Path) -> Path | None:
-    """Return the overrides YAML with the highest issue number, or None."""
-    issue_number = _detect_latest_v2_issue_number(overrides_dir.parent)
+def _latest_overrides_path(
+    overrides_dir: Path,
+    *,
+    issue_number: int | None = None,
+) -> Path | None:
+    """Return the selected or latest overrides YAML, or None."""
+    issue_number = (
+        issue_number
+        if issue_number is not None
+        else _detect_latest_v2_issue_number(overrides_dir.parent)
+    )
     return overrides_dir / f"issue_{issue_number:03d}.yaml" if issue_number is not None else None
 
 
