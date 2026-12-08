@@ -194,7 +194,11 @@ class RenderStage:
             else None
         )
         if (
-            ctx.resolved_edition_type in {EditionType.DETAILED, EditionType.NARRATIVE}
+            ctx.resolved_edition_type in {
+                EditionType.DETAILED,
+                EditionType.FOCUSED,
+                EditionType.NARRATIVE,
+            }
             and program_reality is not None
         ):
             confirmed_facts = exec_summary_confirmed_facts(program_reality)

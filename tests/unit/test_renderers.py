@@ -1198,6 +1198,25 @@ def test_exec_summary_empty_corpus_renders_fallback() -> None:
     assert "No confirmed facts available for this summary period." in teams
 
 
+def test_condensed_teams_omits_executive_summary() -> None:
+    original = _render_context()
+    context = replace(
+        original,
+        report=replace(original.report, edition=EditionType.CONDENSED, exec_summary_text=""),
+    )
+
+    html = HTMLRenderer("acme_weekly").render(context)
+    teams = TeamsRenderer("acme_weekly").render(context)
+
+    assert "Executive Summary" not in html
+    assert "No confirmed facts available for this summary period." not in html
+    assert "## Executive Summary" not in teams
+    assert "No confirmed facts available for this summary period." not in teams
+    assert "#exec-summary" not in "\n".join(
+        section for section in teams.splitlines() if "http" not in section
+    )
+
+
 @pytest.mark.parametrize(
     ("citation_count", "expected", "unexpected"),
     (

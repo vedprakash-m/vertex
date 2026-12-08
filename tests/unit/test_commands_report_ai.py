@@ -234,8 +234,9 @@ def test_missing_report_ai_deployment_warning_for_section_is_vertex_first() -> N
     assert "configure one of the supported Vertex deployment aliases" in warning
 
 
+@pytest.mark.parametrize("edition_type", (EditionType.DETAILED, EditionType.FOCUSED, EditionType.NARRATIVE))
 def test_report_ai_uses_fallback_without_confirmed_exec_summary_facts(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, edition_type: EditionType,
 ) -> None:
     monkeypatch.setattr(report_ai, "get_ai_mode", lambda: AIMode.ACTIVE)
     exec_runner = Mock(side_effect=AssertionError("unconfirmed corpus must not reach AI"))
@@ -278,7 +279,7 @@ def test_report_ai_uses_fallback_without_confirmed_exec_summary_facts(
         edition_name="synthetic_weekly",
         issue_number=1,
         started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        edition_type=EditionType.DETAILED,
+        edition_type=edition_type,
         items=(),
         evidence_by_item={},
         deltas=None,

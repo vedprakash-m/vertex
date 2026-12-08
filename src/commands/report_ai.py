@@ -938,7 +938,7 @@ def _synthesize_v2_ai_content(
     exec_deltas = deltas
     ai_program_reality = getattr(ai_context, "program_reality", None)
     if (
-        edition_type in {EditionType.DETAILED, EditionType.NARRATIVE}
+        edition_type in {EditionType.DETAILED, EditionType.FOCUSED, EditionType.NARRATIVE}
         and ai_program_reality is not None
     ):
         confirmed_exec_facts = exec_summary_confirmed_facts(ai_program_reality)
