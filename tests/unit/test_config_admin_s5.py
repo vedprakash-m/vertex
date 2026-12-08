@@ -50,6 +50,11 @@ def test_admin_upgrade_state_is_dry_run_by_default_and_stays_in_3x(
     disable_kusto_in_report_copy(reports_root)
     programs_root = workspace / "programs"
     program_path = programs_root / "acme" / "program.yaml"
+    milestones_path = programs_root / "acme" / "milestones.yaml"
+    ms_doc = yaml.safe_load(milestones_path.read_text(encoding="utf-8"))
+    for ms in ms_doc.get("milestones", []):
+        ms["owner_alias"] = "demo"
+    milestones_path.write_text(yaml.safe_dump(ms_doc, sort_keys=False), encoding="utf-8")
 
     doc = yaml.safe_load(program_path.read_text(encoding="utf-8"))
     doc["schema_version"] = "2.0"
