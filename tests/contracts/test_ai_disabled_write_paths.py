@@ -1,11 +1,7 @@
 from __future__ import annotations
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
-from src.core.edition_resolver import get_program_output_dir
-
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
-from typing import cast
 
 import yaml
 
@@ -19,12 +15,10 @@ from src.commands import review_full as review_full_module
 from src.commands import summarize as summarize_module
 from src.commands import synthesize as synthesize_module
 from src.commands.backfill import BackfillCategorySummary, DiscoveredBackfillItem, _extract_offline_newsletters
-from src.commands.confirm_stages import post_confirm_artifacts as confirm_artifacts_module
 from src.commands.decision_brief import generate_decision_brief
 from src.commands.propose import generate_section_revision_proposals
 from src.commands.report import generate_report_draft
 from src.commands.review_full import generate_review_full
-from src.core.config_loader import EditorialRules
 from src.core.journal import append_review_decision, append_signal
 from src.core.models import Confidence
 from src.core.models_v2 import Signal, SignalReviewDecision
@@ -74,42 +68,6 @@ def test_report_disabled_mode_writes_no_ai_artifacts(repo_root: Path, tmp_path: 
     assert artifacts.manifest.ai_calls == 0
     assert artifacts.manifest.ai_cost_usd == 0.0
     assert not ((tmp_path / "programs") / "acme" / "publications" / EDITION_NAME / "ai").exists()
-
-
-def test_confirm_learning_distillation_disabled_mode_writes_no_ai_artifacts(tmp_path: Path, monkeypatch) -> None:
-    edition_root = get_program_output_dir(EDITION_NAME, programs_root=tmp_path)
-    edition_root.mkdir(parents=True, exist_ok=True)
-    issue_dir = edition_root / "issue_001"
-    issue_dir.mkdir(parents=True)
-    # tracking file lives in per-issue subdir since report output path refactor
-    (issue_dir / "issue_001.review_tracking.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setenv("VERTEX_LLM_TRACE", "1")
-    monkeypatch.setattr(
-        "src.ai.learning_distiller.FallbackStructuredClient",
-        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("FallbackStructuredClient should not be constructed")),
-    )
-    monkeypatch.setattr(
-        confirm_artifacts_module,
-        "load_tracking_reports",
-        lambda _root: (SimpleNamespace(issue_number=1),),
-    )
-
-    set_ai_mode(AIMode.DISABLED)
-    try:
-        learning_md_path, learning_json_path, summary, warning = confirm_artifacts_module.record_learning_distillation(
-            edition_name=EDITION_NAME,
-            issue_number=1,
-            editorial_rules=cast(EditorialRules, SimpleNamespace()),
-            programs_root=tmp_path,
-        )
-    finally:
-        set_ai_mode(AIMode.ACTIVE)
-
-    assert learning_md_path is not None and learning_md_path.exists()
-    assert learning_json_path is not None and learning_json_path.exists()
-    assert summary is not None
-    assert warning is None
-    assert not (tmp_path / EDITION_NAME / "ai").exists()
 
 
 def test_backfill_disabled_mode_writes_no_ai_artifacts(tmp_path: Path, monkeypatch) -> None:

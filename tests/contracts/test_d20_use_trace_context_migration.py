@@ -62,11 +62,6 @@ MIGRATION_SITES: list[tuple[str, str, str]] = [
     ("src/commands/onboard.py", "_build_onboard_assistant", "OnboardAssistant"),
     ("src/commands/review_full.py", "_build_anticipation_client", "FallbackStructuredClient"),
     ("src/commands/report_pipeline/assemble_stage.py", "_create_ai_client", "AIClient"),
-    (
-        "src/commands/confirm_stages/learning_distiller.py",
-        "build_learning_distiller",
-        "LearningDistiller",
-    ),
 ]
 
 

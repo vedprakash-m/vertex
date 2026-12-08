@@ -3643,11 +3643,6 @@ def test_confirm_issue_does_not_run_learning_distillation_when_review_tracking_e
     )
     _write_output_json(programs_root / "acme" / "publications" / EDITION_NAME / "issue_001" / "issue_001.review.json", review_artifact)
 
-    monkeypatch.setattr(
-        "src.commands.confirm_stages.learning_distiller.build_learning_distiller",
-        lambda **kwargs: pytest.fail("confirm must not invoke online learning distillation"),
-    )
-
     exec_summary_path = get_narratives_dir(EDITION_NAME, 1, reports_root) / "exec_summary.md"
     exec_summary_path.write_text("Confirmed executive summary with direct leadership answer.\n", encoding="utf-8")
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
