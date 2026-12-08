@@ -22,12 +22,18 @@ Do not send, confirm, gather live, or write program state unless the current exe
 
 ## Backup and Restore
 
-1. Run `vertex backup --program <program> --destination <destination>` only in an authorized environment.
-2. Verify the manifest and hashes before rotating or deleting an older copy.
-3. Restore first into an isolated root with external dispatch fenced:
-   `vertex restore --program <program> --source <destination> --target <isolated-root> --external-dispatch fenced`
-4. Reopen the fact databases and verify storage, readiness, and baseline reconstruction.
-5. Do not overwrite live state or another program from a restore drill.
+1. Create a backup only in an authorized environment:
+   `vertex backup --to <destination>`
+2. Verify the snapshot and hashes:
+   `vertex backup --verify <destination>`
+3. Restore first into an isolated root. External dispatch must remain fenced by the operator:
+   `vertex backup --restore <isolated-root> --from <destination>`
+4. If the exact clean-machine restore drill authorizes it, use
+   `vertex backup --restore <isolated-root> --from <destination> --skip-preflight`.
+   The normal restore path verifies the backup before applying it.
+5. Reopen the fact databases and verify storage, readiness, and baseline reconstruction.
+6. Record the D-13 checkpoint evidence with `scripts/checkpoint_repository.py` when it is available, but do not infer that an absent helper proves recovery.
+7. Do not overwrite live state or another program from a restore drill.
 
 ## Incident
 
