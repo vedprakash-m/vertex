@@ -398,9 +398,9 @@ def build_w6_terminal_evidence_packet(
         raise ValueError("acceptance_record_sha256 must be a full SHA-256 digest.")
     if not _sha256_hex(trusted_binding.packet_binding_sha256):
         raise ValueError("packet_binding_sha256 must be a full SHA-256 digest.")
-    if not _sha256_ref(trusted_binding.product_vision_owner_decision_ref):
+    if _is_blank(trusted_binding.product_vision_owner_decision_ref):
         raise ValueError(
-            "product_vision_owner_decision_ref must be a reviewed sha256 identity."
+            "product_vision_owner_decision_ref must be a reviewed identity."
         )
     if requested_terminal_state not in {
         "PROPOSED",
@@ -1547,7 +1547,7 @@ def _validate_terminal_binding(
         or _is_blank(binding.acceptance_record_id)
         or not _sha256_hex(binding.acceptance_record_sha256)
         or not _sha256_hex(binding.packet_binding_sha256)
-        or not _sha256_ref(binding.product_vision_owner_decision_ref)
+        or _is_blank(binding.product_vision_owner_decision_ref)
     ):
         invalid.append("trusted_terminal_binding")
         return
@@ -1789,14 +1789,6 @@ def _sha256_hex(value: object) -> bool:
         isinstance(value, str)
         and len(value) == 64
         and all(character in "0123456789abcdefABCDEF" for character in value)
-    )
-
-
-def _sha256_ref(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and value.startswith("sha256:")
-        and _sha256_hex(value.removeprefix("sha256:"))
     )
 
 
