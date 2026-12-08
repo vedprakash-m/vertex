@@ -14,6 +14,7 @@ from src.commands.report import _ado_item_base_url
 from src.commands.review_full import prepare_review_full_context
 from src.core.ado_semantics import item_owner_alias
 from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.config_loader import REPORTS_ROOT, ReviewSettings, load_bundle
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT, resolve_edition
 from src.core.exceptions import ConfigError
@@ -302,6 +303,10 @@ def export_review_section(
         approve_command=f"{render_command} --state approved --reviewer <name>",
         changes_requested_command=f"{render_command} --state changes_requested --reviewer <name> --note \"<feedback>\"",
     ).strip() + "\n"
+    assert_bundle_rendered_artifacts_clean(
+        {"review_section_html": html},
+        review_data.bundle,
+    )
     target_path = _write_section_export_html(
         get_program_output_dir(edition_name, programs_root=programs_root) / "review" / "sections" / f"issue_{review_data.issue_number:03d}.{_sanitize_section_filename_component(selected_section.section_id)}.html",
         html,
