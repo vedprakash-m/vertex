@@ -402,6 +402,7 @@ All value objects use `@dataclass(frozen=True, slots=True)` unless mutation is r
 
 ```python
 class RiskLevel(EnumParserMixin, str, Enum):
+    BLOCKED = "blocked"
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
