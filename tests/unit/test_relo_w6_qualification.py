@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -15,11 +16,15 @@ from cli import app
 
 from src.core.relo_w6 import (
     W6_CARD_IDS,
+    W6TerminalTrustedBinding,
     build_learning_disposition_inventory,
-    build_w6_routing_evidence,
     build_w6_evidence_template,
+    build_w6_routing_evidence,
+    build_w6_terminal_evidence_packet,
     terminal_state_from_evidence,
     verify_w6_packet,
+    w6_terminal_acceptance_record_sha256,
+    w6_terminal_packet_binding_sha256,
 )
 from scripts.prepare_relo_w6_uat import prepare_manifest, render_checklist
 
@@ -384,14 +389,354 @@ def test_mechanically_complete_packets_require_owner_review(card_id: str) -> Non
     assert result.failed_gates == ()
 
 
-def test_terminal_state_requires_exact_predicates_without_product_vision_conflation() -> None:
+def _terminal_acceptance_digest(record: dict) -> str:
+    return w6_terminal_acceptance_record_sha256(record)
+
+
+def _terminal_acceptance_record(*, owner_status: str = "approved") -> dict:
     packet = _passing_packets()["RELO-W6.12"]
+    packet["requested_terminal_state"] = "ADVISORY_OPERATIONAL"
+    packet["evidence"].update({
+        "engineering_passed": True,
+        "safety_passed": True,
+        "source_workflows_passed": True,
+        "operator_workflows_passed": True,
+        "product_vision_owner_decision_ref": "sha256:" + "f" * 64,
+        "withheld_metrics_and_capabilities": [
+            "projector_profile_uat",
+            "decision_latency_window",
+        ],
+    })
+    owner_disposition = packet["owner_disposition"]
+    if owner_status == "approved":
+        owner_disposition = {
+            "status": "approved",
+            "approved_by": "fixture-owner",
+            "approved_at": "2026-11-21T12:01:00+00:00",
+            "approval_ref": "acceptance:fixture:t2",
+        }
+    else:
+        owner_disposition = {"status": owner_status}
+    return {
+        "schema_version": "1",
+        "record_id": "fixture-t2-20261121",
+        "program_id": "fixture",
+        "candidate_sha": "a" * 40,
+        "requested_terminal_state": "ADVISORY_OPERATIONAL",
+        "config_sha256": "c" * 64,
+        "captured_at": packet["captured_at"],
+        "owner_disposition": owner_disposition,
+        "artifacts": packet["artifacts"],
+        "evidence": packet["evidence"],
+    }
 
-    result = terminal_state_from_evidence(packet)
 
-    assert result["terminal_state"] == "CONTAINED"
+def _terminal_binding(record: dict) -> W6TerminalTrustedBinding:
+    return W6TerminalTrustedBinding(
+        program_id=record["program_id"],
+        candidate_sha=record["candidate_sha"],
+        acceptance_record_id=record["record_id"],
+        acceptance_record_sha256=_terminal_acceptance_digest(record),
+        packet_binding_sha256=w6_terminal_packet_binding_sha256(record),
+        product_vision_owner_decision_ref=record["evidence"][
+            "product_vision_owner_decision_ref"
+        ],
+    )
+
+
+def test_terminal_state_requires_trusted_binding_and_exact_predicates() -> None:
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    packet = build_w6_terminal_evidence_packet(
+        [record],
+        trusted_binding=binding,
+        requested_terminal_state="ADVISORY_OPERATIONAL",
+    )
+
+    result = terminal_state_from_evidence(packet, trusted_binding=binding)
+
+    assert result["terminal_state"] == "ADVISORY_OPERATIONAL"
     assert result["measurement"]["product_vision_complete"] is False
-    assert result["assessment"] == "CONTAINED"
+    assert result["assessment"] == "ADVISORY_OPERATIONAL"
+
+    unbound = terminal_state_from_evidence(packet)
+    assert unbound["terminal_state"] is None
+    assert unbound["assessment"] == "not_assessed"
+    assert "trusted_terminal_binding" in unbound["invalid_fields"]
+
+
+def test_terminal_packet_builder_binds_selected_acceptance_record() -> None:
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    other = {
+        **record,
+        "record_id": "other-t2-20261121",
+        "program_id": "other",
+        "candidate_sha": "b" * 40,
+    }
+
+    assembled = build_w6_terminal_evidence_packet(
+        [other, record],
+        trusted_binding=binding,
+        requested_terminal_state="ADVISORY_OPERATIONAL",
+    )
+
+    assert assembled["card_id"] == "RELO-W6.12"
+    assert assembled["packet_id"] == f"fixture-t2-20261121:{'a' * 40}"
+    assert assembled["acceptance_record_id"] == "fixture-t2-20261121"
+    assert assembled["program_id"] == "fixture"
+    assert assembled["candidate_sha"] == "a" * 40
+    assert assembled["owner_disposition"] == record["owner_disposition"]
+    assert assembled["artifacts"] == record["artifacts"]
+    result = terminal_state_from_evidence(assembled, trusted_binding=binding)
+    assert result["terminal_state"] == "ADVISORY_OPERATIONAL"
+    withheld = result["measurement"]["withheld_metrics_and_capabilities"]
+    assert withheld == [
+        "independent_labeling_available",
+        "mandatory_vision_sources_available",
+        "scheduled_identity_available",
+        "autonomy_evidence_available",
+        "fixed_targets_passed",
+        "ratified_budgets_passed",
+        "non_forceable_gates_passed",
+        "mandatory_sources_no_waiver",
+        "scheduled_recoverable_operation",
+        "operators_proficient",
+        "closed_loop_functions_certified",
+        "quality_adjusted_human_impact_lcb_above_080",
+        "projector_profile_uat",
+        "decision_latency_window",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("records", "marker"),
+    [
+        ([], "exactly one"),
+        ([{
+            "schema_version": "1",
+            "record_id": "unbound",
+            "program_id": "fixture",
+            "requested_terminal_state": "ADVISORY_OPERATIONAL",
+        }], "candidate_sha"),
+        ([{
+            "schema_version": "1",
+            "record_id": "malformed",
+            "program_id": "fixture",
+            "candidate_sha": "not-a-sha",
+            "requested_terminal_state": "ADVISORY_OPERATIONAL",
+        }], "candidate_sha"),
+    ],
+)
+def test_terminal_packet_builder_refuses_ambiguous_or_unbound_records(records, marker: str) -> None:
+    with pytest.raises(ValueError, match=marker):
+        build_w6_terminal_evidence_packet(
+            records,
+            trusted_binding=W6TerminalTrustedBinding(
+                program_id="fixture",
+                candidate_sha="a" * 40,
+                acceptance_record_id="unbound",
+                acceptance_record_sha256="0" * 64,
+                packet_binding_sha256="0" * 64,
+                product_vision_owner_decision_ref="sha256:" + "1" * 64,
+            ),
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "marker"),
+    [
+        ({"program_id": ""}, "program_id"),
+        ({"candidate_sha": "short"}, "candidate_sha"),
+        ({"acceptance_record_id": ""}, "acceptance_record_id"),
+        ({"acceptance_record_sha256": "short"}, "acceptance_record_sha256"),
+        ({"packet_binding_sha256": "short"}, "packet_binding_sha256"),
+        ({"product_vision_owner_decision_ref": ""}, "product_vision_owner_decision_ref"),
+    ],
+)
+def test_terminal_packet_builder_refuses_invalid_selectors(overrides, marker: str) -> None:
+    record = _terminal_acceptance_record()
+    binding = replace(_terminal_binding(record), **overrides)
+    with pytest.raises(ValueError, match=marker):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+
+@pytest.mark.parametrize(
+    ("record", "error", "marker"),
+    [
+        (object(), TypeError, "mapping"),
+        ({"schema_version": "2"}, ValueError, "schema_version"),
+        ({"schema_version": "1", "record_id": ""}, ValueError, "record_id"),
+        ({"schema_version": "1", "record_id": "x"}, ValueError, "program_id"),
+    ],
+)
+def test_terminal_packet_builder_refuses_invalid_record_identity(
+    record, error: type[Exception], marker: str
+) -> None:
+    binding = W6TerminalTrustedBinding(
+        program_id="fixture",
+        candidate_sha="a" * 40,
+        acceptance_record_id="fixture-t2-20261121",
+        acceptance_record_sha256="0" * 64,
+        packet_binding_sha256="0" * 64,
+        product_vision_owner_decision_ref="sha256:" + "1" * 64,
+    )
+    with pytest.raises(error, match=marker):
+        build_w6_terminal_evidence_packet(
+            [record],  # type: ignore[list-item]
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "marker"),
+    [
+        ("captured_at", "captured_at"),
+        ("owner_disposition", "owner_disposition"),
+        ("artifacts", "artifacts"),
+        ("evidence", "evidence"),
+    ],
+)
+def test_terminal_packet_builder_refuses_missing_selected_fields(field: str, marker: str) -> None:
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    record.pop(field)
+
+    with pytest.raises(ValueError, match=marker):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+
+def test_terminal_packet_builder_refuses_unsupported_terminal_state() -> None:
+    record = _terminal_acceptance_record()
+    with pytest.raises(ValueError, match="requested_terminal_state"):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=_terminal_binding(record),
+            requested_terminal_state="UNKNOWN",
+        )
+
+
+def test_terminal_packet_builder_refuses_duplicate_binding_and_unadmitted_packet() -> None:
+    record = _terminal_acceptance_record()
+    with pytest.raises(ValueError, match="exactly one"):
+        build_w6_terminal_evidence_packet(
+            [record, deepcopy(record)],
+            trusted_binding=_terminal_binding(record),
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    record["evidence"].pop("product_vision_owner_decision_ref")
+    with pytest.raises(ValueError, match="product_vision_owner_decision_ref"):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+    record = _terminal_acceptance_record()
+    binding = replace(
+        _terminal_binding(record),
+        product_vision_owner_decision_ref="sha256:" + "0" * 64,
+    )
+    with pytest.raises(ValueError, match="does not match the reviewed identity"):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+    record = _terminal_acceptance_record()
+    record["evidence"]["engineering_passed"] = False
+    with pytest.raises(ValueError, match="does not admit"):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=_terminal_binding(record),
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+
+def test_terminal_packet_builder_refuses_pending_acceptance_and_unreviewed_l12_ref() -> None:
+    pending = _terminal_acceptance_record(owner_status="pending")
+    with pytest.raises(ValueError, match="owner approval"):
+        build_w6_terminal_evidence_packet(
+            [pending],
+            trusted_binding=_terminal_binding(pending),
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+    record = _terminal_acceptance_record()
+    binding = replace(
+        _terminal_binding(record),
+        product_vision_owner_decision_ref="decision:unreviewed",
+    )
+    with pytest.raises(ValueError, match="product_vision_owner_decision_ref"):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    record["config_sha256"] = "d" * 64
+    with pytest.raises(ValueError, match="acceptance_record_sha256"):
+        build_w6_terminal_evidence_packet(
+            [record],
+            trusted_binding=binding,
+            requested_terminal_state="ADVISORY_OPERATIONAL",
+        )
+
+
+def test_terminal_state_refuses_tampered_packet_bindings_and_content() -> None:
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    packet = build_w6_terminal_evidence_packet(
+        [record],
+        trusted_binding=binding,
+        requested_terminal_state="ADVISORY_OPERATIONAL",
+    )
+
+    for field, value in (
+        ("program_id", "other"),
+        ("candidate_sha", "b" * 40),
+        ("acceptance_record_id", "other-record"),
+        ("acceptance_record_sha256", "0" * 64),
+        ("packet_binding_sha256", "0" * 64),
+        ("packet_id", "other:packet"),
+    ):
+        tampered = deepcopy(packet)
+        tampered[field] = value
+        result = terminal_state_from_evidence(tampered, trusted_binding=binding)
+        assert result["terminal_state"] is None
+        assert "trusted_terminal_binding" in result["invalid_fields"]
+
+    tampered = deepcopy(packet)
+    tampered["evidence"]["engineering_passed"] = False
+    result = terminal_state_from_evidence(tampered, trusted_binding=binding)
+    assert result["terminal_state"] is None
+    assert "trusted_terminal_binding" in result["invalid_fields"]
+
+    for path, value in (
+        (("owner_disposition", "approved_by"), "other-owner"),
+        (("evidence", "product_vision_owner_decision_ref"), "sha256:" + "0" * 64),
+    ):
+        tampered = deepcopy(packet)
+        tampered[path[0]][path[1]] = value
+        result = terminal_state_from_evidence(tampered, trusted_binding=binding)
+        assert result["terminal_state"] is None
+        assert "trusted_terminal_binding" in result["invalid_fields"]
 
 
 @pytest.mark.parametrize(
@@ -401,6 +746,7 @@ def test_terminal_state_requires_exact_predicates_without_product_vision_conflat
 def test_terminal_state_evaluator_exercises_all_explicit_states(state: str) -> None:
     packet = _passing_packets()["RELO-W6.12"]
     packet["requested_terminal_state"] = state
+    packet["evidence"]["product_vision_owner_decision_ref"] = "sha256:" + "f" * 64
     if state == "ADVISORY_OPERATIONAL":
         packet["evidence"].update({
             "engineering_passed": True,
@@ -429,8 +775,32 @@ def test_terminal_state_evaluator_exercises_all_explicit_states(state: str) -> N
     elif state == "HALTED":
         packet["halt_reason"] = "capacity unavailable"
         packet["evidence"]["inflight_state_drained"] = True
+    record = {
+        "schema_version": "1",
+        "record_id": f"fixture-{state.lower()}",
+        "program_id": "fixture",
+        "candidate_sha": "a" * 40,
+        "requested_terminal_state": state,
+        "captured_at": packet["captured_at"],
+        "owner_disposition": {
+            "status": "approved",
+            "approved_by": "fixture-owner",
+            "approved_at": "2026-11-21T12:01:00+00:00",
+            "approval_ref": f"acceptance:fixture:{state.lower()}",
+        },
+        "artifacts": packet["artifacts"],
+        "evidence": packet["evidence"],
+        "halt_reason": packet["halt_reason"],
+        "profile_id": packet["profile_id"],
+    }
+    binding = _terminal_binding(record)
+    packet = build_w6_terminal_evidence_packet(
+        [record],
+        trusted_binding=binding,
+        requested_terminal_state=state,
+    )
 
-    result = terminal_state_from_evidence(packet)
+    result = terminal_state_from_evidence(packet, trusted_binding=binding)
 
     assert result["terminal_state"] == state
 
@@ -604,7 +974,13 @@ def test_learning_disposition_inventory_is_explicit_and_no_self_update(tmp_path:
 
 def test_verifier_preserves_input_and_outputs_terminal_state(tmp_path: Path) -> None:
     packet_path = tmp_path / "packet.json"
-    packet = _passing_packets()["RELO-W6.12"]
+    record = _terminal_acceptance_record()
+    binding = _terminal_binding(record)
+    packet = build_w6_terminal_evidence_packet(
+        [record],
+        trusted_binding=binding,
+        requested_terminal_state="ADVISORY_OPERATIONAL",
+    )
     payload = json.dumps(packet, indent=2)
     packet_path.write_text(payload, encoding="utf-8")
     script = Path(__file__).resolve().parents[2] / "scripts" / "verify_relo_w6.py"
@@ -618,6 +994,18 @@ def test_verifier_preserves_input_and_outputs_terminal_state(tmp_path: Path) -> 
             "--repo-root",
             str(tmp_path),
             "--terminal-state",
+            "--program",
+            binding.program_id,
+            "--candidate-sha",
+            binding.candidate_sha,
+            "--acceptance-record",
+            binding.acceptance_record_id,
+            "--acceptance-record-sha256",
+            binding.acceptance_record_sha256,
+            "--packet-binding-sha256",
+            binding.packet_binding_sha256,
+            "--product-vision-ref",
+            binding.product_vision_owner_decision_ref,
         ],
         check=False,
         capture_output=True,
@@ -625,7 +1013,10 @@ def test_verifier_preserves_input_and_outputs_terminal_state(tmp_path: Path) -> 
     )
 
     assert completed.returncode == 0, completed.stdout
-    assert json.loads(completed.stdout)["terminal_state"] == "CONTAINED"
+    assert (
+        json.loads(completed.stdout)["terminal_state"]
+        == "ADVISORY_OPERATIONAL"
+    )
     assert packet_path.read_text(encoding="utf-8") == payload
 
 
