@@ -11,7 +11,7 @@ Verifies the guardrails and contracts for the Zone B synthesis engine:
 6. Ban-list enforcement strips banned phrases before staging (A-NC-7).
 7. Zone-boundary: context_synthesizer is in src/ai/ (Zone B), never reached
    from the post-confirm hook.
-8. knowledge_doc apply path writes knowledge/<doc>.md with a dated .bak.
+8. knowledge_doc apply path writes knowledge/<doc>.md with a dated runtime backup.
 9. Degrade: unconfigured/blocked frontier → None (no crash).
 10. Payload parsing rejects malformed / oversized / missing-field responses.
 """
@@ -389,8 +389,10 @@ class TestKnowledgeDocApplyPath:
         assert result.action == "applied"
         new_doc = doc_path.read_text(encoding="utf-8")
         assert "Fresh content." in new_doc
-        # A dated .bak must exist with the prior content.
-        baks = list((prog_dir / "knowledge").glob("*.bak"))
+        # A dated runtime backup must exist with the prior content.
+        baks = list(
+            (prog_dir / "runtime" / "backups" / "knowledge").glob("*.bak")
+        )
         assert len(baks) == 1, f"expected one .bak, got {baks}"
         assert "Old content." in baks[0].read_text(encoding="utf-8")
 

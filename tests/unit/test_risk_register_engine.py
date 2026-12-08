@@ -522,7 +522,7 @@ def test_save_risk_register_round_trips_and_creates_backup(tmp_path: Path) -> No
 
     save_risk_register("acme", (_risk_entry(),), programs_root=programs_root)
 
-    backup_path = register_path.with_suffix(".yaml.bak")
+    backup_path = programs_root / "acme" / "runtime" / "backups" / "risk_register.yaml.bak"
     assert backup_path.exists()
     entries = load_risk_register("acme", programs_root=programs_root)
     assert len(entries) == 1
@@ -535,7 +535,7 @@ def test_save_risk_register_dual_writes_current_fact_store_projection(tmp_path: 
 
     save_risk_register("acme", (entry,), programs_root=programs_root)
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert tuple(replace(risk, fact_id=None, last_validated_at=None) for risk in project_risk_entries(snapshot)) == (entry,)
 
@@ -550,7 +550,7 @@ def test_save_risk_register_threads_source_signal_ids_onto_the_fact_revision(tmp
 
     save_risk_register("acme", (entry,), programs_root=programs_root)
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
     risk_facts = [fact for fact in snapshot.facts if fact.fact_type == "risk.entry"]
 
     assert len(risk_facts) == 1
@@ -567,7 +567,7 @@ def test_save_risk_register_closes_removed_fact_entries(tmp_path: Path) -> None:
     save_risk_register("acme", (entry,), programs_root=programs_root)
     save_risk_register("acme", (), programs_root=programs_root)
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert project_risk_entries(snapshot) == ()
 
@@ -620,7 +620,7 @@ def test_save_risk_register_preserves_active_fact_lineage(tmp_path: Path) -> Non
     current = load_program_facts(
         "acme", programs_root=programs_root, fact_types=("risk.entry",)
     ).facts[0]
-    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+    ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type=current.fact_type,
             entity_refs=current.entity_refs,

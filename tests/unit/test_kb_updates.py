@@ -42,7 +42,7 @@ def _seed_minimal_program(programs_root: Path, program_id: str, *, extra_program
         encoding="utf-8",
     )
     (program_dir / "knowledge" / "people_directory.yaml").write_text(
-        'schema_version: "1.0"\npeople:\n  - alias: "alice"\n    email: "alice@synthetic-01.example"\n    display_name: "Alice"\n',
+        'schema_version: "1.0"\npeople:\n  - alias: "alice"\n    email: "alice@example.com"\n    display_name: "Alice"\n',
         encoding="utf-8",
     )
     return program_dir
@@ -79,7 +79,7 @@ def test_read_program_kb_documents_prefers_shared_root_when_present(tmp_path: Pa
     knowledge_root = tmp_path / "knowledge"
     knowledge_root.mkdir(parents=True)
     (knowledge_root / "people_directory.yaml").write_text(
-        'schema_version: "1.0"\npeople:\n  - alias: "shared_bob"\n    email: "bob@synthetic-01.example"\n',
+        'schema_version: "1.0"\npeople:\n  - alias: "shared_bob"\n    email: "bob@example.com"\n',
         encoding="utf-8",
     )
 
@@ -347,7 +347,9 @@ def test_kb_workstream_apply_uses_one_canonical_save_and_preserves_preview_histo
     assert change["after"]["workstreams"][0]["pm_owner"] == "bob"
     assert change["after"]["custom_context"] == {"preserve": "authored"}
     assert change["after"]["workstreams"][0]["custom_notes"] == ["keep"]
-    assert (root / "acme" / "workstreams.yaml.bak").read_bytes() == next(
+    assert (
+        root / "acme" / "runtime" / "backups" / "workstreams.yaml.bak"
+    ).read_bytes() == next(
         change.before_text.replace("\n", os.linesep).encode("utf-8")
         for change in preview.changes if change.relative_path == "workstreams.yaml"
     )

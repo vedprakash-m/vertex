@@ -1263,7 +1263,11 @@ def restore_integration_registry(
     backup: str | None = typer.Option(None, "--backup", help="Backup file name or timestamp."),
     programs_root: Path = typer.Option(PROGRAMS_ROOT, "--programs-root", help="Programs root."),
 ) -> None:
-    backup_dir = programs_root / program / "registry_backups"
+    backup_dir = programs_root / program / "runtime" / "backups" / "registry"
+    if not backup_dir.exists():
+        legacy_dir = programs_root / program / "registry_backups"
+        if legacy_dir.exists():
+            backup_dir = legacy_dir
     if backup is None:
         backups = sorted(backup_dir.glob("channel_registry-*.sqlite3"))
         if not backups:

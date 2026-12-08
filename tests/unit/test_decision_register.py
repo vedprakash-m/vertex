@@ -35,9 +35,47 @@ def test_save_and_load_decisions_round_trip(tmp_path: Path) -> None:
     save_decisions("demo", (entry,), programs_root=programs_root)
 
     assert load_decisions("demo", programs_root=programs_root) == (entry,)
-    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
     assert len(project_decision_entries(snapshot)) == 1
     assert project_decision_entries(snapshot)[0].id == entry.id
+
+
+def test_save_decisions_moves_backup_under_program_runtime(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    entry = DecisionEntry(
+        id="decision-1",
+        program_id="demo",
+        title="Choose rollout path",
+        context="Two rollout options remain.",
+        decision="Proceed with the guarded rollout.",
+        rationale="It minimizes blast radius.",
+        alternatives_considered=(),
+        decided_by="demo",
+        decision_date=date(2026, 5, 10),
+        status=DecisionStatus.DECIDED,
+        superseded_by=None,
+        linked_claim_id=None,
+        linked_risk_id=None,
+        linked_action_ids=(),
+        workstream_id=None,
+        entity_refs=(),
+        review_by=date(2026, 6, 1),
+    )
+    decisions_path = programs_root / "demo" / "decisions.yaml"
+    save_decisions("demo", (entry,), programs_root=programs_root)
+    original = decisions_path.read_bytes()
+
+    save_decisions("demo", (), programs_root=programs_root)
+
+    backup = (
+        programs_root
+        / "demo"
+        / "runtime"
+        / "backups"
+        / "decisions.yaml.bak"
+    )
+    assert backup.read_bytes() == original
+    assert not decisions_path.with_suffix(".yaml.bak").exists()
 
 
 def test_load_decisions_accepts_empty_store(tmp_path: Path) -> None:
@@ -72,7 +110,7 @@ def test_save_decisions_closes_removed_fact_entries(tmp_path: Path) -> None:
     save_decisions("demo", (existing,), programs_root=programs_root)
     save_decisions("demo", (), programs_root=programs_root)
 
-    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("demo", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert project_decision_entries(snapshot) == ()
 
