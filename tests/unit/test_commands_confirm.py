@@ -615,16 +615,14 @@ def _set_program_storage_backend(programs_root: Path, *, storage_backend: str) -
     program_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-def _set_program_semantic_index(programs_root: Path, *, enabled: bool) -> None:
-    program_path = programs_root / "acme" / "program.yaml"
-    document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
-    assert isinstance(document, dict)
-    ai_document = document.get("ai")
-    if not isinstance(ai_document, dict):
-        ai_document = {}
-    ai_document["semantic_index"] = enabled
-    document["ai"] = ai_document
-    program_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+def _set_program_semantic_index(
+    programs_root: Path,
+    *,
+    enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del programs_root
+    monkeypatch.setattr("src.commands.confirm._semantic_index_enabled", lambda raw_program: enabled)
 
 
 def _set_program_ai_claim_extractor(
@@ -632,6 +630,7 @@ def _set_program_ai_claim_extractor(
     *,
     enabled: bool,
     mode: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     program_path = programs_root / "acme" / "program.yaml"
     document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
@@ -640,12 +639,13 @@ def _set_program_ai_claim_extractor(
     if not isinstance(ai_document, dict):
         ai_document = {}
     ai_document["enabled"] = enabled
-    ai_document["claim_extractor"] = {
-        "mode": mode,
-        "calibration_min_confirms": 20,
-    }
     document["ai"] = ai_document
     program_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(
+        claim_resolution,
+        "claim_extractor_mode",
+        lambda raw_program: mode if enabled else None,
+    )
 
 
 def _source_health_slice_contract() -> SliceContract:
@@ -957,10 +957,12 @@ def test_confirm_issue_surfaces_claim_freshness_advisory_from_section_proposals(
     assert any("claim-stale-1" in warning for warning in result.warnings)
 
 
-def test_confirm_issue_updates_semantic_index_when_enabled(repo_root: Path, tmp_path: Path) -> None:
+def test_confirm_issue_updates_semantic_index_when_enabled(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     reports_root, archive_root, output_root = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_semantic_index(programs_root, enabled=True)
+    _set_program_semantic_index(programs_root, enabled=True, monkeypatch=monkeypatch)
 
     result = confirm_issue(
         edition_name=EDITION_NAME,
@@ -982,7 +984,7 @@ def test_confirm_issue_updates_semantic_index_when_enabled(repo_root: Path, tmp_
 def test_confirm_issue_marks_semantic_index_dirty_when_update_fails(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root, output_root = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_semantic_index(programs_root, enabled=True)
+    _set_program_semantic_index(programs_root, enabled=True, monkeypatch=monkeypatch)
 
     def _fail_index_refresh(*args, **kwargs):
         raise RuntimeError("fts refresh failed")
@@ -1686,7 +1688,9 @@ def test_draft_and_confirm_count_vitality_touches_at_data_as_of(
         assert "1 ADO touch in the last 7 days" in html
 
 
-def test_confirm_issue_v2_records_claims_and_decision_asks(repo_root: Path, tmp_path: Path) -> None:
+def test_confirm_issue_v2_records_claims_and_decision_asks(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
 
@@ -1716,7 +1720,9 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(repo_root: Path, tmp_
 
     # Disable AI claim extraction so regex extractor is used deterministically,
     # regardless of whether VERTEX_AI_DEPLOYMENT is set in the local environment.
-    _set_program_ai_claim_extractor(programs_root, enabled=False, mode="calibration")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=False, mode="calibration", monkeypatch=monkeypatch
+    )
 
     narratives_dir = programs_root / "acme" / "narratives" / "issue_001"
     narratives_dir.mkdir(parents=True, exist_ok=True)
@@ -1753,7 +1759,9 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(repo_root: Path, tmp_
 def test_confirm_issue_v2_uses_ai_claim_extractor_in_calibration_mode(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="calibration")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="calibration", monkeypatch=monkeypatch
+    )
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -1846,7 +1854,9 @@ def test_confirm_issue_v2_uses_ai_claim_extractor_in_calibration_mode(repo_root:
 def test_confirm_issue_v2_surfaces_qg18_when_ai_and_regex_claims_diverge(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="calibration")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="calibration", monkeypatch=monkeypatch
+    )
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -1949,7 +1959,9 @@ def test_confirm_issue_v2_surfaces_qg18_when_ai_and_regex_claims_diverge(repo_ro
 def test_confirm_issue_v2_falls_back_to_regex_when_ai_claim_extraction_fails(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="production")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="production", monkeypatch=monkeypatch
+    )
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -2017,7 +2029,9 @@ def test_confirm_issue_v2_budget_failure_keeps_regex_fallback_without_retry(
 
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="production")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="production", monkeypatch=monkeypatch
+    )
     as_of = datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc)
 
     generate_report_draft(
