@@ -187,7 +187,9 @@ def test_coherent_resolution_keeps_issue_baseline_and_reseed_behavior(
     assert resolved.trusted_baseline_issue_number == (None if baseline == "empty" else 3)
     assert resolved.resolved_v2 is typed_edition.return_value
     typed_edition.assert_called_once_with("weekly", programs_root=root)
-    dependencies["ProgramFactStore"].assert_called_once_with("alpha", db_root=tmp_path)
+    dependencies["ProgramFactStore"].assert_called_once_with(
+        "alpha", db_root=tmp_path / "vertex-db"
+    )
     fact_store = dependencies["ProgramFactStore"].return_value
     fact_store.preview_snapshot_pin.assert_called_once_with(
         metadata={"edition_name": "weekly", "issue_number": resolved.resolved_issue_number},

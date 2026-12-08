@@ -340,7 +340,7 @@ def _resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str = "prim
 
 
 def test_real_resolution_and_primary_action_consume_original_members_without_current_read(tmp_path, monkeypatch) -> None:
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     store.append_fact(_fact(), recorded_at=NOW)
     ctx = _resolved(tmp_path, monkeypatch)
     assert ctx.fact_snapshot is not None
