@@ -1017,17 +1017,24 @@ def test_generate_report_draft_renders_ado_vitality_section_with_archive_trend(r
     def _work_item_loader(bundle, timestamp):
         del bundle
         items = _sample_items(timestamp)
-        items[1].revisions = [
-            Revision(
-                work_item_id=900002,
-                rev_number=3,
-                changed_by="Vertex Maintainer",
-                changed_by_email="maintainer@example.test",
-                changed_date=timestamp - timedelta(days=1),
-                fields_changed={"State": ("Active", "At Risk")},
-            )
-        ]
-        items[1].comments = []
+        items = (
+            items[0],
+            replace(
+                items[1],
+                revisions=[
+                    Revision(
+                        work_item_id=900002,
+                        rev_number=3,
+                        changed_by="Vertex Maintainer",
+                        changed_by_email="maintainer@example.test",
+                        changed_date=timestamp - timedelta(days=1),
+                        fields_changed={"State": ("Active", "At Risk")},
+                    )
+                ],
+                comments=[],
+            ),
+            *items[2:],
+        )
         return items, 0
 
     for issue_number, score in ((1, 20), (2, 35), (3, 49)):
