@@ -24,6 +24,8 @@ def test_derive_returns_contract_keys_with_honest_types() -> None:
         "primary_confirmed_issues",
         "secondary_confirmed_issues",
         "multi_program_operational_proof",
+        "configured_programs",
+        "per_program_confirmed_issues",
     }
     assert set(derived.keys()) == expected
     # Counts are non-negative ints; presence is bool.
@@ -70,6 +72,10 @@ def test_graduation_artifact_is_counted(tmp_path: Path, monkeypatch: pytest.Monk
     import scripts.derive_operational_completion as doc
 
     fake_root = tmp_path / "repo"
+    (fake_root / "programs" / "acme").mkdir(parents=True)
+    (fake_root / "programs" / "acme" / "program.yaml").write_text("schema_version: '1'\n", encoding="utf-8")
+    (fake_root / "programs" / "fabrikam").mkdir(parents=True)
+    (fake_root / "programs" / "fabrikam" / "program.yaml").write_text("schema_version: '1'\n", encoding="utf-8")
     (fake_root / "governance" / "graduations").mkdir(parents=True)
     (fake_root / "governance" / "graduations" / "feature_alpha.md").write_text("x", encoding="utf-8")
     (fake_root / "governance" / "graduations" / "feature_beta.md").write_text("x", encoding="utf-8")
@@ -83,6 +89,10 @@ def test_confirmed_issues_counted_from_archive_manifests(tmp_path: Path, monkeyp
     import scripts.derive_operational_completion as doc
 
     fake_root = tmp_path / "repo"
+    (fake_root / "programs" / "acme").mkdir(parents=True)
+    (fake_root / "programs" / "acme" / "program.yaml").write_text("schema_version: '1'\n", encoding="utf-8")
+    (fake_root / "programs" / "fabrikam").mkdir(parents=True)
+    (fake_root / "programs" / "fabrikam" / "program.yaml").write_text("schema_version: '1'\n", encoding="utf-8")
     manifests = fake_root / "programs" / "fabrikam" / "archive" / "fabrikam_weekly" / "manifests"
     manifests.mkdir(parents=True)
     (manifests / "issue_001.json").write_text("{}", encoding="utf-8")
@@ -91,3 +101,37 @@ def test_confirmed_issues_counted_from_archive_manifests(tmp_path: Path, monkeyp
     derived = doc.derive()
     assert derived["secondary_confirmed_issues"] == 2
     assert derived["multi_program_operational_proof"] is True
+
+
+def test_configured_programs_and_governance_evidence_are_enumerated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scripts.derive_operational_completion as doc
+
+    fake_root = tmp_path / "repo"
+    for program_id in ("acme", "fabrikam", "synthetic"):
+        program_dir = fake_root / "programs" / program_id
+        (program_dir / "archive" / f"{program_id}_weekly" / "manifests").mkdir(parents=True)
+        (program_dir / "program.yaml").write_text("schema_version: '1'\n", encoding="utf-8")
+
+    evidence = fake_root / "governance" / "test-evidence.md"
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text(
+        "| Date | Runner | Command | Result | Tag |\n"
+        "|------|--------|---------|--------|-----|\n"
+        "| 2026-12-07 | CI | pytest tests/contracts/ -q | 10 passed | synthetic |\n",
+        encoding="utf-8",
+    )
+    (fake_root / "programs" / "fabrikam" / "archive" / "fabrikam_weekly" / "manifests" / "issue_001.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(doc, "REPO_ROOT", fake_root)
+    derived = doc.derive()
+
+    assert derived["configured_programs"] == ["acme", "fabrikam", "synthetic"]
+    assert derived["per_program_confirmed_issues"] == {
+        "acme": 0,
+        "fabrikam": 1,
+        "synthetic": 0,
+    }
+    assert derived["test_evidence_rows"] == 1
