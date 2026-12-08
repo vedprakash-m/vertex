@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from src.core.archive_store import read_archive_index
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import ConfigError
 from src.core.journal import PROGRAMS_ROOT
 from src.core.models import Confidence, WorkItem
@@ -185,16 +186,6 @@ def _sync_milestone_facts(
             ),
             recorded_at=sync_time,
         )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _milestone_fact_payload(milestone: Milestone) -> dict[str, object]:
