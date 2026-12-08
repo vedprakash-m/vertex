@@ -97,6 +97,30 @@ def enforce_verbosity(
                 message=f"Executive summary exceeds {exec_summary_max_words} words.",
             )
         )
+    exec_bullets = tuple(
+        line.strip() for line in exec_summary_text.splitlines()
+        if re.match(r"^\s*(?:[-*+]|\d+[.)])\s+", line)
+    )
+    if verbosity.exec_max_bullets is not None and len(exec_bullets) > verbosity.exec_max_bullets:
+        violations.append(
+            VerbosityViolation(
+                location="exec_summary",
+                message=f"Executive summary exceeds {verbosity.exec_max_bullets} bullets.",
+            )
+        )
+    if verbosity.exec_bullet_max_words is not None:
+        for index, bullet in enumerate(exec_bullets, start=1):
+            bullet_text = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", bullet)
+            if count_words(bullet_text) > verbosity.exec_bullet_max_words:
+                violations.append(
+                    VerbosityViolation(
+                        location=f"exec_summary:bullet:{index}",
+                        message=(
+                            f"Executive summary bullet exceeds "
+                            f"{verbosity.exec_bullet_max_words} words."
+                        ),
+                    )
+                )
 
     for dimension_name, summary in scorecard_summaries.items():
         sentences = split_sentences(summary)
