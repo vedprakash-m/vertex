@@ -133,6 +133,11 @@ def build_render_payload(context: RenderContext) -> dict[str, Any]:
         scorecard_name: sum(packet.total_items for packet in packets.values())
         for scorecard_name, packets in context.scorecard_packets.items()
     }
+    blocking_gate_ids = tuple(
+        gate_id
+        for gate_id, passed in (context.manifest.qg_results.items() if context.manifest is not None else ())
+        if not passed
+    )
     return {
         "title": context.title,
         "subtitle": context.subtitle,
@@ -173,6 +178,7 @@ def build_render_payload(context: RenderContext) -> dict[str, Any]:
         "exec_summary_citations": context.exec_summary_citations,
         "exec_summary_chart": context.exec_summary_chart,
         "manifest": context.manifest,
+        "blocking_gate_ids": blocking_gate_ids,
         "sections": sections,
         "ordered_sections": ordered_sections,
         "prior_date": context.prior_date_label or "baseline",
