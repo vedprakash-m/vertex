@@ -4116,6 +4116,52 @@ def test_runner_counts_durable_sink_failure_without_changing_provider_outcome(
         assert rows[0]["frontier_called"] is True
 
 
+def test_runner_result_surfaces_double_tier_persistence_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.core.measurement_store as measurement_store
+
+    sink = measurement_store.make_tier_decision_sink(
+        measurement_store.TierDecisionSinkConfig(
+            program_id="acme",
+            edition_id="acme_weekly",
+            run_id="run-1",
+            execution_mode="enforce",
+            programs_root=tmp_path,
+        )
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "append_measurement",
+        Mock(side_effect=OSError("synthetic primary failure")),
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "append_jsonl_line",
+        Mock(side_effect=RuntimeError("synthetic failure-store error")),
+    )
+    monkeypatch.setattr(
+        "src.core.alerts.append_or_suppress_alert",
+        Mock(side_effect=RuntimeError("synthetic alert error")),
+    )
+    runner = _runner(
+        tmp_path,
+        decision_sink=sink,
+    )
+    spec = _spec(
+        tmp_path,
+        deterministic_handler=lambda _request: TierResult(
+            value="deterministic", confidence=1.0
+        ),
+    )
+
+    outcome = runner.run(spec, "request")
+
+    assert outcome.status == FeatureOutcomeStatus.RELEASED
+    assert outcome.value == "deterministic"
+    assert "tier_measurement_health_degraded" in outcome.limitations
+
+
 @pytest.mark.parametrize("invalid", [None, False, {"private": "synthetic"}])
 def test_batch_blocks_unexpected_provider_types_per_item(tmp_path: Path, invalid: object) -> None:
     provider = Mock(return_value=BatchProviderResult(
@@ -5308,7 +5354,12 @@ def test_context_rejection_guidance_preserves_required_evidence(
         return_value=BatchProviderResult(responses={"item-a": "unexpected", "item-b": "unexpected"})
         if batch else "unexpected"
     )
-    fallback = Mock()
+    overflow_fallback = FeatureOutcome(
+        status=FeatureOutcomeStatus.DETERMINISTIC_FALLBACK,
+        value="fallback",
+        tier=Tier.LOCAL,
+    )
+    fallback = Mock(return_value=overflow_fallback if rejection == "overflow" else None)
     runner = _runner(tmp_path)
     reserve = Mock()
     monkeypatch.setattr(runner._ceiling_ledger, "reserve_frontier_call", reserve)
@@ -5323,17 +5374,26 @@ def test_context_rejection_guidance_preserves_required_evidence(
         outcomes = [runner.run(spec, "item-a")]
 
     for outcome in outcomes:
-        assert outcome.status == FeatureOutcomeStatus.EVIDENCE_GAP
-        assert outcome.tier == Tier.NONE
-        assert outcome.value is None
-        assert outcome.retryable is False
-        assert expected_detail in outcome.limitations[0]
-        assert outcome.next_action == (
-            "Review the rejection details and resolve the issue without dropping required evidence "
-            "or bypassing safety checks."
-        )
+        if rejection == "overflow":
+            assert outcome.status == FeatureOutcomeStatus.DETERMINISTIC_FALLBACK
+            assert outcome.tier == Tier.LOCAL
+            assert outcome.value == "fallback"
+            assert outcome.limitations == ("context_required_overflow",)
+        else:
+            assert outcome.status == FeatureOutcomeStatus.EVIDENCE_GAP
+            assert outcome.tier == Tier.NONE
+            assert outcome.value is None
+            assert outcome.retryable is False
+            assert expected_detail in outcome.limitations[0]
+            assert outcome.next_action == (
+                "Review the rejection details and resolve the issue without dropping required evidence "
+                "or bypassing safety checks."
+            )
     provider.assert_not_called()
-    fallback.assert_not_called()
+    if rejection == "overflow":
+        assert fallback.call_count == len(outcomes)
+    else:
+        fallback.assert_not_called()
     reserve.assert_not_called()
     if rejection in {"invalid-budget", "invalid-estimate"}:
         assert not (tmp_path / "programs").exists()

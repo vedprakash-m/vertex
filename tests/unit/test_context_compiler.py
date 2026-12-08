@@ -567,7 +567,7 @@ def test_reserved_over_budget_raises_context_compile_rejected(tmp_path: Path) ->
 def test_required_overflow_uses_bounded_extractive_compression(tmp_path: Path) -> None:
     fact = "Risk 42 remains open. "
     required = _span("req", fact * 20, required=True)
-    compressed_text = fact
+    compressed_text = fact.rstrip()
     compressed_prompt = (
         "[REQUIRED req origin=system trust=high verification=verified]\n" + compressed_text
     )
@@ -590,12 +590,13 @@ def test_required_overflow_uses_bounded_extractive_compression(tmp_path: Path) -
     "literal",
     [
         "Owner:\nTBD.\nDate:\nTBD.",
+        "Owner:\nAlice Smith.\nDate:\n2026-06-30.",
         "Status: RED. status: red.",
         "First line:  two spaces\nSecond line:\tTabbed",
         "if ready:\n    launch()\nelse:\n    wait()",
     ],
 )
-def test_required_overflow_rejects_lossy_compression_probes(
+def test_required_overflow_preserves_value_and_association_probes(
     tmp_path: Path, literal: str,
 ) -> None:
     rendered_without_compression = (
@@ -612,10 +613,12 @@ def test_required_overflow_rejects_lossy_compression_probes(
         reserved_output_tokens=0,
     )
 
-    with pytest.raises(ContextRequiredOverflow) as refusal:
-        _compiler(tmp_path).compile(request, validation_context=_validation_context())
+    compiled = _compiler(tmp_path).compile(
+        request, validation_context=_validation_context()
+    )
 
-    assert refusal.value.reason == "context_required_overflow"
+    assert literal in compiled.prompt_text
+    assert compiled.manifest.token_estimate_total <= request.max_input_tokens
 
 
 def test_required_overflow_deduplicates_only_exact_complete_units(tmp_path: Path) -> None:
@@ -715,10 +718,10 @@ def test_required_rendered_prompt_budget_boundary(tmp_path: Path, budget_delta: 
     )
     compiler = _compiler(tmp_path)
     if budget_delta < 0:
-        with pytest.raises(ContextCompileRejected, match="reserved tokens"):
-            compiler.compile(request, validation_context=_validation_context())
+        result = compiler.compile(request, validation_context=_validation_context())
+        assert result.manifest.token_estimate_total <= request.max_input_tokens - reserved_output
+        assert "[REQUIRED req]\nrequired fact" in result.prompt_text
         return
-
     result = compiler.compile(request, validation_context=_validation_context())
     assert result.prompt_text == expected_prompt
     assert result.manifest.included_evidence_ids == ("req",)

@@ -393,9 +393,14 @@ def make_tier_decision_sink(config: TierDecisionSinkConfig):
             except Exception:
                 log.warning("measurement_store: unable to persist tier measurement failure alert")
             if not failure_store_persisted and not alert_persisted:
-                _record_in_process_tier_measurement_failure(
-                    failure, programs_root=config.programs_root
-                )
+                try:
+                    _record_in_process_tier_measurement_failure(
+                        failure, programs_root=config.programs_root
+                    )
+                except Exception:
+                    log.warning(
+                        "measurement_store: unable to retain in-process tier measurement health"
+                    )
             raise
 
     _sink.config = config  # type: ignore[attr-defined]

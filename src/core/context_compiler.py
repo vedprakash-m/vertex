@@ -120,6 +120,7 @@ class EvidenceSpan:
     salience_inputs: Mapping[str, float] = field(default_factory=dict)
     token_estimate: int = 0
     provenance_refs: tuple[str, ...] = ()
+    compact_render: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,24 +376,42 @@ class DeterministicContextCompiler:
         required_tokens = self._estimate_tokens(required_prompt, meter)
         reserved_tokens = required_tokens + request.reserved_output_tokens
         if reserved_tokens > request.max_input_tokens:
+            compressed_required_indexes: set[int] = set()
             compressed_required = tuple(
                 replace(span, text=_extractively_compress_text(span.text))
                 for span in required_spans
             )
-            if any(
-                compressed.text != original.text
-                for original, compressed in zip(required_spans, compressed_required, strict=True)
-            ):
-                compressed_required_count = sum(
-                    compressed.text != original.text
-                    for original, compressed in zip(required_spans, compressed_required, strict=True)
+            compressed_required_indexes.update(
+                index
+                for index, (original, compressed) in enumerate(
+                    zip(required_spans, compressed_required, strict=True)
                 )
+                if compressed.text != original.text
+            )
+            if compressed_required_indexes:
                 required_spans = [
                     self._recompute_tokens(span, meter) for span in compressed_required
                 ]
                 required_prompt = _render_prompt(request, tuple(required_spans))
                 required_tokens = self._estimate_tokens(required_prompt, meter)
                 reserved_tokens = required_tokens + request.reserved_output_tokens
+            if reserved_tokens > request.max_input_tokens:
+                compact_required = tuple(
+                    replace(span, compact_render=True)
+                    for span in required_spans
+                )
+                compressed_required_indexes.update(
+                    index
+                    for index, original in enumerate(required_spans)
+                    if not original.compact_render
+                )
+                required_spans = [
+                    self._recompute_tokens(span, meter) for span in compact_required
+                ]
+                required_prompt = _render_prompt(request, tuple(required_spans))
+                required_tokens = self._estimate_tokens(required_prompt, meter)
+                reserved_tokens = required_tokens + request.reserved_output_tokens
+            compressed_required_count = len(compressed_required_indexes)
         self._check_budget(
             request,
             total_tokens=reserved_tokens,
@@ -662,22 +681,81 @@ def _extractively_compress_text(text: str) -> str:
         if len(kept) < len(paragraphs):
             return "".join(separator + paragraph for separator, paragraph in kept)
 
-    if "\n" in text or "\r" in text:
+    units = re.split(r"((?<=[.!?])[ \t]+|\r?\n+)", text)
+    text_units = units[::2]
+    if len(text_units) <= 1:
         return text
-    sentence_matches = list(re.finditer(r"([^.!?]+[.!?])([ \t]+|$)", text))
-    if not sentence_matches or "".join(match.group(0) for match in sentence_matches) != text:
+    value_units = [
+        _unit_carries_required_value(unit) or _unit_is_structure(unit)
+        for unit in text_units
+    ]
+    for index in range(1, len(text_units)):
+        if _unit_is_value_label(text_units[index - 1]):
+            value_units[index] = True
+    if not any(value_units):
         return text
-    kept_sentences: list[str] = []
-    seen_sentences: set[str] = set()
-    for match in sentence_matches:
-        unit = match.group(0)
-        core = match.group(1)
-        if len(re.findall(r"\w+", core)) >= 2 and unit not in seen_sentences:
-            seen_sentences.add(unit)
-            kept_sentences.append(unit)
-        elif unit not in seen_sentences:
-            kept_sentences.append(unit)
-    return "".join(kept_sentences) if len(kept_sentences) < len(sentence_matches) else text
+    kept_parts: list[str] = []
+    seen_units: set[str] = set()
+    for index, unit in enumerate(text_units):
+        if not value_units[index]:
+            continue
+        if _unit_is_exact_dedupe_safe(unit):
+            if unit in seen_units:
+                continue
+            seen_units.add(unit)
+        if kept_parts and index > 0:
+            kept_parts.append(units[(index * 2) - 1])
+        kept_parts.append(unit)
+    return "".join(kept_parts)
+
+
+_REQUIRED_VALUE_PATTERN = re.compile(
+    r"\b(?:TBD|RED|red|OPEN|open|CLOSED|closed|DONE|done|Blocked|High|Medium|Low|Unknown|Needs Input|On Track|At Risk|Off Track)\b"
+    r"|\b(?:Owner|Date|Status|State|Risk|ETA|Target|Assignee|ID)\s*[:=]"
+    r"|\b(?:ADO|WI|RISK|DECISION|DEPENDENCY|MILESTONE|ACTION|CLAIM|INTERVENTION)[#:_-]?\d+\b"
+    r"|\b\d{4}-\d{2}-\d{2}\b"
+    r"|\b\d+(?:[.,]\d+)?%\b"
+    r"|\b\d+(?:[.,]\d+)?\b"
+)
+
+
+def _unit_carries_required_value(unit: str) -> bool:
+    return bool(_REQUIRED_VALUE_PATTERN.search(unit))
+
+
+def _unit_is_value_label(unit: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"\s*(?:Owner|Date|Status|State|Risk|ETA|Target|Assignee|ID)\s*[:=]\s*",
+            unit,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _unit_is_structure(unit: str) -> bool:
+    stripped = unit.strip()
+    return bool(
+        stripped
+        and (
+            any(token in stripped for token in ("{", "}", "=>", ":=", ":"))
+            or bool(re.match(r"^(?:if|elif|else|for|while|def|class)\b", stripped))
+            or any(line.startswith(("    ", "\t")) for line in unit.splitlines())
+        )
+    )
+
+
+def _unit_is_exact_dedupe_safe(unit: str) -> bool:
+    stripped = unit.rstrip()
+    return bool(
+        stripped
+        and stripped[-1] in ".!?"
+        and len(re.findall(r"\w+", stripped)) >= 3
+        and not any(
+            re.match(rf"^\s*{label}\s*[:=]", stripped, re.IGNORECASE)
+            for label in ("owner", "date", "status", "state", "risk", "eta", "target", "assignee", "id")
+        )
+    )
 
 
 def _excluded(span: EvidenceSpan, *, reason: str) -> ExcludedSpan:
@@ -773,6 +851,8 @@ def _render_span_text(span: EvidenceSpan) -> str:
     rendered representation that actually lands in the prompt, not raw
     span text alone."""
     marker = "REQUIRED" if span.required else "EVIDENCE"
+    if span.compact_render:
+        return f"[{marker} {span.evidence_id}]\n{span.text}"
     header = f"[{marker} {span.evidence_id} origin={span.origin.value} trust={span.trust_level} verification={span.verification_state}]"
     return f"{header}\n{span.text}"
 

@@ -1353,6 +1353,12 @@ class StructuredFeatureRunner:
             context_build = spec.build_context(request)
         except ContextCompileRejected as error:
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.SKIPPED, 0.0)
+            if isinstance(error, ContextRequiredOverflow):
+                return self._fallback(
+                    spec,
+                    request,
+                    reason=ContextRequiredOverflow.reason,
+                )
             return FeatureOutcome(
                 status=FeatureOutcomeStatus.EVIDENCE_GAP,
                 value=None,
@@ -1629,6 +1635,15 @@ class StructuredFeatureRunner:
                 split_results.update(self._run_batch_chunk(spec, ordered[midpoint:]))
                 return split_results
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.SKIPPED, 0.0)
+            if isinstance(error, ContextRequiredOverflow):
+                return {
+                    item_id: self._fallback(
+                        spec,
+                        request,
+                        reason=ContextRequiredOverflow.reason,
+                    )
+                    for item_id, request in chunk
+                }
             outcome: FeatureOutcome[ResponseT] = FeatureOutcome(
                 status=FeatureOutcomeStatus.EVIDENCE_GAP,
                 value=None,
@@ -1761,6 +1776,8 @@ class StructuredFeatureRunner:
             )
         if reason in ("budget_exceeded", "budget_configuration_invalid", "budget_state_invalid", "ai_preflight_failed"):
             return replace(outcome, limitations=outcome.limitations + (reason,), retryable=False)
+        if reason == ContextRequiredOverflow.reason:
+            return replace(outcome, limitations=outcome.limitations + (reason,))
         if reason in ("remote_cap_exhausted", "frontier_cap_exhausted"):
             return replace(outcome, limitations=outcome.limitations + (reason,))
         return outcome
