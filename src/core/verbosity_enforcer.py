@@ -97,10 +97,7 @@ def enforce_verbosity(
                 message=f"Executive summary exceeds {exec_summary_max_words} words.",
             )
         )
-    exec_bullets = tuple(
-        line.strip() for line in exec_summary_text.splitlines()
-        if re.match(r"^\s*(?:[-*+]|\d+[.)])\s+", line)
-    )
+    exec_bullets = _extract_exec_bullets(exec_summary_text)
     if verbosity.exec_max_bullets is not None and len(exec_bullets) > verbosity.exec_max_bullets:
         violations.append(
             VerbosityViolation(
@@ -110,8 +107,7 @@ def enforce_verbosity(
         )
     if verbosity.exec_bullet_max_words is not None:
         for index, bullet in enumerate(exec_bullets, start=1):
-            bullet_text = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", bullet)
-            if count_words(bullet_text) > verbosity.exec_bullet_max_words:
+            if count_words(bullet) > verbosity.exec_bullet_max_words:
                 violations.append(
                     VerbosityViolation(
                         location=f"exec_summary:bullet:{index}",
@@ -150,3 +146,16 @@ def enforce_verbosity(
 
 def _paragraph_count(text: str) -> int:
     return len([paragraph for paragraph in re.split(r"\n\s*\n", text.strip()) if paragraph])
+
+
+def _extract_exec_bullets(text: str) -> tuple[str, ...]:
+    marker = re.compile(r"^\s*(?:[-*+•‣–—]|\d+[.)])\s+")
+    bullets: list[list[str]] = []
+    for line in text.splitlines():
+        match = marker.match(line)
+        if match is not None:
+            bullets.append([line[match.end():].strip()])
+            continue
+        if bullets and line.strip():
+            bullets[-1].append(line.strip())
+    return tuple(" ".join(parts) for parts in bullets)

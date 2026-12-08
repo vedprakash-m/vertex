@@ -77,11 +77,6 @@ ai_features:
     temperature: 0.1
     model_tier: standard
     frontier_eligible: true
-  learning_distiller:
-    max_tokens: 900
-    temperature: 0.2
-    model_tier: standard
-    frontier_eligible: true
   m365_topic_router:
     max_tokens: 400
     temperature: 0.0

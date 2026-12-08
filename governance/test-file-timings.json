@@ -789,9 +789,6 @@
     "unit/test_ai_intent_router.py": {
       "seconds": 1.45
     },
-    "unit/test_ai_learning_distiller.py": {
-      "seconds": 0.187
-    },
     "unit/test_ai_llm_trace.py": {
       "seconds": 0.042
     },
@@ -1451,9 +1448,6 @@
     },
     "unit/test_confirm_gather_pin_identity.py": {
       "seconds": 101.881
-    },
-    "unit/test_confirm_learning_distiller.py": {
-      "seconds": 0.007
     },
     "unit/test_confirm_manifest_capture.py": {
       "seconds": 0.538

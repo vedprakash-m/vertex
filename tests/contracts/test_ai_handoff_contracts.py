@@ -10,7 +10,6 @@ COMMAND_ROOT = REPO_ROOT / "src" / "commands"
 
 _TRACE_CONTEXT_MODULES = {
     "backfill.py",
-    "confirm.py",
     "kb.py",
     "onboard.py",
     "review_full.py",
@@ -22,21 +21,6 @@ _TRACE_CONTEXT_MODULES = {
 def _module_ast(file_name: str) -> ast.AST:
     path = COMMAND_ROOT / file_name
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-
-def _confirm_package_ast() -> ast.Module:
-    """Treat confirm.py + its confirm_stages package as one trace-context unit.
-
-    The confirm decomposition (D-25) moved the AITraceContext budget builder into
-    ``confirm_stages/learning_distiller.py`` while the handoff call stayed in
-    confirm.py. Parse each file independently (so per-file ``from __future__``
-    imports stay legal) and merge their bodies into a synthetic module.
-    """
-    body: list[ast.stmt] = []
-    sources = [COMMAND_ROOT / "confirm.py", *sorted((COMMAND_ROOT / "confirm_stages").glob("*.py"))]
-    for path in sources:
-        body.extend(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)).body)
-    return ast.Module(body=body, type_ignores=[])
 
 
 def _constant_string_key(node: ast.expr) -> str | None:
@@ -75,7 +59,7 @@ def _has_trace_context_handoff_call(module: ast.AST) -> bool:
 def test_command_modules_preserve_trace_context_contract() -> None:
     missing: list[str] = []
     for file_name in sorted(_TRACE_CONTEXT_MODULES):
-        module = _confirm_package_ast() if file_name == "confirm.py" else _module_ast(file_name)
+        module = _module_ast(file_name)
         if not _has_trace_context_builder_with_budget(module):
             missing.append(f"{file_name}:missing_ai_trace_context_budget")
         if not _has_trace_context_handoff_call(module):

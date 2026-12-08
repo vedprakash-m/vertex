@@ -22,7 +22,6 @@ The 8 command sites identified in the spec are:
   6. review_full.py
   7. summarize.py
   8. synthesize.py
-  9. confirm_stages/learning_distiller.py
 
 Migration rule: each `_build_*_client` / `_build_*_extractor` / `_build_*_generator`
 helper that takes `trace_context=` must wrap its AI client construction in
