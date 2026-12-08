@@ -77,7 +77,7 @@ Restore or extend tooling only through a current, reviewed feature or maintenanc
 | `scripts/verify_activation.py` | Active | Canonical activation self-test and operator verification entrypoint. |
 | `scripts/verify_consolidated_claims.py` | Active | CI/spec claim-verification guard. |
 | `scripts/verify_disclosure_candidate.py` | Active | CI disclosure-candidate and publication-safety guard. |
-| `scripts/verify_gap_register.py` | Active | Maintained gap-register verification used by tests and governance checks. |
+| `scripts/verify_gap_register.py` | Historical | Targets retired `specs/gaps.md`; with that default file absent, its default invocation exits 2, so it is not a maintained gate or entrypoint. |
 | `scripts/verify_relo.py` | Active | Canonical RELO implementation/verifier entrypoint. |
 | `scripts/verify_relo_qualification_packet.py` | Active | Maintained RELO qualification-packet verifier. |
 | `scripts/verify_relo_w6.py` | Active | Canonical RELO-W6 verification entrypoint. |
