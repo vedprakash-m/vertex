@@ -12,6 +12,7 @@ import pytest
 
 from scripts.verify_relo import (
     CheckResult,
+    _TEST_PATH_RE,
     _check_evidence_packets,
     _check_deployment_vars,
     _check_spec_size_budget,
@@ -53,6 +54,13 @@ def test_verify_relo_is_read_only_and_reports_expected_checks(tmp_path) -> None:
     assert all(result.passed for result in results)
     after = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
     assert after == before
+
+
+def test_test_path_regex_uses_left_boundary_and_windows_separators() -> None:
+    assert _TEST_PATH_RE.findall("mytests/foo.py") == []
+    assert _TEST_PATH_RE.findall(r"tests\unit\test_verify_relo.py") == [
+        r"tests\unit\test_verify_relo.py",
+    ]
 
 
 def test_completed_card_cannot_cite_missing_test(tmp_path) -> None:
