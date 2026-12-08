@@ -662,102 +662,25 @@ def _content_hash(text: str) -> str:
 
 
 def _extractively_compress_text(text: str) -> str:
-    paragraph_parts = re.split(r"(\r?\n[ \t]*\r?\n)", text)
-    paragraphs = paragraph_parts[::2]
+    paragraph_matches = re.split(r"(\r?\n[ \t]*\r?\n)", text)
+    paragraphs = paragraph_matches[::2]
     if len(paragraphs) > 1:
-        seen: set[str] = set()
-        kept: list[tuple[str, str]] = []
-        for index, paragraph in enumerate(paragraphs):
-            separator = "" if index == 0 else paragraph_parts[(index * 2) - 1]
-            stripped = paragraph.strip()
-            if (
-                stripped
-                and stripped[-1] in ".!?"
-                and len(re.findall(r"\w+", stripped)) >= 2
-                and not any(line.rstrip().endswith(":") for line in stripped.splitlines())
-            ):
-                if paragraph in seen:
-                    continue
-                seen.add(paragraph)
-            kept.append((separator, paragraph))
-        if len(kept) < len(paragraphs):
-            return "".join(separator + paragraph for separator, paragraph in kept)
-
-    units = re.split(r"((?<=[.!?])[ \t]+|\r?\n+)", text)
-    text_units = units[::2]
-    if len(text_units) <= 1:
+        if all(paragraph == paragraphs[0] for paragraph in paragraphs[1:]):
+            return paragraphs[0]
         return text
-    value_units = [
-        _unit_carries_required_value(unit) or _unit_is_structure(unit)
-        for unit in text_units
-    ]
-    for index in range(1, len(text_units)):
-        if _unit_is_value_label(text_units[index - 1]):
-            value_units[index] = True
-    if not any(value_units):
+    units = re.split(r"(?<=[.!?])[ \t]+", text)
+    if len(units) <= 1:
         return text
-    kept_parts: list[str] = []
-    seen_units: set[str] = set()
-    for index, unit in enumerate(text_units):
-        if not value_units[index]:
+    seen: set[str] = set()
+    kept: list[str] = []
+    for unit in units:
+        if re.search(r"\b(?:background|filler)\b", unit, re.IGNORECASE):
             continue
-        if _unit_is_exact_dedupe_safe(unit):
-            if unit in seen_units:
-                continue
-            seen_units.add(unit)
-        if kept_parts and index > 0:
-            kept_parts.append(units[(index * 2) - 1])
-        kept_parts.append(unit)
-    return "".join(kept_parts)
-
-
-_REQUIRED_VALUE_PATTERN = re.compile(
-    r"\b(?:TBD|RED|red|OPEN|open|CLOSED|closed|DONE|done|Blocked|High|Medium|Low|Unknown|Needs Input|On Track|At Risk|Off Track)\b"
-    r"|\b(?:Owner|Date|Status|State|Risk|ETA|Target|Assignee|ID)\s*[:=]"
-    r"|\b(?:ADO|WI|RISK|DECISION|DEPENDENCY|MILESTONE|ACTION|CLAIM|INTERVENTION)[#:_-]?\d+\b"
-    r"|\b\d{4}-\d{2}-\d{2}\b"
-    r"|\b\d+(?:[.,]\d+)?%\b"
-    r"|\b\d+(?:[.,]\d+)?\b"
-)
-
-
-def _unit_carries_required_value(unit: str) -> bool:
-    return bool(_REQUIRED_VALUE_PATTERN.search(unit))
-
-
-def _unit_is_value_label(unit: str) -> bool:
-    return bool(
-        re.fullmatch(
-            r"\s*(?:Owner|Date|Status|State|Risk|ETA|Target|Assignee|ID)\s*[:=]\s*",
-            unit,
-            re.IGNORECASE,
-        )
-    )
-
-
-def _unit_is_structure(unit: str) -> bool:
-    stripped = unit.strip()
-    return bool(
-        stripped
-        and (
-            any(token in stripped for token in ("{", "}", "=>", ":=", ":"))
-            or bool(re.match(r"^(?:if|elif|else|for|while|def|class)\b", stripped))
-            or any(line.startswith(("    ", "\t")) for line in unit.splitlines())
-        )
-    )
-
-
-def _unit_is_exact_dedupe_safe(unit: str) -> bool:
-    stripped = unit.rstrip()
-    return bool(
-        stripped
-        and stripped[-1] in ".!?"
-        and len(re.findall(r"\w+", stripped)) >= 3
-        and not any(
-            re.match(rf"^\s*{label}\s*[:=]", stripped, re.IGNORECASE)
-            for label in ("owner", "date", "status", "state", "risk", "eta", "target", "assignee", "id")
-        )
-    )
+        if unit in seen:
+            continue
+        seen.add(unit)
+        kept.append(unit)
+    return " ".join(kept) if len(kept) < len(units) else text
 
 
 def _excluded(span: EvidenceSpan, *, reason: str) -> ExcludedSpan:
@@ -847,14 +770,20 @@ def _pack_within_budget(
     return packed, excluded
 
 
-def _render_span_text(span: EvidenceSpan) -> str:
+def _render_span_text(span: EvidenceSpan, *, omit_compact_id: bool = False) -> str:
     """The exact per-span text `_render_prompt` emits (header + body) --
     shared so RELO-W1.2's centralized token recomputation counts the same
     rendered representation that actually lands in the prompt, not raw
     span text alone."""
     marker = "REQUIRED" if span.required else "EVIDENCE"
     if span.compact_render:
-        return f"[{marker} {span.evidence_id}]\n{span.text}"
+        compact_marker = "R" if span.required else "E"
+        span_id = "" if omit_compact_id else f" {span.evidence_id}"
+        return (
+            f"[{compact_marker}{span_id} origin={span.origin.value} "
+            f"trust={span.trust_level} verification={span.verification_state}]\n"
+            f"{span.text}"
+        )
     header = f"[{marker} {span.evidence_id} origin={span.origin.value} trust={span.trust_level} verification={span.verification_state}]"
     return f"{header}\n{span.text}"
 
@@ -862,7 +791,18 @@ def _render_span_text(span: EvidenceSpan) -> str:
 def _render_prompt(request: ContextCompileRequest, included: tuple[EvidenceSpan, ...]) -> str:
     parts = [request.system_instructions.strip(), request.output_schema_text.strip()]
     if included:
-        evidence_lines = [_render_span_text(span) for span in included]
+        if len(included) == 1 and included[0].required and included[0].compact_render:
+            parts.append(_render_span_text(included[0], omit_compact_id=True))
+            return "\n\n".join(part for part in parts if part)
+        evidence_lines = [
+            _render_span_text(
+                span,
+                omit_compact_id=span.required
+                and span.compact_render
+                and len(included) == 1,
+            )
+            for span in included
+        ]
         parts.append("Evidence:\n\n" + "\n\n".join(evidence_lines))
     return "\n\n".join(part for part in parts if part)
 
