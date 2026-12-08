@@ -215,6 +215,7 @@ class StructuredFeatureSpec(Generic[RequestT, ResponseT]):
     call_provider: Callable[[RequestT, CompiledContext], ResponseT] | None = None
     max_remote_calls_per_run: int | None = None
     max_frontier_calls_per_run: int | None = None
+    frontier_route: bool = True
     # Sec 8.1.7's released-model-result cache. All four are required together
     # to opt a feature into caching; a feature that supplies none of them
     # simply never checks/writes the cache (existing specs stay valid
@@ -290,8 +291,15 @@ class CallCeilingLedger:
         self, *, scope_key: str, remote_ceiling: int | None, frontier_ceiling: int | None,
     ) -> None:
         """Reserve both applicable call slots in one transaction."""
+        ceilings = (("remote", remote_ceiling), ("frontier", frontier_ceiling))
+        if (
+            type(remote_ceiling) is int
+            and type(frontier_ceiling) is int
+            and frontier_ceiling < remote_ceiling
+        ):
+            ceilings = (("frontier", frontier_ceiling), ("remote", remote_ceiling))
         self._reserve_calls(
-            scope_key=scope_key, ceilings=(("remote", remote_ceiling), ("frontier", frontier_ceiling)),
+            scope_key=scope_key, ceilings=ceilings,
         )
 
     def _reserve_calls(self, *, scope_key: str, ceilings: tuple[tuple[str, int | None], ...]) -> None:
@@ -1124,6 +1132,43 @@ class StructuredFeatureRunner:
         self._local_routers = local_routers if local_routers is not None else {}
         self._decision_sink = decision_sink
 
+    @staticmethod
+    def _provider_tier(spec: StructuredFeatureSpec[RequestT, ResponseT]) -> Tier:
+        return Tier.FRONTIER if spec.frontier_route else Tier.REMOTE
+
+    def _reserve_provider_call(
+        self, spec: StructuredFeatureSpec[RequestT, ResponseT], *, scope_key: str
+    ) -> None:
+        if spec.frontier_route:
+            self._ceiling_ledger.reserve_frontier_call(
+                scope_key=scope_key,
+                remote_ceiling=spec.max_remote_calls_per_run,
+                frontier_ceiling=spec.max_frontier_calls_per_run,
+            )
+        else:
+            self._ceiling_ledger.reserve_call(
+                scope_key=scope_key,
+                kind="remote",
+                ceiling=spec.max_remote_calls_per_run,
+            )
+
+    def _record_provider_decision(
+        self,
+        spec: StructuredFeatureSpec[RequestT, ResponseT],
+        outcome: RouteOutcome,
+        confidence: float,
+    ) -> None:
+        if spec.frontier_route:
+            self._record_decision(spec.feature, Tier.FRONTIER, outcome, confidence)
+            return
+        route_outcome = (
+            RouteOutcome.REMOTE_CALL
+            if outcome is RouteOutcome.FRONTIER_CALL
+            else RouteOutcome.SKIPPED
+        )
+        route_tier = Tier.REMOTE if outcome is RouteOutcome.FRONTIER_CALL else Tier.NONE
+        self._record_decision(spec.feature, route_tier, route_outcome, confidence)
+
     def _deterministic_cache_identity(
         self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT
     ) -> DeterministicCacheIdentity | None:
@@ -1315,8 +1360,16 @@ class StructuredFeatureRunner:
         if fast_outcome is not None:
             return fast_outcome
 
-        if not self._frontier_eligible or spec.call_provider is None or spec.build_context is None:
+        if spec.frontier_route and not self._frontier_eligible:
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            return self._fallback(spec, request, reason="frontier_ineligible_or_unconfigured")
+        if spec.call_provider is None or spec.build_context is None:
+            self._record_decision(
+                spec.feature,
+                Tier.NONE,
+                RouteOutcome.FRONTIER_BLOCKED if spec.frontier_route else RouteOutcome.SKIPPED,
+                0.0,
+            )
             return self._fallback(spec, request, reason="frontier_ineligible_or_unconfigured")
 
         # Step 7: compile bounded context (existing DeterministicContextCompiler).
@@ -1399,10 +1452,7 @@ class StructuredFeatureRunner:
         # Step 9/10: remote/frontier call-count ceiling — checked and
         # incremented BEFORE any provider call is attempted.
         try:
-            self._ceiling_ledger.reserve_frontier_call(
-                scope_key=scope_key, remote_ceiling=spec.max_remote_calls_per_run,
-                frontier_ceiling=spec.max_frontier_calls_per_run,
-            )
+            self._reserve_provider_call(spec, scope_key=scope_key)
         except CallCeilingExceeded as error:
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.SKIPPED, 0.0)
             return self._fallback(spec, request, reason=f"{error.kind}_cap_exhausted")
@@ -1414,32 +1464,32 @@ class StructuredFeatureRunner:
             response = spec.call_provider(request, context_build.compiled)
         except BudgetExceeded:
             # Sec 8.1.6: budget exhaustion is non-retryable.
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return self._fallback(spec, request, reason="budget_exceeded")
         except BudgetConfigurationError:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return self._fallback(spec, request, reason="budget_configuration_invalid")
         except BudgetStateError:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return self._fallback(spec, request, reason="budget_state_invalid")
         except AIPreflightError:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return self._fallback(spec, request, reason="ai_preflight_failed")
         except Exception:
             # Uncertain provider outcome (timeout/unknown failure): AIClient's
             # own reservation is retained internally per Sec 8.1.6 — this
             # runner must not attempt to release or re-settle it.
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
             return FeatureOutcome(
                 status=FeatureOutcomeStatus.UNAVAILABLE,
                 value=None,
-                tier=Tier.FRONTIER,
+                tier=self._provider_tier(spec),
                 retryable=True,
                 next_action="Provider call failed or timed out; reservation retained pending reconciliation.",
             )
 
         if not isinstance(response, spec.response_type):
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
             if release_cache_enabled:
                 raise StateError("Released-result cache received an unexpected response type.")
             raise StateError("Provider returned an unexpected response type.")
@@ -1447,11 +1497,11 @@ class StructuredFeatureRunner:
         # Step 13: semantic/grounding validation.
         validation = spec.semantic_validator(request, response)
         if validation.valid is not True:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
             return FeatureOutcome(
                 status=FeatureOutcomeStatus.BLOCKED,
                 value=None,
-                tier=Tier.FRONTIER,
+                tier=self._provider_tier(spec),
                 limitations=validation.limitations + ((validation.reason,) if validation.reason else ()),
                 evidence_refs=validation.evidence_refs,
                 retryable=False,
@@ -1472,11 +1522,11 @@ class StructuredFeatureRunner:
                 raise StateError("Released-result cache decoder returned an unexpected response type.")
             cached_validation = spec.semantic_validator(request, decoded)
             if cached_validation.valid is not True:
-                self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+                self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
                 return FeatureOutcome(
                     status=FeatureOutcomeStatus.BLOCKED,
                     value=None,
-                    tier=Tier.FRONTIER,
+                    tier=self._provider_tier(spec),
                     limitations=(
                         cached_validation.limitations
                         + ((cached_validation.reason,) if cached_validation.reason else ())
@@ -1493,11 +1543,11 @@ class StructuredFeatureRunner:
                 release_run_id=self._context.run_id,
             )
 
-        self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 1.0)
+        self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 1.0)
         return FeatureOutcome(
             status=FeatureOutcomeStatus.RELEASED,
             value=response,
-            tier=Tier.FRONTIER,
+            tier=self._provider_tier(spec),
             evidence_refs=validation.evidence_refs,
         )
 
@@ -1564,7 +1614,7 @@ class StructuredFeatureRunner:
     def _run_batch_chunk(
         self, spec: StructuredFeatureSpec[RequestT, ResponseT], chunk: list[tuple[str, RequestT]]
     ) -> dict[str, FeatureOutcome[ResponseT]]:
-        if not self._frontier_eligible:
+        if spec.frontier_route and not self._frontier_eligible:
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return {
                 item_id: self._fallback(spec, request, reason="frontier_ineligible_or_unconfigured")
@@ -1601,10 +1651,7 @@ class StructuredFeatureRunner:
         # ONE call-count reservation for the whole chunk (Sec 8.1.9: "the
         # same... cost... budgets" as a single call, not N).
         try:
-            self._ceiling_ledger.reserve_frontier_call(
-                scope_key=scope_key, remote_ceiling=spec.max_remote_calls_per_run,
-                frontier_ceiling=spec.max_frontier_calls_per_run,
-            )
+            self._reserve_provider_call(spec, scope_key=scope_key)
         except CallCeilingExceeded as error:
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.SKIPPED, 0.0)
             return {item_id: self._fallback(spec, request, reason=f"{error.kind}_cap_exhausted") for item_id, request in chunk}
@@ -1613,32 +1660,32 @@ class StructuredFeatureRunner:
         try:
             batch_result = spec.call_provider_batch(chunk_requests, context_build.compiled)
         except BudgetExceeded:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return {item_id: self._fallback(spec, request, reason="budget_exceeded") for item_id, request in chunk}
         except BudgetConfigurationError:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return {
                 item_id: self._fallback(spec, request, reason="budget_configuration_invalid")
                 for item_id, request in chunk
             }
         except BudgetStateError:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return {
                 item_id: self._fallback(spec, request, reason="budget_state_invalid")
                 for item_id, request in chunk
             }
         except AIPreflightError:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_BLOCKED, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_BLOCKED, 0.0)
             return {
                 item_id: self._fallback(spec, request, reason="ai_preflight_failed")
                 for item_id, request in chunk
             }
         except Exception:
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
             unavailable: FeatureOutcome[ResponseT] = FeatureOutcome(
                 status=FeatureOutcomeStatus.UNAVAILABLE,
                 value=None,
-                tier=Tier.FRONTIER,
+                tier=self._provider_tier(spec),
                 retryable=True,
                 next_action="Batched provider call failed or timed out; reservation retained pending reconciliation.",
             )
@@ -1649,11 +1696,11 @@ class StructuredFeatureRunner:
             if item_id in batch_result.failed_item_ids or item_id not in batch_result.responses:
                 # Partial failure, per item (Sec 8.1.9) -- never silently
                 # dropped and never conflated with the other items' outcomes.
-                self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+                self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
                 results[item_id] = FeatureOutcome(
                     status=FeatureOutcomeStatus.UNAVAILABLE,
                     value=None,
-                    tier=Tier.FRONTIER,
+                    tier=self._provider_tier(spec),
                     retryable=True,
                     next_action="This item was not returned by the batched provider call; other items in the batch may have succeeded.",
                 )
@@ -1665,11 +1712,11 @@ class StructuredFeatureRunner:
             else:
                 validation = spec.semantic_validator(request, response)
             if validation.valid is not True:
-                self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 0.0)
+                self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 0.0)
                 results[item_id] = FeatureOutcome(
                     status=FeatureOutcomeStatus.BLOCKED,
                     value=None,
-                    tier=Tier.FRONTIER,
+                    tier=self._provider_tier(spec),
                     limitations=validation.limitations + ((validation.reason,) if validation.reason else ()),
                     evidence_refs=validation.evidence_refs,
                     retryable=False,
@@ -1684,11 +1731,11 @@ class StructuredFeatureRunner:
             # batch context does not produce (see run_batch's docstring).
             # Batch-aware released-model caching is a follow-up, not a
             # silent gap papered over here.
-            self._record_decision(spec.feature, Tier.FRONTIER, RouteOutcome.FRONTIER_CALL, 1.0)
+            self._record_provider_decision(spec, RouteOutcome.FRONTIER_CALL, 1.0)
             results[item_id] = FeatureOutcome(
                 status=FeatureOutcomeStatus.RELEASED,
                 value=response,
-                tier=Tier.FRONTIER,
+                tier=self._provider_tier(spec),
                 evidence_refs=validation.evidence_refs,
             )
         return results
@@ -1714,6 +1761,11 @@ class StructuredFeatureRunner:
         if reason in ("budget_exceeded", "budget_configuration_invalid", "budget_state_invalid", "ai_preflight_failed"):
             return replace(outcome, limitations=outcome.limitations + (reason,), retryable=False)
         if reason in ("remote_cap_exhausted", "frontier_cap_exhausted"):
+            return replace(outcome, limitations=outcome.limitations + (reason,))
+        if (
+            reason == "frontier_ineligible_or_unconfigured"
+            and outcome.status == FeatureOutcomeStatus.DETERMINISTIC_FALLBACK
+        ):
             return replace(outcome, limitations=outcome.limitations + (reason,))
         return outcome
 

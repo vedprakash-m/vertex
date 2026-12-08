@@ -53,6 +53,7 @@ class Tier(str, Enum):
 
     DETERMINISTIC = "deterministic"  # Tier 0
     LOCAL = "local"  # Tier 1
+    REMOTE = "remote"  # remote-economy provider lane
     FRONTIER = "frontier"  # Tier 2
     CACHE = "cache"  # result-cache hit (ADF-F08 / Appendix A.4)
     NONE = "none"  # no tier produced a value
@@ -63,6 +64,7 @@ class RouteOutcome(str, Enum):
 
     DETERMINISTIC_HIT = "deterministic_hit"
     LOCAL_HIT = "local_hit"
+    REMOTE_CALL = "remote_call"
     FRONTIER_CALL = "frontier_call"
     FRONTIER_BLOCKED = "frontier_blocked"  # frontier_eligible=False in policy
     FRONTIER_DISABLED = "frontier_disabled"  # AIMode.DISABLED / OBSERVE_ONLY
