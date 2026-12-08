@@ -138,12 +138,20 @@ def assert_rendered_artifacts_clean(
 def assert_bundle_rendered_artifacts_clean(
     rendered_strings: dict[str, str],
     bundle: object,
+    *,
+    profile: PolicyProfile = PolicyProfile.STANDARD,
+    location_profiles: dict[str, PolicyProfile] | None = None,
 ) -> None:
     editorial_rules = getattr(bundle, "editorial_rules", None)
     if not isinstance(editorial_rules, EditorialRules):
         assert_rendered_artifacts_clean(rendered_strings, None)
         raise ConfigError("Rendered artifact blocked because editorial rules are unavailable.")
-    assert_rendered_artifacts_clean(rendered_strings, editorial_rules)
+    assert_rendered_artifacts_clean(
+        rendered_strings,
+        editorial_rules,
+        profile=profile,
+        location_profiles=location_profiles,
+    )
 
 
 def assert_rendered_artifacts_clean_for_program(
