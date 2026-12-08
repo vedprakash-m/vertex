@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import ceil
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable
 
 from src.core.models import Enrichment
 from src.core.workiq_freshness import (
@@ -23,6 +23,9 @@ from src.m365.workiq_ask_support import (
     build_structured_discovery_question,
     validate_structured_discovery_payload_with_diagnostics,
 )
+
+if TYPE_CHECKING:
+    from src.core.models_v2 import WorkIQRetrievalConfig
 
 _CALL_NOT_ATTEMPTED = object()
 
@@ -48,24 +51,61 @@ class WorkIQRunBudget:
     max_calls: int
     max_wall_clock_seconds: int
     calls_made: int = 0
-    started_at: float = field(default=0.0, init=False)
+    started_at: float | None = None
+    clock: Callable[[], float] | None = None
 
     def __post_init__(self) -> None:
-        if self.max_calls < 1 or self.max_wall_clock_seconds < 1:
+        if (
+            not isinstance(self.max_calls, int)
+            or isinstance(self.max_calls, bool)
+            or self.max_calls < 1
+            or not isinstance(self.max_wall_clock_seconds, int)
+            or isinstance(self.max_wall_clock_seconds, bool)
+            or self.max_wall_clock_seconds < 1
+        ):
             raise ValueError("Invalid WorkIQ per-run retrieval budget")
-        self.started_at = monotonic()
+        if self.clock is None:
+            self.clock = monotonic
+        if self.started_at is None:
+            self.started_at = self.clock()
+
+    @classmethod
+    def from_retrieval_config(
+        cls,
+        config: "WorkIQRetrievalConfig | None",
+        *,
+        started_at: float | None = None,
+        wall_clock_override: int | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> "WorkIQRunBudget":
+        """Build the shared call/wall-clock budget from one program policy."""
+        max_calls = config.max_calls_per_cycle if config is not None else 40
+        max_wall_clock_seconds = (
+            config.max_wall_clock_seconds if config is not None else 600
+        )
+        if wall_clock_override is not None:
+            max_wall_clock_seconds = min(
+                max_wall_clock_seconds,
+                wall_clock_override,
+            )
+        if started_at is None:
+            return cls(max_calls, max_wall_clock_seconds, clock=clock)
+        return cls(
+            max_calls,
+            max_wall_clock_seconds,
+            started_at=started_at,
+            clock=clock,
+        )
 
     def remaining_seconds(self) -> float:
-        return self.max_wall_clock_seconds - (monotonic() - self.started_at)
+        assert self.started_at is not None
+        assert self.clock is not None
+        return self.max_wall_clock_seconds - (self.clock() - self.started_at)
 
     def reserve_call(self) -> float | None:
         if self.calls_made >= self.max_calls:
             return None
-        remaining = (
-            float(self.max_wall_clock_seconds)
-            if self.calls_made == 0
-            else self.remaining_seconds()
-        )
+        remaining = self.remaining_seconds()
         if remaining <= 0:
             return None
         self.calls_made += 1

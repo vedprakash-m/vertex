@@ -1429,7 +1429,11 @@ def test_expand_with_linked_items_returns_typed_result_with_linked_work_items() 
         1001: [_relation("System.LinkTypes.Hierarchy-Forward", "vstfs:///WorkItemTracking/WorkItem/2001")],
     })
     result = expand_with_linked_items(client, frozenset({1001}))
-    assert result == LinkedItemExpansionResult(linked_ids=frozenset({2001}), external_target_count=0)
+    assert result.linked_ids == frozenset({2001})
+    assert result.external_target_count == 0
+    assert [(outcome.seed_id, outcome.status.value) for outcome in result.outcomes] == [
+        (1001, "complete"),
+    ]
 
 
 def test_expand_with_linked_items_counts_external_target_instead_of_silently_dropping() -> None:
@@ -1461,7 +1465,9 @@ def test_expand_with_linked_items_ignores_unrelated_relation_types() -> None:
         1001: [_relation("System.LinkTypes.ArtifactLink", "vstfs:///Git/Commit/abc123")],
     })
     result = expand_with_linked_items(client, frozenset({1001}))
-    assert result == LinkedItemExpansionResult(linked_ids=frozenset(), external_target_count=0)
+    assert result.linked_ids == frozenset()
+    assert result.external_target_count == 0
+    assert result.outcomes[0].status.value == "complete"
 
 
 def test_expand_with_linked_items_excludes_seed_ids_from_discovered() -> None:
@@ -1483,7 +1489,59 @@ def test_expand_with_linked_items_provider_exception_degrades_to_partial_result(
             raise RuntimeError("transport failed")
 
     result = expand_with_linked_items(_RaisingClient(), frozenset({1001}))
-    assert result == LinkedItemExpansionResult(linked_ids=frozenset(), external_target_count=0)
+    assert result.linked_ids == frozenset()
+    assert result.outcomes[0].status.value == "unresolved"
+    assert result.outcomes[0].unresolved_target_ids == (1001,)
+    assert len(result.errors) == 1
+    assert result.errors[0].retryable is False
+
+
+def test_expand_with_linked_items_reports_permission_denied_per_seed() -> None:
+    class _ForbiddenClient:
+        def get_work_item_relations(self, work_item_ids: list[int]) -> list[dict[str, object]]:
+            raise PermissionError("403 forbidden")
+
+    result = expand_with_linked_items(_ForbiddenClient(), frozenset({1001, 1002}))
+
+    assert [(outcome.seed_id, outcome.status.value) for outcome in result.outcomes] == [
+        (1001, "permission_denied"),
+        (1002, "permission_denied"),
+    ]
+    assert [error.ref_id for error in result.errors] == ["1001", "1002"]
+    assert all(error.failure_category.value == "permission" for error in result.errors)
+
+
+def test_expand_with_linked_items_reports_omitted_seed_as_unresolved() -> None:
+    class _PartialClient:
+        def get_work_item_relations(self, work_item_ids: list[int]) -> list[dict[str, object]]:
+            return [{"id": 1001, "relations": []}]
+
+    result = expand_with_linked_items(_PartialClient(), frozenset({1001, 1002}))
+
+    assert [(outcome.seed_id, outcome.status.value) for outcome in result.outcomes] == [
+        (1001, "complete"),
+        (1002, "unresolved"),
+    ]
+    assert result.outcomes[1].unresolved_target_ids == (1002,)
+    assert result.errors[0].ref_id == "1002"
+
+
+@pytest.mark.parametrize(
+    "rel_type",
+    [
+        "Microsoft.VSTS.Common.Affects-Forward",
+        "System.LinkTypes.Duplicate-Forward",
+    ],
+)
+def test_expand_with_linked_items_follows_affects_and_duplicate(rel_type: str) -> None:
+    result = expand_with_linked_items(
+        _RelationsClient({
+            1001: [_relation(rel_type, "vstfs:///WorkItemTracking/WorkItem/2001")],
+        }),
+        frozenset({1001}),
+    )
+
+    assert result.linked_ids == frozenset({2001})
 
 
 @pytest.mark.parametrize("rel_type", [

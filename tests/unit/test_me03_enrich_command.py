@@ -300,7 +300,7 @@ def test_enrich_preview_preserves_lane_state(
         persist_admitted.assert_not_called()
         captured = capsys.readouterr()
         assert "no files written" not in captured.out
-        assert "WorkIQ budget and circuit-breaker state may be written" in captured.err
+        assert "does not write evidence, WorkIQ cost/breaker state, or lane state" in captured.err
     elif outcome == "legacy_success":
         persist.assert_called_once()
         persist_admitted.assert_not_called()
@@ -312,7 +312,10 @@ def test_enrich_preview_preserves_lane_state(
         persist_admitted.assert_not_called()
     if not per_thread and outcome != "cluster_failure":
         guard.check.assert_called_once()
-        guard.record_actual.assert_called_once()
+        if dry_run:
+            guard.record_actual.assert_not_called()
+        else:
+            guard.record_actual.assert_called_once()
 
 
 @pytest.mark.parametrize("output_format", ["human", "json"])
@@ -347,7 +350,7 @@ def test_enrich_preview_warns_before_safety_initialization(
         )
 
     assert len(prior_output) == 1
-    assert "WorkIQ budget and circuit-breaker state may be written" in prior_output[0].err
+    assert "does not write evidence, WorkIQ cost/breaker state, or lane state" in prior_output[0].err
     assert "CLI startup may also write state" in prior_output[0].err
     assert "no files written" not in capsys.readouterr().out
 
@@ -393,8 +396,25 @@ def test_enrich_preview_keeps_workiq_circuit_breaker_active(
             accept=False, output_format="human", batch=False,
         )
 
-    assert breaker.get_state().failure_count == 1
+    assert breaker.get_state().failure_count == (0 if dry_run else 1)
     assert lane_state.exists() is not dry_run
+
+
+def test_enrich_preview_breaker_is_read_only(tmp_path: Path) -> None:
+    from src.commands.enrich import _DryRunCircuitBreaker
+    from src.core.circuit_breaker import CircuitBreaker
+
+    state_path = tmp_path / "breaker.json"
+    breaker = CircuitBreaker(state_path=state_path, failure_threshold=1)
+    breaker.record_failure(error="synthetic")
+    before = state_path.read_bytes()
+
+    preview = _DryRunCircuitBreaker(breaker)
+
+    assert preview.should_allow_request() == (False, False)
+    preview.record_success()
+    preview.record_failure(error="ignored")
+    assert state_path.read_bytes() == before
 
 
 def test_enrich_command_stops_when_workiq_budget_is_exhausted(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -480,9 +500,7 @@ def test_enrich_command_stops_when_workiq_budget_is_exhausted(tmp_path: Path, ca
     assert "WorkIQ budget exceeded" in captured.out
     assert fake_bridge.ask_workiq.call_count == 1
     latest_state = load_latest_run_state("acme_weekly", programs_root=tmp_path)
-    assert latest_state is not None
-    assert latest_state.ai_calls == 1
-    assert latest_state.spent_usd > latest_state.budget_usd
+    assert latest_state is None
 
 
 @pytest.mark.parametrize("budget", [".nan", ".inf", "-.inf"], ids=["nan", "infinity", "negative-infinity"])
@@ -952,20 +970,25 @@ def test_enrich_stops_before_later_dispatch_on_cluster_cost_failure(
         patch("src.m365.agency_bridge.AgencyBridge", return_value=bridge),
         patch("src.ai.content_extractor.ContentExtractionAgent", return_value=agent),
     ):
-        try:
+        if phase == "check":
             with pytest.raises(OSError, match="synthetic cost-state failure"):
                 enrich_command(
                     edition="acme_weekly", lane=None, since="7d", dry_run=True,
                     accept=False, output_format="human", batch=True,
                 )
-        finally:
-            assert bridge.ask_workiq.call_count == (0 if phase == "check" else 1)
+            assert bridge.ask_workiq.call_count == 0
+        else:
+            enrich_command(
+                edition="acme_weekly", lane=None, since="7d", dry_run=True,
+                accept=False, output_format="human", batch=True,
+            )
+            assert bridge.ask_workiq.call_count == 2
             record_lane.assert_not_called()
             if phase == "check":
                 check.assert_called_once()
             else:
-                assert len(projection_calls) == 1
-                assert guard.current_state().ai_calls == 1
+                assert projection_calls == []
+            assert guard.current_state().ai_calls == 0
 
 
 @pytest.mark.parametrize("refusal_at", [1, 2])
@@ -1012,7 +1035,7 @@ def test_enrich_stops_all_work_after_cluster_budget_refusal(
         )
 
     assert len(checks) == refusal_at
-    assert guard.record_actual.call_count == refusal_at - 1
+    assert guard.record_actual.call_count == (0 if dry_run else refusal_at - 1)
     assert bridge.ask_workiq.call_count == refusal_at - 1
     record_lane.assert_not_called()
     persist.assert_not_called()
@@ -1052,7 +1075,7 @@ def test_enrich_processes_clusters_when_budget_checks_succeed(
         )
 
     assert guard.check.call_count == 2
-    assert guard.record_actual.call_count == 2
+    assert guard.record_actual.call_count == (0 if dry_run else 2)
     assert bridge.ask_workiq.call_count == 6
     assert record_lane.call_count == (0 if dry_run else 4)
     assert persist.call_count == (0 if dry_run else 4)

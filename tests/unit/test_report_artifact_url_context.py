@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.models import EditionType
 
 
@@ -27,6 +28,14 @@ def test_card_urls_preserve_edition_under_program_artifact_base(
     html_path.write_text("<p>Synthetic issue.</p>", encoding="utf-8")
     bundle = Mock()
     bundle.program.id = "synthetic"
+    bundle.editorial_rules = EditorialRules(
+        schema_version="1.0",
+        stale_warn_days=14,
+        stale_block_days=30,
+        banned_phrases=(),
+        banned_openings=(),
+        verbosity=VerbositySettings(None, None, None, None, None),
+    )
     bundle.config.m365.artifact_base_url = "https://contoso.example/publications/"
     report = Mock(items=())
 

@@ -327,6 +327,30 @@ def migrate_command(
         program=program,
         programs_root=PROGRAMS_ROOT,
     )
+
+    for target in resolved_targets:
+        if target.name == "program":
+            continue
+        document = _maybe_load_mapping(target.path)
+        if document is None:
+            continue
+        current_version = str(document.get("schema_version") or "").strip()
+        parsed_version = _parse_schema_version(current_version)
+        expected_parsed = (target.expected_major, target.expected_minor)
+        if parsed_version in _COMPATIBLE_SCHEMA_VERSIONS.get(target.name, set()):
+            continue
+        if parsed_version is not None and parsed_version > expected_parsed:
+            raise typer.BadParameter(
+                f"Cannot auto-migrate {target.path}: schema_version {current_version!r} "
+                f"is newer than the supported baseline {target.expected_major}.{target.expected_minor}."
+            )
+        current_major = _schema_major(current_version)
+        if current_version and current_major is not None and current_major != target.expected_major:
+            raise typer.BadParameter(
+                f"Cannot auto-migrate {target.path}: schema_version {current_version!r} does not match "
+                f"expected major {target.expected_major}.x."
+            )
+
     program_target = next((target for target in resolved_targets if target.name == "program"), None)
     if program_target is not None:
         program_assessment = _assess_config_schema(program_target)
@@ -351,6 +375,16 @@ def migrate_command(
         current_version = str(document.get("schema_version") or "").strip()
         if current_version == expected_version:
             continue
+        parsed_version = _parse_schema_version(current_version)
+        expected_parsed = (target.expected_major, target.expected_minor)
+        compatible_versions = _COMPATIBLE_SCHEMA_VERSIONS.get(target.name, set())
+        if parsed_version in compatible_versions:
+            continue
+        if parsed_version is not None and parsed_version > expected_parsed:
+            raise typer.BadParameter(
+                f"Cannot auto-migrate {target.path}: schema_version {current_version!r} "
+                f"is newer than the supported baseline {expected_version}."
+            )
         current_major = _schema_major(current_version)
         if current_version and current_major is not None and current_major != target.expected_major:
             raise typer.BadParameter(
@@ -870,11 +904,5 @@ _CONFIG_KEY_SPECS: dict[str, ConfigKeySpec] = {
         default_value=50000,
         parser=_parse_int(minimum=1),
         description="Advisory threshold for active audit row count.",
-    ),
-    "gather.backend": ConfigKeySpec(
-        path="gather.backend",
-        default_value="sync",
-        parser=_parse_enum("sync", "async"),
-        description="Gather execution backend.",
     ),
 }

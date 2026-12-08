@@ -221,6 +221,39 @@ def test_create_repository_backup_copies_expected_roots_and_writes_manifest(tmp_
     ]
 
 
+def test_backup_manifest_covers_confirmations_report_state_and_shared_knowledge(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    expected_paths = {
+        "programs/acme/program.yaml",
+        "vertex-db/acme/_confirmations.jsonl",
+        "reports/acme_weekly/signal_top3_candidates.yaml",
+        "knowledge/people_directory.yaml",
+    }
+    for relative_path, content in {
+        "programs/acme/program.yaml": "name: Acme\n",
+        "vertex-db/acme/_confirmations.jsonl": '{"confirmed":true}\n',
+        "reports/acme_weekly/signal_top3_candidates.yaml": "candidates: []\n",
+        "knowledge/people_directory.yaml": "people: []\n",
+    }.items():
+        path = source / Path(relative_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    result = create_repository_backup(tmp_path / "backup", source_root=source)
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    records = {
+        entry["relative_path"]: entry
+        for entry in manifest["files"]
+    }
+
+    assert manifest["schema_version"] == "1.1"
+    assert expected_paths.issubset(records)
+    assert {"programs", "knowledge", "reports"}.issubset(manifest["included_roots"])
+    assert all(record["sha256"].startswith("sha256:") for record in records.values())
+
+
 def test_verify_repository_backup_detects_checksum_mismatch(tmp_path: Path) -> None:
     repo_root = _seed_backup_workspace(tmp_path / "repo")
     backup_root = tmp_path / "backup"

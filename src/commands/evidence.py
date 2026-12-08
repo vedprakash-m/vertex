@@ -91,8 +91,8 @@ def build_evidence_summary(
     archive_root: Path,
     programs_root: Path = PROGRAMS_ROOT,
 ) -> str:
-    if sum(value is not None for value in (section, claim, ado_work_item_id)) != 1:
-        raise typer.BadParameter("Provide exactly one of --section, --claim, or --ado.")
+    if sum(value is not None for value in (section, claim, ado_work_item_id)) > 1:
+        raise typer.BadParameter("Provide at most one of --section, --claim, or --ado.")
 
     issue_number = _resolve_issue_number(edition_name, issue_value, programs_root=programs_root)
     context = _load_lineage_context(
@@ -120,6 +120,12 @@ def build_evidence_summary(
         if claim_record is None:
             raise typer.BadParameter(f"Claim '{claim}' is not traceable for Issue {issue_number:03d}.")
         return format_claim_text(claim_record)
+
+    if section is None:
+        claim_records = context["lineage_lookup"].claims
+        if not claim_records:
+            raise typer.BadParameter(f"No claims are traceable for Issue {issue_number:03d}.")
+        return "\n\n".join(format_claim_text(record).rstrip() for record in claim_records) + "\n"
 
     available_section_ids = {workstream.section_id for workstream in context["workstream_data"]}
     resolved_section = _resolve_evidence_section(

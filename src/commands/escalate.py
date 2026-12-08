@@ -21,6 +21,7 @@ from src.commands import report as report_helpers
 from src.core.analytics_store import AutonomyAuditRecord, append_autonomy_audit_record, compute_prior_acceptance_rate
 from src.core.ado_semantics import item_owner_alias
 from src.core.archive_store import find_latest_confirmed_entry, get_dimension_history, read_archive_index, read_scorecard_history
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean, assert_rendered_artifacts_clean
 from src.core.claim_tracker import load_decision_asks, load_latest_claim_statuses, resolve_entry_status, touch_decision_ask
 from src.core.config_loader import REPORTS_ROOT, load_bundle_with_mode
 from src.core.edition_resolver import get_program_output_dir, load_program, resolve_edition, PROGRAMS_ROOT
@@ -682,6 +683,18 @@ def generate_escalations(
     sent_count = 0
     author_alias = _resolve_author_alias(bundle.config.author.email, bundle.config.author.display_name)
     email_sender = sender or _build_escalation_email_sender(author_email=bundle.config.author.email)
+    assert_bundle_rendered_artifacts_clean(
+        {
+            field: value
+            for index, preview in enumerate(previews, start=1)
+            for field, value in (
+                (f"escalation_{index}_subject", preview.subject),
+                (f"escalation_{index}_html", preview.html_body),
+                (f"escalation_{index}_text", preview.md_body),
+            )
+        },
+        bundle,
+    )
     for index, preview in enumerate(previews, start=1):
         signal_ref: str
         if channel == "email":
@@ -1582,6 +1595,14 @@ def _write_escalation_eml(
 
 
 def _send_escalation_email(preview: EscalationPreview, *, author_email: str) -> str | None:
+    assert_rendered_artifacts_clean(
+        {
+            "escalation_subject": preview.subject,
+            "escalation_html": preview.html_body,
+            "escalation_text": preview.md_body,
+        },
+        None,
+    )
     cc = (author_email,) if author_email.strip() else ()
     dispatch_email_via_outbox(
         GraphMailMessage(

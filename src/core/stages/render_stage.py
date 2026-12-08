@@ -44,6 +44,11 @@ from src.core.signal_ranking import signal_source_family
 from src.core.store_factory import build_signal_store_for_program_id
 from src.core.stages.sor_gated_load import retained_report_fact_snapshot
 from src.core.teams_renderer import TeamsRenderer
+from src.core.truth_model import (
+    EXEC_SUMMARY_NO_CONFIRMED_FACTS,
+    exec_summary_confirmed_facts,
+    exec_summary_confirmed_work_item_ids,
+)
 from src.core.velocity_metrics import build_velocity_kusto_section
 from src.core.vitality_reporting import build_vitality_section
 from src.core.view_models import EditionMeta, HealthSummary, WorkstreamData
@@ -181,6 +186,26 @@ class RenderStage:
             programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
         )
 
+        render_exec_summary_text = ctx.render_exec_summary_text
+        confirmed_exec_summary_ids: frozenset[int] | None = None
+        program_reality = (
+            getattr(ctx.signal_context, "program_reality", None)
+            if ctx.signal_context is not None
+            else None
+        )
+        if (
+            ctx.resolved_edition_type in {
+                EditionType.DETAILED,
+                EditionType.FOCUSED,
+                EditionType.NARRATIVE,
+            }
+            and program_reality is not None
+        ):
+            confirmed_facts = exec_summary_confirmed_facts(program_reality)
+            confirmed_exec_summary_ids = exec_summary_confirmed_work_item_ids(confirmed_facts)
+            if not confirmed_facts:
+                render_exec_summary_text = EXEC_SUMMARY_NO_CONFIRMED_FACTS
+
         report = ReportData(
             issue_number=ctx.resolved_issue_number,
             edition=ctx.resolved_edition_type,
@@ -191,7 +216,7 @@ class RenderStage:
             deltas=ctx.deltas,
             scorecard=ctx.dimension_risks,
             scorecard_deltas=ctx.scorecard_deltas,
-            exec_summary_text=ctx.render_exec_summary_text,
+            exec_summary_text=render_exec_summary_text,
             workstream_blurbs=ctx.render_workstream_blurbs,
             freshness=freshness_report,
             hygiene_warnings=(),
@@ -353,7 +378,7 @@ class RenderStage:
             new_high_count=new_high_count,
             healthy_streak=healthy_streak,
             status_note=(
-                f"Offline - data may be stale. Using {ctx.offline_source_label}."
+                f"Offline - data may be stale as of {ctx.data_as_of.isoformat()}. Using {ctx.offline_source_label}."
                 if ctx.offline_source_label is not None
                 else None
             ),
@@ -451,8 +476,7 @@ class RenderStage:
             kusto_sections,
             workstream_data,
             exec_summary_visible=(
-                bool((ctx.render_exec_summary_text or "").strip())
-                and "exec_summary" not in removed_sections
+                "exec_summary" not in removed_sections
             ),
             hidden_sections=frozenset(removed_sections),
         )
@@ -503,21 +527,25 @@ class RenderStage:
             ado_query_base_url=support.ado_saved_query_base_url(ctx.bundle),
         )
         remediation_report = build_remediation_report(quality_matrix)
+        citation_items = (
+            tuple(item for item in ctx.items if item.id in confirmed_exec_summary_ids)
+            if confirmed_exec_summary_ids is not None
+            else ctx.items
+        )
         exec_summary_citations = build_inline_citations(
-            ctx.items,
+            citation_items,
             ctx.evidence_by_item,
             ado_base_url=support.ado_item_base_url(ctx.bundle),
         )
 
-        title = support.format_edition_title(ctx.bundle, ctx.resolved_issue_number, ctx.data_as_of)
+        if ctx.offline_source_label is not None:
+            offline_title_date = ctx.started_at
+            title = support.format_edition_title(ctx.bundle, ctx.resolved_issue_number, offline_title_date)
+        else:
+            title = support.format_edition_title(ctx.bundle, ctx.resolved_issue_number, ctx.data_as_of)
         subject_signal = support.subject_signal(ctx.dimension_risks, ctx.top_items, ctx.auto_suggestions, ctx.scorecard_deltas)
         email_subject = title if ctx.bundle.config.executive_style else support.build_email_subject(title, health, subject_signal)
         email_preheader = support.build_email_preheader(health, health.bluf, ctx.top_items or ctx.auto_suggestions)
-        offline_note = (
-            f"Offline - data may be stale. Using {ctx.offline_source_label}."
-            if ctx.offline_source_label is not None
-            else ""
-        )
         milestone_rows = ()
         if (
             ctx.resolved_v2 is not None
@@ -720,12 +748,15 @@ class RenderStage:
             "html": html_body,
             **({"projector_html": projector_html} if projector_html is not None else {}),
             "markdown": markdown_body,
-            "exec_summary": ctx.render_exec_summary_text,
+            "subject": email_subject,
+            "preheader": email_preheader,
+            "exec_summary": render_exec_summary_text,
             **{f"workstream:{section_id}": blurb for section_id, blurb in ctx.render_workstream_blurbs.items()},
         }
 
         return replace(
             ctx,
+            render_exec_summary_text=render_exec_summary_text,
             render_state=RenderStageState(
                 freshness_report=freshness_report,
                 review_status=review_status,

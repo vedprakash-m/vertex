@@ -67,12 +67,17 @@ def _evidence_dedup_key(evidence: WorkstreamEvidence) -> str:
                     r.source_time.isoformat()
                     if r.source_time
                     and not (r.canonical_id or "").startswith("enrich:")
+                    and ":enrich:workiq:" not in (r.canonical_id or "")
                     else None
                 ),
                 "author": r.author,
                 "permalink": r.permalink,
                 "extraction_method": r.extraction_method,
-                "canonical_id": r.canonical_id,
+                "canonical_id": (
+                    f"enrich:{evidence.lane_id}"
+                    if ":enrich:workiq:" in (r.canonical_id or "")
+                    else r.canonical_id
+                ),
             }
             for r in evidence.source_refs
         ],

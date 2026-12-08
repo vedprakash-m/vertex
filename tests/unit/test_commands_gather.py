@@ -1363,11 +1363,13 @@ def test_compute_and_persist_plane1_changes_reads_plane1_state_from_program_fact
     def _load_program_facts(
         program_id: str,
         *,
+        db_root: Path | None = None,
         programs_root: Path,
         fact_types: tuple[str, ...],
     ):
         captured["program_id"] = program_id
         captured["programs_root"] = programs_root
+        captured["db_root"] = db_root
         captured["fact_types"] = fact_types
         return sentinel_snapshot
 
@@ -1461,6 +1463,7 @@ def test_compute_and_persist_plane1_changes_reads_plane1_state_from_program_fact
     assert captured == {
         "program_id": "acme",
         "programs_root": programs_root,
+        "db_root": programs_root.parent / "vertex-db",
         "fact_types": (
             "action.item",
             "dependency.link",
@@ -10755,6 +10758,9 @@ queries:
         def execute_wiql(self, wiql: str, top: int | None = None) -> list[int]:
             executed_wiql.append(wiql)
             return [1001]
+
+        def get_work_item_relations(self, work_item_ids: list[int]) -> list[dict[str, object]]:
+            return [{"id": work_item_id, "relations": []} for work_item_id in work_item_ids]
 
     monkeypatch.setattr(gather, "ADOClient", _FakeADOClient)
 
