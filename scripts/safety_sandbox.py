@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run one Vertex command against copied state in an external sandbox."""
+"""Copy Vertex state and detect unsafe writes made by a child command.
+
+This is a synthetic copy-and-compare harness, not an OS sandbox. It neither
+prevents writes nor isolates network/process access, and SQLite inputs must be
+quiescent or produced by a backup-capable caller.
+"""
 from __future__ import annotations
 
 import argparse
@@ -93,10 +98,69 @@ def _require_external_run_root(spec: SandboxCopySpec) -> None:
         raise ValueError("Sandbox run root must not exist or must be empty.")
 
 
+def _sandbox_layout(spec: SandboxCopySpec) -> SandboxLayout:
+    run_root = spec.run_root.resolve()
+    programs_root = run_root / "programs"
+    return SandboxLayout(
+        run_root=run_root,
+        programs_root=programs_root,
+        program_home=programs_root / spec.program_id,
+        fact_db=run_root / "vertex-db" / spec.program_id / "vertex.sqlite3",
+        knowledge_root=run_root / "knowledge",
+    )
+
+
+def _invalid_copy_destinations(spec: SandboxCopySpec) -> tuple[Path, ...]:
+    from src.core.workspace_paths import is_bare_identifier
+
+    layout = _sandbox_layout(spec)
+    invalid: list[Path] = []
+    if not is_bare_identifier(spec.program_id):
+        invalid.append(layout.program_home.resolve())
+    if not is_bare_identifier(spec.edition_id):
+        invalid.append(
+            (layout.program_home / "editions" / f"{spec.edition_id}.yaml").resolve()
+        )
+    invalid.extend(_path_escapes(layout.run_root, (
+        layout.programs_root,
+        layout.program_home,
+        layout.fact_db,
+        layout.knowledge_root,
+    )))
+    return tuple(dict.fromkeys(invalid))
+
+
+def _validate_source_edition(spec: SandboxCopySpec) -> None:
+    from src.core.edition_resolver import resolve_edition_paths
+
+    source = resolve_edition_paths(
+        spec.edition_id,
+        programs_root=spec.program_home.resolve().parent,
+    )
+    if source is None:
+        raise ValueError(f"Edition is unavailable in the source program home: {spec.edition_id}")
+    program_home = spec.program_home.resolve()
+    if source.program_id != spec.program_id or any(
+        not path.resolve().is_relative_to(program_home)
+        for path in (
+            source.edition_path,
+            source.program_dir,
+            source.knowledge_dir,
+            source.archive_dir,
+            source.publications_dir,
+        )
+    ):
+        raise ValueError("Source edition paths do not resolve inside the selected program home.")
+
+
 def prepare_sandbox(spec: SandboxCopySpec) -> SandboxLayout:
+    invalid = _invalid_copy_destinations(spec)
+    if invalid:
+        raise ValueError("Sandbox copy destinations must be safe single-root paths.")
     _require_external_run_root(spec)
     if spec.issue_number < 1:
         raise ValueError("Issue number must be a positive integer.")
+    _validate_source_edition(spec)
     program_home = spec.program_home.resolve()
     fact_db = spec.fact_db.resolve()
     knowledge_root = spec.knowledge_root.resolve()
@@ -107,11 +171,11 @@ def prepare_sandbox(spec: SandboxCopySpec) -> SandboxLayout:
     if not knowledge_root.is_dir():
         raise ValueError("Knowledge root must be an existing directory.")
 
-    run_root = spec.run_root.resolve()
-    programs_root = run_root / "programs"
-    copied_program_home = programs_root / spec.program_id
-    copied_fact_db = run_root / "vertex-db" / spec.program_id / "vertex.sqlite3"
-    copied_knowledge_root = run_root / "knowledge"
+    layout = _sandbox_layout(spec)
+    run_root = layout.run_root
+    copied_program_home = layout.program_home
+    copied_fact_db = layout.fact_db
+    copied_knowledge_root = layout.knowledge_root
 
     run_root.mkdir(parents=True, exist_ok=True)
     copied_fact_db.parent.mkdir(parents=True)
@@ -124,7 +188,7 @@ def prepare_sandbox(spec: SandboxCopySpec) -> SandboxLayout:
             shutil.copy2(sidecar, Path(f"{copied_fact_db}{suffix}"))
     return SandboxLayout(
         run_root=run_root,
-        programs_root=programs_root,
+        programs_root=layout.programs_root,
         program_home=copied_program_home,
         fact_db=copied_fact_db,
         knowledge_root=copied_knowledge_root,
@@ -147,6 +211,30 @@ def inventory_files(root: Path) -> dict[str, InventoryEntry]:
                 sha256=_sha256(path),
                 size=path.stat().st_size,
             )
+    return inventory
+
+
+def _source_inventory(spec: SandboxCopySpec) -> dict[str, InventoryEntry]:
+    inventory: dict[str, InventoryEntry] = {}
+    for prefix, root in (
+        ("program", spec.program_home.resolve()),
+        ("knowledge", spec.knowledge_root.resolve()),
+    ):
+        inventory.update(
+            {
+                f"source:{prefix}/{path}": entry
+                for path, entry in inventory_files(root).items()
+            }
+        )
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path = Path(f"{spec.fact_db.resolve()}{suffix}")
+        if not path.is_file():
+            continue
+        inventory[f"source:fact-db/{path.name}"] = InventoryEntry(
+            kind="file",
+            sha256=_sha256(path),
+            size=path.stat().st_size,
+        )
     return inventory
 
 
@@ -250,6 +338,16 @@ def run_sandbox(
 ) -> SandboxRunResult:
     if not command:
         raise ValueError("Sandbox command must not be empty.")
+    invalid = _invalid_copy_destinations(spec)
+    if invalid:
+        return SandboxRunResult(
+            layout=_sandbox_layout(spec),
+            command_started=False,
+            returncode=2,
+            path_escapes=invalid,
+            protected_changes=(),
+        )
+    source_before = _source_inventory(spec)
     layout = prepare_sandbox(spec)
     paths, approved_patterns = _resolve_sandbox_paths(spec, layout)
     escapes = _path_escapes(layout.run_root, (*paths, *resolved_paths))
@@ -292,9 +390,13 @@ def run_sandbox(
         check=False,
     )
     after = inventory_files(layout.run_root)
+    source_after = _source_inventory(spec)
     # Retain the parameter for callers while refusing to let it widen K-1.
     del allow_write_patterns
-    changes = audit_inventory(before, after, allow_write_patterns=approved_patterns)
+    changes = (
+        *audit_inventory(before, after, allow_write_patterns=approved_patterns),
+        *audit_inventory(source_before, source_after, allow_write_patterns=()),
+    )
     return SandboxRunResult(
         layout=layout,
         command_started=True,

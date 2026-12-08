@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -121,3 +122,41 @@ assert paths.program_dir == expected / "acme"
     assert result.returncode == 0
     assert not result.path_escapes
     assert not result.protected_changes
+
+
+def test_sandbox_rejects_program_id_traversal_before_copying(tmp_path: Path) -> None:
+    spec = replace(_synthetic_source(tmp_path), program_id="../../LEAK")
+    marker = tmp_path / "command-ran"
+
+    result = run_sandbox(
+        spec,
+        command=(sys.executable, "-c", f"from pathlib import Path; Path({str(marker)!r}).touch()"),
+    )
+
+    assert not result.command_started
+    assert result.path_escapes
+    assert not marker.exists()
+    assert not (tmp_path / "LEAK").exists()
+    assert not spec.run_root.exists()
+
+
+def test_sandbox_detects_mutation_of_named_source_state(tmp_path: Path) -> None:
+    spec = _synthetic_source(tmp_path)
+    source_people = spec.knowledge_root / "people_directory.yaml"
+    source_people.write_text("people: []\n", encoding="utf-8")
+    result = run_sandbox(
+        spec,
+        command=(
+            sys.executable,
+            "-c",
+            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('changed', encoding='utf-8')",
+            str(source_people),
+        ),
+    )
+
+    assert result.command_started
+    assert result.returncode == 0
+    assert not result.ok
+    assert [change.path for change in result.protected_changes] == [
+        "source:knowledge/people_directory.yaml"
+    ]
