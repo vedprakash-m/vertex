@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import difflib
 import json
 from datetime import datetime, timezone
@@ -128,3 +129,32 @@ def test_qg_dm_2_golden_log_order_independence(tmp_path: Path) -> None:
     project_events_to_sqlite("acme", events, projection_path=forward_path, programs_root=tmp_path / "programs")
     project_events_to_sqlite("acme", tuple(reversed(events)), projection_path=reverse_path, programs_root=tmp_path / "programs")
     assert canonical_projection_dump(forward_path) == canonical_projection_dump(reverse_path)
+
+
+def test_no_wall_clock_in_projection() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    engine_roots = (
+        repo_root / "src" / "core" / "ledger" / "program_views.py",
+        repo_root / "src" / "core" / "projections" / "program_projection.py",
+        repo_root / "src" / "core" / "protection",
+    )
+    source_paths = [
+        path
+        for root in engine_roots
+        for path in ((root,) if root.is_file() else root.rglob("*.py"))
+    ]
+    violations: list[str] = []
+
+    for path in source_paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "now"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "datetime"
+            ):
+                violations.append(f"{path.relative_to(repo_root).as_posix()}:{node.lineno}")
+
+    assert not violations, "Projection engine must not read the wall clock: " + ", ".join(violations)
