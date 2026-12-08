@@ -1026,7 +1026,6 @@ def test_ado_apply_cli_warns_on_original_apply_and_retained_replay(tmp_path, mon
         ),
     )
     monkeypatch.setattr(ado_command, "PROGRAMS_ROOT", programs_root)
-    monkeypatch.setattr(ado_command, "_batch_approval_rule_for_action_type", lambda *args, **kwargs: None)
     monkeypatch.setattr(ado_command.gather_command_helpers, "_load_program_context", lambda *args: (program, ()))
     monkeypatch.setattr(ado_command, "_build_ado_client", lambda _: client)
     monkeypatch.setattr(logging.getLogger(), "handlers", [])
@@ -1034,10 +1033,10 @@ def test_ado_apply_cli_warns_on_original_apply_and_retained_replay(tmp_path, mon
     monkeypatch.setattr(logger, "handlers", [])
     monkeypatch.setattr(logger, "propagate", True)
     runner = CliRunner()
-    arguments = ["ado", "apply", "--proposal", str(manifest_path), "--yes"]
+    arguments = ["ado", "apply", "--proposal", str(manifest_path)]
 
     for _ in range(2):
-        result = runner.invoke(app, arguments)
+        result = runner.invoke(app, arguments, input="y\n")
         assert result.exit_code == 0, result.output
         assert "1 applied" in result.stdout
         assert _ASSOCIATION_WARNING in result.stderr

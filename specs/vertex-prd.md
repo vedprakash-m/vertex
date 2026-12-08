@@ -1369,7 +1369,7 @@ When no meaningful ADO source timestamp is known, source age is unknown—not th
 
 1. `vertex ado propose --type <comment|field|vitality_nudge|vitality_tag>` — generates manifest in `publications/<scope>/ado_proposals/`
 2. Author reviews terminal preview
-3. `vertex ado apply --proposal <id>` — executes with interactive confirmation or `--yes`
+3. `vertex ado apply --proposal <id>` — executes only after interactive confirmation; a promoted batch rule cannot bypass operator admission
 4. Every write logged as `vertex/ado_update` journal signal
 
 **Update types:**
@@ -1731,7 +1731,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `probe-ado` | ADO connectivity probe | |
 | `ado status` | ADO coverage report | `--program` |
 | `ado propose` | Generate ADO update manifest | `--program`, `--type`, `--edition`, `--issue` |
-| `ado apply` | Apply ADO updates | `--proposal`, `--yes` |
+| `ado apply` | Apply ADO updates after interactive approval and retained live-effect admission | `--proposal` |
 | `ado reconcile` | Vertex vs. ADO state comparison | `--program` |
 | `signals` | List pending signals with review-state and confidence visibility | `--program`, `--format` |
 | `signals review` | Interactive signal review with confidence-preserving prompts | `--program`, `--reviewer` |

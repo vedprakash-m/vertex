@@ -24,6 +24,7 @@ from src.core.actuation_outbox import (
     enqueue_create_task_intent,
     outbox_db_path,
     reconcile_uncertain_create_task,
+    require_live_ado_create_admission,
 )
 from src.core.actuation_reconciliation import (
     AuthorizedEffect,
@@ -351,6 +352,22 @@ class ADOWriter:
             retained_payload["semantic_effect_id"] = effect_id
             retained_payload["target_identity"] = authorized_effect.target_identity
             outbox_payload_json = json.dumps(retained_payload)
+            retained_admission = None
+            if not self._is_synthetic_provider():
+                try:
+                    retained_admission = require_live_ado_create_admission(
+                        proposal.program_id,
+                        effect_id=effect_id,
+                        programs_root=self._programs_root,
+                    )
+                except OutboxError as error:
+                    return replace(
+                        entry,
+                        entry_status="failed",
+                        operation_intent_id=operation_intent_id,
+                        status_reason=f"ADO task creation lacks approval admission: {error}",
+                    )
+                idempotency_key = retained_admission.outbox_id
 
             # Search-before-create/retry: only when a prior attempt was
             # persisted (attempted_at set). A never-attempted entry has
@@ -557,7 +574,7 @@ class ADOWriter:
             # inline POST. Enqueue is idempotent on operation_intent_id, so a
             # crash-retry with the same (already-persisted) intent id reuses
             # the existing row instead of enqueueing a duplicate.
-            enqueued = enqueue_create_task_intent(
+            enqueued = retained_admission or enqueue_create_task_intent(
                 program_id=proposal.program_id,
                 idempotency_key=idempotency_key,
                 operation_intent_id=operation_intent_id,

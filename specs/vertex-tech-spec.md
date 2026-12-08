@@ -4573,7 +4573,7 @@ Where:
 | `decisions` | `decisions.py` | Decision register management: `list`, `add`, `resolve`, `aging`, `nudge`; `governance show` renders DFD date, escalation state, LT commitment; `governance edit` updates governance YAML interactively |
 | `ado status` | `ado.py` | Area path coverage, orphans, coverage gaps, gather stats |
 | `ado propose` | `ado.py` | Generate ADO update manifest (comment/field/vitality_nudge/vitality_tag) |
-| `ado apply` | `ado.py` | Apply proposal via locked manifest with concurrency guard |
+| `ado apply` | `ado.py` | Apply proposal via locked manifest after interactive approval; live create dispatch additionally requires an enabled ADO work-item-create rule and a retained approval admission |
 | `ado reconcile` | `ado.py` | Read-only Vertex vs ADO state comparison |
 | `gather` | `gather.py` | Evidence ingestion from ADO/WorkIQ/Kusto/IcM plus optional dependency-scout refresh. `--extract-evidence` flag triggers ME-02 evidence extraction stage post-gather. |
 | `enrich` | `enrich.py` | **ME-03.** Standalone evidence enrichment command: `vertex enrich --edition <name> [--since <date>] [--dry-run]`. Loads workstream registry, builds per-lane WorkIQ queries, invokes `AgencyBridge`, parses `WorkstreamEvidence` from AI response, and persists via `persist_evidence()`. Dry-run prints output without writing. `--since` restricts the evidence window (default: 7 days). Idempotent: re-running for the same window updates confidence without duplication. |

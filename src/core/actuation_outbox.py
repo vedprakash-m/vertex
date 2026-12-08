@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from src.core._db import open_program_db
 from src.core.actuation_approval_store import (
     ActuationAdmissionRequest,
     ActuationApproval,
@@ -95,6 +96,71 @@ _MAX_DRAIN_ITERATIONS = 50
 
 def outbox_db_path(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> Path:
     return programs_root / program_id / "runtime" / "actuation" / "outbox.db"
+
+
+def require_live_ado_create_admission(
+    program_id: str,
+    *,
+    effect_id: str,
+    programs_root: Path = PROGRAMS_ROOT,
+) -> OutboxEntry:
+    from src.core.actuation_engine import load_actuation_policy
+
+    try:
+        policy = load_actuation_policy(program_id, programs_root=programs_root)
+    except ValueError as error:
+        raise OutboxError(
+            f"Live ADO create admission refused by invalid actuation policy: {error}"
+        ) from error
+    enabled_rules = tuple(
+        rule
+        for rule in policy.rules
+        if rule.enabled
+        and rule.adapter == "ado"
+        and rule.operation == "work_item_create"
+    )
+    if not policy.enabled or len(enabled_rules) != 1:
+        raise OutboxError(
+            "Live ADO create dispatch requires one enabled ado/work_item_create actuation rule"
+        )
+
+    db_path = outbox_db_path(program_id, programs_root=programs_root)
+    outbox_id = load_effect_outbox_id(db_path, effect_id)
+    if not outbox_id:
+        raise OutboxError(
+            "Live ADO create dispatch requires a retained approval admission for the semantic effect"
+        )
+    if not db_path.exists():
+        raise OutboxError("Live ADO create dispatch has no retained approval database")
+    with open_program_db(db_path, read_only=True) as connection:
+        admission_table = connection.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'outbox_admissions'"
+        ).fetchone()
+        if admission_table is None:
+            raise OutboxError("Live ADO create dispatch has no retained approval admission table")
+        admission = connection.execute(
+            """
+            SELECT semantic_effect_key, approval_id, provider, operation
+            FROM outbox_admissions
+            WHERE outbox_id = ?
+            """,
+            (outbox_id,),
+        ).fetchone()
+    if (
+        admission is None
+        or admission["semantic_effect_key"] != effect_id
+        or not admission["approval_id"]
+        or admission["provider"] != "ado"
+        or admission["operation"] != "create_task.v1"
+    ):
+        raise OutboxError(
+            "Live ADO create dispatch requires an exact retained approval admission"
+        )
+    entry = load_entry(db_path, outbox_id)
+    if entry is None:
+        raise OutboxError("Live ADO create approval admission is missing its retained outbox row")
+    return entry
 
 
 def actuation_idempotency_key(
@@ -554,6 +620,16 @@ def dispatch_approved_actuation_intent(
     )
 
 
+def _is_unqualified_live_ado_dispatch(
+    dispatch_fn: Callable[[OutboxEntry], DispatchResult],
+) -> bool:
+    owner = getattr(dispatch_fn, "__self__", None)
+    if owner is None or type(owner).__module__ != "src.m365.ado_writer":
+        return False
+    client = getattr(owner, "_client", None)
+    return getattr(client, "_vertex_synthetic_provider", False) is not True
+
+
 def dispatch_leased_create_task(
     *,
     program_id: str,
@@ -580,6 +656,20 @@ def dispatch_leased_create_task(
         raise OutboxError("Requested outbox row does not exist")
     if observed.domain != ACTUATION_DISPATCH_DOMAIN or observed.correlation_id != idempotency_key:
         raise OutboxError("Existing outbox key has different domain or correlation")
+    if _is_unqualified_live_ado_dispatch(dispatch_fn) and _qualified_context is None:
+        payload = _retained_payload(observed)
+        effect_id = payload.get("semantic_effect_id")
+        if not isinstance(effect_id, str) or not effect_id:
+            raise OutboxError(
+                "Live ADO create dispatch requires retained semantic-effect approval identity"
+            )
+        admitted = require_live_ado_create_admission(
+            program_id,
+            effect_id=effect_id,
+            programs_root=programs_root,
+        )
+        if admitted.outbox_id != observed.outbox_id:
+            raise OutboxError("Live ADO create dispatch resolved to a different admission")
     _require_retained_dispatchable_operation(
         observed,
         db_path=db_path,
@@ -1522,5 +1612,6 @@ __all__ = [
     "outbox_db_path",
     "reconcile_uncertain_create_task",
     "require_dispatchable_operation",
+    "require_live_ado_create_admission",
     "revoke_actuation_approval",
 ]
