@@ -107,6 +107,40 @@ def test_confirm_readiness_fails_needs_input_dimension(tmp_path: Path) -> None:
     assert overrides_check.metadata["owner"] == ["pm"]
 
 
+def test_confirm_readiness_targets_selected_issue(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    prog_dir = programs_root / "myprog"
+    now = datetime.now(timezone.utc)
+    _write_gather_state(prog_dir, gathered_at=now)
+    _write_overrides(prog_dir, {"performance": "❓ Needs input"})
+    (prog_dir / "overrides" / "issue_002.yaml").write_text(
+        yaml.dump({"dimensions": {"performance": {"risk": "low"}}}),
+        encoding="utf-8",
+    )
+
+    issue_one = run_confirm_readiness_doctor(
+        edition_name="test_ed",
+        program_id="myprog",
+        programs_root=programs_root,
+        editions_root=tmp_path / "editions",
+        archive_root=tmp_path / "archive",
+        issue_number=1,
+        now=now,
+    )
+    issue_two = run_confirm_readiness_doctor(
+        edition_name="test_ed",
+        program_id="myprog",
+        programs_root=programs_root,
+        editions_root=tmp_path / "editions",
+        archive_root=tmp_path / "archive",
+        issue_number=2,
+        now=now,
+    )
+
+    assert next(c for c in issue_one.checks if c.label == "Overrides").status == "fail"
+    assert next(c for c in issue_two.checks if c.label == "Overrides").status == "ok"
+
+
 def test_confirm_readiness_names_each_nested_scorecard_dimension_needing_risk_input(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     prog_dir = programs_root / "myprog"
