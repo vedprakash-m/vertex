@@ -383,6 +383,8 @@ Run vertex doctor --context to see the LT deck freshness status.
 |---|---|---|---|---|
 | --edition TEXT | text | No |  | Edition name. Uses the only configured edition when omitted. |
 | --fix | boolean | No | False | Auto-create missing overrides.yaml when possible. |
+| --live | boolean | No | False | Allow doctor to perform live ADO and mail-capability probes. |
+| --record | boolean | No | False | Record context-gap observations during --context; reads remain unchanged otherwise. |
 | --check-auth | boolean | No | False | Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability. |
 | --operator-gates | boolean | No | False | Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities. |
 | --platform-readiness | boolean | No | False | Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN. |
@@ -1583,6 +1585,8 @@ Vertex operator and debug commands.
 |---|---|---|---|---|
 | --edition TEXT | text | No |  | Edition name. Uses the only configured edition when omitted. |
 | --fix | boolean | No | False | Auto-create missing overrides.yaml when possible. |
+| --live | boolean | No | False | Allow doctor to perform live ADO and mail-capability probes. |
+| --record | boolean | No | False | Record context-gap observations during --context; reads remain unchanged otherwise. |
 | --check-auth | boolean | No | False | Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability. |
 | --operator-gates | boolean | No | False | Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities. |
 | --platform-readiness | boolean | No | False | Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN. |
