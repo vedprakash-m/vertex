@@ -257,7 +257,11 @@ def _run_rollback_drill(
     recorded status.
     """
     program_dir = programs_root / program_id
-    sandbox_dir = Path(tempfile.mkdtemp(prefix=f"vertex_rb_drill_{program_id}_"))
+    sandbox_root = programs_root.parent / ".rollback_sandbox"
+    sandbox_root.mkdir(parents=True, exist_ok=True)
+    sandbox_dir = Path(
+        tempfile.mkdtemp(prefix=f"vertex_rb_drill_{program_id}_", dir=sandbox_root)
+    )
     warning: str | None = None
     status = "passed"
     try:
