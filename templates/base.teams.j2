@@ -60,7 +60,7 @@ Risk Load: {{ '%.1f' | format(health.risk_load) }}{% if health.risk_load_incompl
 
 {% elif section.kind == "exec_summary" %}
 ## Executive Summary
-{{ report.exec_summary_text }}
+{{ report.exec_summary_text | strip_state_marker }}
 {% if exec_summary_chart and (exec_summary_chart.render_mode == "chart" or (exec_summary_chart.render_mode == "chart_image" and exec_summary_chart.image_data_url)) %}
 {% set ks = exec_summary_chart %}
 {% include "partials/teams_chart_summary.j2" %}

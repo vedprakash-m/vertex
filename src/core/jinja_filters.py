@@ -312,8 +312,21 @@ def linkify_ado_tokens_markdown(value: str | None) -> str:
     return _ADO_TOKEN_RE.sub(_make_link, value)
 
 
+_STATE_MARKER_RE = re.compile(r"<!--\s*state\s*-->", re.IGNORECASE)
+
+
+def strip_state_marker(value: str | None) -> str:
+    if value is None:
+        return ""
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n{3,}", "\n\n", _STATE_MARKER_RE.sub("\n\n", normalized)).strip()
+
+
 def rich_text_html(value: str | None) -> Markup:
     if value is None or not value.strip():
+        return Markup("")
+    value = strip_state_marker(value)
+    if not value:
         return Markup("")
 
     fragments: list[str] = []
@@ -632,6 +645,7 @@ JINJA_FILTERS: dict[str, Any] = {
     "pluralize": pluralize,
     "qg_summary": qg_summary,
     "rich_text_html": rich_text_html,
+    "strip_state_marker": strip_state_marker,
     "executive_html": executive_html,
     "evidence_tooltip": evidence_tooltip,
     "risk_bg": risk_bg,
