@@ -3026,6 +3026,7 @@ def test_confirm_preserves_recorded_chart_hard_failure(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate_id: str, dry_run: bool, force: bool,
 ) -> None:
     from src.core.view_models import KustoSectionData
+    from src.core.manifest_writer import hash_content
 
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     archive_root = tmp_path / "archive"
@@ -3052,8 +3053,27 @@ def test_confirm_preserves_recorded_chart_hard_failure(
         as_of=as_of,
         work_item_loader=lambda bundle, timestamp: (_confirmable_items(timestamp), 0),
         open_browser=False,
+        dry_run=dry_run,
+        projector_preview=True,
     )
     assert draft.manifest.qg_results[gate_id] is False
+    assert draft.manifest.html_hash == hash_content(draft.html_body)
+    assert draft.manifest.md_hash == hash_content(draft.markdown_body)
+    for body in (draft.html_body, draft.markdown_body):
+        assert "[BLOCKED DRAFT]" in body
+        assert gate_id in body
+    issue_dir = programs_root / "acme" / "publications" / EDITION_NAME / "issue_001"
+    for path in (
+        issue_dir / "issue_001.html",
+        issue_dir / "issue_001.md",
+    ):
+        content = path.read_text(encoding="utf-8")
+        assert "[BLOCKED DRAFT]" in content
+        assert gate_id in content
+    if dry_run:
+        projector_content = (issue_dir / "issue_001.projector.html").read_text(encoding="utf-8")
+        assert "[BLOCKED DRAFT]" in projector_content
+        assert gate_id in projector_content
     _seed_high_risk_signal_coverage(programs_root, captured_at=as_of)
     overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
