@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core.archive_store import find_latest_confirmed_entry, load_previous_confirmed_snapshot, read_archive_index
+from src.core.ado_semantics import work_item_changed_date
 from src.core.delta_engine import build_deltas
 from src.core.draft_artifact_store import load_draft_state
 from src.core.exceptions import QueryError
@@ -141,7 +142,11 @@ def _build_offline_work_items(snapshot: Snapshot) -> tuple[WorkItem, ...]:
             target_date=item.target_date,
             risk_level=item.risk_level,
             tags=list(item.tags),
-            custom_fields={},
+            custom_fields=(
+                {"changed_date": item.changed_date.isoformat()}
+                if item.changed_date is not None
+                else {}
+            ),
             revisions=[],
             comments=[],
             fetched_at=fetched_at,
@@ -225,6 +230,7 @@ def _build_draft_snapshot_from_items(
                 target_date=item.target_date,
                 risk_level=item.risk_level,
                 tags=list(item.tags),
+                changed_date=work_item_changed_date(item),
             )
             for item in items
         ),

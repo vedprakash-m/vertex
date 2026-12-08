@@ -17,6 +17,7 @@ from src.core.dependency_scout import (
     scout_dependency_proposals,
 )
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
+from src.core.ado_semantics import work_item_changed_date
 from src.core.models import SnapshotItem, WorkItem
 from src.core.models_v2 import AIProposalStatus, Program, TrajectoryPoint, VitalityAggregate, VitalityScore, Workstream
 from src.core.program_fact_store import load_program_facts, project_dependencies
@@ -160,6 +161,7 @@ def snapshot_item_from_work_item(item: WorkItem) -> SnapshotItem:
         target_date=item.target_date,
         risk_level=item.risk_level,
         tags=list(item.tags),
+        changed_date=work_item_changed_date(item),
     )
 
 
