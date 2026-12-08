@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -85,13 +86,42 @@ def test_private_names_are_matched_by_digest_without_plaintext(monkeypatch) -> N
     assert clean == []
 
 
-def test_full_tree_flag_scans_clean_worktree(monkeypatch, capsys) -> None:
-    import sys
-
+def test_full_tree_plant_is_flagged_in_real_temp_git_repo(tmp_path: Path) -> None:
     module = _load_module()
-    monkeypatch.setattr(module, "_changed_paths", lambda revision_range, staged: ["README.md"])
-    monkeypatch.setattr(module, "_added_lines", lambda path, revision_range, staged: [])
-    monkeypatch.setattr(sys, "argv", ["check_publication_content.py", "--full-tree"])
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    plant = tmp_path / "tests" / "unit" / "zz_plant.py"
+    plant.parent.mkdir(parents=True)
+    plant.write_text(
+        'email = "bob@corp-real.com"\nwindows = r"C:\\Users\\bob"\n',
+        encoding="utf-8",
+    )
+    module.REPO_ROOT = tmp_path
+    sys.argv = ["check_publication_content.py", "--full-tree"]
 
-    assert module.main() == 0
-    assert "Publication content scan OK: 1 files." in capsys.readouterr().out
+    try:
+        module.main()
+    except SystemExit as exc:
+        text = str(exc)
+        assert "potential private/PII value" in text
+        assert "zz_plant.py" in text
+    else:
+        raise AssertionError("full-tree scan missed planted PII")
+
+
+def test_full_tree_reports_non_utf8_file(tmp_path: Path) -> None:
+    module = _load_module()
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    plant = tmp_path / "zz_binary.py"
+    plant.write_bytes(b"\xff\xfe")
+    module.REPO_ROOT = tmp_path
+    sys.argv = ["check_publication_content.py", "--full-tree"]
+
+    try:
+        module.main()
+    except SystemExit as exc:
+        assert "unreadable/non-UTF8 file" in str(exc)
+        assert "zz_binary.py" in str(exc)
+    else:
+        raise AssertionError("full-tree scan silently skipped a non-UTF8 file")
+
+
