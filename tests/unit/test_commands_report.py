@@ -4454,13 +4454,20 @@ def test_generate_report_draft_daily_skips_weekly_summary_adaptive_card(repo_roo
     assert not (programs_root / "acme" / "publications" / "example_daily" / "issue_001" / "issue_001.weekly_summary.json").exists()
 
 
+@pytest.mark.parametrize("layout_mode", ("dashboard", "continuity"))
 def test_generate_report_draft_offline_uses_cached_snapshot_without_live_loader(
+    layout_mode: str,
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from unittest.mock import Mock
 
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
+    edition_path = programs_root / "acme" / "editions" / f"{EDITION_NAME}.yaml"
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["name"] = "Acme Weekly | Issue {issue_number} | {date}"
+    edition["layout_mode"] = layout_mode
+    edition_path.write_text(yaml.safe_dump(edition, sort_keys=False), encoding="utf-8")
 
     seeded_artifacts = generate_report_draft(
         edition_name=EDITION_NAME,
@@ -4489,10 +4496,20 @@ def test_generate_report_draft_offline_uses_cached_snapshot_without_live_loader(
     )
 
     assert offline_artifacts.report.ado_data_as_of == seeded_artifacts.snapshot.ado_data_as_of
-    # generated_at is wall-clock execution time, not the cached data timestamp
     assert offline_artifacts.report.generated_at is not None
-    # Offline banner may be rendered via status_note / template context rather
-    # than directly in html_body after render-stage decomposition.
+    execution_date = offline_artifacts.report.generated_at.date().isoformat()
+    expected_title = f"Acme Weekly | Issue 1 | {execution_date}"
+    stale_as_of = seeded_artifacts.snapshot.ado_data_as_of.isoformat()
+
+    html_heading = re.search(r"<h1[^>]*>(.*?)</h1>", offline_artifacts.html_body)
+    assert html_heading is not None
+    assert html_heading.group(1) == expected_title
+    assert f"# {expected_title}" in offline_artifacts.markdown_body
+    assert expected_title in offline_artifacts.email_subject
+    assert "Offline - data may be stale as of" in offline_artifacts.html_body
+    assert stale_as_of in offline_artifacts.html_body
+    assert "Offline - data may be stale as of" in offline_artifacts.markdown_body
+    assert stale_as_of in offline_artifacts.markdown_body
     assert offline_artifacts.snapshot.items == seeded_artifacts.snapshot.items
     summary_builder.assert_not_called()
 
