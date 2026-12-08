@@ -636,12 +636,16 @@ class TrajectoryPoint:
     area_path: str; tags: tuple[str, ...] = ()
 ```
 
-The `Signal` admission boundary enforces the source-specific text cap before
-the value reaches journal, cache or render consumers: WorkIQ/M365-derived
-signals allow at most 4000 characters; every other source allows at most 500.
-PII scrubbing remains mandatory and runs through the existing admission
-pipeline; a higher cap for richer M365 content does not permit raw or
-un-scrubbed text.
+The `Signal` boundary normalizes `source` with `strip().lower()` and enforces
+the source-specific cap before journal, cache or render admission. The limit
+is 4000 when the normalized source is exactly `calendar`, `email`, `engms`,
+`lt_deck`, `sharepoint` or `teams`, or starts with `m365/`, `meeting/` or
+`workiq/`; every other source string is limited to 500 characters.
+`Signal.__post_init__` raises `ValueError` above the selected limit, and
+`reports/schemas/signal.schema.json` applies the same `if`/`then`/`else`
+constraint. PII scrubbing remains mandatory through the existing admission
+pipeline; the higher content-source cap does not permit raw or un-scrubbed
+text.
 
 ### 2.8 V2 Program Models
 
