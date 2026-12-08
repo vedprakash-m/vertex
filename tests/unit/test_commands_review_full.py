@@ -902,18 +902,16 @@ def test_load_reviewer_summaries_appends_fetched_engms_summary(monkeypatch, repo
     assert "Fetched reviewer anticipation context." in summaries["acme"]
 
 
-def test_generate_review_full_renders_semantic_similarity_badge_when_enabled(repo_root: Path, tmp_path: Path) -> None:
+def test_generate_review_full_renders_semantic_similarity_badge_when_enabled(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
     program_path = programs_root / "acme" / "program.yaml"
     program_document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
 
     assert isinstance(program_document, dict)
-    ai_document = program_document.get("ai")
-    if not isinstance(ai_document, dict):
-        ai_document = {}
-    ai_document["semantic_index"] = True
-    program_document["ai"] = ai_document
+    monkeypatch.setattr(review_full_module, "_semantic_index_enabled", lambda raw_program: True)
     m365_document = program_document.get("m365")
     if not isinstance(m365_document, dict):
         m365_document = {}
