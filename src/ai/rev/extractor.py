@@ -859,7 +859,7 @@ def _sanitize_rev_model_value(value: Any) -> Any:
         return process_generated_text(value).text
     if isinstance(value, dict):
         return {
-            key: _sanitize_rev_model_value(child)
+            _sanitize_rev_model_value(key): _sanitize_rev_model_value(child)
             for key, child in value.items()
         }
     if isinstance(value, list):
