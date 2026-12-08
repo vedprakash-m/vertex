@@ -853,7 +853,9 @@ def test_synthetic_onboard_context_solicitation_and_stale_reply(monkeypatch, tmp
     doctor_args = ["--no-catchup", "doctor", "--context", "--edition", "synthetic_weekly", "--format", "json"]
     initial = runner.invoke(app, doctor_args)
     initial_payload = json.loads(initial.output)
-    assert initial.exit_code == (1 if initial_payload["failures"] else 0)
+    assert initial.exit_code == (
+        3 if initial_payload["failures"] else 2 if initial_payload["warnings"] else 0
+    )
     coverage, = [check for check in initial_payload["checks"] if check["label"] == "Registry coverage"]
     assert coverage["status"] == "info" and "not evaluated" in coverage["detail"]
     assert not registry.exists()
@@ -869,7 +871,9 @@ def test_synthetic_onboard_context_solicitation_and_stale_reply(monkeypatch, tmp
     original_registry = registry.read_bytes()
     detected = runner.invoke(app, doctor_args)
     detected_payload = json.loads(detected.output)
-    assert detected.exit_code == (1 if detected_payload["failures"] else 0)
+    assert detected.exit_code == (
+        3 if detected_payload["failures"] else 2 if detected_payload["warnings"] else 0
+    )
     assert not any(check["label"] == "Registry coverage" for check in detected_payload["checks"])
     gaps = load_context_gaps("storage_demo", programs_root=programs_root)
     assert any(
