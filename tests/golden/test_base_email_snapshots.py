@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from src.core.jinja_filters import JINJA_FILTERS
 
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "public_snapshots"
@@ -49,10 +50,12 @@ def _compare_with_golden(name: str, actual: str, update: bool) -> None:
 
 @pytest.fixture
 def email_environment(repo_root: Path) -> Environment:
-    return Environment(
+    environment = Environment(
         loader=FileSystemLoader(str(repo_root / "templates")),
         autoescape=select_autoescape(["html", "xml"]),
     )
+    environment.filters.update(JINJA_FILTERS)
+    return environment
 
 
 def test_base_email_template_snapshot(email_environment: Environment, update_golden: bool) -> None:

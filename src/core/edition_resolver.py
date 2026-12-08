@@ -959,6 +959,8 @@ def _parse_ai(value: Any) -> AIConfig | None:
         "exec_summary_backup_deployment",
         "temperature",
         "requests_per_minute",
+        "semantic_index",
+        "claim_extractor",
     }
     unknown = sorted(set(value) - allowed)
     if unknown:
