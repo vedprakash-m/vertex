@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 from html import escape, unescape
 from typing import Any
 
+from jinja2 import Environment
 from markupsafe import Markup
 
 from src.core.exceptions import ConfigError
@@ -664,3 +665,9 @@ JINJA_FILTERS: dict[str, Any] = {
 JINJA_GLOBALS: dict[str, Any] = {
     "risk_colors": RISK_COLORS,
 }
+
+
+def configure_jinja_environment(environment: Environment) -> Environment:
+    environment.filters.update(JINJA_FILTERS)
+    environment.globals.update(JINJA_GLOBALS)
+    return environment

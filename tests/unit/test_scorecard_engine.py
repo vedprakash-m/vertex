@@ -223,6 +223,33 @@ def test_scorecard_aggregation_preserves_unassessed_peers(levels: tuple[RiskLeve
     assert packet.items_by_risk.get("unknown", 0) == levels.count(RiskLevel.UNKNOWN)
 
 
+def test_tsa_g08_scorecard_aggregation_ranks_blocked_above_high() -> None:
+    items = (
+        _build_work_item(
+            1,
+            item_type="Feature",
+            area_path="One\\Deployment",
+            tags=["blocked"],
+            risk_level=RiskLevel.HIGH,
+        ),
+        _build_work_item(
+            2,
+            item_type="Feature",
+            area_path="One\\Deployment",
+            tags=["blocked"],
+            risk_level=RiskLevel.BLOCKED,
+        ),
+    )
+
+    packet, = build_scorecard(
+        items,
+        (ScorecardDimensionSettings(name="Synthetic", description="", ado_filter=""),),
+        None,
+    )
+
+    assert packet.derived_risk == RiskLevel.BLOCKED
+
+
 @pytest.mark.parametrize(
     ("filter_expression", "item", "expected"),
     (

@@ -11,7 +11,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFo
 
 from src.core.exceptions import RenderError
 from src.core.forecast_engine import ETAForecast
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS, build_anchor, delta_label, risk_label
+from src.core.jinja_filters import build_anchor, configure_jinja_environment, delta_label, risk_label
 from src.core.models import DeltaKind, DeltaSet, EditionType, FreshnessReport, ItemDelta, ReportData, RunManifest, RiskLevel, ScorecardDelta
 from src.core.models import ScorecardEvidencePacket, WorkItem
 from src.core.template_contract_loader import TemplateFamilyContract
@@ -205,8 +205,7 @@ class HTMLRenderer:
             lstrip_blocks=True,
             undefined=StrictUndefined,
         )
-        self.environment.filters.update(JINJA_FILTERS)
-        self.environment.globals.update(JINJA_GLOBALS)
+        configure_jinja_environment(self.environment)
 
     def render(self, context: RenderContext) -> str:
         template_name = _select_template(context.report.edition, context.layout_mode)

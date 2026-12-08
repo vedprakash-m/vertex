@@ -186,6 +186,7 @@ class ReliabilityCockpitSummary:
     dead_letter_count: int | None
     duplicate_preventions: int
     audit_coverage: float | None
+    tier_measurement_failure_count: int | None = 0
 
 
 @dataclass(frozen=True, slots=True)

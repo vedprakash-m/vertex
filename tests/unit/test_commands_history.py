@@ -10,7 +10,8 @@ import pytest
 from typer.testing import CliRunner
 
 from cli import app
-from src.core.archive_store import ConfirmedIssueArchivePaths, write_confirmed_issue, write_skipped_issue
+from src.core.archive_store import ConfirmedIssueArchivePaths, write_skipped_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.incident_journal_store import append_incident_entry
 from src.core.models import Confidence
 from src.core.models import ConfirmedDimension, EditionType, RunManifest, RiskLevel, Snapshot, SnapshotItem

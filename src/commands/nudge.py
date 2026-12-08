@@ -34,6 +34,7 @@ from src.core.context_gap_store import append_context_gap; from src.core.ban_lis
 from src.core.edition_resolver import PROGRAMS_ROOT, get_legacy_nudge_output, get_nudge_paths, get_program_output_dir
 from src.core.eml_writer import build_eml_bytes, write_eml_atomic
 from src.core.exceptions import AuthError, ConfigError, QueryError, RenderError, StateError
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.jsonl_utils import append_jsonl_line
 from src.core.knowledge_store import load_program_knowledge
 from src.core.models import WorkItem
@@ -2289,13 +2290,14 @@ def _build_leadership_rollup(
 
 
 def _hygiene_template_environment(templates_root: Path) -> Environment:
-    return Environment(
+    environment = Environment(
         loader=FileSystemLoader(str(templates_root)),
         undefined=StrictUndefined,
         autoescape=select_autoescape(enabled_extensions=("html", "xml", "j2"), default_for_string=True),
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    return configure_jinja_environment(environment)
 
 
 def _render_full_hygiene_html(
