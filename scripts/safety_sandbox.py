@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Run one Vertex command against copied state in an external sandbox."""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Sequence
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxCopySpec:
+    run_root: Path
+    repo_root: Path
+    program_id: str
+    program_home: Path
+    fact_db: Path
+    knowledge_root: Path
+    edition_id: str
+    issue_number: int
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxLayout:
+    run_root: Path
+    programs_root: Path
+    program_home: Path
+    fact_db: Path
+    knowledge_root: Path
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryEntry:
+    kind: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectedChange:
+    path: str
+    kind: str
+    before_sha256: str | None
+    after_sha256: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxRunResult:
+    layout: SandboxLayout
+    command_started: bool
+    returncode: int
+    path_escapes: tuple[Path, ...]
+    protected_changes: tuple[ProtectedChange, ...]
+    stdout: str = ""
+    stderr: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return (
+            self.command_started
+            and self.returncode == 0
+            and not self.path_escapes
+            and not self.protected_changes
+        )
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _require_external_run_root(spec: SandboxCopySpec) -> None:
+    run_root = spec.run_root.resolve()
+    sources = (
+        spec.repo_root.resolve(),
+        spec.program_home.resolve(),
+        spec.fact_db.resolve(),
+        spec.knowledge_root.resolve(),
+    )
+    if any(run_root.is_relative_to(source) for source in sources):
+        raise ValueError("Sandbox run root must be outside the repository and copied state roots.")
+    if run_root.exists() and any(run_root.iterdir()):
+        raise ValueError("Sandbox run root must not exist or must be empty.")
+
+
+def prepare_sandbox(spec: SandboxCopySpec) -> SandboxLayout:
+    _require_external_run_root(spec)
+    if spec.issue_number < 1:
+        raise ValueError("Issue number must be a positive integer.")
+    program_home = spec.program_home.resolve()
+    fact_db = spec.fact_db.resolve()
+    knowledge_root = spec.knowledge_root.resolve()
+    if not program_home.is_dir():
+        raise ValueError("Program home must be an existing directory.")
+    if not fact_db.is_file():
+        raise ValueError("Fact database must be an existing file.")
+    if not knowledge_root.is_dir():
+        raise ValueError("Knowledge root must be an existing directory.")
+
+    run_root = spec.run_root.resolve()
+    programs_root = run_root / "programs"
+    copied_program_home = programs_root / spec.program_id
+    copied_fact_db = run_root / "vertex-db" / spec.program_id / "vertex.sqlite3"
+    copied_knowledge_root = run_root / "knowledge"
+
+    run_root.mkdir(parents=True, exist_ok=True)
+    copied_fact_db.parent.mkdir(parents=True)
+    shutil.copytree(program_home, copied_program_home)
+    shutil.copytree(knowledge_root, copied_knowledge_root)
+    shutil.copy2(fact_db, copied_fact_db)
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(f"{fact_db}{suffix}")
+        if sidecar.is_file():
+            shutil.copy2(sidecar, Path(f"{copied_fact_db}{suffix}"))
+    return SandboxLayout(
+        run_root=run_root,
+        programs_root=programs_root,
+        program_home=copied_program_home,
+        fact_db=copied_fact_db,
+        knowledge_root=copied_knowledge_root,
+    )
+
+
+def inventory_files(root: Path) -> dict[str, InventoryEntry]:
+    inventory: dict[str, InventoryEntry] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            target = os.readlink(path).encode("utf-8", errors="surrogateescape")
+            inventory[path.relative_to(root).as_posix()] = InventoryEntry(
+                kind="symlink",
+                sha256=hashlib.sha256(target).hexdigest(),
+                size=len(target),
+            )
+        elif path.is_file():
+            inventory[path.relative_to(root).as_posix()] = InventoryEntry(
+                kind="file",
+                sha256=_sha256(path),
+                size=path.stat().st_size,
+            )
+    return inventory
+
+
+def _resolve_sandbox_paths(
+    spec: SandboxCopySpec, layout: SandboxLayout
+) -> tuple[tuple[Path, ...], tuple[str, ...]]:
+    previous_programs_root = os.environ.get("VERTEX_PROGRAMS_ROOT")
+    previous_db_path = os.environ.get("VERTEX_DB_PATH")
+    os.environ["VERTEX_PROGRAMS_ROOT"] = str(layout.programs_root)
+    os.environ["VERTEX_DB_PATH"] = str(layout.fact_db)
+    try:
+        from src.core.edition_resolver import resolve_edition_paths
+        from src.core.reality_store import get_program_reality_db_path
+
+        resolved = resolve_edition_paths(spec.edition_id, programs_root=layout.programs_root)
+        if resolved is None:
+            raise ValueError(f"Edition is unavailable in the sandbox: {spec.edition_id}")
+        if resolved.program_id != spec.program_id:
+            raise ValueError("Resolved edition program does not match the copied program.")
+        fact_db = get_program_reality_db_path(
+            resolved.program_id,
+            programs_root=layout.programs_root,
+        )
+    finally:
+        if previous_programs_root is None:
+            os.environ.pop("VERTEX_PROGRAMS_ROOT", None)
+        else:
+            os.environ["VERTEX_PROGRAMS_ROOT"] = previous_programs_root
+        if previous_db_path is None:
+            os.environ.pop("VERTEX_DB_PATH", None)
+        else:
+            os.environ["VERTEX_DB_PATH"] = previous_db_path
+
+    issue_output = resolved.publications_dir / f"issue_{spec.issue_number:03d}"
+    resolved_paths = (
+        resolved.edition_path,
+        resolved.program_dir,
+        resolved.knowledge_dir,
+        layout.knowledge_root,
+        resolved.archive_dir,
+        resolved.publications_dir,
+        issue_output,
+        fact_db,
+        layout.run_root / "reports",
+    )
+    approved_pattern = f"{issue_output.relative_to(layout.run_root).as_posix()}/**"
+    return resolved_paths, (approved_pattern,)
+
+
+def _path_escapes(run_root: Path, paths: Sequence[Path]) -> tuple[Path, ...]:
+    root = run_root.resolve()
+    escaped: list[Path] = []
+    for path in paths:
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            escaped.append(resolved)
+    return tuple(escaped)
+
+
+def _is_allowed(path: str, patterns: Sequence[str]) -> bool:
+    return any(fnmatch.fnmatchcase(path, pattern.replace("\\", "/")) for pattern in patterns)
+
+
+def audit_inventory(
+    before: dict[str, InventoryEntry],
+    after: dict[str, InventoryEntry],
+    *,
+    allow_write_patterns: Sequence[str],
+) -> tuple[ProtectedChange, ...]:
+    changes: list[ProtectedChange] = []
+    for path in sorted(before.keys() | after.keys()):
+        previous = before.get(path)
+        current = after.get(path)
+        if previous == current or _is_allowed(path, allow_write_patterns):
+            continue
+        if previous is None:
+            kind = "created"
+        elif current is None:
+            kind = "deleted"
+        else:
+            kind = "modified"
+        changes.append(
+            ProtectedChange(
+                path=path,
+                kind=kind,
+                before_sha256=previous.sha256 if previous else None,
+                after_sha256=current.sha256 if current else None,
+            )
+        )
+    return tuple(changes)
+
+
+def run_sandbox(
+    spec: SandboxCopySpec,
+    *,
+    command: Sequence[str],
+    allow_write_patterns: Sequence[str] = (),
+    resolved_paths: Sequence[Path] = (),
+    cwd: Path | None = None,
+    environment: dict[str, str] | None = None,
+) -> SandboxRunResult:
+    if not command:
+        raise ValueError("Sandbox command must not be empty.")
+    layout = prepare_sandbox(spec)
+    paths, approved_patterns = _resolve_sandbox_paths(spec, layout)
+    escapes = _path_escapes(layout.run_root, (*paths, *resolved_paths))
+    if environment:
+        bound_paths = {
+            "VERTEX_PROGRAMS_ROOT": layout.programs_root.resolve(),
+            "VERTEX_DB_PATH": layout.fact_db.resolve(),
+        }
+        for key, expected in bound_paths.items():
+            raw = environment.get(key)
+            if raw is None:
+                continue
+            supplied = Path(raw).resolve()
+            if supplied != expected:
+                escapes = (*escapes, supplied)
+    if escapes:
+        return SandboxRunResult(
+            layout=layout,
+            command_started=False,
+            returncode=2,
+            path_escapes=escapes,
+            protected_changes=(),
+        )
+
+    before = inventory_files(layout.run_root)
+    child_environment = dict(os.environ)
+    if environment:
+        child_environment.update(environment)
+    child_environment.update(
+        VERTEX_PROGRAMS_ROOT=str(layout.programs_root),
+        VERTEX_DB_PATH=str(layout.fact_db),
+        PYTHONUTF8="1",
+    )
+    completed = subprocess.run(
+        list(command),
+        cwd=cwd,
+        env=child_environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    after = inventory_files(layout.run_root)
+    # Retain the parameter for callers while refusing to let it widen K-1.
+    del allow_write_patterns
+    changes = audit_inventory(before, after, allow_write_patterns=approved_patterns)
+    return SandboxRunResult(
+        layout=layout,
+        command_started=True,
+        returncode=completed.returncode,
+        path_escapes=(),
+        protected_changes=changes,
+        stdout=completed.stdout,
+        stderr=completed.stderr,
+    )
+
+
+def _result_json(result: SandboxRunResult) -> str:
+    return json.dumps(
+        {
+            "ok": result.ok,
+            "command_started": result.command_started,
+            "returncode": result.returncode,
+            "run_root": str(result.layout.run_root),
+            "programs_root": str(result.layout.programs_root),
+            "fact_db": str(result.layout.fact_db),
+            "knowledge_root": str(result.layout.knowledge_root),
+            "path_escapes": [str(path) for path in result.path_escapes],
+            "protected_changes": [asdict(change) for change in result.protected_changes],
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        },
+        indent=2,
+        sort_keys=True,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-root", required=True, type=Path)
+    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--program", required=True, dest="program_id")
+    parser.add_argument("--program-home", required=True, type=Path)
+    parser.add_argument("--fact-db", required=True, type=Path)
+    parser.add_argument("--knowledge-root", required=True, type=Path)
+    parser.add_argument("--edition", required=True, dest="edition_id")
+    parser.add_argument("--issue", required=True, type=int, dest="issue_number")
+    parser.add_argument("--allow-write", action="append", default=[], help=argparse.SUPPRESS)
+    parser.add_argument("--resolved-path", action="append", type=Path, default=[])
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    command = list(args.command)
+    if command[:1] == ["--"]:
+        command.pop(0)
+    if not command:
+        parser.error("a command is required after --")
+    spec = SandboxCopySpec(
+        run_root=args.run_root,
+        repo_root=args.repo_root,
+        program_id=args.program_id,
+        program_home=args.program_home,
+        fact_db=args.fact_db,
+        knowledge_root=args.knowledge_root,
+        edition_id=args.edition_id,
+        issue_number=args.issue_number,
+    )
+    result = run_sandbox(
+        spec,
+        command=command,
+        allow_write_patterns=args.allow_write,
+        resolved_paths=args.resolved_path,
+    )
+    print(_result_json(result))
+    if result.path_escapes:
+        return 2
+    if result.protected_changes or result.returncode:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
