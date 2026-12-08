@@ -136,6 +136,9 @@ def _write_platform_program(
                         "ado:",
                         "  organization: your-org",
                         "  project: One",
+                        "  area_paths: []",
+                        "  work_item_types: [Feature]",
+                        "  date_window_days: 14",
                         "communication_plan:",
                         f"  - edition: {edition_name}",
                         "    cadence: weekly",
@@ -4711,15 +4714,7 @@ def test_run_doctor_semantic_index_warns_when_dirty_and_stale(monkeypatch, repo_
         programs_root = reports_root.parent / "programs"
         reset_overrides_to_seed_state(reports_root)
 
-        program_path = programs_root / "acme" / "program.yaml"
-        program_document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
-        assert isinstance(program_document, dict)
-        ai_document = program_document.get("ai")
-        if not isinstance(ai_document, dict):
-                ai_document = {}
-        ai_document["semantic_index"] = True
-        program_document["ai"] = ai_document
-        program_path.write_text(yaml.safe_dump(program_document, sort_keys=False), encoding="utf-8")
+        monkeypatch.setattr("src.commands.doctor._semantic_index_enabled", lambda raw_program: True)
 
         semantic_archive_root = get_archive_root(EDITION_NAME, archive_root)
         semantic_archive_root.mkdir(parents=True, exist_ok=True)
