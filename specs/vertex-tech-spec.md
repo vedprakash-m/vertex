@@ -472,7 +472,7 @@ class Comment:
     created_date: datetime
     text: str
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class WorkItem:
     id: int; type: str; title: str; state: str
     assigned_to: str | None; assigned_to_email: str | None
@@ -483,9 +483,11 @@ class WorkItem:
     fetched_at: datetime
 ```
 
-`WorkItem` is a slotted mutable post-fetch value object. Its `list` and `dict`
-fields remain intentionally mutable to support enrichment after fetch; this is
-an explicit exemption from the default frozen-value-object convention.
+`WorkItem` is a frozen, slotted post-fetch value object. Its nested `list` and
+`dict` fields remain intentionally mutable to support enrichment after fetch;
+replacement of the containing object uses `dataclasses.replace(...)`. This
+preserves field-level immutability at the work-item boundary without claiming
+deep immutability of its nested containers.
 
 ### 2.3 Evidence & Attribution
 
@@ -612,10 +614,7 @@ class Signal:
     text: str                # 4000 chars for WorkIQ/M365-derived sources; 500 otherwise
     raw_ref: str | None      # Opaque source reference
     confidence: Confidence
-    metadata: SignalMetadata | None
-
-# Typed metadata discriminated by source:
-SignalMetadata = ADOFieldChangeMetadata | KustoMetadata | WorkIQMetadata | IcMMetadata | dict[str, Any]
+    metadata: dict[str, Any] | None
 
 @dataclass(frozen=True, slots=True)
 class SignalReviewDecision:
@@ -629,13 +628,8 @@ class SignalUsageMarker:
     issue_number: int
     edition_id: str
     manifest_id: str
-    confirmed_at: datetime
-    event_type: Literal["used_in_issue"] = "used_in_issue"
+    used_at: datetime
     record_type: Literal["usage_marker"] = "usage_marker"
-
-    @property
-    def used_at(self) -> datetime:
-        return self.confirmed_at
 
 @dataclass(frozen=True, slots=True)
 class TrajectoryPoint:
@@ -644,13 +638,15 @@ class TrajectoryPoint:
     area_path: str; tags: tuple[str, ...] = ()
 ```
 
-`signal_text_limit(source)` normalizes the runtime source with
-`strip().lower()` and selects 4000 for `workiq`, `workiq/email`,
-`workiq/teams`, `teams`, `m365/meeting_transcript`, `engms` or `sharepoint`;
-every other runtime source is limited to 500 characters. The persisted
-`reports/schemas/signal.schema.json` rule is literal and case-sensitive over
-the same canonical lowercase values, so persisted producers must emit those
-exact strings.
+`is_m365_source(source)` normalizes the runtime source with `source.lower()`
+and selects the three 4000-character namespaces `workiq`, `teams` and
+`transcript`: an exact match or a slash-delimited descendant
+(`<namespace>/...`) qualifies. Every other source is limited to 500
+characters, including `m365/meeting_transcript`, `calendar`, `email`,
+`engms`, `lt_deck` and `sharepoint`. The persisted
+`reports/schemas/signal.schema.json` rule matches the same exact-or-descendant
+namespace shape case-insensitively with an explicit character-class pattern.
+Both runtime and persisted validation reject text above the selected cap.
 `Signal.__post_init__` raises `ValueError` above the selected limit, and
 the schema applies the corresponding literal `if`/`then`/`else` constraint.
 PII scrubbing remains mandatory through the existing admission pipeline; the
@@ -1564,7 +1560,7 @@ def build_evidence(
 
 ```python
 _RISK_PRIORITY = {
-    HIGH: 5, MEDIUM: 4, UNKNOWN: 3,
+    BLOCKED: 6, HIGH: 5, MEDIUM: 4, UNKNOWN: 3,
     LOW: 2, DONE: 1,
 }
 
@@ -1603,8 +1599,8 @@ value      := "'" [^']* "'"
 ```
 
 **Derived risk:** `max(item.risk_level for matched_items)` using `_RISK_PRIORITY`
-ordering (High > Medium > Unknown > Low > Done); no matched items yields
-Unknown.
+ordering (Blocked > High > Medium > Unknown > Low > Done); no matched items
+yields Unknown.
 An unassessed matched peer prevents an assessed Low/Done subset from becoming
 the dimension verdict. Known High/Medium findings remain visible; counts and
 item identities retain the full matched set. Override application remains in
