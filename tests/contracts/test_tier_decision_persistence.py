@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -215,6 +216,65 @@ def test_durable_sink_failure_marks_run_health_degraded(
     finding = next(item for item in findings if item.finding_id == "reliability.tier_measurement.degraded")
     assert finding.status == "warn"
     assert "failure-run" in finding.detail
+
+
+def test_double_tier_health_persistence_failure_preserves_original_error_and_run_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.cockpit_builder import _build_reliability_summary
+
+    reset_recorded_decisions()
+    monkeypatch.setattr(
+        measurement_store,
+        "append_measurement",
+        Mock(side_effect=OSError("synthetic primary write failure")),
+    )
+    monkeypatch.setattr(
+        measurement_store,
+        "append_jsonl_line",
+        Mock(side_effect=RuntimeError("synthetic failure-store error")),
+    )
+    monkeypatch.setattr(
+        "src.core.alerts.append_or_suppress_alert",
+        Mock(side_effect=RuntimeError("synthetic alert error")),
+    )
+    sink = make_tier_decision_sink(
+        TierDecisionSinkConfig(
+            program_id="acme",
+            edition_id="acme_weekly",
+            run_id="double-failure-run",
+            execution_mode="enforce",
+            programs_root=tmp_path,
+        )
+    )
+    decision = TierDecision(
+        feature="test_feature",
+        tier=Tier.DETERMINISTIC,
+        outcome=RouteOutcome.DETERMINISTIC_HIT,
+        confidence=1.0,
+        frontier_called=False,
+        trace_id="double-failure-run",
+        recorded_at="2026-07-11T12:07:00+00:00",
+    )
+
+    with pytest.raises(OSError, match="synthetic primary write failure"):
+        sink(decision)
+
+    summary, findings = _build_reliability_summary(
+        "acme",
+        programs_root=tmp_path,
+        observed_at=datetime.now(timezone.utc),
+        events=(),
+    )
+
+    assert summary.tier_measurement_failure_count == 1
+    finding = next(
+        item
+        for item in findings
+        if item.finding_id == "reliability.tier_measurement.degraded"
+    )
+    assert "in-process" in finding.detail
+    assert "double-failure-run" in finding.detail
 
 
 def test_durable_sink_failure_excludes_surviving_row_from_efficiency(
