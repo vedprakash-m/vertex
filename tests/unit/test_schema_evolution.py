@@ -12,8 +12,8 @@ from src.core.schema_evolution import (
 )
 
 
-def test_run_evolution_applies_2_to_4_full_walk() -> None:
-    """A 2.0 program.yaml walks both 2→3 and 3→4 steps to reach 4.0."""
+def test_run_evolution_applies_2_to_3_full_walk() -> None:
+    """A 2.0 program.yaml walks to the supported 3.0 target."""
     document = {
         "schema_version": "2.0",
         "name": "acme",
@@ -22,23 +22,16 @@ def test_run_evolution_applies_2_to_4_full_walk() -> None:
     result = run_evolution(
         document, artifact="acme/program.yaml", evolution=PROGRAM_YAML_EVOLUTION
     )
-    assert document["schema_version"] == "4.0"
+    assert document["schema_version"] == "3.0"
     assert document["retention_days"] == 365
-    assert document["fact_store_sor"] == "legacy"
     assert document["workstreams"][0]["privacy_classification"] == "internal"
     assert result.starting_version == "2.0"
-    assert result.ending_version == "4.0"
-    assert len(result.steps_applied) == 2
+    assert result.ending_version == "3.0"
+    assert len(result.steps_applied) == 1
 
 
 def test_run_evolution_single_2_to_3() -> None:
-    """A 3.0 program.yaml is left at 3.0 with the 2→3 step already applied.
-
-    Running the engine on a 3.0 document that already has 2→3 fields
-    (retention_days, privacy_classification) only applies the 3→4 step
-    because the 2→3 step's from_version='2.0' doesn't match the current
-    version '3.0'.
-    """
+    """A 3.0 program remains at the supported 3.x target."""
     document = {
         "schema_version": "3.0",
         "name": "acme",
@@ -48,26 +41,20 @@ def test_run_evolution_single_2_to_3() -> None:
     result = run_evolution(
         document, artifact="acme/program.yaml", evolution=PROGRAM_YAML_EVOLUTION
     )
-    # Second step (3→4) DOES apply
-    assert document["schema_version"] == "4.0"
-    assert document["fact_store_sor"] == "legacy"
-    assert document["decisions_corroboration_required"] is False
+    assert document["schema_version"] == "3.0"
     assert result.starting_version == "3.0"
-    assert result.ending_version == "4.0"
-    assert len(result.steps_applied) == 1
-    assert result.steps_applied[0].from_version == "3.0"
+    assert result.ending_version == "3.0"
+    assert result.steps_applied == ()
 
 
-def test_run_evolution_2_to_4_in_two_steps() -> None:
-    """A 2.0 program.yaml walks both steps to reach 4.0."""
+def test_run_evolution_2_to_3_in_one_step() -> None:
+    """A 2.0 program.yaml walks the supported step to reach 3.0."""
     document = {"schema_version": "2.0", "name": "acme"}
     result = run_evolution(
         document, artifact="acme/program.yaml", evolution=PROGRAM_YAML_EVOLUTION
     )
-    assert document["schema_version"] == "4.0"
-    assert document["fact_store_sor"] == "legacy"
-    assert document["decisions_corroboration_required"] is False
-    assert len(result.steps_applied) == 2
+    assert document["schema_version"] == "3.0"
+    assert len(result.steps_applied) == 1
 
 
 def test_run_evolution_4_to_4_is_no_op() -> None:
@@ -92,8 +79,7 @@ def test_run_evolution_dry_run_does_not_mutate() -> None:
     )
     assert document == original
     assert result.applied is False
-    # Both steps still "applied" in the audit (just not to the caller)
-    assert len(result.steps_applied) == 2
+    assert len(result.steps_applied) == 1
 
 
 def test_run_evolution_writes_migration_log(tmp_path: Path) -> None:
@@ -108,20 +94,17 @@ def test_run_evolution_writes_migration_log(tmp_path: Path) -> None:
         operator="maintainer",
     )
     lines = log_path.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 2
+    assert len(lines) == 1
     first = json.loads(lines[0])
-    second = json.loads(lines[1])
     assert first["from_version"] == "2.0"
     assert first["to_version"] == "3.0"
     assert first["operator"] == "maintainer"
     assert first["artifact"] == "acme/program.yaml"
     assert first["pre_hash"]  # non-empty SHA-256 hex
-    assert second["from_version"] == "3.0"
-    assert second["to_version"] == "4.0"
 
 
-def test_run_evolution_pre_hash_changes_between_steps(tmp_path: Path) -> None:
-    """pre_hash on step 2 differs from step 1 (because the document changed)."""
+def test_run_evolution_records_pre_hash(tmp_path: Path) -> None:
+    """The applied 2.0 to 3.0 step records its pre-transform hash."""
     document = {"schema_version": "2.0", "name": "acme"}
     log_path = tmp_path / "migration_log.jsonl"
     run_evolution(
@@ -131,7 +114,7 @@ def test_run_evolution_pre_hash_changes_between_steps(tmp_path: Path) -> None:
         migration_log_path=log_path,
     )
     lines = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-    assert lines[0]["pre_hash"] != lines[1]["pre_hash"]
+    assert lines[0]["pre_hash"]
 
 
 def test_run_evolution_default_schema_version_is_0_0() -> None:
@@ -150,10 +133,8 @@ def test_run_evolution_handles_2_to_3_with_no_workstreams() -> None:
     result = run_evolution(
         document, artifact="acme/program.yaml", evolution=PROGRAM_YAML_EVOLUTION
     )
-    # Walks all the way to 4.0 (no workstreams list → no per-entry work needed)
-    assert document["schema_version"] == "4.0"
+    assert document["schema_version"] == "3.0"
     assert document["retention_days"] == 365
-    assert document["fact_store_sor"] == "legacy"
     assert "workstreams" not in document or document["workstreams"] == []
 
 

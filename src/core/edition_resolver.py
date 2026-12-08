@@ -903,11 +903,28 @@ def _parse_distribution(value: Any) -> DistributionConfig | None:
 
 
 def _parse_ado(value: Any) -> ADOConfig | None:
+    if value is None:
+        return None
     if not isinstance(value, dict):
-        return None
+        raise ConfigError("ado block must be a mapping.")
+    allowed = {
+        "organization",
+        "project",
+        "area_paths",
+        "work_item_types",
+        "excluded_states",
+        "date_window_days",
+        "api_timeout_seconds",
+        "proposal_ttl_hours",
+        "required_tags",
+    }
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ConfigError(f"ado block contains unknown keys: {', '.join(unknown)}.")
     required = ("organization", "project", "area_paths", "work_item_types", "date_window_days")
-    if any(key not in value for key in required):
-        return None
+    missing = [key for key in required if key not in value]
+    if missing:
+        raise ConfigError(f"ado block is incomplete; missing keys: {', '.join(missing)}.")
     return ADOConfig(
         organization=str(value["organization"]),
         project=str(value["project"]),
@@ -922,10 +939,26 @@ def _parse_ado(value: Any) -> ADOConfig | None:
 
 
 def _parse_ai(value: Any) -> AIConfig | None:
+    if value is None:
+        return None
     if not isinstance(value, dict):
-        return None
+        raise ConfigError("ai block must be a mapping.")
+    allowed = {
+        "enabled",
+        "budget_usd_per_run",
+        "budget_usd_per_feature",
+        "blurb_deployment",
+        "blurb_backup_deployment",
+        "exec_summary_deployment",
+        "exec_summary_backup_deployment",
+        "temperature",
+        "requests_per_minute",
+    }
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ConfigError(f"ai block contains unknown keys: {', '.join(unknown)}.")
     if "enabled" not in value:
-        return None
+        raise ConfigError("ai block is incomplete; missing key: enabled.")
     return AIConfig(
         enabled=bool(value.get("enabled", False)),
         budget_usd_per_run=float(value.get("budget_usd_per_run", 0.5)),
