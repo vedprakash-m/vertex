@@ -1625,7 +1625,7 @@ def test_report_cli_send_draft_surfaces_config_error_without_sending(
         ["report", "--edition", EDITION_NAME, "--send-draft"],
     )
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "Rendered draft contains a blocked editorial term." in result.output
     assert sent_messages == []
 

@@ -770,9 +770,7 @@ def report_command(
                 typer.echo(f"Draft email sent to {bundle.config.author.email}.")
             except (AuthError, ConfigError, QueryError, StateError) as error:
                 typer.echo(str(error))
-                raise typer.Exit(
-                    code=3 if isinstance(error, (AuthError, StateError)) else 2
-                )
+                raise typer.Exit(code=3)
 
     typer.echo(f"Draft issue {artifacts.issue_number:03d} generated for {edition}.")
     if artifacts.email_subject:
