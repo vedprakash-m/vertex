@@ -380,6 +380,73 @@ class ProgramFactWriteResult:
     action: str
 
 
+def promote_uncommitted_gather_signal_facts(
+    program_id: str,
+    *,
+    gather_run_id: str,
+    promoted_at: datetime,
+    programs_root: Path = PROGRAMS_ROOT,
+    db_root: Path | None = None,
+) -> tuple[ProgramFactWriteResult, ...]:
+    from src.core.gather_run_manifest import get_verified_committed_run_ids
+
+    committed_run_ids = get_verified_committed_run_ids(
+        program_id,
+        programs_root=programs_root,
+    )
+    if gather_run_id not in committed_run_ids:
+        return ()
+    store = ProgramFactStore(
+        program_id,
+        db_root=db_root if db_root is not None else _resolve_fact_db_root(programs_root),
+    )
+    snapshot = store.snapshot(as_of=promoted_at)
+    results: list[ProgramFactWriteResult] = []
+    for fact in snapshot.facts:
+        if fact.fact_type not in {"action.item", "decision.entry"}:
+            continue
+        if fact.gather_run_id is None or fact.gather_run_id in committed_run_ids:
+            continue
+        results.append(
+            store.append_fact(
+                ProgramFactInput(
+                    fact_type=fact.fact_type,
+                    entity_refs=fact.entity_refs,
+                    payload=fact.payload,
+                    scope=fact.scope,
+                    source_signal_ids=fact.source_signal_ids,
+                    confidence=fact.confidence,
+                    precedence=fact.precedence,
+                    review_state=fact.review_state,
+                    lifecycle_state=fact.lifecycle_state,
+                    valid_from=fact.valid_from,
+                    valid_until=fact.valid_until,
+                    projection_history=fact.projection_history,
+                    natural_key=fact.natural_key,
+                    created_by=fact.created_by,
+                    privacy_classification=fact.privacy_classification,
+                    accepted_by=fact.accepted_by,
+                    write_authority=fact.write_authority,
+                    domain_event_id=fact.domain_event_id,
+                    candidate_id=fact.candidate_id,
+                    source_document_key=fact.source_document_key,
+                    source_hash=fact.source_hash,
+                    evidence_ref=fact.evidence_ref,
+                    approval_event_id=fact.approval_event_id,
+                    source_event_id=fact.source_event_id,
+                    projector_version=fact.projector_version,
+                    extractor_version=fact.extractor_version,
+                    redaction_status=fact.redaction_status,
+                    retention_class=fact.retention_class,
+                    gather_run_id=gather_run_id,
+                ),
+                recorded_at=promoted_at,
+                committed_gather_run_ids=committed_run_ids,
+            )
+        )
+    return tuple(results)
+
+
 @dataclass(frozen=True, slots=True)
 class FactSourceDiagnostic:
     source: str

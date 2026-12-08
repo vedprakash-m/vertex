@@ -742,6 +742,14 @@ def commit_staging_run(
             run_id=committed.run_id,
             manifest_hash=committed_hash,
         )
+    from src.core.program_fact_store import promote_uncommitted_gather_signal_facts
+
+    promote_uncommitted_gather_signal_facts(
+        manifest.program_id,
+        gather_run_id=manifest.run_id,
+        promoted_at=finished_at,
+        programs_root=programs_root,
+    )
     return committed
 
 
