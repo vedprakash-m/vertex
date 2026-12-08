@@ -462,6 +462,7 @@ def report_command(
     lookback_range: int | None = typer.Option(None, "--range", min=2, help="Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted."),
     sections: list[str] | None = typer.Option(None, "--sections", help="Limit rendered detail sections to these section ids. Repeat or comma-separate values; ws:<id> is accepted."),
     stdout: bool = typer.Option(False, "--stdout", help="Emit compact JSON manifest to stdout."),
+    no_open: bool = typer.Option(False, "--no-open", help="Generate report outputs without opening the rendered HTML."),
     format: str = typer.Option("json", "--format", help="Stdout payload format: json, html, or md."),
     verbose: bool = typer.Option(False, "--verbose", help="Include evidence packet details in --stdout json output."),
     write_overrides: bool = typer.Option(False, "--write-overrides", hidden=True),
@@ -584,7 +585,7 @@ def report_command(
             reports_root=reports_root,
             archive_root=archive_root,
             programs_root=programs_root,
-            open_browser=not stdout,
+            open_browser=not stdout and not no_open,
             show_progress=not stdout,
             trace_logger=trace_logger,
             correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
@@ -767,7 +768,7 @@ def report_command(
                     typer.echo(msg)
                 _build_draft_email_sender()(_build_draft_email_message(bundle, artifacts))
                 typer.echo(f"Draft email sent to {bundle.config.author.email}.")
-            except (AuthError, QueryError, StateError) as error:
+            except (AuthError, ConfigError, QueryError, StateError) as error:
                 typer.echo(str(error))
                 raise typer.Exit(code=3)
 
