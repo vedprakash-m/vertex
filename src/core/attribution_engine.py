@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -13,7 +14,16 @@ def build_inline_citations(
     ado_base_url: str = "https://dev.azure.com/workitems",
     max_inline: int = 5,
 ) -> tuple[Citation, ...]:
-    return _build_citations(items, evidence_by_item, ado_base_url, AttributionTier.TIER1)[:max_inline]
+    citations = _build_citations(items, evidence_by_item, ado_base_url, AttributionTier.TIER1)
+    visible = citations[:max_inline]
+    if len(citations) <= len(visible) or not visible:
+        return visible
+    overflow_count = len(citations) - len(visible)
+    overflow_marker = replace(
+        visible[-1],
+        label=f"{visible[-1].display_label} +{overflow_count} more",
+    )
+    return (*visible[:-1], overflow_marker)
 
 
 def build_section_citations(
