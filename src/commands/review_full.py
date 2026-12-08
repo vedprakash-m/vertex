@@ -68,6 +68,7 @@ from src.core.milestone_engine import (
 from src.core.models import Confidence, DeltaKind, DimensionRisk, EditionType, EvidencePacket, ItemDelta, ReviewSection, ReviewState, ReviewStatus
 from src.core.models import ScorecardEvidencePacket, WorkItem
 from src.core.models_v2 import ActionItem, ActionStatus, Assumption, AssumptionStatus, ClaimEntry, DecisionAsk, DecisionEntry, DecisionStatus, Dependency, DependencyScheduleStatus, LeadershipReader, Milestone, MilestoneAssessment, MilestoneStatus, PersonDirectory, Signal
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.narrative_store import load_narratives
 from src.core.overrides_store import _resolve_artifact_edition, load_overrides
 from src.core.program_fact_store import (
@@ -658,6 +659,10 @@ def _write_section_review_adaptive_cards(
             issue_number=issue_number,
             section=section,
             review_html_url=review_html_url,
+        )
+        assert_bundle_rendered_artifacts_clean(
+            {"adaptive_card_section_review": json.dumps(payload, sort_keys=True)},
+            bundle,
         )
         if sender is not None:
             sender(section.section_id, payload)

@@ -5,6 +5,7 @@ from enum import Enum
 import re
 
 from src.core.config_loader import EditorialRules
+from src.core.exceptions import ConfigError
 from src.core.persona_models import StructuralRuleViolation
 from src.core.scope_resolver import ScopeResolver
 
@@ -107,6 +108,49 @@ def find_ban_list_violations(
                     )
                 )
     return tuple(violations)
+
+
+def assert_rendered_artifacts_clean(
+    rendered_strings: dict[str, str],
+    editorial_rules: EditorialRules,
+    program_banned_phrases: tuple[str, ...] = (),
+    profile: PolicyProfile = PolicyProfile.STANDARD,
+    location_profiles: dict[str, PolicyProfile] | None = None,
+) -> None:
+    violations = find_ban_list_violations(
+        rendered_strings,
+        editorial_rules,
+        program_banned_phrases=program_banned_phrases,
+        profile=profile,
+        location_profiles=location_profiles,
+    )
+    if not violations:
+        return
+    locations = ", ".join(sorted({violation.location for violation in violations}, key=str.lower))
+    phrases = ", ".join(sorted({violation.phrase for violation in violations}, key=str.lower))
+    raise ConfigError(
+        f"Rendered artifact blocked by editorial rules: locations [{locations}], banned terms [{phrases}]"
+    )
+
+
+def assert_bundle_rendered_artifacts_clean(
+    rendered_strings: dict[str, str],
+    bundle: object,
+) -> None:
+    editorial_rules = getattr(bundle, "editorial_rules", None)
+    if editorial_rules is not None:
+        assert_rendered_artifacts_clean(rendered_strings, editorial_rules)
+
+
+def assert_rendered_artifacts_clean_for_program(
+    rendered_strings: dict[str, str],
+    program_id: str,
+    programs_root: object,
+) -> None:
+    from src.core.config_loader import load_program_editorial_rules
+
+    editorial_rules = load_program_editorial_rules(program_id, programs_root=programs_root)
+    assert_rendered_artifacts_clean(rendered_strings, editorial_rules)
 
 
 def find_structural_rule_violations(
