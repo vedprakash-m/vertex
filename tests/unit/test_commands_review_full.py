@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import asdict, replace
 import json
 import pytest
@@ -588,7 +589,7 @@ def test_build_context_rows_prefers_higher_signal_class_over_newer_status() -> N
 
 def _write_confirmed_issue(archive_root: Path, *, issue_number: int, markdown_body: str) -> None:
     as_of = datetime(2026, 5, 5, 9, 0, tzinfo=timezone.utc)
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition=EDITION_NAME,
         issue_number=issue_number,
         snapshot=Snapshot(
@@ -1686,7 +1687,7 @@ def test_generate_review_full_renders_forecast_why_lines(repo_root: Path, tmp_pa
 
     for issue_number in range(1, 5):
         as_of = datetime(2026, 4, issue_number, 18, 0, tzinfo=timezone.utc)
-        archive_store.write_confirmed_issue(
+        write_confirmed_issue_fixture(
             edition=EDITION_NAME,
             issue_number=issue_number,
             snapshot=_lookback_snapshot(
@@ -2334,7 +2335,7 @@ def test_generate_review_full_v2_renders_open_claims_and_asks(repo_root: Path, t
         ),
         encoding="utf-8",
     )
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition="acme_weekly",
         issue_number=1,
         snapshot=_lookback_snapshot(

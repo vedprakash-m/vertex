@@ -31,7 +31,8 @@ from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
 from src.commands.report import generate_report_draft, generate_report_draft_v2
 from src.core.action_tracker import append_action
 from src.core.assumption_tracker import save_assumptions
-from src.core.archive_store import write_confirmed_issue, write_skipped_issue
+from src.core.archive_store import write_skipped_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.claim_tracker import append_claim_entry, append_claim_status_update, append_decision_ask
 from src.core.config_loader import load_report_bundle
 from src.core import continuation_contract as continuation_contract_module
