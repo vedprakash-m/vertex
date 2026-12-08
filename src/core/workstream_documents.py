@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.edition_resolver import (
     PROGRAMS_ROOT,
     _optional_date,
@@ -136,16 +137,6 @@ def _sync_workstream_facts(
             ),
             recorded_at=sync_time,
         )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _parse_workstreams(raw_workstreams: dict[str, Any], path: Path) -> tuple[Workstream, ...]:

@@ -47,10 +47,10 @@ def test_upgrade_state_dry_run_reports_steps_and_writes_no_migration_log(tmp_pat
     )
 
     assert result.exit_code == 0
-    # 2.0 → 3.0 → 4.0 is two steps; the engine plans both in dry-run mode.
+    # 2.0 → 3.0 is the supported evolution.
     assert "2.0" in result.stdout
-    assert "4.0" in result.stdout
-    assert "steps=2" in result.stdout
+    assert "3.0" in result.stdout
+    assert "steps=1" in result.stdout
     assert "dry-run" in result.stdout
     # Dry-run must not touch disk.
     assert not (programs_root / "acme" / "migration_log.jsonl").exists()
@@ -70,33 +70,28 @@ def test_upgrade_state_apply_walks_2_to_4_and_writes_one_log_line_per_step(tmp_p
 
     assert result.exit_code == 0
     assert "2.0" in result.stdout
-    assert "4.0" in result.stdout
-    assert "steps=2" in result.stdout
+    assert "3.0" in result.stdout
+    assert "steps=1" in result.stdout
     assert "mode=apply" in result.stdout
 
-    # program.yaml persisted at 4.0 with the 3.0→4.0 additions.
+    # program.yaml persists at the supported 3.x target.
     rewritten = yaml.safe_load((programs_root / "acme" / "program.yaml").read_text(encoding="utf-8"))
-    assert rewritten["schema_version"] == "4.0"
+    assert rewritten["schema_version"] == "3.0"
     assert rewritten["retention_days"] == 365
-    assert rewritten["fact_store_sor"] == "legacy"
-    assert rewritten["decisions_corroboration_required"] is False
-
-    # One migration_log.jsonl line per applied step (2 steps).
+    # One migration_log.jsonl line per applied step.
     log_lines = _migration_log_lines(programs_root, "acme")
-    assert len(log_lines) == 2
+    assert len(log_lines) == 1
     import json
 
     first = json.loads(log_lines[0])
-    second = json.loads(log_lines[1])
     assert first["from_version"] == "2.0" and first["to_version"] == "3.0"
-    assert second["from_version"] == "3.0" and second["to_version"] == "4.0"
     assert first["artifact"] == "program_yaml"
     assert first["operator"] == "vertex.admin"
 
 
-def test_upgrade_state_is_noop_for_program_already_at_4(tmp_path: Path) -> None:
+def test_upgrade_state_is_noop_for_program_already_at_3(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
-    _stage_program(programs_root, "acme", "4.0")
+    _stage_program(programs_root, "acme", "3.0")
 
     result = runner.invoke(
         app,
@@ -105,9 +100,9 @@ def test_upgrade_state_is_noop_for_program_already_at_4(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert "steps=0" in result.stdout
-    assert "4.0" in result.stdout
+    assert "3.0" in result.stdout
     # No migration log rows are emitted when nothing evolves.
     assert _migration_log_lines(programs_root, "acme") == []
     # program.yaml unchanged.
     rewritten = yaml.safe_load((programs_root / "acme" / "program.yaml").read_text(encoding="utf-8"))
-    assert rewritten["schema_version"] == "4.0"
+    assert rewritten["schema_version"] == "3.0"

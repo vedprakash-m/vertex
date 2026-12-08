@@ -15,6 +15,11 @@ candidates proceed through Workflow C (fact discovery via triage), but
 promotion until the registry gains a SharePoint ``SourceRefKind`` + promotion
 branch.
 
+**OC-5 admission gate.** Raw SharePoint content is never normalized or
+chunked until an injected admission scanner reports passed malware, DLP and
+privacy checks. Missing, unavailable, malformed or failed scan evidence keeps
+the item metadata-only; denied checks return a typed ``Forbidden`` result.
+
 **P2 operator-gated.** Requires ``Files.Read.All`` / ``Sites.Read.All`` consent
 (RV-S1-SHAREPOINT). Returns ``Unsupported`` with the spike reference until
 consent is granted.
@@ -31,7 +36,13 @@ from typing import Any, Protocol
 from src.core.rev.entity_types import EntityType
 from src.core.rev.identity import CanonicalItemIdentity
 from src.core.rev.normalizer import normalize
-from src.core.rev.ports import EnumeratedCandidate, HydratedContent
+from src.core.rev.ports import (
+    EnumeratedCandidate,
+    EvidenceAdmissionDecision,
+    EvidenceAdmissionScanner,
+    EvidenceAdmissionStatus,
+    HydratedContent,
+)
 from src.core.rev.privacy import run_local_checks
 from src.core.rev.result import (
     Forbidden,
@@ -260,9 +271,12 @@ class SharePointHydrator:
         self,
         client: Any,    # RevSharePointClient | FakeRevSharePointClient
         context: SharePointContext,
+        *,
+        admission_scanner: EvidenceAdmissionScanner | None = None,
     ) -> None:
         self._client = client
         self._context = context
+        self._admission_scanner = admission_scanner
 
     def hydrate(
         self,
@@ -379,6 +393,37 @@ class SharePointHydrator:
                 content=content,
             )
 
+        admission_result = self._admission_scan(
+            content.data,
+            candidate=candidate,
+            item=item,
+            retrieved=content,
+            correlation_id=correlation_id,
+        )
+        if isinstance(admission_result, Forbidden):
+            return admission_result
+        if isinstance(admission_result, Incomplete):
+            return self._metadata_only_fallback(
+                candidate,
+                correlation_id,
+                reason=admission_result.reason,
+                item=item,
+                content=content,
+                admission=admission_result.value,
+            )
+        if not isinstance(admission_result, Success) or not isinstance(
+            admission_result.value, EvidenceAdmissionDecision
+        ):
+            return self._metadata_only_fallback(
+                candidate,
+                correlation_id,
+                reason="admission_scan_unavailable",
+                item=item,
+                content=content,
+                admission=self._unavailable_admission(),
+            )
+        admission = admission_result.value
+
         try:
             text = content.data.decode("utf-8", errors="replace")
         except Exception as exc:
@@ -389,6 +434,7 @@ class SharePointHydrator:
                 reason="decode_error",
                 item=item,
                 content=content,
+                admission=admission,
             )
 
         # Privacy gate.
@@ -409,6 +455,7 @@ class SharePointHydrator:
                 reason=local.reason or "local_check_failed",
                 item=item,
                 content=content,
+                admission=admission,
             )
 
         is_html = item.mime_type == "text/html"
@@ -422,7 +469,12 @@ class SharePointHydrator:
             immutable_id=None,   # SharePoint: no Outlook ImmutableId
             etag=item.etag or None,
         )
-        route_meta = self._route_metadata(candidate, item, content=content)
+        route_meta = self._route_metadata(
+            candidate,
+            item,
+            content=content,
+            admission=admission,
+        )
         route_meta["rung"] = RUNG_FILE_CONTENT
         return Success(
             HydratedContent(
@@ -468,6 +520,89 @@ class SharePointHydrator:
             )
         )
 
+    def _admission_scan(
+        self,
+        content_bytes: bytes,
+        *,
+        candidate: EnumeratedCandidate,
+        item: GraphDriveItem,
+        retrieved: GraphDriveItemContent,
+        correlation_id: str,
+    ) -> PortResult[EvidenceAdmissionDecision]:
+        scanner = self._admission_scanner
+        if scanner is None:
+            return Incomplete(
+                self._unavailable_admission(),
+                reason="admission_scan_unavailable",
+            )
+        scan_metadata = self._route_metadata(
+            candidate,
+            item,
+            content=retrieved,
+        )
+        scan_metadata.pop("admission", None)
+        try:
+            result = scanner.scan(
+                content_bytes,
+                source_type=self.entity_type,
+                source_id=item.item_id,
+                mime_type=item.mime_type,
+                route_metadata=scan_metadata,
+                correlation_id=correlation_id,
+            )
+        except Exception as exc:
+            log.warning(
+                "rev.sharepoint.admission scanner_error scanner=%s error=%s",
+                type(scanner).__name__,
+                type(exc).__name__,
+            )
+            return Incomplete(
+                self._unavailable_admission(scanner_id=type(scanner).__name__),
+                reason="admission_scan_error",
+            )
+        if isinstance(result, Forbidden):
+            return Forbidden(
+                scope="content_admission",
+                reason="admission_scan_denied",
+            )
+        if isinstance(result, (Incomplete, RateLimited, Unsupported)):
+            return Incomplete(
+                self._unavailable_admission(scanner_id=type(scanner).__name__),
+                reason="admission_scan_unavailable",
+            )
+        if not isinstance(result, Success) or not isinstance(
+            result.value, EvidenceAdmissionDecision
+        ):
+            return Incomplete(
+                self._unavailable_admission(scanner_id=type(scanner).__name__),
+                reason="admission_scan_unavailable",
+            )
+        decision = result.value
+        if decision.denied:
+            return Forbidden(
+                scope="content_admission",
+                reason="admission_scan_denied",
+            )
+        if not decision.admitted:
+            return Incomplete(
+                decision,
+                reason="admission_scan_unavailable",
+            )
+        return result
+
+    @staticmethod
+    def _unavailable_admission(
+        *,
+        scanner_id: str = "unconfigured",
+    ) -> EvidenceAdmissionDecision:
+        return EvidenceAdmissionDecision(
+            scanner_id=scanner_id,
+            policy_version="",
+            malware=EvidenceAdmissionStatus.UNAVAILABLE,
+            dlp=EvidenceAdmissionStatus.UNAVAILABLE,
+            privacy=EvidenceAdmissionStatus.UNAVAILABLE,
+        )
+
     def _metadata_only_fallback(
         self,
         candidate: EnumeratedCandidate,
@@ -476,6 +611,7 @@ class SharePointHydrator:
         reason: str,
         item: GraphDriveItem | None = None,
         content: GraphDriveItemContent | None = None,
+        admission: EvidenceAdmissionDecision | None = None,
     ) -> PortResult[HydratedContent]:
         log.warning("rev.sharepoint.hydrate metadata_only cid=%s reason=%s", correlation_id, reason)
         return Success(
@@ -485,6 +621,7 @@ class SharePointHydrator:
                 reason=reason,
                 item=item,
                 content=content,
+                admission=admission,
             )
         )
 
@@ -496,6 +633,7 @@ class SharePointHydrator:
         reason: str,
         item: GraphDriveItem | None = None,
         content: GraphDriveItemContent | None = None,
+        admission: EvidenceAdmissionDecision | None = None,
     ) -> Incomplete[HydratedContent]:
         return Incomplete(
             self._metadata_only_content(
@@ -504,6 +642,7 @@ class SharePointHydrator:
                 reason=reason,
                 item=item,
                 content=content,
+                admission=admission,
             ),
             reason=reason,
         )
@@ -516,6 +655,7 @@ class SharePointHydrator:
         reason: str,
         item: GraphDriveItem | None = None,
         content: GraphDriveItemContent | None = None,
+        admission: EvidenceAdmissionDecision | None = None,
     ) -> HydratedContent:
         drive_id = (
             item.drive_id
@@ -532,13 +672,18 @@ class SharePointHydrator:
         )
         name = item.name if item is not None else str(candidate.partial_metadata.get("name", ""))
         norm = normalize(name, is_html=False, source_type=self.entity_type)
-        route_metadata = self._route_metadata(candidate, item, content=content)
+        route_metadata = self._route_metadata(
+            candidate,
+            item,
+            content=content,
+            admission=admission,
+        )
         route_metadata["fallback_reason"] = reason
         return HydratedContent(
             identity=identity,
             canonical_text=norm.canonical_text,
             normalized_source_hash=norm.normalized_source_hash,
-            chunks=norm.chunks,
+            chunks=(),
             route_metadata=route_metadata,
             hydration_rung=RUNG_METADATA_ONLY,
             metadata_only=True,
@@ -552,6 +697,7 @@ class SharePointHydrator:
         item: GraphDriveItem | None,
         *,
         content: GraphDriveItemContent | None = None,
+        admission: EvidenceAdmissionDecision | None = None,
     ) -> dict[str, Any]:
         partial = candidate.partial_metadata
         acl = item.acl if item is not None else tuple(partial.get("acl") or ())
@@ -577,6 +723,38 @@ class SharePointHydrator:
             "content_complete": content.complete if content is not None else False,
             "content_etag": content.etag if content is not None else "",
             "content_version": content.version if content is not None else "",
+            "admission": self._admission_metadata(admission),
+        }
+
+    @staticmethod
+    def _admission_metadata(
+        admission: EvidenceAdmissionDecision | None,
+    ) -> dict[str, str]:
+        if admission is None:
+            decision = EvidenceAdmissionDecision(
+                scanner_id="unconfigured",
+                policy_version="",
+                malware=EvidenceAdmissionStatus.UNAVAILABLE,
+                dlp=EvidenceAdmissionStatus.UNAVAILABLE,
+                privacy=EvidenceAdmissionStatus.UNAVAILABLE,
+            )
+        else:
+            decision = admission
+        return {
+            "status": (
+                EvidenceAdmissionStatus.PASSED.value
+                if decision.admitted
+                else (
+                    EvidenceAdmissionStatus.DENIED.value
+                    if decision.denied
+                    else EvidenceAdmissionStatus.UNAVAILABLE.value
+                )
+            ),
+            "scanner_id": decision.scanner_id,
+            "policy_version": decision.policy_version,
+            "malware": decision.malware.value,
+            "dlp": decision.dlp.value,
+            "privacy": decision.privacy.value,
         }
 
 

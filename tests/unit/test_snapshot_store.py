@@ -31,6 +31,7 @@ def _build_snapshot(issue_number: int = 7) -> Snapshot:
                 target_date=date(2026, 6, 30),
                 risk_level=RiskLevel.MEDIUM,
                 tags=["acme", "readiness"],
+                changed_date=datetime(2026, 5, 4, 10, 15, tzinfo=timezone.utc),
             ),
         ),
         scorecards=(
@@ -63,8 +64,10 @@ def test_write_confirmed_stages_then_promotes_snapshot(tmp_path: Path) -> None:
     assert payload["issue_number"] == 7
     assert payload["edition_type"] == "detailed"
     assert payload["items"][0]["risk_level"] == "medium"
+    assert payload["items"][0]["changed_date"] == "2026-05-04T10:15:00+00:00"
     assert restored.scorecards[0].scorecard_name == "Acme Readiness"
     assert restored.items[0].target_date == date(2026, 6, 30)
+    assert restored.items[0].changed_date == datetime(2026, 5, 4, 10, 15, tzinfo=timezone.utc)
 
 
 def test_write_confirmed_refuses_orphaned_staging_directory(tmp_path: Path) -> None:

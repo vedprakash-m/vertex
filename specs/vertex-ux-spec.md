@@ -152,11 +152,12 @@ The canonical source is `src/core/jinja_filters.py → RISK_COLORS`. These are t
 
 | Level | Background | Foreground | Border | Icon | Label |
 |-------|-----------|-----------|--------|------|-------|
+| **Blocked** | `#C00000` | `#FFFFFF` | `#FFFFFF` | 🔴 | "Blocked" |
 | **High** | `#E97132` | `#FFFFFF` | `#FFFFFF` | 🔴 | "High" |
 | **Medium** | `#FFE699` | `#000000` | `#BF8F00` | 🟡 | "Medium" |
 | **Low** | `#B4E5A2` | `#000000` | `#4EA72E` | 🟢 | "Low" |
 | **Done** | `#4EA72E` | `#FFFFFF` | `#FFFFFF` | ✅ | "Done" |
-| **Unknown / Blocked** | `#C00000` | `#FFFFFF` | `#FFFFFF` | ⚪ | "Needs Input" |
+| **Unknown** | `#C00000` | `#FFFFFF` | `#FFFFFF` | ⚪ | "Needs Input" |
 
 ADO item risk labels use one shared normalization policy across hydration,
 report/gather/freshness, children and history. Terminal items show Done;
@@ -303,11 +304,11 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 
 | State | Condition | Banner BG | Banner FG |
 |-------|-----------|----------|----------|
-| HEALTHY | high=0, medium=0, low+done=total, total>0 | `#D1FAE5` | `#047857` |
-| CRITICAL | high≥3 | `#FEE2E2` | `#B91C1C` |
-| AT RISK | high>0 | `#FEF3C7` | `#92400E` |
-| ON TRACK | medium>0 | `#FEF3C7` | `#92400E` |
-| NEEDS INPUT | else | `#F3F4F6` | `#4B5563` |
+| HEALTHY | high=0, medium=0, low+done=total, total>0 | `#B4E5A2` | `#000000` |
+| CRITICAL | high≥3 or overall risk is Blocked | `#C00000` | `#FFFFFF` |
+| AT RISK | high>0 or overall risk is High | `#E97132` | `#000000` |
+| ON TRACK | medium>0 or overall risk is Medium | `#BF8F00` | `#000000` |
+| NEEDS INPUT | else | `#BFBFBF` | `#000000` |
 
 **Banner structure:**
 - **State label:** 12px/700, uppercase with 0.05em letter-spacing
@@ -320,10 +321,10 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 
 | Tile | Background | Foreground |
 |------|-----------|-----------|
-| High | `#FEE2E2` | `#B91C1C` |
-| Medium | `#FEF3C7` | `#92400E` |
-| Low | `#D1FAE5` | `#047857` |
-| Done | `#F3F4F6` | `#4B5563` |
+| High | `#C00000` | `#FFFFFF` |
+| Medium | `#BF8F00` | `#000000` |
+| Low | `#B4E5A2` | `#000000` |
+| Done | `#4EA72E` | `#000000` |
 
 Tile label: 11px/700. Tile number: 18px/700. Border: `1px solid #E5E7EB`.
 
@@ -448,13 +449,14 @@ Input instead of disappearing from scorecards and health totals. Explicit
 scorecard hides and effective composition retain their rules. Existing linked
 dimension presentation is unchanged; no new linked exclusion is introduced.
 
-| Risk | Background | Text | Left Border |
+| Risk | Background | Text | Top Border |
 |------|-----------|------|------------|
-| High | `#FEE2E2` | `#991B1B` | 2px `#991B1B` (row mode) |
-| Medium | `#FEF3C7` | `#92400E` | — |
-| Low | `#D1FAE5` | `#065F46` | — |
-| Done | `#DBEAFE` | `#1E40AF` | — |
-| ❓ Needs Input | `#F3F4F6` | `#4B5563` | — |
+| Blocked | `#C00000` | `#FFFFFF` | `#FFFFFF` |
+| High | `#E97132` | `#000000` | `#FFFFFF` |
+| Medium | `#FFE699` | `#000000` | `#BF8F00` |
+| Low | `#B4E5A2` | `#000000` | `#4EA72E` |
+| Done | `#4EA72E` | `#000000` | `#FFFFFF` |
+| ❓ Needs Input | `#C00000` | `#FFFFFF` | `#FFFFFF` |
 
 **DFD governance annotation:** When `GovernanceState.dfd_date` is set, append a governance badge to the scorecard header row: imminent (<14 days) → red `#A4262C` `DFD: <date>`; near (<30 days) → amber `#BC7C00`; far (≥30 days) → slate `#605E5C`. No badge when `dfd_date` is absent. Badge renders as a `<span>` inline after the edition header text, font-weight 600, 10px.
 
@@ -776,13 +778,12 @@ The narrative archetype (`archetypes/narrative.j2`) is used by Platform and simi
 
 ### 6.1 Assembly Order
 
-1. Navigation Bar
-2. Health Banner
-3. Top 3 Now (conditional)
-4. What Changed (conditional)
-5. Kusto Sections (loop)
-6. Workstream Deep Dives (loop — flat list, not section dispatch)
-7. Executive Summary
+1. Health Banner
+2. Top 3 Now (conditional)
+3. What Changed (conditional)
+4. Kusto Sections (loop)
+5. Workstream Deep Dives (loop — flat list, not section dispatch)
+6. Executive Summary
 
 ### 6.2 Differences from Detailed
 
@@ -1844,29 +1845,19 @@ No generated dark-mode CSS (Outlook Desktop ignores it). Design relies on:
 
 ## §16 Mobile Responsiveness
 
-### 16.1 Breakpoint
+Email renders use fluid width with no breakpoint-specific layout and no media
+queries. The outer table remains bounded by 680px, the content area by 640px,
+and both use percentage widths so supported clients scale them down naturally.
+Text, links and metadata wrap in place; fixed-width columns are reserved for
+small tokens and counts.
 
-≤480px triggers mobile adaptations. Note: Outlook ignores media queries, so mobile optimization is best-effort for web/OWA clients.
-
-### 16.2 Health Banner
-
-Title + metadata stack vertically. Read time / edition type on separate line.
-
-### 16.3 Scorecard
-
-**Hidden columns:** Trend (merged into Risk cell as 2nd line), Items count, ADO link column.
-**Shown only:** Dimension name + Risk level + Delta.
-**Dimension name truncation:** Ellipsis at 18 characters.
-**Per-row ADO links replaced by section-level link.**
-
-### 16.4 Workstream Tables → Card Stack
-
-- Cards: `1px border, 8px padding, 8px gap`
-- Each card: title (bold) → owner + risk icon + ETA on one line → ADO link
-
-### 16.5 Navigation Bar
-
-Horizontal scroll with `-webkit-overflow-scrolling: touch`.
+Health banners and scorecards preserve their table structure at every width.
+Narrow scorecards use the existing row-fallback mode rather than hiding risk,
+trend or evidence columns. Workstream content remains table-based in email;
+Teams and other native text surfaces use their own non-table rendering.
+Navigation labels wrap to the next line instead of relying on horizontal
+scrolling. Outlook reading-pane behavior remains constrained by its table
+layout, and no unsupported responsive CSS is required.
 
 ---
 
@@ -2047,7 +2038,7 @@ Pass condition: the HTML render opens safely from a local file with no external 
 
 | Partial | File | Used By |
 |---------|------|---------|
-| Navigation Bar | `partials/nav_bar.j2` | detailed, narrative, lookback |
+| Navigation Bar | `partials/nav_bar.j2` | detailed, lookback |
 | Health Banner | `partials/health_banner.j2` | detailed, narrative, lookback, teams |
 | Top 3 Now | `partials/top_3_now.j2` | detailed, narrative, lookback, teams |
 | What Changed | `partials/what_changed.j2` | detailed, narrative, lookback, teams |
@@ -2076,8 +2067,8 @@ Pass condition: the HTML render opens safely from a local file with no external 
 
 | Filter | Returns | Example |
 |--------|---------|---------|
-| `risk_bg(level)` | Background hex | `"high" → "#FEE2E2"` |
-| `risk_fg(level)` | Foreground hex | `"high" → "#991B1B"` |
+| `risk_bg(level)` | Background hex | `"high" → "#E97132"` |
+| `risk_fg(level)` | Foreground hex | `"high" → "#000000"` |
 | `risk_icon(level)` | Emoji | `"high" → "🔴"` |
 | `risk_label(level)` | Human label | `"high" → "High"` |
 | `risk_short_label(level)` | Short label | `"high" → "H"` |
@@ -2103,7 +2094,7 @@ Prevents namespace collision when ADO risk labels and Vertex risk labels appear 
 | Namespace | Labels | Visual Treatment |
 |-----------|--------|-----------------|
 | Program Health | Healthy · At Risk · Critical · On Track · Needs Input | Banner background color |
-| Scorecard Risk | Low · Medium · High · Done · ❓ Needs Input | Colored risk chip (pill) |
+| Scorecard Risk | Blocked · Low · Medium · High · Done · ❓ Needs Input | Colored risk chip (pill) |
 | ADO State | On Track · At Risk · Off Track · Not Started · Closed | Italic text, no background |
 | Freshness Severity | Block · Warn · Info · Bad Fresh | Severity icons (🛑⚠⏰⚡) |
 | Review Status | Pending · Sent · Approved · Changes Requested · Rejected | Status emoji (⏳📤✅✏️❌) |

@@ -69,34 +69,10 @@ from src.core.workstream_association_store import WorkstreamAssociationRecord, r
 from src.core.workstream_documents import _parse_workstreams
 from src.core.workspace_paths import PROGRAMS_ROOT
 from src.core.workspace_lease import cooperative_capture_fence
+from src.core.fact_db_root import _resolve_fact_db_root
 
 
 _LOG = logging.getLogger(__name__)
-
-
-def _resolve_fact_db_root(programs_root: Path | None) -> Path | None:
-    """Resolve the ``db_root`` to pass to ``ProgramFactStore``/``get_program_reality_db_path``.
-
-    Mirrors ``milestone_engine._resolve_fact_db_root``: when ``programs_root``
-    is the default production root, defer to ``None`` so
-    ``get_program_reality_db_path`` applies its own canonical resolution
-    (``programs_root.parent / "vertex-db"``) instead of the bare
-    ``programs_root.parent`` used here previously -- a mismatch that caused
-    fact-store reads and writes to silently target two different SQLite
-    files (see specs/arch-data-fix.md; the PS-14 class of split-brain bug).
-    A caller-supplied sandboxed ``programs_root`` (e.g. a test tmp dir ending
-    in "programs") still resolves to its parent, preserving prior behavior.
-    Configured database authority takes precedence over this implicit root.
-    """
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root is None:
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 class FactReviewState(StrEnum):

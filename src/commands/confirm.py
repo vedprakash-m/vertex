@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -49,13 +49,20 @@ from src.commands.confirm_stages.post_confirm_support import load_draft_continua
 from src.commands.confirm_stages.post_confirm_support import next_issue_narrative_templates as _next_issue_narrative_templates_impl
 from src.commands.confirm_stages.post_confirm_support import next_issue_number as _next_issue_number_impl
 from src.commands.confirm_stages.post_confirm_support import write_context_snapshot_for_issue as _write_context_snapshot_for_issue
+from src.commands.confirm_stages.facade_support import (
+    ConfirmResult,
+    assert_state_authority_for_confirm as _assert_state_authority_for_confirm,
+    emit_source_health_alerts_best_effort as _emit_source_health_alerts_best_effort,
+    preflight_confirm_workspace as _preflight_confirm_workspace,
+    validate_decision_strip_ack as _validate_decision_strip_ack,
+)
 from src.commands.confirm_stages.weekly_summary_card import post_confirm_weekly_summary_card as _post_confirm_weekly_summary_card
 from src.commands.confirm_stages.weekly_summary_card import validate_weekly_summary_card_request as _validate_weekly_summary_card_request
 from src.commands.doctor_checks.semantic_index_checks import semantic_index_enabled as _semantic_index_enabled
 from src.commands.report_email import _build_email_preheader, _build_email_subject
 from src.commands.report_narratives import _active_workstream_blurbs, _workstream_narrative_warnings
 from src.core.analytics_store import load_contradiction_state
-from src.core.archive_store import archive_integrity_waived, ConfirmedIssueArchivePaths, find_archive_index_inconsistencies, find_latest_confirmed_entry, read_archive_index, read_vitality_history
+from src.core.archive_store import archive_integrity_waived, find_archive_index_inconsistencies, find_latest_confirmed_entry, read_archive_index, read_vitality_history
 from src.core.archive_store import verify_archive_integrity
 from src.core.archive_store import write_confirmed_issue
 from src.core.chart_cache_store import load_chart_cache
@@ -126,38 +133,6 @@ from src.commands.report import _write_output_json, _write_output_text
 from src.core.vitality_reporting import build_vitality_archive_entry, build_vitality_section, vitality_settings_from_program
 
 
-@dataclass(frozen=True, slots=True)
-class ConfirmResult:
-    issue_number: int
-    next_issue_number: int
-    exit_code: int
-    snapshot: Snapshot
-    manifest: RunManifest
-    archive_paths: ConfirmedIssueArchivePaths | None
-    failures: tuple[str, ...]
-    warnings: tuple[str, ...]
-    review_tracking_path: Path | None = None
-    review_tracking_summary: str | None = None
-    learning_md_path: Path | None = None
-    learning_json_path: Path | None = None
-    learning_summary: str | None = None
-    weekly_summary_card_path: Path | None = None
-    posted_weekly_summary_card: bool = False
-    workstream_association_log_path: Path | None = None
-    # D-17/ARM-GATHER-11 AG-6.3: populated on a failure-free --dry-run only --
-    # what upsert_risk_from_signal would do for each approved RISK-class
-    # signal, computed without mutating risk_register.yaml. Empty on a real
-    # confirm (which performs the upserts directly) and on any confirm that
-    # returned failures before reaching this computation.
-    risk_delta_preview: tuple[RiskDeltaPreviewEntry, ...] = ()
-    risk_delta_preview_hash: str | None = None
-    next_issue_overrides_preserved: bool = False
-
-
-def _validate_decision_strip_ack(overrides_document: OverridesDocument) -> tuple[str, ...]:
-    return _validate_decision_strip_ack_impl(overrides_document)
-
-
 def _confirm_additional_failures(
     *,
     overrides_document: OverridesDocument,
@@ -181,18 +156,6 @@ def _confirm_additional_failures(
         risk_level_high=RiskLevel.HIGH,
         risk_level_blocked=RiskLevel.BLOCKED,
     )
-
-
-def _preflight_confirm_workspace() -> tuple[Path, Path, Path]:
-    try:
-        return resolve_report_workspace_roots(
-            _CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None,
-            REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None,
-            ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None,
-        )
-    except ConfigError as error:
-        typer.echo(str(error), err=True)
-        raise typer.Exit(code=2) from error
 
 
 def confirm_command(
@@ -331,35 +294,6 @@ def confirm_command(
         )
 
     render_confirm_result(result, edition=edition, dry_run=dry_run)
-
-
-def _assert_state_authority_for_confirm(program_id: str, *, programs_root: Path) -> None:
-    """Block mutating confirmation when fact-store authority is ambiguous."""
-    try:
-        assert_state_authority_or_raise(program_id, programs_root=programs_root)
-    except StateAuthorityAmbiguousError as exc:
-        raise ConfirmError(str(exc)) from exc
-
-
-def _emit_source_health_alerts_best_effort(
-    source_health_qg: QualityGateReport, *, program_id: str, edition_name: str, programs_root: Path
-) -> None:
-    """ADF-W5.8 (Section 8.2.5's "required-source stale or zero-yield"
-    category). A separate, tiny function so it is unit-testable without
-    ``confirm_issue``'s full pipeline, same rationale as
-    ``_assert_state_authority_for_confirm`` above."""
-    for result in source_health_qg.results:
-        if result.passed:
-            continue
-        try:
-            append_or_suppress_alert(
-                program_id=program_id, category="required_source_unhealthy",
-                entity_type="edition", entity_id=f"{edition_name}:{result.gate_id}", severity="warn",
-                message=result.message, next_command=f"vertex gather --edition {edition_name}",
-                programs_root=programs_root,
-            )
-        except (OSError, _AlertStateError):
-            pass
 
 
 def confirm_issue(

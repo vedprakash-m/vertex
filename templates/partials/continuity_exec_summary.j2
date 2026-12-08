@@ -7,6 +7,7 @@
   </tr>
   <tr>
     <td style="padding:0 16px 16px 16px; font-size:14px; line-height:1.6; color:#374151;">
+      {% if health.status_note %}<p style="margin:0 0 10px 0; font-size:13px; line-height:1.6; font-weight:600; color:#111827;">{{ health.status_note }}</p>{% endif %}
       {% if health.needs_input_count or not health.total_count %}
       <p style="margin:0 0 6px 0; font-size:14px; line-height:1.6; color:#111827;">Program Health: {{ health.health_state }}, {{ health.trajectory | upper }}. {% if health.needs_input_count %}{{ health.needs_input_count }} dimension{% if health.needs_input_count != 1 %}s{% endif %} need{% if health.needs_input_count == 1 %}s{% endif %} input; health assessment is incomplete.{% else %}No dimension assessments available.{% endif %}</p>
       <p style="margin:0 0 10px 0; font-size:14px; line-height:1.6; color:#111827;">{{ health.leadership_ask }}</p>
@@ -44,7 +45,7 @@
       </table>
       {% endif %}
       {% include "partials/milestone_rows.j2" %}
-      {% set summary_text = report.exec_summary_text | replace('\r\n', '\n') | replace('<!-- state -->', '\n\n') %}
+      {% set summary_text = report.exec_summary_text | strip_state_marker %}
       {% for paragraph in summary_text.split('\n\n') %}
       {% set paragraph_text = paragraph.strip() %}
       {% if paragraph_text %}
