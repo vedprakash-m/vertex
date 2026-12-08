@@ -117,19 +117,26 @@ def test_sandbox_flags_planted_writes_outside_k1_allowlist(
     spec = _make_spec(tmp_path, run_root=run_root)
 
     child_code = (
-        "import os, sys; from pathlib import Path; "
-        "kind, rel = sys.argv[1], sys.argv[2]; "
-        "programs_root = Path(os.environ['VERTEX_PROGRAMS_ROOT']); "
-        "db_env = Path(os.environ['VERTEX_DB_PATH']); "
-        "db_file = db_env if db_env.suffix.lower() == '.sqlite3' else db_env / 'acme' / 'vertex.sqlite3'; "
-        "if kind == 'program': target = programs_root / 'acme' / rel\n"
-        "elif kind == 'reports': target = programs_root.parent / 'reports' / rel\n"
-        "elif kind == 'knowledge': target = programs_root.parent / 'knowledge' / rel\n"
-        "elif kind == 'db': target = db_file.parent / rel\n"
-        "else: raise AssertionError(kind)\n"
-        "target.parent.mkdir(parents=True, exist_ok=True); "
-        "target.write_text('mutated', encoding='utf-8')"
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "kind, rel = sys.argv[1], sys.argv[2]\n"
+        "programs_root = Path(os.environ['VERTEX_PROGRAMS_ROOT'])\n"
+        "db_env = Path(os.environ['VERTEX_DB_PATH'])\n"
+        "db_file = db_env if db_env.suffix.lower() == '.sqlite3' else db_env / 'acme' / 'vertex.sqlite3'\n"
+        "if kind == 'program':\n"
+        "    target = programs_root / 'acme' / rel\n"
+        "elif kind == 'reports':\n"
+        "    target = programs_root.parent / 'reports' / rel\n"
+        "elif kind == 'knowledge':\n"
+        "    target = programs_root.parent / 'knowledge' / rel\n"
+        "elif kind == 'db':\n"
+        "    target = db_file.parent / rel\n"
+        "else:\n"
+        "    raise AssertionError(kind)\n"
+        "target.parent.mkdir(parents=True, exist_ok=True)\n"
+        "target.write_text('mutated', encoding='utf-8')\n"
     )
+    compile(child_code, "<planted_write_child>", "exec")
     result = run_sandbox(
         spec,
         command=[sys.executable, "-c", child_code, kind, relative_suffix],
