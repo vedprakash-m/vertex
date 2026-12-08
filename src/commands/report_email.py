@@ -6,7 +6,11 @@ import re
 from typing import Any, Callable, Sequence
 
 from src.core.archive_store import read_archive_index
-from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean, assert_rendered_artifacts_clean
+from src.core.ban_list_validator import (
+    PolicyProfile,
+    assert_bundle_rendered_artifacts_clean,
+    assert_rendered_artifacts_clean,
+)
 from src.core.communication_budget import (
     CommunicationBudgetFinding,
     build_communication_audience_manifest,
@@ -90,6 +94,7 @@ def _build_draft_email_message(bundle: Any, artifacts: Any) -> GraphMailMessage:
     assert_bundle_rendered_artifacts_clean(
         {"report_email_subject": message.subject, "report_email_html": message.html_body},
         bundle,
+        profile=_report_ban_list_profile(bundle),
     )
     return message
 
@@ -104,6 +109,7 @@ def _build_preview_eml_bytes(
     suggested_subject: str,
     generated_at: datetime,
     blocking_gate_ids: tuple[str, ...] = (),
+    ban_list_profile: PolicyProfile | None = None,
 ) -> bytes:
     blocked = bool(blocking_gate_ids)
     subject = _resolve_email_subject(
@@ -123,6 +129,7 @@ def _build_preview_eml_bytes(
             "report_preview_email_text": markdown_body,
         },
         bundle,
+        profile=ban_list_profile or _report_ban_list_profile(bundle),
     )
     return build_eml_bytes(
         to=() if blocked else (bundle.config.author.email,),
@@ -147,6 +154,12 @@ def _send_draft_email(message: GraphMailMessage) -> None:
 
 def _build_draft_email_sender() -> Callable[[GraphMailMessage], None]:
     return _send_draft_email
+
+
+def _report_ban_list_profile(bundle: Any) -> PolicyProfile:
+    edition_type = getattr(getattr(getattr(bundle, "config", None), "edition", None), "type", "")
+    normalized = str(getattr(edition_type, "value", edition_type)).strip().lower()
+    return PolicyProfile.RETROSPECTIVE if normalized == "lookback" else PolicyProfile.STANDARD
 
 
 def _ensure_aware_utc(ts: datetime) -> datetime:
