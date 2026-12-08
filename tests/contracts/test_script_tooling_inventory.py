@@ -50,3 +50,10 @@ def test_inventory_identifies_applied_migration_and_extraction_scripts() -> None
     }
 
     assert all(rows[path].lower() == "historical" for path in historical)
+
+
+def test_inventory_does_not_mark_superseded_verifiers_active() -> None:
+    rows = _inventory_rows()
+
+    assert rows["scripts/check_coverage_baseline.py"].lower() != "active"
+    assert rows["scripts/verify_gap_register.py"].lower() != "active"
