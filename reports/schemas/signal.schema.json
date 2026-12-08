@@ -70,7 +70,7 @@
       "if": {
         "properties": {
           "src": {
-            "pattern": "^(calendar|email|engms|lt_deck|sharepoint|teams|m365/.*|meeting/.*|workiq/.*)$"
+            "pattern": "^([Ww][Oo][Rr][Kk][Ii][Qq]|[Tt][Ee][Aa][Mm][Ss]|[Tt][Rr][Aa][Nn][Ss][Cc][Rr][Ii][Pp][Tt])(/.*)?$"
           }
         },
         "required": ["src"]

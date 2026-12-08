@@ -59,9 +59,17 @@ def test_signal_schema_rejects_text_longer_than_500_chars(repo_root: Path) -> No
 
 @pytest.mark.parametrize(
     "source",
-    ("workiq/email", "m365/meeting_transcript", "teams", "sharepoint", "lt_deck"),
+    (
+        "workiq",
+        "workiq/email",
+        "WORKIQ/Email",
+        "teams",
+        "Teams/chat",
+        "transcript",
+        "Transcript/meeting",
+    ),
 )
-def test_signal_boundary_accepts_4000_chars_for_m365_sources(source: str) -> None:
+def test_signal_boundary_accepts_4000_chars_for_classified_m365_sources(source: str) -> None:
     signal = Signal(
         id="m365-signal",
         timestamp=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
@@ -106,13 +114,30 @@ def test_tsa_g16_signal_boundary_rejects_text_above_source_limit() -> None:
             confidence=Confidence.MEDIUM,
         )
 
+    with pytest.raises(ValueError, match=r"sharepoint.*500"):
+        Signal(
+            id="oversized-other",
+            timestamp=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
+            source="sharepoint",
+            program_id="acme",
+            workstream_id="deployment_readiness",
+            entity_refs=(),
+            text="x" * 501,
+            raw_ref=None,
+            confidence=Confidence.MEDIUM,
+        )
 
-def test_signal_schema_accepts_4000_chars_for_m365_source(repo_root: Path) -> None:
+
+@pytest.mark.parametrize("source", ("workiq", "WORKIQ/Email", "Teams/chat", "Transcript/meeting"))
+def test_signal_schema_accepts_4000_chars_for_classified_m365_source(
+    repo_root: Path,
+    source: str,
+) -> None:
     validator = _validator(repo_root)
     signal = Signal(
         id="m365-signal",
         timestamp=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
-        source="workiq/email",
+        source=source,
         program_id="acme",
         workstream_id="deployment_readiness",
         entity_refs=(),
@@ -122,6 +147,25 @@ def test_signal_schema_accepts_4000_chars_for_m365_source(repo_root: Path) -> No
     )
 
     validator.validate(_signal_to_record(signal))
+
+
+def test_signal_schema_rejects_501_chars_for_non_m365_source(repo_root: Path) -> None:
+    validator = _validator(repo_root)
+    signal = Signal(
+        id="other-signal",
+        timestamp=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
+        source="sharepoint",
+        program_id="acme",
+        workstream_id="deployment_readiness",
+        entity_refs=(),
+        text="x" * 500,
+        raw_ref=None,
+        confidence=Confidence.MEDIUM,
+    )
+    record = _signal_to_record(signal)
+    record["text"] = "x" * 501
+
+    assert any("is too long" in error.message for error in validator.iter_errors(record))
 
 
 def _validator(repo_root: Path) -> Draft202012Validator:

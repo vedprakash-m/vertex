@@ -4565,7 +4565,27 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
 
         def query_work_items_batch(self, ids: list[int], fields: tuple[str, ...]) -> list[dict[str, object]]:
             recorded["ids"] = ids
+            recorded.setdefault("batch_ids", []).append(ids)
             recorded["batch_fields"] = fields
+            if ids == [900002]:
+                return [
+                    {
+                        "id": 900002,
+                        "fields": {
+                            "System.Id": 900002,
+                            "System.WorkItemType": "Task",
+                            "System.Title": "Child task",
+                            "System.State": "Active",
+                            "System.AssignedTo": None,
+                            "System.AreaPath": r"ExampleProject\Acme\Deployment",
+                            "System.IterationPath": r"ExampleProject\Iteration 1",
+                            "Microsoft.VSTS.Scheduling.TargetDate": "2026-06-02T00:00:00Z",
+                            "System.Tags": "Acme; ExampleRelease",
+                            "Custom.RiskAssessment": "On Track",
+                            "Custom.RiskAssessmentComment": "",
+                        },
+                    }
+                ]
             return [
                 {
                     "id": 900001,
@@ -4589,6 +4609,20 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
                 }
             ]
 
+        def get_work_item_relations(self, ids: list[int]) -> list[dict[str, object]]:
+            recorded["relation_ids"] = ids
+            return [
+                {
+                    "id": 900001,
+                    "relations": [
+                        {
+                            "rel": "System.LinkTypes.Hierarchy-Forward",
+                            "url": "https://dev.azure.com/example/_apis/wit/workItems/900002",
+                        }
+                    ],
+                }
+            ]
+
     monkeypatch.setattr("src.commands.report_pipeline.assemble_stage.ADOClient", FakeADOClient)
 
     items, ado_calls = report_module._load_live_work_items(
@@ -4596,13 +4630,13 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
         datetime(2026, 5, 8, 18, 0, tzinfo=timezone.utc),
     )
 
-    assert ado_calls == 2
+    assert ado_calls == 4
     assert recorded["timeout"] == 60
     assert recorded["select_fields"] == ("WorkItemId", "WorkItemType", "Title", "State", "ChangedDate")
     assert "AreaPath" not in recorded["select_fields"]
     assert "IterationPath" not in recorded["select_fields"]
     assert "Tags/any(t: t/TagName eq 'ExampleRelease')" in recorded["filter_expression"]
-    assert recorded["ids"] == [900001]
+    assert recorded["batch_ids"] == [[900001], [900002]]
     assert len(items) == 1
     assert items[0].title == "Batch title"
     assert items[0].assigned_to == "Example Assignee"
@@ -4616,6 +4650,7 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
     assert "Custom.RiskAssessmentComment" in recorded["batch_fields"]
     assert items[0].risk_assessment == "At Risk"
     assert items[0].risk_assessment_comment == "Validation is still in progress."
+    assert tuple(child.id for child in items[0].child_items) == (900002,)
 
 
 def test_load_live_work_items_merges_saved_query_results_from_slice_contracts(
