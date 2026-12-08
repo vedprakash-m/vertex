@@ -20,6 +20,7 @@ import json
 import tarfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -84,6 +85,130 @@ def test_failure_taxonomy_classifies_known_shapes(message: str, expected_categor
     )
     # next_command must be a non-empty string for every category.
     assert classification.next_command, "next_command must be a copy-pasteable recipe"
+
+
+@pytest.mark.parametrize("message,expected_category,retryable", [
+    ("Kusto result exceeds the declared row budget.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto result exceeds the declared decoded-byte budget.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto result cannot be measured against the declared decoded-byte budget.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto typed result is partial and cannot be admitted.", FailureCategory.COMPLETION, False),
+    ("Kusto typed result row count does not match its admitted rows.", FailureCategory.CARDINALITY, False),
+    ("Kusto query identity does not match.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto query failed for https://cluster.example/authdb: Throttling", FailureCategory.RATE_LIMIT, True),
+    (
+        "Kusto query auth_failures expected scalar_required (exactly 1 row); actual 2 row(s).",
+        FailureCategory.CARDINALITY,
+        False,
+    ),
+    (
+        "Kusto query failed for https://cluster.example/scopedb: syntax error",
+        FailureCategory.SCHEMA_DRIFT,
+        False,
+    ),
+    ("Request timed out", FailureCategory.QUERY_TIMEOUT, True),
+    ("exceeded the allowed limits (80DA0001)", FailureCategory.RESOURCE, False),
+    ("HTTP 503 Service Unavailable", FailureCategory.NETWORK, True),
+    ("Semantic error: failed to resolve column 'MissingCol'", FailureCategory.SCHEMA_DRIFT, False),
+    ("Kusto query was locally cancelled; result was withheld.", FailureCategory.QUERY_TIMEOUT, True),
+])
+def test_failure_taxonomy_classifies_r4_kusto_messages(
+    message: str,
+    expected_category: FailureCategory,
+    retryable: bool,
+) -> None:
+    classification = classify_exception(message)
+
+    assert classification.category is expected_category
+    assert classification.retryable is retryable
+
+
+@pytest.mark.parametrize("error,expected_category,retryable", [
+    (TimeoutError("provider stopped responding"), FailureCategory.QUERY_TIMEOUT, True),
+    (OSError("network write failed"), FailureCategory.NETWORK, True),
+    (ConnectionError("connection reset by peer"), FailureCategory.NETWORK, True),
+    (TypeError("malformed result payload"), FailureCategory.SCHEMA_DRIFT, False),
+])
+def test_failure_taxonomy_uses_operational_exception_types_before_messages(
+    error: BaseException,
+    expected_category: FailureCategory,
+    retryable: bool,
+) -> None:
+    classification = classify_exception(error)
+
+    assert classification.category is expected_category
+    assert classification.retryable is retryable
+
+
+def test_failure_taxonomy_uses_structured_kusto_cause_before_identifier_text() -> None:
+    from azure.kusto.data.exceptions import KustoApiError
+
+    cause = KustoApiError({
+        "error": {
+            "code": "TooManyRequests",
+            "message": "Throttling",
+            "@type": "Kusto.Data.Exceptions.ThrottlingException",
+            "@message": "Request is throttled.",
+        },
+    })
+    error = RuntimeError(
+        "Kusto query failed for https://authcluster.example/authdb: request failed"
+    )
+    error.__cause__ = cause
+
+    classification = classify_exception(error)
+
+    assert classification.category is FailureCategory.RATE_LIMIT
+    assert classification.retryable is True
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_category"),
+    [
+        ("Kusto.Data.Exceptions.ThrottlingException", FailureCategory.RATE_LIMIT),
+        ("Kusto.Data.Exceptions.AuthenticationException", FailureCategory.TRANSIENT_AUTH),
+        ("Kusto.Data.Exceptions.SemanticException", FailureCategory.SCHEMA_DRIFT),
+    ],
+)
+def test_failure_taxonomy_classifies_structured_kusto_types(
+    value: str,
+    expected_category: FailureCategory,
+) -> None:
+    error = RuntimeError("provider failed")
+    error.error = SimpleNamespace(type=value)
+
+    assert classify_exception(error).category is expected_category
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_category"),
+    [
+        (SimpleNamespace(status_code=503), FailureCategory.NETWORK),
+        ({"OneApiErrors": [{"error": {"code": "TooManyRequests"}}]}, FailureCategory.RATE_LIMIT),
+        ([{"error": {"code": "80DA0001"}}], FailureCategory.RESOURCE),
+    ],
+)
+def test_failure_taxonomy_classifies_structured_response_shapes(
+    payload: object,
+    expected_category: FailureCategory,
+) -> None:
+    error = RuntimeError("provider failed")
+    error.http_response = payload
+    if isinstance(payload, (dict, list)):
+        error.kusto_response = payload
+
+    assert classify_exception(error).category is expected_category
+
+
+def test_failure_taxonomy_ignores_unreadable_structured_metadata() -> None:
+    error = RuntimeError("429 provider failed")
+
+    def fail():
+        raise ValueError("metadata unavailable")
+
+    error.get_api_error = fail
+    error.status_code = True
+
+    assert classify_exception(error).category is FailureCategory.RATE_LIMIT
 
 
 def test_failure_taxonomy_retryable_flag() -> None:
