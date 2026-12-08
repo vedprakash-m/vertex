@@ -1164,6 +1164,25 @@ def test_teams_renderer_renders_markdown_sections() -> None:
     assert "Manifest 12345678" in rendered
 
 
+def test_rendered_exec_summary_surfaces_strip_state_marker() -> None:
+    original = _render_context()
+    context = replace(
+        original,
+        report=replace(
+            original.report,
+            exec_summary_text="What moved.\n\n<!-- state -->\n\nWhere we are.",
+        ),
+    )
+
+    html = HTMLRenderer("acme_weekly").render(context)
+    teams = TeamsRenderer("acme_weekly").render(context)
+    continuity = HTMLRenderer("acme_weekly").render(replace(context, layout_mode="continuity"))
+
+    assert "<!-- state -->" not in html
+    assert "<!-- state -->" not in teams
+    assert "<!-- state -->" not in continuity
+
+
 def test_renderers_group_fleet_parity_kusto_sections_once() -> None:
     context = _render_context()
     fleet_delta = KustoSectionData(
