@@ -17,6 +17,7 @@ from src.commands.gather_pipeline.support import (
 )
 from src.commands.gather_workiq_helpers import _truncate_signal_text
 from src.core.exceptions import QueryError
+from src.core.failure_taxonomy import safe_failure_suffix
 from src.core.integration_types import KustoResultSchema, KustoResultSet
 from src.core.kusto_hydration import compute_kusto_slo_breach
 from src.core.kusto_ref_utils import extract_kusto_entity_refs as _extract_kusto_entity_refs
@@ -60,7 +61,7 @@ def build_kusto_signals(
             execution = executor(query)
         except QueryError as exc:
             provider_failed = True
-            execution_error = str(exc)
+            execution_error = f"Kusto query failed{safe_failure_suffix(exc)}."
             rows = []
         if not provider_failed:
             assert execution is not None
