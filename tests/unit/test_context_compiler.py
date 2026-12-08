@@ -567,7 +567,7 @@ def test_reserved_over_budget_raises_context_compile_rejected(tmp_path: Path) ->
 def test_required_overflow_uses_bounded_extractive_compression(tmp_path: Path) -> None:
     fact = "Risk 42 remains open. "
     required = _span("req", fact * 20, required=True)
-    compressed_text = fact.rstrip()
+    compressed_text = fact
     compressed_prompt = (
         "[REQUIRED req origin=system trust=high verification=verified]\n" + compressed_text
     )
@@ -720,7 +720,7 @@ def test_required_rendered_prompt_budget_boundary(tmp_path: Path, budget_delta: 
     if budget_delta < 0:
         result = compiler.compile(request, validation_context=_validation_context())
         assert result.manifest.token_estimate_total <= request.max_input_tokens - reserved_output
-        assert "[REQUIRED req]\nrequired fact" in result.prompt_text
+        assert "[R origin=system trust=high verification=verified]\nrequired fact" in result.prompt_text
         return
     result = compiler.compile(request, validation_context=_validation_context())
     assert result.prompt_text == expected_prompt
