@@ -276,7 +276,7 @@ from src.core.m365_payload_support import (
 from src.core.m365_router_interface import IM365TopicRouter, M365ReassignCorrection
 from src.core.context_gap_store import append_context_gap
 from src.core.exceptions import AuthError, ConfigError, CredentialExpired, QueryError, StateError
-from src.core.failure_taxonomy import safe_failure_suffix
+from src.core.failure_taxonomy import classify_exception, safe_failure_suffix
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
 from src.core.m365_signal_corpus import build_m365_corpus_texts_by_workstream, build_m365_reassign_corrections_by_workstream, build_m365_rejected_texts_by_workstream, load_approved_m365_corpus_signals
 from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id
@@ -1536,8 +1536,17 @@ def _gather_program_impl(
                     "Renew the token and re-run gather. Run: vertex doctor --adapter-cert",
                     err=True,
                 )
-            message = f"Kusto gather failed{safe_failure_suffix(str(exc))}"
-            integration_error_details.append(_build_integration_error(source="kusto", stage="gather", error=message))
+            message = f"Kusto gather failed{safe_failure_suffix(exc)}"
+            classification = classify_exception(exc)
+            integration_error_details.append(
+                _build_integration_error(
+                    source="kusto",
+                    stage="gather",
+                    error=message,
+                    retryable=classification.retryable,
+                    failure_category=classification.category,
+                )
+            )
             kusto_signals = (
                 classify_signal(
                     _build_integration_error_signal(

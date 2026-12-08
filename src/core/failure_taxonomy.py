@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import re
+from typing import Any
 
 
 class FailureCategory(str, Enum):
@@ -84,21 +86,141 @@ _RETRYABLE_CATEGORIES: frozenset[FailureCategory] = frozenset({
 # the priority order (first match wins).
 _PATTERN_TABLE: tuple[tuple[FailureCategory, tuple[str, ...], bool], ...] = (
     # category, substring patterns, retryable
-    (FailureCategory.RATE_LIMIT, ("rate limit", "429", "too many requests", "throttled"), True),
+    (FailureCategory.RATE_LIMIT, ("rate limit", "429", "too many requests", "throttled", "throttling"), True),
     (FailureCategory.TRANSIENT_AUTH, ("401", "unauthorized", "token expired", "auth", "credential"), True),
     (FailureCategory.PERMISSION, ("403", "forbidden", "insufficient privileges", "scope"), False),
-    (FailureCategory.COMPLETION, ("partial results refused", "completion contains errors", "completion metadata", "incomplete completion"), False),
-    (FailureCategory.CARDINALITY, ("cardinality", "scalar_required", "exactly one row", "scalar result"), False),
-    (FailureCategory.CONTRACT_REFUSAL, ("declared projected", "row admission", "decoded byte", "result limit", "declared result contract"), False),
-    (FailureCategory.QUERY_TIMEOUT, ("query timeout", "kusto timeout", "sla breach", "deadline"), True),
-    (FailureCategory.NETWORK, ("connection", "timeout", "dns", "ssl", "tls", "reset by peer", "broken pipe"), True),
-    (FailureCategory.RESOURCE, ("out of memory", "disk full", "no space", "filelock", "locked"), False),
-    (FailureCategory.SCHEMA_DRIFT, ("schema", "missing field", "unexpected field", "field not found", "unknown column"), False),
+    (
+        FailureCategory.COMPLETION,
+        (
+            "partial results refused",
+            "typed result is partial",
+            "completion contains errors",
+            "completion metadata",
+            "incomplete completion",
+        ),
+        False,
+    ),
+    (
+        FailureCategory.CARDINALITY,
+        ("cardinality", "scalar_required", "exactly one row", "scalar result", "row count does not match"),
+        False,
+    ),
+    (
+        FailureCategory.CONTRACT_REFUSAL,
+        (
+            "declared projected",
+            "row admission",
+            "row budget",
+            "decoded byte",
+            "decoded-byte",
+            "result limit",
+            "declared result contract",
+            "query identity does not match",
+        ),
+        False,
+    ),
+    (
+        FailureCategory.QUERY_TIMEOUT,
+        (
+            "query timeout",
+            "request timed out",
+            "query timed out",
+            "kusto timeout",
+            "sla breach",
+            "deadline",
+            "locally cancelled",
+            "local cancellation",
+        ),
+        True,
+    ),
+    (FailureCategory.NETWORK, ("connection", "timeout", "dns", "ssl", "tls", "reset by peer", "broken pipe", "service unavailable", "503"), True),
+    (
+        FailureCategory.RESOURCE,
+        ("out of memory", "disk full", "no space", "filelock", "locked", "exceeded the allowed limits", "80da0001"),
+        False,
+    ),
+    (
+        FailureCategory.SCHEMA_DRIFT,
+        (
+            "schema",
+            "semantic error",
+            "failed to resolve column",
+            "syntax error",
+            "missing field",
+            "unexpected field",
+            "field not found",
+            "unknown column",
+        ),
+        False,
+    ),
     (FailureCategory.DATA_CORRUPTION, ("jsonl", "json decode", "checksum mismatch", "invalid manifest", "hash mismatch"), False),
     (FailureCategory.PII_LEAK, ("pii", "redaction", "outside slot"), False),
-    (FailureCategory.CONFIG, ("missing required", "config", "yaml", "missing file"), False),
+    (FailureCategory.CONFIG, ("missing required", "config", "yaml", "missing file", "invalid configuration"), False),
 )
 
+_STRUCTURED_CODE_CATEGORIES: dict[str, FailureCategory] = {
+    "401": FailureCategory.TRANSIENT_AUTH,
+    "403": FailureCategory.PERMISSION,
+    "408": FailureCategory.QUERY_TIMEOUT,
+    "429": FailureCategory.RATE_LIMIT,
+    "500": FailureCategory.NETWORK,
+    "502": FailureCategory.NETWORK,
+    "503": FailureCategory.NETWORK,
+    "504": FailureCategory.QUERY_TIMEOUT,
+    "authenticationfailed": FailureCategory.TRANSIENT_AUTH,
+    "authorizationfailed": FailureCategory.TRANSIENT_AUTH,
+    "forbidden": FailureCategory.PERMISSION,
+    "permissiondenied": FailureCategory.PERMISSION,
+    "querythrottled": FailureCategory.RATE_LIMIT,
+    "ratelimit": FailureCategory.RATE_LIMIT,
+    "requestthrottled": FailureCategory.RATE_LIMIT,
+    "throttling": FailureCategory.RATE_LIMIT,
+    "toomanyrequests": FailureCategory.RATE_LIMIT,
+    "requesttimedout": FailureCategory.QUERY_TIMEOUT,
+    "querytimedout": FailureCategory.QUERY_TIMEOUT,
+    "timeout": FailureCategory.QUERY_TIMEOUT,
+    "serviceunavailable": FailureCategory.NETWORK,
+    "temporarilyunavailable": FailureCategory.NETWORK,
+    "semanticerror": FailureCategory.SCHEMA_DRIFT,
+    "semanticexception": FailureCategory.SCHEMA_DRIFT,
+    "syntaxerror": FailureCategory.SCHEMA_DRIFT,
+    "80da0001": FailureCategory.RESOURCE,
+}
+
+_STRUCTURED_TYPE_CATEGORIES: dict[str, FailureCategory] = {
+    "kustoauthenticationerror": FailureCategory.TRANSIENT_AUTH,
+    "kustothrottlingerror": FailureCategory.RATE_LIMIT,
+    "kustonetworkerror": FailureCategory.NETWORK,
+    "kustoapierror": FailureCategory.UNKNOWN,
+    "kustomultiapierror": FailureCategory.UNKNOWN,
+    "querytimeouterror": FailureCategory.QUERY_TIMEOUT,
+}
+
+_PYTHON_TYPE_CATEGORIES: dict[str, FailureCategory] = {
+    "timeouterror": FailureCategory.QUERY_TIMEOUT,
+    "cancellederror": FailureCategory.QUERY_TIMEOUT,
+    "connectionerror": FailureCategory.NETWORK,
+    "oserror": FailureCategory.NETWORK,
+    "typeerror": FailureCategory.SCHEMA_DRIFT,
+    "valueerror": FailureCategory.CONFIG,
+    "configerror": FailureCategory.CONFIG,
+}
+
+_SAFE_PATTERN_BY_CATEGORY: dict[FailureCategory, str] = {
+    FailureCategory.TRANSIENT_AUTH: "auth",
+    FailureCategory.RATE_LIMIT: "429",
+    FailureCategory.NETWORK: "connection",
+    FailureCategory.QUERY_TIMEOUT: "query timeout",
+    FailureCategory.SCHEMA_DRIFT: "schema",
+    FailureCategory.CONTRACT_REFUSAL: "declared result contract",
+    FailureCategory.CARDINALITY: "cardinality",
+    FailureCategory.COMPLETION: "completion contains errors",
+    FailureCategory.PERMISSION: "403",
+    FailureCategory.RESOURCE: "out of memory",
+    FailureCategory.CONFIG: "config",
+    FailureCategory.DATA_CORRUPTION: "json decode",
+    FailureCategory.PII_LEAK: "pii",
+}
 
 def classify_exception(exc: BaseException | str) -> FailureClassification:
     """Map an exception (or its string form) to a FailureClassification.
@@ -106,10 +228,24 @@ def classify_exception(exc: BaseException | str) -> FailureClassification:
     Used by `vertex observability diagnose` to explain the last failure, and
     by the run-telemetry writer to tag the failure category in the
     per-channel health log."""
-    text = _exception_text(exc)
+    chain = _exception_chain(exc)
+    for candidate in chain:
+        if not isinstance(candidate, BaseException):
+            continue
+        category = _classify_structured_exception(candidate)
+        if category is not None and category is not FailureCategory.UNKNOWN:
+            return _classification(category, "matched structured exception metadata")
+    for candidate in chain:
+        if not isinstance(candidate, BaseException):
+            continue
+        category = _classify_exception_type(candidate)
+        if category is not None:
+            return _classification(category, "matched structured exception type")
+
+    text = _exception_text(chain)
     for category, substrings, retryable in _PATTERN_TABLE:
         for substring in substrings:
-            if substring in text:
+            if _pattern_matches(text, substring):
                 return FailureClassification(
                     category=category,
                     retryable=retryable,
@@ -124,12 +260,14 @@ def classify_exception(exc: BaseException | str) -> FailureClassification:
     )
 
 
-def safe_failure_suffix(error: str) -> str:
+def safe_failure_suffix(error: BaseException | str) -> str:
     """Return only the taxonomy's fixed matched pattern, if any."""
     failure = classify_exception(error)
     if failure.category is FailureCategory.UNKNOWN:
         return ""
-    return f"; {failure.detail}"
+    if failure.detail.startswith("matched pattern:"):
+        return f"; {failure.detail}"
+    return f"; matched pattern: '{_SAFE_PATTERN_BY_CATEGORY[failure.category]}'"
 
 
 def classify_message(message: str) -> FailureClassification:
@@ -160,14 +298,140 @@ def all_categories() -> tuple[FailureCategory, ...]:
 # -------- internals --------
 
 
-def _exception_text(exc: BaseException | str) -> str:
+def _exception_text(exc: BaseException | str | tuple[BaseException | str, ...]) -> str:
+    chain = exc if isinstance(exc, tuple) else _exception_chain(exc)
+    return " | ".join(str(candidate).lower() for candidate in chain)
+
+
+def _exception_chain(exc: BaseException | str) -> tuple[BaseException | str, ...]:
     if isinstance(exc, str):
-        return exc.lower()
-    parts = [str(exc).lower()]
-    cause = exc.__cause__ or exc.__context__
-    if cause is not None and not isinstance(cause, BaseException):
-        parts.append(str(cause).lower())
-    return " | ".join(parts)
+        return (exc,)
+    chain: list[BaseException | str] = []
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return tuple(chain)
+
+
+def _classify_structured_exception(exc: BaseException) -> FailureCategory | None:
+    for exception_type in type(exc).__mro__:
+        category = _STRUCTURED_TYPE_CATEGORIES.get(exception_type.__name__.lower())
+        if category is not None and category is not FailureCategory.UNKNOWN:
+            return category
+
+    for value in _structured_values(exc):
+        if isinstance(value, int) and not isinstance(value, bool):
+            category = _STRUCTURED_CODE_CATEGORIES.get(str(value))
+        elif isinstance(value, str):
+            normalized = re.sub(r"[^a-z0-9]", "", value.lower())
+            category = _STRUCTURED_CODE_CATEGORIES.get(normalized)
+            if category is None:
+                if normalized.endswith("throttlingexception"):
+                    category = FailureCategory.RATE_LIMIT
+                elif normalized.endswith("authenticationexception"):
+                    category = FailureCategory.TRANSIENT_AUTH
+                elif normalized.endswith("semanticexception"):
+                    category = FailureCategory.SCHEMA_DRIFT
+        else:
+            category = None
+        if category is not None:
+            return category
+    return None
+
+
+def _classify_exception_type(exc: BaseException) -> FailureCategory | None:
+    for exception_type in type(exc).__mro__:
+        category = _PYTHON_TYPE_CATEGORIES.get(exception_type.__name__.lower())
+        if category is not None:
+            return category
+    return None
+
+
+def _structured_values(exc: BaseException) -> tuple[Any, ...]:
+    values: list[Any] = []
+    for name in ("status_code", "status", "http_status_code", "code", "error_code"):
+        value = getattr(exc, name, None)
+        if value is not None and not isinstance(value, (dict, list, tuple)):
+            values.append(value)
+
+    for name in ("http_response", "response"):
+        response = getattr(exc, name, None)
+        if response is not None:
+            for attr in ("status_code", "status"):
+                value = getattr(response, attr, None)
+                if value is not None:
+                    values.append(value)
+
+    api_error = _call_structured_getter(exc, "get_api_error")
+    api_errors = _call_structured_getter(exc, "get_api_errors")
+    candidates = [
+        getattr(exc, "error", None),
+        *(api_errors if isinstance(api_errors, (list, tuple)) else ()),
+        api_error,
+        getattr(exc, "kusto_response", None),
+    ]
+    for candidate in candidates:
+        values.extend(_structured_object_values(candidate))
+    return tuple(values)
+
+
+def _structured_object_values(value: Any) -> tuple[Any, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, (str, int)) and not isinstance(value, bool):
+        return (value,)
+    if isinstance(value, dict):
+        result: list[Any] = []
+        for key, nested in value.items():
+            if key in {"error", "code", "status", "status_code", "type", "@type"}:
+                result.extend(_structured_object_values(nested))
+            elif isinstance(nested, (dict, list, tuple)) and key in {
+                "OneApiErrors",
+                "errors",
+                "Exceptions",
+            }:
+                result.extend(_structured_object_values(nested))
+        return tuple(result)
+    if isinstance(value, (list, tuple)):
+        return tuple(
+            item
+            for nested in value
+            for item in _structured_object_values(nested)
+        )
+    result = []
+    for attr in ("code", "status_code", "status", "type"):
+        nested = getattr(value, attr, None)
+        if nested is not None:
+            result.append(nested)
+    return tuple(result)
+
+
+def _call_structured_getter(exc: BaseException, name: str) -> Any:
+    getter = getattr(exc, name, None)
+    if not callable(getter):
+        return None
+    try:
+        return getter()
+    except Exception:
+        return None
+
+
+def _pattern_matches(text: str, pattern: str) -> bool:
+    if re.fullmatch(r"[a-z0-9]+", pattern):
+        return re.search(rf"(?<!\w){re.escape(pattern)}(?!\w)", text) is not None
+    return pattern in text
+
+
+def _classification(category: FailureCategory, detail: str) -> FailureClassification:
+    return FailureClassification(
+        category=category,
+        retryable=is_retryable(category),
+        next_command=_NEXT_COMMANDS[category],
+        detail=detail,
+    )
 
 
 # Whitelist-checked regex for "PII redaction" sub-claim (used by tests

@@ -143,8 +143,13 @@ def test_actual_gather_surfaces_omit_provider_detail(
     outcome = next(item for item in manifest.channel_outcomes if item.channel == "kusto")
     assert outcome.degraded and outcome.degrade_reason == error.message
     assert state.channels["kusto"]["last_error"] == error.message
-    expected = classify_exception(str(scenario.behavior.error))
-    assert classify_exception(error.message) == expected
+    expected = classify_exception(scenario.behavior.error)
+    classified_message = classify_exception(error.message)
+    assert (
+        classified_message.category,
+        classified_message.retryable,
+        classified_message.next_command,
+    ) == (expected.category, expected.retryable, expected.next_command)
     assert (report.last_failure_category, report.last_failure_retryable, report.last_failure_next_command) == (
         expected.category, expected.retryable, expected.next_command
     )
