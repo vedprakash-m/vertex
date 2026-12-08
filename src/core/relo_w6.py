@@ -241,8 +241,7 @@ def verify_w6_packet(
     if card_id == "RELO-W6.12":
         _validate_terminal_binding(
             payload,
-            trusted_terminal_binding
-            or _embedded_terminal_binding(payload),
+            trusted_terminal_binding,
             invalid=invalid,
         )
         classification = _classify_terminal(payload, missing=missing, invalid=invalid, failed=failed)
@@ -1629,36 +1628,6 @@ def _validate_terminal_binding(
             invalid.append("trusted_terminal_binding")
     except (TypeError, ValueError):
         invalid.append("trusted_terminal_binding")
-
-
-def _embedded_terminal_binding(
-    payload: dict[str, Any],
-) -> W6TerminalTrustedBinding | None:
-    values = (
-        payload.get("program_id"),
-        payload.get("candidate_sha"),
-        payload.get("acceptance_record_id"),
-        payload.get("acceptance_record_sha256"),
-        payload.get("packet_binding_sha256"),
-    )
-    evidence = payload.get("evidence")
-    decision_ref = (
-        evidence.get("product_vision_owner_decision_ref")
-        if isinstance(evidence, dict)
-        else None
-    )
-    if not all(isinstance(value, str) and value for value in values) or not isinstance(
-        decision_ref, str
-    ):
-        return None
-    return W6TerminalTrustedBinding(
-        program_id=str(values[0]),
-        candidate_sha=str(values[1]),
-        acceptance_record_id=str(values[2]),
-        acceptance_record_sha256=str(values[3]),
-        packet_binding_sha256=str(values[4]),
-        product_vision_owner_decision_ref=decision_ref,
-    )
 
 
 def _terminal_acceptance_record_payload(record: dict[str, Any]) -> dict[str, Any]:
