@@ -4623,6 +4623,37 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
                 }
             ]
 
+        def query_work_item_snapshot_history(
+            self,
+            ids: list[int],
+            *,
+            select_fields: tuple[str, ...],
+            start_date: str | None,
+        ) -> list[dict[str, object]]:
+            recorded["history_ids"] = ids
+            recorded["history_fields"] = select_fields
+            recorded["history_start_date"] = start_date
+            return [
+                {
+                    "WorkItemId": 900001,
+                    "DateValue": "2026-05-01",
+                    "State": "Active",
+                    "AreaPath": r"ExampleProject\Acme\Deployment",
+                    "TargetDate": "2026-05-20",
+                    "TagNames": "Acme, ExampleRelease",
+                    "Custom_RiskAssessment": "At Risk",
+                },
+                {
+                    "WorkItemId": 900001,
+                    "DateValue": "2026-05-05",
+                    "State": "Active",
+                    "AreaPath": r"ExampleProject\Acme\Deployment",
+                    "TargetDate": "2026-06-01",
+                    "TagNames": "Acme, ExampleRelease",
+                    "Custom_RiskAssessment": "At Risk",
+                },
+            ]
+
     monkeypatch.setattr("src.commands.report_pipeline.assemble_stage.ADOClient", FakeADOClient)
 
     items, ado_calls = report_module._load_live_work_items(
@@ -4630,7 +4661,7 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
         datetime(2026, 5, 8, 18, 0, tzinfo=timezone.utc),
     )
 
-    assert ado_calls == 4
+    assert ado_calls == 5
     assert recorded["timeout"] == 60
     assert recorded["select_fields"] == ("WorkItemId", "WorkItemType", "Title", "State", "ChangedDate")
     assert "AreaPath" not in recorded["select_fields"]
@@ -4651,6 +4682,8 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
     assert items[0].risk_assessment == "At Risk"
     assert items[0].risk_assessment_comment == "Validation is still in progress."
     assert tuple(child.id for child in items[0].child_items) == (900002,)
+    assert len(items[0].custom_fields["analytics_history"]) == 2
+    assert any("Target slipped" in finding for finding in items[0].custom_fields["significant_findings"])
 
 
 def test_load_live_work_items_merges_saved_query_results_from_slice_contracts(
