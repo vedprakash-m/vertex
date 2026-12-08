@@ -11,10 +11,10 @@ reports the on-disk operational artifacts that *are* mechanically checkable:
   - AI graduations recorded under ``governance/graduations/``
   - AI-safety-approver role files under ``governance/roles/``
   - DPA scope artifact ``governance/dpa-scope.md``
-  - ``specs/test-evidence.md`` CI-evidence row count (GAP-20)
-  - confirmed-issue manifest counts per program (acme / fabrikam) from
+  - ``governance/test-evidence.md`` CI-evidence row count (GAP-20)
+  - confirmed-issue manifest counts for every configured program from
     ``programs/<id>/archive/*/manifests/issue_*.json``
-  - multi-program operational proof (fabrikam confirmed-issues > 0)
+  - multi-program operational proof (more than one configured program has an issued cycle)
 
 Each metric is a concrete count or boolean — never a synthesized ratio — so
 the spec author can replace the frozen editorial estimates with grounded
@@ -71,14 +71,25 @@ def _count_confirmed_issues(program_id: str) -> int:
     return total
 
 
+def _configured_program_ids() -> list[str]:
+    programs_root = REPO_ROOT / "programs"
+    if not programs_root.is_dir():
+        return []
+    return sorted(
+        program_dir.name
+        for program_dir in programs_root.iterdir()
+        if program_dir.is_dir() and (program_dir / "program.yaml").is_file()
+    )
+
+
 def _test_evidence_rows() -> int:
-    """Count non-blank, non-header rows in ``specs/test-evidence.md``.
+    """Count non-blank, non-header rows in ``governance/test-evidence.md``.
 
     The file is a markdown table; rows are lines starting with ``|`` excluding
     the separator (``|---``) and the header. Returns 0 if the file is absent
     (GAP-20 — not yet populated).
     """
-    path = REPO_ROOT / "specs" / "test-evidence.md"
+    path = REPO_ROOT / "governance" / "test-evidence.md"
     if not path.exists():
         return 0
     rows = 0
@@ -105,8 +116,14 @@ def derive() -> dict[str, object]:
     ai_approver_yaml = roles_dir / "ai_safety_approver.yaml"
     dpa_scope = REPO_ROOT / "governance" / "dpa-scope.md"
 
-    primary_confirmed = _count_confirmed_issues("acme")
-    secondary_confirmed = _count_confirmed_issues("fabrikam")
+    configured_programs = _configured_program_ids()
+    per_program_confirmed = {
+        program_id: _count_confirmed_issues(program_id)
+        for program_id in configured_programs
+    }
+    primary_confirmed = per_program_confirmed.get("acme", 0)
+    secondary_confirmed = per_program_confirmed.get("fabrikam", 0)
+    configured_with_cycles = sum(count > 0 for count in per_program_confirmed.values())
 
     return {
         "ai_graduations": _count_files(graduations_dir, suffix=".md"),
@@ -116,7 +133,9 @@ def derive() -> dict[str, object]:
         "test_evidence_rows": _test_evidence_rows(),
         "primary_confirmed_issues": primary_confirmed,
         "secondary_confirmed_issues": secondary_confirmed,
-        "multi_program_operational_proof": secondary_confirmed > 0,
+        "configured_programs": configured_programs,
+        "per_program_confirmed_issues": per_program_confirmed,
+        "multi_program_operational_proof": len(configured_programs) > 1 and configured_with_cycles > 0,
     }
 
 
