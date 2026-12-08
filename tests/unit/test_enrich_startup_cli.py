@@ -66,7 +66,7 @@ def test_enrich_preview_skips_unrelated_startup(
     root, constructor, hooks = enrich_startup
     result = CliRunner().invoke(root, ["enrich", *arguments])
     assert result.exit_code == 0, result.output + repr(result.exception)
-    assert "WorkIQ budget and circuit-breaker state may be written" in result.stderr
+    assert "does not write evidence, WorkIQ cost/breaker state, or lane state" in result.stderr
     hooks[0].assert_called_once()
     hooks[1].assert_not_called()
     hooks[2].assert_not_called()
@@ -181,7 +181,8 @@ def test_enrich_preview_keeps_safety_initialization(
     assert build_guard.call_args.kwargs["edition"] == "synthetic"
     assert build_guard.call_args.kwargs["programs_root"] == tmp_path
     build_breaker.assert_called_once_with(edition="synthetic", programs_root=tmp_path)
-    constructor.assert_called_once_with(workiq_breaker=breaker)
+    constructor.assert_called_once()
+    assert constructor.call_args.kwargs["workiq_breaker"] is not breaker
     hooks[0].assert_called_once()
     hooks[1].assert_not_called()
     hooks[2].assert_not_called()
