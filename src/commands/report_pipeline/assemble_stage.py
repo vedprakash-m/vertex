@@ -246,7 +246,7 @@ from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_rendering import KustoQueryExecutor, build_kusto_sections, build_offline_kpi_chart_sections, chart_pipeline_enabled
 from src.core.kusto_templates import KustoTemplateContext
 from src.core.ban_list_validator import PolicyProfile
-from src.core.manifest_writer import build_run_manifest, write_run_manifest
+from src.core.manifest_writer import build_run_manifest, hash_content, write_run_manifest
 from src.core.narrative_store import build_workstream_narrative_history
 from src.core.notification_state_store import load_latest_notification_state
 from src.core.observability import RunLoggerAdapter, configure_file_logging, get_command_trace_path
@@ -1167,11 +1167,18 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             render_workstream_blurbs=render_workstream_blurbs,
             render_state=render_state,
         )
-        validation_state = ValidationStage().execute(staged_validation_ctx).validation_state
+        validated_ctx = ValidationStage().execute(staged_validation_ctx)
+        validation_state = validated_ctx.validation_state
+        render_state = validated_ctx.render_state
     if validation_state is None:
         raise RuntimeError("ValidationStage must populate validation state before output generation.")
+    if render_state is None:
+        raise RuntimeError("ValidationStage must preserve render state before output generation.")
 
     report = validation_state.report
+    html_body = render_state.html_body
+    markdown_body = render_state.markdown_body
+    rendered_strings = render_state.rendered_strings
     final_manifest = validation_state.manifest
     warnings = validation_state.warnings
     draft_readiness = validation_state.draft_readiness
@@ -1903,6 +1910,20 @@ def _generate_lookback_draft(
         metadata={"ai_safety": {"trace_run_id": lookback_trace_run_id}} if lookback_trace_run_id is not None else None,
         gather_run_id=gather_run_id,
         gather_run_hash=gather_run_hash,
+    )
+    validated_render_context = replace(render_context, manifest=final_manifest)
+    html_body = HTMLRenderer(
+        edition_name,
+        reports_root=reports_root,
+    ).render(validated_render_context)
+    markdown_body = TeamsRenderer(
+        edition_name,
+        reports_root=reports_root,
+    ).render(validated_render_context)
+    final_manifest = replace(
+        final_manifest,
+        html_hash=hash_content(html_body),
+        md_hash=hash_content(markdown_body),
     )
 
     blocking_warnings = (

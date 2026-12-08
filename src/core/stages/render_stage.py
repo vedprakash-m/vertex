@@ -98,6 +98,7 @@ class RenderStageState:
     chart_gates_enabled: bool = True
     routed_chart_sections: tuple[Any, ...] = ()
     projector_html: str | None = None
+    render_context: RenderContext | None = None
 
 
 class RenderStage:
@@ -782,6 +783,7 @@ class RenderStage:
                 email_preheader=email_preheader,
                 html_body=html_body,
                 projector_html=projector_html,
+                render_context=render_context,
                 markdown_body=markdown_body,
                 snapshot=snapshot,
                 rendered_strings=rendered_strings,
