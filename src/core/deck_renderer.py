@@ -8,7 +8,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFo
 
 from src.core.exceptions import RenderError
 from src.core.html_renderer import REPORTS_ROOT, TEMPLATES_ROOT
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.models import RiskLevel
 
 
@@ -155,8 +155,7 @@ class DeckRenderer:
             lstrip_blocks=True,
             undefined=StrictUndefined,
         )
-        self.environment.filters.update(JINJA_FILTERS)
-        self.environment.globals.update(JINJA_GLOBALS)
+        configure_jinja_environment(self.environment)
 
     def render(self, context: DeckRenderContext) -> str:
         try:
