@@ -398,7 +398,7 @@ def test_cleanup_analytics_merges_superset_is_idempotent_and_rolls_back(
     )
     assert rc == 0, rollback
     assert legacy.exists()
-    assert not canonical.exists()
+    assert canonical.exists()
     connection = sqlite3.connect(legacy)
     try:
         restored = connection.execute(
@@ -407,9 +407,183 @@ def test_cleanup_analytics_merges_superset_is_idempotent_and_rolls_back(
     finally:
         connection.close()
     assert restored == [
+        (1, "legacy-only", "2026-01-01"),
+        (2, "legacy-newer", "2026-01-03"),
+    ]
+    connection = sqlite3.connect(canonical)
+    try:
+        restored_canonical = connection.execute(
+            "SELECT action_id, owner, updated_at FROM confirmed_actions ORDER BY action_id"
+        ).fetchall()
+    finally:
+        connection.close()
+    assert restored_canonical == [
         (2, "canonical-older", "2026-01-02"),
         (3, "canonical-only", "2026-01-03"),
     ]
+
+
+def test_cleanup_analytics_restarts_after_post_merge_unlink_failure(
+    tmp_path,
+    capsys,
+    monkeypatch,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "vertex_analytics.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    _seed_analytics_db(legacy, ((1, "legacy-only", "2026-01-01"),))
+    _seed_analytics_db(canonical, ((2, "canonical-only", "2026-01-02"),))
+    _write_runtime_manifest(
+        program_dir,
+        "demo",
+        {
+            "vertex_analytics": {
+                "legacy_rel": str(legacy.relative_to(programs_root)),
+                "canonical_rel": str(canonical.relative_to(programs_root)),
+                "legacy_before_move": mrd._file_record(legacy),
+                "canonical_after_move": mrd._file_record(canonical),
+            }
+        },
+        "2026-01-01T00:00:00+00:00",
+    )
+    original_unlink = Path.unlink
+
+    def fail_legacy_unlink(path: Path, *args, **kwargs):
+        if path == legacy:
+            raise OSError("synthetic interruption")
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_legacy_unlink)
+    with pytest.raises(OSError, match="synthetic interruption"):
+        _run(
+            ["--cleanup-legacy", "--program", "demo", "--execute"],
+            programs_root,
+            capsys,
+        )
+    monkeypatch.setattr(Path, "unlink", original_unlink)
+    manifest = json.loads((program_dir / MANIFEST).read_text(encoding="utf-8"))
+    assert "cleanup" in manifest["files"]["vertex_analytics"]
+    assert legacy.exists()
+
+    rc, out = _run(
+        ["--cleanup-legacy", "--program", "demo", "--execute"],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 0, out
+    assert not legacy.exists()
+    with sqlite3.connect(canonical) as connection:
+        assert connection.execute(
+            "SELECT action_id FROM confirmed_actions ORDER BY action_id"
+        ).fetchall() == [(1,), (2,)]
+
+
+def test_cleanup_sqlite_requires_content_superset_in_dry_run_and_execute(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    _seed_analytics_db(legacy, ((1, "legacy-only", "2026-01-01"),))
+    _seed_analytics_db(canonical, ((2, "canonical-only", "2026-01-02"),))
+    _write_runtime_manifest(
+        program_dir,
+        "demo",
+        {
+            "channel_registry": {
+                "legacy_rel": str(legacy.relative_to(programs_root)),
+                "canonical_rel": str(canonical.relative_to(programs_root)),
+                "legacy_before_move": mrd._file_record(legacy),
+                "canonical_after_move": mrd._file_record(canonical),
+            }
+        },
+        "2026-01-01T00:00:00+00:00",
+    )
+
+    rc, out = _run(["--cleanup-legacy", "--program", "demo"], programs_root, capsys)
+    assert rc == 1
+    assert "missing" in out
+    assert legacy.exists()
+
+    rc, out = _run(
+        ["--cleanup-legacy", "--program", "demo", "--execute"],
+        programs_root,
+        capsys,
+    )
+    assert rc == 1
+    assert "ABORT SQLite superset" in out
+    assert legacy.exists()
+
+
+def test_migrate_existing_analytics_merges_without_overwrite(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "vertex_analytics.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    _seed_analytics_db(legacy, ((1, "legacy-only", "2026-01-01"),))
+    _seed_analytics_db(canonical, ((2, "canonical-only", "2026-01-02"),))
+
+    rc, out = _run(["--program", "demo", "--execute"], programs_root, capsys)
+
+    assert rc == 0, out
+    assert legacy.exists()
+    with sqlite3.connect(canonical) as connection:
+        assert connection.execute(
+            "SELECT action_id FROM confirmed_actions ORDER BY action_id"
+        ).fetchall() == [(1,), (2,)]
+    manifest = json.loads((program_dir / MANIFEST).read_text(encoding="utf-8"))
+    assert "analytics_merge" in manifest["files"]["vertex_analytics"]
+
+
+def test_analytics_rollback_removes_post_merge_wal_sidecars(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "vertex_analytics.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    _seed_analytics_db(legacy, ((1, "legacy-only", "2026-01-01"),))
+    _seed_analytics_db(canonical, ((2, "canonical-only", "2026-01-02"),))
+    _write_runtime_manifest(
+        program_dir,
+        "demo",
+        {
+            "vertex_analytics": {
+                "legacy_rel": str(legacy.relative_to(programs_root)),
+                "canonical_rel": str(canonical.relative_to(programs_root)),
+                "legacy_before_move": mrd._file_record(legacy),
+                "canonical_after_move": mrd._file_record(canonical),
+            }
+        },
+        "2026-01-01T00:00:00+00:00",
+    )
+    _run(["--cleanup-legacy", "--program", "demo", "--execute"], programs_root, capsys)
+    wal = canonical.with_name(canonical.name + "-wal")
+    shm = canonical.with_name(canonical.name + "-shm")
+    wal.write_bytes(b"post-merge-wal")
+    shm.write_bytes(b"post-merge-shm")
+
+    rc, out = _run(
+        ["--rollback", "--program", "demo", "--execute", "--force"],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 0, out
+    assert legacy.exists()
+    assert canonical.exists()
+    assert not wal.exists()
+    assert not shm.exists()
+    assert not legacy.with_name(legacy.name + "-wal").exists()
+    assert not legacy.with_name(legacy.name + "-shm").exists()
 
 
 def test_platform_proof_log_is_not_a_runtime_file(tmp_path) -> None:
