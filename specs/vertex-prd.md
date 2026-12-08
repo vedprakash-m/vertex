@@ -1447,7 +1447,7 @@ Loads last N confirmed scorecards from archive (default: 4 issues). Per-dimensio
 
 ### 9.16 Dependency Cascade Detection
 
-When a signal or drift pattern fires on a `from_item` in `Program.key_dependencies`, the pipeline surfaces downstream impact in the affected workstream's section. Single-hop only (no transitive closure).
+When a signal or drift pattern fires on a `from_item` in `Program.key_dependencies`, the pipeline surfaces downstream impact in the affected workstream's section through a bounded two-hop cascade. It does not claim unbounded transitive closure.
 
 **Explicit dependency date margins:** Structured dependencies may separately declare provider forecast-ready and consumer required-by dates. The initial supported comparison is required-by minus forecast-ready in explicitly versioned calendar days/UTC, for `blocks` with zero lag only. Positive/zero/negative values mean buffer/no buffer/breach under those declarations; missing or unsupported semantics remain unknown. Existing planned-resolution, target and due dates do not substitute for either role. The milestones assessment command exposes each selected dependency once. Node-count chain membership is not duration-based criticality or total float.
 
@@ -2709,6 +2709,8 @@ For the RELO terminal-state projection, the acceptance record also declares `rec
 | RVX-GOAL-EFFECTIVE | Decision latency, warning lead time, overdue commitments, verified business closure, false-escalation/correction burden | Frozen improvement thresholds met; a created task is not a completed obligation |
 | RVX-GOAL-ACCURATE | Source/claim reconciliation, omissions, wrong-entity binding, metric parity, conflict visibility | Zero unsupported material released claims or cross-surface conflicts; applicable confidence-bound/recall/coverage gates pass |
 | RVX-GOAL-ROBUST | Recovery, duplicate/wrong/stale effects, queue/resource bounds at the frozen envelope | Zero forbidden effects; complete restore within declared RPO/RTO; approved operating budgets pass |
+
+**L-15 rolling-window authority.** L-15 is the canonical T3 measurement protocol: it pre-registers each program's eligible workflow population, manual baseline, measure definitions, rolling-window size, thresholds, exclusions and recertification triggers before eligible observations. The selected window is the only admissible T3 efficiency window; retrospective cycle counts, a different cohort, or an alternative window cannot substitute for or silently rewrite it.
 
 **Gates.**
 
