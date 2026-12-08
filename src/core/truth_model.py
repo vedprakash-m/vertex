@@ -28,7 +28,7 @@ import functools
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import yaml
 
@@ -424,6 +424,44 @@ _CONFIRM_LOOP_REVIEW_STATES: frozenset[str] = frozenset({
     "approved",
     "human_confirmed",
 })
+
+
+EXEC_SUMMARY_MIN_TRUTH = TruthLevel.HUMAN_CONFIRMED
+EXEC_SUMMARY_NO_CONFIRMED_FACTS = "No confirmed facts available for this summary period."
+_EXEC_SUMMARY_TRUTH_RANK = {
+    TruthLevel.RAW_OBSERVED: 0,
+    TruthLevel.SOURCE_VALIDATED: 1,
+    TruthLevel.CORROBORATED: 2,
+    TruthLevel.HUMAN_CONFIRMED: 3,
+    TruthLevel.GOVERNANCE_LOCKED: 4,
+}
+
+
+def exec_summary_corpus_filter(
+    corpus: Iterable[Any] | None,
+    *,
+    fallback: bool = False,
+) -> tuple[Any, ...] | str:
+    """Return only facts confirmed by human/governance truth for exec summaries."""
+    filtered: list[Any] = []
+    for fact in corpus or tuple():
+        level = getattr(fact, "truth_level", None)
+        if isinstance(level, dict):
+            level = level.get("truth_level")
+        if level is None and isinstance(fact, dict):
+            level = fact.get("truth_level")
+        if isinstance(level, str):
+            try:
+                level = TruthLevel(level.strip().lower())
+            except ValueError:
+                level = None
+        if isinstance(level, TruthLevel):
+            rank = _EXEC_SUMMARY_TRUTH_RANK.get(level, -1)
+            if rank >= _EXEC_SUMMARY_TRUTH_RANK[EXEC_SUMMARY_MIN_TRUTH]:
+                filtered.append(fact)
+    if fallback:
+        return tuple(filtered) if filtered else EXEC_SUMMARY_NO_CONFIRMED_FACTS
+    return tuple(filtered)
 
 
 def derive_truth_level(
