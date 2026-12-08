@@ -462,6 +462,8 @@ def doctor_command(
             ),
             nl=False,
         )
+    if context:
+        raise typer.Exit(code=3 if report.failures else 2 if report.warnings else 0)
     raise typer.Exit(code=1 if report.failures else 0)
 
 

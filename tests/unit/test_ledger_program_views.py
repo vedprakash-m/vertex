@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 
@@ -100,6 +101,43 @@ def test_projection_order_independence(tmp_path) -> None:
     project_events_to_sqlite("acme", tuple(reversed(events)), projection_path=second_path, programs_root=tmp_path / "programs")
 
     assert canonical_projection_dump(first_path) == canonical_projection_dump(second_path)
+
+
+def test_projection_built_at_comes_from_selected_input_not_wall_clock(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    import src.core.ledger.program_views as program_views
+
+    class NoWallClock(datetime):
+        @classmethod
+        def now(cls, *_args, **_kwargs):
+            raise AssertionError("Projection metadata must not read wall-clock time")
+
+    event = build_event_envelope(
+        program_id="acme",
+        event_type="risk.raised.v1",
+        occurred_at=datetime(2025, 3, 20, tzinfo=timezone.utc),
+        recorded_at=datetime(2026, 6, 10, 9, 0, 0, tzinfo=timezone.utc),
+        temporal_confidence=TemporalConfidence.EXACT,
+        confidence=ConfidenceTier.SOURCE_AUTHORITATIVE,
+        actor="import",
+        payload={"risk_id": "risk:r1", "title": "Risk one", "severity": "high"},
+        source_ref=_deck_ref(),
+    )
+    monkeypatch.setattr(program_views, "datetime", NoWallClock)
+
+    projection_path = tmp_path / "projection.sqlite3"
+    project_events_to_sqlite(
+        "acme",
+        (event,),
+        projection_path=projection_path,
+        programs_root=tmp_path / "programs",
+    )
+
+    with sqlite3.connect(projection_path) as connection:
+        built_at = connection.execute("SELECT built_at FROM projection_meta").fetchone()[0]
+    assert built_at == event.recorded_at.isoformat()
 
 
 def test_correction_time_semantics(tmp_path) -> None:

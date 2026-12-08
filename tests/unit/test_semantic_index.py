@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from datetime import date, datetime, timezone
 from pathlib import Path
 import sqlite3
 
 import pytest
 
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.incident_journal_store import append_incident_entry
 from src.core.models import ConfirmedDimension, EditionType, RunManifest, RiskLevel, Snapshot, SnapshotItem
 from src.core.models import Confidence
@@ -63,7 +64,7 @@ def test_selected_semantic_refresh_and_dirty_state_ignore_decoys(tmp_path: Path)
     assert dirty is not None and dirty.semantic_index_dirty and dirty.dirty_reason == "refresh failed"
     assert dirty.last_built_at == initial.last_built_at
     assert dirty.indexed_document_count == initial.indexed_document_count == 2
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         EDITION_NAME, 79, _build_snapshot(79), "selected html", "selected new narrative",
         _build_manifest(79), **kwargs,
     )

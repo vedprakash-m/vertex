@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import asdict, replace
 import json
 import pytest
@@ -588,7 +589,7 @@ def test_build_context_rows_prefers_higher_signal_class_over_newer_status() -> N
 
 def _write_confirmed_issue(archive_root: Path, *, issue_number: int, markdown_body: str) -> None:
     as_of = datetime(2026, 5, 5, 9, 0, tzinfo=timezone.utc)
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition=EDITION_NAME,
         issue_number=issue_number,
         snapshot=Snapshot(
@@ -901,18 +902,16 @@ def test_load_reviewer_summaries_appends_fetched_engms_summary(monkeypatch, repo
     assert "Fetched reviewer anticipation context." in summaries["acme"]
 
 
-def test_generate_review_full_renders_semantic_similarity_badge_when_enabled(repo_root: Path, tmp_path: Path) -> None:
+def test_generate_review_full_renders_semantic_similarity_badge_when_enabled(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
     program_path = programs_root / "acme" / "program.yaml"
     program_document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
 
     assert isinstance(program_document, dict)
-    ai_document = program_document.get("ai")
-    if not isinstance(ai_document, dict):
-        ai_document = {}
-    ai_document["semantic_index"] = True
-    program_document["ai"] = ai_document
+    monkeypatch.setattr(review_full_module, "_semantic_index_enabled", lambda raw_program: True)
     m365_document = program_document.get("m365")
     if not isinstance(m365_document, dict):
         m365_document = {}
@@ -1686,7 +1685,7 @@ def test_generate_review_full_renders_forecast_why_lines(repo_root: Path, tmp_pa
 
     for issue_number in range(1, 5):
         as_of = datetime(2026, 4, issue_number, 18, 0, tzinfo=timezone.utc)
-        archive_store.write_confirmed_issue(
+        write_confirmed_issue_fixture(
             edition=EDITION_NAME,
             issue_number=issue_number,
             snapshot=_lookback_snapshot(
@@ -2334,7 +2333,7 @@ def test_generate_review_full_v2_renders_open_claims_and_asks(repo_root: Path, t
         ),
         encoding="utf-8",
     )
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition="acme_weekly",
         issue_number=1,
         snapshot=_lookback_snapshot(
