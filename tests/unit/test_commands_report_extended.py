@@ -1591,7 +1591,7 @@ def test_report_cli_send_draft_surfaces_transport_error(monkeypatch, repo_root: 
         ],
     )
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "Missing GRAPH_TENANT_ID for Graph mail send." in result.output
 
 

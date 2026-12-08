@@ -6283,7 +6283,7 @@ def test_generate_report_draft_threads_structured_runner_into_stage_context(
     assert captured["request_ctx"].use_structured_runner is True
 
 
-def test_report_cli_returns_exit_code_4_on_ado_timeout(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
+def test_report_cli_returns_exit_code_3_on_ado_timeout(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
     monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
@@ -6297,7 +6297,7 @@ def test_report_cli_returns_exit_code_4_on_ado_timeout(monkeypatch, repo_root: P
 
     result = runner.invoke(app, ["report", "--edition", EDITION_NAME, "--dry-run"])
 
-    assert result.exit_code == 4
+    assert result.exit_code == 3
     assert "ADO fetch timed out after 45s." in result.stdout
 
 
