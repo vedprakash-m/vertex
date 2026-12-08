@@ -737,7 +737,7 @@ All value objects use `@dataclass(frozen=True, slots=True)`. Times are UTC `date
 
 | Enum | Values | Usage |
 |------|--------|-------|
-| `RiskLevel` | HIGH, MEDIUM, LOW, DONE, UNKNOWN | Scorecard dimensions, overrides, quality gates |
+| `RiskLevel` | BLOCKED, HIGH, MEDIUM, LOW, DONE, UNKNOWN | Scorecard dimensions, overrides, quality gates |
 | `DeltaKind` | NEW, CLOSED, RISK_UP, RISK_DOWN, ETA_CHANGED, OWNER_CHANGED, UNCHANGED | Change tracking between snapshots |
 | `Confidence` | HIGH, MEDIUM, LOW, NONE | Evidence packets, signals, forecasts |
 | `EditionType` | DETAILED, FOCUSED, CONDENSED, NARRATIVE, DECK, LOOKBACK | Edition rendering archetype selection |
