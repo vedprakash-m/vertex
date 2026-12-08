@@ -224,6 +224,8 @@ _METRIC_BINDING_REVALIDATION_DAYS = 30
 def doctor_command(
     edition: str | None = typer.Option(None, "--edition", help="Edition name. Uses the only configured edition when omitted."),
     fix: bool = typer.Option(False, "--fix", help="Auto-create missing overrides.yaml when possible."),
+    live: bool = typer.Option(False, "--live", help="Allow doctor to perform live ADO and mail-capability probes."),
+    record: bool = typer.Option(False, "--record", help="Record context-gap observations during --context; reads remain unchanged otherwise."),
     check_auth: bool = typer.Option(False, "--check-auth", help="Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability."),
     operator_gates: bool = typer.Option(False, "--operator-gates", help="Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities."),
     platform_readiness: bool = typer.Option(False, "--platform-readiness", help="Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN."),
@@ -324,6 +326,8 @@ def doctor_command(
 
     if fix_hints and not context:
         raise typer.BadParameter("--fix-hints requires --context.")
+    if record and not context:
+        raise typer.BadParameter("--record requires --context.")
     if issue is not None and not flip_parity:
         raise typer.BadParameter("--issue requires --flip-parity.")
 
@@ -352,6 +356,8 @@ def doctor_command(
     report = run_doctor(
         edition_name=edition,
         fix=fix,
+        live=live,
+        record=record,
         check_auth=check_auth,
         operator_gates=operator_gates,
         platform_readiness=platform_readiness,
@@ -475,6 +481,8 @@ _build_doctor_payload = build_doctor_payload
 def run_doctor(
     edition_name: str | None = None,
     fix: bool = False,
+    live: bool = False,
+    record: bool = False,
     check_auth: bool = False,
     operator_gates: bool = False,
     platform_readiness: bool = False,
@@ -553,6 +561,8 @@ def run_doctor(
         raise typer.BadParameter("--kb-check-origins requires --kb.")
     if reset_circuit_breakers and not circuit_breakers:
         raise typer.BadParameter("--reset-circuit-breakers requires --circuit-breakers.")
+    if record and not context:
+        raise typer.BadParameter("--record requires --context.")
     if flip_parity and issue_number is None:
         raise typer.BadParameter("--flip-parity requires --issue.")
     if check_auth:
@@ -599,6 +609,7 @@ def run_doctor(
             programs_root=resolved_programs_root,
             editions_root=resolved_editions_root,
             fix_hints=fix_hints,
+            record=record,
         )
     # Source-waiver governance is fleet-scoped: it audits every program's
     # policy file and does not consume an edition.  Resolve it before the
@@ -934,6 +945,7 @@ def run_doctor(
         archive_root=resolved_archive_root,
         templates_root=resolved_templates_root,
         fix=fix,
+        live=live or ado_probe is not None,
         ado_probe=ado_probe,
         load_bundle_fn=load_bundle,
         validate_slice_contracts_fn=validate_slice_contracts,
@@ -1250,12 +1262,14 @@ def _run_rev_health(
 def _run_context_doctor(
     *, edition_name: str | None, programs_root: Path, editions_root: Path,
     fix_hints: bool = False,
+    record: bool = False,
 ) -> DoctorReport:
     return _run_context_doctor_impl(
         edition_name=edition_name,
         programs_root=programs_root,
         editions_root=editions_root,
         fix_hints=fix_hints,
+        record=record,
     )
 def _run_id_doctor(*, edition_name: str, reports_root: Path, editions_root: Path, programs_root: Path) -> DoctorReport:
     return _run_id_doctor_impl(

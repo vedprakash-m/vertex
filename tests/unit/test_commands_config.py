@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import socket
 
 from typer.testing import CliRunner
 import yaml
@@ -188,6 +189,32 @@ def test_config_validate_accepts_canonical_slice_contract_v11(monkeypatch, tmp_p
     assessments = {entry["name"]: entry for entry in payload["assessments"]}
     assert assessments["slice_contracts"]["status"] == "ok"
     assert assessments["slice_contracts"]["version"] == "1.1"
+
+
+def test_config_validate_does_not_open_network_sockets(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_program(tmp_path)
+    _seed_edition_and_contracts(
+        programs_root,
+        edition_schema_version="2.0",
+        readiness_schema_version="1.0",
+    )
+    program_path = programs_root / "acme" / "program.yaml"
+    program = yaml.safe_load(program_path.read_text(encoding="utf-8"))
+    program["schema_version"] = "3.0"
+    program_path.write_text(yaml.safe_dump(program, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr("src.commands.config.PROGRAMS_ROOT", programs_root)
+
+    def deny_network(*_args, **_kwargs):
+        raise AssertionError("config validate attempted network I/O")
+
+    monkeypatch.setattr(socket.socket, "connect", deny_network)
+
+    result = runner.invoke(
+        app,
+        ["config", "validate", "--edition", "acme_weekly", "--format", "json"],
+    )
+
+    assert result.exit_code == 0
 
 
 def test_config_migrate_dry_run_reports_changes_without_writing(monkeypatch, tmp_path: Path) -> None:

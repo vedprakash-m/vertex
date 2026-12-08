@@ -38,7 +38,11 @@ class DoctorReport:
 
     @property
     def overall(self) -> str:
-        return "UNHEALTHY" if self.failures else "HEALTHY"
+        if self.failures:
+            return "UNHEALTHY"
+        if self.warnings:
+            return "DEGRADED"
+        return "HEALTHY"
 
 
 @dataclass(frozen=True, slots=True)

@@ -239,7 +239,7 @@ def test_doctor_cli(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
                 ),
         )
 
-        result = runner.invoke(app, ["doctor", "--edition", EDITION_NAME, "--fix"])
+        result = runner.invoke(app, ["doctor", "--edition", EDITION_NAME, "--fix", "--live"])
 
         assert result.exit_code == 0
         assert "Config" in result.stdout
@@ -248,7 +248,7 @@ def test_doctor_cli(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
         assert "ADO Access" in result.stdout
         assert "Mail Preview" in result.stdout
         assert "GRAPH_TENANT_ID" in result.stdout
-        assert "Overall: HEALTHY" in result.stdout
+        assert "Overall: DEGRADED" in result.stdout
 
 
 def test_ledger_health_check_flags_dangling_unlock_session(tmp_path: Path) -> None:
@@ -5315,7 +5315,7 @@ def test_doctor_cli_check_auth(monkeypatch, repo_root: Path, tmp_path: Path) -> 
         assert "IcM via Kusto" in result.stdout
         assert "Capability Reviews" in result.stdout
         assert "WARN" in result.stdout
-        assert "Overall: HEALTHY" in result.stdout
+        assert "Overall: DEGRADED" in result.stdout
 
 
 def test_run_doctor_check_auth_reports_kusto_probe_failure(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -5553,21 +5553,21 @@ def test_doctor_cli_supports_json_and_csv(monkeypatch, repo_root: Path, tmp_path
                 ),
         )
 
-        json_result = runner.invoke(app, ["doctor", "--edition", EDITION_NAME, "--fix", "--format", "json"])
+        json_result = runner.invoke(app, ["doctor", "--edition", EDITION_NAME, "--fix", "--live", "--format", "json"])
 
         assert json_result.exit_code == 0
         payload = json.loads(json_result.stdout)
         assert payload["edition"] == EDITION_NAME
-        assert payload["overall"] == "HEALTHY"
+        assert payload["overall"] == "DEGRADED"
         assert payload["failures"] == 0
         assert any(check["label"] == "ADO Access" for check in payload["checks"])
 
-        csv_result = runner.invoke(app, ["doctor", "--edition", EDITION_NAME, "--fix", "--format", "csv"])
+        csv_result = runner.invoke(app, ["doctor", "--edition", EDITION_NAME, "--fix", "--live", "--format", "csv"])
 
         assert csv_result.exit_code == 0
         lines = csv_result.stdout.strip().splitlines()
         assert lines[0] == "edition,overall,warnings,failures,label,status,detail,metadata_json,tip"
-        assert any("acme_weekly,HEALTHY," in line for line in lines[1:])
+        assert any("acme_weekly,DEGRADED," in line for line in lines[1:])
         assert any(",ADO Access," in line for line in lines[1:])
 
 
@@ -8283,7 +8283,7 @@ def test_doctor_cli_cadence(monkeypatch, tmp_path: Path) -> None:
         assert result.exit_code == 0
         assert "Cadence" in result.stdout
         assert "demo_weekly" in result.stdout
-        assert "Overall: HEALTHY" in result.stdout
+        assert "Overall: DEGRADED" in result.stdout
 
 
 def test_run_doctor_dependencies_fails_on_missing_refs_and_cycles(tmp_path: Path) -> None:
@@ -8502,7 +8502,7 @@ def test_doctor_cli_circuit_breakers(monkeypatch, tmp_path: Path) -> None:
         assert result.exit_code == 0
         assert "Circuit Breakers" in result.stdout
         assert "ADO breaker OPEN" in result.stdout
-        assert "Overall: HEALTHY" in result.stdout
+        assert "Overall: DEGRADED" in result.stdout
 
 
 def test_run_doctor_privacy_ok_when_no_findings(tmp_path: Path) -> None:
