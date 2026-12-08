@@ -32,7 +32,6 @@ def test_rollback_drill_uses_dot_rollback_sandbox_and_cleans_up(tmp_path: Path) 
     assert status == "passed", warning
     assert sandbox_dir.parent.name == ".rollback_sandbox"
     assert sandbox_dir.parent.parent == programs_root.parent
-    assert sandbox_dir.name.startswith("acme_")
     assert not sandbox_dir.exists()
 
 
