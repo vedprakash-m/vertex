@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -9,9 +10,54 @@ from cli import app
 from src.core.incident_journal_store import append_incident_entry
 from src.core.models import Confidence
 from src.core.models_v2 import IncidentEntry
+from src.core.readiness_engine import (
+    ReadinessDimensionResult,
+    ReadinessSnapshot,
+    _compute_dimensions_hash,
+    _dimensions_payload,
+    write_readiness_snapshot,
+)
 
 
 runner = CliRunner()
+
+
+def test_readiness_show_reports_the_legacy_snapshot_file_it_reads(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    from src.commands import readiness
+
+    programs_root = tmp_path / "programs"
+    dimensions = (
+        ReadinessDimensionResult(
+            id="manual",
+            name="Manual",
+            gate_id="QG-RD-manual",
+            source_type="manual_attestation",
+            passed=True,
+            status="pass",
+            summary="Attested.",
+            observed_value="yes",
+            threshold="yes",
+        ),
+    )
+    snapshot = ReadinessSnapshot(
+        program_id="demo",
+        fetched_at=datetime(2026, 6, 7, 10, 0, tzinfo=timezone.utc),
+        snapshot_max_age_days=36500,
+        content_sha256=_compute_dimensions_hash(_dimensions_payload(dimensions)),
+        dimensions=dimensions,
+    )
+    canonical_path = write_readiness_snapshot("demo", snapshot, programs_root=programs_root)
+    legacy_path = programs_root / "demo" / "readiness_snapshot.yaml"
+    canonical_path.replace(legacy_path)
+    monkeypatch.setattr(readiness, "PROGRAMS_ROOT", programs_root)
+
+    result = runner.invoke(app, ["readiness", "show", "--program", "demo", "--format", "json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["snapshot_path"] == str(legacy_path)
 
 
 def test_readiness_fetch_and_show_commands_render_snapshot(monkeypatch, tmp_path: Path) -> None:
