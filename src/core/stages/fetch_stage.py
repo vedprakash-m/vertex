@@ -92,6 +92,8 @@ def _record_acquisition_trace(
     unchanged acquisition is dedup-idempotent (the ledger dedupes on
     ``(correlation_id, ref_type, ref_id)``) while a genuinely different
     fetch produces a distinct, meaningful ref."""
+    if ctx.dry_run:
+        return
     correlation_id = ctx.correlation_id
     if not correlation_id or ctx.bundle is None or ctx.programs_root is None:
         return

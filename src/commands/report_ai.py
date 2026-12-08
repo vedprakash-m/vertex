@@ -423,6 +423,7 @@ def _load_report_signal_context(
     previous_snapshot: Snapshot | None,
     reports_root: Path,
     archive_root: Path | None = None,
+    dry_run: bool = False,
     item_trajectory_points: Callable[..., tuple] | None = None,
 ) -> _ReportSignalContext | None:
     if item_trajectory_points is None:
@@ -497,7 +498,8 @@ def _load_report_signal_context(
     # FR-SG-33: compute signal-priority top_3_now candidates
     top_3_now_candidates = populate_top_3_now_candidates(approved_signals, {}, as_of=as_of)
     # Write candidates to disk so reviewers can inspect them
-    _write_top3_candidates(edition_name, top_3_now_candidates, reports_root=reports_root)
+    if not dry_run:
+        _write_top3_candidates(edition_name, top_3_now_candidates, reports_root=reports_root)
     return _ReportSignalContext(
         program_id=resolved.program.id,
         altitude=resolved.edition.altitude,

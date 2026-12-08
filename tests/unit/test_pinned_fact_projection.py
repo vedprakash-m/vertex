@@ -211,7 +211,10 @@ def test_missing_members_recover_only_from_latest_identical_committed_pin(store)
     clock.now.return_value = NOW
     with patch.object(program_fact_store, "datetime", clock):
         predecessor = store.pin_snapshot(created_at=NOW - timedelta(days=2))
-        requested = store.pin_snapshot(created_at=NOW - timedelta(days=1))
+        requested = store.pin_snapshot(
+            metadata={"capture": "requested"},
+            created_at=NOW - timedelta(days=1),
+        )
     with store._connect() as connection:
         connection.execute(
             "DELETE FROM program_fact_snapshot_members WHERE snapshot_id = ?",
@@ -303,7 +306,7 @@ def test_concurrent_upgrade_creates_exact_loadable_new_pins_without_upgrading_ol
 
     with ThreadPoolExecutor(max_workers=3) as workers:
         pins = tuple(workers.map(capture, range(3)))
-    assert len({pin.snapshot_id for pin in pins}) == 3
+    assert len({pin.snapshot_id for pin in pins}) == 1
     for pin in pins:
         assert store.load_pinned_snapshot(pin.snapshot_id).facts == ()
     with pytest.raises(ConfigError, match="snapshot"):

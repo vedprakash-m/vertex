@@ -358,6 +358,7 @@ def confirm_issue(
         archive_root=resolved_archive_root,
         programs_root=programs_root,
         draft_manifest=draft_manifest,
+        materialize_missing=not dry_run,
     )
 
     try:
@@ -956,6 +957,7 @@ def _build_confirm_artifacts(
     programs_root: Path | None = None,
     *,
     draft_manifest: ConfirmDraftManifest | None = None,
+    materialize_missing: bool = True,
 ) -> tuple[QualityGateReport, tuple[str, ...], Snapshot, RunManifest, str, str, ReportData, tuple[WorkstreamData, ...], Any]:
     started_at = datetime.now(timezone.utc)
     programs_root = programs_root if programs_root is not None else _CONFIRM_PROGRAMS_ROOT
@@ -1581,6 +1583,7 @@ def _build_confirm_artifacts(
             draft_manifest.run_evidence_snapshot.effective_family_modes
             if draft_manifest.run_evidence_snapshot is not None else None
         ),
+        materialize_missing=materialize_missing,
     )
     qg_report = combine_gate_reports(qg_report, qg_program_fact_drift)
     if program_id is not None:
