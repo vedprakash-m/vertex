@@ -14,11 +14,45 @@ from src.commands import report_ai
 from src.core.dependency_graph import save_dependencies
 from src.core.evidence_models import SourceRef, WorkstreamEvidence
 from src.core.exceptions import ConfigError
-from src.core.models import Confidence, RiskLevel
+from src.core.models import Confidence, EditionType, RiskLevel
 from src.core.models_v2 import Dependency, DependencyStatus, DependencyType, Signal
 from src.core.models_v2 import WorkstreamEvidenceBundle
 from src.core.program_reality import FactAssessment, ProgramReality
 from src.core.truth_levels import TruthLevel
+
+
+def test_load_guarded_review_evidence_preserves_custom_altitude_inputs(tmp_path: Path) -> None:
+    signal = Signal(
+        id="custom-signal",
+        timestamp=datetime(2026, 5, 10, 12, 0, tzinfo=timezone.utc),
+        source="ado/revision",
+        program_id="acme",
+        workstream_id="acme",
+        entity_refs=("WI:101",),
+        text="Custom altitude evidence",
+        raw_ref="custom-signal",
+        confidence=Confidence.LOW,
+    )
+    loader = Mock(
+        return_value=SimpleNamespace(
+            altitude="program-review",
+            approved_signals=(signal,),
+            drift_patterns=(),
+        )
+    )
+
+    result = report_ai._load_guarded_review_evidence(
+        edition_name="custom_weekly",
+        bundle=SimpleNamespace(),
+        items=(),
+        as_of=datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc),
+        previous_snapshot=None,
+        reports_root=tmp_path,
+        load_report_signal_context=loader,
+    )
+
+    assert result.approved_signals == (signal,)
+    assert result.drift_patterns == ()
 
 
 @pytest.mark.parametrize("error_type", [AIPreflightError, BudgetExceeded, BudgetConfigurationError, BudgetStateError])
@@ -200,6 +234,172 @@ def test_missing_report_ai_deployment_warning_for_section_is_vertex_first() -> N
     assert "configure one of the supported Vertex deployment aliases" in warning
 
 
+@pytest.mark.parametrize("edition_type", (EditionType.DETAILED, EditionType.FOCUSED, EditionType.NARRATIVE))
+def test_report_ai_uses_fallback_without_confirmed_exec_summary_facts(
+    tmp_path, monkeypatch, edition_type: EditionType,
+) -> None:
+    monkeypatch.setattr(report_ai, "get_ai_mode", lambda: AIMode.ACTIVE)
+    exec_runner = Mock(side_effect=AssertionError("unconfirmed corpus must not reach AI"))
+    reality = SimpleNamespace(
+        risks=lambda: (SimpleNamespace(truth_level=TruthLevel.RAW_OBSERVED, record=SimpleNamespace(linked_work_item_ids=(101,))),),
+        decisions=lambda: (),
+        assumptions=lambda: (),
+        milestones=lambda: (),
+        dependencies=lambda: (),
+    )
+    ai_context = SimpleNamespace(
+        program_id="synthetic",
+        programs_root=tmp_path,
+        approved_signals=(),
+        workstreams=(),
+        rolling_summaries={},
+        drift_patterns=(),
+        dependency_cascades=(),
+        people_directory=(),
+        source_confidence_order=(),
+        as_of=None,
+        reality_assessments=None,
+        program_reality=reality,
+    )
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(ai=SimpleNamespace(
+            budget_usd_per_run=1.0,
+            temperature=0.2,
+            exec_summary_deployment="primary",
+            exec_summary_backup_deployment=None,
+            blurb_deployment=None,
+            blurb_backup_deployment=None,
+            effective_budget_usd_per_feature=1.0,
+        )),
+        editorial_rules=None,
+    )
+
+    result = report_ai._synthesize_v2_ai_content(
+        bundle=bundle,
+        edition_name="synthetic_weekly",
+        issue_number=1,
+        started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        edition_type=edition_type,
+        items=(),
+        evidence_by_item={},
+        deltas=None,
+        scorecards=(),
+        scorecard_packets={},
+        overrides_document=None,
+        continuity_chapters=(),
+        current_exec_summary_text="Unconfirmed narrative.",
+        loaded_exec_summary_text="",
+        current_workstream_blurbs={},
+        visible_section_ids=set(),
+        ai_program_context=None,
+        ai_context=ai_context,
+        create_ai_client=Mock(),
+        draft_exec_summary_runner=exec_runner,
+        generate_workstream_blurb_runner=Mock(),
+        iter_ai_generated_sections=lambda **_kwargs: (),
+        relevant_item_deltas=lambda *_args: (),
+    )
+
+    assert result.exec_summary_text == "No confirmed facts available for this summary period."
+    exec_runner.assert_not_called()
+
+
+def test_report_ai_passes_only_confirmed_items_to_exec_summary_runner(
+    tmp_path, monkeypatch,
+) -> None:
+    monkeypatch.setattr(report_ai, "get_ai_mode", lambda: AIMode.ACTIVE)
+    monkeypatch.setattr(report_ai, "_report_ai_budget_per_client", lambda _bundle: 1.0)
+    monkeypatch.setattr(report_ai, "_exec_ai_context_lines", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(report_ai, "load_approved_evidence_by_lane", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        report_ai,
+        "_run_report_ai_with_fallback",
+        lambda **kwargs: kwargs["runner"](object()),
+    )
+    reality = SimpleNamespace(
+        risks=lambda: (
+            SimpleNamespace(
+                truth_level=TruthLevel.RAW_OBSERVED,
+                record=SimpleNamespace(linked_work_item_ids=(101,)),
+            ),
+            SimpleNamespace(
+                truth_level=TruthLevel.HUMAN_CONFIRMED,
+                record=SimpleNamespace(linked_work_item_ids=(102,)),
+            ),
+        ),
+        decisions=lambda: (),
+        assumptions=lambda: (),
+        milestones=lambda: (),
+        dependencies=lambda: (),
+    )
+    ai_context = SimpleNamespace(
+        program_id="synthetic",
+        programs_root=tmp_path,
+        approved_signals=(),
+        workstreams=(),
+        rolling_summaries={},
+        drift_patterns=(),
+        dependency_cascades=(),
+        people_directory=(),
+        source_confidence_order=(),
+        as_of=None,
+        reality_assessments=None,
+        program_reality=reality,
+    )
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(ai=SimpleNamespace(
+            budget_usd_per_run=1.0,
+            temperature=0.2,
+            exec_summary_deployment="primary",
+            exec_summary_backup_deployment=None,
+            blurb_deployment=None,
+            blurb_backup_deployment=None,
+            effective_budget_usd_per_feature=1.0,
+        )),
+        editorial_rules=None,
+    )
+    captured_ids: tuple[int, ...] = ()
+
+    def exec_runner(**kwargs):
+        nonlocal captured_ids
+        captured_ids = tuple(item.id for item in kwargs["items"])
+        return SimpleNamespace(
+            text="Confirmed summary.",
+            prompt_version="exec_summary_drafter.v1",
+            cited_work_item_ids=(102,),
+            ai_confidence=Confidence.HIGH,
+        )
+
+    result = report_ai._synthesize_v2_ai_content(
+        bundle=bundle,
+        edition_name="synthetic_weekly",
+        issue_number=1,
+        started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        edition_type=EditionType.DETAILED,
+        items=(SimpleNamespace(id=101), SimpleNamespace(id=102)),
+        evidence_by_item={},
+        deltas=None,
+        scorecards=(),
+        scorecard_packets={},
+        overrides_document=None,
+        continuity_chapters=(),
+        current_exec_summary_text="",
+        loaded_exec_summary_text="",
+        current_workstream_blurbs={},
+        visible_section_ids=set(),
+        ai_program_context=None,
+        ai_context=ai_context,
+        create_ai_client=Mock(),
+        draft_exec_summary_runner=exec_runner,
+        generate_workstream_blurb_runner=Mock(),
+        iter_ai_generated_sections=lambda **_kwargs: (),
+        relevant_item_deltas=lambda *_args: (),
+    )
+
+    assert captured_ids == (102,)
+    assert result.exec_summary_text == "Confirmed summary."
+
+
 def test_load_report_signal_context_ignores_unrelated_action_loader_failures(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("VERTEX_FACT_SOR", raising=False)
     reports_root = tmp_path / "reports"
@@ -377,15 +577,22 @@ def test_report_defers_ai_reality_summary_until_draft_context(
             assert draft_context.reality_assessments.family_totals == {"risk": 1}
             exec_lines = report_ai._exec_ai_context_lines(None, draft_context)
             section_lines = report_ai._section_ai_context_lines((), None, draft_context)
+            assert not any(
+                "Synthetic disputed risk" in line and "DISPUTED" in line
+                for line in exec_lines
+            )
+            assert any(
+                "Synthetic disputed risk" in line and "DISPUTED" in line
+                for line in section_lines
+            )
             for lines in (exec_lines, section_lines):
-                assert any("Synthetic disputed risk" in line and "DISPUTED" in line for line in lines)
                 assert not any("synthetic-private-evidence" in line for line in lines)
         else:
             assert draft_context.reality_assessments is None
     else:
         assert draft_context is None
     if expects_summary:
-        build_summary.assert_called_once_with(reality)
+        assert build_summary.call_count == 2
         assert token_estimate.called
     else:
         build_summary.assert_not_called()

@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from src.core._db import open_program_db
 from src.core.actuation_approval_store import (
     ActuationAdmissionRequest,
     ActuationApproval,
@@ -95,6 +96,152 @@ _MAX_DRAIN_ITERATIONS = 50
 
 def outbox_db_path(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> Path:
     return programs_root / program_id / "runtime" / "actuation" / "outbox.db"
+
+
+def require_live_ado_create_admission(
+    program_id: str,
+    *,
+    effect_id: str,
+    programs_root: Path = PROGRAMS_ROOT,
+    now: datetime | None = None,
+) -> OutboxEntry:
+    from src.core.actuation_engine import load_actuation_policy
+
+    try:
+        policy = load_actuation_policy(program_id, programs_root=programs_root)
+    except ValueError as error:
+        raise OutboxError(
+            f"Live ADO create admission refused by invalid actuation policy: {error}"
+        ) from error
+    enabled_rules = tuple(
+        rule
+        for rule in policy.rules
+        if rule.enabled
+        and rule.adapter == "ado"
+        and rule.operation == "work_item_create"
+    )
+    if not policy.enabled or len(enabled_rules) != 1:
+        raise OutboxError(
+            "Live ADO create dispatch requires one enabled ado/work_item_create actuation rule"
+        )
+
+    db_path = outbox_db_path(program_id, programs_root=programs_root)
+    outbox_id = load_effect_outbox_id(db_path, effect_id)
+    if not outbox_id:
+        raise OutboxError(
+            "Live ADO create dispatch requires a retained approval admission for the "
+            "semantic effect; reconciliation required"
+        )
+    if not db_path.exists():
+        raise OutboxError("Live ADO create dispatch has no retained approval database")
+    entry = load_entry(db_path, outbox_id)
+    if entry is None:
+        raise OutboxError(
+            "Live ADO create approval admission is missing its retained outbox row; "
+            "reconciliation required"
+        )
+    observed_at = now or datetime.now(timezone.utc)
+    if observed_at.utcoffset() is None:
+        raise OutboxError("Live ADO create admission requires an aware validation time")
+    observed_at = observed_at.astimezone(timezone.utc)
+    with open_program_db(db_path, read_only=True) as connection:
+        approval_tables = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name IN ('outbox_admissions', 'outbox_approvals', "
+                "'outbox_current_approvals')"
+            )
+        }
+        if approval_tables != {
+            "outbox_admissions",
+            "outbox_approvals",
+            "outbox_current_approvals",
+        }:
+            raise OutboxError("Live ADO create dispatch has incomplete approval state")
+        admission = connection.execute(
+            """
+            SELECT a.semantic_effect_key, a.approval_id, a.approval_revision,
+                   a.payload_sha256, a.provider, a.operation,
+                   p.payload_sha256 AS approval_payload_sha256,
+                   p.approved_at, p.expires_at, p.evidence_expires_at, p.revoked_at,
+                   c.approval_id AS current_approval_id, c.revision AS current_revision
+            FROM outbox_admissions a
+            JOIN outbox_approvals p ON p.approval_id = a.approval_id
+            JOIN outbox_current_approvals c ON c.intent_id = p.intent_id
+            WHERE a.outbox_id = ?
+            """,
+            (outbox_id,),
+        ).fetchone()
+    if (
+        admission is None
+        or admission["semantic_effect_key"] != effect_id
+        or not admission["approval_id"]
+        or admission["provider"] != "ado"
+        or admission["operation"] != "create_task.v1"
+    ):
+        raise OutboxError(
+            "Live ADO create dispatch requires an exact retained approval admission"
+        )
+    if (
+        admission["current_approval_id"] != admission["approval_id"]
+        or int(admission["current_revision"]) != int(admission["approval_revision"])
+        or admission["revoked_at"] is not None
+    ):
+        raise OutboxError("Live ADO create approval is revoked or is not the current revision")
+    try:
+        approved_at = datetime.fromisoformat(admission["approved_at"].replace("Z", "+00:00"))
+        expires_at = datetime.fromisoformat(admission["expires_at"].replace("Z", "+00:00"))
+        evidence_expires_at = datetime.fromisoformat(
+            admission["evidence_expires_at"].replace("Z", "+00:00")
+        )
+    except (AttributeError, TypeError, ValueError, OverflowError) as error:
+        raise OutboxError("Live ADO create approval contains invalid timestamps") from error
+    if any(
+        value.utcoffset() is None
+        for value in (approved_at, expires_at, evidence_expires_at)
+    ):
+        raise OutboxError("Live ADO create approval contains naive timestamps")
+    if approved_at.astimezone(timezone.utc) > observed_at:
+        raise OutboxError("Live ADO create approval is not yet effective")
+    if (
+        observed_at >= expires_at.astimezone(timezone.utc)
+        or observed_at >= evidence_expires_at.astimezone(timezone.utc)
+    ):
+        raise OutboxError("Live ADO create approval or evidence has expired")
+    try:
+        retained_payload = json.loads(entry.payload_json)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise OutboxError("Live ADO create retained payload is invalid") from error
+    if not isinstance(retained_payload, dict):
+        raise OutboxError("Live ADO create retained payload is invalid")
+    approval_payload = dict(retained_payload)
+    approval_payload.pop("semantic_effect_id", None)
+    approval_payload.pop("target_identity", None)
+    approval_payload.pop("causal_occurrence_id", None)
+    retained_hash = hashlib.sha256(
+        json.dumps(
+            retained_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    approval_payload_hash = hashlib.sha256(
+        json.dumps(
+            approval_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    expected_hashes = {retained_hash, approval_payload_hash}
+    if (
+        admission["payload_sha256"] != admission["approval_payload_sha256"]
+        or admission["payload_sha256"] not in expected_hashes
+    ):
+        raise OutboxError("Live ADO create approval payload hash no longer matches")
+    return entry
 
 
 def actuation_idempotency_key(
@@ -554,6 +701,13 @@ def dispatch_approved_actuation_intent(
     )
 
 
+def _is_unqualified_ado_dispatch(
+    dispatch_fn: Callable[[OutboxEntry], DispatchResult],
+) -> bool:
+    owner = getattr(dispatch_fn, "__self__", None)
+    return owner is not None and type(owner).__module__ == "src.m365.ado_writer"
+
+
 def dispatch_leased_create_task(
     *,
     program_id: str,
@@ -565,6 +719,7 @@ def dispatch_leased_create_task(
     outbox_lease_ttl_seconds: int = 120,
     max_drain_iterations: int = _MAX_DRAIN_ITERATIONS,
     _qualified_context: _QualifiedDispatchContext | None = None,
+    admission_now: datetime | None = None,
 ) -> ActuationDispatchOutcome:
     """Sec 8.11.6: acquire the program-level workspace lease for the
     ``actuation_dispatch`` domain, then drain the outbox for that domain --
@@ -580,6 +735,21 @@ def dispatch_leased_create_task(
         raise OutboxError("Requested outbox row does not exist")
     if observed.domain != ACTUATION_DISPATCH_DOMAIN or observed.correlation_id != idempotency_key:
         raise OutboxError("Existing outbox key has different domain or correlation")
+    if _is_unqualified_ado_dispatch(dispatch_fn) and _qualified_context is None:
+        payload = _retained_payload(observed)
+        effect_id = payload.get("semantic_effect_id")
+        if not isinstance(effect_id, str) or not effect_id:
+            raise OutboxError(
+                "Live ADO create dispatch requires retained semantic-effect approval identity"
+            )
+        admitted = require_live_ado_create_admission(
+            program_id,
+            effect_id=effect_id,
+            programs_root=programs_root,
+            now=admission_now,
+        )
+        if admitted.outbox_id != observed.outbox_id:
+            raise OutboxError("Live ADO create dispatch resolved to a different admission")
     _require_retained_dispatchable_operation(
         observed,
         db_path=db_path,
@@ -1522,5 +1692,6 @@ __all__ = [
     "outbox_db_path",
     "reconcile_uncertain_create_task",
     "require_dispatchable_operation",
+    "require_live_ado_create_admission",
     "revoke_actuation_approval",
 ]

@@ -13,6 +13,7 @@ from uuid import NAMESPACE_URL, uuid5
 import portalocker
 import yaml
 
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import ConfigError
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line, read_jsonl_records
@@ -344,16 +345,6 @@ def _sync_risk_facts(
             ),
             recorded_at=sync_time,
         )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _risk_fact_payload(entry: RiskEntry) -> dict[str, object]:

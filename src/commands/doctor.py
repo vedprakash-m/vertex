@@ -330,8 +330,8 @@ def doctor_command(
         raise typer.BadParameter("--fix-hints requires --context.")
     if record and not context:
         raise typer.BadParameter("--record requires --context.")
-    if issue is not None and not flip_parity:
-        raise typer.BadParameter("--issue requires --flip-parity.")
+    if issue is not None and not (flip_parity or confirm_readiness):
+        raise typer.BadParameter("--issue requires --flip-parity or --confirm-readiness.")
 
     try:
         try:
@@ -472,6 +472,8 @@ def doctor_command(
             ),
             nl=False,
         )
+    if context:
+        raise typer.Exit(code=3 if report.failures else 2 if report.warnings else 0)
     raise typer.Exit(code=1 if report.failures else 0)
 
 
@@ -870,6 +872,7 @@ def run_doctor(
             editions_root=resolved_editions_root,
             archive_root=resolved_archive_root,
             cadence=resolved.edition.cadence,
+            issue_number=issue_number,
             now=now,
         )
     if adapter_cert:

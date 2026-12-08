@@ -946,6 +946,7 @@ def generate_triage_report(
         approved_signals=approved_signals,
         narratives=loaded_narratives,
         as_of=current_time,
+        workstreams=resolved_workstreams,
     )
     triage = finalize_triage_report(
         edition_name=edition_name,

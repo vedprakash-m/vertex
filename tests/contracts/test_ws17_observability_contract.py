@@ -20,6 +20,7 @@ import json
 import tarfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -61,11 +62,14 @@ from src.core.gather_run_manifest import (
 
 
 @pytest.mark.parametrize("message,expected_category", [
-    ("ConnectionError: 401 unauthorized alice@synthetic-02.example", FailureCategory.TRANSIENT_AUTH),
+    ("ConnectionError: 401 unauthorized alice@fixture.example.invalid", FailureCategory.TRANSIENT_AUTH),
     ("HTTP 429 too many requests", FailureCategory.RATE_LIMIT),
     ("ConnectionError: remote end closed connection", FailureCategory.NETWORK),
     ("Kusto query timeout after 60s", FailureCategory.QUERY_TIMEOUT),
     ("Schema error: field not found 'sprint_id'", FailureCategory.SCHEMA_DRIFT),
+    ("Kusto result exceeds the declared projected contract", FailureCategory.CONTRACT_REFUSAL),
+    ("Scalar result cardinality mismatch: expected one row", FailureCategory.CARDINALITY),
+    ("Kusto query completion contains errors; partial results refused", FailureCategory.COMPLETION),
     ("403 forbidden: insufficient privileges for scope", FailureCategory.PERMISSION),
     ("Out of memory on disk full", FailureCategory.RESOURCE),
     ("YAML missing required key 'program_id'", FailureCategory.CONFIG),
@@ -83,6 +87,130 @@ def test_failure_taxonomy_classifies_known_shapes(message: str, expected_categor
     assert classification.next_command, "next_command must be a copy-pasteable recipe"
 
 
+@pytest.mark.parametrize("message,expected_category,retryable", [
+    ("Kusto result exceeds the declared row budget.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto result exceeds the declared decoded-byte budget.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto result cannot be measured against the declared decoded-byte budget.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto typed result is partial and cannot be admitted.", FailureCategory.COMPLETION, False),
+    ("Kusto typed result row count does not match its admitted rows.", FailureCategory.CARDINALITY, False),
+    ("Kusto query identity does not match.", FailureCategory.CONTRACT_REFUSAL, False),
+    ("Kusto query failed for https://cluster.example/authdb: Throttling", FailureCategory.RATE_LIMIT, True),
+    (
+        "Kusto query auth_failures expected scalar_required (exactly 1 row); actual 2 row(s).",
+        FailureCategory.CARDINALITY,
+        False,
+    ),
+    (
+        "Kusto query failed for https://cluster.example/scopedb: syntax error",
+        FailureCategory.SCHEMA_DRIFT,
+        False,
+    ),
+    ("Request timed out", FailureCategory.QUERY_TIMEOUT, True),
+    ("exceeded the allowed limits (80DA0001)", FailureCategory.RESOURCE, False),
+    ("HTTP 503 Service Unavailable", FailureCategory.NETWORK, True),
+    ("Semantic error: failed to resolve column 'MissingCol'", FailureCategory.SCHEMA_DRIFT, False),
+    ("Kusto query was locally cancelled; result was withheld.", FailureCategory.QUERY_TIMEOUT, True),
+])
+def test_failure_taxonomy_classifies_r4_kusto_messages(
+    message: str,
+    expected_category: FailureCategory,
+    retryable: bool,
+) -> None:
+    classification = classify_exception(message)
+
+    assert classification.category is expected_category
+    assert classification.retryable is retryable
+
+
+@pytest.mark.parametrize("error,expected_category,retryable", [
+    (TimeoutError("provider stopped responding"), FailureCategory.QUERY_TIMEOUT, True),
+    (OSError("network write failed"), FailureCategory.NETWORK, True),
+    (ConnectionError("connection reset by peer"), FailureCategory.NETWORK, True),
+    (TypeError("malformed result payload"), FailureCategory.SCHEMA_DRIFT, False),
+])
+def test_failure_taxonomy_uses_operational_exception_types_before_messages(
+    error: BaseException,
+    expected_category: FailureCategory,
+    retryable: bool,
+) -> None:
+    classification = classify_exception(error)
+
+    assert classification.category is expected_category
+    assert classification.retryable is retryable
+
+
+def test_failure_taxonomy_uses_structured_kusto_cause_before_identifier_text() -> None:
+    from azure.kusto.data.exceptions import KustoApiError
+
+    cause = KustoApiError({
+        "error": {
+            "code": "TooManyRequests",
+            "message": "Throttling",
+            "@type": "Kusto.Data.Exceptions.ThrottlingException",
+            "@message": "Request is throttled.",
+        },
+    })
+    error = RuntimeError(
+        "Kusto query failed for https://authcluster.example/authdb: request failed"
+    )
+    error.__cause__ = cause
+
+    classification = classify_exception(error)
+
+    assert classification.category is FailureCategory.RATE_LIMIT
+    assert classification.retryable is True
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_category"),
+    [
+        ("Kusto.Data.Exceptions.ThrottlingException", FailureCategory.RATE_LIMIT),
+        ("Kusto.Data.Exceptions.AuthenticationException", FailureCategory.TRANSIENT_AUTH),
+        ("Kusto.Data.Exceptions.SemanticException", FailureCategory.SCHEMA_DRIFT),
+    ],
+)
+def test_failure_taxonomy_classifies_structured_kusto_types(
+    value: str,
+    expected_category: FailureCategory,
+) -> None:
+    error = RuntimeError("provider failed")
+    error.error = SimpleNamespace(type=value)
+
+    assert classify_exception(error).category is expected_category
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_category"),
+    [
+        (SimpleNamespace(status_code=503), FailureCategory.NETWORK),
+        ({"OneApiErrors": [{"error": {"code": "TooManyRequests"}}]}, FailureCategory.RATE_LIMIT),
+        ([{"error": {"code": "80DA0001"}}], FailureCategory.RESOURCE),
+    ],
+)
+def test_failure_taxonomy_classifies_structured_response_shapes(
+    payload: object,
+    expected_category: FailureCategory,
+) -> None:
+    error = RuntimeError("provider failed")
+    error.http_response = payload
+    if isinstance(payload, (dict, list)):
+        error.kusto_response = payload
+
+    assert classify_exception(error).category is expected_category
+
+
+def test_failure_taxonomy_ignores_unreadable_structured_metadata() -> None:
+    error = RuntimeError("429 provider failed")
+
+    def fail():
+        raise ValueError("metadata unavailable")
+
+    error.get_api_error = fail
+    error.status_code = True
+
+    assert classify_exception(error).category is FailureCategory.RATE_LIMIT
+
+
 def test_failure_taxonomy_retryable_flag() -> None:
     """The retryable flag matches the category-level whitelist."""
     for category in FailureCategory:
@@ -96,7 +224,8 @@ def test_failure_taxonomy_is_stable() -> None:
     """The taxonomy must not silently grow — every new category is a contract change."""
     expected = {
         "transient_auth", "rate_limit", "network", "query_timeout",
-        "schema_drift", "permission", "resource", "config",
+        "schema_drift", "contract_refusal", "cardinality", "completion",
+        "permission", "resource", "config",
         "data_corruption", "pii_leak", "unknown",
     }
     actual = {c.value for c in FailureCategory}
@@ -261,7 +390,7 @@ def test_support_bundle_redacts_planted_pii(tmp_path: Path) -> None:
         "channels": {
             "ado": {
                 "yield": 5,
-                "last_error": "401 unauthorized alice@synthetic-02.example",  # planted PII
+                "last_error": "401 unauthorized alice@fixture.example.invalid",  # planted PII
             },
         },
     }), encoding="utf-8")
@@ -279,7 +408,7 @@ def test_support_bundle_redacts_planted_pii(tmp_path: Path) -> None:
         assert "environment.txt" in names
         assert "redaction_log.txt" in names
         gs = tar.extractfile("gather_state.json").read().decode("utf-8")
-        assert "alice@synthetic-02.example" not in gs
+        assert "alice@fixture.example.invalid" not in gs
         assert "[REDACTED]" in gs
         env = tar.extractfile("environment.txt").read().decode("utf-8")
         assert "host: [REDACTED]" in env
@@ -296,7 +425,7 @@ def test_support_bundle_preserves_documented_pii_slots(tmp_path: Path) -> None:
         "program_id": program_id,
         "gathered_at": "2026-06-09T12:00:00Z",
         "raw_metadata": {
-            "assignee_email": "bob@synthetic-02.example",  # DOCUMENTED PII slot — keep
+            "assignee_email": "bob@fixture.example.invalid",  # DOCUMENTED PII slot — keep
         },
     }), encoding="utf-8")
     result = build_support_bundle(
@@ -306,7 +435,7 @@ def test_support_bundle_preserves_documented_pii_slots(tmp_path: Path) -> None:
     )
     with tarfile.open(result.bundle_path, "r:gz") as tar:
         gs = tar.extractfile("gather_state.json").read().decode("utf-8")
-        assert "bob@synthetic-02.example" in gs, "Documented PII slot was scrubbed — should be preserved"
+        assert "bob@fixture.example.invalid" in gs, "Documented PII slot was scrubbed — should be preserved"
 
 
 def test_support_bundle_includes_bounded_gather_run_lifecycle_diagnostics(tmp_path: Path) -> None:

@@ -106,16 +106,27 @@ def parse_risk_lifecycle_fields(raw: dict[str, Any]) -> RiskLifecycleFields:
 
 
 def derive_risk_dedupe_key(entry: RiskEntry) -> str:
-    title = " ".join(re.sub(r"[^a-z0-9]+", " ", entry.title.lower()).split())
+    return _risk_identity_prefix(entry)
+
+
+def _derive_observe_only_dedupe_key(entry: RiskEntry) -> str:
     work_items = ",".join(str(item) for item in sorted(set(entry.linked_work_item_ids)))
-    return f"{title}|{entry.owner_alias.strip().lower()}|{work_items}"
+    return f"{_risk_identity_prefix(entry)}|{work_items}"
+
+
+def _risk_identity_prefix(entry: RiskEntry) -> str:
+    title = " ".join(re.sub(r"[^a-z0-9]+", " ", entry.title.lower()).split())
+    return f"{title}|{entry.owner_alias.strip().lower()}"
 
 
 def detect_risk_duplicates(entries: tuple[RiskEntry, ...]) -> tuple[RiskDedupeFinding, ...]:
     findings: list[RiskDedupeFinding] = []
     by_key: dict[str, list[str]] = {}
     for entry in entries:
-        by_key.setdefault(entry.dedupe_key or derive_risk_dedupe_key(entry), []).append(entry.id)
+        by_key.setdefault(
+            entry.dedupe_key or _derive_observe_only_dedupe_key(entry),
+            [],
+        ).append(entry.id)
     for key, ids in by_key.items():
         if len(ids) > 1:
             findings.append(RiskDedupeFinding(kind="duplicate", risk_ids=tuple(sorted(ids)), dedupe_key=key))

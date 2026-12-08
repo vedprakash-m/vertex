@@ -15,11 +15,12 @@ from src.ai.llm_trace import AITraceContext, use_trace_context
 from src.ai._pipeline import AIPipelineError
 from src.ai.client import AIClientError
 from src.commands.report_output import _write_output_text
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.config_loader import REPORTS_ROOT, load_bundle
 from src.core.decision_brief_engine import DecisionBrief, build_decision_brief
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths, get_program_output_dir
 from src.core.exceptions import ConfigError, RenderError, StateError
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.models_v2 import SectionRevisionStatus
 from src.core.section_proposal_store import load_proposals
 from src.core.snapshot_store import ARCHIVE_ROOT
@@ -188,6 +189,7 @@ def generate_decision_brief(
         )
 
     html = _render_decision_brief_html(brief=brief, edition_name=edition_name)
+    assert_bundle_rendered_artifacts_clean({"decision_brief": html}, bundle)
     target_path = _write_output_text(
         get_program_output_dir(edition_name, programs_root=resolved_programs_root) / "review" / "decision_brief.html",
         html,
@@ -277,8 +279,7 @@ def _render_decision_brief_html(*, brief: DecisionBrief, edition_name: str) -> s
         lstrip_blocks=True,
         undefined=StrictUndefined,
     )
-    environment.filters.update(JINJA_FILTERS)
-    environment.globals.update(JINJA_GLOBALS)
+    configure_jinja_environment(environment)
     try:
         template = environment.get_template("decision_brief.j2")
     except TemplateNotFound as exc:

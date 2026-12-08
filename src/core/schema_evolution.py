@@ -221,32 +221,11 @@ def program_yaml_2_to_3(document: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-def program_yaml_3_to_4(document: dict[str, Any]) -> dict[str, Any]:
-    """Transform program.yaml schema 3.0 → 4.0.
-
-    The 3.0→4.0 evolution adds:
-      - ``fact_store_sor`` (default 'legacy') at the top level
-      - ``decisions_corroboration_required`` (default False) flag
-      - ``schema_version`` bumped to 4.0
-    """
-    document = dict(document)
-    document.setdefault("fact_store_sor", "legacy")
-    document.setdefault("decisions_corroboration_required", False)
-    document["schema_version"] = "4.0"
-    return document
-
-
 PROGRAM_YAML_EVOLUTION: tuple[SchemaVersionStep, ...] = (
     SchemaVersionStep(
         from_version="2.0",
         to_version="3.0",
         description="Add retention_days + privacy_classification; bump to 3.0",
         transform=program_yaml_2_to_3,
-    ),
-    SchemaVersionStep(
-        from_version="3.0",
-        to_version="4.0",
-        description="Add fact_store_sor + decisions_corroboration_required; bump to 4.0",
-        transform=program_yaml_3_to_4,
     ),
 )

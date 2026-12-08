@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,12 +13,24 @@ import pytest
 import yaml
 
 from src.commands.ado import apply_ado_proposal
+from src.core.actuation_outbox import (
+    DispatchResult,
+    create_task_idempotency_key,
+    enqueue_create_task_intent,
+    outbox_db_path,
+)
 from src.core.ado_client import ADOClient
+from src.core.actuation_approval_store import _APPROVAL_SCHEMA_SQL
+from src.core._db import open_program_db_with_retry
 from src.core.ado_proposal import ADOUpdateEntry, ADOUpdateProposal, ProposalManifestLockedError, proposal_from_document, read_proposal_manifest, write_proposal_manifest
 from src.core.exceptions import AuthError, CredentialExpired, QueryError, QueryTimeoutError
 from src.core.integration_types import PaginationOutcome
 from src.core.journal import load_latest_review_decisions, read_signals
 from src.core.models_v2 import ADOConfig, Program
+from src.core.operation_capabilities import (
+    normalize_semantic_payload,
+    semantic_effect_key,
+)
 from src.core.sqlite_stores import SQLiteSignalStore
 from src.m365.ado_writer import (
     ADOApplyArtifacts,
@@ -25,6 +38,7 @@ from src.m365.ado_writer import (
     _build_create_task_relations_patch,
     _create_remote_tags,
 )
+from tests.support.actuation_reconciliation import synthetic_completed_reconciliation
 
 
 def _apply_ado_proposal_with_fake_client(
@@ -596,6 +610,307 @@ def test_apply_manifest_updates_entries_and_logs_audit_signals(tmp_path: Path) -
     assert rerun.failed_count == 5
     assert client.session.calls == []
     assert not read_signals("demo", programs_root=programs_root)
+
+
+@pytest.mark.parametrize(
+    "admission_state",
+    [
+        "missing",
+        "revoked",
+        "expired",
+        "evidence_expired",
+        "payload_mismatch",
+        "disabled_policy",
+    ],
+)
+def test_live_writer_denies_unqualified_create_before_provider_call(
+    tmp_path: Path, admission_state: str,
+) -> None:
+    programs_root = tmp_path / "programs"
+    applied_at = datetime(2026, 5, 13, 18, 0, tzinfo=timezone.utc)
+    if admission_state == "missing":
+        _enable_create_policy(programs_root)
+        task = _qualified_create_payload()
+    else:
+        task = _admit_live_create(
+            programs_root,
+            applied_at=applied_at,
+            proposal_id="prop-live-denied",
+            intent_id="intent-live-denied",
+            reason="action-denied",
+            admission_state=admission_state,
+        )
+        if admission_state == "disabled_policy":
+            _enable_create_policy(programs_root, enabled=False)
+    proposal = ADOUpdateProposal(
+        id="prop-live-denied",
+        program_id="demo",
+        edition_id="demo_weekly",
+        issue_number=7,
+        update_type="action_item",
+        created_at=applied_at - timedelta(hours=1),
+        expires_at=applied_at + timedelta(hours=1),
+        entries=(
+            ADOUpdateEntry(
+                work_item_id=0,
+                action="create_task",
+                field_or_tag="Task",
+                current_value=None,
+                proposed_value=json.dumps(task),
+                reason="action-denied",
+                operation_intent_id=(
+                    "intent-1" if admission_state == "missing" else "intent-live-denied"
+                ),
+            ),
+        ),
+    )
+    manifest_path = write_proposal_manifest(proposal, programs_root=programs_root)
+    client = _FakeADOClient(rows_by_id={})
+    client.organization = "fixture"
+    writer = ADOWriter(client, programs_root=programs_root)
+    provider_calls: list[str] = []
+    writer._dispatch_create_task_outbox_entry = lambda entry: provider_calls.append(  # type: ignore[method-assign]
+        entry.outbox_id
+    )
+
+    artifacts = writer.apply_manifest(manifest_path, applied_at=applied_at)
+
+    assert artifacts.failed_count == 1
+    assert provider_calls == []
+    assert client.session.calls == []
+
+
+def test_live_writer_dispatches_an_explicitly_admitted_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root = tmp_path / "programs"
+    applied_at = datetime(2026, 5, 13, 18, 0, tzinfo=timezone.utc)
+    payload = _admit_live_create(
+        programs_root,
+        applied_at=applied_at,
+        proposal_id="prop-live-approved",
+        intent_id="intent-live-approved",
+        reason="action-approved",
+    )
+    proposal = ADOUpdateProposal(
+        id="prop-live-approved",
+        program_id="demo",
+        edition_id="demo_weekly",
+        issue_number=7,
+        update_type="action_item",
+        created_at=applied_at - timedelta(hours=1),
+        expires_at=applied_at + timedelta(hours=1),
+        entries=(
+            ADOUpdateEntry(
+                work_item_id=0,
+                action="create_task",
+                field_or_tag="Task",
+                current_value=None,
+                proposed_value=json.dumps(payload),
+                reason="action-approved",
+                operation_intent_id="intent-live-approved",
+            ),
+        ),
+    )
+    manifest_path = write_proposal_manifest(proposal, programs_root=programs_root)
+    client = _FakeADOClient(rows_by_id={})
+    client.organization = "fixture"
+    writer = ADOWriter(client, programs_root=programs_root)
+    provider_calls: list[str] = []
+
+    def dispatch(entry) -> DispatchResult:
+        provider_calls.append(entry.outbox_id)
+        authorized = json.loads(entry.payload_json)["authorized_effect"]
+        return DispatchResult(
+            succeeded=True,
+            remote_id=42,
+            remote_rev=1,
+            remote_response_hash="provider-response",
+            reconciliation=synthetic_completed_reconciliation(
+                authorized,
+                remote_id=42,
+                remote_rev=1,
+            ),
+        )
+
+    monkeypatch.setattr(writer, "_dispatch_create_task_outbox_entry", dispatch)
+
+    artifacts = writer.apply_manifest(manifest_path, applied_at=applied_at)
+
+    assert artifacts.applied_count == 1
+    assert provider_calls
+
+
+def _admit_live_create(
+    programs_root: Path,
+    *,
+    applied_at: datetime,
+    proposal_id: str,
+    intent_id: str,
+    reason: str,
+    admission_state: str = "approved",
+) -> dict[str, Any]:
+    _enable_create_policy(programs_root)
+    task = {
+        "title": "Synthetic",
+        "tags": f"vertex-intent-{intent_id}",
+    }
+    desired_effect = normalize_semantic_payload("create_task.v1", task)
+    authorized_effect = _authorized_create_effect()
+    authorized_effect.update(
+        {
+            "intent_id": intent_id,
+            "approval_id": f"approval:{intent_id}",
+            "desired_value": {
+                "System.Title": "Synthetic",
+                "System.Tags": f"vertex-intent-{intent_id}",
+            },
+            "execution_principal": "operator:fixture",
+        }
+    )
+    payload = {
+        **task,
+        "program_id": "demo",
+        "operation": "create_task.v1",
+        "operation_intent_id": intent_id,
+        "proposal_id": proposal_id,
+        "org": "fixture",
+        "project": "One",
+        "causal_occurrence_id": reason,
+        "desired_effect": desired_effect,
+        "authorized_effect": authorized_effect,
+    }
+    semantic_effect_id = semantic_effect_key(
+        program_id="demo",
+        provider="ado",
+        tenant="fixture",
+        project="One",
+        operation="create_task.v1",
+        target_identity=authorized_effect["target_identity"],
+        causal_occurrence_id=reason,
+        payload=desired_effect,
+    )
+    payload["semantic_effect_id"] = semantic_effect_id
+    payload["target_identity"] = authorized_effect["target_identity"]
+    outbox_id = create_task_idempotency_key(
+        program_id="demo",
+        org="fixture",
+        project="One",
+        operation_intent_id=intent_id,
+    )
+    enqueued = enqueue_create_task_intent(
+        program_id="demo",
+        idempotency_key=outbox_id,
+        operation_intent_id=intent_id,
+        proposal_id=proposal_id,
+        payload_json=json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        programs_root=programs_root,
+        effect_id=semantic_effect_id,
+        target_identity=str(authorized_effect["target_identity"]),
+    )
+    approval_payload = dict(payload)
+    approval_payload.pop("semantic_effect_id")
+    approval_payload.pop("target_identity")
+    approval_payload.pop("causal_occurrence_id")
+    payload_sha256 = hashlib.sha256(
+        json.dumps(
+            approval_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    approval_at = applied_at - timedelta(minutes=5)
+    expires_at = applied_at + timedelta(minutes=30)
+    evidence_expires_at = expires_at
+    if admission_state == "expired":
+        expires_at = applied_at
+    elif admission_state == "evidence_expired":
+        evidence_expires_at = applied_at
+    revoked_at = (
+        applied_at.isoformat()
+        if admission_state == "revoked"
+        else None
+    )
+    approval_hash = (
+        "mismatched-payload"
+        if admission_state == "payload_mismatch"
+        else payload_sha256
+    )
+    db_path = outbox_db_path("demo", programs_root=programs_root)
+    with open_program_db_with_retry(db_path, durability="strict") as connection:
+        connection.executescript(_APPROVAL_SCHEMA_SQL)
+        connection.execute(
+            """
+            INSERT INTO outbox_approvals (
+                approval_id, intent_id, revision, semantic_effect_key, payload_sha256,
+                approval_policy_version, approver_actor, approver_principal,
+                approver_machine, approver_session, evidence_snapshot_id,
+                evidence_expires_at, approved_at, expires_at, revoked_at
+            ) VALUES (?, ?, 1, ?, ?, 'synthetic-policy-v1', 'tester',
+                      'operator:fixture', 'fixture-host', 'fixture-session',
+                      'synthetic-evidence-v1', ?, ?, ?, ?)
+            """,
+            (
+                f"approval:{intent_id}",
+                intent_id,
+                semantic_effect_id,
+                approval_hash,
+                evidence_expires_at.isoformat(),
+                approval_at.isoformat(),
+                expires_at.isoformat(),
+                revoked_at,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO outbox_current_approvals (intent_id, approval_id, revision) VALUES (?, ?, 1)",
+            (intent_id, f"approval:{intent_id}"),
+        )
+        connection.execute(
+            """
+            INSERT INTO outbox_admissions (
+                outbox_id, intent_id, approval_id, approval_revision,
+                semantic_effect_key, payload_sha256, desired_effect_hash,
+                provider, tenant, project, operation, target_identity,
+                causal_occurrence_id, expected_revision, expected_state,
+                rate_key, rate_limit, blast_radius, admitted_at
+            ) VALUES (?, ?, ?, 1, ?, ?, ?, 'ado', 'fixture', 'One',
+                      'create_task.v1', ?, ?, NULL, NULL, ?, 1, 1, ?)
+            """,
+            (
+                enqueued.outbox_id,
+                intent_id,
+                f"approval:{intent_id}",
+                semantic_effect_id,
+                payload_sha256,
+                "retained-effect",
+                authorized_effect["target_identity"],
+                reason,
+                proposal_id,
+                approval_at.isoformat(),
+            ),
+        )
+    return task | {"authorized_effect": authorized_effect}
+
+
+def _enable_create_policy(programs_root: Path, *, enabled: bool = True) -> None:
+    policy_path = programs_root / "demo" / "policies" / "actuation_rules.yaml"
+    policy_path.parent.mkdir(parents=True, exist_ok=True)
+    policy_path.write_text(
+        "\n".join(
+            (
+                "actuation:",
+                f"  enabled: {'true' if enabled else 'false'}",
+                "rules:",
+                "  - id: allow-create",
+                "    adapter: ado",
+                "    operation: work_item_create",
+                "    gate: same_system",
+                "    enabled: true",
+            )
+        ),
+        encoding="utf-8",
+    )
 
 
 @pytest.mark.parametrize(

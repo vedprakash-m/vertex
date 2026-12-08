@@ -146,6 +146,7 @@ def read_snapshot(path: Path) -> Snapshot:
                 target_date=_parse_date(item.get("target_date")),
                 risk_level=RiskLevel.from_string(item["risk_level"]),
                 tags=list(item.get("tags", [])),
+                changed_date=_parse_datetime(item.get("changed_date")),
             )
             for item in payload.get("items", [])
         ),

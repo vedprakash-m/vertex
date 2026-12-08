@@ -12,7 +12,7 @@ _backfill_module = pytest.importorskip(
     reason="scripts/backfill_archive_to_journal.py is a private operator script not included in the public repo",
 )
 backfill_archive_to_journal = _backfill_module.backfill_archive_to_journal
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.claim_tracker import load_claim_entries, load_decision_asks
 from src.core.journal import load_latest_review_decisions, read_signals
 from src.core.models import ConfirmedDimension, EditionType, RiskLevel, RunManifest, Snapshot, SnapshotItem

@@ -940,7 +940,13 @@ def decisions_link_outcome_command(
     if not normalized_assumption:
         raise typer.BadParameter("--assumption must be non-empty")
 
-    db_root_resolved = db_root or (programs_root.parent if programs_root else None)
+    from src.core.fact_db_root import _resolve_fact_db_root
+
+    db_root_resolved = (
+        db_root
+        if db_root is not None
+        else _resolve_fact_db_root(programs_root, canonical=True)
+    )
     snapshot = load_program_facts(normalized_program, programs_root=programs_root, db_root=db_root_resolved)
 
     # Find the target decision.entry fact

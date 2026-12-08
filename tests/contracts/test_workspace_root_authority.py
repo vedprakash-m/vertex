@@ -152,7 +152,7 @@ assert journal.get_program_journal_dir("fixture").is_relative_to(expected)
 assert action_tracker._resolve_fact_db_root(captured) is None
 assert program_fact_store._resolve_fact_db_root(captured) is None
 assert milestone_engine._resolve_fact_db_root(captured) is None
-assert reality_store.get_program_reality_db_path("fixture") == expected.parent / "vertex-db" / "fixture" / "vertex.sqlite3"
+assert reality_store.get_program_reality_db_path("fixture") == Path(changed_environment).parent / "vertex-db" / "fixture" / "vertex.sqlite3"
 print("Shared root, bound defaults and pure path projections verified for", len(modules), "owners.")
 """
 

@@ -37,6 +37,10 @@ _HEADING_ID_RE = re.compile(r"^#{3,6}\s+(RELO-[A-Z]\d+(?:\.\d+)?)\b", re.MULTILI
 _CARD_ID_RE = re.compile(r"^id:\s+(RELO-W\d+\.\d+[a-z])\s*$", re.MULTILINE)
 _PARENT_CARD_ID_RE = re.compile(r"^RELO-W\d+\.\d+$")
 _CHILD_CARD_ID_RE = re.compile(r"^RELO-W\d+\.\d+[a-z]$")
+_TEST_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:tests|scripts)[/\\][A-Za-z0-9_.\\/-]+\.py"
+    r"(?:::[A-Za-z0-9_:-]+)?"
+)
 _PHASE_TABLE_ERROR = "phase work-item definition table is missing or malformed"
 _WORK_PACKAGE_STATUSES = frozenset({"planned", "partial", "blocked", "completed", "deferred"})
 _W0_STARTABILITY = frozenset({
@@ -599,11 +603,14 @@ def _stale_evidence_paths(
     spec_path: Path, evidence: str,
 ) -> bool:
     repo_root = _spec_repo_root(spec_path).resolve()
-    for match in re.finditer(r"`((?:tests|scripts)/[^`]+?\.(?:py|yaml|json))(?:::[^`]+)?`", evidence):
+    for match in re.finditer(
+        r"`(?<![A-Za-z0-9_])((?:tests|scripts)[/\\][^`]+?\.(?:py|yaml|json))(?:::[^`]+)?`",
+        evidence,
+    ):
         prefix = evidence[max(0, match.start() - 24):match.start()]
         if re.search(r"\bplanned\b", prefix, re.IGNORECASE):
             continue
-        target = (repo_root / match.group(1)).resolve()
+        target = (repo_root / match.group(1).replace("\\", "/")).resolve()
         if not target.is_relative_to(repo_root) or not target.is_file():
             return True
     return False
@@ -1065,6 +1072,11 @@ def lint_work_packages(repo_root: Path, *, spec_path: Path) -> CheckResult:
             )
             if _OPEN_ACCEPTANCE_RE.search(completion_text):
                 findings.append(f"{identifier}: completed status contradicts open acceptance evidence")
+            for test_ref in sorted(set(_TEST_PATH_RE.findall(completion_text))):
+                test_path = test_ref.split("::", 1)[0]
+                test_path = test_path.replace("\\", "/")
+                if not (repo_root / test_path).is_file():
+                    findings.append(f"{identifier}: missing test {test_path}")
         if card.get("current_parent") is True and not (
             isinstance(identifier, str)
             and re.fullmatch(r"RELO-W0\.\d+", identifier)
@@ -2367,6 +2379,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Optional explicit W6.12 evidence packet used to evaluate the exact terminal-state predicates.",
     )
+    parser.add_argument("--w6-program", help="Expected program ID for the reviewed W6.12 binding.")
+    parser.add_argument("--w6-candidate-sha", help="Expected full candidate commit SHA for the reviewed W6.12 binding.")
+    parser.add_argument("--w6-acceptance-record", help="Expected acceptance-record ID for the reviewed W6.12 binding.")
+    parser.add_argument("--w6-acceptance-record-sha256", help="Expected accepted-record SHA-256 for the reviewed W6.12 binding.")
+    parser.add_argument("--w6-packet-binding-sha256", help="Expected projected-packet SHA-256 for the reviewed W6.12 binding.")
+    parser.add_argument("--w6-product-vision-ref", help="Expected reviewed L-12 decision identity for the W6.12 binding.")
     parser.add_argument("--closeout", action="store_true", help="Assess RELO-W0.12/W0.13/W0.14 mechanical closeout (never certifies).")
     parser.add_argument("--packet", type=Path, help="Optional evidence packet for --closeout.")
     args = parser.parse_args(argv)
@@ -2395,12 +2413,38 @@ def main(argv: list[str] | None = None) -> int:
         report = assess_terminal_state(args.repo_root, spec_path=args.spec, budgets_path=args.budgets)
         if args.w6_evidence is not None:
             try:
-                from src.core.relo_w6 import terminal_state_from_evidence
+                from src.core.relo_w6 import (
+                    W6TerminalTrustedBinding,
+                    terminal_state_from_evidence,
+                )
 
                 selected = json.loads(args.w6_evidence.read_text(encoding="utf-8"))
                 if not isinstance(selected, dict):
                     raise ValueError("terminal evidence must be an object")
-                report["w6_terminal_evidence"] = terminal_state_from_evidence(selected)
+                binding_values = (
+                    args.w6_program,
+                    args.w6_candidate_sha,
+                    args.w6_acceptance_record,
+                    args.w6_acceptance_record_sha256,
+                    args.w6_packet_binding_sha256,
+                    args.w6_product_vision_ref,
+                )
+                binding = (
+                    W6TerminalTrustedBinding(
+                        program_id=args.w6_program,
+                        candidate_sha=args.w6_candidate_sha,
+                        acceptance_record_id=args.w6_acceptance_record,
+                        acceptance_record_sha256=args.w6_acceptance_record_sha256,
+                        packet_binding_sha256=args.w6_packet_binding_sha256,
+                        product_vision_owner_decision_ref=args.w6_product_vision_ref,
+                    )
+                    if all(binding_values)
+                    else None
+                )
+                report["w6_terminal_evidence"] = terminal_state_from_evidence(
+                    selected,
+                    trusted_binding=binding,
+                )
             except (ImportError, OSError, UnicodeError, json.JSONDecodeError, ValueError):
                 report["w6_terminal_evidence"] = {
                     "terminal_state": None,

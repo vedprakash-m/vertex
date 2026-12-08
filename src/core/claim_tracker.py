@@ -13,6 +13,7 @@ from uuid import NAMESPACE_URL, uuid5
 import portalocker
 
 from src.core.claim_extraction_calibration_store import ClaimExtractionCalibrationRecord, append_claim_extraction_calibration_record
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.claim_evidence_map import (
     ClaimEvidenceLink,
     FindingKind,
@@ -536,16 +537,6 @@ def _sync_claim_status_update_fact(program_id: str, update: ClaimStatusUpdate, *
         ),
         recorded_at=update.updated_at,
     )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def extract_claims_from_confirmed_narratives(

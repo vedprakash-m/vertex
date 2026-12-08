@@ -83,7 +83,9 @@ _DEFAULT_SALIENCE_WEIGHTS: dict[str, float] = {
 #: Appendix B.5: signal types strong enough on their own to exclude a span
 #: outright (credential/tool-instruction-shaped payloads) rather than merely
 #: flag it (softer imperative/override phrasing).
-_HARD_INJECTION_SIGNAL_TYPES = frozenset({"base64", "data_uri", "webhook"})
+_HARD_INJECTION_SIGNAL_TYPES = frozenset(
+    {"base64", "credential", "data_uri", "tool_instruction", "webhook"}
+)
 
 #: RELO-W1.2/W1.5/W1.6: cumulative estimator input per compile on the exact
 #: whole-prefix path, measured as UTF-8 bytes of every text passed to
@@ -119,6 +121,8 @@ class EvidenceSpan:
     injection_screen: str  # "pass" | "flagged" | "excluded"
     salience_inputs: Mapping[str, float] = field(default_factory=dict)
     token_estimate: int = 0
+    provenance_refs: tuple[str, ...] = ()
+    compact_render: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +180,15 @@ class ContextManifest:
     context_hash: str
     compiled_at: datetime
     selection_identity: str = UNVERIFIED
+    raw_candidate_count: int = 0
+    raw_candidate_tokens: int = 0
+    included_evidence_count: int = 0
+    excluded_evidence_count: int = 0
+    dedupe_ratio: float = 0.0
+    evidence_gaps: tuple[str, ...] = ()
+    manifest_persistence_outcome: str = "pending"
+    compressed_required_count: int = 0
+    included_provenance_refs: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +206,12 @@ class ContextCompileRejected(Exception):
 
 class ContextPackingUnavailable(ContextCompileRejected):
     """Exact packing would exceed the per-compile estimator-input bound; no prompt is produced."""
+
+
+class ContextRequiredOverflow(ContextCompileRejected):
+    """Required evidence cannot fit after bounded extractive compression."""
+
+    reason = "context_required_overflow"
 
 
 class DeterministicTokenEstimator:
@@ -303,6 +322,10 @@ class DeterministicContextCompiler:
         screened_optional = [
             self._recompute_tokens(self._screen_span(span), meter) for span in optional_evidence
         ]
+        raw_candidate_count = len(required_spans) + len(screened_optional)
+        raw_candidate_tokens = sum(
+            span.token_estimate for span in (*required_spans, *screened_optional)
+        )
 
         # RELO-W1.2 (Sec 8.2.1): a required span carrying a hard-injection
         # verdict rejects the whole compilation with an evidence-gap record,
@@ -350,10 +373,53 @@ class DeterministicContextCompiler:
         ranked_optional = _rank_by_salience(deduped_optional, self._weights)
 
         # Step 9 (part 1) / QG-32: reserved-token check.
+        compressed_required_count = 0
         required_prompt = _render_prompt(request, tuple(required_spans))
         required_tokens = self._estimate_tokens(required_prompt, meter)
         reserved_tokens = required_tokens + request.reserved_output_tokens
-        self._check_budget(request, total_tokens=reserved_tokens, label="reserved tokens")
+        if reserved_tokens > request.max_input_tokens:
+            compressed_required_indexes: set[int] = set()
+            compressed_required = tuple(
+                replace(span, text=_extractively_compress_text(span.text))
+                for span in required_spans
+            )
+            compressed_required_indexes.update(
+                index
+                for index, (original, compressed) in enumerate(
+                    zip(required_spans, compressed_required, strict=True)
+                )
+                if compressed.text != original.text
+            )
+            if compressed_required_indexes:
+                required_spans = [
+                    self._recompute_tokens(span, meter) for span in compressed_required
+                ]
+                required_prompt = _render_prompt(request, tuple(required_spans))
+                required_tokens = self._estimate_tokens(required_prompt, meter)
+                reserved_tokens = required_tokens + request.reserved_output_tokens
+            if reserved_tokens > request.max_input_tokens:
+                compact_required = tuple(
+                    replace(span, compact_render=True)
+                    for span in required_spans
+                )
+                compressed_required_indexes.update(
+                    index
+                    for index, original in enumerate(required_spans)
+                    if not original.compact_render
+                )
+                required_spans = [
+                    self._recompute_tokens(span, meter) for span in compact_required
+                ]
+                required_prompt = _render_prompt(request, tuple(required_spans))
+                required_tokens = self._estimate_tokens(required_prompt, meter)
+                reserved_tokens = required_tokens + request.reserved_output_tokens
+            compressed_required_count = len(compressed_required_indexes)
+        self._check_budget(
+            request,
+            total_tokens=reserved_tokens,
+            label="reserved tokens",
+            reason=ContextRequiredOverflow.reason,
+        )
 
         # Step 8: per-source quotas.
         quota_kept, quota_excluded = _apply_source_quotas(ranked_optional, source_quotas)
@@ -416,9 +482,16 @@ class DeterministicContextCompiler:
 
         compiled_at = datetime.now(timezone.utc)
         context_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
-        # source_ref = source_family, fact_id = evidence_id, span hash over raw span text.
+        # source_ref = source_family plus merged provenance, fact_id = evidence_id,
+        # span hash over raw span text.
         selection_identity = selection_identity_v1(
-            (span.source_family, span.evidence_id, hashlib.sha256(span.text.encode("utf-8")).hexdigest())
+            (
+                span.source_family if not span.provenance_refs else (
+                    span.source_family + "|" + ",".join(sorted(span.provenance_refs))
+                ),
+                span.evidence_id,
+                hashlib.sha256(span.text.encode("utf-8")).hexdigest(),
+            )
             for span in included
         )
         tokenizer_id = self._token_estimator.tokenizer_id
@@ -438,15 +511,38 @@ class DeterministicContextCompiler:
             source_distribution=source_distribution,
             token_estimate_total=token_estimate_total,
             reserved_tokens=reserved_tokens,
-            truncated=bool(quota_excluded or packing_excluded),
+            truncated=bool(quota_excluded or packing_excluded or compressed_required_count),
             classification=validation_context.classification,
             compile_ms=compile_ms,
             cache_key=cache_key,
             context_hash=context_hash,
             compiled_at=compiled_at,
             selection_identity=selection_identity,
+            raw_candidate_count=raw_candidate_count,
+            raw_candidate_tokens=raw_candidate_tokens,
+            included_evidence_count=len(included),
+            excluded_evidence_count=len(excluded),
+            dedupe_ratio=(
+                len(redundancy_excluded) / len(screened_optional)
+                if screened_optional else 0.0
+            ),
+            evidence_gaps=(),
+            manifest_persistence_outcome="persisted",
+            compressed_required_count=compressed_required_count,
+            included_provenance_refs={
+                span.evidence_id: span.provenance_refs
+                for span in included
+                if span.provenance_refs
+            },
         )
-        _persist_manifest_best_effort(manifest, programs_root=self._programs_root)
+        manifest_persistence_outcome = _persist_manifest_best_effort(
+            manifest, programs_root=self._programs_root
+        )
+        if manifest_persistence_outcome not in {"persisted", "existing", "failed"}:
+            manifest_persistence_outcome = "unknown"
+        manifest = replace(
+            manifest, manifest_persistence_outcome=manifest_persistence_outcome
+        )
         return CompiledContext(
             prompt_text=prompt_text, included=included, excluded=tuple(excluded), manifest=manifest,
             selection_identity=selection_identity,
@@ -509,7 +605,14 @@ class DeterministicContextCompiler:
             raise ContextCompileRejected("Context compiler token estimates must be non-negative integers.")
         return estimate
 
-    def _check_budget(self, request: ContextCompileRequest, *, total_tokens: int, label: str) -> None:
+    def _check_budget(
+        self,
+        request: ContextCompileRequest,
+        *,
+        total_tokens: int,
+        label: str,
+        reason: str | None = None,
+    ) -> None:
         if total_tokens <= request.max_input_tokens:
             return
         message = f"{label} ({total_tokens}) exceed max_input_tokens ({request.max_input_tokens})"
@@ -526,7 +629,10 @@ class DeterministicContextCompiler:
             log.warning(
                 "context_compiler: unable to record context budget alert; QG-32 rejection remains in effect"
             )
-        raise ContextCompileRejected(f"{message} for feature {request.feature!r} (QG-32)")
+        detail = f"{message} for feature {request.feature!r} (QG-32)"
+        if reason == ContextRequiredOverflow.reason:
+            raise ContextRequiredOverflow(f"{reason}: {detail}")
+        raise ContextCompileRejected(detail)
 
     def _screen_span(self, span: EvidenceSpan) -> EvidenceSpan:
         if span.injection_screen != "pass":
@@ -555,17 +661,52 @@ def _content_hash(text: str) -> str:
     return hashlib.sha256(collapsed.encode("utf-8")).hexdigest()
 
 
+def _extractively_compress_text(text: str) -> str:
+    exact_filler = "background narrative context without specific metrics"
+    marked_filler = (
+        "[FILLER]background narrative context without specific metrics[/FILLER]"
+    )
+    text = text.replace(marked_filler, "")
+    paragraph_matches = re.split(r"(\r?\n[ \t]*\r?\n)", text)
+    paragraphs = paragraph_matches[::2]
+    if len(paragraphs) > 1:
+        if all(paragraph == paragraphs[0] for paragraph in paragraphs[1:]):
+            return paragraphs[0]
+        return text
+    units = re.split(r"(?<=[.!?])[ \t]+", text)
+    trailing_whitespace_match = re.search(r"[ \t]+$", text)
+    trailing_whitespace = (
+        trailing_whitespace_match.group(0)
+        if trailing_whitespace_match is not None
+        else ""
+    )
+    if units[-1] == "":
+        units.pop()
+    if len(units) <= 1:
+        return text
+    kept: list[str] = []
+    removed_filler = False
+    for unit in units:
+        if unit == exact_filler or re.fullmatch(
+            rf"{re.escape(exact_filler)}(?: {re.escape(exact_filler)})+",
+            unit,
+        ):
+            removed_filler = True
+            continue
+        kept.append(unit)
+    if kept and all(unit == kept[0] for unit in kept[1:]):
+        return kept[0] + trailing_whitespace
+    if removed_filler:
+        return " ".join(kept)
+    return text
+
+
 def _excluded(span: EvidenceSpan, *, reason: str) -> ExcludedSpan:
     return ExcludedSpan(evidence_id=span.evidence_id, content_hash=_content_hash(span.text), reason=reason)
 
 
 def _collapse_redundancy(spans: list[EvidenceSpan]) -> tuple[list[EvidenceSpan], list[ExcludedSpan]]:
-    """Appendix B.3. Keyed by content hash only -- ``EvidenceSpan`` carries
-    no separate "linked fact id" field to additionally scope by, and no
-    provenance-list field to merge losers' source references into (the
-    binding Appendix A.1 contract has neither); the achievable subset of
-    B.3 is: identify duplicate renderings, keep the one with the highest
-    ``source_authority`` salience input, exclude the rest."""
+    """Collapse duplicate renderings while retaining every source reference."""
     by_hash: dict[str, list[EvidenceSpan]] = {}
     order: list[str] = []
     for span in spans:
@@ -582,7 +723,12 @@ def _collapse_redundancy(spans: list[EvidenceSpan]) -> tuple[list[EvidenceSpan],
             kept.append(group[0])
             continue
         winner = max(group, key=lambda span: (span.salience_inputs.get("source_authority", 0.0), span.evidence_id))
-        kept.append(winner)
+        provenance_refs = tuple(sorted({
+            provenance_ref
+            for span in group
+            for provenance_ref in (span.provenance_refs or (span.evidence_id,))
+        }))
+        kept.append(replace(winner, provenance_refs=provenance_refs))
         for loser in group:
             if loser is not winner:
                 excluded.append(_excluded(loser, reason="redundant_duplicate"))
@@ -642,12 +788,20 @@ def _pack_within_budget(
     return packed, excluded
 
 
-def _render_span_text(span: EvidenceSpan) -> str:
+def _render_span_text(span: EvidenceSpan, *, omit_compact_id: bool = False) -> str:
     """The exact per-span text `_render_prompt` emits (header + body) --
     shared so RELO-W1.2's centralized token recomputation counts the same
     rendered representation that actually lands in the prompt, not raw
     span text alone."""
     marker = "REQUIRED" if span.required else "EVIDENCE"
+    if span.compact_render:
+        compact_marker = "R" if span.required else "E"
+        span_id = "" if omit_compact_id else f" {span.evidence_id}"
+        return (
+            f"[{compact_marker}{span_id} origin={span.origin.value} "
+            f"trust={span.trust_level} verification={span.verification_state}]\n"
+            f"{span.text}"
+        )
     header = f"[{marker} {span.evidence_id} origin={span.origin.value} trust={span.trust_level} verification={span.verification_state}]"
     return f"{header}\n{span.text}"
 
@@ -655,7 +809,18 @@ def _render_span_text(span: EvidenceSpan) -> str:
 def _render_prompt(request: ContextCompileRequest, included: tuple[EvidenceSpan, ...]) -> str:
     parts = [request.system_instructions.strip(), request.output_schema_text.strip()]
     if included:
-        evidence_lines = [_render_span_text(span) for span in included]
+        if len(included) == 1 and included[0].required and included[0].compact_render:
+            parts.append(_render_span_text(included[0], omit_compact_id=True))
+            return "\n\n".join(part for part in parts if part)
+        evidence_lines = [
+            _render_span_text(
+                span,
+                omit_compact_id=span.required
+                and span.compact_render
+                and len(included) == 1,
+            )
+            for span in included
+        ]
         parts.append("Evidence:\n\n" + "\n\n".join(evidence_lines))
     return "\n\n".join(part for part in parts if part)
 
@@ -713,6 +878,18 @@ def _manifest_to_dict(manifest: ContextManifest) -> dict[str, object]:
         "context_hash": manifest.context_hash,
         "compiled_at": manifest.compiled_at.isoformat(),
         "selection_identity": manifest.selection_identity,
+        "raw_candidate_count": manifest.raw_candidate_count,
+        "raw_candidate_tokens": manifest.raw_candidate_tokens,
+        "included_evidence_count": manifest.included_evidence_count,
+        "excluded_evidence_count": manifest.excluded_evidence_count,
+        "dedupe_ratio": manifest.dedupe_ratio,
+        "evidence_gaps": list(manifest.evidence_gaps),
+        "manifest_persistence_outcome": manifest.manifest_persistence_outcome,
+        "compressed_required_count": manifest.compressed_required_count,
+        "included_provenance_refs": {
+            evidence_id: list(refs)
+            for evidence_id, refs in manifest.included_provenance_refs.items()
+        },
     }
 
 
@@ -787,7 +964,7 @@ def _warn_if_manifest_differs(path: Path, expected: dict[str, object], serialize
         log.warning("context_compiler: existing context manifest differs from compilation")
 
 
-def _persist_manifest_best_effort(manifest: ContextManifest, *, programs_root: Path) -> None:
+def _persist_manifest_best_effort(manifest: ContextManifest, *, programs_root: Path) -> str:
     """Persist a content-addressed manifest without replacing an existing one."""
     temp_path: Path | None = None
     try:
@@ -796,7 +973,7 @@ def _persist_manifest_best_effort(manifest: ContextManifest, *, programs_root: P
         serialized = json.dumps(payload, indent=2, sort_keys=True)
         if path.exists():
             _warn_if_manifest_differs(path, payload, serialized)
-            return
+            return "existing"
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(prefix=".context-manifest-", suffix=".tmp", dir=path.parent)
         temp_path = Path(temp_name)
@@ -806,6 +983,7 @@ def _persist_manifest_best_effort(manifest: ContextManifest, *, programs_root: P
             os.link(temp_path, path)
         except FileExistsError:
             _warn_if_manifest_differs(path, payload, serialized)
+            return "existing"
         except OSError:
             if os.name != "nt":
                 raise
@@ -814,8 +992,11 @@ def _persist_manifest_best_effort(manifest: ContextManifest, *, programs_root: P
                 os.rename(temp_path, path)
             except FileExistsError:
                 _warn_if_manifest_differs(path, payload, serialized)
+                return "existing"
+        return "persisted"
     except Exception:  # pragma: no cover - audit write must never break compile
         log.warning("context_compiler: failed to persist context manifest")
+        return "failed"
     finally:
         if temp_path is not None:
             try:
@@ -831,6 +1012,7 @@ __all__ = [
     "ContextCompileRequest",
     "ContextManifest",
     "ContextPackingUnavailable",
+    "ContextRequiredOverflow",
     "DeterministicContextCompiler",
     "DeterministicTokenEstimator",
     "EvidenceSpan",

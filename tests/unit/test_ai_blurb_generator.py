@@ -542,7 +542,7 @@ def _ado_comment_signal(*, text: str) -> Signal:
         program_id="acme",
         workstream_id="deployment",
         entity_refs=(),
-        text=text,
+        text=text[:500],
         raw_ref="ado:comment:1",
         confidence=Confidence.HIGH,
     )

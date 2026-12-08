@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands.doctor import run_doctor
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.models import ConfirmedDimension, EditionType, RiskLevel, RunManifest, Snapshot, SnapshotItem
 from src.core.platform_proof_log_store import load_platform_proof_records
 from src.core.platform_s7_store import load_platform_s7_state

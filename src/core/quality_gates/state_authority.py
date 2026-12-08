@@ -52,6 +52,7 @@ def find_stray_fact_store_databases(
     candidate_paths: dict[str, Path] = {
         "home_fallback": Path.home() / ".vertex" / program_id / "vertex.sqlite3",
         "programs_root_relative": programs_root / program_id / "vertex.sqlite3",
+        "programs_root_parent_relative": programs_root.parent / program_id / "vertex.sqlite3",
     }
     return {
         label: candidate_path

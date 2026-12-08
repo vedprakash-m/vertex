@@ -15,7 +15,7 @@ from src.core.edition_resolver import get_program_output_dir, resolve_edition_pa
 from src.core.config_loader import REPORTS_ROOT, load_bundle
 from src.core.dependency_scout import DependencyProposal, DependencyProposalStatus, load_dependency_proposals
 from src.core.exceptions import RenderError
-from src.core.jinja_filters import JINJA_FILTERS, JINJA_GLOBALS
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.section_proposal_store import load_proposals
 from src.core.models_v2 import SectionRevisionProposal, SectionRevisionStatus, Signal
 from src.core.snapshot_store import ARCHIVE_ROOT
@@ -360,8 +360,7 @@ def _render_proposals_review_html(
         lstrip_blocks=True,
         undefined=StrictUndefined,
     )
-    environment.filters.update(JINJA_FILTERS)
-    environment.globals.update(JINJA_GLOBALS)
+    configure_jinja_environment(environment)
     try:
         template = environment.get_template("proposals_review.j2")
     except TemplateNotFound as exc:

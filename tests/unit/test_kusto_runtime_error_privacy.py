@@ -142,16 +142,26 @@ def test_actual_gather_runtime_diagnostics_omit_provider_text(
     report = build_diagnose_report(_PROGRAM, programs_root=runtime.scenario.root)
     assert state is not None and manifest is not None
     assert runtime.calls == []
-    assert artifacts.integration_error_count == 1
+    expected_error_count = 3 if phase == "hydration" and error_type is ValueError else 1
+    assert artifacts.integration_error_count == expected_error_count
     assert gather._semantic_gather_exit_code(artifacts) == 2
-    diagnostic = artifacts.integration_errors[0]
-    assert (diagnostic.source, diagnostic.stage, diagnostic.retryable) == ("kusto", phase, True)
+    provider_diagnostic = artifacts.integration_errors[0]
+    diagnostic = artifacts.integration_errors[-1]
+    assert (provider_diagnostic.source, provider_diagnostic.stage) == ("kusto", phase)
+    expected_stage = "gather" if expected_error_count > 1 else phase
+    assert (diagnostic.source, diagnostic.stage) == ("kusto", expected_stage)
+    expected = classify_exception(error if phase == "hydration" else str(error))
+    assert diagnostic.retryable is expected.retryable
     assert diagnostic.operator_action and _PROGRAM not in diagnostic.message
     outcome = next(item for item in manifest.channel_outcomes if item.channel == "kusto")
-    assert outcome.degraded and outcome.degrade_reason == diagnostic.message
+    assert outcome.degraded and outcome.degrade_reason == provider_diagnostic.message
     assert state.channels["kusto"]["last_error"] == diagnostic.message
-    expected = classify_exception(str(error))
-    assert classify_exception(diagnostic.message) == expected
+    classified_diagnostic = classify_exception(diagnostic.message)
+    assert (
+        classified_diagnostic.category,
+        classified_diagnostic.retryable,
+        classified_diagnostic.next_command,
+    ) == (expected.category, expected.retryable, expected.next_command)
     assert (report.last_failure_category, report.last_failure_retryable, report.last_failure_next_command) == (
         expected.category, expected.retryable, expected.next_command,
     )

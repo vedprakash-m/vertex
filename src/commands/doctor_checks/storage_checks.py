@@ -558,17 +558,16 @@ def _stray_fact_store_database_check(
     nondefault workspace still reports the home fallback's existence, but
     does not open that ambient database; its row count remains unknown.
     """
+    from src.core.quality_gates.state_authority import find_stray_fact_store_databases
+
     canonical_path = get_program_reality_db_path(program_id, db_root=db_root, programs_root=programs_root)
-    candidate_paths: dict[str, Path] = {
-        "home_fallback": Path.home() / ".vertex" / program_id / "vertex.sqlite3",
-        "programs_root_relative": programs_root / program_id / "vertex.sqlite3",
-    }
+    candidate_paths = find_stray_fact_store_databases(
+        program_id,
+        programs_root=programs_root,
+        db_root=db_root,
+    )
     stray: dict[str, dict[str, object]] = {}
     for label, candidate_path in candidate_paths.items():
-        if candidate_path == canonical_path:
-            continue
-        if not candidate_path.exists():
-            continue
         stray[label] = {
             "path": str(candidate_path),
             "row_count": (

@@ -23,12 +23,13 @@ from tests.support.fact_store_doctor_setup import stage_fact_store_doctor_worksp
 EDITION_NAME = "acme_weekly"
 
 
-def test_flip_parity_reports_ok_when_fact_store_matches_legacy(tmp_path: Path) -> None:
+def test_flip_parity_reports_ok_when_fact_store_matches_legacy(tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_fact_store_doctor_workspace(tmp_path)
     editions_root = reports_root.parent / "editions"
     archive_root = tmp_path / "archive"
     programs_root = reports_root.parent / "programs"
     reality_db_root = tmp_path / "vertex-db"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(programs_root.parent))
     generated_at = datetime(2026, 5, 30, 9, 0, tzinfo=timezone.utc)
 
     _write_confirmed_archive_entries(archive_root, generated_ats=(generated_at,))
@@ -72,6 +73,7 @@ def test_flip_parity_reports_ok_when_fact_store_matches_legacy(tmp_path: Path) -
         recorded_at=generated_at - timedelta(hours=1),
         db_root=reality_db_root,
     )
+    monkeypatch.delenv("VERTEX_DB_PATH")
 
     report = run_doctor(
         edition_name=EDITION_NAME,
@@ -101,14 +103,16 @@ def test_flip_parity_reports_ok_when_fact_store_matches_legacy(tmp_path: Path) -
     assert any(result["family"] == "decisions" and result["matches"] for result in checks["Flip Parity"].metadata["family_results"])
 
 
-def test_flip_parity_reports_fail_when_legacy_and_fact_store_diverge(tmp_path: Path) -> None:
+def test_flip_parity_reports_fail_when_legacy_and_fact_store_diverge(tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_fact_store_doctor_workspace(tmp_path)
     archive_root = tmp_path / "archive"
     programs_root = reports_root.parent / "programs"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(programs_root.parent))
     generated_at = datetime(2026, 5, 30, 9, 0, tzinfo=timezone.utc)
 
     _write_confirmed_archive_entries(archive_root, generated_ats=(generated_at,))
     append_action("acme", _build_action_item(created_at=generated_at - timedelta(days=1)), programs_root=programs_root)
+    monkeypatch.delenv("VERTEX_DB_PATH")
 
     report = run_doctor(
         edition_name=EDITION_NAME,

@@ -26,12 +26,13 @@ runner = CliRunner()
 EDITION_NAME = "acme_weekly"
 
 
-def test_run_fact_store_flip_preview_reports_green_window_ready_for_execution(repo_root: Path, tmp_path: Path) -> None:
+def test_run_fact_store_flip_preview_reports_green_window_ready_for_execution(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     editions_root = reports_root.parent / "editions"
     programs_root = reports_root.parent / "programs"
     archive_root = tmp_path / "archive"
     reality_db_root = tmp_path / "vertex-db"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(programs_root.parent))
     generated_ats = (
         datetime(2026, 5, 28, 9, 0, tzinfo=timezone.utc),
         datetime(2026, 5, 29, 9, 0, tzinfo=timezone.utc),
@@ -58,6 +59,7 @@ def test_run_fact_store_flip_preview_reports_green_window_ready_for_execution(re
         recorded_at=generated_ats[0] - timedelta(hours=1),
         db_root=reality_db_root,
     )
+    monkeypatch.delenv("VERTEX_DB_PATH")
 
     artifacts = run_fact_store_flip_preview(
         program_id="acme",
@@ -93,12 +95,13 @@ def test_run_fact_store_flip_preview_reports_green_window_ready_for_execution(re
     assert artifacts.blockers == ()
 
 
-def test_admin_fact_store_flip_cli_execute_persists_shadow_mode_and_checkpoint(repo_root: Path, tmp_path: Path) -> None:
+def test_admin_fact_store_flip_cli_execute_persists_shadow_mode_and_checkpoint(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     editions_root = reports_root.parent / "editions"
     programs_root = reports_root.parent / "programs"
     archive_root = tmp_path / "archive"
     reality_db_root = tmp_path / "vertex-db"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(programs_root.parent))
     _write_confirmed_archive_entries(
         archive_root,
         generated_ats=(
@@ -131,6 +134,7 @@ def test_admin_fact_store_flip_cli_execute_persists_shadow_mode_and_checkpoint(r
         recorded_at=generated_at - timedelta(hours=1),
         db_root=reality_db_root,
     )
+    monkeypatch.delenv("VERTEX_DB_PATH")
     result = runner.invoke(
         app,
         [
@@ -165,12 +169,13 @@ def test_admin_fact_store_flip_cli_execute_persists_shadow_mode_and_checkpoint(r
     assert checkpoints[0].name.startswith("issue_003_")
 
 
-def test_admin_fact_store_flip_cli_commit_promotes_shadow_to_primary(repo_root: Path, tmp_path: Path) -> None:
+def test_admin_fact_store_flip_cli_commit_promotes_shadow_to_primary(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     editions_root = reports_root.parent / "editions"
     programs_root = reports_root.parent / "programs"
     archive_root = tmp_path / "archive"
     reality_db_root = tmp_path / "vertex-db"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(programs_root.parent))
     generated_ats = (
         datetime(2026, 5, 28, 9, 0, tzinfo=timezone.utc),
         datetime(2026, 5, 29, 9, 0, tzinfo=timezone.utc),
@@ -197,6 +202,7 @@ def test_admin_fact_store_flip_cli_commit_promotes_shadow_to_primary(repo_root: 
         recorded_at=generated_ats[0] - timedelta(hours=1),
         db_root=reality_db_root,
     )
+    monkeypatch.delenv("VERTEX_DB_PATH")
     save_fact_sor_state(
         "acme",
         mode="shadow",
@@ -266,10 +272,11 @@ def test_admin_fact_store_flip_cli_commit_requires_prior_execute(repo_root: Path
     assert "must be executed to shadow mode before commit" in str(result.exception)
 
 
-def test_run_fact_store_flip_preview_surfaces_failed_issue_mismatch_details(repo_root: Path, tmp_path: Path) -> None:
+def test_run_fact_store_flip_preview_surfaces_failed_issue_mismatch_details(repo_root: Path, tmp_path: Path, monkeypatch) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
     archive_root = tmp_path / "archive"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(programs_root.parent))
     generated_ats = (
         datetime(2026, 5, 28, 9, 0, tzinfo=timezone.utc),
         datetime(2026, 5, 29, 9, 0, tzinfo=timezone.utc),
@@ -278,6 +285,7 @@ def test_run_fact_store_flip_preview_surfaces_failed_issue_mismatch_details(repo
 
     _write_confirmed_archive_entries(archive_root, generated_ats=generated_ats)
     append_action("acme", _build_action_item(created_at=generated_ats[0] - timedelta(days=1)), programs_root=programs_root)
+    monkeypatch.delenv("VERTEX_DB_PATH")
 
     artifacts = run_fact_store_flip_preview(
         program_id="acme",

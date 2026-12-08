@@ -7,7 +7,7 @@ import pytest
 
 from src.core import jinja_filters as filters
 from src.core.exceptions import ConfigError
-from src.core.jinja_filters import attribution_tier4, build_anchor, delta_label, executive_html, format_datetime, kusto_tile_data, qg_summary, rich_text_html, risk_bg, risk_label
+from src.core.jinja_filters import attribution_tier4, build_anchor, delta_label, executive_html, format_datetime, kusto_tile_data, qg_summary, rich_text_html, strip_state_marker, risk_bg, risk_label
 from src.core.models import DeltaKind, RiskLevel, ScorecardEvidencePacket
 from src.core.view_models import KpiTile
 
@@ -18,6 +18,16 @@ def test_risk_filters_return_canonical_tokens() -> None:
     assert risk_bg(RiskLevel.MEDIUM) == "#FFE699"
     assert risk_bg(RiskLevel.LOW) == "#B4E5A2"
     assert risk_bg(RiskLevel.DONE) == "#4EA72E"
+
+
+def test_strip_state_marker_removes_render_internal_marker() -> None:
+    assert strip_state_marker("What moved.\n\n<!-- state -->\n\nWhere we are.") == "What moved.\n\nWhere we are."
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+def test_strip_state_marker_normalizes_line_endings(line_ending: str) -> None:
+    text = line_ending.join(("What moved: A.", "", "<!-- state -->", "", "Where we are: B."))
+    assert strip_state_marker(text) == "What moved: A.\n\nWhere we are: B."
 
 
 def test_legacy_uppercase_risk_renders_as_needs_input() -> None:

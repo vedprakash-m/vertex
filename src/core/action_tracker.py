@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import portalocker
 
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import StateError
 from src.core.jsonl_utils import (
     append_jsonl_line,
@@ -525,16 +526,6 @@ def _sync_action_fact(
             )
         except Exception:  # noqa: BLE001 -- a trace link is observability, never a write blocker.
             pass
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _action_to_record(action: ActionItem) -> dict[str, Any]:
