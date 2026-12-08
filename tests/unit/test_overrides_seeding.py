@@ -188,7 +188,7 @@ def test_resolution_stage_reseed_replaces_seed_like_overrides(repo_root, tmp_pat
         programs_root=reports_root.parent / "programs",
     )
 
-    ResolutionStage().execute(
+    resolved = ResolutionStage().execute(
         StageContext(
             edition_name=EDITION_NAME,
             issue_number=2,
@@ -201,10 +201,12 @@ def test_resolution_stage_reseed_replaces_seed_like_overrides(repo_root, tmp_pat
         )
     )
 
-    seeded = load_overrides(EDITION_NAME, reports_root=reports_root, issue_number=2)
-
-    assert seeded is not None
-    assert seeded.scorecards[0].dimensions[0].note == "Carry forward"
+    seeded_preview = resolved.overrides_seeding
+    assert seeded_preview is not None and seeded_preview.document is not None
+    assert seeded_preview.document.scorecards[0].dimensions[0].note == "Carry forward"
+    persisted = load_overrides(EDITION_NAME, reports_root=reports_root, issue_number=2)
+    assert persisted is not None
+    assert persisted.scorecards == ()
 
 
 def test_resolution_stage_prefers_program_local_over_archived_overrides_for_seed_source(repo_root, tmp_path) -> None:

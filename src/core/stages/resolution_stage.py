@@ -13,7 +13,10 @@ from src.core.exceptions import ConfigError
 from src.core.gather_run_manifest import get_verified_committed_run_state
 from src.core.models import ArchiveIndex, EditionType
 from src.core.narrative_store import delete_narratives_dir
-from src.core.overrides_store import seed_overrides_from_prior
+from src.core.overrides_store import (
+    preview_overrides_from_prior,
+    seed_overrides_from_prior,
+)
 from src.core.overrides_store import delete_seedable_overrides
 from src.core.pipeline import StageContext
 from src.core.program_fact_store import ProgramFactStore, _fact_visible_under_committed_gather, _resolve_fact_db_root
@@ -96,11 +99,20 @@ class ResolutionStage:
             fact_store = ProgramFactStore(
                 resolved_v2.program.id, db_root=_resolve_fact_db_root(programs_root),
             )
-            fact_snapshot_pin = fact_store.pin_snapshot(
-                metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
-                created_at=started_at,
-            )
-            fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
+            if ctx.dry_run:
+                fact_snapshot_pin, fact_snapshot = fact_store.preview_snapshot_pin(
+                    metadata={
+                        "edition_name": ctx.edition_name,
+                        "issue_number": resolved_issue_number,
+                    },
+                    created_at=started_at,
+                )
+            else:
+                fact_snapshot_pin = fact_store.pin_snapshot(
+                    metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
+                    created_at=started_at,
+                )
+                fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
             committed_run_ids, legacy_cutoff_at = get_verified_committed_run_state(
                 resolved_v2.program.id, programs_root=programs_root,
             )
@@ -112,7 +124,7 @@ class ResolutionStage:
                     "Report blocked: retained snapshot contains ineligible facts. "
                     "Inspect fact provenance, gather evidence and the legacy cutoff before retrying."
                 )
-        if ctx.reseed:
+        if ctx.reseed and not ctx.dry_run:
             delete_narratives_dir(
                 ctx.edition_name,
                 resolved_issue_number,
@@ -134,27 +146,45 @@ class ResolutionStage:
             **artifact_root_kwargs,
             trusted_issue_number=trusted_baseline_issue_number,
         )
-        overrides_seeding = (
-            seed_overrides_from_prior(
-                ctx.edition_name,
-                target_issue_number=resolved_issue_number,
-                source_issue_number=trusted_baseline_issue_number,
-                reports_root=resolved_reports_root,
-                archive_root=resolved_archive_root,
-                programs_root=programs_root if resolved_v2 is not None else None,
-            )
-            if trusted_baseline_issue_number is not None
-            else None
-        )
+        overrides_seeding = None
+        if trusted_baseline_issue_number is not None:
+            if ctx.dry_run:
+                if previous_dry_run_state is None:
+                    overrides_seeding = preview_overrides_from_prior(
+                        ctx.edition_name,
+                        target_issue_number=resolved_issue_number,
+                        source_issue_number=trusted_baseline_issue_number,
+                        reports_root=resolved_reports_root,
+                        archive_root=resolved_archive_root,
+                        programs_root=programs_root if resolved_v2 is not None else None,
+                    )
+            else:
+                overrides_seeding = seed_overrides_from_prior(
+                    ctx.edition_name,
+                    target_issue_number=resolved_issue_number,
+                    source_issue_number=trusted_baseline_issue_number,
+                    reports_root=resolved_reports_root,
+                    archive_root=resolved_archive_root,
+                    programs_root=programs_root if resolved_v2 is not None else None,
+                )
         if resolved_v2 is not None and resolved_edition_type != EditionType.LOOKBACK and fact_snapshot_pin is None:
             fact_store = ProgramFactStore(
                 resolved_v2.program.id, db_root=_resolve_fact_db_root(programs_root),
             )
-            fact_snapshot_pin = fact_store.pin_snapshot(
-                metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
-                created_at=started_at,
-            )
-            fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
+            if ctx.dry_run:
+                fact_snapshot_pin, fact_snapshot = fact_store.preview_snapshot_pin(
+                    metadata={
+                        "edition_name": ctx.edition_name,
+                        "issue_number": resolved_issue_number,
+                    },
+                    created_at=started_at,
+                )
+            else:
+                fact_snapshot_pin = fact_store.pin_snapshot(
+                    metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
+                    created_at=started_at,
+                )
+                fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
 
         return replace(
             ctx,

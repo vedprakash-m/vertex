@@ -1217,6 +1217,7 @@ class _OutputStage:
                 generated_at=ctx.started_at,
                 db_root=db_root,
                 pin=ctx.fact_snapshot_pin,
+                dry_run=ctx.dry_run,
             )
         if ctx.resolved_v2 is not None:
             assert draft_program_id is not None
@@ -1230,6 +1231,7 @@ class _OutputStage:
                     generated_at=ctx.started_at,
                     db_root=db_root,
                     pin=ctx.fact_snapshot_pin,
+                    dry_run=ctx.dry_run,
                 )
                 if (ctx.gather_run_id, ctx.gather_run_hash) != (
                     validation_state.manifest.gather_run_id,

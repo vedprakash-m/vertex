@@ -322,6 +322,7 @@ def evaluate_projection_freshness_gate(
     *,
     program_id: str | None,
     programs_root: Path = PROGRAMS_ROOT,
+    immutable: bool = False,
 ) -> GateEvaluation:
     if program_id is None:
         return GateEvaluation(
@@ -352,7 +353,10 @@ def evaluate_projection_freshness_gate(
             forceable=True,
         )
 
-    projection = canonical_projection_dump(projection_path)
+    projection = canonical_projection_dump(
+        projection_path,
+        immutable=immutable,
+    )
     projection_meta = next(iter(projection.get("projection_meta", [])), None)
     projection_watermark = projection_meta.get("event_watermark") if isinstance(projection_meta, dict) else None
     ledger_head = events[-1].event_id

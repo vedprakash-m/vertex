@@ -15,6 +15,7 @@ def _ensure_review_status(
     reports_root: Path,
     *,
     programs_root: Path | None = None,
+    persist: bool = True,
 ) -> ReviewStatus:
     expected_section_ids = ("exec_summary",) + tuple(f"ws:{section_id}" for section_id in workstream_section_ids)
     existing = load_review_status(edition_name, reports_root=reports_root, programs_root=programs_root)
@@ -25,7 +26,8 @@ def _ensure_review_status(
             for section_id in expected_section_ids
         )
         status = ReviewStatus(issue_number=issue_number, sections=merged_sections)
-        save_review_status(edition_name, status, reports_root=reports_root, programs_root=programs_root)
+        if persist:
+            save_review_status(edition_name, status, reports_root=reports_root, programs_root=programs_root)
         return status
 
     status = ReviewStatus(
@@ -35,7 +37,8 @@ def _ensure_review_status(
             for section_id in expected_section_ids
         ),
     )
-    save_review_status(edition_name, status, reports_root=reports_root, programs_root=programs_root)
+    if persist:
+        save_review_status(edition_name, status, reports_root=reports_root, programs_root=programs_root)
     return status
 
 

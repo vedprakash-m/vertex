@@ -156,6 +156,10 @@ class RenderStage:
             program_context=ctx.bundle.program_context,
             workstream_narrative_history=ctx.workstream_narrative_history,
         )
+        review_status_path = get_review_status_path(
+            ctx.edition_name, reports_root=ctx.reports_root,
+            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+        )
         review_status = support.ensure_review_status(
             edition_name=ctx.edition_name,
             issue_number=ctx.resolved_issue_number,
@@ -180,11 +184,7 @@ class RenderStage:
                 )
             ),
             reports_root=ctx.reports_root,
-            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
-        )
-        review_status_path = get_review_status_path(
-            ctx.edition_name, reports_root=ctx.reports_root,
-            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None, persist=not ctx.dry_run or not review_status_path.exists(),
         )
 
         render_exec_summary_text = ctx.render_exec_summary_text
