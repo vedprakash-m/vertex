@@ -10756,6 +10756,9 @@ queries:
             executed_wiql.append(wiql)
             return [1001]
 
+        def get_work_item_relations(self, work_item_ids: list[int]) -> list[dict[str, object]]:
+            return [{"id": work_item_id, "relations": []} for work_item_id in work_item_ids]
+
     monkeypatch.setattr(gather, "ADOClient", _FakeADOClient)
 
     signals, ado_calls = gather._load_wiql_golden_query_signals(
