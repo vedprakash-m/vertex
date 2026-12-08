@@ -70,6 +70,7 @@ from src.core.context_compiler import (
     context_manifest_path,
 )
 from src.core.exceptions import StateError
+from src.core.relo_w6 import build_w6_routing_evidence
 from datetime import datetime, timedelta, timezone
 
 
@@ -411,6 +412,70 @@ def test_non_frontier_provider_refusal_records_non_frontier_decision(
     assert decisions[0].tier == Tier.NONE
     assert decisions[0].outcome == RouteOutcome.SKIPPED
     assert decisions[0].frontier_called is False
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_non_frontier_success_records_remote_provider_routing_evidence(
+    tmp_path: Path, batch: bool,
+) -> None:
+    decisions: list[runner_module.TierDecision] = []
+    provider = Mock(
+        return_value=(
+            BatchProviderResult(responses={"request": "remote-value"})
+            if batch
+            else "remote-value"
+        )
+    )
+    if batch:
+        spec = _batchable_spec(
+            tmp_path,
+            call_provider_batch=provider,
+            frontier_route=False,
+        )
+    else:
+        spec = _spec(
+            tmp_path,
+            build_context=lambda _request: ContextBuildResult(compiled=_compiled()),
+            call_provider=provider,
+            frontier_route=False,
+        )
+    runner = _runner(tmp_path, frontier_eligible=False, decision_sink=decisions.append)
+
+    outcomes = (
+        list(runner.run_batch(spec, ["request"]).values())
+        if batch
+        else [runner.run(spec, "request")]
+    )
+
+    assert all(outcome.status == FeatureOutcomeStatus.RELEASED for outcome in outcomes)
+    assert all(outcome.tier == Tier.REMOTE for outcome in outcomes)
+    assert len(decisions) == 1
+    assert decisions[0].tier == Tier.REMOTE
+    assert decisions[0].outcome == RouteOutcome.REMOTE_CALL
+    assert decisions[0].frontier_called is False
+
+    recorded_at = datetime.fromisoformat(decisions[0].recorded_at)
+    evidence = build_w6_routing_evidence(
+        [
+            {
+                "recorded_at": decisions[0].recorded_at,
+                "chosen_tier": decisions[0].tier.value,
+                "cache_hit": False,
+                "frontier_called": decisions[0].frontier_called,
+                "execution_class": decisions[0].execution_class,
+            }
+        ],
+        window_start=recorded_at - timedelta(seconds=1),
+        window_end=recorded_at + timedelta(seconds=1),
+        eligible_routine_tasks=1,
+        completed_routine_tasks=1,
+        expected_tier_decisions=1,
+        ratified_local_coverage_floor=0.95,
+        ratified_routine_completion_floor=0.95,
+    )
+    assert evidence["deterministic_local_tasks"] == 0
+    assert evidence["cache_reuse_tasks"] == 0
+    assert evidence["remote_provider_tasks"] == 1
 
 
 def test_provider_exception_returns_unavailable_and_retryable(tmp_path: Path) -> None:

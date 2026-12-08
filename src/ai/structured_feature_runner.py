@@ -1134,7 +1134,7 @@ class StructuredFeatureRunner:
 
     @staticmethod
     def _provider_tier(spec: StructuredFeatureSpec[RequestT, ResponseT]) -> Tier:
-        return Tier.FRONTIER if spec.frontier_route else Tier.LOCAL
+        return Tier.FRONTIER if spec.frontier_route else Tier.REMOTE
 
     def _reserve_provider_call(
         self, spec: StructuredFeatureSpec[RequestT, ResponseT], *, scope_key: str
@@ -1162,11 +1162,11 @@ class StructuredFeatureRunner:
             self._record_decision(spec.feature, Tier.FRONTIER, outcome, confidence)
             return
         route_outcome = (
-            RouteOutcome.LOCAL_HIT
+            RouteOutcome.REMOTE_CALL
             if outcome is RouteOutcome.FRONTIER_CALL
             else RouteOutcome.SKIPPED
         )
-        route_tier = Tier.LOCAL if outcome is RouteOutcome.FRONTIER_CALL else Tier.NONE
+        route_tier = Tier.REMOTE if outcome is RouteOutcome.FRONTIER_CALL else Tier.NONE
         self._record_decision(spec.feature, route_tier, route_outcome, confidence)
 
     def _deterministic_cache_identity(
