@@ -65,6 +65,29 @@ def test_apply_altitude_guard_street_keeps_low_confidence_signals() -> None:
     assert result.signals == (low_confidence_signal,)
 
 
+def test_apply_altitude_guard_custom_altitude_preserves_open_vocabulary_inputs() -> None:
+    signals = (_signal("custom", confidence=Confidence.LOW),)
+    drift_patterns = (_pattern(101, severity="low"),)
+
+    result = apply_altitude_guard(
+        altitude="program-review",
+        signals=signals,
+        drift_patterns=drift_patterns,
+    )
+
+    assert result.signals == signals
+    assert result.drift_patterns == drift_patterns
+
+
+def test_apply_altitude_guard_rejects_empty_altitude_explicitly() -> None:
+    with pytest.raises(ValueError, match="Unsupported altitude"):
+        apply_altitude_guard(
+            altitude=" ",
+            signals=(),
+            drift_patterns=(),
+        )
+
+
 def test_apply_altitude_guard_escalation_scopes_to_single_item() -> None:
     result = apply_altitude_guard(
         altitude="escalation",

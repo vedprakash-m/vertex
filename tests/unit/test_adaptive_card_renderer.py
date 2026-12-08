@@ -2,9 +2,25 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
+import pytest
+
 from src.core.models import DRISummary, FreshnessItem, ReviewState, RiskLevel, WorkItem
 from src.core.reviewer_renderer import ReviewerOverrideRow, ReviewerSectionData
-from src.m365.adaptive_card_renderer import AdaptiveCardRenderer, NudgeCardItem
+from src.m365.adaptive_card_renderer import (
+    AdaptiveCardRenderer,
+    NudgeCardItem,
+    _normalize_card_text,
+)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    ["<!-- state -->", "<!-- STATE -->", "<!--  state  -->", "<!--\r\n  state\r\n-->"],
+)
+def test_normalize_card_text_strips_render_state_marker(marker: str) -> None:
+    assert _normalize_card_text(f"What moved.\r\n{marker}\r\nWhere we are.") == (
+        "What moved. Where we are."
+    )
 
 
 def test_render_freshness_alert_card_includes_actions() -> None:

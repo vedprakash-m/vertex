@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from src.commands.rev import app as rev_app
 from src.core.ledger.candidate_store import load_pending_candidates
-from src.core.ledger.source_refs import SharePointDocRef, WorkIQRef
+from src.core.ledger.source_refs import WorkIQRef
 
 runner = CliRunner()
 
@@ -112,7 +112,9 @@ def test_rev_run_workiq_uses_bounded_rev_ports_and_preserves_lineage(
     assert candidate.evidence_refs
 
 
-def test_rev_run_sharepoint_fixture_preserves_typed_lineage(tmp_path: Path) -> None:
+def test_rev_run_sharepoint_fixture_stays_metadata_only_without_admission(
+    tmp_path: Path,
+) -> None:
     programs_root = tmp_path / "programs"
     fixture = _write_sharepoint_fixture(tmp_path)
 
@@ -129,17 +131,14 @@ def test_rev_run_sharepoint_fixture_preserves_typed_lineage(tmp_path: Path) -> N
 
     assert result.exit_code == 0, result.output
     report, _ = json.JSONDecoder().raw_decode(result.output)
-    assert report["enumerated"] == report["hydrated"] == report["processed_successfully"] == 1
-    assert report["candidates_staged"] == 1
-    candidate = load_pending_candidates("demo", programs_root=programs_root)[0]
-    assert candidate.pipeline == "rev_sharepoint"
-    assert isinstance(candidate.source_ref, SharePointDocRef)
-    assert candidate.source_ref.site == "site-1"
-    assert candidate.source_ref.version == "v3"
-    assert candidate.source_ref.vault_hash
+    assert report["enumerated"] == report["metadata_only"] == report["processed_successfully"] == 1
+    assert report["hydrated"] == report["candidates_staged"] == 0
+    assert load_pending_candidates("demo", programs_root=programs_root) == ()
 
 
-def test_rev_run_sharepoint_fixture_preserves_explicit_version(tmp_path: Path) -> None:
+def test_rev_run_sharepoint_fixture_admission_gate_preserves_no_evidence(
+    tmp_path: Path,
+) -> None:
     programs_root = tmp_path / "programs"
     fixture = _write_sharepoint_fixture(tmp_path)
     payload = json.loads(fixture.read_text(encoding="utf-8"))
@@ -161,9 +160,10 @@ def test_rev_run_sharepoint_fixture_preserves_explicit_version(tmp_path: Path) -
     )
 
     assert result.exit_code == 0, result.output
-    candidate = load_pending_candidates("demo", programs_root=programs_root)[0]
-    assert isinstance(candidate.source_ref, SharePointDocRef)
-    assert candidate.source_ref.version == "7.1"
+    report, _ = json.JSONDecoder().raw_decode(result.output)
+    assert report["metadata_only"] == 1
+    assert report["candidates_staged"] == 0
+    assert load_pending_candidates("demo", programs_root=programs_root) == ()
 
 
 @pytest.mark.parametrize(
@@ -384,11 +384,11 @@ def test_rev_run_does_not_promote_sharepoint_evidence_without_source_time(
         ],
     )
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 0, result.output
     report, _ = json.JSONDecoder().raw_decode(result.output)
-    assert report["hydrated"] == 1
+    assert report["metadata_only"] == 1
+    assert report["hydrated"] == 0
     assert report["candidates_staged"] == 0
-    assert report["date_parse_failures"] == 1
-    assert report["cycle_status"] in {"security_degraded", "extraction_degraded"}
+    assert report["date_parse_failures"] == 0
     assert load_pending_candidates("demo", programs_root=programs_root) == ()
-    assert list((programs_root / "demo" / "ledger" / "evidence").rglob("*.revmeta.json"))
+    assert list((programs_root / "demo" / "ledger" / "evidence").rglob("*.revmeta.json")) == []

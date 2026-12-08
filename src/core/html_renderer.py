@@ -269,7 +269,7 @@ def _build_default_sections(context: RenderContext) -> tuple[SectionLink, ...]:
             sections.append(SectionLink(label=_scorecard_nav_label(kusto_section.title), anchor_id=kusto_section.section_id))
         for workstream in context.workstreams:
             sections.append(SectionLink(label=_scorecard_nav_label(workstream.title), anchor_id=workstream.section_id))
-        if context.report.exec_summary_text.strip():
+        if context.report.edition != EditionType.CONDENSED:
             sections.append(SectionLink(label="Summary", anchor_id="exec-summary"))
         if context.charter_review is not None:
             sections.append(SectionLink(label="Charter", anchor_id="charter-review"))
@@ -280,8 +280,7 @@ def _build_default_sections(context: RenderContext) -> tuple[SectionLink, ...]:
         if context.retrospective_intelligence is not None:
             sections.append(SectionLink(label="Insights", anchor_id="retrospective-intelligence"))
         return tuple(sections)
-    if context.report.exec_summary_text.strip():
-        sections.append(SectionLink(label="Summary", anchor_id="exec-summary"))
+    sections.append(SectionLink(label="Summary", anchor_id="exec-summary"))
     if context.incident_learning is not None:
         sections.append(SectionLink(label="Incidents", anchor_id="incident-learnings"))
     if context.retrospective_intelligence is not None:
@@ -333,7 +332,7 @@ def _build_section_registry(
         "provenance": RenderSection(kind="provenance", anchor_id="provenance", label=None),
     }
     registry["top_3"] = RenderSection(kind="top_3", anchor_id="top-3", label="Decisions")
-    if context.report.exec_summary_text.strip():
+    if context.report.edition != EditionType.CONDENSED:
         registry["exec_summary"] = RenderSection(kind="exec_summary", anchor_id="exec-summary", label="Summary")
     if context.charter_review is not None:
         registry["charter_review"] = RenderSection(
@@ -468,8 +467,7 @@ def _default_section_order(
     if context.report.edition == EditionType.NARRATIVE:
         ordered_ids.append("health")
         ordered_ids.append("top_3")
-        if context.report.exec_summary_text.strip():
-            ordered_ids.append("exec_summary")
+        ordered_ids.append("exec_summary")
         ordered_ids.extend(section_id for section_id, _, _ in grouped_kusto_sections)
         ordered_ids.extend(f"kusto:{kusto_section.section_id}" for kusto_section in ungrouped_kusto_sections)
         ordered_ids.extend(f"workstream:{workstream.section_id}" for workstream in workstreams)
@@ -482,7 +480,7 @@ def _default_section_order(
         ordered_ids.append("ado_vitality")
     if delta_rows:
         ordered_ids.append("selected_changes")
-    if context.report.exec_summary_text.strip():
+    if context.report.edition != EditionType.CONDENSED:
         ordered_ids.append("exec_summary")
     if context.incident_learning is not None:
         ordered_ids.append("incident_learning")

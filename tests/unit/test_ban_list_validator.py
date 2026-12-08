@@ -1,7 +1,30 @@
 from __future__ import annotations
 
-from src.core.ban_list_validator import PolicyProfile, find_ban_list_violations
+from src.core.ban_list_validator import PolicyProfile, assert_rendered_artifacts_clean, find_ban_list_violations
 from src.core.config_loader import EditorialRules, VerbositySettings
+from src.core.exceptions import ConfigError
+
+
+def test_assert_rendered_artifacts_clean_rejects_planted_banned_term() -> None:
+    editorial_rules = EditorialRules(
+        schema_version="1.0",
+        stale_warn_days=14,
+        stale_block_days=30,
+        banned_phrases=(),
+        banned_openings=(),
+        verbosity=VerbositySettings(None, None, None, None, None),
+    )
+
+    try:
+        assert_rendered_artifacts_clean(
+            {"deck": "This release is due to a synthetic schedule slip."},
+            editorial_rules,
+        )
+    except ConfigError as exc:
+        assert "due to" in str(exc)
+        assert "deck" in str(exc)
+    else:
+        raise AssertionError("planted banned term was not rejected")
 
 
 def test_find_ban_list_violations_merges_default_editorial_and_program_rules() -> None:

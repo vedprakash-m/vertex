@@ -15,6 +15,7 @@ from src.ai.llm_trace import AITraceContext, use_trace_context
 from src.ai._pipeline import AIPipelineError
 from src.ai.client import AIClientError
 from src.commands.report_output import _write_output_text
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.config_loader import REPORTS_ROOT, load_bundle
 from src.core.decision_brief_engine import DecisionBrief, build_decision_brief
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths, get_program_output_dir
@@ -188,6 +189,7 @@ def generate_decision_brief(
         )
 
     html = _render_decision_brief_html(brief=brief, edition_name=edition_name)
+    assert_bundle_rendered_artifacts_clean({"decision_brief": html}, bundle)
     target_path = _write_output_text(
         get_program_output_dir(edition_name, programs_root=resolved_programs_root) / "review" / "decision_brief.html",
         html,

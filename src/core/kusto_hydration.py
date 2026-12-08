@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import operator as _operator
 import threading
@@ -9,7 +10,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.core.config_loader import PROGRAMS_ROOT
-from src.core.exceptions import AuthError, QueryError
+from src.core.exceptions import AuthError, ConfigError, QueryError
+from src.core.failure_taxonomy import (
+    FailureCategory,
+    classify_exception,
+    safe_failure_suffix,
+)
 from src.core.integration_types import (
     ChannelConfig,
     ChannelRegistration,
@@ -39,6 +45,7 @@ class _QueryExecution:
     cancellation_incomplete: bool = False
     schema: KustoResultSchema | None = None
     retryable: bool = True
+    failure_category: FailureCategory | None = None
 
 
 class KustoCancellationToken:
@@ -179,6 +186,7 @@ class KustoHydrationProvider:
                         message=f"Unknown Kusto query id '{registration.ref_id}'",
                         ref_id=registration.ref_id,
                         ref_kind=registration.ref_kind,
+                        failure_category=FailureCategory.CONFIG,
                     )
                 )
                 continue
@@ -193,56 +201,103 @@ class KustoHydrationProvider:
                         message=execution.error,
                         ref_id=registration.ref_id,
                         ref_kind=registration.ref_kind,
+                        failure_category=execution.failure_category,
                     )
                 )
                 continue
             api_call_count += 1
-            cardinality_error = kusto_metric_result_error(
-                query.id, query.expected_cardinality, execution.rows or (),
-                metric_id=query.metric_id, result_column=query.result_column,
-                slo_target=query.slo_target, comparison=query.comparison,
-                result_limits=query.result_limits,
-            )
-            if cardinality_error is not None:
+            failure: _QueryExecution | None = None
+            try:
+                cardinality_error = kusto_metric_result_error(
+                    query.id, query.expected_cardinality, execution.rows or (),
+                    metric_id=query.metric_id, result_column=query.result_column,
+                    slo_target=query.slo_target, comparison=query.comparison,
+                    result_limits=query.result_limits,
+                )
+            except asyncio.CancelledError as error:
+                failure = _failed_query_execution(registration.ref_id, error)
+            except Exception as error:
+                if not _is_expected_query_failure(error):
+                    raise
+                failure = _failed_query_execution(registration.ref_id, error)
+            if failure is not None:
                 failed_ref_ids.append((registration.ref_id, registration.ref_kind))
                 errors.append(
                     IntegrationError(
                         source="kusto",
                         stage="hydration",
-                        retryable=False,
-                        message=cardinality_error,
+                        retryable=failure.retryable,
+                        message=failure.error or "Kusto result processing failed.",
                         ref_id=registration.ref_id,
                         ref_kind=registration.ref_kind,
+                        failure_category=failure.failure_category,
                     )
                 )
                 continue
-            normalized_rows = tuple(_normalize_kusto_row(row) for row in execution.rows or ())
-            observed_value = (
-                _extract_observed_value(normalized_rows, query.result_column)
-                if query.metric_id is not None
-                else None
-            )
-            result_sets.append(
-                KustoResultSet(
-                    query_id=registration.ref_id,
-                    rows=normalized_rows,
-                    observed_at=observed_at,
-                    workstream_ids=registration.workstream_ids,
-                    # ADF-W2.3 (Section 8.5.1): populated only when the query
-                    # declares semantic config (metric_id/result_column/...);
-                    # a query without it keeps every field at its None default,
-                    # unchanged from before this item.
-                    metric_id=query.metric_id,
-                    result_column=query.result_column,
-                    unit=query.unit,
-                    slo_target=query.slo_target,
-                    comparison=query.comparison,
-                    observed_value=observed_value,
-                    is_breach=compute_kusto_slo_breach(observed_value, query.slo_target, query.comparison),
-                    row_count=len(normalized_rows),
-                    schema=execution.schema,
+            if cardinality_error is not None:
+                failed_ref_ids.append((registration.ref_id, registration.ref_kind))
+                classification = classify_exception(cardinality_error)
+                errors.append(
+                    IntegrationError(
+                        source="kusto",
+                        stage="hydration",
+                        retryable=classification.retryable,
+                        message=cardinality_error,
+                        ref_id=registration.ref_id,
+                        ref_kind=registration.ref_kind,
+                        failure_category=classification.category,
+                    )
                 )
-            )
+                continue
+            failure = None
+            try:
+                normalized_rows = tuple(_normalize_kusto_row(row) for row in execution.rows or ())
+                observed_value = (
+                    _extract_observed_value(normalized_rows, query.result_column)
+                    if query.metric_id is not None
+                    else None
+                )
+                result_sets.append(
+                    KustoResultSet(
+                        query_id=registration.ref_id,
+                        rows=normalized_rows,
+                        observed_at=observed_at,
+                        workstream_ids=registration.workstream_ids,
+                        # ADF-W2.3 (Section 8.5.1): populated only when the query
+                        # declares semantic config (metric_id/result_column/...);
+                        # a query without it keeps every field at its None default,
+                        # unchanged from before this item.
+                        metric_id=query.metric_id,
+                        result_column=query.result_column,
+                        unit=query.unit,
+                        slo_target=query.slo_target,
+                        comparison=query.comparison,
+                        observed_value=observed_value,
+                        is_breach=compute_kusto_slo_breach(observed_value, query.slo_target, query.comparison),
+                        row_count=len(normalized_rows),
+                        schema=execution.schema,
+                    )
+                )
+            except asyncio.CancelledError as error:
+                failure = _failed_query_execution(registration.ref_id, error)
+            except Exception as error:
+                if not _is_expected_query_failure(error):
+                    raise
+                failure = _failed_query_execution(registration.ref_id, error)
+            if failure is not None:
+                failed_ref_ids.append((registration.ref_id, registration.ref_kind))
+                errors.append(
+                    IntegrationError(
+                        source="kusto",
+                        stage="hydration",
+                        retryable=failure.retryable,
+                        message=failure.error or "Kusto result processing failed.",
+                        ref_id=registration.ref_id,
+                        ref_kind=registration.ref_kind,
+                        failure_category=failure.failure_category,
+                    )
+                )
+                continue
             hydrated_ref_ids.append((registration.ref_id, registration.ref_kind))
 
         return HydrationResult(
@@ -281,6 +336,7 @@ class KustoHydrationProvider:
                         cancelled=True,
                         cancellation_incomplete=True,
                         retryable=False,
+                        failure_category=FailureCategory.QUERY_TIMEOUT,
                     )
                 break
         return executions
@@ -307,6 +363,9 @@ class KustoHydrationProvider:
         )
         try:
             return future.result(timeout=config.per_query_timeout_seconds)
+        except concurrent.futures.CancelledError as error:
+            token.cancel()
+            return _failed_query_execution(registration.ref_id, error, cancellation=token)
         except concurrent.futures.TimeoutError:
             token.cancel()
             cancellation_completed = future.cancel()
@@ -363,6 +422,14 @@ class KustoHydrationProvider:
             for future, ref_id in future_to_ref_id.items():
                 try:
                     executions[ref_id] = future.result(timeout=config.per_query_timeout_seconds)
+                except concurrent.futures.CancelledError as error:
+                    token = future_to_token[future]
+                    token.cancel()
+                    executions[ref_id] = _failed_query_execution(
+                        ref_id,
+                        error,
+                        cancellation=token,
+                    )
                 except concurrent.futures.TimeoutError:
                     token = future_to_token[future]
                     token.cancel()
@@ -402,6 +469,7 @@ class KustoHydrationProvider:
             cancelled=token.cancelled,
             cancellation_incomplete=cancellation_incomplete,
             retryable=not cancellation_incomplete,
+            failure_category=FailureCategory.QUERY_TIMEOUT,
         )
 
     def _run_one(
@@ -412,14 +480,22 @@ class KustoHydrationProvider:
         config: KustoHydrationConfig,
         cancellation: KustoCancellationToken | None = None,
     ) -> _QueryExecution:
-        rendered_query = render_kusto_query(
-            query,
-            context=KustoTemplateContext(
-                program_id=program_id,
-                area_paths=config.area_paths,
-                date_window_days=config.date_window_days,
-            ),
-        )
+        try:
+            rendered_query = render_kusto_query(
+                query,
+                context=KustoTemplateContext(
+                    program_id=program_id,
+                    area_paths=config.area_paths,
+                    date_window_days=config.date_window_days,
+                ),
+            )
+        except (ConfigError, ValueError) as error:
+            return _failed_query_execution(
+                registration.ref_id,
+                error,
+                cancellation=cancellation,
+            )
+
         try:
             if cancellation is not None and cancellation.cancelled:
                 raise TimeoutError("Kusto query was locally cancelled before execution.")
@@ -430,19 +506,91 @@ class KustoHydrationProvider:
             )
             if cancellation is not None and cancellation.cancelled:
                 raise TimeoutError("Kusto query was locally cancelled; result was withheld.")
+        except asyncio.CancelledError as error:
+            return _failed_query_execution(
+                registration.ref_id,
+                error,
+                cancellation=cancellation,
+            )
+        except Exception as error:
+            if not _is_expected_query_failure(error):
+                raise
+            return _failed_query_execution(
+                registration.ref_id,
+                error,
+                cancellation=cancellation,
+            )
+
+        try:
             rows, schema = admit_kusto_execution(
                 execution,
                 query_id=rendered_query.id,
                 expected_cardinality=rendered_query.expected_cardinality,
                 result_limits=rendered_query.result_limits,
             )
-        except (QueryError, RuntimeError, ValueError, AuthError) as error:
-            return _QueryExecution(
-                rows=None,
-                error=str(error),
-                retryable=not isinstance(error, QueryError),
+        except asyncio.CancelledError as error:
+            return _failed_query_execution(
+                registration.ref_id,
+                error,
+                cancellation=cancellation,
+            )
+        except Exception as error:
+            if not _is_expected_query_failure(error):
+                raise
+            return _failed_query_execution(
+                registration.ref_id,
+                error,
+                cancellation=cancellation,
+                preserve_message=isinstance(error, QueryError),
             )
         return _QueryExecution(rows=rows, error=None, schema=schema)
+
+
+def _failed_query_execution(
+    ref_id: str,
+    error: BaseException,
+    *,
+    cancellation: KustoCancellationToken | None = None,
+    preserve_message: bool = False,
+) -> _QueryExecution:
+    classification = classify_exception(error)
+    cancelled = (
+        cancellation is not None
+        and cancellation.cancelled
+        or type(error).__name__ == "CancelledError"
+    )
+    message = str(error) or type(error).__name__
+    if cancelled:
+        message = (
+            f"Kusto query '{ref_id}' was locally cancelled; result was withheld."
+        )
+    elif preserve_message:
+        message = str(error)
+    else:
+        message = f"Kusto query failed{safe_failure_suffix(error)}."
+    return _QueryExecution(
+        rows=None,
+        error=message,
+        cancelled=cancelled,
+        retryable=classification.retryable,
+        failure_category=classification.category,
+    )
+
+
+def _is_expected_query_failure(error: BaseException) -> bool:
+    return isinstance(
+        error,
+        (
+            AuthError,
+            ConfigError,
+            OSError,
+            QueryError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            concurrent.futures.CancelledError,
+        ),
+    ) or type(error).__module__.startswith("azure.kusto.")
 
 
 def _normalize_kusto_row(row: dict[str, Any]) -> dict[str, str | int | float | bool | None]:
