@@ -141,8 +141,8 @@ def test_anticipation_runner_program_and_unbound_parity(tmp_path: Path) -> None:
         ),
     )
     payload = {
-        "question": "Why did UD chunking rollout slip three times before ramp?",
-        "suggested_response": "Review the latest ramp dependency exit dates.",
+        "question": "Why did WI:900001 slip three times before ramp?",
+        "suggested_response": "Review the latest ramp dependency exit dates for WI:900001.",
     }
     legacy = anticipate_questions(
         readers=readers,

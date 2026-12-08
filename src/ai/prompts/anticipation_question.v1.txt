@@ -1,6 +1,7 @@
 Return strict JSON with keys "question" and "suggested_response".
 Keep both strings concise, concrete, and non-redundant.
 Do not mention AI or speculation.
+Cite the allowed work item in both strings as WI:12345.
 
 Reader: {reader}
 Question seed: {question_seed}
