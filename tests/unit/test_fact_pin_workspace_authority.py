@@ -33,7 +33,7 @@ def test_actual_report_pin_uses_current_fact_database(
     disable_kusto_in_report_copy(reports_root)
     if database_mode == "workspace":
         monkeypatch.delenv("VERTEX_DB_PATH")
-        db_root = tmp_path
+        db_root = tmp_path / "vertex-db"
     else:
         db_root = tmp_path / ("configured.sqlite3" if database_mode == "file" else "configured-db")
         monkeypatch.setenv("VERTEX_DB_PATH", str(db_root))
@@ -161,7 +161,13 @@ def _rev_fact_stores(
     else:
         if mode == "empty-override":
             monkeypatch.setenv("VERTEX_DB_PATH", "")
-        root = programs_root if mode == "custom-root" else programs_root.parent
+        root = (
+            programs_root
+            if mode == "custom-root"
+            else programs_root.parent / "vertex-db"
+            if mode in {"workspace", "empty-override"}
+            else programs_root.parent
+        )
         selected = ProgramFactStore("acme", db_root=root)
 
     decoy_root = tmp_path / "unselected" if mode in {"workspace", "empty-override"} else programs_root.parent
