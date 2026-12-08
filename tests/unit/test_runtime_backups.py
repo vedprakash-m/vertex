@@ -47,7 +47,6 @@ def test_runtime_backup_move_keeps_dated_suffix(tmp_path: Path) -> None:
 def test_non_held_writers_do_not_build_root_bak_paths() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     allowed = {
-        "src/core/decision_register.py",
         "src/core/runtime_backups.py",
         "src/commands/doctor_checks/storage_checks.py",
     }
