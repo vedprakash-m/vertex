@@ -152,11 +152,12 @@ The canonical source is `src/core/jinja_filters.py → RISK_COLORS`. These are t
 
 | Level | Background | Foreground | Border | Icon | Label |
 |-------|-----------|-----------|--------|------|-------|
+| **Blocked** | `#C00000` | `#FFFFFF` | `#FFFFFF` | 🔴 | "Blocked" |
 | **High** | `#E97132` | `#FFFFFF` | `#FFFFFF` | 🔴 | "High" |
 | **Medium** | `#FFE699` | `#000000` | `#BF8F00` | 🟡 | "Medium" |
 | **Low** | `#B4E5A2` | `#000000` | `#4EA72E` | 🟢 | "Low" |
 | **Done** | `#4EA72E` | `#FFFFFF` | `#FFFFFF` | ✅ | "Done" |
-| **Unknown / Blocked** | `#C00000` | `#FFFFFF` | `#FFFFFF` | ⚪ | "Needs Input" |
+| **Unknown** | `#C00000` | `#FFFFFF` | `#FFFFFF` | ⚪ | "Needs Input" |
 
 ADO item risk labels use one shared normalization policy across hydration,
 report/gather/freshness, children and history. Terminal items show Done;
