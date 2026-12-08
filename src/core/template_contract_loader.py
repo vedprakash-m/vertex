@@ -11,6 +11,15 @@ from src.core.exceptions import ConfigError
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPORTS_ROOT = REPO_ROOT / "reports"
 _SUPPORTED_RULE_CONDITIONS = {"baseline_available"}
+_SUPPORTED_FAMILIES = {
+    "detailed",
+    "focused",
+    "condensed",
+    "deck",
+    "narrative",
+    "lookback",
+    "nudge",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +81,11 @@ def load_template_contract(path: Path) -> TemplateContract:
         raise ConfigError(f"edition_family.default is required in {path}")
 
     allowed_families = _parse_identifier_list(path, family_settings.get("allowed", []), "edition_family.allowed")
+    unsupported = sorted(set(allowed_families) - _SUPPORTED_FAMILIES)
+    if unsupported:
+        raise ConfigError(
+            f"edition_family.allowed contains unsupported family in {path}: {', '.join(unsupported)}"
+        )
     if default_family not in allowed_families:
         raise ConfigError(f"edition_family.default must be listed in edition_family.allowed in {path}")
 
@@ -83,6 +97,8 @@ def load_template_contract(path: Path) -> TemplateContract:
     for family_name, raw_family in raw_families.items():
         if not isinstance(family_name, str) or not family_name.strip():
             raise ConfigError(f"Family names must be non-empty strings in {path}")
+        if family_name not in _SUPPORTED_FAMILIES:
+            raise ConfigError(f"Family {family_name!r} is an unsupported family in {path}")
         if family_name not in allowed_families:
             raise ConfigError(f"Family {family_name!r} must be listed in edition_family.allowed in {path}")
         if not isinstance(raw_family, dict):

@@ -764,7 +764,11 @@ def generate_ado_proposal(
         if resolved.program.ado is None:
             raise typer.BadParameter(f"Program '{program_id}' is missing ado configuration.")
         try:
-            mapping_config = load_ado_field_mapping_config(program_id, programs_root=resolved_programs_root)
+            mapping_config = load_ado_field_mapping_config(
+                program_id,
+                programs_root=resolved_programs_root,
+                default_proposal_ttl_hours=resolved.program.ado.proposal_ttl_hours,
+            )
         except (FileNotFoundError, ValueError) as error:
             raise typer.BadParameter(str(error)) from error
 
