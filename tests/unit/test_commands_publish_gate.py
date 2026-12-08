@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands.report import generate_report_draft
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.models import RiskLevel
 from src.core.quality_gates import QualityGateReport
 from src.core.narrative_store import get_narratives_dir

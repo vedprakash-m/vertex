@@ -239,6 +239,7 @@ AI drafting contract note: approved `WorkstreamEvidenceBundle` inputs now includ
 ### 1.3 Key Structural Properties
 
 1. **Single write path:** Only `snapshot_store.write_confirmed()` writes confirmed snapshots, called only from `commands/confirm.py`.
+   `archive_store.write_confirmed_issue()` only accepts an existing canonical snapshot source; it never serializes a snapshot itself.
 2. **Author-in-the-loop:** The editorial pipeline runs multiple times per issue cycle (`report --dry-run` → edit → re-run → confirm). The pipeline is read-only; only `confirm` writes to the archive.
 3. **Multi-output from single snapshot:** One confirmed snapshot → HTML email, Teams Markdown, reviewer HTML, deck Markdown, EML, freshness report.
 4. **Journal immutability:** Signal journal files are append-only. Review decisions live in a separate `reviews.jsonl` sidecar.

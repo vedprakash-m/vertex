@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
 from datetime import date
@@ -94,7 +96,7 @@ def test_review_sections_show_keeps_continuity_chapter_pending_without_delta(mon
     previous_as_of = datetime(2026, 5, 4, 18, 0, tzinfo=timezone.utc)
     current_as_of = datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc)
     stable_previous = _stable_low_risk_items(previous_as_of)[0]
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition=EDITION_NAME,
         issue_number=1,
         snapshot=_lookback_snapshot(

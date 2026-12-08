@@ -27,7 +27,7 @@ from src.core.html_renderer import _delta_row_detail
 from src.core.jinja_filters import build_anchor
 from src.core.narrative_store import get_narratives_dir
 from src.core.overrides_store import get_overrides_path
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.journal import append_review_decision, append_signal
 from src.core.models import (
     AttributionTier, Comment, Confidence, DeltaKind, DeltaSet, EditionType,
