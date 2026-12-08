@@ -14,7 +14,9 @@ def _resolve_fact_db_root(
     del canonical
     if os.environ.get("VERTEX_DB_PATH"):
         return None
-    if programs_root is None or programs_root == PROGRAMS_ROOT:
+    if programs_root == PROGRAMS_ROOT:
+        return None
+    if programs_root is None:
         return None
     if programs_root.name == "programs":
         return programs_root.parent / "vertex-db"
