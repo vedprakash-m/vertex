@@ -72,13 +72,15 @@ class BanListViolation:
 
 def find_ban_list_violations(
     rendered_strings: dict[str, str],
-    editorial_rules: EditorialRules,
+    editorial_rules: EditorialRules | None,
     program_banned_phrases: tuple[str, ...] = (),
     profile: PolicyProfile = PolicyProfile.STANDARD,
     location_profiles: dict[str, PolicyProfile] | None = None,
 ) -> tuple[BanListViolation, ...]:
+    editorial_banned_phrases = editorial_rules.banned_phrases if editorial_rules is not None else ()
+    editorial_banned_openings = editorial_rules.banned_openings if editorial_rules is not None else ()
     opening_patterns = _compile_opening_patterns(
-        DEFAULT_BANNED_OPENINGS + editorial_rules.banned_openings,
+        DEFAULT_BANNED_OPENINGS + editorial_banned_openings,
         start_rule_id=100,
     )
     regex_patterns = _compile_regex_patterns(DEFAULT_BANNED_REGEX_PATTERNS, start_rule_id=200)
@@ -90,7 +92,7 @@ def find_ban_list_violations(
         if phrase_patterns is None:
             phrase_patterns = _compile_phrase_patterns(
                 _filter_banned_phrases(
-                    DEFAULT_BANNED_PHRASES + editorial_rules.banned_phrases + program_banned_phrases,
+                    DEFAULT_BANNED_PHRASES + editorial_banned_phrases + program_banned_phrases,
                     profile=effective_profile,
                 ),
                 start_rule_id=1,
@@ -112,7 +114,7 @@ def find_ban_list_violations(
 
 def assert_rendered_artifacts_clean(
     rendered_strings: dict[str, str],
-    editorial_rules: EditorialRules,
+    editorial_rules: EditorialRules | None,
     program_banned_phrases: tuple[str, ...] = (),
     profile: PolicyProfile = PolicyProfile.STANDARD,
     location_profiles: dict[str, PolicyProfile] | None = None,
@@ -138,8 +140,10 @@ def assert_bundle_rendered_artifacts_clean(
     bundle: object,
 ) -> None:
     editorial_rules = getattr(bundle, "editorial_rules", None)
-    if editorial_rules is not None:
-        assert_rendered_artifacts_clean(rendered_strings, editorial_rules)
+    if not isinstance(editorial_rules, EditorialRules):
+        assert_rendered_artifacts_clean(rendered_strings, None)
+        raise ConfigError("Rendered artifact blocked because editorial rules are unavailable.")
+    assert_rendered_artifacts_clean(rendered_strings, editorial_rules)
 
 
 def assert_rendered_artifacts_clean_for_program(
