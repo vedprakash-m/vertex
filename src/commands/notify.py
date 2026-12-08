@@ -16,9 +16,10 @@ from src.commands.report_email import (
     format_communication_budget_observations,
 )
 from src.core.config_loader import load_bundle
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT
 from src.core.eml_writer import build_eml_bytes, write_eml
-from src.core.exceptions import AuthError, QueryError, StateError
+from src.core.exceptions import AuthError, ConfigError, QueryError, StateError
 from src.core.knowledge_store import KnowledgeStore, load_program_knowledge
 from src.core.models import NotificationRecord, NotifyPreview
 from src.core.models_v2 import DecisionAsk
@@ -262,7 +263,19 @@ def write_notify_preview_emls(
 ) -> tuple[Path, ...]:
     notifications_dir = get_program_output_dir(edition_name, programs_root=programs_root) / "notifications"
     eml_paths: list[Path] = []
+    try:
+        bundle = load_bundle(edition_name, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
     for index, preview in enumerate(previews, start=1):
+        assert_bundle_rendered_artifacts_clean(
+            {
+                "notify_subject": preview.subject,
+                "notify_html": preview.html_body,
+                "notify_text": preview.md_body,
+            },
+            bundle,
+        )
         recipient_label = _sanitize_notify_filename_component(preview.to[0] if preview.to else f"recipient_{index}")
         eml_path = notifications_dir / f"issue_{issue_number:03d}.{index:02d}.{recipient_label}.eml"
         eml_paths.append(
@@ -362,7 +375,18 @@ def write_notify_preview_adaptive_cards(
         item_urls=item_urls,
         programs_root=programs_root,
     )
+    try:
+        bundle = load_bundle(edition_name, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
     for draft in drafts:
+        assert_bundle_rendered_artifacts_clean(
+            {
+                "notify_subject": draft.subject,
+                "notify_adaptive_card": json.dumps(draft.payload, sort_keys=True),
+            },
+            bundle,
+        )
         draft.path.parent.mkdir(parents=True, exist_ok=True)
         draft.path.write_text(json.dumps(draft.payload, indent=2), encoding="utf-8")
     return tuple(draft.path for draft in drafts)
@@ -386,8 +410,19 @@ def send_notify_preview_adaptive_cards(
         item_urls=item_urls,
         programs_root=programs_root,
     )
+    try:
+        bundle = load_bundle(edition_name, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
     records: list[NotificationRecord] = []
     for draft in drafts:
+        assert_bundle_rendered_artifacts_clean(
+            {
+                "notify_subject": draft.subject,
+                "notify_adaptive_card": json.dumps(draft.payload, sort_keys=True),
+            },
+            bundle,
+        )
         draft.path.parent.mkdir(parents=True, exist_ok=True)
         draft.path.write_text(json.dumps(draft.payload, indent=2), encoding="utf-8")
         record = sender(draft.recipient_email, draft.subject, draft.payload)

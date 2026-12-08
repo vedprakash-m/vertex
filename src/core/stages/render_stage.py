@@ -720,6 +720,8 @@ class RenderStage:
             "html": html_body,
             **({"projector_html": projector_html} if projector_html is not None else {}),
             "markdown": markdown_body,
+            "subject": email_subject,
+            "preheader": email_preheader,
             "exec_summary": ctx.render_exec_summary_text,
             **{f"workstream:{section_id}": blurb for section_id, blurb in ctx.render_workstream_blurbs.items()},
         }
