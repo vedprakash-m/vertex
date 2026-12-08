@@ -270,6 +270,148 @@ def test_cleanup_legacy_skips_when_canonical_missing(tmp_path, capsys) -> None:
     assert (program_dir / "gather_state.json").exists()
 
 
+def _seed_analytics_db(path: Path, rows: tuple[tuple[int, str, str], ...]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "CREATE TABLE confirmed_actions("
+            "action_id INTEGER PRIMARY KEY, owner TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        connection.executemany(
+            "INSERT INTO confirmed_actions(action_id, owner, updated_at) VALUES (?, ?, ?)",
+            rows,
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_cleanup_legacy_defaults_to_dry_run_for_analytics(tmp_path, capsys) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "vertex_analytics.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    _seed_analytics_db(legacy, ((1, "legacy", "2026-01-01"),))
+    _seed_analytics_db(canonical, ((2, "canonical", "2026-01-02"),))
+    legacy_record = mrd._file_record(legacy)
+    canonical_record = mrd._file_record(canonical)
+    _write_runtime_manifest(
+        program_dir,
+        "demo",
+        {
+            "vertex_analytics": {
+                "legacy_rel": str(legacy.relative_to(programs_root)),
+                "canonical_rel": str(canonical.relative_to(programs_root)),
+                "legacy_before_move": legacy_record,
+                "canonical_after_move": canonical_record,
+            }
+        },
+        "2026-01-01T00:00:00+00:00",
+    )
+    before = canonical.read_bytes()
+
+    rc, out = _run(["--cleanup-legacy", "--program", "demo"], programs_root, capsys)
+
+    assert rc == 0
+    assert "(dry-run)" in out
+    assert legacy.exists()
+    assert canonical.read_bytes() == before
+
+
+def test_cleanup_analytics_merges_superset_is_idempotent_and_rolls_back(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "vertex_analytics.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    _seed_analytics_db(
+        legacy,
+        (
+            (1, "legacy-only", "2026-01-01"),
+            (2, "legacy-newer", "2026-01-03"),
+        ),
+    )
+    _seed_analytics_db(
+        canonical,
+        (
+            (2, "canonical-older", "2026-01-02"),
+            (3, "canonical-only", "2026-01-03"),
+        ),
+    )
+    legacy_record = mrd._file_record(legacy)
+    canonical_before = mrd._file_record(canonical)
+    _write_runtime_manifest(
+        program_dir,
+        "demo",
+        {
+            "vertex_analytics": {
+                "legacy_rel": str(legacy.relative_to(programs_root)),
+                "canonical_rel": str(canonical.relative_to(programs_root)),
+                "legacy_before_move": legacy_record,
+                "canonical_after_move": canonical_before,
+            }
+        },
+        "2026-01-01T00:00:00+00:00",
+    )
+
+    rc, out = _run(
+        ["--cleanup-legacy", "--program", "demo", "--execute"],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0, out
+    assert not legacy.exists()
+    connection = sqlite3.connect(canonical)
+    try:
+        rows = connection.execute(
+            "SELECT action_id, owner, updated_at FROM confirmed_actions ORDER BY action_id"
+        ).fetchall()
+    finally:
+        connection.close()
+    assert rows == [
+        (1, "legacy-only", "2026-01-01"),
+        (2, "legacy-newer", "2026-01-03"),
+        (3, "canonical-only", "2026-01-03"),
+    ]
+    manifest = json.loads((program_dir / MANIFEST).read_text(encoding="utf-8"))
+    merge = manifest["files"]["vertex_analytics"]["analytics_merge"]
+    assert merge["tables"]["confirmed_actions"]["inserted"] == 1
+    assert merge["tables"]["confirmed_actions"]["updated"] == 1
+    merged_hash = mrd._sha256_file(canonical)
+
+    rc, second = _run(
+        ["--cleanup-legacy", "--program", "demo", "--execute"],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0
+    assert "nothing to do" in second
+    assert mrd._sha256_file(canonical) == merged_hash
+
+    rc, rollback = _run(
+        ["--rollback", "--program", "demo", "--execute", "--force"],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0, rollback
+    assert legacy.exists()
+    assert not canonical.exists()
+    connection = sqlite3.connect(legacy)
+    try:
+        restored = connection.execute(
+            "SELECT action_id, owner, updated_at FROM confirmed_actions ORDER BY action_id"
+        ).fetchall()
+    finally:
+        connection.close()
+    assert restored == [
+        (2, "canonical-older", "2026-01-02"),
+        (3, "canonical-only", "2026-01-03"),
+    ]
+
+
 def test_platform_proof_log_is_not_a_runtime_file(tmp_path) -> None:
     """platform_proof_log.yaml is T-4 (root), NOT in RUNTIME_FILES (declutter.md §6 1-C)."""
     filenames = {a.filename for a in RUNTIME_ARTIFACTS}
