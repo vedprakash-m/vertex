@@ -111,3 +111,29 @@ def test_passed_evidence_requires_pointer(tmp_path: Path) -> None:
         assert "evidence pointer" in str(exc)
     else:
         raise AssertionError("passed evidence without a pointer was accepted")
+
+
+def test_launch_manifest_has_one_row_per_requirement(tmp_path: Path) -> None:
+    prd = tmp_path / "vertex-prd.md"
+    _write_synthetic_prd(prd)
+
+    from scripts.derive_l2_traceability import derive_launch_manifest
+
+    manifest = derive_launch_manifest(prd, repo_root=tmp_path)
+
+    assert manifest["schema_version"] == "1"
+    assert len(manifest["rows"]) == 20
+    assert all(row["authority"] and row["snapshot_binding"] for row in manifest["rows"])
+
+
+def test_en_dash_range_expands_scenarios() -> None:
+    from scripts.derive_l2_traceability import _parse_scenario_references
+
+    assert _parse_scenario_references("T39–T44") == [
+        "RVX-T39",
+        "RVX-T40",
+        "RVX-T41",
+        "RVX-T42",
+        "RVX-T43",
+        "RVX-T44",
+    ]

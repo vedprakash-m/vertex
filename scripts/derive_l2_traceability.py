@@ -50,7 +50,9 @@ def _table_rows(content: str, header_marker: str) -> list[list[str]]:
     return rows
 
 
-def _parse_evidence_records(path: Path | None) -> dict[str, dict[str, str]]:
+def _parse_evidence_records(
+    path: Path | None,
+) -> dict[str, dict[str, str]]:
     if path is None:
         return {}
     try:
@@ -78,7 +80,7 @@ def _parse_evidence_records(path: Path | None) -> dict[str, dict[str, str]]:
 
 def _parse_scenario_references(value: str) -> list[str]:
     references: list[str] = []
-    compact = value.replace("–", "-")
+    compact = value.replace("–", "-").replace("—", "-")
     for match in re.finditer(r"\bT(\d+)(?:-T(\d+))?", compact):
         start = int(match.group(1))
         end = int(match.group(2) or match.group(1))
@@ -212,6 +214,51 @@ def derive(
     }
 
 
+def derive_launch_manifest(
+    spec_path: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+    evidence_records: Path | None = None,
+) -> dict[str, Any]:
+    traceability = derive(
+        spec_path,
+        repo_root=repo_root,
+        evidence_records=evidence_records,
+    )
+    rows: list[dict[str, Any]] = []
+    for requirement in traceability["requirements"]:
+        rows.append(
+            {
+                "id": f"LV-M-{requirement['id']}",
+                "class": "launch_requirement",
+                "authority": requirement["id"],
+                "snapshot_binding": "immutable run evidence snapshot",
+                "assessment_binding": "RVX-D09 launch manifest",
+                "metric_binding": "none",
+                "test": sorted(set(
+                    mapping
+                    for scenario in requirement["acceptance_scenarios"]
+                    for mapping in next(
+                        (
+                            row["mappings"]
+                            for row in traceability["scenarios"]
+                            if row["id"] == scenario
+                        ),
+                        [],
+                    )
+                )),
+                "owner": "named owner",
+                "status": requirement["result"],
+            }
+        )
+    return {
+        "schema_version": "1",
+        "operating_mode": "t2",
+        "coverage": traceability["coverage"],
+        "rows": rows,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Derive the RVX traceability matrix from the PRD."
@@ -219,6 +266,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--spec", type=Path, default=REPO_ROOT / "specs" / "vertex-prd.md")
     parser.add_argument("--evidence-records", type=Path)
+    parser.add_argument(
+        "--launch-manifest",
+        type=Path,
+        help="Optional output path for the PR-L9 launch manifest JSON.",
+    )
     parser.add_argument("--format", choices=("human", "json"), default="human")
     args = parser.parse_args(argv)
 
@@ -232,6 +284,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {error}")
         return 1
 
+    if args.launch_manifest:
+        manifest = derive_launch_manifest(
+            args.spec.resolve(),
+            repo_root=args.repo_root.resolve(),
+            evidence_records=args.evidence_records.resolve() if args.evidence_records else None,
+        )
+        args.launch_manifest.parent.mkdir(parents=True, exist_ok=True)
+        args.launch_manifest.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     if args.format == "json":
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
