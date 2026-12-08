@@ -32,6 +32,9 @@ class FailureCategory(str, Enum):
     NETWORK = "network"                         # ConnectionError, DNS, timeout
     QUERY_TIMEOUT = "query_timeout"             # Kusto/WorkIQ/Graph SLA breach
     SCHEMA_DRIFT = "schema_drift"               # field missing/unexpected
+    CONTRACT_REFUSAL = "contract_refusal"       # authored result contract refused
+    CARDINALITY = "cardinality"                 # scalar/table cardinality mismatch
+    COMPLETION = "completion"                   # provider reported partial/incomplete result
     PERMISSION = "permission"                   # least-privilege scope missing
     RESOURCE = "resource"                       # OOM, disk full, file lock
     CONFIG = "config"                           # missing/invalid program.yaml
@@ -56,6 +59,9 @@ _NEXT_COMMANDS: dict[FailureCategory, str] = {
     FailureCategory.NETWORK: "vertex doctor --channels --edition <name>   # inspect channel reachability",
     FailureCategory.QUERY_TIMEOUT: "vertex doctor --kusto --edition <name>   # check cluster SLA + slow query log",
     FailureCategory.SCHEMA_DRIFT: "vertex doctor --channels --edition <name>   # compare field map against expected schema",
+    FailureCategory.CONTRACT_REFUSAL: "vertex doctor --kusto --edition <name>   # inspect declared result contract",
+    FailureCategory.CARDINALITY: "vertex doctor --kusto --edition <name>   # inspect query cardinality declaration",
+    FailureCategory.COMPLETION: "vertex doctor --kusto --edition <name>   # inspect provider completion state",
     FailureCategory.PERMISSION: "vertex admin scope audit --edition <name>   # check least-privilege scopes vs posture",
     FailureCategory.RESOURCE: "vertex doctor --storage --edition <name>   # inspect disk + journal size",
     FailureCategory.CONFIG: "vertex doctor --kb --edition <name>   # inspect program.yaml / edition.yaml",
@@ -81,6 +87,9 @@ _PATTERN_TABLE: tuple[tuple[FailureCategory, tuple[str, ...], bool], ...] = (
     (FailureCategory.RATE_LIMIT, ("rate limit", "429", "too many requests", "throttled"), True),
     (FailureCategory.TRANSIENT_AUTH, ("401", "unauthorized", "token expired", "auth", "credential"), True),
     (FailureCategory.PERMISSION, ("403", "forbidden", "insufficient privileges", "scope"), False),
+    (FailureCategory.COMPLETION, ("partial results refused", "completion contains errors", "completion metadata", "incomplete completion"), False),
+    (FailureCategory.CARDINALITY, ("cardinality", "scalar_required", "exactly one row", "scalar result"), False),
+    (FailureCategory.CONTRACT_REFUSAL, ("declared projected", "row admission", "decoded byte", "result limit", "declared result contract"), False),
     (FailureCategory.QUERY_TIMEOUT, ("query timeout", "kusto timeout", "sla breach", "deadline"), True),
     (FailureCategory.NETWORK, ("connection", "timeout", "dns", "ssl", "tls", "reset by peer", "broken pipe"), True),
     (FailureCategory.RESOURCE, ("out of memory", "disk full", "no space", "filelock", "locked"), False),

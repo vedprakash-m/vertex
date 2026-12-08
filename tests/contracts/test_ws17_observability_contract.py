@@ -61,11 +61,14 @@ from src.core.gather_run_manifest import (
 
 
 @pytest.mark.parametrize("message,expected_category", [
-    ("ConnectionError: 401 unauthorized alice@synthetic-02.example", FailureCategory.TRANSIENT_AUTH),
+    ("ConnectionError: 401 unauthorized alice@fixture.example.invalid", FailureCategory.TRANSIENT_AUTH),
     ("HTTP 429 too many requests", FailureCategory.RATE_LIMIT),
     ("ConnectionError: remote end closed connection", FailureCategory.NETWORK),
     ("Kusto query timeout after 60s", FailureCategory.QUERY_TIMEOUT),
     ("Schema error: field not found 'sprint_id'", FailureCategory.SCHEMA_DRIFT),
+    ("Kusto result exceeds the declared projected contract", FailureCategory.CONTRACT_REFUSAL),
+    ("Scalar result cardinality mismatch: expected one row", FailureCategory.CARDINALITY),
+    ("Kusto query completion contains errors; partial results refused", FailureCategory.COMPLETION),
     ("403 forbidden: insufficient privileges for scope", FailureCategory.PERMISSION),
     ("Out of memory on disk full", FailureCategory.RESOURCE),
     ("YAML missing required key 'program_id'", FailureCategory.CONFIG),
@@ -96,7 +99,8 @@ def test_failure_taxonomy_is_stable() -> None:
     """The taxonomy must not silently grow — every new category is a contract change."""
     expected = {
         "transient_auth", "rate_limit", "network", "query_timeout",
-        "schema_drift", "permission", "resource", "config",
+        "schema_drift", "contract_refusal", "cardinality", "completion",
+        "permission", "resource", "config",
         "data_corruption", "pii_leak", "unknown",
     }
     actual = {c.value for c in FailureCategory}
@@ -261,7 +265,7 @@ def test_support_bundle_redacts_planted_pii(tmp_path: Path) -> None:
         "channels": {
             "ado": {
                 "yield": 5,
-                "last_error": "401 unauthorized alice@synthetic-02.example",  # planted PII
+                "last_error": "401 unauthorized alice@fixture.example.invalid",  # planted PII
             },
         },
     }), encoding="utf-8")
@@ -279,7 +283,7 @@ def test_support_bundle_redacts_planted_pii(tmp_path: Path) -> None:
         assert "environment.txt" in names
         assert "redaction_log.txt" in names
         gs = tar.extractfile("gather_state.json").read().decode("utf-8")
-        assert "alice@synthetic-02.example" not in gs
+        assert "alice@fixture.example.invalid" not in gs
         assert "[REDACTED]" in gs
         env = tar.extractfile("environment.txt").read().decode("utf-8")
         assert "host: [REDACTED]" in env
@@ -296,7 +300,7 @@ def test_support_bundle_preserves_documented_pii_slots(tmp_path: Path) -> None:
         "program_id": program_id,
         "gathered_at": "2026-06-09T12:00:00Z",
         "raw_metadata": {
-            "assignee_email": "bob@synthetic-02.example",  # DOCUMENTED PII slot — keep
+            "assignee_email": "bob@fixture.example.invalid",  # DOCUMENTED PII slot — keep
         },
     }), encoding="utf-8")
     result = build_support_bundle(
@@ -306,7 +310,7 @@ def test_support_bundle_preserves_documented_pii_slots(tmp_path: Path) -> None:
     )
     with tarfile.open(result.bundle_path, "r:gz") as tar:
         gs = tar.extractfile("gather_state.json").read().decode("utf-8")
-        assert "bob@synthetic-02.example" in gs, "Documented PII slot was scrubbed — should be preserved"
+        assert "bob@fixture.example.invalid" in gs, "Documented PII slot was scrubbed — should be preserved"
 
 
 def test_support_bundle_includes_bounded_gather_run_lifecycle_diagnostics(tmp_path: Path) -> None:

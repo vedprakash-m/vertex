@@ -10,6 +10,10 @@ from typing import Any, Callable
 
 from src.core.config_loader import PROGRAMS_ROOT
 from src.core.exceptions import AuthError, QueryError
+from src.core.failure_taxonomy import (
+    FailureCategory,
+    classify_exception,
+)
 from src.core.integration_types import (
     ChannelConfig,
     ChannelRegistration,
@@ -39,6 +43,7 @@ class _QueryExecution:
     cancellation_incomplete: bool = False
     schema: KustoResultSchema | None = None
     retryable: bool = True
+    failure_category: FailureCategory | None = None
 
 
 class KustoCancellationToken:
@@ -179,6 +184,7 @@ class KustoHydrationProvider:
                         message=f"Unknown Kusto query id '{registration.ref_id}'",
                         ref_id=registration.ref_id,
                         ref_kind=registration.ref_kind,
+                        failure_category=FailureCategory.CONFIG,
                     )
                 )
                 continue
@@ -193,6 +199,7 @@ class KustoHydrationProvider:
                         message=execution.error,
                         ref_id=registration.ref_id,
                         ref_kind=registration.ref_kind,
+                        failure_category=execution.failure_category,
                     )
                 )
                 continue
@@ -213,6 +220,7 @@ class KustoHydrationProvider:
                         message=cardinality_error,
                         ref_id=registration.ref_id,
                         ref_kind=registration.ref_kind,
+                        failure_category=FailureCategory.CARDINALITY,
                     )
                 )
                 continue
@@ -281,6 +289,7 @@ class KustoHydrationProvider:
                         cancelled=True,
                         cancellation_incomplete=True,
                         retryable=False,
+                        failure_category=FailureCategory.QUERY_TIMEOUT,
                     )
                 break
         return executions
@@ -402,6 +411,7 @@ class KustoHydrationProvider:
             cancelled=token.cancelled,
             cancellation_incomplete=cancellation_incomplete,
             retryable=not cancellation_incomplete,
+            failure_category=FailureCategory.QUERY_TIMEOUT,
         )
 
     def _run_one(
@@ -437,10 +447,12 @@ class KustoHydrationProvider:
                 result_limits=rendered_query.result_limits,
             )
         except (QueryError, RuntimeError, ValueError, AuthError) as error:
+            classification = classify_exception(error)
             return _QueryExecution(
                 rows=None,
                 error=str(error),
-                retryable=not isinstance(error, QueryError),
+                retryable=classification.retryable,
+                failure_category=classification.category,
             )
         return _QueryExecution(rows=rows, error=None, schema=schema)
 
