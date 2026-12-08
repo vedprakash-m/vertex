@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 import typer.core
 
@@ -25,6 +26,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _DOTENV_PATCH = pytest.MonkeyPatch()
+_REPO_ROOT_RESOLVED = REPO_ROOT.resolve()
 _PRIVATE_SKIP_REASON_PATTERNS = (
     "private data",
     "private program",
@@ -37,6 +39,50 @@ _PRIVATE_SKIP_REASON_PATTERNS = (
     "editions/",
     "fixture data",
 )
+
+
+def _protected_repo_path(path: object) -> Path | None:
+    try:
+        resolved = Path(path).resolve()
+        relative = resolved.relative_to(_REPO_ROOT_RESOLVED)
+    except (OSError, TypeError, ValueError):
+        return None
+    if not relative.parts:
+        return None
+    if relative.parts[0] in {"programs", "vertex-db"}:
+        return resolved
+    if (
+        len(relative.parts) >= 2
+        and relative.parts[1].startswith("vertex.sqlite3")
+    ):
+        return resolved
+    return None
+
+
+def _audit_repo_write_guard(event: str, args: tuple[object, ...]) -> None:
+    if not args:
+        return
+    candidates: tuple[object, ...] = ()
+    if event == "open":
+        path, mode, flags = args
+        writable = (
+            isinstance(mode, str)
+            and any(marker in mode for marker in ("w", "a", "x", "+"))
+        ) or bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
+        if writable:
+            candidates = (path,)
+    elif event in {"os.mkdir", "os.rmdir", "os.remove", "os.unlink"}:
+        candidates = (args[0],)
+    elif event in {"os.rename"}:
+        candidates = tuple(args[:2])
+    protected = next(
+        (path for path in candidates if _protected_repo_path(path) is not None),
+        None,
+    )
+    if protected is not None:
+        raise RuntimeError(
+            f"Test attempted to write protected repository state: {protected}"
+        )
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -63,6 +109,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "integration: mark test as requiring live Azure DevOps connectivity",
     )
+    sys.addaudithook(_audit_repo_write_guard)
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:

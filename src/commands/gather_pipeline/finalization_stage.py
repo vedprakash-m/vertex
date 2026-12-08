@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import ConfigError
 
 log = logging.getLogger(__name__)
@@ -32,10 +33,11 @@ def compute_and_persist_plane1_changes(
     correlation_id: str = "",
     gather_run_id: str | None = None,
 ) -> None:
-    db_root = programs_root.parent / "vertex-db"
+    db_root = _resolve_fact_db_root(programs_root, canonical=True)
     try:
         current_facts = load_program_facts(
             program_id,
+            db_root=db_root,
             programs_root=programs_root,
             fact_types=(
                 "action.item",
