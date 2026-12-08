@@ -54,7 +54,7 @@ def _make_spec(tmp_path: Path, *, run_root: Path | None = None):
     source_root, program_home, fact_db, knowledge_root = _create_synthetic_source(tmp_path)
     return SandboxCopySpec(
         run_root=run_root or (tmp_path / "sandbox-run"),
-        repo_root=source_root,
+        repo_root=_REPO_ROOT,
         program_id="acme",
         program_home=program_home,
         fact_db=fact_db,
@@ -220,7 +220,7 @@ def test_sandbox_cli_reports_planted_protected_write(tmp_path: Path) -> None:
             sys.executable,
             str(_SANDBOX_SCRIPT),
             "--run-root", str(run_root),
-            "--repo-root", str(source_root),
+            "--repo-root", str(_REPO_ROOT),
             "--program", "acme",
             "--program-home", str(program_home),
             "--fact-db", str(fact_db),
@@ -438,3 +438,72 @@ def test_sandbox_candidate_root_binds_preflight_and_child_and_blocks_mismatch(tm
         assert mismatch_result.ok is False
         assert mismatch_result.command_started is False
     assert not marker.exists(), "Candidate code-root mismatch must fail before starting child"
+
+
+@pytest.mark.parametrize("invalid_kind", ["nonexistent", "empty_dir"])
+def test_sandbox_rejects_explicit_invalid_repo_root_even_with_valid_cwd(
+    tmp_path: Path,
+    invalid_kind: str,
+) -> None:
+    from scripts.safety_sandbox import SandboxCopySpec, run_sandbox
+
+    _source_root, program_home, fact_db, knowledge_root = _create_synthetic_source(tmp_path)
+    invalid_repo_root = tmp_path / f"invalid-repo-{invalid_kind}"
+    if invalid_kind == "empty_dir":
+        invalid_repo_root.mkdir()
+    run_root = tmp_path / "sandbox-run-invalid-repo"
+    marker = tmp_path / "invalid-repo-child-ran.txt"
+    child_code = "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('ran', encoding='utf-8')"
+
+    spec = SandboxCopySpec(
+        run_root=run_root,
+        repo_root=invalid_repo_root,
+        program_id="acme",
+        program_home=program_home,
+        fact_db=fact_db,
+        knowledge_root=knowledge_root,
+        edition_id="acme_weekly",
+        issue_number=1,
+    )
+    result = run_sandbox(
+        spec,
+        command=[sys.executable, "-c", child_code, str(marker)],
+        cwd=_REPO_ROOT,
+    )
+
+    assert result.returncode == 2
+    assert result.command_started is False
+    assert result.ok is False
+    assert not marker.exists(), "Explicit invalid repo_root must not start child even with valid cwd"
+    assert not run_root.exists(), "Explicit invalid repo_root must fail before probe/copy"
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(_REPO_ROOT)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(_SANDBOX_SCRIPT),
+            "--run-root", str(run_root),
+            "--repo-root", str(invalid_repo_root),
+            "--program", "acme",
+            "--program-home", str(program_home),
+            "--fact-db", str(fact_db),
+            "--knowledge-root", str(knowledge_root),
+            "--edition", "acme_weekly",
+            "--issue", "1",
+            "--",
+            sys.executable,
+            "-c",
+            child_code,
+            str(marker),
+        ],
+        cwd=_REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 2
+    assert not marker.exists(), "CLI with explicit invalid repo_root must not start child even with valid cwd"
+    assert not run_root.exists(), "CLI with explicit invalid repo_root must fail before probe/copy"
+
