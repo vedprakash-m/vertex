@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ from src.core.edition_resolver import (
 )
 from src.core.exceptions import ConfigError
 from src.core.models_v2 import Workstream
+from src.core.runtime_backups import copy_runtime_backup
 
 
 def get_workstreams_path(program_id: str, programs_root: Path) -> Path:
@@ -28,7 +28,7 @@ def save_workstreams_document(program_id: str, document: dict[str, Any], *, prog
     path = get_workstreams_path(program_id, programs_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=programs_root / program_id)
     temp_path = path.with_suffix(f"{path.suffix}.tmp")
     temp_path.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=False), encoding="utf-8")
     os.replace(temp_path, path)

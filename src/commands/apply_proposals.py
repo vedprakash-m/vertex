@@ -574,7 +574,7 @@ def _backup_narratives_dir(
 ) -> Path:
     source_dir = get_narratives_dir(edition_name, issue_number, reports_root=reports_root)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    target_dir = reports_root.parent / "programs" / program_id / "backups" / "narratives" / f"issue_{issue_number:03d}" / timestamp
+    target_dir = reports_root.parent / "programs" / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}" / timestamp
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source_dir, target_dir)
     return target_dir
@@ -590,9 +590,11 @@ def _list_narrative_backups(
     issue_number: int,
     reports_root: Path,
 ) -> tuple[Path, ...]:
-    backups_root = reports_root.parent / "programs" / program_id / "backups" / "narratives" / f"issue_{issue_number:03d}"
+    backups_root = reports_root.parent / "programs" / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}"
     if not backups_root.exists():
-        return ()
+        backups_root = reports_root.parent / "programs" / program_id / "backups" / "narratives" / f"issue_{issue_number:03d}"
+        if not backups_root.exists():
+            return ()
     return tuple(sorted(path for path in backups_root.iterdir() if path.is_dir()))
 
 
@@ -631,9 +633,15 @@ def _resolve_default_undo_issue_number(
     reports_root: Path,
     archive_root: Path,
 ) -> int:
-    backups_root = reports_root.parent / "programs" / program_id / "backups" / "narratives"
+    program_dir = reports_root.parent / "programs" / program_id
+    backups_roots = (
+        program_dir / "runtime" / "backups" / "narratives",
+        program_dir / "backups" / "narratives",
+    )
     latest_issue_with_backups: int | None = None
-    if backups_root.exists():
+    for backups_root in backups_roots:
+        if not backups_root.exists():
+            continue
         for path in backups_root.glob("issue_*"):
             if not path.is_dir():
                 continue

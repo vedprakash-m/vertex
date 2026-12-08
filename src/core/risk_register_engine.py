@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
@@ -19,6 +18,7 @@ from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line, read_jsonl
 from src.core.models import RiskLevel, WorkItem
 from src.core.models_v2 import LifecycleEvent, LifecycleEventKind, RiskCategory, RiskDerivedLevel, RiskEntry, RiskImpact, RiskKind, RiskProbability, RiskStatus
 from src.core.risk_dedupe import parse_risk_lifecycle_fields, risk_lifecycle_record
+from src.core.runtime_backups import copy_runtime_backup
 
 
 _STALE_REVIEW_DAYS = 30
@@ -233,7 +233,7 @@ def save_risk_register(program_id: str, entries: tuple[RiskEntry, ...], programs
     path = get_risk_register_path(program_id, programs_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=programs_root / program_id)
 
     document = {
         "schema_version": "1.0",

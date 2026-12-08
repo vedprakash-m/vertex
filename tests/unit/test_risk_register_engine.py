@@ -522,7 +522,7 @@ def test_save_risk_register_round_trips_and_creates_backup(tmp_path: Path) -> No
 
     save_risk_register("acme", (_risk_entry(),), programs_root=programs_root)
 
-    backup_path = register_path.with_suffix(".yaml.bak")
+    backup_path = programs_root / "acme" / "runtime" / "backups" / "risk_register.yaml.bak"
     assert backup_path.exists()
     entries = load_risk_register("acme", programs_root=programs_root)
     assert len(entries) == 1
