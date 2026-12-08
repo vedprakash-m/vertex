@@ -1186,6 +1186,18 @@ def test_workstream_items_render_table_in_html_and_bullets_in_teams() -> None:
     assert "Status:" in teams
 
 
+def test_exec_summary_empty_corpus_renders_fallback() -> None:
+    original = _render_context()
+    context = replace(original, report=replace(original.report, exec_summary_text=""))
+
+    renderer = HTMLRenderer("acme_weekly")
+    html = renderer.render_fragment("partials/exec_summary.j2", **build_render_payload(context))
+    teams = TeamsRenderer("acme_weekly").render(context)
+
+    assert "No confirmed facts available for this summary period." in html
+    assert "No confirmed facts available for this summary period." in teams
+
+
 def test_teams_renderer_renders_markdown_sections() -> None:
     renderer = TeamsRenderer("acme_weekly")
     rendered = renderer.render(_render_context())

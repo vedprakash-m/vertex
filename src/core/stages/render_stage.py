@@ -451,8 +451,7 @@ class RenderStage:
             kusto_sections,
             workstream_data,
             exec_summary_visible=(
-                bool((ctx.render_exec_summary_text or "").strip())
-                and "exec_summary" not in removed_sections
+                "exec_summary" not in removed_sections
             ),
             hidden_sections=frozenset(removed_sections),
         )
