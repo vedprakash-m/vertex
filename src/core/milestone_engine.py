@@ -6,7 +6,6 @@ from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
-import shutil
 from typing import Any
 
 import yaml
@@ -16,6 +15,7 @@ from src.core.exceptions import ConfigError
 from src.core.journal import PROGRAMS_ROOT
 from src.core.models import Confidence, WorkItem
 from src.core.models_v2 import Dependency, DependencyType, LegacyDependency, Milestone, MilestoneAssessment, MilestoneStatus, TrajectoryPoint
+from src.core.runtime_backups import copy_runtime_backup
 from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 
 _CLOSED_STATES = TERMINAL_WORK_ITEM_STATES - {"removed", "cut"}
@@ -105,7 +105,7 @@ def save_milestones(
     path = get_milestones_path(program_id, programs_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=programs_root / program_id)
 
     document = {
         "schema_version": "1.0",

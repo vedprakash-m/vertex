@@ -1529,7 +1529,7 @@ def test_write_yaml_creates_backup_when_overwriting_existing_file(tmp_path: Path
 
     _write_yaml(target, {"name": "after", "schema_version": "1.0"})
 
-    backup_path = target.with_suffix(f"{target.suffix}.bak")
+    backup_path = tmp_path / "runtime" / "backups" / "program.yaml.bak"
 
     assert _read_yaml(target) == {"name": "after", "schema_version": "1.0"}
     assert _read_yaml(backup_path) == {"name": "before", "schema_version": "1.0"}

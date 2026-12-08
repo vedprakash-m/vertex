@@ -641,7 +641,12 @@ def test_milestones_update_persists_changes_and_backup(monkeypatch, tmp_path: Pa
     assert result.exit_code == 0
     assert milestones[0].status == MilestoneStatus.COMPLETED
     assert milestones[0].notes == "Completed on schedule."
-    assert milestones_path.with_suffix(".yaml.bak").exists()
+    assert (
+        milestones_path.parent
+        / "runtime"
+        / "backups"
+        / f"{milestones_path.name}.bak"
+    ).exists()
 
 
 def _seed_milestones(programs_root: Path) -> None:

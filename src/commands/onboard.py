@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 import inspect
 import os
 import re
-import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -13,6 +12,7 @@ from uuid import uuid4
 
 import typer
 import yaml
+from src.core.runtime_backups import copy_runtime_backup, find_program_dir
 
 from src.ai.ai_mode import AIMode, get_ai_mode
 from src.ai.onboard_assistant import OnboardAssistant, OnboardAssistantError, StyleSuggestions
@@ -1638,7 +1638,7 @@ def _print_documents(documents: OnboardDocuments, *, shared_factual: bool = Fals
 def _write_yaml(path: Path, document: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=find_program_dir(path))
     temp_path = path.with_suffix(f"{path.suffix}.tmp")
     temp_path.write_text(_dump_yaml(document), encoding="utf-8")
     os.replace(temp_path, path)
