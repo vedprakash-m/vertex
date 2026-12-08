@@ -612,7 +612,10 @@ class Signal:
     text: str                # 4000 chars for WorkIQ/M365-derived sources; 500 otherwise
     raw_ref: str | None      # Opaque source reference
     confidence: Confidence
-    metadata: dict[str, Any] | None
+    metadata: SignalMetadata | None
+
+# Typed metadata discriminated by source:
+SignalMetadata = ADOFieldChangeMetadata | KustoMetadata | WorkIQMetadata | IcMMetadata | dict[str, Any]
 
 @dataclass(frozen=True, slots=True)
 class SignalReviewDecision:
@@ -626,8 +629,13 @@ class SignalUsageMarker:
     issue_number: int
     edition_id: str
     manifest_id: str
-    used_at: datetime
+    confirmed_at: datetime
+    event_type: Literal["used_in_issue"] = "used_in_issue"
     record_type: Literal["usage_marker"] = "usage_marker"
+
+    @property
+    def used_at(self) -> datetime:
+        return self.confirmed_at
 
 @dataclass(frozen=True, slots=True)
 class TrajectoryPoint:
@@ -636,16 +644,17 @@ class TrajectoryPoint:
     area_path: str; tags: tuple[str, ...] = ()
 ```
 
-The `Signal` boundary matches `source` literally and case-sensitively, then
-enforces the source-specific cap before journal, cache or render admission. The
-limit is 4000 when `source` exactly equals `workiq`, `workiq/email`,
+`signal_text_limit(source)` normalizes the runtime source with
+`strip().lower()` and selects 4000 for `workiq`, `workiq/email`,
 `workiq/teams`, `teams`, `m365/meeting_transcript`, `engms` or `sharepoint`;
-every other source string is limited to 500 characters.
+every other runtime source is limited to 500 characters. The persisted
+`reports/schemas/signal.schema.json` rule is literal and case-sensitive over
+the same canonical lowercase values, so persisted producers must emit those
+exact strings.
 `Signal.__post_init__` raises `ValueError` above the selected limit, and
-`reports/schemas/signal.schema.json` applies the same `if`/`then`/`else`
-constraint. PII scrubbing remains mandatory through the existing admission
-pipeline; the higher content-source cap does not permit raw or un-scrubbed
-text.
+the schema applies the corresponding literal `if`/`then`/`else` constraint.
+PII scrubbing remains mandatory through the existing admission pipeline; the
+higher content-source cap does not permit raw or un-scrubbed text.
 
 ### 2.8 V2 Program Models
 
@@ -1555,8 +1564,8 @@ def build_evidence(
 
 ```python
 _RISK_PRIORITY = {
-    BLOCKED: 6, HIGH: 5, MEDIUM: 4,
-    UNKNOWN: 3, LOW: 2, DONE: 1,
+    HIGH: 5, MEDIUM: 4, UNKNOWN: 3,
+    LOW: 2, DONE: 1,
 }
 
 def build_scorecard(
@@ -1594,8 +1603,8 @@ value      := "'" [^']* "'"
 ```
 
 **Derived risk:** `max(item.risk_level for matched_items)` using `_RISK_PRIORITY`
-ordering (Blocked > High > Medium > Unknown > Low > Done); no matched items
-yields Unknown.
+ordering (High > Medium > Unknown > Low > Done); no matched items yields
+Unknown.
 An unassessed matched peer prevents an assessed Low/Done subset from becoming
 the dimension verdict. Known High/Medium findings remain visible; counts and
 item identities retain the full matched set. Override application remains in
