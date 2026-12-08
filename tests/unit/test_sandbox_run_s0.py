@@ -242,3 +242,199 @@ def test_sandbox_cli_reports_planted_protected_write(tmp_path: Path) -> None:
     assert proc.returncode != 0
     combined = (proc.stdout + "\n" + proc.stderr).replace("\\", "/")
     assert "issue_001.yaml" in combined
+
+
+@pytest.mark.parametrize(
+    "bad_id_kind,bad_value",
+    [
+        ("program", "../../LEAK"),
+        ("program", "..\\..\\LEAK"),
+        ("program", "nested/segment"),
+        ("program", "nested\\segment"),
+        ("program", ".."),
+        ("program", "."),
+        ("edition", "../../LEAK"),
+        ("edition", "..\\..\\LEAK"),
+        ("edition", "nested/edition"),
+        ("edition", "nested\\edition"),
+    ],
+)
+def test_sandbox_rejects_traversal_and_separator_ids_before_any_copy(
+    tmp_path: Path,
+    bad_id_kind: str,
+    bad_value: str,
+) -> None:
+    from scripts.safety_sandbox import SandboxCopySpec, run_sandbox
+    from src.core.exceptions import ConfigError
+
+    source_root, program_home, fact_db, knowledge_root = _create_synthetic_source(tmp_path)
+    run_root = tmp_path / "sandbox-run"
+    leak_dir = tmp_path / "LEAK"
+    marker = tmp_path / "traversal-child-ran.txt"
+    spec = SandboxCopySpec(
+        run_root=run_root,
+        repo_root=_REPO_ROOT,
+        program_id=bad_value if bad_id_kind == "program" else "acme",
+        program_home=program_home,
+        fact_db=fact_db,
+        knowledge_root=knowledge_root,
+        edition_id=bad_value if bad_id_kind == "edition" else "acme_weekly",
+        issue_number=1,
+    )
+
+    child_code = "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('ran', encoding='utf-8')"
+    try:
+        result = run_sandbox(spec, command=[sys.executable, "-c", child_code, str(marker)])
+    except (ValueError, ConfigError):
+        result = None
+
+    if result is not None:
+        assert result.ok is False
+        assert result.command_started is False
+    assert not marker.exists(), "Rejected identifier must never start child command"
+    assert not leak_dir.exists(), "Traversal id must not create directories outside run_root"
+    assert not run_root.exists(), "Invalid identifier must fail before creating run_root"
+
+
+@pytest.mark.parametrize("bad_id_kind", ["program", "edition"])
+def test_sandbox_rejects_absolute_drive_qualified_ids_before_any_copy(
+    tmp_path: Path,
+    bad_id_kind: str,
+) -> None:
+    from scripts.safety_sandbox import SandboxCopySpec, run_sandbox
+    from src.core.exceptions import ConfigError
+
+    source_root, program_home, fact_db, knowledge_root = _create_synthetic_source(tmp_path)
+    run_root = tmp_path / "sandbox-run"
+    abs_target = tmp_path / f"abs-{bad_id_kind}-escape"
+    marker = tmp_path / "abs-child-ran.txt"
+    spec = SandboxCopySpec(
+        run_root=run_root,
+        repo_root=_REPO_ROOT,
+        program_id=str(abs_target) if bad_id_kind == "program" else "acme",
+        program_home=program_home,
+        fact_db=fact_db,
+        knowledge_root=knowledge_root,
+        edition_id=str(abs_target) if bad_id_kind == "edition" else "acme_weekly",
+        issue_number=1,
+    )
+
+    child_code = "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('ran', encoding='utf-8')"
+    try:
+        result = run_sandbox(spec, command=[sys.executable, "-c", child_code, str(marker)])
+    except (ValueError, ConfigError):
+        result = None
+
+    if result is not None:
+        assert result.ok is False
+        assert result.command_started is False
+    assert not marker.exists(), "Rejected absolute id must never start child command"
+    assert not abs_target.exists(), "Absolute id must not create target outside run_root"
+    assert not run_root.exists(), "Absolute id must fail before creating run_root"
+
+
+@pytest.mark.parametrize(
+    "source_kind",
+    ["knowledge", "program_home", "fact_db"],
+)
+def test_sandbox_detects_child_mutation_of_named_original_sources(
+    tmp_path: Path,
+    source_kind: str,
+) -> None:
+    from scripts.safety_sandbox import run_sandbox
+
+    run_root = tmp_path / "sandbox-run"
+    spec = _make_spec(tmp_path, run_root=run_root)
+    if source_kind == "knowledge":
+        target = spec.knowledge_root / "people_directory.yaml"
+    elif source_kind == "program_home":
+        target = spec.program_home / "program.yaml"
+    else:
+        target = spec.fact_db
+
+    child_code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[1]).write_text('tampered-original', encoding='utf-8')\n"
+    )
+    result = run_sandbox(
+        spec,
+        command=[sys.executable, "-c", child_code, str(target)],
+    )
+
+    assert result.ok is False
+    assert result.command_started is True
+    assert result.protected_changes
+    assert any(
+        target.name in str(change.path).replace("\\", "/")
+        for change in result.protected_changes
+    ), result.protected_changes
+
+
+def test_sandbox_candidate_root_binds_preflight_and_child_and_blocks_mismatch(tmp_path: Path) -> None:
+    from scripts.safety_sandbox import SandboxCopySpec, run_sandbox
+
+    source_root, program_home, fact_db, knowledge_root = _create_synthetic_source(tmp_path)
+    run_root = tmp_path / "sandbox-run"
+    spec = SandboxCopySpec(
+        run_root=run_root,
+        repo_root=_REPO_ROOT,
+        program_id="acme",
+        program_home=program_home,
+        fact_db=fact_db,
+        knowledge_root=knowledge_root,
+        edition_id="acme_weekly",
+        issue_number=1,
+    )
+
+    # Ordinary path with decoupled cwd still resolves edition_resolver from spec.repo_root.
+    decoupled_cwd = tmp_path / "decoupled-cwd"
+    decoupled_cwd.mkdir()
+    child_check = (
+        "from pathlib import Path\n"
+        "from src.core import edition_resolver\n"
+        f"assert Path(edition_resolver.__file__).resolve().is_relative_to(Path(r'{_REPO_ROOT.resolve()}'))\n"
+    )
+    clean_result = run_sandbox(
+        spec,
+        command=[sys.executable, "-c", child_check],
+        cwd=decoupled_cwd,
+    )
+    assert clean_result.ok is True
+    assert clean_result.command_started is True
+
+    # Mismatched candidate code root via PYTHONPATH must fail before starting the child.
+    alt_repo = tmp_path / "alt-repo"
+    (alt_repo / "src" / "core").mkdir(parents=True)
+    (alt_repo / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (alt_repo / "src" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (alt_repo / "src" / "core" / "edition_resolver.py").write_text(
+        "def resolve_edition_paths(*_a, **_kw):\n    return None\n",
+        encoding="utf-8",
+    )
+    marker = tmp_path / "mismatched-child-ran.txt"
+    mismatch_run_root = tmp_path / "sandbox-run-mismatch"
+    mismatch_spec = SandboxCopySpec(
+        run_root=mismatch_run_root,
+        repo_root=_REPO_ROOT,
+        program_id="acme",
+        program_home=program_home,
+        fact_db=fact_db,
+        knowledge_root=knowledge_root,
+        edition_id="acme_weekly",
+        issue_number=1,
+    )
+    mismatch_code = "import sys; from pathlib import Path; Path(sys.argv[1]).write_text('ran', encoding='utf-8')"
+    try:
+        mismatch_result = run_sandbox(
+            mismatch_spec,
+            command=[sys.executable, "-c", mismatch_code, str(marker)],
+            environment={"PYTHONPATH": str(alt_repo)},
+        )
+    except ValueError:
+        mismatch_result = None
+
+    if mismatch_result is not None:
+        assert mismatch_result.ok is False
+        assert mismatch_result.command_started is False
+    assert not marker.exists(), "Candidate code-root mismatch must fail before starting child"
