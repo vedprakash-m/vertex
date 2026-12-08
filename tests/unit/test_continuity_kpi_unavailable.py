@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from jinja2 import Environment, FileSystemLoader
 from jinja2 import select_autoescape
 
+from src.core.jinja_filters import configure_jinja_environment
 from src.core.view_models import ContinuityRenderData
 
 
@@ -16,6 +17,7 @@ def test_continuity_renders_selected_degraded_kpis_as_unavailable() -> None:
         loader=FileSystemLoader(str(templates)),
         autoescape=select_autoescape(["html", "xml", "j2"]),
     )
+    configure_jinja_environment(environment)
     rendered = environment.get_template(
         "partials/continuity_unavailable_kpis.j2"
     ).render(
@@ -50,6 +52,7 @@ def test_continuity_template_places_unavailable_kpis_after_exec_summary() -> Non
         loader=FileSystemLoader(str(templates)),
         autoescape=select_autoescape(["html", "xml", "j2"]),
     )
+    configure_jinja_environment(environment)
     section = SimpleNamespace(
         title="<script>Deployment velocity</script>",
         query_id="deployment-velocity",
