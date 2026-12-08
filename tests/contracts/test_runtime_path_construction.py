@@ -167,6 +167,9 @@ def test_root_whitelist_registers_known_program_owned_entries() -> None:
         "source_intent_decisions.jsonl",
         "_quality",
         "_rev",
+        "README.md",
+        "_build",
+        "policies",
     }
 
     assert len(known_entries) >= 14
