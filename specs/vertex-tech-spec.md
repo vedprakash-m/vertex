@@ -636,9 +636,9 @@ class TrajectoryPoint:
     area_path: str; tags: tuple[str, ...] = ()
 ```
 
-The `Signal` boundary normalizes `source` with `strip().lower()` and enforces
-the source-specific cap before journal, cache or render admission. The limit
-is 4000 when the normalized source is exactly `calendar`, `email`, `engms`,
+The `Signal` boundary matches `source` literally and case-sensitively, then
+enforces the source-specific cap before journal, cache or render admission. The
+limit is 4000 when `source` exactly equals `calendar`, `email`, `engms`,
 `lt_deck`, `sharepoint` or `teams`, or starts with `m365/`, `meeting/` or
 `workiq/`; every other source string is limited to 500 characters.
 `Signal.__post_init__` raises `ValueError` above the selected limit, and
