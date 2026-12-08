@@ -6195,7 +6195,7 @@ def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateRepor
 | **QG-10** | High-risk items with ADO state changes since last confirmed issue have authored narrative coverage | Yes | 2 |
 | **QG-11** | No contradictions between current ADO state and prior-issue claim assertions | **No** | 3 |
 | **QG-12** | Scorecard dimensions at High risk for ≥3 consecutive confirmed issues have escalation narrative coverage | Yes | 2 |
-| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 2 |
+| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 3 |
 | **QG-18** | Rendered email HTML must remain Outlook-safe: no `<style>` blocks, no flex/grid inline layout, table styling stays inline, and inline hex colors stay within the canonical palette | Yes | 2 |
 | **QG-14** | High-risk scorecard dimensions have a next-best-action item or explicit override note | Yes | 2 |
 | **QG-15** | Open actions in signal journal have both an owner and a due date | Yes | 2 |
@@ -6204,11 +6204,19 @@ def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateRepor
 | **QG-B1** | Prior trusted section roster preserved or explicitly retired via overrides | Yes | 2 |
 | **QG-B2** | Prior trusted scorecard composition preserved or explicitly revised via overrides | Yes | 2 |
 | **QG-B3** | Seeded narratives differ from trusted baseline or have explicit section approval | Yes | 2 |
-| **CG-01–09** | Continuity layout structural checks | No | 2 |
+| **CG-01** | Continuity health banner is absent above scorecards | **No** | 3 |
+| **CG-02** | Continuity decision strip is not rendered as a standalone section | **No** | 3 |
+| **CG-03** | Continuity “What Changed” card feed is absent from published output | **No** | 3 |
+| **CG-04** | Continuity navigation uses the approved jump-to-section structure | **No** | 3 |
+| **CG-05** | Continuity scorecard and section block order is preserved | **No** | 3 |
+| **CG-06** | Continuity cadence note precedes scorecards | **No** | 3 |
+| **CG-07** | Continuity output contains no visible authoring-tool attribution | **No** | 3 |
+| **CG-08** | Continuity snapshot ribbon is absent between the jump list and first chapter | **No** | 3 |
+| **CG-09** | Continuity issue number appears only in the title line | **No** | 3 |
 | **QG-20** | Chart freshness advisory: cache age > TTL (warn only) | Yes | 2 |
 | **QG-21** | Decoded PNG size ≤ 102400 bytes (100 KiB) per chart | **No** | 3 |
 | **QG-22** | Chart publish-blocking freshness: cache too stale when `chart_blocks_publish=true` | **No** | 3 |
-| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 2 |
+| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 1 |
 | **QG-24** | Metric injection failure — one or more KPI sections failed to render data (soft warn) | Yes | 2 |
 | **QG-25** | Email signal yield zero across 3+ consecutive gather cycles for active workstreams (circuit breaker) | Yes | 2 |
 
