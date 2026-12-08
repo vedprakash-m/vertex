@@ -55,6 +55,7 @@ from src.core.context_compiler import (
     ContentOrigin,
     ContextCompileRejected,
     ContextCompileRequest,
+    ContextRequiredOverflow,
     ContextManifest,
     DeterministicContextCompiler,
     DeterministicTokenEstimator,
@@ -4668,6 +4669,38 @@ def test_batch_calls_provider_once_for_multiple_items(tmp_path: Path) -> None:
     assert results["item-a"].value == "released-item-a"
     assert results["item-b"].value == "released-item-b"
     assert results["item-c"].value == "released-item-c"
+
+
+def test_batch_required_overflow_splits_by_stable_item_id(tmp_path: Path) -> None:
+    build_attempts: list[tuple[str, ...]] = []
+    provider_attempts: list[tuple[str, ...]] = []
+
+    def build(requests: list[str]) -> ContextBuildResult:
+        build_attempts.append(tuple(requests))
+        if len(requests) > 1:
+            raise ContextRequiredOverflow(
+                "context_required_overflow: required evidence cannot fit"
+            )
+        return ContextBuildResult(compiled=_compiled())
+
+    def provider(requests: list[str], _compiled_context) -> BatchProviderResult[str]:
+        provider_attempts.append(tuple(requests))
+        return BatchProviderResult(
+            responses={item_id: f"released-{item_id}" for item_id in requests}
+        )
+
+    spec = _batchable_spec(
+        tmp_path,
+        build_batch_context=build,
+        call_provider_batch=provider,
+    )
+
+    results = _runner(tmp_path).run_batch(spec, ["item-b", "item-a"])
+
+    assert build_attempts == [("item-b", "item-a"), ("item-a",), ("item-b",)]
+    assert provider_attempts == [("item-a",), ("item-b",)]
+    assert results["item-a"].value == "released-item-a"
+    assert results["item-b"].value == "released-item-b"
 
 
 def test_batch_preserves_per_item_partial_failure(tmp_path: Path) -> None:
