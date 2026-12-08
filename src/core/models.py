@@ -122,7 +122,7 @@ class ChildWorkItem:
     risk_assessment_comment: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class WorkItem:
     id: int
     type: str

@@ -97,6 +97,21 @@ class _FakeJsonResponse:
         return self._payload
 
 
+def test_tsa_g39_read_and_mutation_retry_policies_match_runtime() -> None:
+    client = object.__new__(ADOClient)
+
+    read_retry = client._build_session().adapters["https://"].max_retries
+    mutation_retry = client._build_mutation_session().adapters["https://"].max_retries
+
+    assert read_retry.total == 5
+    assert read_retry.backoff_factor == 0.5
+    assert getattr(read_retry, "backoff_jitter", 0.0) == 0.0
+    assert set(read_retry.status_forcelist) == {429, 500, 502, 503, 504}
+    assert set(read_retry.allowed_methods) == {"GET", "POST"}
+    assert read_retry.respect_retry_after_header is True
+    assert mutation_retry.total == 0
+
+
 def test_ado_client_surfaces_admin_auth_setup_when_no_credentials(monkeypatch) -> None:
     monkeypatch.setattr("src.core.ado_client.AZURE_IDENTITY_AVAILABLE", False)
     monkeypatch.delenv("ADO_PAT", raising=False)

@@ -1050,10 +1050,13 @@ def test_gather_retry_commits_signal_derived_facts_from_failed_run(
     program, workstreams = _fixture_program()
     program = replace(program, storage_backend=storage_backend)
     item = _fixture_item_with_state_change()
-    item.comments = [
-        Comment(1234, 17, "maintainer", "maintainer@example.com", item.fetched_at, "Action: follow up with alice."),
-        Comment(1234, 18, "maintainer", "maintainer@example.com", item.fetched_at, "Decision: agreed to proceed."),
-    ]
+    item = replace(
+        item,
+        comments=[
+            Comment(1234, 17, "maintainer", "maintainer@example.com", item.fetched_at, "Action: follow up with alice."),
+            Comment(1234, 18, "maintainer", "maintainer@example.com", item.fetched_at, "Decision: agreed to proceed."),
+        ],
+    )
     monkeypatch.setattr(gather, "_load_program_context", lambda *_args, **_kwargs: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_args, **_kwargs: (14, 30))
 
