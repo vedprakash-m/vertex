@@ -888,7 +888,11 @@ def test_ado_apply_cli_resolves_manifest_and_delegates_to_writer(tmp_path: Path,
     monkeypatch.setattr(ado, "ADOWriter", lambda client, programs_root: fake_writer)
     monkeypatch.setattr(ado.getpass, "getuser", lambda: "tester")
 
-    result = runner.invoke(app, ["ado", "apply", "--proposal", "prop-demo", "--yes"])
+    result = runner.invoke(
+        app,
+        ["ado", "apply", "--proposal", "prop-demo"],
+        input="y\n",
+    )
 
     assert result.exit_code == 0
     assert fake_writer.applied_manifest_path == manifest_path
@@ -908,7 +912,7 @@ def test_ado_apply_cli_resolves_manifest_and_delegates_to_writer(tmp_path: Path,
     )
 
 
-def test_ado_apply_cli_uses_promoted_batch_approval_rule_without_prompt(tmp_path: Path, monkeypatch) -> None:
+def test_ado_apply_cli_promoted_batch_rule_still_requires_prompt(tmp_path: Path, monkeypatch) -> None:
     programs_root = tmp_path / "programs"
     proposal = ADOUpdateProposal(
         id="prop-demo",
@@ -952,11 +956,14 @@ def test_ado_apply_cli_uses_promoted_batch_approval_rule_without_prompt(tmp_path
     monkeypatch.setattr(ado, "ADOWriter", lambda client, programs_root: fake_writer)
     monkeypatch.setattr(ado.getpass, "getuser", lambda: "tester")
 
-    result = runner.invoke(app, ["ado", "apply", "--proposal", "prop-demo"])
+    result = runner.invoke(
+        app,
+        ["ado", "apply", "--proposal", "prop-demo"],
+        input="y\n",
+    )
 
     assert result.exit_code == 0
-    assert "Using promoted batch approval rule approval:comment for comment." in result.stdout
-    assert "Apply 1 update(s) to ADO from proposal prop-demo?" not in result.stdout
+    assert "Apply 1 update(s) to ADO from proposal prop-demo?" in result.stdout
     records = load_autonomy_audit_records("demo", programs_root=programs_root)
     assert len(records) == 1
     assert records[0].policy_rule == "approval:comment"
@@ -1007,6 +1014,46 @@ def test_ado_apply_cli_records_declined_review_without_writer_call(tmp_path: Pat
     assert records[0].action_type == "comment"
     assert records[0].level == "l2"
     assert records[0].rollback_mechanism == "No rollback needed; proposal was not applied."
+
+
+def test_ado_apply_cli_does_not_admit_unconditional_yes(tmp_path: Path, monkeypatch) -> None:
+    programs_root = tmp_path / "programs"
+    proposal = ADOUpdateProposal(
+        id="prop-demo",
+        program_id="demo",
+        edition_id="demo_weekly",
+        issue_number=7,
+        update_type="comment",
+        created_at=datetime(2026, 5, 13, 16, 0, tzinfo=timezone.utc),
+        expires_at=datetime(2026, 5, 16, 16, 0, tzinfo=timezone.utc),
+        entries=(
+            ADOUpdateEntry(
+                work_item_id=1001,
+                action="add_comment",
+                field_or_tag="comment",
+                current_value=None,
+                proposed_value="Vertex demo_weekly issue #007",
+                reason="Cited in confirmed issue #007.",
+                revision_id=11,
+            ),
+        ),
+    )
+    write_proposal_manifest(proposal, programs_root=programs_root)
+    provider_calls: list[str] = []
+    monkeypatch.setattr(ado, "PROGRAMS_ROOT", programs_root)
+    monkeypatch.setattr(
+        ado,
+        "apply_ado_proposal",
+        lambda *args, **kwargs: provider_calls.append("provider"),
+    )
+
+    result = runner.invoke(
+        app,
+        ["ado", "apply", "--proposal", "prop-demo", "--yes"],
+    )
+
+    assert result.exit_code != 0
+    assert provider_calls == []
 
 
 def test_ado_reconcile_cli_renders_discrepancies(monkeypatch) -> None:
