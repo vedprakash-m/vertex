@@ -419,7 +419,20 @@ def test_fetch_stage_offline_uses_cached_snapshot_without_live_loader(repo_root:
         archive_root=archive_root,
         programs_root=(tmp_path / "programs"),
         as_of=datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc),
-        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
+        work_item_loader=lambda bundle, timestamp: (
+            tuple(
+                replace(
+                    item,
+                    custom_fields={
+                        "changed_date": (
+                            timestamp - timedelta(days=item.id % 3)
+                        ).isoformat()
+                    },
+                )
+                for item in _sample_items(timestamp)
+            ),
+            0,
+        ),
         open_browser=False,
     )
 
@@ -442,7 +455,14 @@ def test_fetch_stage_offline_uses_cached_snapshot_without_live_loader(repo_root:
     assert fetched_ctx.data_as_of == seeded_artifacts.snapshot.ado_data_as_of
     # started_at is the wall-clock execution time, not the cached data timestamp
     assert fetched_ctx.started_at is not None
+    assert fetched_ctx.started_at != fetched_ctx.data_as_of
     assert tuple(item.id for item in fetched_ctx.items) == tuple(item.id for item in seeded_artifacts.report.items)
+    assert [item.custom_fields["changed_date"] for item in fetched_ctx.items] == [
+        item.changed_date.isoformat() for item in seeded_artifacts.snapshot.items
+    ]
+    assert [item.risk_level for item in fetched_ctx.items] == [
+        item.risk_level for item in seeded_artifacts.snapshot.items
+    ]
 
 
 def test_fetch_stage_timeout_suggests_offline_when_cache_exists(repo_root: Path, tmp_path: Path) -> None:

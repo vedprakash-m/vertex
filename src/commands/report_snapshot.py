@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from src.core.config_loader import ReportBundle
+from src.core.ado_semantics import work_item_changed_date
 from src.core.models import ConfirmedDimension, DeltaKind, ReportData, RiskLevel, ScorecardDelta, Snapshot, SnapshotItem
 
 
@@ -54,6 +55,7 @@ def _build_snapshot(
                 target_date=item.target_date,
                 risk_level=item.risk_level,
                 tags=list(item.tags),
+                changed_date=work_item_changed_date(item),
             )
             for item in report.items
         ),
