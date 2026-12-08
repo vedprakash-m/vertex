@@ -2682,8 +2682,12 @@ def _build_baseline_trust_event_facts(
         _shim_fact_revision(
             program_id=program_id,
             fact_type="baseline.trust_event",
-            entity_refs=(f"BASELINE_EVENT:{entry.issue}:{entry.action}:{entry.at.isoformat()}",),
+            entity_refs=(
+                f"BASELINE_EVENT:{baseline.edition}:{entry.issue}:"
+                f"{entry.action}:{entry.at.isoformat()}",
+            ),
             payload={
+                "edition": baseline.edition,
                 "issue": entry.issue,
                 "at": _serialize_datetime(entry.at),
                 "by": entry.by,

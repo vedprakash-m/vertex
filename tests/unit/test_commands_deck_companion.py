@@ -15,7 +15,7 @@ from src.commands.deck_companion import generate_deck_companion
 from src.core.forecast_engine import ETAForecast
 from src.commands.report import generate_report_draft
 from src.core.assumption_tracker import save_assumptions
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.claim_tracker import append_claim_entry
 from src.core.decision_register import save_decisions
 from src.core.models import Confidence
