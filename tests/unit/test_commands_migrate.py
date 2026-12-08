@@ -775,6 +775,6 @@ def test_migration_interrupted_after_backup_before_final_replace_preserves_bak(t
     except OSError:
         pass
 
-    backup_path = db_path.with_suffix(db_path.suffix + ".bak")
+    backup_path = programs_root / "demo" / "runtime" / "backups" / "vertex_store.sqlite3.bak"
     assert backup_path.exists()
     assert backup_path.read_bytes() == prior_bytes

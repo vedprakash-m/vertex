@@ -28,7 +28,7 @@ def _registry_path(program: str, programs_root: Path) -> Path:
 
 def _backup_path(program: str, programs_root: Path, *, prefix: str = "channel_registry") -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return programs_root / program / "registry_backups" / f"{prefix}-{stamp}.sqlite3"
+    return programs_root / program / "runtime" / "backups" / "registry" / f"{prefix}-{stamp}.sqlite3"
 
 
 def _sqlite_copy(src: Path, dst: Path) -> None:

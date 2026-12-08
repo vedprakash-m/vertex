@@ -3,13 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import os
-import shutil
 import uuid
 from typing import Any, Protocol
 
 import yaml
 
 from src.core.exceptions import ConfigError
+from src.core.runtime_backups import copy_runtime_backup, find_program_dir
 
 
 PEOPLE_PROFILES_KEYRING_SERVICE = "vertex.people_profiles"
@@ -187,7 +187,7 @@ def _read_yaml_mapping(path: Path) -> dict[str, Any]:
 def _write_yaml_mapping(path: Path, document: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=find_program_dir(path))
     temp_path = path.with_suffix(f"{path.suffix}.tmp")
     temp_path.write_text(_render_yaml(document), encoding="utf-8")
     os.replace(temp_path, path)

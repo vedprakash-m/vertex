@@ -21,7 +21,7 @@ def test_registry_path() -> None:
 def test_backup_path_uses_prefix_and_timestamp() -> None:
     root = Path("/tmp/programs")
     path = _backup_path("acme", root, prefix="reg")
-    assert path.parent == root / "acme" / "registry_backups"
+    assert path.parent == root / "acme" / "runtime" / "backups" / "registry"
     assert path.name.startswith("reg-")
     assert path.suffix == ".sqlite3"
 

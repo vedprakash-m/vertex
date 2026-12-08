@@ -2244,8 +2244,12 @@ def test_integration_schema_migrate_with_force_reinitializes_bad_version(tmp_pat
     assert result.exit_code == 0, result.stdout
     assert "Backup created" in result.stdout
     assert "re-initialized" in result.stdout
-    # A backup file should exist in the registry_backups subdirectory.
-    backups = list((program_dir / "registry_backups").glob("channel_registry-*.sqlite3"))
+    # New backups are written under the canonical runtime backup tree.
+    backups = list(
+        (program_dir / "runtime" / "backups" / "registry").glob(
+            "channel_registry-*.sqlite3"
+        )
+    )
     assert len(backups) >= 1
 
 

@@ -26,6 +26,7 @@ from src.core.signal_classification import classify_signal as _classify_signal
 from src.core.sqlite_stores import SQLiteSignalStore, SQLiteTrajectoryStore, get_program_sqlite_store_path, _connect_program_db
 from src.core.trajectory import backfill_trajectory_points, get_program_trajectory_dir, read_trajectory
 from src.core.migration_log import _MIGRATION_LOG_FILENAME, append_migration_log
+from src.core.runtime_backups import move_runtime_backup
 from src.core.charts.deployment_velocity import LEGACY_ALIAS_IDS, CANONICAL_RENDERER_ID as _CANONICAL_CHART_ID
 
 
@@ -309,10 +310,10 @@ def _write_sqlite_store(
             with _connect_program_db(program_id, programs_root=temp_programs_root):
                 pass
         if target_path.exists():
-            backup_path = target_path.with_suffix(target_path.suffix + ".bak")
-            if backup_path.exists():
-                backup_path.unlink()
-            os.replace(target_path, backup_path)
+            move_runtime_backup(
+                target_path,
+                program_dir=programs_root / program_id,
+            )
         os.replace(temp_path, target_path)
 
 
