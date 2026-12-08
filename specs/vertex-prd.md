@@ -2686,6 +2686,18 @@ Evidence refresh: full execution evidence is recorded in `governance/test-eviden
 
 Launch acceptance qualifies the launch profile defined in §9 "Launch-profile requirements". `RVX-G1`..`RVX-G8` are feature acceptance gates: they supplement, and never replace, runtime `QG-*` gates and RELO certification, and they are not runtime gate identifiers. No new gate registry, state machine or runtime "READY" value is introduced. Gate progress is tracked in the work ledger (one parent per gate), not in this spec.
 
+**Readiness tiers.** Tier qualification is per program; a tier is never a claim about an unqualified program or profile.
+
+| Tier | Name | Meaning |
+|---|---|---|
+| T1 | Operational (production ready) | One live weekly cycle runs end to end on fresh data from a frozen, CI-verified candidate: the output is reviewed, confirmed, backed by a trusted baseline, rendered, delivered by the TPM and restorable from an off-host copy. The platform and cycle are safe, green and private |
+| T2 | Advisory operational | All launch obligations that do not require elapsed observation pass. Calendar-bound evidence is collecting or blocked. Safe advisory use is permitted; no full-launch, full-autonomy or efficiency claim is made |
+| T3 | Launch qualified and vision closure | Gates and goals requiring matched cohorts, recurring evidence or observation windows pass; the supported profile reaches `RELO_PROFILE_COMPLETE`, and the separate product-vision gate reaches its own explicit owner decision |
+
+Each tier claim uses one approved private acceptance record under the approved evidence home. The record binds the candidate commit SHA, configuration and policy file hashes, issue and source snapshot where relevant, evidence-file hashes, approver, approval date and approval reference. A pending or rejected owner disposition cannot support a terminal-state claim. T1/T2/T3 are qualification tiers, not new runtime states: T2 projects to `ADVISORY_OPERATIONAL`; T3's profile and product-vision decisions remain separate.
+
+For the RELO terminal-state projection, the acceptance record also declares `record_id`, `program_id`, `candidate_sha`, `requested_terminal_state`, `captured_at`, owner disposition, digest-addressed artifacts and the exact W6.12 evidence predicates. The packet builder and verifier use a separately supplied reviewed binding for the program, candidate, acceptance-record ID, full acceptance-record digest, projected-packet digest and accepted L-12 decision identity. Missing, partial or mismatching binding is `not_assessed`; a packet cannot qualify itself by changing binding fields. `ADVISORY_OPERATIONAL` lists every unavailable metric or capability, including explicit acceptance-record limitations and every failed or unavailable advisory predicate, rather than converting any gap to a pass. The verifier never authenticates the approver or private evidence.
+
 **Outcome measures.** RVX-D08 freezes baselines, numeric targets and windows before each comparison; unknown values stay unknown, and failed or abstained cycles remain in denominators.
 
 | Goal | Measure | Pass condition |
