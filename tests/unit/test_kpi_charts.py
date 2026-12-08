@@ -189,7 +189,7 @@ def test_report_kpi_chart_behavior(
     chart_enabled: bool | None, global_charts: bool,
 ) -> None:
     from src.commands.confirm_stages.deserialization import deserialize_kusto_sections
-    from src.core.archive_store import write_confirmed_issue
+    from tests.support.archive_write_fixture import write_confirmed_issue
     from src.core.models import RiskLevel
     from tests.unit.test_commands_report import (
         _lookback_snapshot, _manifest, _sample_items, _snapshot_item_from_work_item,

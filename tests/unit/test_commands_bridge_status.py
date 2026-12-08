@@ -9,7 +9,8 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands.bridge_status import build_bridge_status_report
-from src.core.archive_store import ConfirmedIssueArchivePaths, write_confirmed_issue
+from src.core.archive_store import ConfirmedIssueArchivePaths
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.models import ConfirmedDimension, EditionType, RiskLevel, RunManifest, Snapshot, SnapshotItem
 from src.core.trusted_baseline_store import advance_trusted_baseline, load_trusted_baseline
 from tests.support.report_test_setup import stage_v2_report_workspace

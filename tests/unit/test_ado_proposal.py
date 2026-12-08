@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from src.core.ado_proposal import ADOFieldProposalValue, build_comment_proposal, build_field_proposal, build_vitality_nudge_proposal, build_vitality_tag_proposal, load_ado_field_mapping_config, load_confirmed_issue_snapshot, write_proposal_manifest
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.coverage_gap import CoverageGap
 from src.core.models import ConfirmedDimension, EditionType, RiskLevel, RunManifest, Snapshot, SnapshotItem
 from src.core.models import WorkItem
