@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -2483,7 +2484,7 @@ def test_confirm_issue_requires_forecast_ack(repo_root: Path, tmp_path: Path) ->
             for item in _forecast_items(as_of)
         )
         history_items = (replace(history_items[0], target_date=date(2026, 5, 14)), *history_items[1:])
-        archive_store.write_confirmed_issue(
+        write_confirmed_issue_fixture(
             edition=EDITION_NAME,
             issue_number=issue_number,
             snapshot=_lookback_snapshot(

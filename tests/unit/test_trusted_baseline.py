@@ -4,7 +4,7 @@ from tests.support.synthetic_report_source import synthetic_report_root as repo_
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.models import ConfirmedDimension, EditionType, RunManifest, RiskLevel, Snapshot, SnapshotItem
 from src.core.pipeline import StageContext
 from src.core.stages.resolution_stage import ResolutionStage
