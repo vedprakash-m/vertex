@@ -30,7 +30,8 @@ from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
 from src.commands.report import generate_report_draft, generate_report_draft_v2
 from src.core.action_tracker import append_action
 from src.core.assumption_tracker import save_assumptions
-from src.core.archive_store import write_confirmed_issue, write_skipped_issue
+from src.core.archive_store import write_skipped_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.claim_tracker import append_claim_entry, append_claim_status_update, append_decision_ask
 from src.core.config_loader import load_report_bundle
 from src.core import continuation_contract as continuation_contract_module
@@ -1016,17 +1017,24 @@ def test_generate_report_draft_renders_ado_vitality_section_with_archive_trend(r
     def _work_item_loader(bundle, timestamp):
         del bundle
         items = _sample_items(timestamp)
-        items[1].revisions = [
-            Revision(
-                work_item_id=900002,
-                rev_number=3,
-                changed_by="Vertex Maintainer",
-                changed_by_email="maintainer@example.test",
-                changed_date=timestamp - timedelta(days=1),
-                fields_changed={"State": ("Active", "At Risk")},
-            )
-        ]
-        items[1].comments = []
+        items = (
+            items[0],
+            replace(
+                items[1],
+                revisions=[
+                    Revision(
+                        work_item_id=900002,
+                        rev_number=3,
+                        changed_by="Vertex Maintainer",
+                        changed_by_email="maintainer@example.test",
+                        changed_date=timestamp - timedelta(days=1),
+                        fields_changed={"State": ("Active", "At Risk")},
+                    )
+                ],
+                comments=[],
+            ),
+            *items[2:],
+        )
         return items, 0
 
     for issue_number, score in ((1, 20), (2, 35), (3, 49)):
@@ -1583,7 +1591,7 @@ def test_report_cli_send_draft_surfaces_transport_error(monkeypatch, repo_root: 
         ],
     )
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "Missing GRAPH_TENANT_ID for Graph mail send." in result.output
 
 

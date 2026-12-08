@@ -236,7 +236,14 @@ from src.core.people_enrichment import maybe_alert_enrichment_due
 from src.core.edition_resolver import filter_workstreams, resolve_edition, resolve_edition_paths, get_program_output_dir
 from src.core.eml_writer import write_eml
 from src.core.evidence_engine import build_evidence
-from src.core.exceptions import AuthError, ConfigError, QueryError, QueryTimeoutError, StateError
+from src.core.exceptions import (
+    AuthError,
+    ConfigError,
+    QueryError,
+    QueryTimeoutError,
+    SnapshotCorruptionError,
+    StateError,
+)
 from src.core.workspace_paths import REPO_ROOT, resolve_report_workspace_roots
 from src.core.forecast_engine import ForecastAssessment, build_forecast_assessment
 from src.core.freshness_engine import build_freshness_report
@@ -484,7 +491,10 @@ def report_command(
         raise typer.BadParameter("--reseed cannot be combined with --no-seed.")
     resolved_option_type = EditionType.from_string(edition_type) if edition_type is not None else None
     if projector_preview and (not dry_run or resolved_option_type in {EditionType.DECK, EditionType.LOOKBACK}): raise typer.BadParameter("--projector-preview requires a newsletter --dry-run.")
-    programs_root, reports_root, archive_root = _preflight_report_workspace()
+    try:
+        programs_root, reports_root, archive_root = _preflight_report_workspace()
+    except typer.Exit as error:
+        raise typer.Exit(code=3 if error.exit_code == 2 else error.exit_code) from error
     load_result = load_bundle_with_mode(edition, reports_root=reports_root, programs_root=programs_root)
     if str(load_result.bundle.config.edition.type).strip().lower() == "nudge":
         raise typer.BadParameter("Use 'vertex nudge --program <id>' for type: nudge editions.")
@@ -583,13 +593,16 @@ def report_command(
         )
     except QueryTimeoutError as error:
         typer.echo(str(error))
-        raise typer.Exit(code=4)
+        raise typer.Exit(code=3)
+    except SnapshotCorruptionError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=4) from error
     except StateError as error:
         typer.echo(str(error), err=True)
-        raise typer.Exit(code=2) from error
+        raise typer.Exit(code=3) from error
     except (AuthError, ConfigError, QueryError) as error:
         typer.echo(str(error))
-        raise typer.Exit(code=2)
+        raise typer.Exit(code=3)
 
     # ADF-W5.14: a real, completed (non-dry-run) report generation is the
     # weekly_report golden workflow's adoption moment -- a --dry-run is a
@@ -757,7 +770,7 @@ def report_command(
                 typer.echo(f"Draft email sent to {bundle.config.author.email}.")
             except (AuthError, ConfigError, QueryError, StateError) as error:
                 typer.echo(str(error))
-                raise typer.Exit(code=3 if isinstance(error, StateError) else 2)
+                raise typer.Exit(code=3)
 
     typer.echo(f"Draft issue {artifacts.issue_number:03d} generated for {edition}.")
     if artifacts.email_subject:

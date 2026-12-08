@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from src.core.leakage_detector import LeakageReport
@@ -231,10 +232,13 @@ def test_score_vitality_ignores_vertex_comments_and_changed_date_without_meaning
 def test_unknown_source_age_stays_red_without_reporting_a_fabricated_age() -> None:
     as_of = datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc)
     item = _item(500, changed_at=as_of)
-    item.custom_fields = {}
-    item.revisions = []
-    item.comments = []
-    item.fetched_at = as_of
+    item = replace(
+        item,
+        custom_fields={},
+        revisions=[],
+        comments=[],
+        fetched_at=as_of,
+    )
 
     scores = score_vitality((item,), as_of=as_of)
     summary = summarize_vitality(scores)

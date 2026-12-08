@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
 
-from src.ai.safety.pii_scrubber import filter_text
+from src.ai.safety.ai_trace_sanitizer import sanitize_ai_io
 from src.core.m365_payload_support import optional_string as _optional_string
 from src.core.signal_fragment_utils import fragment_resource_id, split_signal_fragments
 from src.core.signal_ref_utils import extract_work_item_refs as _extract_work_item_refs
@@ -16,7 +16,7 @@ from src.m365.workiq_ask_support import (
 )
 
 
-_WORKIQ_SIGNAL_TEXT_LIMIT = 4000
+_WORKIQ_SIGNAL_TEXT_LIMIT = 500
 logger = logging.getLogger(__name__)
 
 
@@ -191,11 +191,16 @@ def build_workiq_signal_text(*, source_type: str, subject: str | None, preview: 
     summary = subject or preview or "M365 activity requires review"
     if preview and subject and preview != subject:
         summary = f"{subject} - {preview}"
-    return _truncate_signal_text(filter_text(f"{label}: {summary}"), limit=_WORKIQ_SIGNAL_TEXT_LIMIT)
+    sanitized = sanitize_ai_io(f"{label}: {summary}", max_excerpt_bytes=_WORKIQ_SIGNAL_TEXT_LIMIT).text
+    return _truncate_signal_text(sanitized, limit=_WORKIQ_SIGNAL_TEXT_LIMIT)
 
 
 def build_workiq_fragment_signal_text(*, source_type: str, fragment_text: str) -> str:
-    return _truncate_signal_text(filter_text(f"WorkIQ {source_type.title()}: {fragment_text}"), limit=_WORKIQ_SIGNAL_TEXT_LIMIT)
+    sanitized = sanitize_ai_io(
+        f"WorkIQ {source_type.title()}: {fragment_text}",
+        max_excerpt_bytes=_WORKIQ_SIGNAL_TEXT_LIMIT,
+    ).text
+    return _truncate_signal_text(sanitized, limit=_WORKIQ_SIGNAL_TEXT_LIMIT)
 
 
 def workiq_signal_fragments(*, subject: str | None, preview: str | None) -> tuple[str, ...]:
