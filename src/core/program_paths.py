@@ -200,6 +200,7 @@ class RootEntry:
 ROOT_ENTRIES: tuple[RootEntry, ...] = (
     # T-1 authored config (operator-owned, stable)
     RootEntry("program.yaml", "T-1", "file"),
+    RootEntry("README.md", "T-1", "file"),
     RootEntry("workstreams.yaml", "T-1", "file"),
     RootEntry("scorecards.yaml", "T-1", "file"),
     RootEntry("editorial_rules.yaml", "T-1", "file"),
@@ -284,6 +285,8 @@ ROOT_ENTRIES: tuple[RootEntry, ...] = (
     RootEntry("_spike", "T-8", "dir"),
     RootEntry("docs", "T-8", "dir"),
     RootEntry("runtime", "T-3", "dir"),
+    RootEntry("_build", "T-3", "dir"),
+    RootEntry("policies", "T-3", "dir"),
     RootEntry("rev_cache", "T-3", "dir"),
     RootEntry("rev_ics_inbox", "T-3", "dir"),
     RootEntry("rev_inbox", "T-3", "dir"),
