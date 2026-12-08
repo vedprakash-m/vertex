@@ -93,27 +93,6 @@ def _prd_gate_drift(repo_root: Path) -> list[str]:
     return drift
 
 
-def _prd_gate_drift(repo_root: Path) -> list[str]:
-    spec_path = repo_root / "specs" / "vertex-prd.md"
-    if not spec_path.is_file():
-        return []
-    content = spec_path.read_text(encoding="utf-8")
-    drift: list[str] = []
-    for gate in RVX_GATE_ROWS:
-        marker = gate["id"].replace("RVX-", "")
-        expected_pass_fragment = gate["pass_condition"].split(";")[0].strip()
-        gate_lines = [
-            line
-            for line in content.splitlines()
-            if marker in line and "|" in line
-        ]
-        if not gate_lines:
-            drift.append(f"{gate['id']}: PRD gate row missing")
-            continue
-        if expected_pass_fragment.lower() not in gate_lines[0].lower():
-            drift.append(f"{gate['id']}: pass condition drift")
-    return drift
-
 
 def _ratio(completed: int, total: int) -> float:
     return round(completed / total, 4) if total else 0.0
@@ -144,10 +123,6 @@ def derive(
     cards = document.get("work_items") if isinstance(document, dict) else None
     if not isinstance(cards, list) or any(not isinstance(card, dict) for card in cards):
         raise ValueError("relo-work-packages.yaml must contain a work_items list")
-
-    gate_drift = _prd_gate_drift(repo_root)
-    if gate_drift:
-        raise ValueError("RVX gate drift: " + "; ".join(gate_drift))
 
     gate_drift = _prd_gate_drift(repo_root)
     if gate_drift:
