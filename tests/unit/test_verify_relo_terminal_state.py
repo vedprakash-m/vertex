@@ -8,6 +8,12 @@ import pytest
 
 import scripts.verify_relo as verify_relo
 from scripts.verify_relo import assess_terminal_state, main
+from src.core.relo_w6 import (
+    W6TerminalTrustedBinding,
+    build_w6_terminal_evidence_packet,
+    w6_terminal_acceptance_record_sha256,
+    w6_terminal_packet_binding_sha256,
+)
 
 _SPEC = """**Status:** Proposed
 
@@ -272,7 +278,7 @@ def test_terminal_cli_uses_explicit_budget_registry(tmp_path, capsys) -> None:
     assert json.loads(capsys.readouterr().out)["budgets"] == {"ratified": 1, "unratified": ["candidate-one"]}
 
 
-def test_terminal_cli_reports_exact_w6_state_without_inventing_product_completion(
+def test_terminal_cli_fails_closed_without_trusted_packet_binding(
     tmp_path, capsys
 ) -> None:
     root, spec = _root(tmp_path)
@@ -329,8 +335,108 @@ def test_terminal_cli_reports_exact_w6_state_without_inventing_product_completio
         "--json",
     ]) == 6
     terminal = json.loads(capsys.readouterr().out)["w6_terminal_evidence"]
-    assert terminal["terminal_state"] == "CONTAINED"
-    assert terminal["measurement"]["product_vision_complete"] is False
+    assert terminal["terminal_state"] is None
+    assert terminal["assessment"] == "not_assessed"
+    assert "trusted_terminal_binding" in terminal["invalid_fields"]
+
+
+def test_terminal_cli_reports_builder_assembled_advisory_packet(tmp_path, capsys) -> None:
+    root, spec = _root(tmp_path)
+    acceptance_record = {
+        "schema_version": "1",
+        "record_id": "fixture-t2-advisory",
+        "program_id": "fixture",
+        "candidate_sha": "a" * 40,
+        "requested_terminal_state": "ADVISORY_OPERATIONAL",
+        "captured_at": "2026-11-21T12:00:00+00:00",
+        "owner_disposition": {
+            "status": "approved",
+            "approved_by": "owner",
+            "approved_at": "2026-11-21T12:01:00+00:00",
+            "approval_ref": "acceptance:fixture:t2",
+        },
+        "artifacts": [{
+            "artifact_id": "fixture-t2-evidence",
+            "sha256": "b" * 64,
+            "external_evidence_ref": "private://fixture/t2/evidence",
+        }],
+        "evidence": {
+            "engineering_passed": True,
+            "safety_passed": True,
+            "source_workflows_passed": True,
+            "operator_workflows_passed": True,
+            "independent_labeling_available": False,
+            "mandatory_vision_sources_available": False,
+            "scheduled_identity_available": False,
+            "autonomy_evidence_available": False,
+            "fixed_targets_passed": False,
+            "ratified_budgets_passed": False,
+            "non_forceable_gates_passed": False,
+            "mandatory_sources_no_waiver": False,
+            "scheduled_recoverable_operation": False,
+            "operators_proficient": True,
+            "closed_loop_functions_certified": False,
+            "quality_adjusted_human_impact_lcb_above_080": False,
+            "containment_survives": True,
+            "hybrid_inventory_complete": True,
+            "inflight_state_drained": False,
+            "stores_dispositioned": True,
+            "evidence_preserved": True,
+            "product_vision_owner_decision_ref": (
+                "sha256:3b54f3f8f56a74a34630b5d9caa36c61f5e3ab27d2b0ea8165c472852f9941fd"
+            ),
+            "withheld_metrics_and_capabilities": ["projector_profile_uat"],
+        },
+    }
+    record_sha256 = w6_terminal_acceptance_record_sha256(acceptance_record)
+    binding = W6TerminalTrustedBinding(
+        program_id="fixture",
+        candidate_sha="a" * 40,
+        acceptance_record_id="fixture-t2-advisory",
+        acceptance_record_sha256=record_sha256,
+        packet_binding_sha256=w6_terminal_packet_binding_sha256(acceptance_record),
+        product_vision_owner_decision_ref=(
+            "sha256:3b54f3f8f56a74a34630b5d9caa36c61f5e3ab27d2b0ea8165c472852f9941fd"
+        ),
+    )
+    packet = build_w6_terminal_evidence_packet(
+        [acceptance_record],
+        trusted_binding=binding,
+        requested_terminal_state="ADVISORY_OPERATIONAL",
+    )
+    packet_path = tmp_path / "w6-terminal.json"
+    packet_path.write_text(json.dumps(packet), encoding="utf-8")
+
+    assert main([
+        "--repo-root", str(root),
+        "--spec", str(spec),
+        "--terminal-state",
+        "--w6-evidence", str(packet_path),
+        "--w6-program", binding.program_id,
+        "--w6-candidate-sha", binding.candidate_sha,
+        "--w6-acceptance-record", binding.acceptance_record_id,
+        "--w6-acceptance-record-sha256", binding.acceptance_record_sha256,
+        "--w6-packet-binding-sha256", binding.packet_binding_sha256,
+        "--w6-product-vision-ref", binding.product_vision_owner_decision_ref,
+        "--json",
+    ]) == 6
+    terminal = json.loads(capsys.readouterr().out)["w6_terminal_evidence"]
+    assert terminal["terminal_state"] == "ADVISORY_OPERATIONAL"
+    assert terminal["measurement"]["withheld_metrics_and_capabilities"] == [
+        "independent_labeling_available",
+        "mandatory_vision_sources_available",
+        "scheduled_identity_available",
+        "autonomy_evidence_available",
+        "fixed_targets_passed",
+        "ratified_budgets_passed",
+        "non_forceable_gates_passed",
+        "mandatory_sources_no_waiver",
+        "scheduled_recoverable_operation",
+        "closed_loop_functions_certified",
+        "quality_adjusted_human_impact_lcb_above_080",
+        "projector_profile_uat",
+    ]
+
 
 def test_w6_projection_exposes_decision_and_dependency_gates(tmp_path) -> None:
     ledger = """schema_version: "1"

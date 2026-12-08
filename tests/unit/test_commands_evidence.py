@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
 import json
@@ -195,7 +197,7 @@ def test_evidence_cli_traces_forecast_claim_when_enabled(monkeypatch, repo_root:
 
     for issue_number in range(1, 5):
         as_of = datetime(2026, 4, issue_number, 18, 0, tzinfo=timezone.utc)
-        archive_store.write_confirmed_issue(
+        write_confirmed_issue_fixture(
             edition=EDITION_NAME,
             issue_number=issue_number,
             snapshot=_lookback_snapshot(
