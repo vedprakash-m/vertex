@@ -669,12 +669,14 @@ def _build_draft_readiness(
     )
     approved_signals: tuple[JournalSignal, ...] = ()
     unreviewed_signals: tuple[JournalSignal, ...] = ()
+    coverage_workstreams: tuple[Workstream, ...] = ()
     if load_result.mode == "v2":
         resolved = resolve_edition(
             edition_name,
             programs_root=programs_root,
         )
         if resolved is not None:
+            coverage_workstreams = resolved.workstreams
             signal_window_start = as_of - timedelta(days=load_result.bundle.config.ado.date_window_days)
             signal_store = build_signal_store_for_program_id(resolved.program.id, programs_root=programs_root)
             journal_signals = signal_store.read(
@@ -700,6 +702,7 @@ def _build_draft_readiness(
         narratives=loaded_narratives,
         as_of=as_of,
         covered_item_ids=covered_item_ids,
+        workstreams=coverage_workstreams,
     )
     resolved_visible_section_ids = tuple(visible_section_ids)
     if not resolved_visible_section_ids and is_continuity:
