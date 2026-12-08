@@ -53,6 +53,7 @@ from src.core.measurement_store import (
     TIER_DECISIONS_REL,
     TIER_MEASUREMENT_FAILURES_REL,
     MeasurementReadError,
+    read_in_process_tier_measurement_failures,
     read_measurements,
     read_tier_measurement_failures,
     tier_decision_store_path,
@@ -249,6 +250,9 @@ def _build_economics_summary(
     frontier_cost_usd = sum((row.cost_usd or 0.0) for row in telemetry_rows)
     context_tokens_in = sum((row.tokens_in or 0) for row in telemetry_rows)
     tier_measurement_degraded = False
+    in_process_tier_measurement_failures = read_in_process_tier_measurement_failures(
+        program_id, programs_root=programs_root
+    )
     try:
         tier_measurement_failures = read_tier_measurement_failures(
             program_id, programs_root=programs_root
@@ -260,14 +264,22 @@ def _build_economics_summary(
             "are excluded from certification."
         )
     else:
-        tier_measurement_degraded = bool(tier_measurement_failures)
+        tier_measurement_degraded = bool(
+            tier_measurement_failures or in_process_tier_measurement_failures
+        )
         tier_failure_run_ids = tuple(dict.fromkeys(
-            str(row["run_id"]) for row in tier_measurement_failures
+            tuple(str(row["run_id"]) for row in tier_measurement_failures)
+            + tuple(
+                failure.run_id
+                for failure in in_process_tier_measurement_failures
+            )
         ))
         tier_failure_detail = (
             f"Tier-measurement sink failures were recorded for run(s): "
             f"{', '.join(tier_failure_run_ids)}. The affected efficiency window is "
-            "excluded from certification."
+            f"excluded from certification. "
+            f"{len(in_process_tier_measurement_failures)} failure(s) are in-process "
+            "only because durable health and alert persistence both failed."
         )
     if tier_measurement_degraded:
         findings.append(
@@ -943,6 +955,9 @@ def _build_reliability_summary(
     """Project local actuation status counts and existing ledger-based metrics."""
     findings: list[CockpitFinding] = []
     duplicate_preventions = sum(1 for event in events if event.event_type == "actuation.duplicate_prevented.v1")
+    in_process_tier_measurement_failures = read_in_process_tier_measurement_failures(
+        program_id, programs_root=programs_root
+    )
     try:
         tier_measurement_failures = read_tier_measurement_failures(
             program_id, programs_root=programs_root
@@ -968,11 +983,19 @@ def _build_reliability_summary(
             int(row["tier_measurement_failure_count"])
             for row in tier_measurement_failures
         )
+        in_process_count = len(in_process_tier_measurement_failures)
+        tier_measurement_failure_count += in_process_count
         if tier_measurement_failure_count:
             run_ids = tuple(dict.fromkeys(
-                str(row["run_id"])
-                for row in tier_measurement_failures
-                if isinstance(row.get("run_id"), str)
+                tuple(
+                    str(row["run_id"])
+                    for row in tier_measurement_failures
+                    if isinstance(row.get("run_id"), str)
+                )
+                + tuple(
+                    failure.run_id
+                    for failure in in_process_tier_measurement_failures
+                )
             ))
             findings.append(CockpitFinding(
                 finding_id="reliability.tier_measurement.degraded",
@@ -982,6 +1005,8 @@ def _build_reliability_summary(
                 detail=(
                     f"{tier_measurement_failure_count} tier-measurement sink failure(s) recorded"
                     f" for run(s): {', '.join(run_ids) or 'unknown'}. "
+                    f"{in_process_count} failure(s) are in-process only after durable "
+                    "health and alert persistence both failed. "
                     "The affected efficiency window is excluded from certification."
                 ),
                 owner=None,

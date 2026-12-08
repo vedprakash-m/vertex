@@ -22,9 +22,11 @@ import hashlib
 import json
 import logging
 import os
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable
 
 from src.core.exceptions import StateError
@@ -171,6 +173,32 @@ class TierMeasurementFailureRecord:
         }
         payload["record_checksum"] = compute_record_checksum(payload)
         return payload
+
+
+_IN_PROCESS_TIER_MEASUREMENT_FAILURES: deque[
+    tuple[str, TierMeasurementFailureRecord]
+] = deque(maxlen=2048)
+_IN_PROCESS_TIER_MEASUREMENT_FAILURE_LOCK = Lock()
+
+
+def _record_in_process_tier_measurement_failure(
+    failure: TierMeasurementFailureRecord, *, programs_root: Path,
+) -> None:
+    scope = str((programs_root / failure.program_id).resolve())
+    with _IN_PROCESS_TIER_MEASUREMENT_FAILURE_LOCK:
+        _IN_PROCESS_TIER_MEASUREMENT_FAILURES.append((scope, failure))
+
+
+def read_in_process_tier_measurement_failures(
+    program_id: str, *, programs_root: Path,
+) -> tuple[TierMeasurementFailureRecord, ...]:
+    scope = str((programs_root / program_id).resolve())
+    with _IN_PROCESS_TIER_MEASUREMENT_FAILURE_LOCK:
+        return tuple(
+            failure
+            for selected_scope, failure in _IN_PROCESS_TIER_MEASUREMENT_FAILURES
+            if selected_scope == scope
+        )
 
 
 def tier_decision_store_path(program_id: str, *, programs_root: Path) -> Path:
@@ -334,6 +362,7 @@ def make_tier_decision_sink(config: TierDecisionSinkConfig):
                 recorded_at=utc_now_iso(),
                 failure_class=type(error).__name__,
             )
+            failure_store_persisted = False
             try:
                 payload = failure.to_payload()
                 append_jsonl_line(
@@ -342,8 +371,10 @@ def make_tier_decision_sink(config: TierDecisionSinkConfig):
                     ),
                     json.dumps(payload, default=str) + os.linesep,
                 )
-            except (OSError, StateError, ValueError):
+                failure_store_persisted = True
+            except Exception:
                 log.warning("measurement_store: unable to persist tier measurement failure health")
+            alert_persisted = False
             try:
                 from src.core.alerts import append_or_suppress_alert
 
@@ -358,8 +389,13 @@ def make_tier_decision_sink(config: TierDecisionSinkConfig):
                     programs_root=config.programs_root,
                     context={"feature": decision.feature},
                 )
-            except (OSError, StateError, ValueError):
+                alert_persisted = True
+            except Exception:
                 log.warning("measurement_store: unable to persist tier measurement failure alert")
+            if not failure_store_persisted and not alert_persisted:
+                _record_in_process_tier_measurement_failure(
+                    failure, programs_root=config.programs_root
+                )
             raise
 
     _sink.config = config  # type: ignore[attr-defined]
@@ -389,6 +425,7 @@ __all__ = [
     "append_measurement",
     "append_measurements",
     "read_measurements",
+    "read_in_process_tier_measurement_failures",
     "read_tier_measurement_failures",
     "make_tier_decision_sink",
     "utc_now_iso",

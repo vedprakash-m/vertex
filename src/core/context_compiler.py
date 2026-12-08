@@ -641,19 +641,43 @@ def _content_hash(text: str) -> str:
 
 
 def _extractively_compress_text(text: str) -> str:
-    units = re.split(r"(?<=[.!?])\s+|\n+", text.strip())
-    kept: list[str] = []
-    seen: set[str] = set()
-    for unit in units:
-        normalized = " ".join(unit.split())
-        if not normalized:
-            continue
-        key = unicodedata.normalize("NFKC", normalized).casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        kept.append(normalized)
-    return " ".join(kept)
+    paragraph_parts = re.split(r"(\r?\n[ \t]*\r?\n)", text)
+    paragraphs = paragraph_parts[::2]
+    if len(paragraphs) > 1:
+        seen: set[str] = set()
+        kept: list[tuple[str, str]] = []
+        for index, paragraph in enumerate(paragraphs):
+            separator = "" if index == 0 else paragraph_parts[(index * 2) - 1]
+            stripped = paragraph.strip()
+            if (
+                stripped
+                and stripped[-1] in ".!?"
+                and len(re.findall(r"\w+", stripped)) >= 2
+                and not any(line.rstrip().endswith(":") for line in stripped.splitlines())
+            ):
+                if paragraph in seen:
+                    continue
+                seen.add(paragraph)
+            kept.append((separator, paragraph))
+        if len(kept) < len(paragraphs):
+            return "".join(separator + paragraph for separator, paragraph in kept)
+
+    if "\n" in text or "\r" in text:
+        return text
+    sentence_matches = list(re.finditer(r"([^.!?]+[.!?])([ \t]+|$)", text))
+    if not sentence_matches or "".join(match.group(0) for match in sentence_matches) != text:
+        return text
+    kept_sentences: list[str] = []
+    seen_sentences: set[str] = set()
+    for match in sentence_matches:
+        unit = match.group(0)
+        core = match.group(1)
+        if len(re.findall(r"\w+", core)) >= 2 and unit not in seen_sentences:
+            seen_sentences.add(unit)
+            kept_sentences.append(unit)
+        elif unit not in seen_sentences:
+            kept_sentences.append(unit)
+    return "".join(kept_sentences) if len(kept_sentences) < len(sentence_matches) else text
 
 
 def _excluded(span: EvidenceSpan, *, reason: str) -> ExcludedSpan:
@@ -681,7 +705,7 @@ def _collapse_redundancy(spans: list[EvidenceSpan]) -> tuple[list[EvidenceSpan],
         provenance_refs = tuple(sorted({
             provenance_ref
             for span in group
-            for provenance_ref in span.provenance_refs
+            for provenance_ref in (span.provenance_refs or (span.evidence_id,))
         }))
         kept.append(replace(winner, provenance_refs=provenance_refs))
         for loser in group:

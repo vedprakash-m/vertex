@@ -567,7 +567,7 @@ def test_reserved_over_budget_raises_context_compile_rejected(tmp_path: Path) ->
 def test_required_overflow_uses_bounded_extractive_compression(tmp_path: Path) -> None:
     fact = "Risk 42 remains open. "
     required = _span("req", fact * 20, required=True)
-    compressed_text = "Risk 42 remains open."
+    compressed_text = fact
     compressed_prompt = (
         "[REQUIRED req origin=system trust=high verification=verified]\n" + compressed_text
     )
@@ -584,6 +584,61 @@ def test_required_overflow_uses_bounded_extractive_compression(tmp_path: Path) -
     assert result.prompt_text == expected_prompt
     assert result.manifest.compressed_required_count == 1
     assert result.manifest.truncated
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        "Owner:\nTBD.\nDate:\nTBD.",
+        "Status: RED. status: red.",
+        "First line:  two spaces\nSecond line:\tTabbed",
+        "if ready:\n    launch()\nelse:\n    wait()",
+    ],
+)
+def test_required_overflow_rejects_lossy_compression_probes(
+    tmp_path: Path, literal: str,
+) -> None:
+    rendered_without_compression = (
+        "[REQUIRED req origin=system trust=high verification=verified]\n"
+        f"{literal}"
+    )
+    original_prompt = "Evidence:\n\n" + rendered_without_compression
+    request = ContextCompileRequest(
+        program_id="acme", edition_id=None, feature="test_feature", prompt_version="v1",
+        system_instructions="", output_schema_text="", required_evidence=(
+            _span("req", literal, required=True),
+        ),
+        optional_evidence=(), max_input_tokens=len(original_prompt) - 1,
+        reserved_output_tokens=0,
+    )
+
+    with pytest.raises(ContextRequiredOverflow) as refusal:
+        _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+    assert refusal.value.reason == "context_required_overflow"
+
+
+def test_required_overflow_deduplicates_only_exact_complete_units(tmp_path: Path) -> None:
+    exact_unit = "  Status: RED.\nstatus: red.  "
+    original = exact_unit + "\n\n" + exact_unit
+    expected_prompt = (
+        "Evidence:\n\n"
+        "[REQUIRED req origin=system trust=high verification=verified]\n"
+        f"{exact_unit}"
+    )
+    request = ContextCompileRequest(
+        program_id="acme", edition_id=None, feature="test_feature", prompt_version="v1",
+        system_instructions="", output_schema_text="",
+        required_evidence=(_span("req", original, required=True),),
+        optional_evidence=(), max_input_tokens=len(expected_prompt),
+        reserved_output_tokens=0,
+    )
+
+    result = _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+    assert result.included[0].text == exact_unit
+    assert result.prompt_text == expected_prompt
+    assert result.manifest.compressed_required_count == 1
 
 
 def test_required_overflow_has_typed_terminal_reason(tmp_path: Path) -> None:
@@ -633,7 +688,9 @@ def test_context_manifest_records_compilation_telemetry(tmp_path: Path) -> None:
     assert result.manifest.dedupe_ratio == 0.5
     assert result.manifest.evidence_gaps == ()
     assert result.manifest.manifest_persistence_outcome == "persisted"
-    assert result.manifest.included_provenance_refs == {"winner": ("ado:workitem:1",)}
+    assert result.manifest.included_provenance_refs == {
+        "winner": ("ado:workitem:1", "duplicate"),
+    }
     stored = json.loads(
         context_manifest_path(result.manifest, programs_root=tmp_path / "programs").read_text(encoding="utf-8")
     )

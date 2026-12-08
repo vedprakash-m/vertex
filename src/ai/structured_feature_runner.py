@@ -1127,6 +1127,20 @@ class StructuredFeatureRunner:
         )
         self._local_routers = local_routers if local_routers is not None else {}
         self._decision_sink = decision_sink
+        self._tier_measurement_failure_count = 0
+
+    def _with_tier_measurement_health(
+        self,
+        outcome: FeatureOutcome[ResponseT],
+        *,
+        starting_count: int,
+    ) -> FeatureOutcome[ResponseT]:
+        if self._tier_measurement_failure_count == starting_count:
+            return outcome
+        limitation = "tier_measurement_health_degraded"
+        if limitation in outcome.limitations:
+            return outcome
+        return replace(outcome, limitations=outcome.limitations + (limitation,))
 
     def _deterministic_cache_identity(
         self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT
@@ -1309,7 +1323,18 @@ class StructuredFeatureRunner:
 
         return None
 
-    def run(self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT) -> FeatureOutcome[ResponseT]:
+    def run(
+        self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT
+    ) -> FeatureOutcome[ResponseT]:
+        starting_count = self._tier_measurement_failure_count
+        outcome = self._run(spec, request)
+        return self._with_tier_measurement_health(
+            outcome, starting_count=starting_count
+        )
+
+    def _run(
+        self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT
+    ) -> FeatureOutcome[ResponseT]:
         scope_key = f"{self._context.program_id}:{self._context.run_id}:{spec.feature}:{self._context.policy_version}"
 
         # Steps 4-6: deterministic cache, deterministic handler, local
@@ -1506,6 +1531,18 @@ class StructuredFeatureRunner:
         )
 
     def run_batch(
+        self, spec: StructuredFeatureSpec[RequestT, ResponseT], requests: list[RequestT]
+    ) -> dict[str, FeatureOutcome[ResponseT]]:
+        starting_count = self._tier_measurement_failure_count
+        outcomes = self._run_batch(spec, requests)
+        return {
+            item_id: self._with_tier_measurement_health(
+                outcome, starting_count=starting_count
+            )
+            for item_id, outcome in outcomes.items()
+        }
+
+    def _run_batch(
         self, spec: StructuredFeatureSpec[RequestT, ResponseT], requests: list[RequestT]
     ) -> dict[str, FeatureOutcome[ResponseT]]:
         """Sec 8.1.9: batch only cache misses; every item keeps its own
@@ -1746,9 +1783,11 @@ class StructuredFeatureRunner:
             deployment_id=self._context.deployment_id,
         )
         if self._decision_sink is not None:
-            _notify_sink(self._decision_sink, decision)
+            delivered = _notify_sink(self._decision_sink, decision)
         else:
-            _record(decision)
+            delivered = _record(decision)
+        if not delivered:
+            self._tier_measurement_failure_count += 1
 
 
 __all__ = [
