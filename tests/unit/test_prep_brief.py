@@ -192,7 +192,7 @@ def test_generate_prep_brief_keeps_selected_context_at_consumers(
     def load_facts(*args, **kwargs):
         assert kwargs["programs_root"] == programs_root
         assert kwargs["archive_root"] == archive_root
-        assert kwargs["db_root"] == tmp_path
+        assert kwargs["db_root"] == tmp_path / "vertex-db"
         fact_calls.append(args[0])
         return original_facts(*args, **kwargs)
 
