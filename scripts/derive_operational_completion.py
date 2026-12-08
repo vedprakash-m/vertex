@@ -135,7 +135,7 @@ def derive() -> dict[str, object]:
         "secondary_confirmed_issues": secondary_confirmed,
         "configured_programs": configured_programs,
         "per_program_confirmed_issues": per_program_confirmed,
-        "multi_program_operational_proof": len(configured_programs) > 1 and configured_with_cycles > 0,
+        "multi_program_operational_proof": configured_with_cycles >= 2,
     }
 
 

@@ -100,7 +100,7 @@ def test_confirmed_issues_counted_from_archive_manifests(tmp_path: Path, monkeyp
     monkeypatch.setattr(doc, "REPO_ROOT", fake_root)
     derived = doc.derive()
     assert derived["secondary_confirmed_issues"] == 2
-    assert derived["multi_program_operational_proof"] is True
+    assert derived["multi_program_operational_proof"] is False
 
 
 def test_configured_programs_and_governance_evidence_are_enumerated(
@@ -135,3 +135,24 @@ def test_configured_programs_and_governance_evidence_are_enumerated(
         "synthetic": 0,
     }
     assert derived["test_evidence_rows"] == 1
+    assert derived["multi_program_operational_proof"] is False
+
+
+def test_multi_program_proof_requires_two_program_cycles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scripts.derive_operational_completion as doc
+
+    fake_root = tmp_path / "repo"
+    for program_id in ("acme", "fabrikam"):
+        program_dir = fake_root / "programs" / program_id
+        manifests = program_dir / "archive" / f"{program_id}_weekly" / "manifests"
+        manifests.mkdir(parents=True)
+        (program_dir / "program.yaml").write_text("schema_version: '1'\n", encoding="utf-8")
+        (manifests / "issue_001.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(doc, "REPO_ROOT", fake_root)
+    derived = doc.derive()
+
+    assert derived["multi_program_operational_proof"] is True
