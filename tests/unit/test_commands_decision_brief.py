@@ -10,6 +10,7 @@ import typer
 from src.ai.ai_mode import AIMode, set_ai_mode
 from src.commands import decision_brief
 from src.commands.decision_brief import _enrich_with_ai
+from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.decision_brief_engine import DecisionBrief
 from src.core.exceptions import ConfigError
 
@@ -76,7 +77,18 @@ def test_decision_brief_forwards_selected_workspace(
         monkeypatch.setattr(decision_brief, "PROGRAMS_ROOT", tmp_path / "unselected", raising=False)
         kwargs = {"reports_root": roots["reports_root"], "archive_root": roots["archive_root"]}
     brief = DecisionBrief(1, "acme_weekly", "2026-01-01", (), 0, False)
-    bundle = Mock(return_value=object())
+    bundle = Mock(
+        return_value=SimpleNamespace(
+            editorial_rules=EditorialRules(
+                schema_version="1.0",
+                stale_warn_days=14,
+                stale_block_days=30,
+                banned_phrases=(),
+                banned_openings=(),
+                verbosity=VerbositySettings(None, None, None, None, None),
+            )
+        )
+    )
     pending = Mock(return_value=(brief, "acme"))
     enrich = Mock(return_value=brief)
     output = Mock(return_value=roots["programs_root"] / "acme" / "output")
