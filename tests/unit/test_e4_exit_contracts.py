@@ -8,7 +8,9 @@ import pytest
 from typer.testing import CliRunner
 
 from cli import app
+from src.commands import doctor as doctor_command
 from src.commands import report as report_command
+from src.commands.doctor_checks.models import DoctorCheck, DoctorReport
 from src.core.archive_store import load_previous_confirmed_snapshot
 from src.core.exceptions import (
     AuthError,
@@ -150,3 +152,36 @@ def test_previous_snapshot_fails_loud_when_every_candidate_is_corrupt(
             3,
             archive_root=tmp_path,
         )
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    (
+        ("ok", 0),
+        ("warn", 2),
+        ("fail", 3),
+    ),
+)
+def test_doctor_context_uses_canonical_exit_taxonomy(
+    status: str,
+    expected: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        doctor_command,
+        "_resolve_edition_paths",
+        lambda *_args, **_kwargs: SimpleNamespace(program_id="demo"),
+    )
+    monkeypatch.setattr(doctor_command, "_surface_alert_banner", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        doctor_command,
+        "run_doctor",
+        lambda **_kwargs: DoctorReport(
+            edition="demo_weekly",
+            checks=(DoctorCheck("Context", status, "synthetic result"),),
+        ),
+    )
+
+    result = CliRunner().invoke(app, ["doctor", "--edition", "demo_weekly", "--context"])
+
+    assert result.exit_code == expected
