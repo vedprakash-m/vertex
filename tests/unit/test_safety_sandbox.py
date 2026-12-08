@@ -6,6 +6,8 @@ from pathlib import Path
 
 from scripts.safety_sandbox import SandboxCopySpec, run_sandbox
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
 
 def _synthetic_source(tmp_path: Path) -> SandboxCopySpec:
     source_root = tmp_path / "source"
@@ -27,7 +29,7 @@ def _synthetic_source(tmp_path: Path) -> SandboxCopySpec:
     (knowledge_root / "teams.yaml").write_text("teams: []\n", encoding="utf-8")
     return SandboxCopySpec(
         run_root=tmp_path / "run-root",
-        repo_root=source_root / "repo",
+        repo_root=_REPO_ROOT,
         program_id="acme",
         program_home=program_home,
         fact_db=fact_db,
