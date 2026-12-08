@@ -184,25 +184,31 @@ def reset_sink_failure_count() -> None:
         _SINK_FAILURE_COUNT = 0
 
 
-def _notify_sink(sink: Callable[[TierDecision], None], decision: TierDecision) -> None:
+def _notify_sink(sink: Callable[[TierDecision], None], decision: TierDecision) -> bool:
     global _SINK_FAILURE_COUNT
     try:
         sink(decision)
     except Exception:  # a sink must never break routing
         with _DECISION_LOCK:
             _SINK_FAILURE_COUNT += 1
+        return False
+    return True
 
 
-def _record(decision: TierDecision) -> None:
+def _record(decision: TierDecision) -> bool:
     with _DECISION_LOCK:
         _DECISION_LOG.append(decision)
         sinks = tuple(_DECISION_SINKS)
     invocation_sink = _INVOCATION_SINK.get()
+    persisted = True
     # Sinks run outside the lock so they do not block access to the decision log.
     for sink in sinks:
-        _notify_sink(sink, decision)
+        if not _notify_sink(sink, decision):
+            persisted = False
     if invocation_sink is not None:
-        _notify_sink(invocation_sink, decision)
+        if not _notify_sink(invocation_sink, decision):
+            persisted = False
+    return persisted
 
 
 def _current_trace_id() -> Optional[str]:
