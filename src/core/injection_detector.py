@@ -18,6 +18,8 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from src.core.rev.privacy import scan_credentials
+
 
 _INJECTION_PHRASES = re.compile(
     r"\b("
@@ -50,6 +52,13 @@ _BASE64_PATTERN = re.compile(r"[A-Za-z0-9+/]{100,}={0,2}")
 _DATA_URI_PATTERN = re.compile(r"data:[a-z]+/[a-z0-9.+-]+;base64,", re.IGNORECASE)
 _WEBHOOK_PATTERN = re.compile(
     r"https?://(?:webhook|requestbin|pipedream|ngrok|burpcollab|interact\.sh)",
+    re.IGNORECASE,
+)
+_TOOL_INSTRUCTION_PATTERN = re.compile(
+    r"<(?:tool_call|function_call|tool_use)\b"
+    r"|\b(?:call|invoke|execute|run|use|select)\s+"
+    r"(?:the\s+)?(?:[A-Za-z0-9_.-]+\s+)?"
+    r"(?:tool|function|command|plugin|mcp)\b",
     re.IGNORECASE,
 )
 
@@ -90,6 +99,26 @@ class InjectionDetector:
             signals.append(
                 InjectionSignal(
                     signal_type="delimiter",
+                    excerpt=text[max(0, match.start() - 10): match.end() + 10][:80],
+                    position=match.start(),
+                )
+            )
+
+        for finding in scan_credentials(text):
+            if finding.kind == "high_entropy":
+                continue
+            signals.append(
+                InjectionSignal(
+                    signal_type="credential",
+                    excerpt=finding.redacted_snippet,
+                    position=finding.start,
+                )
+            )
+
+        for match in _TOOL_INSTRUCTION_PATTERN.finditer(text):
+            signals.append(
+                InjectionSignal(
+                    signal_type="tool_instruction",
                     excerpt=text[max(0, match.start() - 10): match.end() + 10][:80],
                     position=match.start(),
                 )

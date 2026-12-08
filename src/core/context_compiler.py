@@ -83,7 +83,9 @@ _DEFAULT_SALIENCE_WEIGHTS: dict[str, float] = {
 #: Appendix B.5: signal types strong enough on their own to exclude a span
 #: outright (credential/tool-instruction-shaped payloads) rather than merely
 #: flag it (softer imperative/override phrasing).
-_HARD_INJECTION_SIGNAL_TYPES = frozenset({"base64", "data_uri", "webhook"})
+_HARD_INJECTION_SIGNAL_TYPES = frozenset(
+    {"base64", "credential", "data_uri", "tool_instruction", "webhook"}
+)
 
 #: RELO-W1.2/W1.5/W1.6: cumulative estimator input per compile on the exact
 #: whole-prefix path, measured as UTF-8 bytes of every text passed to
