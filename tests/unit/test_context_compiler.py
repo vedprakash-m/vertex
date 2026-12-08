@@ -24,6 +24,7 @@ from src.core.context_compiler import (
     CompiledContext,
     ContentOrigin,
     ContextCompileRejected,
+    ContextRequiredOverflow,
     ContextCompileRequest,
     DeterministicContextCompiler,
     EvidenceSpan,
@@ -54,6 +55,7 @@ def _span(
     trust_level: str = "high",
     verification_state: str = "verified",
     token_estimate: int | None = None,
+    provenance_refs: tuple[str, ...] = (),
 ) -> EvidenceSpan:
     return EvidenceSpan(
         evidence_id=evidence_id,
@@ -66,6 +68,7 @@ def _span(
         injection_screen=injection_screen,
         salience_inputs=salience_inputs or {},
         token_estimate=token_estimate if token_estimate is not None else len(text),
+        provenance_refs=provenance_refs,
     )
 
 
@@ -559,6 +562,83 @@ def test_reserved_over_budget_raises_context_compile_rejected(tmp_path: Path) ->
     )
     with pytest.raises(ContextCompileRejected):
         _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+
+def test_required_overflow_uses_bounded_extractive_compression(tmp_path: Path) -> None:
+    fact = "Risk 42 remains open. "
+    required = _span("req", fact * 20, required=True)
+    compressed_text = "Risk 42 remains open."
+    compressed_prompt = (
+        "[REQUIRED req origin=system trust=high verification=verified]\n" + compressed_text
+    )
+    expected_prompt = "Evidence:\n\n" + compressed_prompt
+    request = ContextCompileRequest(
+        program_id="acme", edition_id=None, feature="test_feature", prompt_version="v1",
+        system_instructions="", output_schema_text="", required_evidence=(required,),
+        optional_evidence=(), max_input_tokens=len(expected_prompt), reserved_output_tokens=0,
+    )
+
+    result = _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+    assert result.included[0].text == compressed_text
+    assert result.prompt_text == expected_prompt
+    assert result.manifest.compressed_required_count == 1
+    assert result.manifest.truncated
+
+
+def test_required_overflow_has_typed_terminal_reason(tmp_path: Path) -> None:
+    required = _span("req", "A required fact with unique value 42.", required=True)
+    request = ContextCompileRequest(
+        program_id="acme", edition_id=None, feature="test_feature", prompt_version="v1",
+        system_instructions="immutable system instruction", output_schema_text="",
+        required_evidence=(required,), optional_evidence=(),
+        max_input_tokens=10, reserved_output_tokens=0,
+    )
+
+    with pytest.raises(ContextRequiredOverflow) as refusal:
+        _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+    assert refusal.value.reason == "context_required_overflow"
+    assert "context_required_overflow" in str(refusal.value)
+
+
+def test_context_manifest_records_compilation_telemetry(tmp_path: Path) -> None:
+    required = _span("required", "required fact", required=True)
+    duplicate = _span("duplicate", "optional fact")
+    winner = _span(
+        "winner",
+        "optional fact",
+        salience_inputs={"source_authority": 1.0},
+        provenance_refs=("ado:workitem:1",),
+    )
+    request = ContextCompileRequest(
+        program_id="acme", edition_id=None, feature="test_feature", prompt_version="v1",
+        system_instructions="sys", output_schema_text="schema",
+        required_evidence=(required,), optional_evidence=(duplicate, winner),
+        max_input_tokens=10_000, reserved_output_tokens=3,
+    )
+
+    result = _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+    assert result.manifest.raw_candidate_count == 3
+    assert result.manifest.raw_candidate_tokens == sum(
+        len(_rendered) for _rendered in (
+            f"[REQUIRED required origin=system trust=high verification=verified]\n{required.text}",
+            f"[EVIDENCE duplicate origin=system trust=high verification=verified]\n{duplicate.text}",
+            f"[EVIDENCE winner origin=system trust=high verification=verified]\n{winner.text}",
+        )
+    )
+    assert result.manifest.included_evidence_count == 2
+    assert result.manifest.excluded_evidence_count == 1
+    assert result.manifest.dedupe_ratio == 0.5
+    assert result.manifest.evidence_gaps == ()
+    assert result.manifest.manifest_persistence_outcome == "persisted"
+    assert result.manifest.included_provenance_refs == {"winner": ("ado:workitem:1",)}
+    stored = json.loads(
+        context_manifest_path(result.manifest, programs_root=tmp_path / "programs").read_text(encoding="utf-8")
+    )
+    assert stored["manifest_persistence_outcome"] == "persisted"
+    assert stored["raw_candidate_count"] == 3
 
 
 @pytest.mark.parametrize("budget_delta", [-1, 0, 1])
@@ -1603,6 +1683,46 @@ def test_request_local_redundancy_collapse_keeps_highest_source_authority(tmp_pa
     result = _compiler(tmp_path).compile(request, validation_context=_validation_context())
     assert result.manifest.included_evidence_ids == ("strong-dup",)
     assert any(e.evidence_id == "weak-dup" and e.reason == "redundant_duplicate" for e in result.excluded)
+
+
+def test_request_local_redundancy_collapse_merges_duplicate_provenance(tmp_path: Path) -> None:
+    weak = _span(
+        "weak-dup",
+        "Duplicate fact",
+        salience_inputs={"source_authority": 0.2},
+        provenance_refs=("ado:workitem:2",),
+    )
+    strong = _span(
+        "strong-dup",
+        "duplicate fact",
+        salience_inputs={"source_authority": 0.9},
+        provenance_refs=("ado:workitem:1", "ado:workitem:2"),
+    )
+    third = _span(
+        "third-dup",
+        "DUPLICATE   FACT",
+        salience_inputs={"source_authority": 0.5},
+        provenance_refs=("ado:workitem:3",),
+    )
+    request = ContextCompileRequest(
+        program_id="acme", edition_id=None, feature="test_feature", prompt_version="v1",
+        system_instructions="", output_schema_text="",
+        required_evidence=(), optional_evidence=(weak, third, strong),
+        max_input_tokens=10_000, reserved_output_tokens=0,
+    )
+
+    result = _compiler(tmp_path).compile(request, validation_context=_validation_context())
+
+    assert result.manifest.included_evidence_ids == ("strong-dup",)
+    assert result.included[0].provenance_refs == (
+        "ado:workitem:1", "ado:workitem:2", "ado:workitem:3",
+    )
+    assert {
+        (entry.evidence_id, entry.reason) for entry in result.excluded
+    } == {
+        ("weak-dup", "redundant_duplicate"),
+        ("third-dup", "redundant_duplicate"),
+    }
 
 
 def test_injection_hard_signal_excludes_optional_span(tmp_path: Path) -> None:

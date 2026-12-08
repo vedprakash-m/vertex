@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-08
+
+| Feature | Change |
+|---|---|
+| Bounded AI context overflow and provenance | Merge source references when duplicate optional evidence collapses, conservatively deduplicate repeated required text, split overflowing batches by stable item ID and return a typed `context_required_overflow` rejection when required evidence cannot fit. New manifest telemetry records raw/rendered counts, dedupe, evidence gaps, compression, provenance and persistence outcome. |
+| Durable tier-measurement sink health | Persist an independent checksummed failure record and alert when tier-decision writes fail, expose degraded run health in the cockpit, and exclude affected tier ratios from efficiency certification even if a primary row was written before failure. |
+
+Modified files: `src/core/context_compiler.py`, `src/ai/structured_feature_runner.py`, `src/core/measurement_store.py`, `src/core/cockpit_builder.py`, `src/core/cockpit_models.py`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`. Tests: `tests/unit/test_context_compiler.py`, `tests/unit/test_structured_feature_runner.py`, `tests/unit/test_cockpit_actuation_outbox.py`, `tests/contracts/test_tier_decision_persistence.py`, `tests/golden/public_snapshots/cockpit_html.golden`.
+
 ## 2026-11-30
 
 | Feature | Change |

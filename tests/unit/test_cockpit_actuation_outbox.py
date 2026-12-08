@@ -518,6 +518,7 @@ def test_selected_root_and_existing_snapshot_shape_are_preserved(
     payload = cockpit_snapshot_to_json_dict(first)
     assert set(payload["reliability_summary"]) == {
         "outbox_pending", "uncertain_remote_state", "dead_letter_count", "duplicate_preventions", "audit_coverage",
+        "tier_measurement_failure_count",
     }
     assert _counts(cockpit_snapshot_from_json_dict(payload)) == (1, 1, 1)
     payload["reliability_summary"].update(

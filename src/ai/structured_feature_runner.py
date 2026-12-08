@@ -98,7 +98,11 @@ from src.ai.tiered_router import (
 )
 from src.core.ai_result_cache import AI_RESULT_TTL_DAYS
 from src.core._db import open_program_db
-from src.core.context_compiler import CompiledContext, ContextCompileRejected
+from src.core.context_compiler import (
+    CompiledContext,
+    ContextCompileRejected,
+    ContextRequiredOverflow,
+)
 from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.exceptions import StateError
 from src.core.execution_taxonomy import ExecutionClass, parse_execution_class
@@ -1580,6 +1584,13 @@ class StructuredFeatureRunner:
         try:
             context_build = spec.build_batch_context(chunk_requests)
         except ContextCompileRejected as error:
+            if isinstance(error, ContextRequiredOverflow) and len(chunk) > 1:
+                ordered = sorted(chunk, key=lambda pair: pair[0])
+                midpoint = len(ordered) // 2
+                split_results: dict[str, FeatureOutcome[ResponseT]] = {}
+                split_results.update(self._run_batch_chunk(spec, ordered[:midpoint]))
+                split_results.update(self._run_batch_chunk(spec, ordered[midpoint:]))
+                return split_results
             self._record_decision(spec.feature, Tier.NONE, RouteOutcome.SKIPPED, 0.0)
             outcome: FeatureOutcome[ResponseT] = FeatureOutcome(
                 status=FeatureOutcomeStatus.EVIDENCE_GAP,
