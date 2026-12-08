@@ -1,7 +1,12 @@
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from src.core.truth_levels import TruthLevel
-from src.core.truth_model import exec_summary_corpus_filter
+from src.core.truth_model import (
+    exec_summary_confirmed_facts,
+    exec_summary_confirmed_work_item_ids,
+    exec_summary_corpus_filter,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,3 +39,31 @@ def test_exec_summary_corpus_filter_returns_exact_fallback_for_empty_corpus() ->
 
     assert not filtered
     assert exec_summary_corpus_filter(corpus, fallback=True) == "No confirmed facts available for this summary period."
+
+
+def test_exec_summary_confirmed_facts_collects_confirmed_reality_and_item_ids() -> None:
+    confirmed = SimpleNamespace(
+        truth_level=TruthLevel.HUMAN_CONFIRMED,
+        record=SimpleNamespace(linked_work_item_ids=(101, 102)),
+    )
+    locked = SimpleNamespace(
+        truth_level=TruthLevel.GOVERNANCE_LOCKED,
+        record=SimpleNamespace(entity_refs=("ado:103", "WI:104", "workitem:105")),
+    )
+    reality = SimpleNamespace(
+        risks=lambda: (confirmed, SimpleNamespace(truth_level=TruthLevel.CORROBORATED)),
+        decisions=lambda: (locked,),
+        assumptions=lambda: (),
+        milestones=lambda: (),
+        dependencies=lambda: (),
+    )
+
+    facts = exec_summary_confirmed_facts(reality)
+
+    assert facts == (confirmed, locked)
+    assert exec_summary_confirmed_work_item_ids(facts) == frozenset({101, 102, 103, 104, 105})
+
+
+def test_exec_summary_confirmed_facts_returns_empty_without_reality() -> None:
+    assert exec_summary_confirmed_facts(None) == ()
+    assert exec_summary_confirmed_work_item_ids(()) == frozenset()

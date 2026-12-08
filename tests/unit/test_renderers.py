@@ -1198,6 +1198,37 @@ def test_exec_summary_empty_corpus_renders_fallback() -> None:
     assert "No confirmed facts available for this summary period." in teams
 
 
+@pytest.mark.parametrize(
+    ("citation_count", "expected", "unexpected"),
+    (
+        (2, "ADO #", "4 ADO sources"),
+        (4, "4 ADO sources", "ADO #4"),
+    ),
+)
+def test_exec_summary_citations_render_at_ux_threshold(
+    citation_count: int,
+    expected: str,
+    unexpected: str,
+) -> None:
+    original = _render_context()
+    citations = tuple(
+        replace(original.exec_summary_citations[0], work_item_id=index, label=f"ADO #{index}")
+        for index in range(1, citation_count + 1)
+    )
+    context = replace(original, exec_summary_citations=citations)
+
+    html = HTMLRenderer("acme_weekly").render_fragment(
+        "partials/exec_summary.j2",
+        **build_render_payload(context),
+    )
+    teams = TeamsRenderer("acme_weekly").render(context)
+
+    assert expected in html
+    assert expected in teams
+    assert unexpected not in html
+    assert unexpected not in teams
+
+
 def test_teams_renderer_renders_markdown_sections() -> None:
     renderer = TeamsRenderer("acme_weekly")
     rendered = renderer.render(_render_context())
