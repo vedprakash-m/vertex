@@ -31,7 +31,8 @@ from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
 from src.commands.report import generate_report_draft, generate_report_draft_v2
 from src.core.action_tracker import append_action
 from src.core.assumption_tracker import save_assumptions
-from src.core.archive_store import write_confirmed_issue, write_skipped_issue
+from src.core.archive_store import write_skipped_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.claim_tracker import append_claim_entry, append_claim_status_update, append_decision_ask
 from src.core.config_loader import load_report_bundle
 from src.core import continuation_contract as continuation_contract_module
@@ -4582,7 +4583,27 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
 
         def query_work_items_batch(self, ids: list[int], fields: tuple[str, ...]) -> list[dict[str, object]]:
             recorded["ids"] = ids
+            recorded.setdefault("batch_ids", []).append(ids)
             recorded["batch_fields"] = fields
+            if ids == [900002]:
+                return [
+                    {
+                        "id": 900002,
+                        "fields": {
+                            "System.Id": 900002,
+                            "System.WorkItemType": "Task",
+                            "System.Title": "Child task",
+                            "System.State": "Active",
+                            "System.AssignedTo": None,
+                            "System.AreaPath": r"ExampleProject\Acme\Deployment",
+                            "System.IterationPath": r"ExampleProject\Iteration 1",
+                            "Microsoft.VSTS.Scheduling.TargetDate": "2026-06-02T00:00:00Z",
+                            "System.Tags": "Acme; ExampleRelease",
+                            "Custom.RiskAssessment": "On Track",
+                            "Custom.RiskAssessmentComment": "",
+                        },
+                    }
+                ]
             return [
                 {
                     "id": 900001,
@@ -4606,6 +4627,51 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
                 }
             ]
 
+        def get_work_item_relations(self, ids: list[int]) -> list[dict[str, object]]:
+            recorded["relation_ids"] = ids
+            return [
+                {
+                    "id": 900001,
+                    "relations": [
+                        {
+                            "rel": "System.LinkTypes.Hierarchy-Forward",
+                            "url": "https://dev.azure.com/example/_apis/wit/workItems/900002",
+                        }
+                    ],
+                }
+            ]
+
+        def query_work_item_snapshot_history(
+            self,
+            ids: list[int],
+            *,
+            select_fields: tuple[str, ...],
+            start_date: str | None,
+        ) -> list[dict[str, object]]:
+            recorded["history_ids"] = ids
+            recorded["history_fields"] = select_fields
+            recorded["history_start_date"] = start_date
+            return [
+                {
+                    "WorkItemId": 900001,
+                    "DateValue": "2026-05-01",
+                    "State": "Active",
+                    "AreaPath": r"ExampleProject\Acme\Deployment",
+                    "TargetDate": "2026-05-20",
+                    "TagNames": "Acme, ExampleRelease",
+                    "Custom_RiskAssessment": "At Risk",
+                },
+                {
+                    "WorkItemId": 900001,
+                    "DateValue": "2026-05-05",
+                    "State": "Active",
+                    "AreaPath": r"ExampleProject\Acme\Deployment",
+                    "TargetDate": "2026-06-01",
+                    "TagNames": "Acme, ExampleRelease",
+                    "Custom_RiskAssessment": "At Risk",
+                },
+            ]
+
     monkeypatch.setattr("src.commands.report_pipeline.assemble_stage.ADOClient", FakeADOClient)
 
     items, ado_calls = report_module._load_live_work_items(
@@ -4613,13 +4679,13 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
         datetime(2026, 5, 8, 18, 0, tzinfo=timezone.utc),
     )
 
-    assert ado_calls == 2
+    assert ado_calls == 5
     assert recorded["timeout"] == 60
     assert recorded["select_fields"] == ("WorkItemId", "WorkItemType", "Title", "State", "ChangedDate")
     assert "AreaPath" not in recorded["select_fields"]
     assert "IterationPath" not in recorded["select_fields"]
     assert "Tags/any(t: t/TagName eq 'ExampleRelease')" in recorded["filter_expression"]
-    assert recorded["ids"] == [900001]
+    assert recorded["batch_ids"] == [[900001], [900002]]
     assert len(items) == 1
     assert items[0].title == "Batch title"
     assert items[0].assigned_to == "Example Assignee"
@@ -4633,6 +4699,9 @@ def test_load_live_work_items_hydrates_batch_fields_without_selecting_unsupporte
     assert "Custom.RiskAssessmentComment" in recorded["batch_fields"]
     assert items[0].risk_assessment == "At Risk"
     assert items[0].risk_assessment_comment == "Validation is still in progress."
+    assert tuple(child.id for child in items[0].child_items) == (900002,)
+    assert len(items[0].custom_fields["analytics_history"]) == 2
+    assert any("Target slipped" in finding for finding in items[0].custom_fields["significant_findings"])
 
 
 def test_load_live_work_items_merges_saved_query_results_from_slice_contracts(
@@ -6214,7 +6283,7 @@ def test_generate_report_draft_threads_structured_runner_into_stage_context(
     assert captured["request_ctx"].use_structured_runner is True
 
 
-def test_report_cli_returns_exit_code_4_on_ado_timeout(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
+def test_report_cli_returns_exit_code_3_on_ado_timeout(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
     monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
@@ -6228,7 +6297,7 @@ def test_report_cli_returns_exit_code_4_on_ado_timeout(monkeypatch, repo_root: P
 
     result = runner.invoke(app, ["report", "--edition", EDITION_NAME, "--dry-run"])
 
-    assert result.exit_code == 4
+    assert result.exit_code == 3
     assert "ADO fetch timed out after 45s." in result.stdout
 
 

@@ -14,6 +14,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.core.relo_w6 import (  # noqa: E402
     W6_CARD_IDS,
+    W6TerminalTrustedBinding,
     build_learning_disposition_inventory,
     build_w6_evidence_template,
     terminal_state_from_evidence,
@@ -29,6 +30,12 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--learning-dispositions", action="store_true")
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--terminal-state", action="store_true")
+    parser.add_argument("--program")
+    parser.add_argument("--candidate-sha")
+    parser.add_argument("--acceptance-record")
+    parser.add_argument("--acceptance-record-sha256")
+    parser.add_argument("--packet-binding-sha256")
+    parser.add_argument("--product-vision-ref")
     args = parser.parse_args(argv)
 
     if args.template:
@@ -55,7 +62,27 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(payload, dict):
             print(json.dumps({"terminal_state": None, "assessment": "not_assessed"}))
             return 1
-        output = terminal_state_from_evidence(payload)
+        binding_values = (
+            args.program,
+            args.candidate_sha,
+            args.acceptance_record,
+            args.acceptance_record_sha256,
+            args.packet_binding_sha256,
+            args.product_vision_ref,
+        )
+        binding = (
+            W6TerminalTrustedBinding(
+                program_id=args.program,
+                candidate_sha=args.candidate_sha,
+                acceptance_record_id=args.acceptance_record,
+                acceptance_record_sha256=args.acceptance_record_sha256,
+                packet_binding_sha256=args.packet_binding_sha256,
+                product_vision_owner_decision_ref=args.product_vision_ref,
+            )
+            if all(binding_values)
+            else None
+        )
+        output = terminal_state_from_evidence(payload, trusted_binding=binding)
         print(json.dumps(output, indent=2, sort_keys=True))
         return 0 if output["terminal_state"] is not None else 1
     result = verify_w6_packet(payload, repo_root=args.repo_root.resolve())

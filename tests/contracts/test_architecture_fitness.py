@@ -226,6 +226,27 @@ def test_inv2_write_confirmed_single_write_path() -> None:
     )
 
 
+def test_inv2_archive_writer_never_serializes_confirmed_snapshot() -> None:
+    archive_path = REPO_ROOT / "src" / "core" / "archive_store.py"
+    tree = ast.parse(archive_path.read_text(encoding="utf-8"), filename=str(archive_path))
+    writer = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "write_confirmed_issue"
+    )
+    direct_snapshot_writes = [
+        node
+        for node in ast.walk(writer)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_write_atomic_json"
+        and node.args
+        and "snapshot" in ast.dump(node.args[0]).lower()
+    ]
+
+    assert direct_snapshot_writes == []
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -1137,14 +1158,22 @@ def test_inv_d3_confirm_atomicity(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     or the new confirmed state, never a mixed partial archive."""
     archive_root = tmp_path / "archive"
     edition = "demo_weekly"
+    first_snapshot = _build_contract_snapshot(issue_number=1)
+    first_snapshot_path = snapshot_store.write_confirmed(
+        edition=edition,
+        issue_number=1,
+        snapshot=first_snapshot,
+        archive_root=archive_root,
+    )
 
     archive_store.write_confirmed_issue(
         edition=edition,
         issue_number=1,
-        snapshot=_build_contract_snapshot(issue_number=1),
+        snapshot=first_snapshot,
         html_body="<html><body>Issue 001</body></html>",
         markdown_body="# Issue 001",
         manifest=_build_contract_manifest(issue_number=1),
+        snapshot_source=first_snapshot_path,
         archive_root=archive_root,
     )
 

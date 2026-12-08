@@ -8,7 +8,7 @@ import pytest
 
 from src.ai.draft_reviewer import DraftReviewerError, _suggestion_from_payload, build_review_artifact, build_suggestion_tracking_report, render_review_markdown, render_tracking_summary
 from src.ai.draft_reviewer import review_artifact_from_payload, review_draft
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.config_loader import EditorialRules, KustoQuerySettings, KustoSettings, VoiceContractSettings
 from src.core.models import DeltaKind, DeltaSet, EditionType, FreshnessReport, ProgramContext, ReportData, ReviewSection, ReviewState, ReviewStatus, RiskLevel, RunManifest, Snapshot
 from src.core.models import SnapshotItem, WorkItem

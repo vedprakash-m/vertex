@@ -17,7 +17,7 @@ from src.core.decision_register import upsert_decisions
 from src.core.incident_journal_store import append_incident_entry
 from src.core.m365_payload_support import has_provisional_workiq_identity
 from src.core.models_v2 import IncidentEntry, Program, ReviewPolicy, Signal, SignalReviewDecision, Workstream
-from src.core.program_fact_store import load_program_facts, project_action_items
+from src.core.program_fact_store import build_natural_key, load_program_facts, project_action_items
 from src.core.program_paths import get_dedup_drop_log_path
 from src.core.signal_classification import classify_signal
 from src.core.signal_dedup import build_deterministic_signal_id, dedupe_signals_with_audit
@@ -110,6 +110,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
         )
 
     if not stage_input.dry_run:
+        fact_promotion_candidates: list[tuple[str, str]] = []
         existing_action_ids = {
             action.id
             for action in project_action_items(
@@ -147,14 +148,41 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
                 programs_root=stage_input.programs_root, correlation_id=stage_input.correlation_id,
                 gather_run_id=stage_input.gather_run_id,
             )
+            fact_promotion_candidates.append((
+                "action.item",
+                build_natural_key(
+                    "action.item",
+                    entity_refs=(f"ACTION:{action.id}",),
+                    scope="program",
+                ),
+            ))
             existing_action_ids.add(action.id)
 
         extracted_decisions = extract_decisions_from_signals(new_signals, program_id=stage_input.program_id)
         if extracted_decisions:
+            for decision in extracted_decisions:
+                entity_refs = tuple(decision.entity_refs) or (f"DECISION:{decision.id}",)
+                fact_promotion_candidates.append((
+                    "decision.entry",
+                    build_natural_key(
+                        "decision.entry",
+                        entity_refs=entity_refs,
+                        scope="program",
+                    ),
+                ))
             upsert_decisions(
                 stage_input.program_id, extracted_decisions,
                 programs_root=stage_input.programs_root, correlation_id=stage_input.correlation_id,
                 gather_run_id=stage_input.gather_run_id,
+            )
+        if stage_input.gather_run_id is not None and fact_promotion_candidates:
+            from src.core.gather_run_manifest import write_staging_fact_promotion_candidates
+
+            write_staging_fact_promotion_candidates(
+                stage_input.program_id,
+                stage_input.gather_run_id,
+                tuple(fact_promotion_candidates),
+                programs_root=stage_input.programs_root,
             )
 
     auto_reviews_written = 0

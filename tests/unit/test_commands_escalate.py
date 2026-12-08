@@ -1,6 +1,7 @@
 from __future__ import annotations
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
@@ -318,12 +319,18 @@ def test_escalate_cli_falls_back_to_leadership_reader(monkeypatch, repo_root: Pa
 
 
 def _make_source_age_unknown(items, fetched_at):
+    updated = []
     for item in items:
         item.custom_fields.pop("changed_date", None)
-        item.revisions = []
-        item.comments = []
-        item.fetched_at = fetched_at
-    return items, 0
+        updated.append(
+            replace(
+                item,
+                revisions=[],
+                comments=[],
+                fetched_at=fetched_at,
+            )
+        )
+    return tuple(updated), 0
 
 
 def test_escalate_cli_dry_run_supports_vitality_rule_fields(monkeypatch, repo_root: Path, tmp_path: Path) -> None:

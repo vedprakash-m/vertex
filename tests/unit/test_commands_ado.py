@@ -16,7 +16,7 @@ from src.core.ado_reconcile import ADOReconcileDiscrepancy, ADOReconcileReport
 from src.core.ado_status import ADOStatusReport, AreaCoverageRow, GatherStatus, OrphanedItem
 from src.core.analytics_store import load_autonomy_audit_records
 from src.core.actuation_outbox import DISPATCHABLE_OPERATIONS, DispatchResult
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.coverage_gap import CoverageGap
 from src.core.governed_feedback_lifecycle import FeedbackValue, ProposalKind
 from src.core.journal import append_review_decision, append_signal

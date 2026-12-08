@@ -13,7 +13,7 @@ import sqlite3
 
 from src.core._db import ensure_table_columns as _ensure_table_columns, open_program_db
 from src.core.digest_cache import compute_digest_sha256, serialize_digest_model
-from src.core.edition_resolver import PROGRAMS_ROOT
+from src.core.workspace_paths import _resolve_programs_root
 from src.core.hypothesis_models import (
     AssertionOperator,
     AssertionEvaluation,
@@ -46,7 +46,7 @@ def get_program_reality_db_path(
     *,
     home_root: Path | None = None,
     db_root: Path | None = None,
-    programs_root: Path = PROGRAMS_ROOT,
+    programs_root: Path | None = None,
 ) -> Path:
     base_root = db_root or _resolve_reality_db_root(home_root=home_root, programs_root=programs_root)
     if base_root.suffix.lower() == ".sqlite3":
@@ -54,7 +54,11 @@ def get_program_reality_db_path(
     return base_root / program_id / _DB_FILENAME
 
 
-def _resolve_reality_db_root(*, home_root: Path | None = None, programs_root: Path = PROGRAMS_ROOT) -> Path:
+def _resolve_reality_db_root(
+    *,
+    home_root: Path | None = None,
+    programs_root: Path | None = None,
+) -> Path:
     configured_root = os.environ.get("VERTEX_DB_PATH")
     if configured_root:
         return Path(configured_root)
@@ -66,7 +70,8 @@ def _resolve_reality_db_root(*, home_root: Path | None = None, programs_root: Pa
         return resolved
     # Under-configured callers share the program-root-relative canonical store.
     # Keep this consistent with doctor's storage authority check.
-    resolved = programs_root.parent / "vertex-db"
+    selected_programs_root = programs_root or _resolve_programs_root()
+    resolved = selected_programs_root.parent / "vertex-db"
     log.warning(
         "reality_store: no db_root/VERTEX_DB_PATH/home_root supplied — resolving to the canonical "
         "%s (programs_root.parent/'vertex-db') instead of ~/.vertex.",

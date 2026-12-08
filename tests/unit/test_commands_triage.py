@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from functools import partial
@@ -1559,7 +1560,7 @@ def test_generate_triage_report_surfaces_milestone_health(repo_root: Path, tmp_p
         ),
         encoding="utf-8",
     )
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition="acme_weekly",
         issue_number=77,
         snapshot=Snapshot(
@@ -2519,7 +2520,7 @@ def _write_triage_contoso_high_dependency(programs_root: Path) -> None:
         ),
         encoding="utf-8",
     )
-    archive_store.write_confirmed_issue(
+    write_confirmed_issue_fixture(
         edition="fabrikam_weekly",
         issue_number=12,
         snapshot=Snapshot(

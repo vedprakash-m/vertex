@@ -89,7 +89,7 @@ def test_context_doctor_absent_registry_is_visible_in_each_cli_format(
 
     result = _diagnostic_doctor_cli(monkeypatch, tmp_path, root, format)
 
-    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.exit_code == 2, (result.output, result.exception)
     if format == "human":
         assert "INFO Registry coverage" in result.output
         assert "registry-based workstream gap checks were not evaluated" in result.output
@@ -180,7 +180,7 @@ def test_context_diagnostic_evaluation_does_not_add_a_warning(monkeypatch, tmp_p
     assert report.overall == baseline.overall
     assert evaluation.status == "ok"
     result = _diagnostic_doctor_cli(monkeypatch, tmp_path, root, format)
-    assert result.exit_code == (1 if baseline.failures else 0)
+    assert result.exit_code == (3 if baseline.failures else 2 if baseline.warnings else 0)
     if format == "json":
         payload = json.loads(result.output)
         assert payload["warnings"] == baseline.warnings
@@ -218,7 +218,7 @@ def test_context_diagnostic_actual_cli_keeps_evaluation_and_limitations(
     monkeypatch.setattr(context_checks, "load_program_context", load)
     result = _diagnostic_doctor_cli(monkeypatch, tmp_path, root, format)
 
-    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.exit_code == 2, (result.output, result.exception)
     ctx, = compiled
     assert any(flag.days_stale is None for flag in ctx.staleness_flags)
     assert ctx.loaded_at.isoformat() in result.output
@@ -245,7 +245,7 @@ def test_context_diagnostic_actual_cli_refuses_read_failure_safely(
 
     result = _diagnostic_doctor_cli(monkeypatch, tmp_path, root, format)
 
-    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.exit_code == 3, (result.output, result.exception)
     assert "Context unavailable" in result.output
     assert "private-invalid-value" not in result.output
     assert str(root) not in result.output
