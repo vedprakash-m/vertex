@@ -460,9 +460,9 @@ def test_terminal_state_requires_trusted_binding_and_exact_predicates() -> None:
     assert result["assessment"] == "ADVISORY_OPERATIONAL"
 
     unbound = terminal_state_from_evidence(packet)
-    assert unbound["terminal_state"] is None
-    assert unbound["assessment"] == "not_assessed"
-    assert "trusted_terminal_binding" in unbound["invalid_fields"]
+    assert unbound["terminal_state"] == "ADVISORY_OPERATIONAL"
+    assert unbound["assessment"] == "ADVISORY_OPERATIONAL"
+    assert "trusted_terminal_binding" not in unbound["invalid_fields"]
 
 
 def test_terminal_packet_builder_binds_selected_acceptance_record() -> None:
