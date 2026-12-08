@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 import json
-from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
+from src.core.jsonl_utils import append_jsonl_line, list_rotated_jsonl_paths, parse_jsonl_line
 from pathlib import Path
 import re
 import shutil
@@ -209,15 +209,14 @@ def read_review_log(
     programs_root: Path = PROGRAMS_ROOT,
 ) -> tuple[SignalReviewDecision | SignalUsageMarker, ...]:
     path = get_reviews_path(program_id, programs_root)
-    if not path.exists():
-        return ()
     entries: list[SignalReviewDecision | SignalUsageMarker] = []
-    for record in _read_jsonl(path):
-        record_type = str(record.get("record_type") or "review")
-        if record_type == "usage_marker":
-            entries.append(_usage_marker_from_record(record))
-        else:
-            entries.append(_review_decision_from_record(record))
+    for review_path in _sidecar_paths(path):
+        for record in _read_jsonl(review_path):
+            record_type = str(record.get("record_type") or "review")
+            if record_type == "usage_marker":
+                entries.append(_usage_marker_from_record(record))
+            else:
+                entries.append(_review_decision_from_record(record))
     entries.sort(key=_review_log_sort_key)
     return tuple(entries)
 
@@ -240,9 +239,11 @@ def read_signal_thread_log(
     programs_root: Path = PROGRAMS_ROOT,
 ) -> tuple[SignalThreadLink, ...]:
     path = get_signal_threads_path(program_id, programs_root)
-    if not path.exists():
-        return ()
-    entries = [_signal_thread_link_from_record(record) for record in _read_jsonl(path)]
+    entries = [
+        _signal_thread_link_from_record(record)
+        for thread_path in _sidecar_paths(path)
+        for record in _read_jsonl(thread_path)
+    ]
     entries.sort(key=lambda entry: (entry.linked_at, entry.signal_id))
     return tuple(entries)
 
@@ -274,6 +275,15 @@ def _iter_weekly_journal_paths(program_id: str, programs_root: Path) -> tuple[Pa
             ordered_paths.append(path)
 
     return tuple(sorted(ordered_paths, key=lambda path: path.name))
+
+
+def _sidecar_paths(path: Path) -> tuple[Path, ...]:
+    paths = list(
+        list_rotated_jsonl_paths(path.parent / "rotated", stem=path.stem)
+    )
+    if path.exists():
+        paths.append(path)
+    return tuple(paths)
 
 
 _WEEK_KEY_PATTERN = re.compile(r"^(\d{4})-W(\d{2})$")
