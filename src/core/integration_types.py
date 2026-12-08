@@ -59,6 +59,20 @@ class RelationTargetKind(str, Enum):
     EXTERNAL = "external"
 
 
+class RelationTraversalStatus(str, Enum):
+    COMPLETE = "complete"
+    TRUNCATED = "truncated"
+    PERMISSION_DENIED = "permission_denied"
+    UNRESOLVED = "unresolved"
+
+
+@dataclass(frozen=True, slots=True)
+class RelationTraversalOutcome:
+    seed_id: int
+    status: RelationTraversalStatus
+    unresolved_target_ids: tuple[int, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class WorkItemRelation:
     """One typed directed edge between a source work item and a target (ADF-W4.1).
@@ -78,6 +92,7 @@ class WorkItemRelation:
     direction: str  # "forward" | "reverse"
     rel_type_name: str  # raw ADO ``rel`` attribute, preserved for fidelity
     depth: int = 1
+    attributes: tuple[tuple[str, object], ...] = ()
 
 
 class ScopeStatusKind(str, Enum):
