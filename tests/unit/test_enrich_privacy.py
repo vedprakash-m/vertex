@@ -777,3 +777,28 @@ def test_dry_run_does_not_write_evidence_signal_or_registry(harness: SimpleNames
     assert harness.registry.read_bytes() == before
     assert load_evidence_records("synthetic", programs_root=harness.root) == ()
     assert read_signals("synthetic", programs_root=harness.root) == ()
+
+
+def test_legacy_enrichment_uses_run_scoped_source_identity(
+    harness: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[object] = []
+    evidence = _thread_evidence("Synthetic evidence")
+    agent = MagicMock()
+
+    def extract(context):
+        captured.append(context)
+        return evidence
+
+    agent.extract.side_effect = extract
+    harness.bridge.ask_workiq.return_value = _response("Synthetic evidence")
+    monkeypatch.setattr(
+        "src.ai.content_extractor.ContentExtractionAgent",
+        lambda **_kwargs: agent,
+    )
+
+    _run(dry_run=True)
+
+    enrichment = captured[0].enrichments[0]
+    assert enrichment.source_id.startswith("synthetic:enrich:workiq:")
+    assert enrichment.source_id.endswith(":lane:lane-a")
