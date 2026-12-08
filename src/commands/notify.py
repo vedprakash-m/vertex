@@ -16,9 +16,10 @@ from src.commands.report_email import (
     format_communication_budget_observations,
 )
 from src.core.config_loader import load_bundle
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean, assert_rendered_artifacts_clean
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT
 from src.core.eml_writer import build_eml_bytes, write_eml
-from src.core.exceptions import AuthError, QueryError, StateError
+from src.core.exceptions import AuthError, ConfigError, QueryError, StateError
 from src.core.knowledge_store import KnowledgeStore, load_program_knowledge
 from src.core.models import NotificationRecord, NotifyPreview
 from src.core.models_v2 import DecisionAsk
@@ -178,7 +179,11 @@ def notify_command(
         if not typer.confirm(f"Send {len(artifacts.notify_previews)} notification email(s) via Graph?", default=True):
             raise typer.Exit(code=1)
 
-        records = send_notify_previews(artifacts.notify_previews, sender=_build_notify_email_sender())
+        records = send_notify_previews(
+            artifacts.notify_previews,
+            sender=_build_notify_email_sender(),
+            bundle=bundle,
+        )
         notification_log_path = _record_confirmed_notify_run(
             edition_name=edition,
             issue_number=artifacts.issue_number,
@@ -217,7 +222,20 @@ def send_notify_previews(
     previews: tuple[NotifyPreview, ...],
     *,
     sender: NotifySender,
+    bundle: object = None,
 ) -> tuple[NotificationRecord, ...]:
+    assert_bundle_rendered_artifacts_clean(
+        {
+            field: value
+            for index, preview in enumerate(previews, start=1)
+            for field, value in (
+                (f"notify_{index}_subject", preview.subject),
+                (f"notify_{index}_html", preview.html_body),
+                (f"notify_{index}_text", preview.md_body),
+            )
+        },
+        bundle,
+    )
     records: list[NotificationRecord] = []
     for preview in previews:
         record = sender(preview)
@@ -229,6 +247,14 @@ def send_notify_previews(
 
 
 def _send_notify_email(preview: NotifyPreview) -> NotificationRecord:
+    assert_rendered_artifacts_clean(
+        {
+            "notify_subject": preview.subject,
+            "notify_html": preview.html_body,
+            "notify_text": preview.md_body,
+        },
+        None,
+    )
     dispatch_email_via_outbox(
         GraphMailMessage(
             to=preview.to,
@@ -262,6 +288,22 @@ def write_notify_preview_emls(
 ) -> tuple[Path, ...]:
     notifications_dir = get_program_output_dir(edition_name, programs_root=programs_root) / "notifications"
     eml_paths: list[Path] = []
+    try:
+        bundle = load_bundle(edition_name, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
+    assert_bundle_rendered_artifacts_clean(
+        {
+            field: value
+            for index, preview in enumerate(previews, start=1)
+            for field, value in (
+                (f"notify_{index}_subject", preview.subject),
+                (f"notify_{index}_html", preview.html_body),
+                (f"notify_{index}_text", preview.md_body),
+            )
+        },
+        bundle,
+    )
     for index, preview in enumerate(previews, start=1):
         recipient_label = _sanitize_notify_filename_component(preview.to[0] if preview.to else f"recipient_{index}")
         eml_path = notifications_dir / f"issue_{issue_number:03d}.{index:02d}.{recipient_label}.eml"
@@ -324,6 +366,22 @@ def write_decision_ask_nudge_emls(
 ) -> tuple[Path, ...]:
     notifications_dir = get_program_output_dir(ask.edition_id, programs_root=programs_root) / "decision_ask_nudges"
     eml_paths: list[Path] = []
+    try:
+        bundle = load_bundle(ask.edition_id, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
+    assert_bundle_rendered_artifacts_clean(
+        {
+            field: value
+            for index, preview in enumerate(previews, start=1)
+            for field, value in (
+                (f"nudge_{index}_subject", preview.subject),
+                (f"nudge_{index}_html", preview.html_body),
+                (f"nudge_{index}_text", preview.md_body),
+            )
+        },
+        bundle,
+    )
     for index, preview in enumerate(previews, start=1):
         recipient_label = _sanitize_notify_filename_component(preview.to[0] if preview.to else f"recipient_{index}")
         eml_path = notifications_dir / f"issue_{ask.issue_number:03d}.{ask.id}.{index:02d}.{recipient_label}.nudge.eml"
@@ -362,6 +420,21 @@ def write_notify_preview_adaptive_cards(
         item_urls=item_urls,
         programs_root=programs_root,
     )
+    try:
+        bundle = load_bundle(edition_name, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
+    assert_bundle_rendered_artifacts_clean(
+        {
+            field: value
+            for index, draft in enumerate(drafts, start=1)
+            for field, value in (
+                (f"notify_{index}_subject", draft.subject),
+                (f"notify_{index}_adaptive_card", json.dumps(draft.payload, sort_keys=True)),
+            )
+        },
+        bundle,
+    )
     for draft in drafts:
         draft.path.parent.mkdir(parents=True, exist_ok=True)
         draft.path.write_text(json.dumps(draft.payload, indent=2), encoding="utf-8")
@@ -385,6 +458,21 @@ def send_notify_preview_adaptive_cards(
         items=items,
         item_urls=item_urls,
         programs_root=programs_root,
+    )
+    try:
+        bundle = load_bundle(edition_name, programs_root=programs_root)
+    except ConfigError:
+        bundle = None
+    assert_bundle_rendered_artifacts_clean(
+        {
+            field: value
+            for index, draft in enumerate(drafts, start=1)
+            for field, value in (
+                (f"notify_{index}_subject", draft.subject),
+                (f"notify_{index}_adaptive_card", json.dumps(draft.payload, sort_keys=True)),
+            )
+        },
+        bundle,
     )
     records: list[NotificationRecord] = []
     for draft in drafts:
@@ -439,6 +527,13 @@ def _build_notify_teams_sender(webhook_url: str) -> NotifyCardSender:
     del webhook_url
 
     def _sender(recipient_email: str, subject: str, payload: dict[str, Any]) -> NotificationRecord:
+        assert_rendered_artifacts_clean(
+            {
+                "notify_subject": subject,
+                "notify_adaptive_card": json.dumps(payload, sort_keys=True),
+            },
+            None,
+        )
         dispatch_teams_card_via_outbox(payload)
         return NotificationRecord(
             sent_at=datetime.now(timezone.utc),

@@ -68,6 +68,7 @@ from src.core.milestone_engine import (
 from src.core.models import Confidence, DeltaKind, DimensionRisk, EditionType, EvidencePacket, ItemDelta, ReviewSection, ReviewState, ReviewStatus
 from src.core.models import ScorecardEvidencePacket, WorkItem
 from src.core.models_v2 import ActionItem, ActionStatus, Assumption, AssumptionStatus, ClaimEntry, DecisionAsk, DecisionEntry, DecisionStatus, Dependency, DependencyScheduleStatus, LeadershipReader, Milestone, MilestoneAssessment, MilestoneStatus, PersonDirectory, Signal
+from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean, assert_rendered_artifacts_clean
 from src.core.narrative_store import load_narratives
 from src.core.overrides_store import _resolve_artifact_edition, load_overrides
 from src.core.program_fact_store import (
@@ -313,10 +314,9 @@ def generate_review_full(
         use_structured_runner=use_structured_runner,
     )
     reviewer_html = ReviewerRenderer(edition_name, reports_root=resolved_reports_root).render(review_data.reviewer_context)
-    reviewer_path = _write_output_text(
-        get_program_output_dir(edition_name, programs_root=resolved_programs_root) / "review" / f"issue_{review_data.issue_number:03d}.html",
-        reviewer_html,
-    )
+    reviewer_path = get_program_output_dir(
+        edition_name, programs_root=resolved_programs_root
+    ) / "review" / f"issue_{review_data.issue_number:03d}.html"
     card_sender: SectionReviewCardSender | None = None
     if post_adaptive_cards:
         teams_webhook_url = review_data.bundle.config.m365.teams_incoming_webhook_url
@@ -333,6 +333,7 @@ def generate_review_full(
         programs_root=resolved_programs_root,
         reviewer_html_path=reviewer_path,
         sender=card_sender,
+        reviewer_html=reviewer_html,
     )
     if open_browser:
         webbrowser.open(reviewer_path.resolve().as_uri())
@@ -638,10 +639,8 @@ def _write_section_review_adaptive_cards(
     programs_root: Path = PROGRAMS_ROOT,
     reviewer_html_path: Path,
     sender: SectionReviewCardSender | None = None,
+    reviewer_html: str | None = None,
 ) -> tuple[Path, ...]:
-    if not sections:
-        return ()
-
     program_output_dir = get_program_output_dir(edition_name, programs_root=programs_root)
     renderer = AdaptiveCardRenderer()
     review_html_url = _artifact_url(
@@ -649,7 +648,7 @@ def _write_section_review_adaptive_cards(
         output_root=get_program_output_root(bundle.program.id, programs_root=programs_root),
         artifact_path=reviewer_html_path,
     )
-    card_paths: list[Path] = []
+    drafts: list[tuple[ReviewerSectionData, Path, dict[str, Any]]] = []
     for section in sections:
         filename = _sanitize_review_filename_component(section.section_id)
         card_path = program_output_dir / "review" / "adaptive_cards" / f"issue_{issue_number:03d}.{filename}.section_review.json"
@@ -659,6 +658,25 @@ def _write_section_review_adaptive_cards(
             section=section,
             review_html_url=review_html_url,
         )
+        drafts.append((section, card_path, payload))
+
+    rendered_strings = (
+        {"reviewer_html": reviewer_html}
+        if reviewer_html is not None
+        else {}
+    )
+    rendered_strings.update(
+        {
+            f"adaptive_card_section_review_{index}": json.dumps(payload, sort_keys=True)
+            for index, (_, _, payload) in enumerate(drafts, start=1)
+        }
+    )
+    assert_bundle_rendered_artifacts_clean(rendered_strings, bundle)
+    if reviewer_html is not None:
+        _write_output_text(reviewer_html_path, reviewer_html)
+
+    card_paths: list[Path] = []
+    for section, card_path, payload in drafts:
         if sender is not None:
             sender(section.section_id, payload)
         card_paths.append(_write_output_json(card_path, payload))
@@ -670,6 +688,10 @@ def _build_section_review_teams_sender(webhook_url: str) -> SectionReviewCardSen
 
     def _sender(section_id: str, payload: dict[str, Any]) -> None:
         del section_id
+        assert_rendered_artifacts_clean(
+            {"adaptive_card_section_review": json.dumps(payload, sort_keys=True)},
+            None,
+        )
         dispatch_teams_card_via_outbox(payload)
 
     return _sender
