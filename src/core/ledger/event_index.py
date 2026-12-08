@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any, Iterator
 
-from src.core._db import open_program_db
+from src.core._db import database_read_snapshot_path, open_program_db
 from src.core.exceptions import StateError
 from src.core.ledger.event_types import get_event_schema
 from src.core.ledger.source_refs import SourceRef, source_document_key
@@ -56,7 +56,9 @@ def connect_event_index(program_id: str, *, programs_root: Path = PROGRAMS_ROOT)
     (unlike the "balanced" default, which relaxes to NORMAL off network
     paths).
     """
-    path = get_event_index_path(program_id, programs_root=programs_root)
+    path = database_read_snapshot_path(
+        get_event_index_path(program_id, programs_root=programs_root)
+    )
     with cooperative_capture_fence(path.parent), open_program_db(path, durability="strict") as connection:
         _ensure_schema(connection)
         yield connection

@@ -93,7 +93,7 @@ class ComputeStage:
                 else None
             ),
         )
-        if not ctx.dry_run or not overrides_path.exists():
+        if not ctx.dry_run:
             overrides_path = save_overrides(
                 ctx.edition_name, overrides_document, reports_root=ctx.reports_root,
                 programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,

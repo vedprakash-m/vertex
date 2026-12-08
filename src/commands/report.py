@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 """Top-level report command facade.
 
 Decomposition note (rev. 323 + 329, D-14 closure)
@@ -88,6 +89,7 @@ from src.commands.report_health import _compute_prior_risk_load
 from src.commands.report_health import _compute_risk_load
 from src.commands.report_health import _compute_trajectory
 from src.commands.report_health import _edition_label
+from src.core._db import database_read_snapshot
 from src.commands.report_health import _resolve_health_bluf
 from src.commands.report_health import _resolve_leadership_ask
 from src.commands.report_output import _to_jsonable
@@ -861,35 +863,36 @@ def generate_report_draft(
     projector_preview: bool = False,
     use_structured_runner: bool = False,
 ) -> DraftArtifacts:
-    final_ctx = _execute_report_pipeline(
-        _build_stage_request_context(
-            edition_name=edition_name,
-            issue_number=issue_number,
-            reseed=reseed,
-            no_seed=no_seed,
-            dry_run=dry_run,
-            projector_preview=projector_preview,
-            offline=offline,
-            diff_mode=diff_mode,
-            as_of=as_of,
-            edition_type_override=edition_type_override,
-            lookback_range=lookback_range,
-            section_filter_ids=section_filter_ids,
-            reports_root=reports_root,
-            archive_root=archive_root,
-            programs_root=programs_root,
-            work_item_loader=work_item_loader,
-            kusto_query_executor=kusto_query_executor,
-            open_browser=open_browser,
-            correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
-            use_structured_runner=use_structured_runner,
-        ),
-        show_progress=show_progress,
-        trace_logger=trace_logger,
-    )
-    if final_ctx.artifacts is None:
-        raise RuntimeError("Report pipeline completed without draft artifacts.")
-    return final_ctx.artifacts
+    with database_read_snapshot() if dry_run else nullcontext():
+        final_ctx = _execute_report_pipeline(
+            _build_stage_request_context(
+                edition_name=edition_name,
+                issue_number=issue_number,
+                reseed=reseed,
+                no_seed=no_seed,
+                dry_run=dry_run,
+                projector_preview=projector_preview,
+                offline=offline,
+                diff_mode=diff_mode,
+                as_of=as_of,
+                edition_type_override=edition_type_override,
+                lookback_range=lookback_range,
+                section_filter_ids=section_filter_ids,
+                reports_root=reports_root,
+                archive_root=archive_root,
+                programs_root=programs_root,
+                work_item_loader=work_item_loader,
+                kusto_query_executor=kusto_query_executor,
+                open_browser=open_browser,
+                correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
+                use_structured_runner=use_structured_runner,
+            ),
+            show_progress=show_progress,
+            trace_logger=trace_logger,
+        )
+        if final_ctx.artifacts is None:
+            raise RuntimeError("Report pipeline completed without draft artifacts.")
+        return final_ctx.artifacts
 
 
 def generate_report_draft_v2(
@@ -1163,6 +1166,7 @@ class _LookbackStage:
                 archive_root=ctx.archive_root,
                 open_browser=ctx.open_browser,
                 offline=ctx.offline,
+                dry_run=ctx.dry_run,
                 gather_run_id=ctx.gather_run_id,
                 gather_run_hash=ctx.gather_run_hash,
                 programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
