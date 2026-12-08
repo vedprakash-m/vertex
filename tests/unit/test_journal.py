@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 import shutil
 
-from src.core.journal import append_review_decision, append_signal, append_usage_marker, archive_weekly_journal_files, archive_weekly_journal_files_by_retention, get_program_journal_archive_dir, get_program_journal_dir, load_latest_review_decisions
-from src.core.journal import read_review_log, read_signals
+from src.core.journal import append_review_decision, append_signal, append_signal_thread_link, append_usage_marker, archive_weekly_journal_files, archive_weekly_journal_files_by_retention, get_program_journal_archive_dir, get_program_journal_dir, load_latest_review_decisions, load_latest_signal_threads
+from src.core.journal import read_review_log, read_signal_thread_log, read_signals
 from src.core.models import Confidence
-from src.core.models_v2 import Signal, SignalClass, SignalReviewDecision, SignalUsageMarker
+from src.core.models_v2 import Signal, SignalClass, SignalReviewDecision, SignalThreadLink, SignalUsageMarker
 
 
 def test_append_signal_and_read_filters_by_date_and_workstream(tmp_path: Path) -> None:
@@ -147,6 +147,64 @@ def test_review_log_round_trips_and_latest_decision_is_last_write(tmp_path: Path
     assert isinstance(entries[2], SignalReviewDecision)
     assert latest["sig-001"].decision == "dismissed"
     assert latest["sig-001"].note == "Superseded by a newer ADO revision signal."
+
+
+def test_review_and_thread_decisions_survive_sidecar_rotation(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    first_review = SignalReviewDecision(
+        signal_id="sig-rotated",
+        decision="approved",
+        reviewed_at=datetime(2026, 5, 8, 12, 0, tzinfo=timezone.utc),
+        reviewed_by="maintainer",
+        note="retained approval",
+    )
+    first_thread = SignalThreadLink(
+        signal_id="sig-rotated",
+        thread_id="thread-old",
+        linked_at=datetime(2026, 5, 8, 12, 5, tzinfo=timezone.utc),
+        linked_by="maintainer",
+    )
+    reviews_path = append_review_decision(
+        "acme", first_review, programs_root=programs_root
+    )
+    threads_path = append_signal_thread_link(
+        "acme", first_thread, programs_root=programs_root
+    )
+    rotated_dir = reviews_path.parent / "rotated"
+    rotated_dir.mkdir(parents=True, exist_ok=True)
+    reviews_path.replace(rotated_dir / "reviews.20260508T120000Z.1.jsonl")
+    threads_path.replace(rotated_dir / "signal_threads.20260508T120000Z.1.jsonl")
+
+    second_review = SignalReviewDecision(
+        signal_id="sig-rotated",
+        decision="dismissed",
+        reviewed_at=datetime(2026, 5, 9, 9, 0, tzinfo=timezone.utc),
+        reviewed_by="maintainer",
+        note="newer decision",
+    )
+    second_thread = SignalThreadLink(
+        signal_id="sig-rotated",
+        thread_id="thread-new",
+        linked_at=datetime(2026, 5, 9, 9, 5, tzinfo=timezone.utc),
+        linked_by="maintainer",
+    )
+    append_review_decision("acme", second_review, programs_root=programs_root)
+    append_signal_thread_link("acme", second_thread, programs_root=programs_root)
+
+    reviews = read_review_log("acme", programs_root=programs_root)
+    threads = read_signal_thread_log("acme", programs_root=programs_root)
+
+    assert tuple(entry.decision for entry in reviews) == ("approved", "dismissed")
+    assert load_latest_review_decisions("acme", programs_root=programs_root)[
+        "sig-rotated"
+    ].decision == "dismissed"
+    assert tuple(entry.thread_id for entry in threads) == (
+        "thread-old",
+        "thread-new",
+    )
+    assert load_latest_signal_threads("acme", programs_root=programs_root)[
+        "sig-rotated"
+    ].thread_id == "thread-new"
 
 
 def test_archive_weekly_journal_files_moves_old_weeks_and_read_signals_still_sees_archived_entries(tmp_path: Path) -> None:
