@@ -5,17 +5,17 @@
     "sig-2"
   ],
   "key_findings": [
-    "Target date slipped twice within one week.",
-    "No confirming recovery signal is present."
+    "Target date slipped twice within one week [#1234].",
+    "No confirming recovery signal is present [#1234]."
   ],
   "open_questions": [
-    "Who owns the servicing validation exit criteria?"
+    "Who owns the servicing validation exit criteria [#1234]?"
   ],
-  "overall_assessment": "Networking remains the gating lane until servicing validation closes.",
+  "overall_assessment": "Networking remains the gating lane until servicing validation closes [#1234].",
   "prompt_version": "synthesizer.v1",
   "proposed_risk": "high",
   "recommended_actions": [
-    "Lock the servicing validation owner and date."
+    "Lock the servicing validation owner and date [#1234]."
   ],
   "workstream_id": "networking"
 }
