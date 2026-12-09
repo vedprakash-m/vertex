@@ -41,9 +41,30 @@ _PRIVATE_SKIP_REASON_PATTERNS = (
 )
 
 
-def _protected_repo_path(path: object) -> Path | None:
+def _audit_dir_fd_path(dir_fd: int) -> Path | None:
+    for prefix in ("/proc/self/fd", "/dev/fd"):
+        try:
+            return Path(os.readlink(f"{prefix}/{dir_fd}")).resolve()
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _protected_repo_path(path: object, *, dir_fd: object = None) -> Path | None:
     try:
-        resolved = Path(path).resolve()
+        path_value = Path(os.fsdecode(path))  # type: ignore[arg-type]
+        if (
+            not path_value.is_absolute()
+            and dir_fd is not None
+            and (not isinstance(dir_fd, int) or dir_fd >= 0)
+        ):
+            if not isinstance(dir_fd, int):
+                return _REPO_ROOT_RESOLVED / "programs"
+            parent = _audit_dir_fd_path(dir_fd)
+            if parent is None:
+                return _REPO_ROOT_RESOLVED / "programs"
+            path_value = parent / path_value
+        resolved = path_value.resolve()
         relative = resolved.relative_to(_REPO_ROOT_RESOLVED)
     except (OSError, TypeError, ValueError):
         return None
@@ -62,23 +83,29 @@ def _protected_repo_path(path: object) -> Path | None:
 def _audit_repo_write_guard(event: str, args: tuple[object, ...]) -> None:
     if not args:
         return
-    candidates: tuple[object, ...] = ()
+    candidates: tuple[tuple[object, object | None], ...] = ()
     if event == "open":
-        path, mode, flags = args
+        path, mode, flags = args[:3]
         writable = (
             isinstance(mode, str)
             and any(marker in mode for marker in ("w", "a", "x", "+"))
         ) or bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
         if writable:
-            candidates = (path,)
+            dir_fd = args[3] if len(args) > 3 else None
+            candidates = ((path, dir_fd),)
     elif event in {"os.mkdir", "os.rmdir", "os.remove", "os.unlink"}:
-        candidates = (args[0],)
-    elif event in {"os.rename"}:
-        candidates = tuple(args[:2])
-    protected = next(
-        (path for path in candidates if _protected_repo_path(path) is not None),
-        None,
-    )
+        dir_fd = args[-1] if len(args) > 1 else None
+        candidates = ((args[0], dir_fd),)
+    elif event in {"os.rename", "os.replace"}:
+        candidates = (
+            (args[0], args[2] if len(args) > 2 else None),
+            (args[1], args[3] if len(args) > 3 else None),
+        )
+    protected = None
+    for path, dir_fd in candidates:
+        protected = _protected_repo_path(path, dir_fd=dir_fd)
+        if protected is not None:
+            break
     if protected is not None:
         raise RuntimeError(
             f"Test attempted to write protected repository state: {protected}"
