@@ -191,7 +191,7 @@ def test_actual_primary_deck_renders_captured_risk_after_current_replacement(
     reports_root = _stage_pipeline_workspace(tmp_path)
     programs_root = tmp_path / "programs"
     save_fact_sor_state("acme", mode="primary", recorded_at=as_of, programs_root=programs_root)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     risk = ProgramFactInput(
         fact_type="risk.entry", entity_refs=("RISK:r1",),
         payload={
@@ -328,7 +328,7 @@ def test_reality_selects_facts_by_as_of_and_assesses_at_assessment_as_of(
     monkeypatch.delenv("VERTEX_FACT_SOR", raising=False)
     as_of = datetime(2026, 5, 5, 18, tzinfo=timezone.utc)
     assessment_as_of = as_of + timedelta(days=2)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for risk_id, title, recorded_at in (
         ("r-before", "Historical risk", as_of - timedelta(hours=1)),
         ("r-after", "Later risk", as_of + timedelta(days=1)),

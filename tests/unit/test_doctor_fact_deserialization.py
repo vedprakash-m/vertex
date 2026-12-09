@@ -91,7 +91,7 @@ def test_fact_deserialization_doctor_fails_loudly_on_malformed_payload(tmp_path:
     exists to catch (a future schema evolution silently breaking every
     ProgramReality.risks() call, per §6.12's Design)."""
     programs_root = tmp_path / "programs"
-    db_root = programs_root.parent
+    db_root = programs_root.parent / "vertex-db"
     store = ProgramFactStore("acme", db_root=db_root)
     store.append_fact(
         ProgramFactInput(

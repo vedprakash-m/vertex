@@ -1205,7 +1205,7 @@ def test_ledger_status_reports_chain_head_and_latest_verify_status(monkeypatch, 
 def test_ledger_status_reports_open_material_conflicts(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
     programs_root = tmp_path / "programs"
-    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+    ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type="fact.conflict",
             natural_key="conflict:commitment:1",
