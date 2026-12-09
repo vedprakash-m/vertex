@@ -477,6 +477,8 @@ def report_command(
         raise typer.BadParameter("--ai-review cannot be combined with --stdout.")
     if dry_run and send_draft:
         raise typer.BadParameter("--send-draft cannot be combined with --dry-run.")
+    if dry_run and write_overrides:
+        raise typer.BadParameter("--write-overrides cannot be combined with --dry-run.")
     if offline and send_draft:
         raise typer.BadParameter("--offline cannot be combined with --send-draft.")
     if offline and as_of is not None:
@@ -497,7 +499,10 @@ def report_command(
         programs_root, reports_root, archive_root = _preflight_report_workspace()
     except typer.Exit as error:
         raise typer.Exit(code=3 if error.exit_code == 2 else error.exit_code) from error
-    load_result = load_bundle_with_mode(edition, reports_root=reports_root, programs_root=programs_root)
+    with database_read_snapshot() if dry_run else nullcontext():
+        load_result = load_bundle_with_mode(
+            edition, reports_root=reports_root, programs_root=programs_root
+        )
     if str(load_result.bundle.config.edition.type).strip().lower() == "nudge":
         raise typer.BadParameter("Use 'vertex nudge --program <id>' for type: nudge editions.")
     # Historical re-render guard: migrated KPI namespaces carry their own issue-77
@@ -565,34 +570,35 @@ def report_command(
     run_id = uuid.uuid4().hex
 
     try:
-        _maybe_auto_run_workiq_enrich(
-            edition_name=edition,
-            dry_run=dry_run,
-            offline=offline,
-            show_progress=not stdout,
-        )
-        artifacts = generate_report_draft(
-            edition_name=edition,
-            issue_number=issue,
-            reseed=reseed,
-            no_seed=no_seed,
-            dry_run=dry_run,
-            offline=offline,
-            diff_mode=diff_mode,
-            as_of=as_of,
-            edition_type_override=edition_type,
-            lookback_range=lookback_range,
-            section_filter_ids=section_filter_ids,
-            projector_preview=projector_preview,
-            reports_root=reports_root,
-            archive_root=archive_root,
-            programs_root=programs_root,
-            open_browser=not stdout and not no_open,
-            show_progress=not stdout,
-            trace_logger=trace_logger,
-            correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
-            use_structured_runner=use_structured_runner,
-        )
+        with database_read_snapshot() if dry_run else nullcontext():
+            _maybe_auto_run_workiq_enrich(
+                edition_name=edition,
+                dry_run=dry_run,
+                offline=offline,
+                show_progress=not stdout,
+            )
+            artifacts = generate_report_draft(
+                edition_name=edition,
+                issue_number=issue,
+                reseed=reseed,
+                no_seed=no_seed,
+                dry_run=dry_run,
+                offline=offline,
+                diff_mode=diff_mode,
+                as_of=as_of,
+                edition_type_override=edition_type,
+                lookback_range=lookback_range,
+                section_filter_ids=section_filter_ids,
+                projector_preview=projector_preview,
+                reports_root=reports_root,
+                archive_root=archive_root,
+                programs_root=programs_root,
+                open_browser=not stdout and not no_open,
+                show_progress=not stdout,
+                trace_logger=trace_logger,
+                correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
+                use_structured_runner=use_structured_runner,
+            )
     except QueryTimeoutError as error:
         typer.echo(str(error))
         raise typer.Exit(code=3)
@@ -682,7 +688,7 @@ def report_command(
         if no_ai:
             review_summary = "AI review suppressed by --no-ai."
         else:
-            bundle = load_bundle(edition, reports_root=reports_root, programs_root=programs_root)
+            bundle = load_result.bundle
             review_report, info_messages = review_draft(
                 report=artifacts.report,
                 draft_markdown=artifacts.markdown_body,
@@ -711,7 +717,7 @@ def report_command(
     if stdout:
         verbose_evidence = None
         if verbose:
-            bundle = load_bundle(edition, reports_root=reports_root, programs_root=programs_root)
+            bundle = load_result.bundle
             trusted_issue = load_trusted_baseline_issue(
                 edition, before_issue_number=artifacts.issue_number, programs_root=programs_root,
             )
@@ -764,7 +770,7 @@ def report_command(
         if artifacts.html_path is None:
             typer.echo("Draft email not sent because the draft has blocking render errors.")
         else:
-            bundle = load_bundle(edition, reports_root=reports_root, programs_root=programs_root)
+            bundle = load_result.bundle
             try:
                 for msg in format_communication_budget_observations(observe_report_email_communication_budget(bundle=bundle, edition_name=edition, top_items=artifacts.report.top_items if hasattr(artifacts.report, "top_items") else (), archive_root=archive_root, manifest_metadata=artifacts.manifest.metadata, now=artifacts.report.ado_data_as_of, enforce=True)):
                     typer.echo(msg)
