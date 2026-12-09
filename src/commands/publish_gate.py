@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from src.commands.confirm import ConfirmResult, confirm_issue
+from src.commands.confirm import ConfirmResult, _preflight_confirm_workspace, confirm_issue
 from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
 from src.core.config_loader import REPORTS_ROOT
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT
@@ -77,6 +77,7 @@ def publish_gate_command(
     force: bool = typer.Option(False, "--force", help="Override forceable publish-gate failures while keeping hard blocks enforced."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
 ) -> None:
+    PROGRAMS_ROOT, REPORTS_ROOT, ARCHIVE_ROOT = _preflight_confirm_workspace()
     archive_index = read_archive_index(edition, archive_root=ARCHIVE_ROOT)
     resolved_issue = issue if issue is not None else _next_issue_number(archive_index)
 
