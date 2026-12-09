@@ -1008,7 +1008,7 @@ def test_enrich_cli_does_not_record_rejected_only_results_as_zero_yield(
         assert state["last_observed_yield"] == int(include_native)
     assert persist.call_count == (int(include_native) if not dry_run else 0)
     preview_warning = (
-        "(dry-run: enrich does not save evidence; WorkIQ budget and circuit-breaker state may be written; "
+        "(dry-run: enrich does not write evidence, WorkIQ cost/breaker state, or lane state; "
         "CLI startup may also write state)\n"
     )
     if dry_run:
