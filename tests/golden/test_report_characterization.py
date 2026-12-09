@@ -104,7 +104,7 @@ def test_report_output_matches_characterization_golden(update_golden: bool, monk
             "QG-DM-10": True,
             "QG-DM-13": True,
         },
-        "warning_count": 18,
+        "warning_count": 19,
         "has_manifest_path": True,
         "has_snapshot_path": True,
     }
