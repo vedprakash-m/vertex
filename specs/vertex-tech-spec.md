@@ -4873,7 +4873,7 @@ Where:
 | `decisions` | `decisions.py` | Decision register management: `list`, `add`, `resolve`, `aging`, `nudge`; `governance show` renders DFD date, escalation state, LT commitment; `governance edit` updates governance YAML interactively |
 | `ado status` | `ado.py` | Area path coverage, orphans, coverage gaps, gather stats |
 | `ado propose` | `ado.py` | Generate ADO update manifest (comment/field/vitality_nudge/vitality_tag) |
-| `ado apply` | `ado.py` | Apply proposal via locked manifest with concurrency guard |
+| `ado apply` | `ado.py` | Apply proposal via locked manifest after approval through interactive confirmation, `--yes`, or a matching promoted batch rule; live create dispatch additionally requires exactly one enabled `ado/work_item_create` actuation rule |
 | `ado reconcile` | `ado.py` | Read-only Vertex vs ADO state comparison |
 | `gather` | `gather.py` | Evidence ingestion from ADO/WorkIQ/Kusto/IcM plus optional dependency-scout refresh. `--extract-evidence` flag triggers ME-02 evidence extraction stage post-gather. |
 | `enrich` | `enrich.py` | **ME-03.** Standalone evidence enrichment: `vertex enrich --edition <name> [--lane <id>] [--since 7d] [--dry-run] [--accept] [--format human\|json] [--batch/--no-batch]`. Loads workstream registry lanes, builds WorkIQ queries, extracts `WorkstreamEvidence`, and persists through `persist_evidence()` outside dry-run. `--since` accepts day syntax and defaults to `7d`; dry-run still may write WorkIQ budget and circuit-breaker state. |
