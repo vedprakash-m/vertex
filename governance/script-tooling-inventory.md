@@ -43,6 +43,7 @@ Restore or extend tooling only through a current, reviewed feature or maintenanc
 | `scripts/extract_report_pipeline.py` | Historical | Applied the one-time report.py pipeline extraction and is not an entrypoint. |
 | `scripts/ga_s1_spike.py` | On-demand | Operator qualification probe for WorkIQ retrieval; it does not enable production routing. |
 | `scripts/generate_cli_reference.py` | Active | Generates the CLI reference snapshot checked by spec and CI guardrails. |
+| `scripts/generate_spec_references.py` | Active | Generates the gate and typed-config reference snapshot checked by spec and CI guardrails. |
 | `scripts/generate_intent_routes.py` | Active | Maintains the intent-route catalog used by CLI routing contracts. |
 | `scripts/migrate_autonomy_audit.py` | Historical | Applied the autonomy-audit migration; keep only as migration evidence, not a live repair path. |
 | `scripts/migrate_edition_output.py` | Historical | Completed the edition publication-layout migration; canonical code now owns the layout. |
