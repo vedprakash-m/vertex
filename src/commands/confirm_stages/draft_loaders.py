@@ -298,6 +298,7 @@ def load_confirm_overrides(
     reports_root: Path,
     *,
     programs_root: Path | None = None,
+    allow_missing: bool = False,
 ) -> OverridesDocument:
     existing = load_overrides(
         edition_name,
@@ -305,7 +306,7 @@ def load_confirm_overrides(
         issue_number=issue_number,
         **({"programs_root": programs_root} if programs_root is not None else {}),
     )
-    if existing is None:
+    if existing is None and not allow_missing:
         raise typer.BadParameter("overrides.yaml is missing. Run `vertex report --dry-run` first.")
     expected_scorecards = {
         scorecard.name: tuple(dimension.name for dimension in scorecard.dimensions)

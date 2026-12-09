@@ -724,10 +724,13 @@ def _should_snapshot_readonly_invocation(
     ctx: typer.Context,
     argv: list[str],
 ) -> bool:
+    if "--dry-run" in argv:
+        return True
     if ctx.invoked_subcommand == "freshness":
         return True
     if ctx.invoked_subcommand == "readiness":
-        return "fetch" not in argv
+        subcommand = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else None
+        return subcommand in {None, "show", "study", "vertical-evaluate", "w6"}
     if ctx.invoked_subcommand != "doctor":
         return False
     return not any(
@@ -756,8 +759,8 @@ def _set_invocation_ai_mode(argv: list[str]) -> None:
 def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -> bool:
     if ctx.invoked_subcommand is None:
         return True
-    if ctx.invoked_subcommand in {"doctor", "freshness", "readiness"}:
-        return _should_snapshot_readonly_invocation(ctx, argv)
+    if _should_snapshot_readonly_invocation(ctx, argv):
+        return True
     if len(argv) >= 2 and argv[0] == "admin" and argv[1] == "db":
         return True
     return False

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.core._db import database_read_snapshot_path
 from src.core.jsonl_utils import append_jsonl_line, read_jsonl_records, validate_jsonl_row
 from src.core.ledger import candidate_sqlite_store as _sqls
 from src.core.ledger.event_types import validate_event_payload
@@ -143,6 +144,10 @@ def _get_candidate_db_dir(
     pending_path = get_pending_path(program_id, programs_root=programs_root)
     triaged_path = get_triaged_path(program_id, programs_root=programs_root)
     has_legacy_state = pending_path.exists() or triaged_path.exists()
+    snapshot_path = database_read_snapshot_path(db_path)
+    if snapshot_path != db_path:
+        db_dir = snapshot_path.parent
+        db_path = snapshot_path
     if not db_path.exists() and (materialize or has_legacy_state):
         _sqls.init_candidate_db(db_dir)
         _sqls.migrate_jsonl_to_sqlite(

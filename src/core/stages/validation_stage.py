@@ -238,6 +238,7 @@ class ValidationStage:
             archive_root=archive_root,
             programs_root=programs_root,
             reports_root=ctx.reports_root,
+            projection_read_only=ctx.dry_run,
             stale_claim_ids=(
                 load_stale_claim_ids(ctx.resolved_v2.program.id, ctx.resolved_issue_number, programs_root=programs_root)
                 if ctx.resolved_v2 is not None

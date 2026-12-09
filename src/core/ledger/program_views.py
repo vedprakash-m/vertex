@@ -606,7 +606,10 @@ def project_events_to_memory(
 
 
 def canonical_projection_dump(
-    projection_path: Path, *, reject_stale: bool = True,
+    projection_path: Path,
+    *,
+    reject_stale: bool = True,
+    immutable: bool = False,
 ) -> dict[str, list[dict[str, Any]]]:
     """INV-AF-13 (WO-2 item 6): routed through ``open_program_db()`` in
     read-only mode — this function only ever runs ``SELECT`` queries and
@@ -616,7 +619,11 @@ def canonical_projection_dump(
     clearer "unable to open database file" instead — every caller already
     guards on ``projection_path.exists()`` first.
     """
-    with open_program_db(projection_path, read_only=True) as connection:
+    with open_program_db(
+        projection_path,
+        read_only=True,
+        immutable=immutable,
+    ) as connection:
         connection.execute("BEGIN")
         projection = {
             "proj_program": _dump_table(connection, "SELECT * FROM proj_program ORDER BY program_id"),

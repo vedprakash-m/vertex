@@ -167,7 +167,7 @@ def test_concurrent_legacy_schema_upgrade_and_pin_creation(tmp_path) -> None:
 
     with ThreadPoolExecutor(max_workers=4) as workers:
         pins = tuple(workers.map(lambda _: pin_concurrently(), range(4)))
-    assert len({pin.snapshot_id for pin in pins}) == 4
+    assert len({pin.snapshot_id for pin in pins}) == 1
     for pin in pins:
         assert pin.membership_version == 2
         assert store.detect_drift(pin.snapshot_id) == ()

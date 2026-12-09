@@ -1163,6 +1163,16 @@ def test_generate_report_draft_rerenders_issue_077_as_continuation(repo_root: Pa
 
 def test_report_cli_diff_shows_override_ado_and_exec_summary_changes(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    reset_overrides_to_seed_state(reports_root)
+    seed_path = get_overrides_path(EDITION_NAME, reports_root)
+    seed_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+    seed_payload["issue_number"] = 1
+    overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
+    overrides_path.parent.mkdir(parents=True, exist_ok=True)
+    overrides_path.write_text(
+        yaml.safe_dump(seed_payload, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
 
     loader_calls = {"count": 0}
 
@@ -1183,7 +1193,6 @@ def test_report_cli_diff_shows_override_ado_and_exec_summary_changes(monkeypatch
 
     assert first_result.exit_code == 3
 
-    overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
     scorecard_name, scorecard_dimensions = next(iter(overrides_payload["scorecards"].items()))
     changed_dimension_name, changed_dimension = next(iter(scorecard_dimensions.items()))
@@ -1192,6 +1201,7 @@ def test_report_cli_diff_shows_override_ado_and_exec_summary_changes(monkeypatch
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
     exec_summary_path = get_narratives_dir(EDITION_NAME, 1, reports_root) / "exec_summary.md"
+    exec_summary_path.parent.mkdir(parents=True, exist_ok=True)
     exec_summary_path.write_text("Updated executive summary with new rollout risk.\n", encoding="utf-8")
 
     diff_result = runner.invoke(app, ["report", "--edition", EDITION_NAME, "--dry-run", "--diff"])

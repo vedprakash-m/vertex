@@ -3076,13 +3076,25 @@ def test_confirm_preserves_recorded_chart_hard_failure(
         assert gate_id in projector_content
     _seed_high_risk_signal_coverage(programs_root, captured_at=as_of)
     overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
+    if not overrides_path.exists():
+        reset_overrides_to_seed_state(reports_root)
+        seed_path = get_overrides_path(EDITION_NAME, reports_root)
+        overrides_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+        overrides_payload["issue_number"] = 1
+        overrides_path.parent.mkdir(parents=True, exist_ok=True)
+        overrides_path.write_text(
+            yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
     for scorecard in overrides_payload["scorecards"].values():
         for dimension in scorecard.values():
             dimension["risk"] = "low"
     _ack_decision_strip(overrides_payload)
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    (get_narratives_dir(EDITION_NAME, 1, reports_root) / "exec_summary.md").write_text(
+    narratives_dir = get_narratives_dir(EDITION_NAME, 1, reports_root)
+    narratives_dir.mkdir(parents=True, exist_ok=True)
+    (narratives_dir / "exec_summary.md").write_text(
         "Confirmed executive summary.\n", encoding="utf-8",
     )
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
