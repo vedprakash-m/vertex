@@ -2,7 +2,7 @@
 
 | Feature | Change |
 |---|---|
-| Candidate 4 release clearance | Restore external-database containment and read-snapshot allowances for context-gap solicitation while retaining resolved review history and onboarding/report routing. The change clears the remaining candidate-3 B7 failures without weakening workspace-bound audit storage checks. |
+| Candidate 4 release clearance | Restore external-database containment and read-snapshot allowances for context-gap solicitation while retaining resolved review history and onboarding/report routing. Preserve established YAML merge precedence across PyYAML 6.0.3 and 6.0.4 fresh installs, and clear the remaining candidate type and candidate-3 B7 failures without weakening workspace-bound audit storage checks. |
 
 ## 2026-12-09
 
