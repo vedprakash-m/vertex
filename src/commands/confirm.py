@@ -116,6 +116,7 @@ from src.core.trusted_baseline_store import load_trusted_baseline
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
 from src.core.verbosity_enforcer import enforce_verbosity
 from src.core.view_models import EditionMeta, WorkstreamData
+from src.core.workspace_lease import suppress_capture_fence_writes
 from src.core.gather_state_store import load_gather_state
 from src.core.models_v2 import SectionRevisionStatus, Signal, SignalClass
 from src.commands.report import _ado_item_base_url, _build_auto_suggested_top_items, _build_continuity_deltas
@@ -315,17 +316,57 @@ def confirm_issue(
     output_root: Path | None = None,
     programs_root: Path | None = None,
 ) -> ConfirmResult:
+    arguments = dict(locals())
     if dry_run:
-        return _confirm_issue_dry_run(locals())
-    return _confirm_issue_impl(**locals())
+        return _confirm_issue_dry_run(arguments)
+    with suppress_capture_fence_writes():
+        preflight = _load_confirm_preflight(
+            edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
+            programs_root=programs_root, post_weekly_summary_card=post_weekly_summary_card, dry_run=False,
+        )
+    with database_read_snapshot():
+        if _has_unresolved_override_risks(preflight[6]):
+            arguments.update(dry_run=True, _preflight=preflight)
+            return _confirm_issue_impl(**arguments)
+    arguments["_preflight"] = preflight
+    return _confirm_issue_impl(**arguments)
 
+
+def _load_confirm_preflight(edition_name: str, issue_number: int, *, reports_root: Path | None, archive_root: Path | None, programs_root: Path | None, post_weekly_summary_card: bool, dry_run: bool) -> tuple[Path, Path, Path, Any, dict[str, Any], ConfirmDraftManifest, OverridesDocument]:
+    selected_programs_root = programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None)
+    programs_root, reports_root, archive_root = resolve_report_workspace_roots(
+        selected_programs_root, reports_root, archive_root,
+    )
+    bundle = load_bundle(edition_name, reports_root=reports_root, programs_root=programs_root)
+    if not dry_run:
+        _assert_state_authority_for_confirm(bundle.program.id, programs_root=programs_root)
+    artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
+    draft_state = _load_draft_state(edition_name, issue_number, programs_root=programs_root)
+    draft_manifest = _load_confirm_draft_manifest(edition_name, issue_number, draft_state=draft_state, programs_root=programs_root)
+    if hash_jsonable(bundle.config) != draft_manifest.config_hash: raise ConfigError("Confirmation configuration changed since the draft was generated. Re-run `vertex report --dry-run` and review the updated draft before confirming.")
+    expected_program_context_sha256 = draft_state.get("program_context_sha256")
+    if expected_program_context_sha256 is not None and (getattr(bundle, "program_context", None) is None or hash_jsonable(bundle.program_context) != expected_program_context_sha256): raise ConfigError("Program context changed since the draft was generated. Re-run `vertex report --dry-run` and review the updated draft before confirming.")
+    if post_weekly_summary_card:
+        _validate_weekly_summary_card_request(bundle=bundle, draft_state=draft_state)
+    overrides_document = _load_confirm_overrides(
+        edition_name, issue_number, bundle, reports_root, **artifact_root_kwargs,
+        allow_missing=dry_run,
+    )
+    return programs_root, reports_root, archive_root, bundle, draft_state, draft_manifest, overrides_document
+
+
+def _has_unresolved_override_risks(overrides_document: OverridesDocument) -> bool:
+    return any(
+        dimension.risk is None and not dimension.hide_from_scorecard
+        for scorecard in overrides_document.scorecards
+        for dimension in scorecard.dimensions
+    )
 
 def _confirm_issue_dry_run(
     arguments: dict[str, Any],
 ) -> ConfirmResult:
     with database_read_snapshot():
         return _confirm_issue_impl(**arguments)
-
 
 def _confirm_issue_impl(
     edition_name: str,
@@ -344,42 +385,15 @@ def _confirm_issue_impl(
     archive_root: Path | None = None,
     output_root: Path | None = None,
     programs_root: Path | None = None,
+    _preflight: tuple[Path, Path, Path, Any, dict[str, Any], ConfirmDraftManifest, OverridesDocument] | None = None,
 ) -> ConfirmResult:
-    programs_root, resolved_reports_root, resolved_archive_root = resolve_report_workspace_roots(
-        programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None), reports_root, archive_root,
+    preflight = _preflight or _load_confirm_preflight(
+        edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
+        programs_root=programs_root, post_weekly_summary_card=post_weekly_summary_card, dry_run=dry_run,
     )
+    programs_root, resolved_reports_root, resolved_archive_root, bundle, draft_state, draft_manifest, overrides_document = preflight
     editions_root = programs_root.parent / "editions"
-
-    bundle = load_bundle(
-        edition_name,
-        reports_root=resolved_reports_root,
-        programs_root=programs_root,
-    )
     artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
-    if not dry_run:
-        _assert_state_authority_for_confirm(bundle.program.id, programs_root=programs_root)
-    draft_state = _load_draft_state(edition_name, issue_number, programs_root=programs_root)
-    draft_manifest = _load_confirm_draft_manifest(edition_name, issue_number, draft_state=draft_state, programs_root=programs_root)
-    if hash_jsonable(bundle.config) != draft_manifest.config_hash:
-        raise ConfigError(
-            "Confirmation configuration changed since the draft was generated. "
-            "Re-run `vertex report --dry-run` and review the updated draft before confirming."
-        )
-    expected_program_context_sha256 = draft_state.get("program_context_sha256")
-    if expected_program_context_sha256 is not None and (
-        getattr(bundle, "program_context", None) is None
-        or hash_jsonable(bundle.program_context) != expected_program_context_sha256
-    ):
-        raise ConfigError(
-            "Program context changed since the draft was generated. "
-            "Re-run `vertex report --dry-run` and review the updated draft before confirming."
-        )
-    if post_weekly_summary_card:
-        _validate_weekly_summary_card_request(bundle=bundle, draft_state=draft_state)
-    overrides_document = _load_confirm_overrides(
-        edition_name, issue_number, bundle, resolved_reports_root, **artifact_root_kwargs,
-        allow_missing=dry_run,
-    )
     artifacts = _build_confirm_artifacts(
         edition_name=edition_name,
         issue_number=issue_number,
@@ -411,8 +425,12 @@ def _confirm_issue_impl(
         calibration_record = None
         claim_extraction_warnings = (f"Claim tracker skipped: {exc}",)
 
+    unresolved_risks = sorted(dimension.name for scorecard in overrides_document.scorecards for dimension in scorecard.dimensions if dimension.risk is None and not dimension.hide_from_scorecard)
+    primary_qg_report = artifacts[0]
+    if unresolved_risks:
+        primary_qg_report = QualityGateReport(results=tuple(replace(result, passed=False, message=f"Missing risk levels for: {', '.join(unresolved_risks)}") if result.gate_id == "QG-8" else result for result in primary_qg_report.results))
     qg_report = combine_gate_reports(
-        artifacts[0],
+        primary_qg_report,
         _evaluate_claim_extraction_calibration_gate(calibration_record),
         _evaluate_claim_evidence_gate(extraction_result, items=artifacts[6].items),
     )
