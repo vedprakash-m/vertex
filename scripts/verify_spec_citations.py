@@ -154,7 +154,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-6: digest.j2 deprecation shim with 2026-12-31 sunset",
         path="src/core/html_renderer.py",
-        line=237,
+        line=242,
         must_contain="digest.j2",
     ),
     Citation(
