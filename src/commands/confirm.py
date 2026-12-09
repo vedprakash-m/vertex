@@ -116,6 +116,7 @@ from src.core.trusted_baseline_store import load_trusted_baseline
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
 from src.core.verbosity_enforcer import enforce_verbosity
 from src.core.view_models import EditionMeta, WorkstreamData
+from src.core.workspace_lease import suppress_capture_fence_writes
 from src.core.gather_state_store import load_gather_state
 from src.core.models_v2 import SectionRevisionStatus, Signal, SignalClass
 from src.commands.report import _ado_item_base_url, _build_auto_suggested_top_items, _build_continuity_deltas
@@ -318,12 +319,12 @@ def confirm_issue(
     arguments = dict(locals())
     if dry_run:
         return _confirm_issue_dry_run(arguments)
-    preflight = None
-    with database_read_snapshot():
+    with suppress_capture_fence_writes():
         preflight = _load_confirm_preflight(
             edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
             programs_root=programs_root, post_weekly_summary_card=post_weekly_summary_card, dry_run=False,
         )
+    with database_read_snapshot():
         if _has_unresolved_override_risks(preflight[6]):
             arguments.update(dry_run=True, _preflight=preflight)
             return _confirm_issue_impl(**arguments)
@@ -337,6 +338,8 @@ def _load_confirm_preflight(edition_name: str, issue_number: int, *, reports_roo
         selected_programs_root, reports_root, archive_root,
     )
     bundle = load_bundle(edition_name, reports_root=reports_root, programs_root=programs_root)
+    if not dry_run:
+        _assert_state_authority_for_confirm(bundle.program.id, programs_root=programs_root)
     artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
     draft_state = _load_draft_state(edition_name, issue_number, programs_root=programs_root)
     draft_manifest = _load_confirm_draft_manifest(edition_name, issue_number, draft_state=draft_state, programs_root=programs_root)
@@ -391,8 +394,6 @@ def _confirm_issue_impl(
     programs_root, resolved_reports_root, resolved_archive_root, bundle, draft_state, draft_manifest, overrides_document = preflight
     editions_root = programs_root.parent / "editions"
     artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
-    if not dry_run:
-        _assert_state_authority_for_confirm(bundle.program.id, programs_root=programs_root)
     artifacts = _build_confirm_artifacts(
         edition_name=edition_name,
         issue_number=issue_number,
