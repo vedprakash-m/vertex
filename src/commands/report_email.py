@@ -120,8 +120,10 @@ def _build_preview_eml_bytes(
         subject = f"[BLOCKED DRAFT] {subject}"
         gate_summary = ", ".join(blocking_gate_ids)
         warning = f"BLOCKED DRAFT — publication is prohibited until quality gates pass: {gate_summary}."
-        markdown_body = f"{warning}\n\n{markdown_body}"
-        html_body = f"<p><strong>{warning}</strong></p>{html_body}"
+        if "[BLOCKED DRAFT]" not in markdown_body:
+            markdown_body = f"{warning}\n\n{markdown_body}"
+        if "[BLOCKED DRAFT]" not in html_body:
+            html_body = f"<p><strong>{warning}</strong></p>{html_body}"
     assert_bundle_rendered_artifacts_clean(
         {
             "report_preview_email_subject": subject,
