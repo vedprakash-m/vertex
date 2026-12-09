@@ -48,8 +48,8 @@ def _relation(
 
 
 def _programs_root(tmp_path: Path) -> Path:
-    # ProgramFactStore resolves db_root as programs_root.parent by convention;
-    # put the program under a programs/ subdir so the fact store lands in tmp.
+    # Fact stores resolve db_root to programs_root.parent / "vertex-db";
+    # put the program under a programs/ subdir so the fact store lands in tmp_path / "vertex-db".
     programs_root = tmp_path / "programs"
     (programs_root / "acme").mkdir(parents=True)
     return programs_root
@@ -61,7 +61,7 @@ def test_sync_appends_authoritative_relation_dependency_facts(tmp_path: Path) ->
         "acme", [_relation(source=100, target_id="200")], programs_root=programs_root,
     )
     assert len(deps) == 1
-    snapshot = load_program_facts("acme", db_root=tmp_path, programs_root=programs_root)
+    snapshot = load_program_facts("acme", db_root=tmp_path / "vertex-db", programs_root=programs_root)
     projected = project_dependencies(snapshot)
     assert len(projected) == 1
     dep = projected[0]
@@ -79,7 +79,7 @@ def test_sync_threads_item_lookup_into_persisted_owner_and_workstream(tmp_path: 
     sync_authoritative_relation_dependencies(
         "acme", [_relation(source=100, target_id="200")], item_lookup=item_lookup, programs_root=programs_root,
     )
-    snapshot = load_program_facts("acme", db_root=tmp_path, programs_root=programs_root)
+    snapshot = load_program_facts("acme", db_root=tmp_path / "vertex-db", programs_root=programs_root)
     projected = project_dependencies(snapshot)
     assert len(projected) == 1
     assert projected[0].owner_alias == "blocker.alias"
@@ -92,7 +92,7 @@ def test_sync_is_idempotent_across_gathers(tmp_path: Path) -> None:
     sync_authoritative_relation_dependencies("acme", relations, programs_root=programs_root)
     # Second gather with the same relations -> one fact, not two.
     sync_authoritative_relation_dependencies("acme", relations, programs_root=programs_root)
-    snapshot = load_program_facts("acme", db_root=tmp_path, programs_root=programs_root)
+    snapshot = load_program_facts("acme", db_root=tmp_path / "vertex-db", programs_root=programs_root)
     assert len(project_dependencies(snapshot)) == 1
 
 
@@ -132,12 +132,12 @@ def test_disappeared_relation_is_closed_but_authored_dep_survives(tmp_path: Path
     sync_authoritative_relation_dependencies(
         "acme", [_relation(source=100, target_id="200")], programs_root=programs_root,
     )
-    snapshot = load_program_facts("acme", db_root=tmp_path, programs_root=programs_root)
+    snapshot = load_program_facts("acme", db_root=tmp_path / "vertex-db", programs_root=programs_root)
     assert len(project_dependencies(snapshot)) == 2
 
     # Gather 2: relation disappears. Authored dep must survive; relation dep closes.
     sync_authoritative_relation_dependencies("acme", [], programs_root=programs_root)
-    snapshot = load_program_facts("acme", db_root=tmp_path, programs_root=programs_root)
+    snapshot = load_program_facts("acme", db_root=tmp_path / "vertex-db", programs_root=programs_root)
     projected = project_dependencies(snapshot)
     assert len(projected) == 1
     assert projected[0].id == "human-authored-1"
@@ -167,7 +167,7 @@ def test_out_of_scope_relation_is_left_untouched_when_disappeared(tmp_path: Path
     sync_authoritative_relation_dependencies(
         "acme", [], scope_item_ids=frozenset({999}), programs_root=programs_root,
     )
-    snapshot = load_program_facts("acme", db_root=tmp_path, programs_root=programs_root)
+    snapshot = load_program_facts("acme", db_root=tmp_path / "vertex-db", programs_root=programs_root)
     projected = project_dependencies(snapshot)
     assert len(projected) == 1
     assert projected[0].from_item_id == 200

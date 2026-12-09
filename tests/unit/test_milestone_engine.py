@@ -170,7 +170,7 @@ def test_save_milestones_dual_writes_current_fact_store_projection(tmp_path: Pat
 
     save_milestones("acme", (milestone,), programs_root=programs_root)
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert project_milestones(snapshot) == (milestone,)
 

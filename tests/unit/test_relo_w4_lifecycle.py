@@ -304,7 +304,7 @@ def test_lifecycle_facts_are_bitemporal(tmp_path: Path) -> None:
         occurred_at=NOW, programs_root=roots,
     )
 
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     facts = store.snapshot(as_of=NOW + timedelta(seconds=1), valid_at=NOW + timedelta(seconds=1)).facts
     assert any(
         fact.fact_type == "risk.lifecycle" and fact.payload["event_kind"] == "breach"

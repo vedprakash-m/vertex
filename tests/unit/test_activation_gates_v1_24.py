@@ -289,12 +289,11 @@ class TestCrossSourceConflictCheck:
     ) -> None:
         from src.core.rev.pipeline import _run_cross_source_conflict_check
 
-        # programs_root = tmp/programs → the helper opens db_root=tmp.parent
-        # which is tmp; the store lives at tmp/<program_id>/. Seed at db_root=tmp.
+        # programs_root = tmp/programs → the canonical fact DB root is tmp/vertex-db.
         programs_root = tmp_path / "programs"
         programs_root.mkdir()
         store = self._store_with_two_milestone_observations(
-            tmp_path, program_id="prog-conflict",
+            tmp_path / "vertex-db", program_id="prog-conflict",
             ado_status="completed", eml_status="missed",
         )
         summary = _run_cross_source_conflict_check(
