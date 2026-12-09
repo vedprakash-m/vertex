@@ -23,7 +23,6 @@ STRUCTURED_PIPELINE_CALLERS = {
     "src/ai/discovery/kb_claim_extractor.py": "knowledge claim extraction",
     "src/ai/discovery/prose_event_extractor.py": "structured event extraction",
     "src/ai/intent_router.py": "intent routing",
-    "src/ai/learning_distiller.py": "learning-rule distillation",
     "src/ai/m365_topic_router.py": "M365 topic routing",
     "src/ai/meeting_action_extractor.py": "meeting action extraction",
     "src/ai/onboard_assistant.py": "onboarding suggestions",
