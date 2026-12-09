@@ -502,8 +502,10 @@ def test_decisions_nudge_cli_previews_decision_ask_email(monkeypatch, tmp_path: 
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(workstreams=(), leadership_readers=()),
         ),
     )
@@ -572,8 +574,10 @@ def test_decisions_nudge_cli_writes_eml_with_leadership_fallback(monkeypatch, tm
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),
@@ -634,8 +638,10 @@ def test_decisions_nudge_cli_records_declined_review_without_writing_eml(monkeyp
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(workstreams=(), leadership_readers=()),
         ),
     )
@@ -709,8 +715,10 @@ def test_decisions_aging_apply_dry_run_previews_due_followups(monkeypatch, tmp_p
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(workstreams=(), leadership_readers=()),
         ),
     )
