@@ -1,5 +1,9 @@
 # Changelog
 
+| Feature | Change |
+|---|---|
+| Candidate 4 release clearance | Restore external-database containment and read-snapshot allowances for context-gap solicitation while retaining resolved review history and onboarding/report routing. The change clears the remaining candidate-3 B7 failures without weakening workspace-bound audit storage checks. |
+
 ## 2026-12-09
 
 | Feature | Change |
