@@ -145,6 +145,7 @@ from src.commands.triage import _preflight_triage_workspace, triage_command
 from src.commands.trust import trust_command, trust_bootstrap_command
 from src.commands.vitality import vitality_command
 from src.commands.watch import watch_command
+from src.core._db import database_read_snapshot
 from src.core.catchup_runner import maybe_catchup
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition_paths
 from src.core.adf_config import load_arch_data_fix
@@ -525,6 +526,11 @@ def main(
     edition: str = typer.Option("", "--edition", help="Default edition for natural-language routing (e.g. 'acme_weekly')."),
 ) -> None:
     ctx.with_resource(use_invocation_sink(None))
+    command_argv = getattr(ctx, "meta", {}).get("vertex_command_argv")
+    if _should_snapshot_readonly_invocation(
+        ctx, command_argv if isinstance(command_argv, list) else sys.argv[1:],
+    ):
+        ctx.with_resource(database_read_snapshot())
     if (
         ctx.invoked_subcommand == "ask" and ctx.meta.get("ask_skip_startup") is True
     ) or (
@@ -714,6 +720,22 @@ def _maybe_run_scheduled_db_maintenance(ctx: typer.Context) -> None:
         logging.getLogger(__name__).warning("scheduled db maintenance failed", exc_info=True)
 
 
+def _should_snapshot_readonly_invocation(
+    ctx: typer.Context,
+    argv: list[str],
+) -> bool:
+    if ctx.invoked_subcommand == "freshness":
+        return True
+    if ctx.invoked_subcommand == "readiness":
+        return "fetch" not in argv
+    if ctx.invoked_subcommand != "doctor":
+        return False
+    return not any(
+        option in argv
+        for option in ("--fix", "--record", "--reset-circuit-breakers")
+    )
+
+
 def _stdout_supports_interactive_catchup() -> bool:
     isatty = getattr(sys.stdout, "isatty", None)
     if isatty is None:
@@ -734,6 +756,8 @@ def _set_invocation_ai_mode(argv: list[str]) -> None:
 def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -> bool:
     if ctx.invoked_subcommand is None:
         return True
+    if ctx.invoked_subcommand in {"doctor", "freshness", "readiness"}:
+        return _should_snapshot_readonly_invocation(ctx, argv)
     if len(argv) >= 2 and argv[0] == "admin" and argv[1] == "db":
         return True
     return False

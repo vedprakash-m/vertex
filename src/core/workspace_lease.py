@@ -35,7 +35,10 @@ from typing import Callable, Iterator
 
 import portalocker
 
-from src.core._db import open_program_db_with_retry as open_program_db
+from src.core._db import (
+    database_read_snapshot_lock_path,
+    open_program_db_with_retry as open_program_db,
+)
 from src.core.exceptions import ConfigError
 from src.core.workspace_paths import PROGRAMS_ROOT
 
@@ -60,7 +63,7 @@ def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
     with ExitStack() as stack:
         try:
             for path in paths:
-                lock_path = path.with_name(path.name + ".capture.lock")
+                lock_path = database_read_snapshot_lock_path(path)
                 lock_path.parent.mkdir(parents=True, exist_ok=True)
                 stack.enter_context(portalocker.Lock(
                     lock_path, mode="a", timeout=5,

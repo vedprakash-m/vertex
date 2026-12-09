@@ -1,13 +1,124 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import wraps
+import hashlib
+import os
 from pathlib import Path
 import random
+import shutil
 import sqlite3
+from tempfile import TemporaryDirectory
 import time
-from typing import Literal
+from typing import Callable, Iterator, Literal, ParamSpec, TypeVar
 
 from src.core.fs_utils import _is_network_filesystem_path
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+_database_snapshot_root: ContextVar[Path | None] = ContextVar(
+    "vertex_database_snapshot_root",
+    default=None,
+)
+_database_snapshot_paths: ContextVar[dict[Path, Path] | None] = ContextVar(
+    "vertex_database_snapshot_paths",
+    default=None,
+)
+
+
+def _copy_database(source: Path, target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if source.exists():
+        shutil.copy2(source, target)
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = Path(f"{source}{suffix}")
+            if sidecar.exists():
+                shutil.copy2(sidecar, Path(f"{target}{suffix}"))
+    return target
+
+
+def _database_snapshot_copy_path(path: Path) -> Path | None:
+    root = _database_snapshot_root.get()
+    if root is None:
+        return None
+    if str(path) == ":memory:":
+        return path
+    source = path.expanduser().resolve()
+    if source.is_relative_to(root):
+        return path
+    paths = _database_snapshot_paths.get()
+    assert paths is not None
+    target = paths.get(source)
+    if target is None:
+        digest = hashlib.sha256(os.fsencode(os.path.normcase(str(source)))).hexdigest()[:16]
+        target = root / "databases" / digest / source.name
+        _copy_database(source, target)
+        paths[source] = target
+    return target
+
+
+def database_read_snapshot_lock_path(resource: Path) -> Path:
+    root = _database_snapshot_root.get()
+    resolved = resource.expanduser().resolve()
+    if root is None:
+        return resolved.with_name(resolved.name + ".capture.lock")
+    digest = hashlib.sha256(os.fsencode(os.path.normcase(str(resolved)))).hexdigest()[:16]
+    return root / "locks" / f"{digest}.capture.lock"
+
+
+def database_read_snapshot_active() -> bool:
+    return _database_snapshot_root.get() is not None
+
+
+@contextmanager
+def database_read_snapshot() -> Iterator[None]:
+    if database_read_snapshot_active():
+        yield
+        return
+    configured = os.environ.get("VERTEX_DB_PATH")
+    with TemporaryDirectory(prefix="vertex-db-read-") as root:
+        root_path = Path(root)
+        target: Path | None = None
+        if configured:
+            source = Path(configured).expanduser().resolve()
+            if source.suffix.lower() == ".sqlite3":
+                target = _copy_database(
+                    source,
+                    root_path / "configured" / source.parent.name / source.name,
+                )
+            else:
+                target = root_path / "configured" / "vertex-db"
+                if source.exists():
+                    shutil.copytree(source, target)
+                else:
+                    target.mkdir(parents=True, exist_ok=True)
+        root_token = _database_snapshot_root.set(root_path)
+        paths_token = _database_snapshot_paths.set({})
+        if target is not None:
+            os.environ["VERTEX_DB_PATH"] = str(target)
+        try:
+            yield
+        finally:
+            if configured is None:
+                os.environ.pop("VERTEX_DB_PATH", None)
+            else:
+                os.environ["VERTEX_DB_PATH"] = configured
+            _database_snapshot_paths.reset(paths_token)
+            _database_snapshot_root.reset(root_token)
+
+
+def database_read_snapshot_only(
+    function: Callable[_P, _R],
+) -> Callable[_P, _R]:
+    @wraps(function)
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with database_read_snapshot():
+            return function(*args, **kwargs)
+
+    return wrapper
 
 
 def ensure_table_columns(
@@ -51,6 +162,9 @@ def open_program_db(
     durability: Literal["balanced", "strict"] = "balanced",
     busy_timeout_ms: int = 5000,
 ) -> SQLiteUnitOfWork:
+    snapshot_path = _database_snapshot_copy_path(path)
+    if snapshot_path is not None:
+        path = snapshot_path
     if not read_only:
         path.parent.mkdir(parents=True, exist_ok=True)
     if read_only:
