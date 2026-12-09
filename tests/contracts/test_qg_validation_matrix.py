@@ -20,6 +20,7 @@ from src.core.quality_gates.gate_registry import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+SPEC_REFERENCE_SNAPSHOT = REPO_ROOT / "tests" / "contracts" / "spec_reference_snapshot.md"
 
 
 def _read_quality_gates_source() -> str:
@@ -129,14 +130,16 @@ def test_all_registered_qg_gates_have_test_coverage() -> None:
 def test_all_contract_only_qg_ids_are_listed_in_spec() -> None:
     """CI-only gates must appear in the public canonical technical specification."""
     spec_source = (REPO_ROOT / "specs" / "vertex-tech-spec.md").read_text(encoding="utf-8")
+    reference_source = SPEC_REFERENCE_SNAPSHOT.read_text(encoding="utf-8")
 
     missing: list[str] = []
     for gate_id, _, _ in CONTRACT_ONLY_QG_REGISTRY:
-        if gate_id not in spec_source:
+        if gate_id not in reference_source:
             missing.append(gate_id)
 
+    assert "spec_reference_snapshot.md#runtime-quality-gates" in spec_source
     assert missing == [], (
-        f"Contract-only QG registry contains gates not found in specs/vertex-tech-spec.md: {missing}"
+        f"Contract-only QG registry contains gates not found in generated spec reference: {missing}"
     )
 
 
@@ -204,10 +207,10 @@ def _runtime_failure_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, 
     return {gate_id: values.pop() for gate_id, values in registry.items()}
 
 
-def _tech_spec_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, int]]:
-    spec_source = (REPO_ROOT / "specs" / "vertex-tech-spec.md").read_text(encoding="utf-8")
+def _generated_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, int]]:
+    spec_source = SPEC_REFERENCE_SNAPSHOT.read_text(encoding="utf-8")
     section = re.search(
-        r"^### 14\.1 Gate Registry\s*$\n(?P<body>.*?)(?=^### 14\.2\b)",
+        r"^## Runtime Quality Gates\s*$\n(?P<body>.*?)(?=^## Contract-Only Quality Gates\b)",
         spec_source,
         flags=re.MULTILINE | re.DOTALL,
     )
@@ -233,7 +236,7 @@ def test_tech_spec_gate_table_matches_runtime_registry() -> None:
         "QG-23",
     }
 
-    assert _tech_spec_gate_registry(gate_ids) == _runtime_failure_gate_registry(gate_ids)
+    assert _generated_gate_registry(gate_ids) == _runtime_failure_gate_registry(gate_ids)
 
 
 def test_gate_scan_ignores_ids_outside_gate_calls() -> None:

@@ -3,8 +3,9 @@
 Generated from `src/core/quality_gates/gate_registry.py` and typed config models.
 Do not edit manually. Regenerate with `python scripts/generate_spec_references.py`.
 
-CLI exit-code semantics are intentionally absent until E-4 freezes
-`tests/contracts/cli_reference_snapshot.md` as the final exit-code authority.
+## CLI Exit-Code Authority
+
+Numeric CLI command semantics are owned by `tests/contracts/cli_reference_snapshot.md`, generated from the live Typer command tree by `scripts/generate_cli_reference.py`. This snapshot does not duplicate command exits; canonical specs cite that generated authority instead.
 
 ## Runtime Quality Gates
 
