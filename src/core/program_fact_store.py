@@ -1343,7 +1343,7 @@ def persist_program_fact_snapshot(
                 privacy_classification=fact.privacy_classification,
                 accepted_by=accepted_by if accepted_by is not None else fact.accepted_by,
                 write_authority=fact.write_authority,
-                gather_run_id=gather_run_id if gather_run_id is not None else fact.gather_run_id,
+                gather_run_id=fact.gather_run_id,
             ),
             recorded_at=write_recorded_at,
         ))
