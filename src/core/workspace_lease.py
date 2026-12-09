@@ -51,6 +51,9 @@ _capture_state = local()
 @contextmanager
 def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
     """Exclude cooperating access for these resources until the scope exits."""
+    if getattr(_capture_state, "suppress_fence_writes", False):
+        yield
+        return
     if database_read_snapshot_active():
         yield
         return
@@ -81,6 +84,16 @@ def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
             yield
         finally:
             _capture_state.resources = held
+
+
+@contextmanager
+def suppress_capture_fence_writes() -> Iterator[None]:
+    previous = getattr(_capture_state, "suppress_fence_writes", False)
+    _capture_state.suppress_fence_writes = True
+    try:
+        yield
+    finally:
+        _capture_state.suppress_fence_writes = previous
 
 # A gather may legitimately include several bounded remote-source calls. Keep
 # the lease alive well before the default five-minute TTL, while still leaving
