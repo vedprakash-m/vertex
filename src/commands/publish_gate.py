@@ -8,7 +8,7 @@ from pathlib import Path
 
 import typer
 
-from src.commands.confirm import ConfirmResult, confirm_issue
+from src.commands.confirm import ConfirmResult, _preflight_confirm_workspace, confirm_issue
 from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
 from src.core.config_loader import REPORTS_ROOT
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT
@@ -77,7 +77,8 @@ def publish_gate_command(
     force: bool = typer.Option(False, "--force", help="Override forceable publish-gate failures while keeping hard blocks enforced."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
 ) -> None:
-    archive_index = read_archive_index(edition, archive_root=ARCHIVE_ROOT)
+    programs_root, reports_root, archive_root = _preflight_confirm_workspace()
+    archive_index = read_archive_index(edition, archive_root=archive_root)
     resolved_issue = issue if issue is not None else _next_issue_number(archive_index)
 
     result = confirm_issue(
@@ -85,15 +86,15 @@ def publish_gate_command(
         issue_number=resolved_issue,
         dry_run=True,
         force=force,
-        reports_root=REPORTS_ROOT,
-        archive_root=ARCHIVE_ROOT,
-        programs_root=PROGRAMS_ROOT,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
     )
 
     persona_failures, persona_warnings = _load_persona_signal_failures(
         edition=edition,
         issue=resolved_issue,
-        programs_root=PROGRAMS_ROOT,
+        programs_root=programs_root,
     )
 
     all_failures = result.failures + persona_failures
