@@ -126,6 +126,31 @@ def test_ordinary_nudge_draft_ignores_unrelated_solicitation_log_corruption(tmp_
     assert result.exit_code == 0, result.output + repr(result.exception)
 
 
+def test_bound_packet_rejects_external_database_but_allows_read_snapshot(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from cli import app
+    from src.core._db import database_read_snapshot
+    from src.core.context_gap_solicitation import validate_solicitation_draft
+
+    programs, fingerprint = _workspace(tmp_path)
+    external_db = tmp_path.parent / f"{tmp_path.name}-external-db"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(external_db))
+    before = _files(tmp_path)
+    preview = CliRunner().invoke(app, _args(programs, fingerprint) + ["--dry-run"])
+    assert preview.exit_code == 0, preview.output + repr(preview.exception)
+    assert _files(tmp_path) == before
+
+    generated = CliRunner().invoke(app, _args(programs, fingerprint))
+    assert generated.exit_code == 0, generated.output + repr(generated.exception)
+    draft = next((programs / "sample" / "nudge" / "drafts").glob("*.eml"))
+    approval = _nudge(programs, "--approve-draft", draft)
+    assert approval.exit_code == 2, approval.output + repr(approval.exception)
+    assert "audit storage leaves" in approval.output
+    with database_read_snapshot():
+        assert validate_solicitation_draft("sample", draft, programs_root=programs) is True
+
+
 @pytest.mark.parametrize("mode", ["--approve-draft", "--mark-sent"])
 def test_nudge_draft_reference_cannot_leave_selected_directory(tmp_path: Path, mode: str) -> None:
     from cli import app

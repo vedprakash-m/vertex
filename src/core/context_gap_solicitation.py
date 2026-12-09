@@ -21,6 +21,7 @@ from uuid import uuid4
 import portalocker
 import yaml
 
+from src.core._db import database_read_snapshot_active
 from src.core.context_gap_store import ContextGapRecord, RankedGap, _gap_path, rank_context_gaps
 from src.core.edition_resolver import PROGRAMS_ROOT, get_nudge_paths
 from src.core.eml_writer import build_eml_bytes, write_eml_atomic
@@ -335,11 +336,16 @@ def validate_solicitation_draft(program_id: str, draft: Path, *, programs_root: 
         marker = str(message.get("X-Vertex-Solicitation", ""))
         if not draft.stem.startswith(_PACKET_PREFIX) and not marker:
             return False
-        canonical_db = programs_root.parent / "vertex-db"
-        if canonical_db.exists() and not canonical_db.resolve().is_relative_to(
-            programs_root.parent.resolve()
-        ):
-            raise ContextGapSolicitationError("Solicitation audit storage leaves the selected workspace.")
+        if not database_read_snapshot_active():
+            from src.core.program_fact_store import _resolve_fact_db_root
+            from src.core.reality_store import get_program_reality_db_path
+
+            db = get_program_reality_db_path(program_id, db_root=_resolve_fact_db_root(programs_root))
+            if any(
+                not path.resolve().is_relative_to(programs_root.parent.resolve())
+                for path in (db, *(db.with_name(db.name + suffix) for suffix in ("-wal", "-shm", "-journal")))
+            ):
+                raise ContextGapSolicitationError("Solicitation audit storage leaves the selected workspace.")
         records = _read_records(program / "_feedback" / "context_gap_solicitations.jsonl")
         associated = [row for row in records if row.get("solicitation_id") == draft.stem]
         if len(associated) != 1 or marker != draft.stem:
