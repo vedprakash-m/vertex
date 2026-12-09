@@ -95,6 +95,8 @@ def build_gather_channel_states(
         )
     )
     for uil_channel in UIL_CHANNEL_ENV_FLAGS:
+        if uil_channel == "ado":
+            continue
         if uil_channel not in states:
             states[uil_channel] = {}
         states[uil_channel].update(
