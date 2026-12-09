@@ -88,6 +88,12 @@ def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
 
 @contextmanager
 def suppress_capture_fence_writes() -> Iterator[None]:
+    """Run a live-state read preflight without creating a persistent lock.
+
+    This scope is for read-only validation only: the preflight is intentionally
+    unfenced, while actual mutations and blocked QG-8 dry-runs use their normal
+    transaction/snapshot boundaries.
+    """
     previous = getattr(_capture_state, "suppress_fence_writes", False)
     _capture_state.suppress_fence_writes = True
     try:
