@@ -53,12 +53,16 @@ def _audit_dir_fd_path(dir_fd: int) -> Path | None:
 def _protected_repo_path(path: object, *, dir_fd: object = None) -> Path | None:
     try:
         path_value = Path(os.fsdecode(path))  # type: ignore[arg-type]
-        if dir_fd is not None:
+        if (
+            not path_value.is_absolute()
+            and dir_fd is not None
+            and (not isinstance(dir_fd, int) or dir_fd >= 0)
+        ):
             if not isinstance(dir_fd, int):
-                return None
+                return _REPO_ROOT_RESOLVED / "programs"
             parent = _audit_dir_fd_path(dir_fd)
             if parent is None:
-                return None
+                return _REPO_ROOT_RESOLVED / "programs"
             path_value = parent / path_value
         resolved = path_value.resolve()
         relative = resolved.relative_to(_REPO_ROOT_RESOLVED)
