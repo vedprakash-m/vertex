@@ -33,6 +33,7 @@ Restore or extend tooling only through a current, reviewed feature or maintenanc
 | `scripts/classify_workstream_id_consumers.py` | On-demand | Diagnostic inventory of workstream-ID call sites. |
 | `scripts/debt_baseline.py` | On-demand | Generates or checks debt-baseline evidence. |
 | `scripts/derive_code_completion.py` | On-demand | Derives code-completion evidence for operator or governance review. |
+| `scripts/derive_l2_traceability.py` | On-demand | Derives L-2 requirement and scenario traceability plus launch-manifest evidence. |
 | `scripts/derive_operational_completion.py` | On-demand | Derives the operational-completion view used by governance tooling. |
 | `scripts/derive_relo_progress.py` | On-demand | Derives RELO release-progress evidence. |
 | `scripts/derive_spec_counts.py` | Active | Canonical live-tree count source referenced by canonical specs and spec checks. |
