@@ -1217,6 +1217,20 @@ def test_condensed_teams_omits_executive_summary() -> None:
     )
 
 
+def test_blocked_manifest_marks_html_and_teams_previews() -> None:
+    original = _render_context()
+    manifest = replace(original.manifest, qg_results={"QG-8": False})
+    context = replace(original, manifest=manifest)
+
+    html = HTMLRenderer("acme_weekly").render(context)
+    teams = TeamsRenderer("acme_weekly").render(context)
+
+    assert "[BLOCKED DRAFT]" in html
+    assert "QG-8" in html
+    assert "[BLOCKED DRAFT]" in teams
+    assert "QG-8" in teams
+
+
 @pytest.mark.parametrize(
     ("citation_count", "expected", "unexpected"),
     (
