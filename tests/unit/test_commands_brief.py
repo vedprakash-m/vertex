@@ -25,7 +25,6 @@ from src.core.catchup_scan import WatchPollResult
 from src.core.catchup_state_store import CatchupState, write_catchup_state
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.claim_tracker import append_claim_entry, append_decision_ask, load_open_decision_asks
-from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.feedback.calibration_router import write_forecast_calibration
 from src.core.feedback.salience_modeler import refresh_author_salience
 from src.core.incident_journal_store import append_incident_entry
@@ -820,7 +819,6 @@ def test_brief_command_approve_decision_ask_nudge_applies_and_renders_updated_br
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
             editorial_rules=EditorialRules(
                 "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
@@ -890,7 +888,6 @@ def test_brief_command_approve_incident_linked_decision_ask_nudge_carries_incide
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
             editorial_rules=EditorialRules(
                 "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
@@ -949,7 +946,6 @@ def test_brief_command_approve_incident_linked_decision_ask_nudge_records_incide
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
             editorial_rules=EditorialRules(
                 "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
