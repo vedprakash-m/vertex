@@ -28,7 +28,6 @@ from src.core.exceptions import StateError
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
 from src.core.manual_registry_diff import read_registry_baseline
 from src.core.nudge_models import NUDGE_STATE_LOCK_TIMEOUT_SECONDS, ResolvedRecipient
-from src.core.reality_store import get_program_reality_db_path
 from src.core.workspace_paths import is_bare_identifier
 
 _DEFAULT_COOLDOWN_DAYS = 14  # matches INV-14's nudge cooldown convention
@@ -336,12 +335,9 @@ def validate_solicitation_draft(program_id: str, draft: Path, *, programs_root: 
         marker = str(message.get("X-Vertex-Solicitation", ""))
         if not draft.stem.startswith(_PACKET_PREFIX) and not marker:
             return False
-        from src.core.program_fact_store import _resolve_fact_db_root
-
-        db = get_program_reality_db_path(program_id, db_root=_resolve_fact_db_root(programs_root))
-        if any(
-            not path.resolve().is_relative_to(programs_root.parent.resolve())
-            for path in (db, *(db.with_name(db.name + suffix) for suffix in ("-wal", "-shm", "-journal")))
+        canonical_db = programs_root.parent / "vertex-db"
+        if canonical_db.exists() and not canonical_db.resolve().is_relative_to(
+            programs_root.parent.resolve()
         ):
             raise ContextGapSolicitationError("Solicitation audit storage leaves the selected workspace.")
         records = _read_records(program / "_feedback" / "context_gap_solicitations.jsonl")

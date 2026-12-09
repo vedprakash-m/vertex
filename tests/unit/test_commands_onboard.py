@@ -869,7 +869,7 @@ def test_synthetic_onboard_context_solicitation_and_stale_reply(monkeypatch, tmp
         encoding="utf-8",
     )
     original_registry = registry.read_bytes()
-    detected = runner.invoke(app, doctor_args)
+    detected = runner.invoke(app, doctor_args + ["--record"])
     detected_payload = json.loads(detected.output)
     assert detected.exit_code == (
         3 if detected_payload["failures"] else 2 if detected_payload["warnings"] else 0
