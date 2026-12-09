@@ -408,14 +408,15 @@ def test_workstream_synthesizer_oversized_request_discarded_before_calling_the_p
     # payload before ever invoking the frontier provider (avoids paying for
     # a call the schema gateway will discard anyway).
     client = _FakeAIClient(_VALID_PAYLOAD_TEXT)
+    # Keep each Signal valid; exceed the gateway's 1000-item array bound.
+    signals = tuple(_signal(f"sig-{index}", text="x") for index in range(1001))
 
     with pytest.raises(SynthesizerError, match="AISchemaGateway rejected the outbound request"):
         WorkstreamSynthesizer(client=client).generate(
             program=_program(),
             workstream=_workstream(),
-            signals=(_signal("sig-1", text="x" * 200_001),),
+            signals=signals,
             drift_patterns=(),
             programs_root=tmp_path,
         )
-
     assert client.calls == 0
