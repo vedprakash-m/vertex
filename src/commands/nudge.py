@@ -2290,14 +2290,11 @@ def _build_leadership_rollup(
 
 
 def _hygiene_template_environment(templates_root: Path) -> Environment:
-    environment = Environment(
+    return configure_jinja_environment(Environment(
         loader=FileSystemLoader(str(templates_root)),
-        undefined=StrictUndefined,
-        autoescape=select_autoescape(enabled_extensions=("html", "xml", "j2"), default_for_string=True),
-        trim_blocks=True,
-        lstrip_blocks=True,
-    )
-    return configure_jinja_environment(environment)
+        undefined=StrictUndefined, autoescape=select_autoescape(enabled_extensions=("html", "xml", "j2"), default_for_string=True),
+        trim_blocks=True, lstrip_blocks=True,
+    ))
 
 
 def _render_full_hygiene_html(
