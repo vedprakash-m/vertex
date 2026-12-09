@@ -724,6 +724,8 @@ def _should_snapshot_readonly_invocation(
     ctx: typer.Context,
     argv: list[str],
 ) -> bool:
+    if ctx.invoked_subcommand == "context" and argv[:2] == ["context", "extract"]:
+        return False
     if "--dry-run" in argv:
         return True
     if ctx.invoked_subcommand == "freshness":
