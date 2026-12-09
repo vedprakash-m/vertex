@@ -26,6 +26,16 @@ def test_process_generated_text_rejects_injection_output() -> None:
         )
 
 
+def test_narrative_pipeline_fails_closed_without_allowed_evidence() -> None:
+    result = process_generated_text(
+        "A source-grounded update without ADO evidence.",
+        allowed_items=(),
+    )
+
+    assert result.text == ""
+    assert result.cited_work_item_ids == ()
+
+
 def _item(work_item_id: int, title: str) -> WorkItem:
     return WorkItem(
         id=work_item_id,

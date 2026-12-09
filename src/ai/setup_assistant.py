@@ -279,9 +279,15 @@ def _parse_ai_workstreams(payload: object) -> list[SuggestedWorkstream]:
         desc = item.get("description", "")
         rationale = item.get("rationale", "")
         # Run AI-generated user-visible text through the shared safety pipeline.
-        safe_name = process_generated_text(name.strip()).text
-        safe_desc = process_generated_text(desc.strip() if isinstance(desc, str) else "").text
-        safe_rationale = process_generated_text(rationale.strip() if isinstance(rationale, str) else "").text
+        safe_name = process_generated_text(name.strip(), allowed_items=None).text
+        safe_desc = process_generated_text(
+            desc.strip() if isinstance(desc, str) else "",
+            allowed_items=None,
+        ).text
+        safe_rationale = process_generated_text(
+            rationale.strip() if isinstance(rationale, str) else "",
+            allowed_items=None,
+        ).text
         if not safe_name:
             continue
         result.append(SuggestedWorkstream(

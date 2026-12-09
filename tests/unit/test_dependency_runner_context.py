@@ -38,8 +38,8 @@ class _Client:
     ) -> Any:
         self.calls.append((system, user))
         return parser({
-            "next_proving_event": "Review the dependency contract at the next checkpoint.",
-            "blast_radius_narrative": "The downstream delivery depends on the upstream contract.",
+            "next_proving_event": "Review the dependency contract at the next checkpoint [#501].",
+            "blast_radius_narrative": "The downstream delivery depends on the upstream contract [#501].",
             "evidence_refs": list(self.refs),
         })
 
@@ -50,9 +50,12 @@ class _Client:
 def _request() -> DependencyBlastRadiusRequest:
     return DependencyBlastRadiusRequest(
         program_id="demo", dependency_id="dependency-1",
-        from_summary="upstream-context-marker", to_summary="downstream-context-marker",
-        risk_if_broken="risk-context-marker", current_status="status-context-marker",
-        evidence_refs=("evidence-1",), evidence_texts=("evidence-context-marker",),
+        from_summary="upstream-context-marker WI:501",
+        to_summary="downstream-context-marker WI:501",
+        risk_if_broken="risk-context-marker WI:501",
+        current_status="status-context-marker WI:501",
+        evidence_refs=("evidence-1",),
+        evidence_texts=("evidence-context-marker WI:501",),
     )
 
 

@@ -409,7 +409,7 @@ def _plan_kb_update_with_ai(
                     prompt_version=_KB_UPDATE_PROMPT_VERSION,
                 )
             ).strip()
-            process_generated_text(raw_text)
+            process_generated_text(raw_text, allowed_items=None)
             payload = json.loads(raw_text)
             if not isinstance(payload, dict):
                 raise ValueError("KB update planner response payload must be an object.")

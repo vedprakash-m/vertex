@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from src.core.models import WorkItem
 from src.core.verbosity_enforcer import split_sentences
 
 
-_CITATION_PATTERN = re.compile(r"\[#(\d+)\]")
+_CITATION_PATTERN = re.compile(
+    r"(?:\[#|WI:|WI-|ADO\s*#|ADO-)(\d+)\]?",
+    re.IGNORECASE,
+)
 _TRAILING_PUNCTUATION = re.compile(r"([.!?]+)$")
 _NON_WORD_PATTERN = re.compile(r"[^a-z0-9]+")
-
-
 class GroundingError(Exception):
     """Raised when AI-generated text cites work items outside the allowed set."""
 
@@ -25,6 +27,15 @@ class GroundedSentence:
 
 
 @dataclass(frozen=True, slots=True)
+class GroundingEvidence:
+    id: int
+    text: str
+
+
+GroundingInput: TypeAlias = WorkItem | GroundingEvidence
+
+
+@dataclass(frozen=True, slots=True)
 class GroundingResult:
     grounded_text: str
     removed_claims: tuple[str, ...]
@@ -34,7 +45,7 @@ class GroundingResult:
 
 def ground_text(
     text: str,
-    allowed_items: tuple[WorkItem, ...] | list[WorkItem],
+    allowed_items: Sequence[GroundingInput],
 ) -> GroundingResult:
     items = tuple(allowed_items)
     allowed_ids = {item.id for item in items}
@@ -89,23 +100,58 @@ def ground_text(
     )
 
 
-def _match_work_item(sentence: str, allowed_items: tuple[WorkItem, ...]) -> int | None:
+def _match_work_item(
+    sentence: str,
+    allowed_items: tuple[GroundingInput, ...],
+) -> int | None:
     normalized_sentence = _normalize_text(sentence)
     if not normalized_sentence:
         return None
 
     matches: list[int] = []
     for item in allowed_items:
-        if _matches_text(normalized_sentence, item.title):
-            matches.append(item.id)
-            continue
-        if any(_matches_text(normalized_sentence, comment.text) for comment in item.comments):
+        if any(
+            _matches_text(normalized_sentence, source_text)
+            for source_text in _source_texts(item)
+        ):
             matches.append(item.id)
 
     unique_matches = tuple(dict.fromkeys(matches))
     if len(unique_matches) != 1:
         return None
     return unique_matches[0]
+
+
+def grounding_evidence_from_refs(
+    evidence_refs: Iterable[str],
+    evidence_texts: Iterable[str],
+) -> tuple[GroundingEvidence, ...]:
+    """Build ADO-grounded evidence from paired refs and retained source text."""
+    paired_texts = tuple(evidence_texts)
+    grouped: dict[int, list[str]] = {}
+    for index, ref in enumerate(evidence_refs):
+        source_text = paired_texts[index] if index < len(paired_texts) else str(ref)
+        source_text = str(source_text).strip()
+        for reference in (str(ref), source_text):
+            for work_item_id in _CITATION_PATTERN.findall(reference):
+                grouped.setdefault(int(work_item_id), []).append(source_text)
+    return tuple(
+        GroundingEvidence(
+            id=work_item_id,
+            text=" ".join(dict.fromkeys(
+                fragment for fragment in fragments if fragment
+            )),
+        )
+        for work_item_id, fragments in sorted(grouped.items())
+    )
+
+
+def grounding_evidence_from_texts(
+    evidence_texts: Iterable[str],
+) -> tuple[GroundingEvidence, ...]:
+    """Build grounding evidence from retained text containing ADO citations."""
+    texts = tuple(str(text).strip() for text in evidence_texts if str(text).strip())
+    return grounding_evidence_from_refs(texts, texts)
 
 
 def _matches_text(normalized_sentence: str, candidate_text: str) -> bool:
@@ -128,3 +174,9 @@ def _normalize_text(text: str) -> str:
     lowered = text.lower().strip()
     collapsed = _NON_WORD_PATTERN.sub(" ", lowered)
     return " ".join(fragment for fragment in collapsed.split() if fragment)
+
+
+def _source_texts(item: GroundingInput) -> tuple[str, ...]:
+    if isinstance(item, GroundingEvidence):
+        return (item.text,)
+    return (item.title, *(comment.text for comment in item.comments))

@@ -40,9 +40,9 @@ class _FakeClient:
 def _request(items: tuple[SynthesisInputItem, ...] | None = None) -> ProgramSynthesisRequest:
     if items is None:
         items = (
-            SynthesisInputItem(category="strategic_risk", item_id="risk-1", summary="Vendor delay."),
-            SynthesisInputItem(category="kusto_slo_breach", item_id="sig-1", summary="Safety pass rate breach."),
-            SynthesisInputItem(category="critical_path_milestone", item_id="ms-1", summary="Milestone at risk."),
+            SynthesisInputItem(category="strategic_risk", item_id="risk-1", summary="Vendor delay [WI:404]."),
+            SynthesisInputItem(category="kusto_slo_breach", item_id="sig-1", summary="Safety pass rate breach [WI:404]."),
+            SynthesisInputItem(category="critical_path_milestone", item_id="ms-1", summary="Milestone at risk [WI:404]."),
         )
     return ProgramSynthesisRequest(program_id="samplealpha", as_of=_AS_OF, items=items)
 
@@ -52,19 +52,19 @@ def _valid_response() -> dict[str, Any]:
         "candidates": [
             {
                 "item_id": "risk-1",
-                "reason": "Vendor delay threatens Q3.",
+                "reason": "Vendor delay threatens Q3 [#404].",
                 "evidence_refs": ["risk-1"],
                 "urgency": "high",
-                "decision_or_action_needed": "Escalate to vendor management.",
+                "decision_or_action_needed": "Escalate to vendor management [#404].",
                 "owner": "alex",
                 "confidence": "high",
             },
             {
                 "item_id": "sig-1",
-                "reason": "Safety metric breaching SLO.",
+                "reason": "Safety metric breaching SLO [#404].",
                 "evidence_refs": ["sig-1"],
                 "urgency": "medium",
-                "decision_or_action_needed": "Review safety dashboard.",
+                "decision_or_action_needed": "Review safety dashboard [#404].",
                 "owner": None,
                 "confidence": "medium",
             },

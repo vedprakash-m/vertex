@@ -359,7 +359,7 @@ def _optional_string(value: Any) -> str | None:
     if not stripped:
         return None
     try:
-        processed = process_generated_text(stripped)
+        processed = process_generated_text(stripped, allowed_items=None)
     except AIPipelineError as error:
         raise BackfillExtractorError(f"Generated text rejected by safety pipeline: {error}") from error
     return processed.text or None

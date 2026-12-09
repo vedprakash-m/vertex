@@ -8,6 +8,7 @@ from typing import Any, cast
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
+from src.ai.grounding import GroundingInput, grounding_evidence_from_refs
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
 from src.core.anticipation_detector import detect_anticipated_questions
@@ -135,8 +136,13 @@ def anticipate_questions_via_runner(
             raise ValueError(f"Anticipation finding reader is not in provided readers: {finding.reader}")
         question_text = finding.question_seed
         response_text = finding.suggested_response_seed
-        if active_provider is not None and prompt_template is not None:
-            active_client = active_provider
+        allowed_items = grounding_evidence_from_refs(
+            finding.evidence,
+            finding.evidence,
+        )
+        finding_provider = active_provider if allowed_items else None
+        if finding_provider is not None and prompt_template is not None:
+            active_client = finding_provider
             user_prompt = prompt_template.format(
                 reader=finding.reader,
                 question_seed=finding.question_seed,
@@ -151,7 +157,10 @@ def anticipate_questions_via_runner(
             }
 
             def _validate_pair(raw: dict[str, Any]) -> tuple[str, str] | None:
-                q_text, r_text = _parse_ai_rendered_question(raw)
+                q_text, r_text = _parse_ai_rendered_question(
+                    raw,
+                    allowed_items=allowed_items,
+                )
                 sem_findings = _validate_semantics(q_text, r_text)
                 if sem_findings:
                     raise ValueError("; ".join(sem_findings))
@@ -253,7 +262,11 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
     return "unknown"
 
 
-def _parse_ai_rendered_question(payload: dict[str, object]) -> tuple[str, str]:
+def _parse_ai_rendered_question(
+    payload: dict[str, object],
+    *,
+    allowed_items: tuple[GroundingInput, ...] = (),
+) -> tuple[str, str]:
     if not isinstance(payload, dict):
         raise ValueError("Anticipation payload must be an object.")
     question_value = payload.get("question")
@@ -262,8 +275,8 @@ def _parse_ai_rendered_question(payload: dict[str, object]) -> tuple[str, str]:
     response_value = payload.get("suggested_response")
     if not isinstance(response_value, str):
         raise ValueError("Anticipation payload must include suggested_response as a string.")
-    question_text = _sanitize(question_value)
-    response_text = _sanitize(response_value)
+    question_text = _sanitize(question_value, allowed_items=allowed_items)
+    response_text = _sanitize(response_value, allowed_items=allowed_items)
     if not question_text:
         raise ValueError("Anticipation payload question must be non-empty.")
     if not response_text:
@@ -271,8 +284,12 @@ def _parse_ai_rendered_question(payload: dict[str, object]) -> tuple[str, str]:
     return question_text, response_text
 
 
-def _sanitize(text: str) -> str:
-    processed = process_generated_text(text)
+def _sanitize(
+    text: str,
+    *,
+    allowed_items: tuple[GroundingInput, ...],
+) -> str:
+    processed = process_generated_text(text, allowed_items=allowed_items)
     return processed.text.strip()
 
 

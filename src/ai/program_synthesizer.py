@@ -22,6 +22,7 @@ from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai.grounding import GroundingInput, grounding_evidence_from_refs
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
@@ -442,7 +443,11 @@ def _build_user_prompt(request: ProgramSynthesisRequest) -> str:
     return "\n".join(parts)
 
 
-def _process_text_list(raw: object) -> tuple[str, ...]:
+def _process_text_list(
+    raw: object,
+    *,
+    allowed_items: tuple[GroundingInput, ...],
+) -> tuple[str, ...]:
     if not isinstance(raw, list):
         return ()
     processed: list[str] = []
@@ -450,7 +455,7 @@ def _process_text_list(raw: object) -> tuple[str, ...]:
         text = str(entry).strip()
         if not text:
             continue
-        result = process_generated_text(text)
+        result = process_generated_text(text, allowed_items=allowed_items)
         if result.text:
             processed.append(result.text)
     return tuple(processed)
@@ -460,18 +465,42 @@ def _parse_synthesis(
     raw: dict[str, Any], *, request: ProgramSynthesisRequest, ai_run_id: str
 ) -> ProgramSynthesis | None:
     try:
+        allowed_items = _request_grounding_items(request)
         through_line_raw = str(raw.get("through_line", "")).strip()
-        through_line = process_generated_text(through_line_raw).text if through_line_raw else ""
-        long_poles = _process_text_list(raw.get("long_poles", []))
-        facts = _process_text_list(raw.get("facts", []))
-        inferences = _process_text_list(raw.get("inferences", []))
+        through_line = (
+            process_generated_text(
+                through_line_raw,
+                allowed_items=allowed_items,
+            ).text
+            if through_line_raw
+            else ""
+        )
+        long_poles = _process_text_list(
+            raw.get("long_poles", []),
+            allowed_items=allowed_items,
+        )
+        facts = _process_text_list(
+            raw.get("facts", []),
+            allowed_items=allowed_items,
+        )
+        inferences = _process_text_list(
+            raw.get("inferences", []),
+            allowed_items=allowed_items,
+        )
 
         recommendations: list[ProgramSynthesisRecommendation] = []
         for entry in raw.get("recommendations", []) if isinstance(raw.get("recommendations"), list) else ():
             if not isinstance(entry, dict):
                 continue
             text_raw = str(entry.get("text", "")).strip()
-            text = process_generated_text(text_raw).text if text_raw else ""
+            text = (
+                process_generated_text(
+                    text_raw,
+                    allowed_items=allowed_items,
+                ).text
+                if text_raw
+                else ""
+            )
             evidence_refs_raw = entry.get("evidence_refs", [])
             if not isinstance(evidence_refs_raw, list) or any(
                 not isinstance(ref, str) for ref in evidence_refs_raw
@@ -497,6 +526,18 @@ def _parse_synthesis(
         prompt_version=PROMPT_VERSION,
         source_item_count=len(request.items),
     )
+
+
+def _request_grounding_items(
+    request: ProgramSynthesisRequest,
+) -> tuple[GroundingInput, ...]:
+    refs: list[str] = []
+    texts: list[str] = []
+    for item in request.items:
+        item_refs = (item.item_id, *item.evidence_refs, item.summary)
+        refs.extend(item_refs)
+        texts.extend((item.summary,) * len(item_refs))
+    return grounding_evidence_from_refs(refs, texts)
 
 
 def _resolve_model_deployment(client: LLMProvider) -> str:

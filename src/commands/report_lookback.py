@@ -29,6 +29,7 @@ from src.core.claim_tracker import assess_claim_entries, load_claim_entries, loa
 from src.core.incident_learning_synthesizer import build_incident_class_patterns, build_incident_ref_patterns
 from src.core.models_v2 import IncidentEntry
 from src.ai._pipeline import process_generated_text
+from src.ai.grounding import GroundingEvidence
 from src.core.incident_journal_store import read_incident_entries
 from src.core.jinja_filters import risk_label
 from src.core.models import AttributionTier, Confidence, ConfirmedDimension, DeltaKind, DimensionRisk, EvidencePacket, RiskLevel, ScorecardDelta, ScorecardEvidencePacket, Snapshot, SnapshotItem, WorkItem
@@ -547,6 +548,12 @@ def _build_lookback_ai_retrospective_rows(
     if not retrospective_intelligence.rows or not snapshots:
         return ()
 
+    evidence_by_id = {
+        item.id: GroundingEvidence(id=item.id, text=item.title)
+        for snapshot in snapshots
+        for item in snapshot.items
+    }
+    allowed_items = tuple(evidence_by_id[item_id] for item_id in sorted(evidence_by_id))
     issue_window = f"{snapshots[0].issue_number:03d}-{snapshots[-1].issue_number:03d}"
     user_lines = [
         f"Issue window: {issue_window}",
@@ -569,6 +576,7 @@ def _build_lookback_ai_retrospective_rows(
     )
     user_lines.append(
         "Return up to 3 grounded synthesis insights that connect multiple evidence rows. "
+        "Every title and detail sentence must cite at least one allowed work item as [#<id>]. "
         "Do not invent facts, people, workstreams, issue numbers, or causes not present above."
     )
 
@@ -586,9 +594,18 @@ def _build_lookback_ai_retrospective_rows(
             if not title or not detail:
                 continue
             category = str(raw_insight.get("category") or "AI synthesis").strip() or "AI synthesis"
-            safe_category = process_generated_text(category).text
-            safe_title = process_generated_text(title).text
-            safe_detail = process_generated_text(detail).text
+            safe_category = process_generated_text(
+                category,
+                allowed_items=allowed_items,
+            ).text
+            safe_title = process_generated_text(
+                title,
+                allowed_items=allowed_items,
+            ).text
+            safe_detail = process_generated_text(
+                detail,
+                allowed_items=allowed_items,
+            ).text
             if not safe_title or not safe_detail:
                 continue
             rows.append(

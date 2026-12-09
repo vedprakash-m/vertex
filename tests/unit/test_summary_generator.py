@@ -113,7 +113,10 @@ def test_summary_generator_rejects_overlong_output(tmp_path: Path) -> None:
 
 
 def test_summary_generator_runs_safety_pipeline(tmp_path: Path) -> None:
-    client = _FakeAIClient("Deployment moved due to vendor follow-up. Contact foo@example.com.")
+    client = _FakeAIClient(
+        "Deployment moved after vendor follow-up WI:1234. "
+        "Contact foo@example.com WI:1234."
+    )
     generator = SummaryGenerator(client=client)
 
     result = generator.generate(
@@ -138,7 +141,10 @@ def test_summary_generator_runs_safety_pipeline(tmp_path: Path) -> None:
     )
 
     assert result is not None
-    assert result.text == "Deployment moved after vendor follow-up. Contact [PII-FILTERED-EMAIL]."
+    assert result.text == (
+        "Deployment moved after vendor follow-up WI:1234. "
+        "Contact [PII-FILTERED-EMAIL] WI:1234."
+    )
 
 
 def test_summary_generator_rejects_unknown_work_item_reference(tmp_path: Path) -> None:
@@ -297,7 +303,7 @@ def test_summary_generator_from_program_falls_back_to_backup_deployment_when_pri
             attempts.append(self.deployment)
             if self.deployment == "summary-primary":
                 raise AIClientError("primary deployment failed")
-            return parser({"text": "## Current State\nFallback summary text."})
+            return parser({"text": "## Current State\nFallback summary text WI:1234."})
 
     monkeypatch.setattr("src.ai.deployment_fallback.AIClient", _RuntimeAIClient)
 
@@ -338,7 +344,7 @@ def test_summary_generator_from_program_falls_back_to_backup_deployment_when_pri
     )
 
     assert result is not None
-    assert result.text == "## Current State\nFallback summary text."
+    assert result.text == "## Current State\nFallback summary text WI:1234."
     assert attempts == ["summary-primary", "summary-backup"]
 
 
@@ -368,7 +374,7 @@ def test_summary_generator_from_program_passes_trace_context_to_runtime_clients(
 
         def structured(self, system: str, user: str, *, parser, max_tokens: int = 800, prompt_version: str | None = None):
             del system, user, max_tokens, prompt_version
-            return parser({"text": "## Current State\nTrace-aware summary text."})
+            return parser({"text": "## Current State\nTrace-aware summary text WI:1234."})
 
     monkeypatch.setattr("src.ai.deployment_fallback.AIClient", _RuntimeAIClient)
 

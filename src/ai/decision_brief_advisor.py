@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
+from src.ai.grounding import GroundingInput, grounding_evidence_from_texts
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
@@ -120,6 +122,10 @@ def advise_on_decision_brief_via_runner(
     enriched_items: list[DecisionItem] = []
     for item in brief.items:
         user_prompt = _build_user_prompt(item, supplemental_context=supplemental_context)
+        allowed_items = _decision_grounding(
+            item,
+            supplemental_context=supplemental_context,
+        )
         request_payload: dict[str, Any] = {
             "program_id": program_id,
             "section_id": item.section_id,
@@ -159,7 +165,10 @@ def advise_on_decision_brief_via_runner(
                 deployment_fingerprint=_resolve_model_deployment(client),
                 validator_version=POLICY_VERSION,
                 invoke_provider=call_provider,
-                parse_and_validate=_parse_advice,
+                parse_and_validate=lambda raw: _parse_advice(
+                    raw,
+                    allowed_items=allowed_items,
+                ),
                 serialize_result=lambda _raw, val: {
                     "verdict": val.verdict,
                     "reasoning": val.reasoning,
@@ -308,7 +317,13 @@ def _advise_on_item_via_context_gateway(
             deployment_fingerprint=_resolve_model_deployment(client),
             validator_version=f"{POLICY_VERSION}:context-gateway",
             invoke_provider=call_provider,
-            parse_and_validate=_parse_advice_with_gateway,
+            parse_and_validate=lambda raw: _parse_advice_with_gateway(
+                raw,
+                allowed_items=_decision_grounding(
+                    item,
+                    supplemental_context=supplemental_context,
+                ),
+            ),
             serialize_result=lambda raw, _advice: dict(raw),
             error_factory=ValueError,
             raise_on_rejection=False,
@@ -322,8 +337,12 @@ def _advise_on_item_via_context_gateway(
         return None
 
 
-def _parse_advice_with_gateway(raw: dict[str, Any]) -> DecisionAdvice | None:
-    return _parse_advice(raw)
+def _parse_advice_with_gateway(
+    raw: dict[str, Any],
+    *,
+    allowed_items: Sequence[GroundingInput],
+) -> DecisionAdvice | None:
+    return _parse_advice(raw, allowed_items=allowed_items)
 
 
 def _build_evidence_spans(
@@ -452,7 +471,11 @@ def _build_user_prompt(item: DecisionItem, *, supplemental_context: tuple[str, .
     return "\n".join(parts)
 
 
-def _parse_advice(raw: dict[str, Any]) -> DecisionAdvice | None:
+def _parse_advice(
+    raw: dict[str, Any],
+    *,
+    allowed_items: Sequence[GroundingInput] | None = None,
+) -> DecisionAdvice | None:
     verdict = str(raw.get("verdict", "")).strip().upper()
     if verdict not in _VALID_VERDICTS:
         verdict = "DEFER"
@@ -460,7 +483,13 @@ def _parse_advice(raw: dict[str, Any]) -> DecisionAdvice | None:
     reasoning = ""
     if raw_reasoning:
         try:
-            reasoning = (process_generated_text(raw_reasoning).text or "")[:600]
+            reasoning = (
+                process_generated_text(
+                    raw_reasoning,
+                    allowed_items=allowed_items,
+                ).text
+                or ""
+            )[:600]
         except AIPipelineError:
             reasoning = ""
     raw_suggested = raw.get("suggested_text")
@@ -469,7 +498,10 @@ def _parse_advice(raw: dict[str, Any]) -> DecisionAdvice | None:
         candidate = str(raw_suggested).strip()
         if candidate and candidate.lower() not in {"null", "none", ""}:
             try:
-                processed = process_generated_text(candidate)
+                processed = process_generated_text(
+                    candidate,
+                    allowed_items=allowed_items,
+                )
                 suggested_text = processed.text or None
             except AIPipelineError:
                 suggested_text = None
@@ -479,6 +511,25 @@ def _parse_advice(raw: dict[str, Any]) -> DecisionAdvice | None:
         verdict=verdict,
         reasoning=reasoning,
         suggested_text=suggested_text,
+    )
+
+
+def _decision_grounding(
+    item: DecisionItem,
+    *,
+    supplemental_context: tuple[str, ...] = (),
+) -> tuple[GroundingInput, ...]:
+    return grounding_evidence_from_texts(
+        (
+            item.current_text,
+            item.proposed_text or "",
+            *item.evidence_delta_lines,
+            *(signal.text for signal in item.top_signals),
+            item.kpi_summary or "",
+            item.vitality_summary,
+            *item.stale_claims,
+            *supplemental_context,
+        )
     )
 
 
