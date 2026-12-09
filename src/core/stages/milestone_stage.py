@@ -126,7 +126,7 @@ class MilestoneStage:
             trajectory_store,
             trajectories,
         )
-        _emit_coverage_gap_findings(program_id, assessments, programs_root=ctx.programs_root)
+        if not ctx.dry_run: _emit_coverage_gap_findings(program_id, assessments, programs_root=ctx.programs_root)
         return replace(
             ctx,
             milestones=milestones,

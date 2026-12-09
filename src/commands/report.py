@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 """Top-level report command facade.
 
 Decomposition note (rev. 323 + 329, D-14 closure)
@@ -88,6 +89,7 @@ from src.commands.report_health import _compute_prior_risk_load
 from src.commands.report_health import _compute_risk_load
 from src.commands.report_health import _compute_trajectory
 from src.commands.report_health import _edition_label
+from src.core._db import database_read_snapshot
 from src.commands.report_health import _resolve_health_bluf
 from src.commands.report_health import _resolve_leadership_ask
 from src.commands.report_output import _to_jsonable
@@ -475,6 +477,8 @@ def report_command(
         raise typer.BadParameter("--ai-review cannot be combined with --stdout.")
     if dry_run and send_draft:
         raise typer.BadParameter("--send-draft cannot be combined with --dry-run.")
+    if dry_run and write_overrides:
+        raise typer.BadParameter("--write-overrides cannot be combined with --dry-run.")
     if offline and send_draft:
         raise typer.BadParameter("--offline cannot be combined with --send-draft.")
     if offline and as_of is not None:
@@ -495,7 +499,10 @@ def report_command(
         programs_root, reports_root, archive_root = _preflight_report_workspace()
     except typer.Exit as error:
         raise typer.Exit(code=3 if error.exit_code == 2 else error.exit_code) from error
-    load_result = load_bundle_with_mode(edition, reports_root=reports_root, programs_root=programs_root)
+    with database_read_snapshot() if dry_run else nullcontext():
+        load_result = load_bundle_with_mode(
+            edition, reports_root=reports_root, programs_root=programs_root
+        )
     if str(load_result.bundle.config.edition.type).strip().lower() == "nudge":
         raise typer.BadParameter("Use 'vertex nudge --program <id>' for type: nudge editions.")
     # Historical re-render guard: migrated KPI namespaces carry their own issue-77
@@ -563,34 +570,35 @@ def report_command(
     run_id = uuid.uuid4().hex
 
     try:
-        _maybe_auto_run_workiq_enrich(
-            edition_name=edition,
-            dry_run=dry_run,
-            offline=offline,
-            show_progress=not stdout,
-        )
-        artifacts = generate_report_draft(
-            edition_name=edition,
-            issue_number=issue,
-            reseed=reseed,
-            no_seed=no_seed,
-            dry_run=dry_run,
-            offline=offline,
-            diff_mode=diff_mode,
-            as_of=as_of,
-            edition_type_override=edition_type,
-            lookback_range=lookback_range,
-            section_filter_ids=section_filter_ids,
-            projector_preview=projector_preview,
-            reports_root=reports_root,
-            archive_root=archive_root,
-            programs_root=programs_root,
-            open_browser=not stdout and not no_open,
-            show_progress=not stdout,
-            trace_logger=trace_logger,
-            correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
-            use_structured_runner=use_structured_runner,
-        )
+        with database_read_snapshot() if dry_run else nullcontext():
+            _maybe_auto_run_workiq_enrich(
+                edition_name=edition,
+                dry_run=dry_run,
+                offline=offline,
+                show_progress=not stdout,
+            )
+            artifacts = generate_report_draft(
+                edition_name=edition,
+                issue_number=issue,
+                reseed=reseed,
+                no_seed=no_seed,
+                dry_run=dry_run,
+                offline=offline,
+                diff_mode=diff_mode,
+                as_of=as_of,
+                edition_type_override=edition_type,
+                lookback_range=lookback_range,
+                section_filter_ids=section_filter_ids,
+                projector_preview=projector_preview,
+                reports_root=reports_root,
+                archive_root=archive_root,
+                programs_root=programs_root,
+                open_browser=not stdout and not no_open,
+                show_progress=not stdout,
+                trace_logger=trace_logger,
+                correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
+                use_structured_runner=use_structured_runner,
+            )
     except QueryTimeoutError as error:
         typer.echo(str(error))
         raise typer.Exit(code=3)
@@ -680,7 +688,7 @@ def report_command(
         if no_ai:
             review_summary = "AI review suppressed by --no-ai."
         else:
-            bundle = load_bundle(edition, reports_root=reports_root, programs_root=programs_root)
+            bundle = load_result.bundle
             review_report, info_messages = review_draft(
                 report=artifacts.report,
                 draft_markdown=artifacts.markdown_body,
@@ -709,7 +717,7 @@ def report_command(
     if stdout:
         verbose_evidence = None
         if verbose:
-            bundle = load_bundle(edition, reports_root=reports_root, programs_root=programs_root)
+            bundle = load_result.bundle
             trusted_issue = load_trusted_baseline_issue(
                 edition, before_issue_number=artifacts.issue_number, programs_root=programs_root,
             )
@@ -762,7 +770,7 @@ def report_command(
         if artifacts.html_path is None:
             typer.echo("Draft email not sent because the draft has blocking render errors.")
         else:
-            bundle = load_bundle(edition, reports_root=reports_root, programs_root=programs_root)
+            bundle = load_result.bundle
             try:
                 for msg in format_communication_budget_observations(observe_report_email_communication_budget(bundle=bundle, edition_name=edition, top_items=artifacts.report.top_items if hasattr(artifacts.report, "top_items") else (), archive_root=archive_root, manifest_metadata=artifacts.manifest.metadata, now=artifacts.report.ado_data_as_of, enforce=True)):
                     typer.echo(msg)
@@ -861,35 +869,36 @@ def generate_report_draft(
     projector_preview: bool = False,
     use_structured_runner: bool = False,
 ) -> DraftArtifacts:
-    final_ctx = _execute_report_pipeline(
-        _build_stage_request_context(
-            edition_name=edition_name,
-            issue_number=issue_number,
-            reseed=reseed,
-            no_seed=no_seed,
-            dry_run=dry_run,
-            projector_preview=projector_preview,
-            offline=offline,
-            diff_mode=diff_mode,
-            as_of=as_of,
-            edition_type_override=edition_type_override,
-            lookback_range=lookback_range,
-            section_filter_ids=section_filter_ids,
-            reports_root=reports_root,
-            archive_root=archive_root,
-            programs_root=programs_root,
-            work_item_loader=work_item_loader,
-            kusto_query_executor=kusto_query_executor,
-            open_browser=open_browser,
-            correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
-            use_structured_runner=use_structured_runner,
-        ),
-        show_progress=show_progress,
-        trace_logger=trace_logger,
-    )
-    if final_ctx.artifacts is None:
-        raise RuntimeError("Report pipeline completed without draft artifacts.")
-    return final_ctx.artifacts
+    with database_read_snapshot() if dry_run else nullcontext():
+        final_ctx = _execute_report_pipeline(
+            _build_stage_request_context(
+                edition_name=edition_name,
+                issue_number=issue_number,
+                reseed=reseed,
+                no_seed=no_seed,
+                dry_run=dry_run,
+                projector_preview=projector_preview,
+                offline=offline,
+                diff_mode=diff_mode,
+                as_of=as_of,
+                edition_type_override=edition_type_override,
+                lookback_range=lookback_range,
+                section_filter_ids=section_filter_ids,
+                reports_root=reports_root,
+                archive_root=archive_root,
+                programs_root=programs_root,
+                work_item_loader=work_item_loader,
+                kusto_query_executor=kusto_query_executor,
+                open_browser=open_browser,
+                correlation_id=correlation_id, workflow_id=workflow_id, run_id=run_id,
+                use_structured_runner=use_structured_runner,
+            ),
+            show_progress=show_progress,
+            trace_logger=trace_logger,
+        )
+        if final_ctx.artifacts is None:
+            raise RuntimeError("Report pipeline completed without draft artifacts.")
+        return final_ctx.artifacts
 
 
 def generate_report_draft_v2(
@@ -1163,6 +1172,7 @@ class _LookbackStage:
                 archive_root=ctx.archive_root,
                 open_browser=ctx.open_browser,
                 offline=ctx.offline,
+                dry_run=ctx.dry_run,
                 gather_run_id=ctx.gather_run_id,
                 gather_run_hash=ctx.gather_run_hash,
                 programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
@@ -1217,6 +1227,7 @@ class _OutputStage:
                 generated_at=ctx.started_at,
                 db_root=db_root,
                 pin=ctx.fact_snapshot_pin,
+                dry_run=ctx.dry_run,
             )
         if ctx.resolved_v2 is not None:
             assert draft_program_id is not None
@@ -1230,6 +1241,7 @@ class _OutputStage:
                     generated_at=ctx.started_at,
                     db_root=db_root,
                     pin=ctx.fact_snapshot_pin,
+                    dry_run=ctx.dry_run,
                 )
                 if (ctx.gather_run_id, ctx.gather_run_hash) != (
                     validation_state.manifest.gather_run_id,

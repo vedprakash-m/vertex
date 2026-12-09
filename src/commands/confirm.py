@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import typer
 import yaml
+from src.core._db import database_read_snapshot
 from src.commands.confirm_stages.deserialization import deserialize_items as _deserialize_items
 from src.commands.confirm_stages.deserialization import deserialize_kusto_sections as _deserialize_kusto_sections, restore_chart_placements as _restore_chart_placements, restored_chart_gate_report as _restored_chart_gate_report
 from src.commands.confirm_stages.deserialization import parse_datetime_required as _parse_datetime_required
@@ -314,6 +315,36 @@ def confirm_issue(
     output_root: Path | None = None,
     programs_root: Path | None = None,
 ) -> ConfirmResult:
+    if dry_run:
+        return _confirm_issue_dry_run(locals())
+    return _confirm_issue_impl(**locals())
+
+
+def _confirm_issue_dry_run(
+    arguments: dict[str, Any],
+) -> ConfirmResult:
+    with database_read_snapshot():
+        return _confirm_issue_impl(**arguments)
+
+
+def _confirm_issue_impl(
+    edition_name: str,
+    issue_number: int,
+    dry_run: bool = False,
+    force: bool = False,
+    ack_forecast: bool = False,
+    ack_stale_approval: bool = False,
+    untrusted: bool = False,
+    untrusted_reason: str | None = None,
+    legacy_regex_extractor: bool = False,
+    post_weekly_summary_card: bool = False,
+    skip_ncfl: bool = False,
+    use_structured_runner: bool = False,
+    reports_root: Path | None = None,
+    archive_root: Path | None = None,
+    output_root: Path | None = None,
+    programs_root: Path | None = None,
+) -> ConfirmResult:
     programs_root, resolved_reports_root, resolved_archive_root = resolve_report_workspace_roots(
         programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None), reports_root, archive_root,
     )
@@ -347,6 +378,7 @@ def confirm_issue(
         _validate_weekly_summary_card_request(bundle=bundle, draft_state=draft_state)
     overrides_document = _load_confirm_overrides(
         edition_name, issue_number, bundle, resolved_reports_root, **artifact_root_kwargs,
+        allow_missing=dry_run,
     )
     artifacts = _build_confirm_artifacts(
         edition_name=edition_name,
@@ -358,6 +390,7 @@ def confirm_issue(
         archive_root=resolved_archive_root,
         programs_root=programs_root,
         draft_manifest=draft_manifest,
+        materialize_missing=not dry_run,
     )
 
     try:
@@ -956,6 +989,7 @@ def _build_confirm_artifacts(
     programs_root: Path | None = None,
     *,
     draft_manifest: ConfirmDraftManifest | None = None,
+    materialize_missing: bool = True,
 ) -> tuple[QualityGateReport, tuple[str, ...], Snapshot, RunManifest, str, str, ReportData, tuple[WorkstreamData, ...], Any]:
     started_at = datetime.now(timezone.utc)
     programs_root = programs_root if programs_root is not None else _CONFIRM_PROGRAMS_ROOT
@@ -1581,6 +1615,7 @@ def _build_confirm_artifacts(
             draft_manifest.run_evidence_snapshot.effective_family_modes
             if draft_manifest.run_evidence_snapshot is not None else None
         ),
+        materialize_missing=materialize_missing,
     )
     qg_report = combine_gate_reports(qg_report, qg_program_fact_drift)
     if program_id is not None:

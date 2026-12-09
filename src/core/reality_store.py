@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from src.core._db import ensure_table_columns as _ensure_table_columns, open_program_db
+from src.core._db import database_read_snapshot_path, ensure_table_columns as _ensure_table_columns, open_program_db
 from src.core.digest_cache import compute_digest_sha256, serialize_digest_model
 from src.core.workspace_paths import _resolve_programs_root
 from src.core.hypothesis_models import (
@@ -89,7 +89,9 @@ class RealityStore:
         db_root: Path | None = None,
     ) -> None:
         self._program_id = program_id.strip()
-        self._db_path = get_program_reality_db_path(self._program_id, home_root=home_root, db_root=db_root)
+        source_db_path = get_program_reality_db_path(self._program_id, home_root=home_root, db_root=db_root)
+        self._db_path = database_read_snapshot_path(source_db_path)
+        if self._db_path != source_db_path: self.initialize()
 
     @property
     def db_path(self) -> Path:

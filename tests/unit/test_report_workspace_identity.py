@@ -37,9 +37,14 @@ def _isolate_resolution(monkeypatch: pytest.MonkeyPatch) -> dict[str, Mock]:
         "_resolve_previous_snapshot": Mock(return_value=(None, None)),
         "delete_narratives_dir": Mock(),
         "delete_seedable_overrides": Mock(),
+        "preview_overrides_from_prior": Mock(),
         "seed_overrides_from_prior": Mock(),
         "ProgramFactStore": Mock(),
     }
+    dependencies["ProgramFactStore"].return_value.preview_snapshot_pin.return_value = (
+        Mock(),
+        SimpleNamespace(facts=()),
+    )
     for name, dependency in dependencies.items():
         monkeypatch.setattr(resolution_stage, name, dependency)
     return dependencies
@@ -182,31 +187,34 @@ def test_coherent_resolution_keeps_issue_baseline_and_reseed_behavior(
     assert resolved.trusted_baseline_issue_number == (None if baseline == "empty" else 3)
     assert resolved.resolved_v2 is typed_edition.return_value
     typed_edition.assert_called_once_with("weekly", programs_root=root)
-    dependencies["ProgramFactStore"].assert_called_once_with("alpha", db_root=tmp_path)
+    dependencies["ProgramFactStore"].assert_called_once_with(
+        "alpha", db_root=tmp_path / "vertex-db"
+    )
     fact_store = dependencies["ProgramFactStore"].return_value
-    fact_store.pin_snapshot.assert_called_once_with(
+    fact_store.preview_snapshot_pin.assert_called_once_with(
         metadata={"edition_name": "weekly", "issue_number": resolved.resolved_issue_number},
         created_at=timestamp,
     )
-    fact_store.load_pinned_snapshot.assert_called_once_with(fact_store.pin_snapshot.return_value.snapshot_id)
-    assert resolved.fact_snapshot_pin is fact_store.pin_snapshot.return_value
-    assert resolved.fact_snapshot is fact_store.load_pinned_snapshot.return_value
+    preview_pin, preview_snapshot = fact_store.preview_snapshot_pin.return_value
+    assert resolved.fact_snapshot_pin is preview_pin
+    assert resolved.fact_snapshot is preview_snapshot
+    fact_store.pin_snapshot.assert_not_called()
     dependencies["read_archive_index"].assert_called_once_with(
         "weekly", archive_root=ctx.archive_root, programs_root=root,
     )
     for name in ("delete_narratives_dir", "delete_seedable_overrides"):
-        dependencies[name].assert_called_once_with(
-            "weekly", resolved.resolved_issue_number, reports_root=ctx.reports_root, programs_root=root,
-        )
+        dependencies[name].assert_not_called()
     if baseline == "empty":
+        dependencies["preview_overrides_from_prior"].assert_not_called()
         dependencies["seed_overrides_from_prior"].assert_not_called()
         assert resolved.overrides_seeding is None
     else:
-        dependencies["seed_overrides_from_prior"].assert_called_once_with(
+        dependencies["preview_overrides_from_prior"].assert_called_once_with(
             "weekly", target_issue_number=4, source_issue_number=3,
             reports_root=ctx.reports_root, archive_root=ctx.archive_root, programs_root=root,
         )
-        assert resolved.overrides_seeding is dependencies["seed_overrides_from_prior"].return_value
+        dependencies["seed_overrides_from_prior"].assert_not_called()
+        assert resolved.overrides_seeding is dependencies["preview_overrides_from_prior"].return_value
     assert _files(tmp_path) == before
 
 
@@ -424,12 +432,23 @@ def test_report_command_runs_offline_dry_run_in_external_workspace(
     narrative_dir = get_narratives_dir(
         "acme_weekly", issue, reports_root, programs_root=programs_root,
     )
+    narrative_dir.mkdir(parents=True, exist_ok=True)
     (narrative_dir / "exec_summary.md").write_text("Synthetic offline summary.\n", encoding="utf-8")
-    overrides_path = get_overrides_path("acme_weekly", reports_root, issue_number=issue)
-    overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
+    seed_path = get_overrides_path(
+        "acme_weekly", reports_root, programs_root=programs_root
+    )
+    overrides_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+    overrides_payload["issue_number"] = issue
     for scorecard in overrides_payload["scorecards"].values():
         for dimension in scorecard.values():
             dimension["risk"] = "low"
+    overrides_path = get_overrides_path(
+        "acme_weekly",
+        reports_root,
+        issue_number=issue,
+        programs_root=programs_root,
+    )
+    overrides_path.parent.mkdir(parents=True, exist_ok=True)
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False), encoding="utf-8")
     confirm_result = confirm.confirm_issue(
         "acme_weekly", issue, dry_run=True, reports_root=reports_root,

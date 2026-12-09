@@ -110,6 +110,11 @@ def database_read_snapshot() -> Iterator[None]:
             _database_snapshot_root.reset(root_token)
 
 
+def database_read_snapshot_path(path: Path) -> Path:
+    snapshot_path = _database_snapshot_copy_path(path)
+    return path if snapshot_path is None else snapshot_path
+
+
 def database_read_snapshot_only(
     function: Callable[_P, _R],
 ) -> Callable[_P, _R]:

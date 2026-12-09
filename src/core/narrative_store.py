@@ -404,6 +404,40 @@ def seed_narratives_from_prior(
     return load_narrative_seeding_state(edition, target_issue_number, reports_root, programs_root=programs_root)
 
 
+def preview_narratives_from_prior(
+    edition: str,
+    *,
+    target_issue_number: int,
+    source_issue_number: int,
+    valid_filenames: set[str],
+    removed_section_ids: set[str],
+    reports_root: Path = REPORTS_ROOT,
+    archive_root: Path = ARCHIVE_ROOT,
+    programs_root: Path | None = None,
+) -> dict[str, str]:
+    target_dir = get_narratives_dir(
+        edition, target_issue_number, reports_root, programs_root=programs_root
+    )
+    if not _directory_is_seedable(target_dir):
+        return {}
+    source_narratives, _ = _load_seed_source_narratives(
+        edition,
+        source_issue_number,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=programs_root,
+    )
+    return {
+        filename: content
+        for filename, content in source_narratives.items()
+        if (
+            filename in valid_filenames
+            or _normalize_seed_section_id(filename) is not None
+        )
+        and _normalize_seed_section_id(filename) not in removed_section_ids
+    }
+
+
 def sync_published_baseline_to_target(
     edition: str,
     *,

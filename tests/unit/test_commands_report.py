@@ -154,7 +154,7 @@ def test_apply_overrides_handler_rejects_context_before_output_lookup(monkeypatc
 
 
 @pytest.mark.parametrize("program_backed", [True, False])
-def test_deprecated_write_overrides_retains_artifact_context(monkeypatch, tmp_path: Path, program_backed: bool) -> None:
+def test_deprecated_write_overrides_rejected_during_dry_run(monkeypatch, tmp_path: Path, program_backed: bool) -> None:
     from unittest.mock import Mock
     import cli as cli_module
 
@@ -178,13 +178,9 @@ def test_deprecated_write_overrides_retains_artifact_context(monkeypatch, tmp_pa
 
     result = runner.invoke(app, ["report", "--edition", EDITION_NAME, "--dry-run", "--write-overrides"])
 
-    assert isinstance(result.exception, RuntimeError), result.output + repr(result.exception)
-    assert str(result.exception) == "Pending override boundary"
-    assert "--write-overrides is deprecated" in result.stderr
-    apply.assert_called_once_with(
-        EDITION_NAME, output, reports_root=tmp_path / "reports",
-        programs_root=tmp_path / "programs" if program_backed else None,
-    )
+    assert result.exit_code == 2
+    assert "--write-overrides cannot be combined with --dry-run" in result.stderr
+    apply.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["omitted", "none", "explicit"])

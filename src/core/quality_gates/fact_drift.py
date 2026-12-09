@@ -20,7 +20,10 @@ from src.core.exceptions import ConfigError
 from src.core.fact_sor_state import family_sor_modes_match
 from src.core.manifest_writer import hash_jsonable
 from src.core.pipeline import capture_milestone_trajectory_snapshot
-from src.core.program_fact_store import ProgramFactStore
+from src.core.program_fact_store import (
+    ProgramFactStore,
+    fact_snapshot_content_sha256,
+)
 from src.core.quality_gates.models import GateEvaluation, QualityGateReport
 from src.core.store_factory import build_trajectory_store_for_program_id
 
@@ -78,6 +81,7 @@ def evaluate_program_fact_drift_from_draft(
     db_root: Any = None,
     edition_name: str | None = None,
     issue_number: int | None = None,
+    materialize_missing: bool = True,
     milestone_assessments: Any = _UNSET,
     milestone_trajectory_snapshot: Any = _UNSET,
     programs_root: Path | None = None,
@@ -96,6 +100,7 @@ def evaluate_program_fact_drift_from_draft(
         db_root=db_root,
         edition_name=edition_name,
         issue_number=issue_number,
+        materialize_missing=materialize_missing,
     )
     if milestone_assessments is _UNSET and milestone_trajectory_snapshot is _UNSET:
         return fact_report
@@ -136,6 +141,7 @@ def _evaluate_program_fact_pin_drift_from_draft(
     db_root: Any = None,
     edition_name: str | None = None,
     issue_number: int | None = None,
+    materialize_missing: bool = True,
 ) -> QualityGateReport:
     """QG-SG-20 wrapper that resolves the pinned snapshot from ``draft_state``.
 
@@ -183,11 +189,48 @@ def _evaluate_program_fact_pin_drift_from_draft(
             message.startswith("Unknown fact snapshot pin.")
             or "no compatible committed predecessor" in message
         ):
-            raise ConfigError(
-                "Declared program fact snapshot is unavailable or cannot be reconstructed. "
-                "Re-run `vertex report` and re-review before confirming."
-            ) from exc
-        raise
+            declared_content_sha256 = raw_snapshot.get("content_sha256")
+            ephemeral = raw_snapshot.get("ephemeral") is True
+            if (
+                not ephemeral
+                or not isinstance(declared_content_sha256, str)
+                or len(declared_content_sha256) != 64
+            ):
+                raise ConfigError(
+                    "Declared program fact snapshot is unavailable or cannot be reconstructed. "
+                    "Re-run `vertex report` and re-review before confirming."
+                ) from exc
+            resolved_snapshot = store.snapshot()
+            if fact_snapshot_content_sha256(resolved_snapshot.facts) != declared_content_sha256:
+                return evaluate_program_fact_drift_gate(
+                    snapshot_id=snapshot_id,
+                    drifted_facts=("captured_fact_content_changed",),
+                )
+            if not materialize_missing:
+                return evaluate_program_fact_drift_gate(
+                    snapshot_id=snapshot_id,
+                    drifted_facts=(),
+                )
+            if materialize_missing:
+                materialized_pin = store.pin_snapshot(
+                    metadata={
+                        key: value
+                        for key, value in (
+                            ("edition_name", edition_name),
+                            ("issue_number", issue_number),
+                        )
+                        if value is not None
+                    },
+                    created_at=resolved_snapshot.as_of,
+                )
+                if materialized_pin.snapshot_id != snapshot_id:
+                    raise ConfigError(
+                        "Declared program fact snapshot identity could not be reconstructed. "
+                        "Re-run `vertex report` and re-review before confirming."
+                    ) from exc
+                snapshot_id = materialized_pin.snapshot_id
+        else:
+            raise
     if edition_name is not None or issue_number is not None:
         pin = store.load_snapshot_pin(snapshot_id)
         if pin is not None and any(
