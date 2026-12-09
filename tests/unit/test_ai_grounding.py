@@ -4,7 +4,11 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from src.ai.grounding import GroundingError, ground_text
+from src.ai.grounding import (
+    GroundingError,
+    grounding_evidence_from_refs,
+    ground_text,
+)
 from src.core.models import Comment, RiskLevel, WorkItem
 
 
@@ -48,6 +52,16 @@ def test_ground_text_preserves_valid_citations() -> None:
     assert result.removed_claims == ()
     assert result.cited_work_item_ids == (101,)
     assert result.grounded_sentences[0].match_type == "explicit"
+
+
+def test_ground_text_accepts_spaced_ado_citation() -> None:
+    result = ground_text(
+        "Deployment velocity improved per ADO #101.",
+        (_item(101, "Deployment velocity improved"),),
+    )
+
+    assert result.grounded_text == "Deployment velocity improved per ADO #101."
+    assert result.cited_work_item_ids == (101,)
 
 
 def test_ground_text_rejects_invalid_citations() -> None:
@@ -102,3 +116,27 @@ def test_ground_text_drops_unmatched_and_ambiguous_claims() -> None:
     assert ambiguous.removed_claims == ("Deployment readiness improved.",)
     assert ambiguous.cited_work_item_ids == ()
     assert ambiguous.grounded_sentences == ()
+
+
+def test_ground_text_accepts_non_work_item_ado_evidence() -> None:
+    admitted = ground_text(
+        "Deployment is ready.",
+        grounding_evidence_from_refs(
+            ("WI:303",),
+            ("Deployment is ready",),
+        ),
+    )
+    ambiguous = grounding_evidence_from_refs(
+        ("WI:303", "WI:404"),
+        ("Deployment is ready", "Deployment is ready"),
+    )
+
+    result = ground_text("Deployment is ready.", ambiguous)
+
+    assert admitted.grounded_text == "Deployment is ready [#303]."
+    assert result.grounded_text == ""
+    assert len(result.removed_claims) == 1
+    assert grounding_evidence_from_refs(
+        ("WI-505",),
+        ("Cache warmup safeguard is ready",),
+    )[0].id == 505

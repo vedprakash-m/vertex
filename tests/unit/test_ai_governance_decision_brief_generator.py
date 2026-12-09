@@ -43,35 +43,35 @@ def _request() -> GovernanceDecisionRequest:
     return GovernanceDecisionRequest(
         program_id="acme",
         decision_ask_id="ask-1",
-        decision_text="Should we escalate the vendor delay to leadership?",
-        evidence_texts=("Vendor confirmed a two-week slip.",),
+        decision_text="Should we escalate the vendor delay to leadership [WI:101]?",
+        evidence_texts=("Vendor confirmed a two-week slip [WI:101].",),
         evidence_refs=("sig-1",),
     )
 
 
 def _valid_response() -> dict[str, Any]:
     return {
-        "decision": "Escalate the vendor delay to leadership.",
-        "context": "Vendor X has slipped its delivery date twice.",
+        "decision": "Escalate the vendor delay to leadership [#101].",
+        "context": "Vendor X has slipped its delivery date twice [#101].",
         "options": [
             {
-                "label": "Escalate now",
-                "tradeoffs": "Faster resolution, may strain the relationship.",
+                "label": "Escalate now [#101]",
+                "tradeoffs": "Faster resolution, may strain the relationship [#101].",
                 "evidence_refs": ["sig-1"],
                 "unknowns": [],
             },
             {
-                "label": "Wait one more sprint",
-                "tradeoffs": "Preserves the relationship, risks the milestone.",
+                "label": "Wait one more sprint [#101]",
+                "tradeoffs": "Preserves the relationship, risks the milestone [#101].",
                 "evidence_refs": [],
                 "unknowns": ["Whether the vendor will slip again next sprint."],
             },
         ],
-        "recommendation": "Escalate now given the milestone risk.",
-        "consequences_of_delay": "The Q3 milestone slips further with each week of delay.",
+        "recommendation": "Escalate now given the milestone risk [#101].",
+        "consequences_of_delay": "The Q3 milestone slips further with each week of delay [#101].",
         "owner": "alex",
         "due_date": "2026-07-15",
-        "follow_up_action": "Send the escalation email to leadership by Friday.",
+        "follow_up_action": "Send the escalation email to leadership by Friday [#101].",
         "evidence_refs": ["sig-1"],
     }
 
@@ -83,10 +83,10 @@ def test_valid_response_is_released(tmp_path: Path) -> None:
     proposal = generate_governance_decision_brief(_request(), client=client, programs_root=programs_root)
 
     assert proposal is not None
-    assert proposal.decision == "Escalate the vendor delay to leadership."
+    assert proposal.decision == "Escalate the vendor delay to leadership [#101]."
     assert len(proposal.options) == 2
     assert proposal.owner_alias == "alex"
-    assert proposal.follow_up_action == "Send the escalation email to leadership by Friday."
+    assert proposal.follow_up_action == "Send the escalation email to leadership by Friday [#101]."
     assert proposal.options[0].evidence_refs == ("sig-1",)
     assert proposal.options[1].unknowns == ("Whether the vendor will slip again next sprint.",)
     assert released_terminal_for_run(proposal.ai_run_id, program_id="acme", programs_root=programs_root).value == "released"

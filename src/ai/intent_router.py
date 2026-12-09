@@ -1413,7 +1413,7 @@ def _sanitize_generated_string(value: str, *, field_name: str) -> str:
     if not normalized:
         return ""
     try:
-        processed = process_generated_text(normalized)
+        processed = process_generated_text(normalized, allowed_items=None)
     except AIPipelineError as error:
         raise IntentRouterError(f"{field_name} rejected by safety pipeline: {error}") from error
     return processed.text.strip()

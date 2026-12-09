@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from src.commands.report_lookback import _build_lookback_ai_retrospective_rows
 from src.core.ledger.event_log import read_events
-from src.core.models import EditionType, Snapshot
+from src.core.models import EditionType, RiskLevel, Snapshot, SnapshotItem
 from src.core.view_models import RetrospectiveIntelligenceRow, RetrospectiveIntelligenceSummary
 
 
@@ -46,7 +46,19 @@ def _snapshot(issue_number: int) -> Snapshot:
         generated_at=now,
         ado_data_as_of=now,
         edition_type=EditionType.DETAILED,
-        items=(),
+        items=(
+            SnapshotItem(
+                id=101,
+                type="Feature",
+                title="Deployment readiness",
+                state="Active",
+                assigned_to="Operator",
+                area_path="One\\Adventure\\Acme",
+                target_date=None,
+                risk_level=RiskLevel.MEDIUM,
+                tags=[],
+            ),
+        ),
         scorecards=(),
     )
 
@@ -66,7 +78,11 @@ def _summary(*, rows: tuple[RetrospectiveIntelligenceRow, ...]) -> Retrospective
 
 def test_uses_the_registered_prompt_not_an_inline_literal(tmp_path: Path) -> None:
     client = _FakeClient({
-        "insights": [{"category": "AI synthesis", "title": "Pattern found", "detail": "Detail text here."}],
+        "insights": [{
+            "category": "AI synthesis [#101]",
+            "title": "Pattern found [#101]",
+            "detail": "Detail text here [#101].",
+        }],
     })
     retrospective = _summary(rows=(RetrospectiveIntelligenceRow(category="chronic", title="WS-A", detail="stuck"),))
     snapshots = (_snapshot(1), _snapshot(2))
@@ -85,7 +101,7 @@ def test_uses_the_registered_prompt_not_an_inline_literal(tmp_path: Path) -> Non
     assert max_tokens == 700
     assert "synthesizing a TPM retrospective" in system_prompt
     assert len(result) == 1
-    assert result[0].title == "Pattern found"
+    assert result[0].title == "Pattern found [#101]"
 
 
 def test_records_released_audit_trail(tmp_path: Path) -> None:
@@ -93,7 +109,11 @@ def test_records_released_audit_trail(tmp_path: Path) -> None:
     # classified; a successful AI call must leave a durable
     # ai_release_audit trail ending in a RELEASED terminal.
     client = _FakeClient({
-        "insights": [{"category": "AI synthesis", "title": "Pattern found", "detail": "Detail text here."}],
+        "insights": [{
+            "category": "AI synthesis [#101]",
+            "title": "Pattern found [#101]",
+            "detail": "Detail text here [#101].",
+        }],
     })
     retrospective = _summary(rows=(RetrospectiveIntelligenceRow(category="chronic", title="WS-A", detail="stuck"),))
 

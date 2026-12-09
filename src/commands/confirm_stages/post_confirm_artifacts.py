@@ -63,6 +63,7 @@ def record_review_tracking(
             payload,
             valid_reviewed_section_ids=current_reviewed_section_ids,
             valid_rendered_kusto_query_ids=current_rendered_kusto_query_ids,
+            grounding_report=report,
         )
         if review_artifact.issue_number != issue_number:
             raise ValueError(

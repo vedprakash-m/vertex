@@ -3600,7 +3600,7 @@ def test_confirm_issue_tracks_ai_review_acceptance_from_review_artifact(repo_roo
                 ReviewSuggestion(
                     category="leadership_question",
                     section_id="exec_summary",
-                    suggestion_text="Add a direct answer for the likely leadership question.",
+                    suggestion_text="Add a direct answer for the likely leadership question [#900002].",
                     confidence=Confidence.MEDIUM,
                 ),
             ),

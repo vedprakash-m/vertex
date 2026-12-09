@@ -41,6 +41,7 @@ from src.core.models import (
     ItemDelta,
     RiskLevel,
     Snapshot,
+    SnapshotItem,
     WorkItem,
 )
 from src.core.view_models import RetrospectiveIntelligenceRow, RetrospectiveIntelligenceSummary
@@ -301,8 +302,46 @@ def test_lookback_runner_opt_in_and_lenient_contracts(
 
     now = datetime(2026, 7, 22, tzinfo=timezone.utc)
     snapshots = (
-        Snapshot(issue_number=1, generated_at=now, ado_data_as_of=now, edition_type=EditionType.DETAILED, items=(), scorecards=()),
-        Snapshot(issue_number=2, generated_at=now, ado_data_as_of=now, edition_type=EditionType.DETAILED, items=(), scorecards=()),
+        Snapshot(
+            issue_number=1,
+            generated_at=now,
+            ado_data_as_of=now,
+            edition_type=EditionType.DETAILED,
+            items=(
+                SnapshotItem(
+                    id=601,
+                    type="Feature",
+                    title="Identity stayed high risk",
+                    state="Active",
+                    assigned_to="Operator",
+                    area_path="One\\Adventure\\Identity",
+                    target_date=date(2026, 6, 15),
+                    risk_level=RiskLevel.HIGH,
+                    tags=[],
+                ),
+            ),
+            scorecards=(),
+        ),
+        Snapshot(
+            issue_number=2,
+            generated_at=now,
+            ado_data_as_of=now,
+            edition_type=EditionType.DETAILED,
+            items=(
+                SnapshotItem(
+                    id=601,
+                    type="Feature",
+                    title="Identity stayed high risk",
+                    state="Active",
+                    assigned_to="Operator",
+                    area_path="One\\Adventure\\Identity",
+                    target_date=date(2026, 6, 15),
+                    risk_level=RiskLevel.HIGH,
+                    tags=[],
+                ),
+            ),
+            scorecards=(),
+        ),
     )
     summary = RetrospectiveIntelligenceSummary(
         chronic_workstream_count=1,
@@ -316,7 +355,11 @@ def test_lookback_runner_opt_in_and_lenient_contracts(
     )
     payload = {
         "insights": [
-            {"category": "Cross-issue", "title": "Persistent risk", "detail": "Identity stayed at high risk."},
+            {
+                "category": "Cross-issue",
+                "title": "Persistent risk [#601]",
+                "detail": "Identity stayed at high risk [#601].",
+            },
         ]
     }
     legacy_rows = _build_lookback_ai_retrospective_rows(

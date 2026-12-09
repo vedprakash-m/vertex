@@ -14,6 +14,24 @@ EXCLUDED_MODULES = {
     "provider.py",
 }
 
+STRUCTURED_PIPELINE_CALLERS = {
+    "src/ai/action_extractor.py": "action extraction",
+    "src/ai/activation_judge.py": "activation assessment",
+    "src/ai/backfill_extractor.py": "structured backfill extraction",
+    "src/ai/claim_extractor.py": "claim extraction",
+    "src/ai/discovery/_structured_event_markers.py": "structured event markers",
+    "src/ai/discovery/kb_claim_extractor.py": "knowledge claim extraction",
+    "src/ai/discovery/prose_event_extractor.py": "structured event extraction",
+    "src/ai/intent_router.py": "intent routing",
+    "src/ai/m365_topic_router.py": "M365 topic routing",
+    "src/ai/meeting_action_extractor.py": "meeting action extraction",
+    "src/ai/onboard_assistant.py": "onboarding suggestions",
+    "src/ai/rev/extractor.py": "REV structured extraction",
+    "src/ai/rev/judge.py": "REV structured evaluation",
+    "src/ai/setup_assistant.py": "setup suggestions",
+    "src/commands/kb.py": "KB update planning",
+}
+
 
 def _module_has_llm_call(module: ast.Module) -> bool:
     return any(
@@ -24,13 +42,54 @@ def _module_has_llm_call(module: ast.Module) -> bool:
     )
 
 
-def _module_uses_pipeline(module: ast.Module) -> bool:
-    return any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "process_generated_text"
+def _pipeline_calls(module: ast.Module) -> tuple[ast.Call, ...]:
+    direct_names = {"process_generated_text"}
+    module_names: set[str] = set()
+    for node in module.body:
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "process_generated_text":
+                    direct_names.add(alias.asname or alias.name)
+                elif alias.name == "_pipeline":
+                    module_names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.endswith("._pipeline"):
+                    module_names.add(alias.asname or alias.name.split(".")[-1])
+    def dotted_name(node: ast.expr) -> str | None:
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            prefix = dotted_name(node.value)
+            return f"{prefix}.{node.attr}" if prefix else None
+        return None
+
+    return tuple(
+        node
         for node in ast.walk(module)
+        if isinstance(node, ast.Call)
+        and (
+            (
+                isinstance(node.func, ast.Name)
+                and node.func.id in direct_names
+            )
+            or (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr == "process_generated_text"
+                and (
+                    (
+                        isinstance(node.func.value, ast.Name)
+                        and node.func.value.id in module_names
+                    )
+                    or (dotted_name(node.func.value) or "").endswith("._pipeline")
+                )
+            )
+        )
     )
+
+
+def _module_uses_pipeline(module: ast.Module) -> bool:
+    return bool(_pipeline_calls(module))
 
 
 def _module_has_inline_safety_reimplementation(module: ast.Module) -> bool:
@@ -132,3 +191,104 @@ def test_no_ai_module_reimplements_safety_pipeline_inline() -> None:
         "and must route through process_generated_text instead "
         "(see src/ai/_pipeline.py): " + ", ".join(violations)
     )
+
+
+def _pipeline_callers() -> dict[str, tuple[ast.Call, ...]]:
+    callers: dict[str, tuple[ast.Call, ...]] = {}
+    for file_path in sorted((REPO_ROOT / "src").rglob("*.py")):
+        module = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+        calls = _pipeline_calls(module)
+        if calls:
+            relative_path = file_path.relative_to(REPO_ROOT).as_posix()
+            callers[relative_path] = calls
+    return callers
+
+
+def test_pipeline_callers_declare_grounding_mode() -> None:
+    """Every pipeline call is explicitly narrative-grounded or structured."""
+    callers = _pipeline_callers()
+    classified_without_call = sorted(set(STRUCTURED_PIPELINE_CALLERS) - set(callers))
+    assert classified_without_call == [], (
+        "TSD-G01: structured caller classification is stale: "
+        + ", ".join(classified_without_call)
+    )
+
+    missing: list[str] = []
+    for relative_path, calls in sorted(callers.items()):
+        for call in calls:
+            keyword = next(
+                (
+                    keyword
+                    for keyword in call.keywords
+                    if keyword.arg == "allowed_items"
+                ),
+                None,
+            )
+            if keyword is None:
+                missing.append(f"{relative_path}:{call.lineno}")
+            elif (
+                relative_path in STRUCTURED_PIPELINE_CALLERS
+                and not (
+                    isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
+                )
+            ):
+                missing.append(f"{relative_path}:{call.lineno} (structured)")
+
+    assert missing == [], (
+        "TSD-G01: every process_generated_text caller must declare "
+        "allowed_items explicitly: " + ", ".join(missing)
+    )
+
+
+def test_discovered_narrative_callers_supply_grounding_evidence() -> None:
+    """TSD-G01: report-facing narrative output cannot use safety-only mode."""
+    callers = _pipeline_callers()
+    violations: list[str] = []
+    for relative_path, calls in sorted(callers.items()):
+        if relative_path in STRUCTURED_PIPELINE_CALLERS:
+            continue
+        for call in calls:
+            keyword = next(
+                (
+                    keyword
+                    for keyword in call.keywords
+                    if keyword.arg == "allowed_items"
+                ),
+                None,
+            )
+            if keyword is None or (
+                isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is None
+            ):
+                violations.append(f"{relative_path}:{call.lineno}")
+
+    assert violations == [], (
+        "TSD-G01: report narrative callers must pass allowed_items to "
+        "process_generated_text: " + ", ".join(violations)
+    )
+
+
+def test_pipeline_discovery_resolves_import_aliases_and_module_calls() -> None:
+    module = ast.parse(
+        "\n".join(
+            (
+                "from src.ai._pipeline import process_generated_text as scrub",
+                "import src.ai._pipeline as ai_pipeline",
+                "import src.ai._pipeline",
+                "scrub(raw, allowed_items=items)",
+                "ai_pipeline.process_generated_text(raw, allowed_items=items)",
+                "src.ai._pipeline.process_generated_text(raw, allowed_items=items)",
+            )
+        )
+    )
+
+    assert [call.lineno for call in _pipeline_calls(module)] == [4, 5, 6]
+
+    module_with_omission = ast.parse(
+        "from src.ai import _pipeline as ai_pipeline\n"
+        "ai_pipeline.process_generated_text(raw)\n"
+    )
+    calls = _pipeline_calls(module_with_omission)
+    assert len(calls) == 1
+    assert not any(keyword.arg == "allowed_items" for keyword in calls[0].keywords)

@@ -414,7 +414,7 @@ def _scrub_payload(event_type: str, raw_payload: dict[str, Any]) -> dict[str, An
         field_type = schema.field_types.get(key)
         if isinstance(value, str):
             try:
-                scrubbed[key] = process_generated_text(value).text
+                scrubbed[key] = process_generated_text(value, allowed_items=None).text
             except AIPipelineError as error:
                 raise ProseEventExtractorError(f"Unsafe field {key!r}: {error}") from error
         elif isinstance(value, list) and field_type == "list":
@@ -422,7 +422,7 @@ def _scrub_payload(event_type: str, raw_payload: dict[str, Any]) -> dict[str, An
             for item in value:
                 if isinstance(item, str):
                     try:
-                        safe_items.append(process_generated_text(item).text)
+                        safe_items.append(process_generated_text(item, allowed_items=None).text)
                     except AIPipelineError as error:
                         raise ProseEventExtractorError(f"Unsafe list item in {key!r}: {error}") from error
                 else:
