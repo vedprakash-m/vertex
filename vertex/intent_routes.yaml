@@ -898,6 +898,7 @@ commands:
       - --diff
       - --dry-run
       - --no-ai
+      - --no-open
       - --no-seed
       - --offline
       - --projector-preview
@@ -1614,6 +1615,7 @@ commands:
       - --diff
       - --dry-run
       - --no-ai
+      - --no-open
       - --no-seed
       - --offline
       - --projector-preview
