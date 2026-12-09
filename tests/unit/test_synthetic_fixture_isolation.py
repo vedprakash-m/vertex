@@ -690,6 +690,10 @@ def test_repo_write_guard_resolves_linux_dir_fd_paths(
         conftest._audit_repo_write_guard(event, args)
 
     shutil.rmtree(outside)
+    monkeypatch.setattr(conftest, "_audit_dir_fd_path", lambda _dir_fd: None)
+    with pytest.raises(RuntimeError, match="protected repository state"):
+        conftest._audit_repo_write_guard("os.rmdir", ("unresolved", 13))
+
     protected = conftest._REPO_ROOT_RESOLVED / "programs" / "write-probe"
     with pytest.raises(RuntimeError, match="protected repository state"):
         conftest._audit_repo_write_guard(
@@ -697,13 +701,23 @@ def test_repo_write_guard_resolves_linux_dir_fd_paths(
             (str(protected), "w", os.O_WRONLY | os.O_CREAT),
         )
     monkeypatch.chdir(conftest._REPO_ROOT_RESOLVED)
-    with pytest.raises(RuntimeError, match="protected repository state"):
-        conftest._audit_repo_write_guard("os.rmdir", ("programs",))
-    monkeypatch.setattr(
-        conftest, "_audit_dir_fd_path", lambda _dir_fd: conftest._REPO_ROOT_RESOLVED
-    )
-    with pytest.raises(RuntimeError, match="protected repository state"):
-        conftest._audit_repo_write_guard("os.rmdir", ("programs", 13))
+    for dir_fd in (None, -1, -2, -100):
+        with pytest.raises(RuntimeError, match="protected repository state"):
+            conftest._audit_repo_write_guard(
+                "os.rmdir",
+                ("programs",) if dir_fd is None else ("programs", dir_fd),
+            )
+        for event, args in (
+            ("open", (str(protected), "w", os.O_WRONLY | os.O_CREAT, dir_fd)),
+            ("os.mkdir", (str(protected), 0o700, dir_fd)),
+            ("os.rmdir", (str(protected), dir_fd)),
+            ("os.unlink", (str(protected), dir_fd)),
+            ("os.remove", (str(protected), dir_fd)),
+            ("os.rename", (str(protected), str(protected) + ".new", dir_fd, dir_fd)),
+            ("os.replace", (str(protected), str(protected) + ".new", dir_fd, dir_fd)),
+        ):
+            with pytest.raises(RuntimeError, match="protected repository state"):
+                conftest._audit_repo_write_guard(event, args)
 
 
 def test_collection_hooks_block_dotenv_before_a_consumer_import(
