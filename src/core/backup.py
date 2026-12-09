@@ -6,19 +6,35 @@ import os
 import shutil
 import sqlite3
 import stat
+import tempfile
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, Iterator
 
-from src.core.exceptions import StateError
+from src.core._db import open_program_db
 from src.core.checkpoint_store import SQLITE_BACKUP_SUFFIXES, _copy_checkpoint_file
+from src.core.exceptions import StateError
+from src.core.gather_run_manifest import (
+    GATHER_MUTATION_DOMAIN,
+    resolve_latest_committed_manifest,
+)
 from src.core.reality_store import get_program_reality_db_path
+from src.core.workspace_lease import (
+    LeaseHeldByAnotherOwner,
+    LeaseRenewalHeartbeat,
+    acquire_lease,
+    get_workspace_lease_db_path,
+    release_lease,
+)
 from src.core.workspace_paths import is_bare_identifier
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKUP_MANIFEST_NAME = "backup_manifest.json"
+RECOVERY_CHECKPOINT_MANIFEST_NAME = "recovery_checkpoint_manifest.json"
 _BACKUP_ROOTS = ("programs", "knowledge", "editions", "reports")
 
 
@@ -53,6 +69,15 @@ class RepositoryRestoreResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RepositoryRecoveryCheckpointResult:
+    destination_root: Path
+    manifest_path: Path
+    file_count: int
+    program_ids: tuple[str, ...]
+    database_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class BackupVerificationResult:
     checked_file_count: int
     missing_paths: tuple[str, ...]
@@ -77,6 +102,7 @@ def create_repository_backup(
     destination_root: Path,
     *,
     source_root: Path = REPO_ROOT,
+    _excluded_relative_paths: frozenset[str] = frozenset(),
 ) -> RepositoryBackupResult:
     declared_scope = _capture_scope(source_root.absolute())
     resolved_source_root = source_root.resolve()
@@ -84,37 +110,12 @@ def create_repository_backup(
     _prepare_destination_root(resolved_destination_root)
 
     file_records: list[BackupFileRecord] = []
-    included_roots: list[str] = []
-
-    source_files: list[Path] = []
-    for root_name in _BACKUP_ROOTS:
-        source_path = resolved_source_root / root_name
-        source_kind = _path_kind(source_path)
-        if source_kind is None:
-            continue
-        if source_kind != "dir":
-            raise StateError("Backup scope roots must be directories.")
-        included_roots.append(root_name)
-        source_files.extend(_iter_files(source_path))
-    source_files.extend(
-        resolved_source_root / record["relative_path"]
-        for record in declared_scope["fact_reality_stores"]
-        if record["source_state"] == "present"
+    source_files, included_roots = _capture_source_files(
+        resolved_source_root,
+        declared_scope,
+        excluded_relative_paths=_excluded_relative_paths,
     )
-    for program_id in declared_scope["program_ids"]:
-        confirmation_log = (
-            resolved_source_root / "vertex-db" / program_id / "_confirmations.jsonl"
-        )
-        confirmation_kind = _path_kind(confirmation_log)
-        if confirmation_kind == "file":
-            source_files.append(confirmation_log)
-        elif confirmation_kind is not None:
-            raise StateError("Backup confirmation logs must be regular files.")
     for source_file in source_files:
-        if source_file.name.endswith(("-wal", "-shm", "-journal")):
-            database = source_file.with_name(source_file.name.rsplit("-", 1)[0])
-            if database.suffix.lower() in SQLITE_BACKUP_SUFFIXES and database.is_file():
-                continue
         relative_path = source_file.relative_to(resolved_source_root)
         destination_file = resolved_destination_root / relative_path
         destination_file.parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +161,122 @@ def create_repository_backup(
     )
 
 
+def create_recovery_checkpoint(
+    destination_root: Path,
+    *,
+    source_root: Path = REPO_ROOT,
+) -> RepositoryRecoveryCheckpointResult:
+    resolved_source_root = source_root.resolve()
+    resolved_destination_root = destination_root.resolve()
+    if (
+        resolved_destination_root == resolved_source_root
+        or resolved_destination_root.is_relative_to(resolved_source_root)
+    ):
+        raise StateError("Recovery checkpoint destination must be outside the source root.")
+    if not resolved_source_root.is_dir():
+        raise StateError(f"Recovery checkpoint source root is not a directory: {resolved_source_root}")
+
+    declared_scope = _capture_scope(resolved_source_root.absolute())
+    program_ids = tuple(str(program_id) for program_id in declared_scope["program_ids"])
+    programs_root = resolved_source_root / "programs"
+    excluded_paths = frozenset(
+        get_workspace_lease_db_path(program_id, programs_root=programs_root)
+        .relative_to(resolved_source_root)
+        .as_posix()
+        for program_id in program_ids
+    )
+    destination_preexisted = resolved_destination_root.exists()
+    completed = False
+    try:
+        with _hold_checkpoint_run_mutex(program_ids, programs_root) as heartbeats:
+            for heartbeat in heartbeats:
+                heartbeat.renew_now()
+            source_before = _capture_file_inventory(
+                resolved_source_root,
+                declared_scope,
+                excluded_paths,
+            )
+            backup_result = create_repository_backup(
+                resolved_destination_root,
+                source_root=resolved_source_root,
+                _excluded_relative_paths=excluded_paths,
+            )
+            source_after = _capture_file_inventory(
+                resolved_source_root,
+                declared_scope,
+                excluded_paths,
+            )
+            if source_after != source_before:
+                raise StateError("Recovery checkpoint source changed while the run mutex was held.")
+
+            verify_result = verify_repository_backup(resolved_destination_root)
+            if not verify_result.is_valid:
+                raise StateError("Recovery checkpoint backup verification failed.")
+            for heartbeat in heartbeats:
+                heartbeat.renew_now()
+
+            backup_manifest = _load_manifest(backup_result.manifest_path)
+            program_watermarks = _recovery_program_watermarks(
+                resolved_source_root,
+                program_ids,
+            )
+            databases = _recovery_database_records(
+                resolved_destination_root,
+                backup_manifest,
+            )
+            _restore_spot_check(
+                resolved_destination_root,
+                expected_program_watermarks=program_watermarks,
+                expected_databases=databases,
+                program_ids=program_ids,
+            )
+            for heartbeat in heartbeats:
+                heartbeat.renew_now()
+
+            manifest_path = resolved_destination_root / RECOVERY_CHECKPOINT_MANIFEST_NAME
+            _write_atomic_json(
+                manifest_path,
+                {
+                    "schema_version": "1.0",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "source_root": str(resolved_source_root),
+                    "backup_manifest": BACKUP_MANIFEST_NAME,
+                    "capture_scope": "repository_subset",
+                    "excluded_ephemeral_paths": sorted(excluded_paths),
+                    "exclusion_reasons": {
+                        relative_path: (
+                            "Ephemeral gather mutex state; recreate it after isolated restore."
+                        )
+                        for relative_path in sorted(excluded_paths)
+                    },
+                    "program_watermarks": program_watermarks,
+                    "databases": databases,
+                    "recovery_invariants": {
+                        "backup_integrity": "passed",
+                        "database_integrity": "passed",
+                        "restore_hashes": "passed",
+                        "source_unchanged": "passed",
+                        "watermark_round_trip": "passed",
+                    },
+                },
+            )
+            completed = True
+            return RepositoryRecoveryCheckpointResult(
+                destination_root=resolved_destination_root,
+                manifest_path=manifest_path,
+                file_count=backup_result.file_count,
+                program_ids=program_ids,
+                database_count=len(databases),
+            )
+    finally:
+        if (
+            not completed
+            and not destination_preexisted
+            and resolved_destination_root.exists()
+        ):
+            shutil.rmtree(resolved_destination_root)
+
+
 def _path_kind(path: Path) -> str | None:
     try:
         for candidate in (*reversed(path.parents), path):
@@ -180,6 +297,238 @@ def _path_kind(path: Path) -> str | None:
         raise StateError("Backup scope contains an unsupported filesystem entry.")
     except OSError as error:
         raise StateError("Backup scope metadata is inaccessible.") from error
+
+
+def _capture_source_files(
+    source_root: Path,
+    declared_scope: dict[str, Any],
+    *,
+    excluded_relative_paths: frozenset[str],
+) -> tuple[tuple[Path, ...], list[str]]:
+    source_files: list[Path] = []
+    included_roots: list[str] = []
+    for root_name in _BACKUP_ROOTS:
+        source_path = source_root / root_name
+        source_kind = _path_kind(source_path)
+        if source_kind is None:
+            continue
+        if source_kind != "dir":
+            raise StateError("Backup scope roots must be directories.")
+        included_roots.append(root_name)
+        source_files.extend(_iter_files(source_path))
+    source_files.extend(
+        source_root / record["relative_path"]
+        for record in declared_scope["fact_reality_stores"]
+        if record["source_state"] == "present"
+    )
+    for program_id in declared_scope["program_ids"]:
+        confirmation_log = source_root / "vertex-db" / program_id / "_confirmations.jsonl"
+        confirmation_kind = _path_kind(confirmation_log)
+        if confirmation_kind == "file":
+            source_files.append(confirmation_log)
+        elif confirmation_kind is not None:
+            raise StateError("Backup confirmation logs must be regular files.")
+
+    selected: list[Path] = []
+    seen: set[str] = set()
+    for source_file in source_files:
+        relative_path = source_file.relative_to(source_root).as_posix()
+        if relative_path in excluded_relative_paths:
+            continue
+        if source_file.name.endswith(("-wal", "-shm", "-journal")):
+            database = source_file.with_name(source_file.name.rsplit("-", 1)[0])
+            if database.suffix.lower() in SQLITE_BACKUP_SUFFIXES and database.is_file():
+                continue
+        if relative_path in seen:
+            continue
+        seen.add(relative_path)
+        selected.append(source_file)
+    return tuple(selected), included_roots
+
+
+def _capture_file_inventory(
+    source_root: Path,
+    declared_scope: dict[str, Any],
+    excluded_relative_paths: frozenset[str],
+) -> dict[str, tuple[int, str]]:
+    source_files, _included_roots = _capture_source_files(
+        source_root,
+        declared_scope,
+        excluded_relative_paths=excluded_relative_paths,
+    )
+    try:
+        return {
+            path.relative_to(source_root).as_posix(): (path.stat().st_size, _hash_file(path))
+            for path in source_files
+        }
+    except OSError as error:
+        raise StateError("Recovery checkpoint source inventory failed.") from error
+
+
+@contextmanager
+def _hold_checkpoint_run_mutex(
+    program_ids: tuple[str, ...],
+    programs_root: Path,
+) -> Iterator[tuple[LeaseRenewalHeartbeat, ...]]:
+    owner = f"recovery-checkpoint:{uuid.uuid4().hex[:12]}"
+    handles = []
+    heartbeats: list[LeaseRenewalHeartbeat] = []
+    try:
+        for program_id in program_ids:
+            handle = acquire_lease(
+                program_id,
+                owner,
+                mutation_domain=GATHER_MUTATION_DOMAIN,
+                ttl_seconds=600,
+                programs_root=programs_root,
+            )
+            handles.append(handle)
+            heartbeat = LeaseRenewalHeartbeat(
+                handle,
+                programs_root=programs_root,
+                interval_seconds=120.0,
+            )
+            heartbeat.start()
+            heartbeats.append(heartbeat)
+        yield tuple(heartbeats)
+    except LeaseHeldByAnotherOwner as error:
+        raise StateError(
+            f"Recovery checkpoint run mutex is held for '{error.holder}' until "
+            f"{error.expires_at.isoformat()}."
+        ) from error
+    finally:
+        for heartbeat in reversed(heartbeats):
+            heartbeat.stop()
+        for handle in reversed(handles):
+            release_lease(handle, programs_root=programs_root)
+
+
+def _recovery_program_watermarks(
+    source_root: Path,
+    program_ids: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    programs_root = source_root / "programs"
+    result: list[dict[str, Any]] = []
+    for program_id in program_ids:
+        program_root = programs_root / program_id
+        try:
+            latest_run = resolve_latest_committed_manifest(
+                program_id,
+                programs_root=programs_root,
+            )
+        except (OSError, TypeError, ValueError) as error:
+            raise StateError(
+                f"Recovery checkpoint cannot resolve the latest run for '{program_id}'."
+            ) from error
+        ledger_tails = _jsonl_tail_records(program_root / "ledger" / "events", source_root)
+        result.append(
+            {
+                "program_id": program_id,
+                "last_run_id": latest_run.run_id if latest_run is not None else None,
+                "last_run_manifest_hash": (
+                    latest_run.manifest_hash if latest_run is not None else None
+                ),
+                "confirmed_snapshot_count": sum(
+                    1
+                    for path in (program_root / "archive").rglob("issue_*.snapshot.json")
+                    if path.is_file()
+                ),
+                "ledger_tail": ledger_tails[-1] if ledger_tails else None,
+                "journal_tails": _jsonl_tail_records(program_root / "journal", source_root),
+            }
+        )
+    return result
+
+
+def _jsonl_tail_records(root: Path, source_root: Path) -> list[dict[str, Any]]:
+    if not root.exists():
+        return []
+    records = []
+    for path in sorted(root.rglob("*.jsonl")):
+        if not path.is_file():
+            continue
+        line_count = 0
+        last_line = b""
+        try:
+            with path.open("rb") as handle:
+                for line in handle:
+                    line_count += 1
+                    if line.strip():
+                        last_line = line
+        except OSError as error:
+            raise StateError(f"Recovery checkpoint journal tail is unreadable: {path}") from error
+        records.append(
+            {
+                "relative_path": path.relative_to(source_root).as_posix(),
+                "line_count": line_count,
+                "last_line_sha256": (
+                    f"sha256:{hashlib.sha256(last_line).hexdigest()}" if last_line else None
+                ),
+            }
+        )
+    return records
+
+
+def _recovery_database_records(
+    root: Path,
+    backup_manifest: dict[str, Any],
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for entry in backup_manifest["files"]:
+        relative_path = str(entry["relative_path"])
+        path = root / Path(relative_path)
+        if path.suffix.lower() not in SQLITE_BACKUP_SUFFIXES:
+            continue
+        _assert_sqlite_integrity(path)
+        records.append(
+            {
+                "relative_path": relative_path,
+                "sha256": str(entry["sha256"]),
+                "user_version": _sqlite_schema_version(path),
+                "integrity_check": "ok",
+            }
+        )
+    return records
+
+
+def _assert_sqlite_integrity(path: Path) -> None:
+    try:
+        with open_program_db(path, read_only=True) as connection:
+            rows = connection.execute("PRAGMA integrity_check").fetchall()
+    except sqlite3.Error as error:
+        raise StateError(f"Recovery checkpoint database integrity check failed: {path}") from error
+    if [str(row[0]) for row in rows] != ["ok"]:
+        raise StateError(f"Recovery checkpoint database integrity check failed: {path}")
+
+
+def _sqlite_schema_version(path: Path) -> int:
+    try:
+        with open_program_db(path, read_only=True) as connection:
+            row = connection.execute("PRAGMA user_version").fetchone()
+    except sqlite3.Error as error:
+        raise StateError(f"Backup database schema is unreadable: {path}") from error
+    if row is None or type(row[0]) is not int:
+        raise StateError(f"Backup database schema is invalid: {path}")
+    return row[0]
+
+
+def _restore_spot_check(
+    checkpoint_root: Path,
+    *,
+    expected_program_watermarks: list[dict[str, Any]],
+    expected_databases: list[dict[str, Any]],
+    program_ids: tuple[str, ...],
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="vertex-recovery-spot-check-") as temp_root:
+        restored_root = Path(temp_root) / "restored"
+        restore_repository_backup(checkpoint_root, restored_root)
+        restored_watermarks = _recovery_program_watermarks(restored_root, program_ids)
+        if restored_watermarks != expected_program_watermarks:
+            raise StateError("Recovery checkpoint restore watermarks do not match the capture.")
+        backup_manifest = _load_manifest(checkpoint_root / BACKUP_MANIFEST_NAME)
+        restored_databases = _recovery_database_records(restored_root, backup_manifest)
+        if restored_databases != expected_databases:
+            raise StateError("Recovery checkpoint restored databases do not match the capture.")
 
 
 def _capture_scope(source_root: Path) -> dict[str, Any]:
