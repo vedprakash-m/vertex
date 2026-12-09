@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -665,6 +666,44 @@ def test_foreign_cache_does_not_change_explicit_runtime_selection(
 
     runtime = reports.parent / "programs" / "acme" / "journal" / "runtime.yaml"
     assert runtime.exists() is include_runtime_state
+
+
+def test_repo_write_guard_resolves_linux_dir_fd_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import conftest
+
+    outside = tmp_path / "outside"
+    (outside / "programs").mkdir(parents=True)
+    (outside / "vertex-db").mkdir()
+    monkeypatch.setattr(conftest, "_audit_dir_fd_path", lambda _dir_fd: outside)
+
+    for event, args in (
+        ("open", ("programs", None, os.O_WRONLY | os.O_CREAT, 13)),
+        ("os.mkdir", ("programs", 0o700, 13)),
+        ("os.rmdir", ("programs", 13)),
+        ("os.unlink", ("vertex-db", 13)),
+        ("os.remove", ("vertex-db", 13)),
+        ("os.rename", ("programs", "vertex-db", 13, 13)),
+    ):
+        conftest._audit_repo_write_guard(event, args)
+
+    shutil.rmtree(outside)
+    protected = conftest._REPO_ROOT_RESOLVED / "programs" / "write-probe"
+    with pytest.raises(RuntimeError, match="protected repository state"):
+        conftest._audit_repo_write_guard(
+            "open",
+            (str(protected), "w", os.O_WRONLY | os.O_CREAT),
+        )
+    monkeypatch.chdir(conftest._REPO_ROOT_RESOLVED)
+    with pytest.raises(RuntimeError, match="protected repository state"):
+        conftest._audit_repo_write_guard("os.rmdir", ("programs",))
+    monkeypatch.setattr(
+        conftest, "_audit_dir_fd_path", lambda _dir_fd: conftest._REPO_ROOT_RESOLVED
+    )
+    with pytest.raises(RuntimeError, match="protected repository state"):
+        conftest._audit_repo_write_guard("os.rmdir", ("programs", 13))
 
 
 def test_collection_hooks_block_dotenv_before_a_consumer_import(
