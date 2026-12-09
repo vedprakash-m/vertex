@@ -677,13 +677,14 @@ def _load_live_freshness_items(
     as_of: datetime,
     since: datetime,
 ) -> tuple[tuple[WorkItem, ...], int]:
+    filter_expression = _build_odata_filter(bundle, since)
     client = ADOClient(
         organization=bundle.config.ado.organization,
         project=bundle.config.ado.project,
         timeout=bundle.config.ado.api_timeout_seconds or 30,
     )
     rows = client.query_all(
-        filter_expression=_build_odata_filter(bundle, since),
+        filter_expression=filter_expression,
         select_fields=(
             "WorkItemId",
             "WorkItemType",
@@ -719,9 +720,46 @@ def _load_live_freshness_items(
 
 
 def _build_odata_filter(bundle: ReportBundle, since: datetime) -> str:
-    conditions = [f"startswith(Area/AreaPath, '{p}')" for p in [x.replace("'", "''") for x in bundle.config.ado.area_paths]]
-    type_conditions = [f"WorkItemType eq '{t}'" for t in [x.replace("'", "''") for x in bundle.config.ado.work_item_types]]
-    state_conditions = [f"State eq '{s}'" for s in [x.replace("'", "''") for x in bundle.config.ado.excluded_states]]
+    area_paths = tuple(
+        value.strip()
+        for value in bundle.config.ado.area_paths
+        if isinstance(value, str) and value.strip()
+    )
+    if not area_paths:
+        raise typer.BadParameter(
+            "Freshness requires at least one non-empty ADO area path in the configured program scope."
+        )
+    work_item_types = tuple(
+        value.strip()
+        for value in bundle.config.ado.work_item_types
+        if isinstance(value, str) and value.strip()
+    )
+    if not work_item_types:
+        raise typer.BadParameter(
+            "Freshness requires at least one non-empty ADO work item type in the configured program scope."
+        )
+    excluded_states = tuple(
+        value.strip()
+        for value in bundle.config.ado.excluded_states
+        if isinstance(value, str) and value.strip()
+    )
+    escaped_area_paths = tuple(path.replace("'", "''") for path in area_paths)
+    escaped_work_item_types = tuple(
+        work_item_type.replace("'", "''") for work_item_type in work_item_types
+    )
+    escaped_states = tuple(state.replace("'", "''") for state in excluded_states)
+    conditions = [
+        f"startswith(Area/AreaPath, '{path}')"
+        for path in escaped_area_paths
+    ]
+    type_conditions = [
+        f"WorkItemType eq '{work_item_type}'"
+        for work_item_type in escaped_work_item_types
+    ]
+    state_conditions = [
+        f"State eq '{state}'"
+        for state in escaped_states
+    ]
     since_value = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return " and ".join(
         [

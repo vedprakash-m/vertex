@@ -4,8 +4,10 @@ import json
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import typer
 import yaml
 from typer.testing import CliRunner
 
@@ -55,6 +57,107 @@ def test_missing_live_risk_produces_existing_fr23_warning() -> None:
     assert item.risk_level is RiskLevel.UNKNOWN
     assert finding.severity == "warn"
     assert finding.message == "Risk changed from low to unknown since the last confirmed issue."
+
+
+@pytest.mark.parametrize("area_paths", [(), ("", "  ")])
+def test_live_freshness_rejects_empty_area_scope_before_ado_client(
+    monkeypatch: pytest.MonkeyPatch,
+    area_paths: tuple[str, ...],
+) -> None:
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(
+            ado=SimpleNamespace(
+                organization="fixture",
+                project="One",
+                api_timeout_seconds=30,
+                area_paths=area_paths,
+                work_item_types=("Feature",),
+                excluded_states=(),
+            )
+        )
+    )
+    client_calls: list[object] = []
+
+    monkeypatch.setattr(
+        freshness_module,
+        "ADOClient",
+        lambda **kwargs: client_calls.append(kwargs),
+    )
+
+    with pytest.raises(
+        typer.BadParameter,
+        match="at least one non-empty ADO area path",
+    ):
+        freshness_module._load_live_freshness_items(
+            bundle,
+            AS_OF,
+            AS_OF - timedelta(days=14),
+        )
+
+    assert client_calls == []
+
+
+def test_freshness_odata_filter_ignores_blank_scope_values() -> None:
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(
+            ado=SimpleNamespace(
+                area_paths=("  ", "One\\Team"),
+                work_item_types=("", "Feature"),
+                excluded_states=("", "Closed"),
+            )
+        )
+    )
+
+    result = freshness_module._build_odata_filter(
+        bundle,
+        AS_OF - timedelta(days=14),
+    )
+
+    assert "startswith(Area/AreaPath, 'One\\Team')" in result
+    assert "startswith(Area/AreaPath, '')" not in result
+    assert "WorkItemType eq 'Feature'" in result
+    assert "WorkItemType eq ''" not in result
+    assert "State eq 'Closed'" in result
+    assert "State eq ''" not in result
+
+
+def test_freshness_command_rejects_empty_area_scope_before_ado(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reports_root, archive_root, _ = _stage_freshness_workspace(
+        tmp_path,
+        tmp_path,
+    )
+    program_root = tmp_path / "programs" / "acme"
+    program_path = program_root / "program.yaml"
+    program = yaml.safe_load(program_path.read_text(encoding="utf-8"))
+    program["ado"]["area_paths"] = []
+    program_path.write_text(yaml.safe_dump(program), encoding="utf-8")
+    (program_root / "workstreams.yaml").write_text(
+        yaml.safe_dump({"schema_version": "2.0", "workstreams": []}),
+        encoding="utf-8",
+    )
+    client_calls: list[object] = []
+    monkeypatch.setattr(
+        freshness_module,
+        "ADOClient",
+        lambda **kwargs: client_calls.append(kwargs),
+    )
+
+    with pytest.raises(
+        typer.BadParameter,
+        match="at least one non-empty ADO area path",
+    ):
+        generate_freshness_report(
+            edition_name=EDITION_NAME,
+            as_of=AS_OF,
+            reports_root=reports_root,
+            archive_root=archive_root,
+            programs_root=tmp_path / "programs",
+        )
+
+    assert client_calls == []
 
 
 @pytest.fixture(autouse=True)
