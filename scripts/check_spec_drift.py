@@ -487,146 +487,67 @@ def _extract_backlog_lifecycles(bklg_text: str) -> dict[str, str]:
 
 
 def _check_posture_backlog_reconciliation(repo_root: Path) -> CheckResult:
-    """BL-K1 step 5: the PRD's `<!-- spec-posture -->` block and specs/bklg.md
-    (the tracked, sanitized canonical backlog) must not silently diverge.
-
-    Bidirectional:
-      1. Every posture-block entry that names a `BL-*` item must resolve to a
-         real `### BL-<id>` heading in bklg.md, unless annotated
-         `[no-backlog-row: <reason>]` (used for identifiers like GAP-36/37
-         that are tracked inside another BL-* row's prose).
-      2. Every posture-block `BL-*` entry's declared status must not
-         contradict bklg.md's own Status-at-a-glance lifecycle for that item
-         (mapped through `_LIFECYCLE_TO_POSTURE`).
-      3. Every currently-open (non-`done`) `BL-*` row in bklg.md's table must
-         appear somewhere in the posture block, so an item can't quietly drop
-         off the machine-readable ledger while still being open work.
-
-    specs/bklg.md is gitignored-adjacent (tracked, but derived from the
-    untracked specs/backlog.md working copy) so this check degrades to a
-    no-op pass if it's absent rather than failing a checkout that hasn't
-    synced it yet.
-    """
-    bklg_path = repo_root / "specs" / "bklg.md"
-    if not bklg_path.exists():
-        return CheckResult(
-            "p12b-posture-backlog-reconciliation",
-            "Posture/backlog reconciliation",
-            "pass",
-            "specs/bklg.md not present in this checkout; nothing to reconcile.",
-        )
-
+    """Require ADR-0021 and the read-only RELO tools as current-work authority."""
     prd = _read_text(repo_root, "specs/vertex-prd.md")
-    bklg = bklg_path.read_text(encoding="utf-8")
-
-    entries, parse_failures = _parse_posture_block(prd)
-    headings = _extract_backlog_headings(bklg)
-    lifecycles = _extract_backlog_lifecycles(bklg)
-
-    failures: list[str] = list(parse_failures)
-
-    posture_by_item = {work_item: status for work_item, status, _date, _annotation in entries}
-
-    for work_item, status, _date, annotation in entries:
-        if not work_item.startswith("BL-"):
-            continue
-        if work_item not in headings and annotation is None:
-            failures.append(
-                f"posture entry {work_item!r} has no `### {work_item}` heading in specs/bklg.md "
-                "and no `[no-backlog-row: ...]` annotation explaining why"
-            )
-        lifecycle = lifecycles.get(work_item)
-        if lifecycle is None:
-            continue
-        expected_status = _LIFECYCLE_TO_POSTURE[lifecycle]
-        if lifecycle == "done":
-            # Once done, any posture status is historically defensible, but
-            # `deferred`/`not-started` would be an active contradiction.
-            if status in ("deferred", "not-started"):
-                failures.append(
-                    f"{work_item} is `done` in specs/bklg.md's Status-at-a-glance table "
-                    f"but posture declares it {status!r}"
-                )
-        elif status != expected_status:
-            failures.append(
-                f"{work_item} is `{lifecycle}` in specs/bklg.md (maps to posture "
-                f"{expected_status!r}) but the posture block declares it {status!r}"
-            )
-
-    for work_item, lifecycle in lifecycles.items():
-        if lifecycle == "done":
-            continue
-        if work_item not in posture_by_item:
-            failures.append(
-                f"{work_item} is `{lifecycle}` (open work) in specs/bklg.md's "
-                "Status-at-a-glance table but has no entry in the PRD's spec-posture block"
-            )
-
+    failures: list[str] = []
+    required_paths = (
+        "governance/decisions/0021-relo-spec-retirement.md",
+        "scripts/verify_relo.py",
+        "scripts/derive_relo_progress.py",
+    )
+    for relative in required_paths:
+        if not (repo_root / relative).is_file():
+            failures.append(f"required current-work authority is missing: {relative}")
+    for marker in ("ADR-0021", "scripts/verify_relo.py", "scripts/derive_relo_progress.py"):
+        if marker not in prd:
+            failures.append(f"PRD does not name {marker} as current-work authority")
     if failures:
         return CheckResult(
-            "p12b-posture-backlog-reconciliation", "Posture/backlog reconciliation", "fail", "; ".join(failures),
+            "p12b-current-work-authority",
+            "Current work authority",
+            "fail",
+            "; ".join(failures),
         )
     return CheckResult(
-        "p12b-posture-backlog-reconciliation",
-        "Posture/backlog reconciliation",
+        "p12b-current-work-authority",
+        "Current work authority",
         "pass",
-        f"{len(entries)} posture entries reconcile cleanly against {len(headings)} bklg.md headings "
-        f"and {len(lifecycles)} tracked lifecycles.",
+        "Retired backlog/plan files are non-authoritative; ADR-0021 and the RELO read surfaces are present.",
     )
 
 
 def _check_backlog_table_heading_parity(repo_root: Path) -> CheckResult:
-    """BL-K1 step 6 (narrowed scope): specs/bklg.md's Status-at-a-glance table
-    and its `### BL-*` section headings must name exactly the same set of
-    items.
-
-    Full mechanical *generation* of the table (as step 6 originally
-    envisioned) was evaluated and deliberately not attempted here: the
-    table's free-text "Next action" column is genuinely hand-authored
-    narrative (current status, blockers, cross-references to other items),
-    and templating it risks silently misstating it -- the exact
-    "overstated-but-wrong" failure mode this backlog has already caught and
-    corrected twice (BL-C1's scope table, BL-C2's premature closure). This
-    check instead enforces the mechanically-verifiable half: every table row
-    has a matching heading and every heading has a matching table row, so an
-    item can't be added to one and forgotten in the other. Reuses the same
-    heading/table extraction as `p12b-posture-backlog-reconciliation`.
-
-    Degrades to a no-op pass if specs/bklg.md is absent, same as p12b.
-    """
-    bklg_path = repo_root / "specs" / "bklg.md"
-    if not bklg_path.exists():
-        return CheckResult(
-            "p12c-backlog-table-heading-parity",
-            "Backlog table/heading parity",
-            "pass",
-            "specs/bklg.md not present in this checkout; nothing to check.",
-        )
-    bklg = bklg_path.read_text(encoding="utf-8")
-    headings = _extract_backlog_headings(bklg)
-    table_items = set(_extract_backlog_lifecycles(bklg))
-
+    """Reject reintroduced live-authority links to retired private plans."""
+    retired = (
+        "specs/bklg.md",
+        "specs/backlog.md",
+        "specs/plan.md",
+        ".archive/specs/gaps.md",
+        ".archive/specs/still-gaps.md",
+        ".archive/specs/bklg.md",
+    )
+    checked = ("specs/vertex-prd.md", "CHANGELOG.md")
     failures: list[str] = []
-    headings_without_row = sorted(headings - table_items)
-    if headings_without_row:
-        failures.append(
-            f"### heading(s) with no Status-at-a-glance table row: {', '.join(headings_without_row)}"
-        )
-    rows_without_heading = sorted(table_items - headings)
-    if rows_without_heading:
-        failures.append(
-            f"Status-at-a-glance row(s) with no matching ### heading: {', '.join(rows_without_heading)}"
-        )
-
+    for relative in checked:
+        path = repo_root / relative
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for retired_path in retired:
+            if retired_path in text:
+                failures.append(f"{relative} names retired authority path {retired_path}")
     if failures:
         return CheckResult(
-            "p12c-backlog-table-heading-parity", "Backlog table/heading parity", "fail", "; ".join(failures),
+            "p12c-retired-authority-paths",
+            "Retired authority paths",
+            "fail",
+            "; ".join(failures),
         )
     return CheckResult(
-        "p12c-backlog-table-heading-parity",
-        "Backlog table/heading parity",
+        "p12c-retired-authority-paths",
+        "Retired authority paths",
         "pass",
-        f"{len(headings)} ### BL-* headings and {len(table_items)} table rows agree 1:1.",
+        "PRD and CHANGELOG contain no live private-plan/backlog authority path.",
     )
 
 
