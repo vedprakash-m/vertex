@@ -190,7 +190,7 @@ def test_date_margin_fact_precedence_and_history(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     dependency = replace(_date_margin_dependency(), from_program_id="acme", to_program_id="acme")
     save_dependencies("acme", (dependency,), programs_root=programs_root)
-    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    store = ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db")
     first = store.snapshot()
     later = first.as_of + timedelta(seconds=1)
     accepted = ProgramFactInput(
@@ -433,7 +433,7 @@ def test_load_program_facts_can_exclude_non_committed_gather_runs(tmp_path: Path
     create_staging_manifest(committed, programs_root=programs_root)
     commit_staging_run(committed, finished_at=started, programs_root=programs_root)
 
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for entity_ref, gather_run_id in (
         ("WI:1", running.run_id),
         ("WI:2", committed.run_id),
@@ -483,7 +483,7 @@ def test_load_program_facts_fails_closed_when_uncommitted_run_supersedes_committ
     create_staging_manifest(running, programs_root=programs_root)
     commit_staging_run(committed, finished_at=started, programs_root=programs_root)
 
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for title, gather_run_id, recorded_at in (
         ("committed", committed.run_id, started),
         ("uncommitted successor", running.run_id, started + timedelta(minutes=1)),
@@ -525,7 +525,7 @@ def test_load_program_facts_recovers_committed_predecessor_during_gather_retry(t
     create_staging_manifest(running, programs_root=programs_root)
     commit_staging_run(committed, finished_at=started, programs_root=programs_root)
 
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for title, gather_run_id, recorded_at in (
         ("committed", committed.run_id, started),
         ("uncommitted successor", running.run_id, started + timedelta(minutes=1)),
@@ -562,7 +562,7 @@ def test_load_program_facts_bounds_unstamped_facts_by_legacy_cutoff(tmp_path: Pa
     cutoff = datetime(2026, 1, 1, tzinfo=timezone.utc)
     create_legacy_cutoff_manifest("acme", legacy_cutoff_at=cutoff, programs_root=programs_root)
 
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for entity_ref, recorded_at in (
         ("WI:1", datetime(2025, 6, 1, tzinfo=timezone.utc)),  # unstamped, pre-cutoff -> visible
         ("WI:2", datetime(2026, 6, 1, tzinfo=timezone.utc)),  # unstamped, post-cutoff -> excluded
@@ -592,7 +592,7 @@ def test_load_program_facts_keeps_unstamped_facts_when_no_legacy_cutoff_exists(t
     visible unconditionally, regardless of when they were recorded."""
     programs_root = _programs_root(tmp_path)
 
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for entity_ref, recorded_at in (
         ("WI:1", datetime(2025, 6, 1, tzinfo=timezone.utc)),
         ("WI:2", datetime(2026, 6, 1, tzinfo=timezone.utc)),
@@ -2131,7 +2131,7 @@ def test_load_program_facts_derives_db_root_from_programs_root(monkeypatch, tmp_
     )
 
     assert snapshot is sentinel
-    assert captured == [tmp_path]
+    assert captured == [tmp_path / "vertex-db"]
 
 
 def test_persist_program_fact_snapshot_writes_current_state_facts_to_store(tmp_path: Path) -> None:
@@ -2220,13 +2220,13 @@ def test_persist_program_fact_snapshot_writes_current_state_facts_to_store(tmp_p
         program_id,
         fact_types=("action.item", "risk.entry", "dependency.link"),
         programs_root=programs_root,
-        db_root=tmp_path,
+        db_root=tmp_path / "vertex-db",
     )
 
     write_results = persist_program_fact_snapshot(
         current_snapshot,
         recorded_at=recorded_at,
-        db_root=tmp_path,
+        db_root=tmp_path / "vertex-db",
     )
 
     assert len(write_results) == 3
@@ -2240,7 +2240,7 @@ def test_persist_program_fact_snapshot_writes_current_state_facts_to_store(tmp_p
         program_id,
         fact_types=("action.item", "risk.entry", "dependency.link"),
         as_of=recorded_at,
-        db_root=tmp_path,
+        db_root=tmp_path / "vertex-db",
     )
 
     assert [action.id for action in project_action_items(historical_snapshot)] == ["action-1"]
@@ -2813,7 +2813,7 @@ def test_save_workstreams_document_populates_current_fact_projection(tmp_path: P
     snapshot = load_program_facts(
         "acme",
         as_of=datetime.now(timezone.utc),
-        db_root=tmp_path,
+        db_root=tmp_path / "vertex-db",
         programs_root=programs_root,
         fact_types=("workstream.entry",),
     )
@@ -2900,7 +2900,7 @@ def test_save_workstreams_document_closes_removed_fact_entries(tmp_path: Path) -
     snapshot = load_program_facts(
         "acme",
         as_of=datetime.now(timezone.utc),
-        db_root=tmp_path,
+        db_root=tmp_path / "vertex-db",
         programs_root=programs_root,
         fact_types=("workstream.entry",),
     )
