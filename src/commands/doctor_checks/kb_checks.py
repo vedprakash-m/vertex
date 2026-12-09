@@ -54,7 +54,7 @@ from src.core.people_shadow_parity import compute_shadow_parity
 from src.core.people_change_journal import STREAM_PEOPLE_CHANGES, STREAM_PEOPLE_CONFLICTS, read_journal_records, verify_journal_hash_chain
 from src.core.identity_provider_port import load_identity_providers_document
 from src.core.audience_scopes import audience_scopes_path_for_program, load_audience_scopes
-from src.core.people_registry_storage_class import refresh_registry_storage_status
+from src.core.people_registry_storage_class import qualify_registry_storage
 from src.core.people_registry_governance import inspect_registry_manifest_integrity
 from src.core.people_legacy_reference_metrics import evaluate_schema_3_0_horizon, summarize_legacy_reference_log
 from src.core.people_registry_transaction import detect_stale_registry_lease, recover_registry_transactions
@@ -897,7 +897,7 @@ def registry_storage_class_check(*, programs_root: Path) -> DoctorCheck:
     Independent of whether the registry has been bootstrapped yet -- this
     describes the shared `knowledge/` root's storage medium itself."""
     knowledge_root = get_shared_knowledge_root(programs_root)
-    qualification = refresh_registry_storage_status(knowledge_root)
+    qualification = qualify_registry_storage(knowledge_root)
     status = "ok" if qualification.qualified_for_primary else "warn"
     return DoctorCheck(
         "Registry storage class",

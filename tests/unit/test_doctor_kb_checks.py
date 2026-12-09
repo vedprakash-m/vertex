@@ -323,7 +323,7 @@ def test_run_kb_doctor_registry_storage_class_check_reports_local_ok(tmp_path: P
     assert storage_check.status == "ok"
     assert storage_check.metadata is not None
     assert storage_check.metadata["storage_class"] == "local"
-    assert (tmp_path / "knowledge" / "registry_capability_status.yaml").exists()
+    assert not (tmp_path / "knowledge" / "registry_capability_status.yaml").exists()
 
 
 def test_run_kb_doctor_registry_transaction_recovery_check_ok_when_nothing_pending(tmp_path: Path) -> None:

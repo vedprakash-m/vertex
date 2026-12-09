@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from src.commands.doctor_checks.models import DoctorCheck, DoctorReport
+from src.core._db import open_program_db
 from src.core.action_tracker import get_actions_path
 from src.core.action_tracker import load_actions
 from src.core.assumption_tracker import load_assumptions
@@ -206,7 +207,7 @@ def _legacy_mutable_paths(program_id: str, *, programs_root: Path) -> tuple[Path
 def _load_fact_store_counts(db_path: Path) -> tuple[int, int, int]:
     if not db_path.exists():
         return (0, 0, 0)
-    with sqlite3.connect(db_path) as connection:
+    with open_program_db(db_path, read_only=True) as connection:
         accepted_revision_count = _count_rows(
             connection,
             "program_fact_revisions",
@@ -780,7 +781,7 @@ def check_fact_store_schema_has_lineage_columns(db_path: Path) -> tuple[str, ...
     """
     if not db_path.exists():
         return REQUIRED_LINEAGE_COLUMNS
-    connection = sqlite3.connect(db_path)
+    connection = open_program_db(db_path, read_only=True).connection
     try:
         table_row = connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'program_fact_revisions'",
