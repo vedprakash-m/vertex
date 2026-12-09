@@ -350,6 +350,7 @@ def test_review_rule_coverage_does_not_read_or_validate_private_policy(
     monkeypatch.setattr(Path, "read_bytes", forbidden)
     report = program_inventory.inventory_program("fixture", tmp_path, root_only=True)
     rows = {row["path"]: row for row in report["review_rule_coverage"]["entries"]}
-    assert rows["freshness_policy.yaml"]["disposition"] == "unclassified"
+    # Tech Spec §10.2.3: recognized taxonomy entries without a rule are unassessed.
+    assert rows["freshness_policy.yaml"]["disposition"] == "unassessed"
     assert rows["program.yaml"]["rule_references"] == ["context_review.files.program.yaml"]
     assert report["review_rule_coverage"]["policy_overrides_assessed"] is False

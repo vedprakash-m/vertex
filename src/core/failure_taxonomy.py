@@ -199,6 +199,7 @@ _STRUCTURED_TYPE_CATEGORIES: dict[str, FailureCategory] = {
 _PYTHON_TYPE_CATEGORIES: dict[str, FailureCategory] = {
     "timeouterror": FailureCategory.QUERY_TIMEOUT,
     "cancellederror": FailureCategory.QUERY_TIMEOUT,
+    "permissionerror": FailureCategory.PERMISSION,
     "connectionerror": FailureCategory.NETWORK,
     "oserror": FailureCategory.NETWORK,
     "typeerror": FailureCategory.SCHEMA_DRIFT,
