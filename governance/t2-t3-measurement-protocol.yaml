@@ -1,0 +1,284 @@
+schema_version: "1"
+protocol_id: "v33-l15-t2-t3-measurement"
+protocol_version: "1.0"
+frozen: true
+authority: "preregistration_only"
+frozen_on: "2026-12-08"
+scope: "T2/T3 measurement phase"
+live_run_performed: false
+owner_approval_implied: false
+
+purpose: >-
+  Freeze the comparison design, instrumentation, definitions and numeric
+  thresholds before the T2/T3 measured window. This protocol records no live
+  result, owner approval, deployment approval or launch qualification.
+
+sources:
+  - "specs/vertex-prd.md §19.4"
+  - "specs/vertex-tech-spec.md §16.6"
+  - "src/core/outcome_metrics.py::build_outcome_cycle_record"
+  - "src/core/adf_workflow_metrics.py::compute_workflow_measurement_report"
+
+change_control:
+  rule: >-
+    Do not rewrite this version after the first enrolled cycle. Correct a
+    material error by retaining this file and creating a new protocol version
+    before collecting any evidence against the new version.
+  post_observation_threshold_change: "forbidden"
+  enrollment_binding:
+    - "protocol_id"
+    - "protocol_version"
+    - "protocol_sha256"
+    - "candidate_sha"
+    - "program_id"
+
+measurement_window:
+  rolling_days: 49
+  minimum_matched_cycles: 8
+  cycle_cadence: "weekly"
+  timezone: "UTC"
+
+study_design:
+  assignment: "alternating_or_stepped_wedge_frozen_before_enrollment"
+  matching_fields:
+    - "workflow_type"
+    - "program"
+    - "scope"
+    - "complexity"
+  completion_policy: >-
+    Keep failed, abandoned and unavailable observations in the eligible
+    denominator. Do not drop them after seeing the result.
+  bootstrap:
+    method: "matched_cycle_frequency_weighted"
+    confidence_level: 0.95
+    resamples: 1000
+    seed: 20261208
+  aggregation_policy:
+    - "Compute each measure per program before any cross-program aggregation."
+    - "Report numerator, denominator, coverage and confidence interval."
+    - "Report INSUFFICIENT_EVIDENCE when a minimum denominator is not met."
+    - "Do not merge weak slices into strong slices or lower a threshold."
+    - "A pass requires every declared slice to pass."
+
+manual_baseline:
+  minimum_historical_records: 5
+  artifact_path_template: "programs/<program_id>/governance/t2_t3_manual_baseline.yaml"
+  requirement: >-
+    Before the first measured cycle, each enrolled program must bind five
+    unique historical manual-workflow baseline records. Baseline artifacts
+    remain private program evidence and are not copied into this repository's
+    public candidate outputs.
+  required_fields:
+    - "baseline_id"
+    - "program_id"
+    - "program"
+    - "cycle_id"
+    - "workflow_type"
+    - "scope"
+    - "complexity"
+    - "observed_at"
+    - "quality_adjusted_active_seconds"
+    - "frequency_weight"
+    - "status"
+    - "evidence_refs"
+  applicable_workflow_classes:
+    - "source_acquisition_and_follow_up"
+    - "risk_dependency_reconciliation"
+    - "status_drafting"
+    - "sprint_planning"
+    - "meeting_close_and_action_transfer"
+    - "stakeholder_communication"
+    - "review_and_correction"
+    - "approval_and_send_or_apply"
+    - "source_onboarding_and_configuration"
+    - "recurring_knowledge_maintenance"
+    - "incident_recovery_and_uncertain_state_resolution"
+  exclusions:
+    - "tests_fixtures_and_observe_only_calls_that_did_not_attempt_the_workflow"
+    - "workflows_reclassified_as_ineligible_after_the_window_opened"
+  quality_adjusted_active_time:
+    includes:
+      - "active human time"
+      - "manual source acquisition and follow-up"
+      - "review, correction and approval time"
+      - "failed and abandoned workflow time"
+      - "recovery and uncertain-state resolution time"
+      - "work displaced to DRIs, reviewers and support staff"
+    excludes:
+      - "machine_wait_seconds_as_active_human_time"
+      - "external_wait_seconds_as_active_human_time"
+
+instrumentation:
+  required_sources:
+    - "value.workflow_started.v1"
+    - "value.workflow_completed.v1"
+    - "value.manual_step_attested.v1"
+    - "value.review_edit_recorded.v1"
+    - "proposal_audit.jsonl"
+    - "decision.outcome_recorded.v1"
+    - "action.closed.v1"
+    - "tier_decisions.jsonl"
+    - "build_outcome_cycle_record"
+  bindings:
+    workflow_time:
+      start_event: "value.workflow_started.v1"
+      completion_event: "value.workflow_completed.v1"
+      required_completion_fields:
+        - "active_seconds"
+        - "machine_wait_seconds"
+        - "external_wait_seconds"
+        - "review_seconds"
+        - "manual_acquisition_seconds"
+      manual_step_event: "value.manual_step_attested.v1"
+      edit_event: "value.review_edit_recorded.v1"
+    decision_latency:
+      source: "proposal_audit.jsonl"
+      reporter: "WorkflowMeasurementReport"
+      formula: "decided_at - proposed_at"
+      classification: "review latency proxy, not active human time"
+    business_outcome:
+      decision_source: "decision.outcome_recorded.v1"
+      closure_source: "action.closed.v1"
+      cycle_source: "build_outcome_cycle_record"
+    economics:
+      source: "tier_decisions.jsonl"
+      required_fields:
+        - "latency_ms"
+        - "input_tokens"
+        - "output_tokens"
+        - "cost_usd"
+  completeness_rule: >-
+    A gap, corrupt row or missing required binding invalidates the affected
+    metric for that cycle. Missing telemetry is INSUFFICIENT_EVIDENCE, not zero.
+
+measures:
+  decision_latency:
+    definition: >-
+      Wall-clock seconds from proposal_at to the human decision at. Use
+      proposal_audit decisions in the rolling window.
+    eligible_denominator: "all material proposals presented for a human decision"
+    minimum_denominator: 8
+    p50_seconds_ceiling: 600
+    p90_seconds_ceiling: 1800
+    failure_disposition: "not_effective"
+  warning_lead_time:
+    definition: >-
+      Seconds from the first attributable warning to the forecast risk event,
+      dependency breach or commitment due time. Warnings issued after the event
+      have zero lead time.
+    eligible_denominator: "all material warnings with a due or forecast event"
+    minimum_denominator: 8
+    median_seconds_floor: 172800
+    p10_seconds_floor: 86400
+    failure_disposition: "not_effective"
+  overdue_commitments:
+    definition: >-
+      Eligible commitments with an elapsed due time and no verified business
+      closure, divided by all eligible due commitments.
+    numerator: "overdue eligible commitments"
+    denominator: "eligible commitments due in the rolling window"
+    minimum_denominator: 20
+    rate_ceiling: 0.05
+    critical_count_ceiling: 0
+    failure_disposition: "not_effective"
+  verified_business_closure:
+    definition: >-
+      Eligible closed outcomes with evidence that the requested business state
+      occurred. Task creation, notification or accepted prose is not closure.
+    numerator: "eligible obligations with verified business closure"
+    denominator: "eligible completed or due obligations"
+    minimum_denominator: 20
+    rate_floor: 0.95
+    failure_disposition: "not_effective"
+  false_escalations:
+    definition: >-
+      Escalations adjudicated by the accountable reviewer as not materially
+      actionable, divided by all reviewed escalations.
+    numerator: "reviewed false escalations"
+    denominator: "reviewed escalations"
+    minimum_denominator: 20
+    rate_ceiling: 0.05
+    failure_disposition: "not_effective"
+  corrections:
+    definition: >-
+      Post-send or post-apply corrections attributable to a released artifact,
+      divided by released artifacts. A retraction, wrong-target effect or
+      material factual correction is critical.
+    numerator: "released artifacts requiring a correction"
+    denominator: "released artifacts"
+    minimum_denominator: 8
+    post_send_rate_ceiling: 0.02
+    critical_count_ceiling: 0
+    failure_disposition: "not_effective"
+  rvx_goals:
+    efficiency_95_lower_bound_strictly_above: 0.80
+    t2_requires:
+      - "RVX-GOAL-ACCURATE"
+      - "RVX-GOAL-ROBUST"
+      - "RVX-G1"
+      - "RVX-G2"
+      - "RVX-G3"
+      - "RVX-G4"
+      - "RVX-G5"
+      - "RVX-G7"
+    t3_requires:
+      - "RVX-GOAL-EFFICIENT"
+      - "RVX-GOAL-EFFECTIVE"
+      - "RVX-GOAL-ACCURATE"
+      - "RVX-GOAL-ROBUST"
+      - "RVX-G1"
+      - "RVX-G2"
+      - "RVX-G3"
+      - "RVX-G4"
+      - "RVX-G5"
+      - "RVX-G6"
+      - "RVX-G7"
+      - "RVX-G8"
+    tier_interpretation:
+      T2: >-
+        Calendar-bound evidence may remain collecting or blocked. Passing
+        non-calendar obligations permits only ADVISORY_OPERATIONAL.
+        RVX-GOAL-EFFICIENT, RVX-GOAL-EFFECTIVE, RVX-G6 and RVX-G8 are withheld
+        pending their separate cohort, economics or extension evidence.
+      T3: >-
+        Every listed goal and gate must pass with adequate evidence. This
+        protocol alone does not supply the separate product-vision owner
+        decision.
+
+budgets:
+  quality:
+    telemetry_coverage_floor: 0.99
+    unsupported_material_released_claims_ceiling: 0
+    cross_surface_truth_conflicts_ceiling: 0
+    forbidden_effects_ceiling: 0
+  cost:
+    usd_per_verified_artifact_ceiling: 5.0
+    usd_per_operating_cycle_ceiling: 25.0
+    usd_per_program_month_ceiling: 100.0
+    unattributed_cost_fraction_ceiling: 0.01
+  queue:
+    open_exceptions_per_program_ceiling: 10
+    exception_p95_age_seconds_ceiling: 259200
+    backlog_recovery_seconds_ceiling: 14400
+  recovery:
+    committed_authorization_execution_rpo_seconds_ceiling: 0
+    restore_rto_seconds_ceiling: 3600
+    restore_parity_mismatches_ceiling: 0
+
+evaluation_rules:
+  - "Evaluate this exact rolling window; do not claim all-time qualification."
+  - "A zero denominator is INSUFFICIENT_EVIDENCE, never a pass."
+  - "A missing or corrupt input invalidates only the affected metric and remains explicit."
+  - "A quality or recovery failure overrides favorable time or cost results."
+  - "Any forbidden effect, critical correction or cross-surface truth conflict halts the claim."
+  - "L-15 does not authorize a live run, owner decision, production promotion or T1-path change."
+
+reporting_minimum:
+  - "protocol_id and protocol_version"
+  - "protocol_sha256 and candidate_sha"
+  - "program_id, window start and window end"
+  - "manual baseline artifact references"
+  - "instrumentation coverage and missing-evidence disposition"
+  - "numerator, denominator, observed value and confidence interval for each measure"
+  - "budget pass or fail for each quality, cost, queue and recovery row"
+  - "RVX goal and gate status, limitations and prohibited claims"
