@@ -290,7 +290,8 @@ def test_ledger_health_check_flags_dangling_unlock_session(tmp_path: Path) -> No
 
 def test_ledger_health_check_accepts_unlock_session_with_relock(tmp_path: Path) -> None:
         programs_root = tmp_path / "programs"
-        now = datetime(2026, 6, 11, 12, 0, tzinfo=timezone.utc)
+        # Tech Spec §13.6 keeps operator assertions without TTL stale after 180 days.
+        now = datetime.now(timezone.utc)
 
         for index, event_type in enumerate(
                 ("operator.field_lock.v1", "operator.field_unlock.v1", "operator.field_lock.v1")
