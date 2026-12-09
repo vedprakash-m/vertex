@@ -704,8 +704,10 @@ def _parse_dimension_override_from_list_entry(entry: dict[str, Any]) -> Dimensio
 def _parse_override_risk(value: Any) -> RiskLevel | None:
     if value is None:
         return None
-    if isinstance(value, str) and value.strip() in {"", NEEDS_INPUT_VALUE, "needs_input", "unknown"}:
-        return None
+    if isinstance(value, str):
+        normalized = value.strip()
+        if normalized.lower() in {"", "unknown", NEEDS_INPUT_VALUE.lower(), "needs_input"}:
+            return None
     return RiskLevel.from_string(str(value))
 
 
