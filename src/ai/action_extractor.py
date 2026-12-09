@@ -498,7 +498,7 @@ def _parse_action_text(value: object) -> str:
     if not normalized:
         raise ActionExtractorError("AI action entries must include non-empty text.")
     try:
-        processed = process_generated_text(normalized)
+        processed = process_generated_text(normalized, allowed_items=None)
     except AIPipelineError as error:
         raise ActionExtractorError(f"AI action text rejected by safety pipeline: {error}") from error
     if not processed.text:

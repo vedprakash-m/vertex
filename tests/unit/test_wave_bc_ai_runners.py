@@ -556,18 +556,22 @@ def test_runner_bridge_error_branches_and_cache_replay(
         prior_summary="  ", signals=(), drift_patterns=(), programs_root=tmp_path,
     ) is None
 
-    monkeypatch.setattr(sg_mod, "process_generated_text", lambda _t: (_ for _ in ()).throw(AIPipelineError("bad ai text")))
+    monkeypatch.setattr(
+        sg_mod,
+        "process_generated_text",
+        lambda _t, **_kwargs: (_ for _ in ()).throw(AIPipelineError("bad ai text")),
+    )
     with pytest.raises(SummaryGeneratorError, match="bad ai text"):
         SummaryGenerator(client=_StaticClient({"text": "Networking status WI:1234."})).generate_via_runner(
             context=_ctx("demo", SUMMARY_POLICY_VERSION), program=program, workstream=workstream,
             prior_summary=None, signals=(signal,), drift_patterns=(), programs_root=tmp_path / "sg_err",
         )
-    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t: SimpleNamespace(text=""))
+    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t, **_kwargs: SimpleNamespace(text=""))
     assert SummaryGenerator(client=_StaticClient({"text": "Networking status WI:1234."})).generate_via_runner(
         context=_ctx("demo", SUMMARY_POLICY_VERSION), program=program, workstream=workstream,
         prior_summary=None, signals=(signal,), drift_patterns=(), programs_root=tmp_path / "sg_empty",
     ) is None
-    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t: SimpleNamespace(text=t))
+    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t, **_kwargs: SimpleNamespace(text=t))
     monkeypatch.setattr(sg_mod, "_validate_semantics", lambda _t, **_kw: ["semantic finding"])
     with pytest.raises(SummaryGeneratorError, match="semantic finding"):
         SummaryGenerator(client=_StaticClient({"text": "Networking status WI:1234."})).generate_via_runner(

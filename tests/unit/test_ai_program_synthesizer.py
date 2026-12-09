@@ -55,17 +55,23 @@ class _FakeClient:
 
 def _request(items: tuple[SynthesisInputItem, ...] = ()) -> ProgramSynthesisRequest:
     if not items:
-        items = (SynthesisInputItem(category="strategic_risk", item_id="risk-1", summary="Vendor delay."),)
+        items = (
+            SynthesisInputItem(
+                category="strategic_risk",
+                item_id="risk-1",
+                summary="Vendor delay [WI:303].",
+            ),
+        )
     return ProgramSynthesisRequest(program_id="samplealpha", as_of=_AS_OF, items=items, coverage_notes=("note",))
 
 
 def _valid_response() -> dict[str, Any]:
     return {
-        "through_line": "The program is broadly healthy but vendor delay threatens the date.",
-        "long_poles": ["risk-1"],
-        "facts": ["Vendor X reported a delay."],
-        "inferences": ["The delay may push the milestone."],
-        "recommendations": [{"text": "Escalate vendor delay to leadership.", "evidence_refs": ["risk-1"]}],
+        "through_line": "The program is broadly healthy but vendor delay threatens the date [#303].",
+        "long_poles": ["risk-1 [#303]"],
+        "facts": ["Vendor X reported a delay [#303]."],
+        "inferences": ["The delay may push the milestone [#303]."],
+        "recommendations": [{"text": "Escalate vendor delay to leadership [#303].", "evidence_refs": ["risk-1"]}],
     }
 
 
@@ -113,7 +119,7 @@ def test_valid_response_is_released_and_persisted(tmp_path: Path) -> None:
 def test_recommendation_missing_evidence_refs_is_rejected(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     response = _valid_response()
-    response["recommendations"] = [{"text": "Do something.", "evidence_refs": []}]
+    response["recommendations"] = [{"text": "Do something [#303].", "evidence_refs": []}]
     client = _FakeClient(response=response)
 
     outcome = generate_program_synthesis(_request(), client=client, programs_root=programs_root)
@@ -127,7 +133,7 @@ def test_recommendation_missing_evidence_refs_is_rejected(tmp_path: Path) -> Non
 def test_recommendation_citing_unknown_item_id_is_rejected(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     response = _valid_response()
-    response["recommendations"] = [{"text": "Do something.", "evidence_refs": ["not-a-real-item"]}]
+    response["recommendations"] = [{"text": "Do something [#303].", "evidence_refs": ["not-a-real-item"]}]
     client = _FakeClient(response=response)
 
     outcome = generate_program_synthesis(_request(), client=client, programs_root=programs_root)
@@ -214,7 +220,13 @@ def test_repeat_identical_request_hits_the_cache_no_second_provider_call(tmp_pat
 def test_different_request_items_does_not_hit_the_cache(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     client = _FakeClient(response=_valid_response())
-    other_items = (SynthesisInputItem(category="strategic_risk", item_id="risk-9", summary="A totally different risk."),)
+    other_items = (
+        SynthesisInputItem(
+            category="strategic_risk",
+            item_id="risk-9",
+            summary="A totally different risk [WI:303].",
+        ),
+    )
 
     generate_program_synthesis(_request(), client=client, programs_root=programs_root)
     generate_program_synthesis(_request(items=other_items), client=client, programs_root=programs_root)
@@ -245,7 +257,11 @@ def test_malformed_recommendation_evidence_is_rejected_without_released_cache(
     programs_root = tmp_path / "programs"
     request = _request(
         items=tuple(
-            SynthesisInputItem(category="strategic_risk", item_id=item_id, summary="Vendor delay.")
+            SynthesisInputItem(
+                category="strategic_risk",
+                item_id=item_id,
+                summary="Vendor delay [WI:303].",
+            )
             for item_id in ("risk-1", "1", "True")
         )
     )
@@ -314,7 +330,11 @@ def test_valid_recommendation_evidence_round_trips_including_cache(
     programs_root = tmp_path / "programs"
     request = _request(
         items=tuple(
-            SynthesisInputItem(category="strategic_risk", item_id=item_id, summary="Vendor delay.")
+            SynthesisInputItem(
+                category="strategic_risk",
+                item_id=item_id,
+                summary="Vendor delay [WI:303].",
+            )
             for item_id in ("risk-1", "risk-2", "1", "True")
         )
     )
@@ -361,7 +381,13 @@ def test_malformed_recommendation_preserves_previously_released_history(
     response["recommendations"][0]["evidence_refs"] = evidence_refs
     client.response = response
     changed_request = _request(
-        items=(SynthesisInputItem(category="strategic_risk", item_id="risk-1", summary="Vendor delay increased."),)
+        items=(
+            SynthesisInputItem(
+                category="strategic_risk",
+                item_id="risk-1",
+                summary="Vendor delay increased [WI:303].",
+            ),
+        )
     )
     bad = generate(changed_request, client=client, programs_root=programs_root)
 
@@ -406,7 +432,7 @@ def test_context_gateway_path_runs_the_same_semantic_validator(tmp_path: Path) -
     an unknown item_id is rejected, not released."""
     programs_root = tmp_path / "programs"
     response = _valid_response()
-    response["recommendations"] = [{"text": "Invented.", "evidence_refs": ["does-not-exist"]}]
+    response["recommendations"] = [{"text": "Invented [#303].", "evidence_refs": ["does-not-exist"]}]
     client = _FakeClient(response=response)
 
     outcome = generate_program_synthesis_via_context_gateway(_request(), client=client, programs_root=programs_root)

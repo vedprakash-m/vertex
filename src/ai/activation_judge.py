@@ -255,7 +255,7 @@ def _scrub_judge_response(raw: dict[str, Any]) -> dict[str, Any]:
             if not value.strip():
                 return value
             try:
-                processed = process_generated_text(value)
+                processed = process_generated_text(value, allowed_items=None)
             except Exception as exc:  # AIPipelineError on injection detection
                 raise _JudgeResponseRejected(str(exc)) from exc
             return processed.text

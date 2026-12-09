@@ -817,7 +817,7 @@ def test_review_artifact_from_payload_rejects_mismatched_review_report_counts() 
                         {
                             "category": "data_gap",
                             "section_id": "exec_summary",
-                            "suggestion_text": "Need clearer evidence.",
+                            "suggestion_text": "Need clearer evidence [#505].",
                             "confidence": "medium",
                             "reader_name": None,
                             "action": None,
@@ -828,7 +828,7 @@ def test_review_artifact_from_payload_rejects_mismatched_review_report_counts() 
                     "cross_issue_flags": 0,
                     "structural_notes": 0,
                 },
-                "reviewed_sections": {"exec_summary": "Summary text"},
+                "reviewed_sections": {"exec_summary": "Summary text [WI:505]"},
                 "rendered_kusto_query_ids": [],
             }
         )
@@ -1085,7 +1085,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_section_id() ->
                         {
                             "category": "data_gap",
                             "section_id": "ws:fabricated",
-                            "suggestion_text": "Need clearer evidence.",
+                            "suggestion_text": "Need clearer evidence [#505].",
                             "confidence": "medium",
                             "evidence": "No supporting refs.",
                             "reader_name": None,
@@ -1097,7 +1097,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_section_id() ->
                     "cross_issue_flags": 0,
                     "structural_notes": 0,
                 },
-                "reviewed_sections": {"exec_summary": "Summary text"},
+                "reviewed_sections": {"exec_summary": "Summary text [WI:505]"},
                 "rendered_kusto_query_ids": [],
             },
             valid_reviewed_section_ids=("exec_summary", "ws:deployment"),
@@ -1116,7 +1116,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_kusto_query_id(
                         {
                             "category": "data_gap",
                             "section_id": "exec_summary",
-                            "suggestion_text": "Add the missing query.",
+                            "suggestion_text": "Add the missing query [#505].",
                             "confidence": "medium",
                             "reader_name": None,
                             "action": "add_kusto:fabricated-query",
@@ -1127,7 +1127,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_kusto_query_id(
                     "cross_issue_flags": 0,
                     "structural_notes": 0,
                 },
-                "reviewed_sections": {"exec_summary": "Summary text"},
+                "reviewed_sections": {"exec_summary": "Summary text [WI:505]"},
                 "rendered_kusto_query_ids": [],
             },
             valid_reviewed_section_ids=("exec_summary",),

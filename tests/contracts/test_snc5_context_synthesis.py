@@ -90,7 +90,10 @@ def _make_inputs(
     *,
     programs_root: Path,
     accepted: tuple[ContextUpdateProposal, ...] | None = None,
-    narrative: str = "Published narrative for issue 79.",
+    narrative: str = (
+        "Published narrative for issue 79. ACME ramp resumed on 2026-06-22 [WI:101]; "
+        "LSO risk was elevated to high [WI:101]."
+    ),
     program_id: str = "alpha",
     issue_number: int = 79,
     knowledge_doc_path: Path | None = None,
@@ -129,13 +132,13 @@ class _StubProvider:
 
 def _valid_payload() -> dict[str, Any]:
     return {
-        "summary": "ACME ramp resumed on 2026-06-22; LSO risk elevated to high.",
+        "summary": "ACME ramp resumed on 2026-06-22; LSO risk elevated to high [#101].",
         "highlights": [
-            "Ramp active: 25% of 590 clusters.",
-            "LSO risk raised to high per LT review.",
+            "Ramp active: 25% of 590 clusters [#101].",
+            "LSO risk raised to high per LT review [#101].",
         ],
-        "open_risks": ["LSO saturation at 98%."],
-        "next_milestones": ["50% ramp by 2026-07-15."],
+        "open_risks": ["LSO saturation at 98% [#101]."],
+        "next_milestones": ["50% ramp by 2026-07-15 [#101]."],
         "as_of_date": "2026-06-28",
     }
 
