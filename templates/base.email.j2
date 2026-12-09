@@ -40,8 +40,7 @@
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding:24px 0; font-size:{% if _proj %}16px; line-height:1.65; color:#111827{% else %}14px; line-height:1.6; color:#374151{% endif %};">
-                    {% if blocking_gate_ids | default([]) %}
+                  <td style="padding:24px 0; font-size:{% if _proj %}16px; line-height:1.65; color:#111827{% else %}14px; line-height:1.6; color:#374151{% endif %};">{% if blocking_gate_ids | default([]) %}
                     <p style="margin:0 0 16px 0; padding:10px 12px; background-color:#FEE2E2; border:1px solid #DC2626; font-size:13px; line-height:1.5; font-weight:700; color:#991B1B;"><strong>[BLOCKED DRAFT]</strong> Publication is prohibited until quality gates pass: {{ blocking_gate_ids | join(", ") }}.</p>
                     {% endif %}
                     {% block content %}

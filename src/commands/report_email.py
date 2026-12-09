@@ -120,9 +120,22 @@ def _build_preview_eml_bytes(
         subject = f"[BLOCKED DRAFT] {subject}"
         gate_summary = ", ".join(blocking_gate_ids)
         warning = f"BLOCKED DRAFT — publication is prohibited until quality gates pass: {gate_summary}."
-        if "[BLOCKED DRAFT]" not in markdown_body:
+        if not markdown_body.startswith(warning):
+            markdown_body = re.sub(
+                r"(?m)^> \[BLOCKED DRAFT\] Publication is prohibited until quality gates pass:.*(?:\n|$)",
+                "",
+                markdown_body,
+                count=1,
+            ).lstrip()
             markdown_body = f"{warning}\n\n{markdown_body}"
-        if "[BLOCKED DRAFT]" not in html_body:
+        if not html_body.startswith(f"<p><strong>{warning}</strong></p>"):
+            html_body = re.sub(
+                r'<p\b[^>]*>\s*<strong>\[BLOCKED DRAFT\]</strong>.*?</p>',
+                "",
+                html_body,
+                count=1,
+                flags=re.DOTALL,
+            )
             html_body = f"<p><strong>{warning}</strong></p>{html_body}"
     assert_bundle_rendered_artifacts_clean(
         {
