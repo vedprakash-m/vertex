@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-09
+
+| Feature | Change |
+|---|---|
+| Candidate-cut safety and storage authority | Complete the storage-root, backup, journal, recovery-checkpoint, and dry-run safeguards for program evidence. Fact reads and writes share the selected workspace authority; checkpoint manifests cover SQLite, authored state, shared knowledge, schemas, watermarks, and recovery invariants; confirmation and external-write entry points retain bounded admission and publish gates. |
+| Operator and command workflow hardening | Keep doctor offline by default, make context recording explicit, surface worst-result rollups, validate readiness for the selected issue, bound WorkIQ and Kusto callers, preserve dry-run/read-only guarantees, and route confirmation, report, enrichment, freshness, and readiness through coherent selected-workspace roots. |
+| AI safety and engine integrity | Require narrative grounding and REV validation, add typed Kusto failure handling, preserve one WorkIQ budget contract, hard-fail credential and tool-instruction injection, bound context overflow with provenance and health telemetry, and retain explicit relation-traversal outcomes and identity semantics. |
+| Outlook, Teams, and rendering integrity | Enforce the canonical editorial ban-list before write or send, mark blocked previews, strip internal state markers, preserve WCAG risk-chip contrast, restore workstream tables/bullets, add min-truth filtering, and reconcile continuity, chart, delta, provenance, and projector surfaces. |
+| RELO and operational governance | Add typed gate derivation, launch-manifest traceability, W6 terminal-evidence packet verification, cycle outcome records, script inventories, operator runbooks, full-tree publication scanning, and current spec-to-code citations without claiming live qualification. |
+| Specification and UI parity | Align the PRD, Tech Spec, and UX Spec on Phase 3 semantics, source authority, no-open rendering, WorkIQ/Kusto/SharePoint gates, AI measurement, storage recovery, operational traceability, and candidate-cut limitations. |
+| Candidate integration and verification | Integrate exact reviewed lane heads, independent regression cases, and fallout fixes into one local v33.3 candidate. Record publication scans, architecture/import contracts, focused suites, full-suite results, K-4 reconciliation, and remaining qualification blockers without mutating live program data. |
+
+Key modified areas: `cli.py`, `src/commands/`, `src/core/`, `src/ai/`, `src/m365/`, `scripts/`, `templates/`, `governance/`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, and `specs/vertex-ux-spec.md`. Key verification areas: `tests/contracts/`, `tests/unit/`, `tests/golden/`, and `tests/support/`.
+
 ## 2026-12-08
 
 | Feature | Change |
