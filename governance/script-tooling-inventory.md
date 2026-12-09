@@ -25,6 +25,7 @@ Restore or extend tooling only through a current, reviewed feature or maintenanc
 | `scripts/archive_obsolete_risks.py` | Historical | One-time archive repair; invoke only for the migration context captured in its tests. |
 | `scripts/audit_consolidated_decision_gates.py` | On-demand | Builds a human-readable and JSON decision-gate approval packet. |
 | `scripts/check_backlog_citations.py` | Active | CI guard for backlog/spec citation integrity. |
+| `scripts/checkpoint_repository.py` | On-demand | Creates a mutex-protected, restore-verified recovery checkpoint at an explicit destination. |
 | `scripts/check_coverage_baseline.py` | Historical | Coverage-baseline helper superseded by CI's current coverage aggregation policy. |
 | `scripts/check_publication_content.py` | Active | CI/publication content guard; also used by disclosure verification. |
 | `scripts/check_spec_bulk_deletion.py` | Active | CI guard for canonical spec bulk deletion. |
