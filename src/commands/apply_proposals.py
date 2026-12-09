@@ -226,7 +226,13 @@ def undo_section_revision_proposals(
             f"Issue {artifacts.issue_number:03d} is already confirmed (published) and its narrative is locked — "
             "the proposal-apply cannot be undone for a published issue."
         )
-    target_dir = get_narratives_dir(edition_name, artifacts.issue_number, reports_root=resolved_reports_root)
+    resolved_programs_root = resolved_reports_root.parent / "programs"
+    target_dir = get_narratives_dir(
+        edition_name,
+        artifacts.issue_number,
+        reports_root=resolved_reports_root,
+        programs_root=resolved_programs_root,
+    )
     if target_dir.exists():
         shutil.rmtree(target_dir)
     shutil.copytree(artifacts.restored_backup_path, target_dir)
@@ -426,12 +432,14 @@ def apply_section_revision_proposals(
     )
     rejected_proposals = tuple(pending_by_section[section_id] for section_id in sorted(reject_sections))
 
+    resolved_programs_root = resolved_reports_root.parent / "programs"
     for proposal in accepted_proposals:
         _validate_source_hash(
             edition_name=edition_name,
             issue_number=resolved_issue_number,
             proposal=proposal,
             reports_root=resolved_reports_root,
+            programs_root=resolved_programs_root,
         )
     for proposal, _accepted_text in accepted_modified_proposals:
         _validate_source_hash(
@@ -439,12 +447,13 @@ def apply_section_revision_proposals(
             issue_number=resolved_issue_number,
             proposal=proposal,
             reports_root=resolved_reports_root,
+            programs_root=resolved_programs_root,
         )
 
     bundle = load_bundle(
         edition_name,
         reports_root=resolved_reports_root,
-        programs_root=resolved_reports_root.parent / "programs",
+        programs_root=resolved_programs_root,
     )
     for proposal in accepted_proposals:
         if proposal.proposed_text is None:
@@ -470,6 +479,7 @@ def apply_section_revision_proposals(
             issue_number=resolved_issue_number,
             program_id=resolved_paths.program_id,
             reports_root=resolved_reports_root,
+            proposals=proposals_requiring_write,
         )
     if not dry_run and backup_path is None and modified_writes:
         backup_path = _backup_narratives_dir(
@@ -477,6 +487,7 @@ def apply_section_revision_proposals(
             issue_number=resolved_issue_number,
             program_id=resolved_paths.program_id,
             reports_root=resolved_reports_root,
+            proposals=tuple(proposal for proposal, _accepted_text in modified_writes),
         )
 
     if not dry_run:
@@ -488,6 +499,7 @@ def apply_section_revision_proposals(
                 proposal.section_id,
                 proposal.proposed_text,
                 reports_root=resolved_reports_root,
+                programs_root=resolved_programs_root,
             )
         for proposal, accepted_text in modified_writes:
             write_narrative_section(
@@ -496,6 +508,7 @@ def apply_section_revision_proposals(
                 proposal.section_id,
                 accepted_text,
                 reports_root=resolved_reports_root,
+                programs_root=resolved_programs_root,
             )
         for proposal in accepted_proposals:
             update_proposal_status(
@@ -553,8 +566,14 @@ def _validate_source_hash(
     issue_number: int,
     proposal: SectionRevisionProposal,
     reports_root: Path,
+    programs_root: Path,
 ) -> None:
-    current_narratives = load_narratives(edition_name, issue_number, reports_root=reports_root)
+    current_narratives = load_narratives(
+        edition_name,
+        issue_number,
+        reports_root=reports_root,
+        programs_root=programs_root,
+    )
     filename = narrative_filename_for_section(proposal.section_id)
     current_text = (current_narratives.get(filename) or "").strip()
     hash_basis = current_text if current_text else proposal.current_text
@@ -571,12 +590,22 @@ def _backup_narratives_dir(
     issue_number: int,
     program_id: str,
     reports_root: Path,
+    proposals: tuple[SectionRevisionProposal, ...],
 ) -> Path:
-    source_dir = get_narratives_dir(edition_name, issue_number, reports_root=reports_root)
+    source_dir = get_narratives_dir(
+        edition_name,
+        issue_number,
+        reports_root=reports_root,
+        programs_root=reports_root.parent / "programs",
+    )
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     target_dir = reports_root.parent / "programs" / program_id / "runtime" / "backups" / "narratives" / f"issue_{issue_number:03d}" / timestamp
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source_dir, target_dir)
+    for proposal in proposals:
+        path = target_dir / narrative_filename_for_section(proposal.section_id)
+        if not path.exists():
+            path.write_text(proposal.current_text, encoding="utf-8")
     return target_dir
 
 

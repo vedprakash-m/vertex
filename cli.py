@@ -739,7 +739,13 @@ def _should_snapshot_readonly_invocation(
         return False
     return not any(
         option in argv
-        for option in ("--fix", "--record", "--reset-circuit-breakers")
+        for option in (
+            "--fix",
+            "--record",
+            "--reset-circuit-breakers",
+            "--metric-bindings",
+            "--operator-gates",
+        )
     )
 
 
@@ -762,6 +768,10 @@ def _set_invocation_ai_mode(argv: list[str]) -> None:
 
 def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -> bool:
     if ctx.invoked_subcommand is None:
+        return True
+    if ctx.invoked_subcommand == "doctor" and any(
+        option in argv for option in ("--metric-bindings", "--operator-gates")
+    ):
         return True
     if ctx.invoked_subcommand == "confirm":
         return True

@@ -77,6 +77,7 @@ class ResolutionStage:
             before_issue_number=resolved_issue_number,
             programs_root=programs_root,
         )
+        trusted_baseline_from_archive = False
         # For non-weekly editions (quarterly, daily, deck) the program-level
         # trusted_baseline.yaml stores the weekly issue number, which is always
         # >= the edition-specific issue number — so load_trusted_baseline_issue
@@ -87,6 +88,7 @@ class ResolutionStage:
             )
             if _prior is not None:
                 trusted_baseline_issue_number = _prior.issue_number
+                trusted_baseline_from_archive = True
         resolved_edition_type = EditionType.from_string(ctx.edition_type_override or bundle.config.edition.type)
         fact_snapshot_pin = None
         fact_snapshot = None
@@ -145,6 +147,7 @@ class ResolutionStage:
             editions_root=editions_root,
             **artifact_root_kwargs,
             trusted_issue_number=trusted_baseline_issue_number,
+            allow_missing_trusted_snapshot=trusted_baseline_from_archive,
         )
         overrides_seeding = None
         if trusted_baseline_issue_number is not None:
@@ -236,11 +239,14 @@ def _resolve_previous_snapshot(
     editions_root: Path,
     programs_root: Path | None = None,
     trusted_issue_number: int | None = None,
+    allow_missing_trusted_snapshot: bool = False,
 ) -> tuple[Any, int | None]:
     if trusted_issue_number is not None:
         trusted_snapshot = _load_confirmed_snapshot_for_issue(archive_index, trusted_issue_number)
         if trusted_snapshot is not None:
             return trusted_snapshot, trusted_issue_number
+        if allow_missing_trusted_snapshot:
+            return None, trusted_issue_number
     return load_previous_confirmed_snapshot(
         edition_name,
         issue_number,
