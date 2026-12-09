@@ -48,12 +48,17 @@ def test_operator_runbook_documented_vertex_commands_exist() -> None:
 
         env = dict(os.environ)
         env["PYTHONUTF8"] = "1"
+        env["COLUMNS"] = "120"
+        env["LINES"] = "50"
+        env["TERM"] = "dumb"
+        env["NO_COLOR"] = "1"
         result = subprocess.run(
             [sys.executable, "cli.py", *help_args],
             cwd=REPO_ROOT,
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert result.returncode == 0, (
