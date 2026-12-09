@@ -36,6 +36,16 @@ def _snapshot_hashes(root: Path) -> dict[str, str]:
     return entries
 
 
+def _snapshot_hashes_including_sidecars(root: Path) -> dict[str, str]:
+    if not root.exists():
+        return {}
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
 def _stage_workspace(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     from src.core.program_fact_store import ProgramFactStore
 
@@ -90,7 +100,20 @@ def _run_cli_with_socket_guard(
 
 def test_plain_doctor_is_offline_and_write_free_by_default(tmp_path: Path) -> None:
     workspace, _programs_root, _reports_root, _db_root = _stage_workspace(tmp_path)
-    before = _snapshot_hashes(workspace)
+    from src.core._db import open_program_db
+    from src.core.analytics_store import _ensure_schema as ensure_analytics_schema
+    from src.core.ledger.program_views import _ensure_schema as ensure_projection_schema
+
+    analytics_db = workspace / "programs" / "acme" / "runtime" / "vertex_analytics.sqlite3"
+    with open_program_db(analytics_db) as connection:
+        ensure_analytics_schema(connection)
+    projection_db = workspace / "programs" / "acme" / "ledger" / "projections" / "current.sqlite3"
+    with open_program_db(projection_db) as connection:
+        ensure_projection_schema(connection)
+    for database_path in (analytics_db, projection_db):
+        for suffix in ("-wal", "-shm", "-journal"):
+            Path(f"{database_path}{suffix}").unlink(missing_ok=True)
+    before = _snapshot_hashes_including_sidecars(workspace)
 
     proc = _run_cli_with_socket_guard(
         workspace,
@@ -100,7 +123,7 @@ def test_plain_doctor_is_offline_and_write_free_by_default(tmp_path: Path) -> No
 
     assert "Unexpected network/socket call" not in proc.stderr + proc.stdout
     assert proc.returncode in {0, 1}, proc.stdout + proc.stderr
-    assert _snapshot_hashes(workspace) == before
+    assert _snapshot_hashes_including_sidecars(workspace) == before
 
 
 def test_doctor_live_flag_is_accepted_and_write_free(tmp_path: Path) -> None:
@@ -218,14 +241,23 @@ def test_freshness_writes_only_two_artifacts_in_resolved_issue_output_dir(
     tmp_path: Path,
 ) -> None:
     workspace, _programs_root, _reports_root, _db_root = _stage_workspace(tmp_path)
+    from src.core._db import open_program_db
+
+    auxiliary_db = workspace / "programs" / "acme" / "ledger" / "acme-index.sqlite3"
+    with open_program_db(auxiliary_db) as connection:
+        connection.execute("CREATE TABLE marker (value TEXT)")
     before = _snapshot_hashes(workspace)
 
     script = (
+        "import os\n"
+        "from pathlib import Path\n"
         "from datetime import datetime, timezone\n"
         "from typer.testing import CliRunner\n"
         "import cli\n"
         "from src.commands import freshness as freshness_mod\n"
+        "from src.core._db import open_program_db\n"
         "from src.core.models import Revision, RiskLevel, WorkItem\n"
+        "from src.core.workspace_lease import cooperative_capture_fence\n"
         "now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)\n"
         "fake_item = WorkItem(\n"
         "    id=101, type='Feature', title='Synthetic Feature', state='Active',\n"
@@ -237,6 +269,14 @@ def test_freshness_writes_only_two_artifacts_in_resolved_issue_output_dir(
         "    comments=[], fetched_at=now,\n"
         ")\n"
         "freshness_mod._load_live_freshness_items = lambda *_a, **_kw: ((fake_item,), 1)\n"
+        "original_preflight = cli._preflight_freshness_workspace\n"
+        "def preflight_with_read_side_effects():\n"
+        "    original_preflight()\n"
+        "    programs_root = Path(os.environ['VERTEX_PROGRAMS_ROOT'])\n"
+        "    with cooperative_capture_fence(programs_root.parent / 'knowledge'):\n"
+        "        with open_program_db(programs_root / 'acme' / 'ledger' / 'acme-index.sqlite3') as connection:\n"
+        "            connection.execute(\"INSERT INTO marker (value) VALUES ('read-side-effect')\")\n"
+        "cli._preflight_freshness_workspace = preflight_with_read_side_effects\n"
         "result = CliRunner().invoke(cli.app, ['freshness', '--edition', 'acme_weekly'])\n"
         "if result.exception and not isinstance(result.exception, SystemExit):\n"
         "    raise result.exception\n"

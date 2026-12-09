@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any
 
 from src.commands.doctor_checks.models import DoctorCheck, DoctorReport
+from src.core._db import open_program_db
 from src.core.edition_resolver import resolve_edition
 from src.core.exceptions import ConfigError
 from src.core.privacy_matrix import CHANNEL_POSTURE, Channel, channels
@@ -130,7 +131,7 @@ def build_registry_privacy_check(program_id: str, *, programs_root: Path) -> Doc
 def scan_channel_registry_for_privacy_findings(registry_path: Path, program_id: str) -> list[str]:
     findings: list[str] = []
     try:
-        with sqlite3.connect(registry_path) as connection:
+        with open_program_db(registry_path, read_only=True) as connection:
             rows = connection.execute(
                 "SELECT channel, ref_id, ref_kind, ref_title, metadata_json FROM registrations"
             ).fetchall()
@@ -176,7 +177,7 @@ def build_channel_posture_check(program_id: str, *, programs_root: Path) -> Doct
 
     observed: set[str] = set()
     try:
-        with sqlite3.connect(registry_path) as connection:
+        with open_program_db(registry_path, read_only=True) as connection:
             for (channel,) in connection.execute("SELECT DISTINCT channel FROM registrations").fetchall():
                 if isinstance(channel, str):
                     observed.add(channel)

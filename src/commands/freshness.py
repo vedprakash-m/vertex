@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import csv
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -7,8 +8,10 @@ from html import escape
 from io import StringIO
 import json
 import os
+import shutil
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from typing import Any, Callable
 
 import typer
@@ -23,6 +26,7 @@ from src.core.ado_enrichment import ADO_RISK_ASSESSMENT_COMMENT_FIELD, ADO_RISK_
 from src.core.action_tracker import assess_action_staleness
 from src.core.archive_store import load_previous_confirmed_snapshot, read_archive_index
 from src.core.circuit_breaker import CircuitBreaker, CircuitBreakerState
+from src.core._db import database_read_snapshot_active
 from src.core.config_loader import ReportBundle, load_bundle
 from src.core.edition_resolver import get_program_output_dir, resolve_edition
 from src.core.exceptions import ConfigError, QueryError, StateError
@@ -424,16 +428,16 @@ def generate_freshness_report(
 
     loader = work_item_loader or _load_live_freshness_items
     breaker_path = _breaker_state_path(resolved_programs_root, edition_name)
-    breaker = CircuitBreaker(state_path=breaker_path)
-    items, _ado_calls, stale_banner = _load_items_with_fallback(
-        bundle=bundle,
-        as_of=data_as_of,
-        since=since_datetime,
-        previous_snapshot=previous_snapshot,
-        loader=loader,
-        breaker=breaker,
-        persist_success=breaker_path.exists(),
-    )
+    with _freshness_breaker(breaker_path) as (breaker, persist_success):
+        items, _ado_calls, stale_banner = _load_items_with_fallback(
+            bundle=bundle,
+            as_of=data_as_of,
+            since=since_datetime,
+            previous_snapshot=previous_snapshot,
+            loader=loader,
+            breaker=breaker,
+            persist_success=persist_success,
+        )
     previous_notification_state = None if stale_banner is not None else load_latest_notification_state(
         edition=edition_name,
         programs_root=resolved_programs_root,
@@ -578,6 +582,24 @@ def generate_freshness_report(
 
 def _breaker_state_path(programs_root: Path, edition_name: str) -> Path:
     return get_program_output_dir(edition_name, programs_root=programs_root) / ".ado_breaker.json"
+
+
+@contextmanager
+def _ephemeral_freshness_breaker(state_path: Path):
+    with TemporaryDirectory(prefix="vertex-freshness-breaker-") as directory:
+        temporary_path = Path(directory) / state_path.name
+        if state_path.exists():
+            shutil.copy2(state_path, temporary_path)
+        yield CircuitBreaker(state_path=temporary_path)
+
+
+@contextmanager
+def _freshness_breaker(state_path: Path):
+    if database_read_snapshot_active():
+        with _ephemeral_freshness_breaker(state_path) as breaker:
+            yield breaker, True
+        return
+    yield CircuitBreaker(state_path=state_path), state_path.exists()
 
 
 def _load_items_with_fallback(

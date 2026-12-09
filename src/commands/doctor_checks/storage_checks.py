@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -11,6 +10,7 @@ from typing import Any
 import yaml
 
 from src.commands.doctor_checks.models import DoctorCheck, DoctorReport, directory_size, format_bytes
+from src.core._db import open_program_db
 from src.core.metric_registry import load_metric_definition_map
 from src.commands.gather_pipeline.lifecycle_policy import load_gather_runtime_policy
 from src.core.tag_hygiene import (
@@ -1084,7 +1084,7 @@ def _count_fact_store_rows(db_path: Path) -> int:
     if not db_path.exists():
         return 0
     try:
-        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)) as connection, connection:
+        with open_program_db(db_path, read_only=True) as connection:
             table_row = connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'program_fact_revisions'",
             ).fetchone()
@@ -1145,7 +1145,7 @@ def _sqlite_storage_check(
     location_warning = expected_location is not None and not _path_is_within(db_path, expected_location)
 
     try:
-        with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as connection, connection:
+        with open_program_db(db_path, read_only=True) as connection:
             journal_mode_row = connection.execute("PRAGMA journal_mode").fetchone()
             journal_mode = str(journal_mode_row[0]).lower() if journal_mode_row else "unknown"
             integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()

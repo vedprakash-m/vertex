@@ -15,6 +15,7 @@ from cli import app
 from src.commands import freshness as freshness_module
 from src.commands.freshness import _record_confirmed_notify_run, generate_freshness_report
 from src.core.action_tracker import append_action
+from src.core.circuit_breaker import CircuitBreaker
 from src.core.exceptions import QueryError
 from src.core.freshness_engine import build_freshness_report
 from src.core.milestone_engine import save_milestones
@@ -637,7 +638,7 @@ def test_generate_freshness_report_surfaces_non_responder_from_previous_notify(r
     assert findings[(901001, "FR-47")].message == "Route follow-up to alternate owner example1."
 
 
-def test_generate_freshness_report_falls_back_to_stale_snapshot_after_third_ado_failure(
+def test_generate_freshness_report_falls_back_when_persisted_breaker_is_open(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
@@ -646,16 +647,13 @@ def test_generate_freshness_report_falls_back_to_stale_snapshot_after_third_ado_
     reset_overrides_to_seed_state(reports_root)
     _seed_confirmed_snapshot(archive_root)
 
-    for offset in range(2):
-        with pytest.raises(QueryError):
-            generate_freshness_report(
-                edition_name=EDITION_NAME,
-                as_of=AS_OF + timedelta(minutes=offset),
-                reports_root=reports_root,
-                archive_root=archive_root,
-                programs_root=(tmp_path / "programs"),
-                work_item_loader=_always_fail_loader,
-            )
+    breaker_path = (
+        programs_root / "acme" / "publications" / EDITION_NAME / ".ado_breaker.json"
+    )
+    breaker = CircuitBreaker(state_path=breaker_path)
+    for offset in range(3):
+        breaker.record_failure(now=AS_OF + timedelta(minutes=offset))
+    breaker_before = breaker_path.read_bytes()
 
     artifacts = generate_freshness_report(
         edition_name=EDITION_NAME,
@@ -671,6 +669,7 @@ def test_generate_freshness_report_falls_back_to_stale_snapshot_after_third_ado_
     assert "STALE DATA" in artifacts.plaintext_body
     assert "snapshot from issue 001" in artifacts.markdown_body
     assert artifacts.md_path.name == "issue_002.freshness.md"
+    assert breaker_path.read_bytes() == breaker_before
 
 
 def test_generate_freshness_report_allow_stale_returns_clean_exit_when_snapshot_has_no_findings(
@@ -682,16 +681,13 @@ def test_generate_freshness_report_allow_stale_returns_clean_exit_when_snapshot_
     reset_overrides_to_seed_state(reports_root)
     _seed_confirmed_snapshot(archive_root)
 
-    for offset in range(2):
-        with pytest.raises(QueryError):
-            generate_freshness_report(
-                edition_name=EDITION_NAME,
-                as_of=AS_OF + timedelta(minutes=offset),
-                reports_root=reports_root,
-                archive_root=archive_root,
-                programs_root=(tmp_path / "programs"),
-                work_item_loader=_always_fail_loader,
-            )
+    breaker = CircuitBreaker(
+        state_path=(
+            programs_root / "acme" / "publications" / EDITION_NAME / ".ado_breaker.json"
+        )
+    )
+    for offset in range(3):
+        breaker.record_failure(now=AS_OF + timedelta(minutes=offset))
 
     artifacts = generate_freshness_report(
         edition_name=EDITION_NAME,

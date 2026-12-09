@@ -9,6 +9,8 @@ from typing import Any
 import typer
 import yaml
 
+from src.core._db import database_read_snapshot_only
+
 from src.core.ado_client import ADOClient
 from src.core.exceptions import AuthError, ConfigError, QueryError
 from src.core.incident_journal_store import read_incident_entries
@@ -169,6 +171,7 @@ def _study_rows(
     return value
 
 
+@database_read_snapshot_only
 def _show_readiness(program_id: str, *, output_format: str, programs_root: Path) -> None:
     normalized_format = _normalize_format(output_format)
     load_result = load_readiness_snapshot(program_id, programs_root=programs_root)
