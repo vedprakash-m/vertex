@@ -21,6 +21,7 @@ from typing import Any, cast
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai.grounding import GroundingInput, grounding_evidence_from_refs
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
@@ -233,14 +234,27 @@ def _parse_candidates(
         return None
     parsed: list[TopThreeCandidateProposal] = []
     for index, entry in enumerate(raw_candidates, start=1):
-        candidate = _parse_one(entry, program_id=request.program_id, ai_run_id=ai_run_id, index=index)
+        candidate = _parse_one(
+            entry,
+            program_id=request.program_id,
+            ai_run_id=ai_run_id,
+            index=index,
+            allowed_items=_request_grounding_items(request),
+        )
         if candidate is None:
             return None
         parsed.append(candidate)
     return tuple(parsed)
 
 
-def _parse_one(entry: Any, *, program_id: str, ai_run_id: str, index: int) -> TopThreeCandidateProposal | None:
+def _parse_one(
+    entry: Any,
+    *,
+    program_id: str,
+    ai_run_id: str,
+    index: int,
+    allowed_items: tuple[GroundingInput, ...],
+) -> TopThreeCandidateProposal | None:
     if not isinstance(entry, dict):
         return None
     item_id = entry.get("item_id")
@@ -249,9 +263,23 @@ def _parse_one(entry: Any, *, program_id: str, ai_run_id: str, index: int) -> To
 
     try:
         reason_raw = str(entry.get("reason", "")).strip()
-        reason = process_generated_text(reason_raw).text if reason_raw else ""
+        reason = (
+            process_generated_text(
+                reason_raw,
+                allowed_items=allowed_items,
+            ).text
+            if reason_raw
+            else ""
+        )
         action_raw = str(entry.get("decision_or_action_needed", "")).strip()
-        decision_or_action_needed = process_generated_text(action_raw).text if action_raw else ""
+        decision_or_action_needed = (
+            process_generated_text(
+                action_raw,
+                allowed_items=allowed_items,
+            ).text
+            if action_raw
+            else ""
+        )
     except AIPipelineError:
         return None
     if not reason or not decision_or_action_needed:
@@ -286,6 +314,18 @@ def _parse_one(entry: Any, *, program_id: str, ai_run_id: str, index: int) -> To
         confidence=confidence,  # type: ignore[arg-type]
         ai_run_id=ai_run_id,
     )
+
+
+def _request_grounding_items(
+    request: ProgramSynthesisRequest,
+) -> tuple[GroundingInput, ...]:
+    refs: list[str] = []
+    texts: list[str] = []
+    for item in request.items:
+        item_refs = (item.item_id, *item.evidence_refs, item.summary)
+        refs.extend(item_refs)
+        texts.extend((item.summary,) * len(item_refs))
+    return grounding_evidence_from_refs(refs, texts)
 
 
 def _resolve_model_deployment(client: LLMProvider) -> str:

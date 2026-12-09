@@ -27,6 +27,8 @@ STRUCTURED_PIPELINE_CALLERS = {
     "src/ai/m365_topic_router.py": "M365 topic routing",
     "src/ai/meeting_action_extractor.py": "meeting action extraction",
     "src/ai/onboard_assistant.py": "onboarding suggestions",
+    "src/ai/rev/extractor.py": "REV structured extraction",
+    "src/ai/rev/judge.py": "REV structured evaluation",
     "src/ai/setup_assistant.py": "setup suggestions",
     "src/commands/kb.py": "KB update planning",
 }

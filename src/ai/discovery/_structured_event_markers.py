@@ -126,7 +126,7 @@ def require_field(payload: dict[str, str], field_name: str) -> str:
 
 def safe_text(value: str, *, field_name: str) -> str:
     try:
-        return process_generated_text(value).text
+        return process_generated_text(value, allowed_items=None).text
     except AIPipelineError as error:
         raise StructuredEventMarkerError(f"Unsafe marker field '{field_name}': {error}") from error
 

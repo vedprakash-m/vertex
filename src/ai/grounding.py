@@ -15,12 +15,6 @@ _CITATION_PATTERN = re.compile(
 )
 _TRAILING_PUNCTUATION = re.compile(r"([.!?]+)$")
 _NON_WORD_PATTERN = re.compile(r"[^a-z0-9]+")
-_WORK_ITEM_REF_PATTERN = re.compile(
-    r"\b(?:WI:|WI-?|ADO#|ADO-)(\d+)\b",
-    re.IGNORECASE,
-)
-
-
 class GroundingError(Exception):
     """Raised when AI-generated text cites work items outside the allowed set."""
 
@@ -138,8 +132,9 @@ def grounding_evidence_from_refs(
     for index, ref in enumerate(evidence_refs):
         source_text = paired_texts[index] if index < len(paired_texts) else str(ref)
         source_text = str(source_text).strip()
-        for match in _WORK_ITEM_REF_PATTERN.finditer(str(ref)):
-            grouped.setdefault(int(match.group(1)), []).append(source_text)
+        for reference in (str(ref), source_text):
+            for work_item_id in _CITATION_PATTERN.findall(reference):
+                grouped.setdefault(int(work_item_id), []).append(source_text)
     return tuple(
         GroundingEvidence(
             id=work_item_id,
@@ -149,6 +144,14 @@ def grounding_evidence_from_refs(
         )
         for work_item_id, fragments in sorted(grouped.items())
     )
+
+
+def grounding_evidence_from_texts(
+    evidence_texts: Iterable[str],
+) -> tuple[GroundingEvidence, ...]:
+    """Build grounding evidence from retained text containing ADO citations."""
+    texts = tuple(str(text).strip() for text in evidence_texts if str(text).strip())
+    return grounding_evidence_from_refs(texts, texts)
 
 
 def _matches_text(normalized_sentence: str, candidate_text: str) -> bool:

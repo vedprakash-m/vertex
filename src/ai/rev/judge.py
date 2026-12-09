@@ -513,7 +513,10 @@ def _parse_judge_response(
 
 def _safe_judge_text(value: object) -> str:
     try:
-        return process_generated_text(str(value)).text
+        return process_generated_text(
+            str(value),
+            allowed_items=None,
+        ).text
     except AIPipelineError:
         return ""
 

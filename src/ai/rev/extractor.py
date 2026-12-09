@@ -791,14 +791,20 @@ def _parse_llm_rev_payload(
             confidence = 0.7
 
         try:
-            safe_excerpt = process_generated_text(excerpt).text
+            safe_excerpt = process_generated_text(
+                excerpt,
+                allowed_items=None,
+            ).text
             raw_payload = item.get("payload", {})
             if not isinstance(raw_payload, dict):
                 raw_payload = {}
             safe_payload = _sanitize_rev_model_value(raw_payload)
             rationale_raw = str(item.get("rationale", "")).strip()
             safe_rationale = (
-                process_generated_text(rationale_raw).text
+                process_generated_text(
+                    rationale_raw,
+                    allowed_items=None,
+                ).text
                 if rationale_raw
                 else ""
             )
@@ -856,7 +862,7 @@ def _parse_llm_rev_payload(
 
 def _sanitize_rev_model_value(value: Any) -> Any:
     if isinstance(value, str):
-        return process_generated_text(value).text
+        return process_generated_text(value, allowed_items=None).text
     if isinstance(value, dict):
         return {
             _sanitize_rev_model_value(key): _sanitize_rev_model_value(child)

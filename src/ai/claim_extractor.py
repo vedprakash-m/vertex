@@ -724,7 +724,7 @@ def _parse_processed_text(value: object, *, items: tuple[WorkItem, ...], field_n
     if not normalized:
         raise ClaimExtractorError(f"{field_name} must be non-empty.")
     try:
-        return process_generated_text(normalized)
+        return process_generated_text(normalized, allowed_items=None)
     except AIPipelineError as error:
         raise ClaimExtractorSafetyError(f"{field_name} rejected by safety pipeline: {error}") from error
 

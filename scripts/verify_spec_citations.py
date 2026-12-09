@@ -106,7 +106,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="Track C (closed 2026-07-08): report_lookback's assumption lifecycle now routes through sor_gated_family_load(family=\"judgment\", ...)",
         path="src/commands/report_lookback.py",
-        line=968,
+        line=985,
         must_contain='family="judgment"',
     ),
     Citation(

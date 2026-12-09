@@ -26,6 +26,7 @@ the CLI can surface a clean "synthesis unavailable" message. It never blocks.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +34,7 @@ from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai.client import AIClientError
+from src.ai.grounding import GroundingInput, grounding_evidence_from_texts
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.prompt_registry import load_prompt
 from src.ai.provider import LLMProvider
@@ -217,7 +219,11 @@ class ContextSynthesizer:
         def parse_and_validate(raw: dict[str, Any]) -> KnowledgeDocDraft:
             nonlocal semantic_error
             try:
-                return _parse_payload(raw, issue_number=inputs.issue_number)
+                return _parse_payload(
+                    raw,
+                    issue_number=inputs.issue_number,
+                    allowed_items=_synthesis_grounding(inputs),
+                )
             except ContextSynthesizerError as error:
                 semantic_error = error
                 raise
@@ -413,25 +419,43 @@ def _build_user_prompt(inputs: SynthesisInputs) -> str:
     return "\n".join(lines)
 
 
-def _parse_payload(payload: dict[str, object], *, issue_number: int) -> KnowledgeDocDraft:
+def _parse_payload(
+    payload: dict[str, object],
+    *,
+    issue_number: int,
+    allowed_items: Sequence[GroundingInput] | None = None,
+) -> KnowledgeDocDraft:
     if not isinstance(payload, dict):
         raise ContextSynthesizerError("Synthesis returned a non-object payload.")
 
-    summary = _sanitize_text(_require_string(payload, "summary"), field_name="summary")
+    summary = _sanitize_text(
+        _require_string(payload, "summary"),
+        field_name="summary",
+        allowed_items=allowed_items,
+    )
     if len(summary.split()) > 120:
         raise ContextSynthesizerError("summary must be 120 words or fewer.")
 
     highlights = _sanitize_list(
-        _require_field(payload, "highlights"), field_name="highlights", max_items=5, max_chars=200
+        _require_field(payload, "highlights"),
+        field_name="highlights",
+        max_items=5,
+        max_chars=200,
+        allowed_items=allowed_items,
     )
     open_risks = _sanitize_list(
-        _require_field(payload, "open_risks"), field_name="open_risks", max_items=5, max_chars=200
+        _require_field(payload, "open_risks"),
+        field_name="open_risks",
+        max_items=5,
+        max_chars=200,
+        allowed_items=allowed_items,
     )
     next_milestones = _sanitize_list(
         _require_field(payload, "next_milestones"),
         field_name="next_milestones",
         max_items=5,
         max_chars=200,
+        allowed_items=allowed_items,
     )
     as_of_date = _require_iso_date(_require_string(payload, "as_of_date"))
 
@@ -567,9 +591,24 @@ def _build_knowledge_doc_proposal(inputs: SynthesisInputs, draft: KnowledgeDocDr
 # ---------------------------------------------------------------------------
 
 
-def _sanitize_text(value: str, *, field_name: str) -> str:
+def _synthesis_grounding(inputs: SynthesisInputs) -> tuple[GroundingInput, ...]:
+    return grounding_evidence_from_texts(
+        (
+            inputs.published_narrative,
+            inputs.current_knowledge_doc or "",
+            *(proposal.source_value for proposal in inputs.accepted_proposals),
+        )
+    )
+
+
+def _sanitize_text(
+    value: str,
+    *,
+    field_name: str,
+    allowed_items: Sequence[GroundingInput] | None,
+) -> str:
     try:
-        processed = process_generated_text(value)
+        processed = process_generated_text(value, allowed_items=allowed_items)
     except AIPipelineError as error:
         raise ContextSynthesizerError(f"{field_name} failed the AI safety pipeline: {error}") from error
     normalized = processed.text.strip()
@@ -579,14 +618,23 @@ def _sanitize_text(value: str, *, field_name: str) -> str:
 
 
 def _sanitize_list(
-    value: object, *, field_name: str, max_items: int, max_chars: int
+    value: object,
+    *,
+    field_name: str,
+    max_items: int,
+    max_chars: int,
+    allowed_items: Sequence[GroundingInput] | None,
 ) -> tuple[str, ...]:
     items = _string_list(value, field_name=field_name)
     if len(items) > max_items:
         raise ContextSynthesizerError(f"{field_name} supports at most {max_items} entries.")
     sanitized: list[str] = []
     for item in items:
-        text = _sanitize_text(item, field_name=field_name)
+        text = _sanitize_text(
+            item,
+            field_name=field_name,
+            allowed_items=allowed_items,
+        )
         if len(text) > max_chars:
             text = text[:max_chars].rstrip()
         if text:

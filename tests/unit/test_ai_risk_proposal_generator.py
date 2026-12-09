@@ -44,24 +44,24 @@ def _request() -> RiskProposalRequest:
     return RiskProposalRequest(
         program_id="samplealpha",
         candidate_risk_id="risk-1",
-        candidate_title="Vendor delay signal",
-        candidate_description="Multiple signals mention a vendor delay.",
-        evidence_texts=("Vendor X reported a delay.",),
+        candidate_title="Vendor delay signal [WI:202]",
+        candidate_description="Multiple signals mention a vendor delay [WI:202].",
+        evidence_texts=("Vendor X reported a delay [WI:202].",),
         evidence_refs=("sig-1",),
     )
 
 
 def _valid_response() -> dict[str, Any]:
     return {
-        "causal_title": "Vendor X's staffing shortfall is delaying delivery",
-        "why_it_matters": "This threatens the Q3 milestone.",
+        "causal_title": "Vendor X's staffing shortfall is delaying delivery [#202]",
+        "why_it_matters": "This threatens the Q3 milestone [#202].",
         "probability": "likely",
         "impact": "high",
         "category": "external",
-        "mitigation": "Escalate to vendor management.",
+        "mitigation": "Escalate to vendor management [#202].",
         "owner": "alex",
         "by_when": "2026-08-01",
-        "fallback": "Engage a backup vendor.",
+        "fallback": "Engage a backup vendor [#202].",
         "evidence_refs": ["sig-1"],
     }
 
@@ -73,7 +73,7 @@ def test_valid_response_is_released(tmp_path: Path) -> None:
     proposal = generate_risk_proposal(_request(), client=client, programs_root=programs_root)
 
     assert proposal is not None
-    assert proposal.causal_title == "Vendor X's staffing shortfall is delaying delivery"
+    assert proposal.causal_title == "Vendor X's staffing shortfall is delaying delivery [#202]"
     assert proposal.probability.value == "likely"
     assert proposal.impact.value == "high"
     assert proposal.category.value == "external"
