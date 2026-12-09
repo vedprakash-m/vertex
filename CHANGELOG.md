@@ -4,6 +4,10 @@
 
 | Feature | Change |
 |---|---|
+| Candidate 2 S-2/S-3 integration fallout | Reconcile read-only report/confirm/publish-gate workspace preflights with explicit doctor metric-binding/operator-gate maintenance skips. Preserve canonical fact/ledger/proposal authority, scoped context extraction, and root forwarding while retaining the S-3 live-store probe contract and S-2 dry-run protections. |
+
+| Feature | Change |
+|---|---|
 | Candidate-cut safety and storage authority | Complete the storage-root, backup, journal, recovery-checkpoint, and dry-run safeguards for program evidence. Fact reads and writes share the selected workspace authority; checkpoint manifests cover SQLite, authored state, shared knowledge, schemas, watermarks, and recovery invariants; confirmation and external-write entry points retain bounded admission and publish gates. |
 | Operator and command workflow hardening | Keep doctor offline by default, make context recording explicit, surface worst-result rollups, validate readiness for the selected issue, bound WorkIQ and Kusto callers, preserve dry-run/read-only guarantees, and route confirmation, report, enrichment, freshness, and readiness through coherent selected-workspace roots. |
 | AI safety and engine integrity | Require narrative grounding and REV validation, add typed Kusto failure handling, preserve one WorkIQ budget contract, hard-fail credential and tool-instruction injection, bound context overflow with provenance and health telemetry, and retain explicit relation-traversal outcomes and identity semantics. |
