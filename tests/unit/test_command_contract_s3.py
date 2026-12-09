@@ -11,6 +11,7 @@ import sys
 import pytest
 from typer.testing import CliRunner
 
+import cli
 from cli import app
 from src.core.models import Revision, RiskLevel, WorkItem
 from src.core.models_v2 import ActionItem, ActionSourceType, ActionStatus
@@ -58,6 +59,16 @@ def _stage_workspace(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     db_root.mkdir(parents=True, exist_ok=True)
     ProgramFactStore("acme", db_root=db_root).initialize()
     return workspace, programs_root, reports_root, db_root
+
+
+@pytest.mark.parametrize("option", ["--metric-bindings", "--operator-gates"])
+def test_metric_binding_doctor_intent_uses_live_store_without_db_maintenance(option: str) -> None:
+    class _Ctx:
+        invoked_subcommand = "doctor"
+
+    argv = ["doctor", option]
+    assert cli._should_snapshot_readonly_invocation(_Ctx(), argv) is False
+    assert cli._should_skip_scheduled_db_maintenance(_Ctx(), argv) is True
 
 
 def _run_cli_with_socket_guard(

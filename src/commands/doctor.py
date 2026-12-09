@@ -357,7 +357,9 @@ def doctor_command(
     except (OSError, _StateError, ValueError):
         pass
 
-    with database_read_snapshot() if not (fix or record or reset_circuit_breakers) else nullcontext():
+    with database_read_snapshot() if not (
+        fix or record or reset_circuit_breakers or metric_bindings or operator_gates
+    ) else nullcontext():
         report = run_doctor(
             edition_name=edition,
             fix=fix,

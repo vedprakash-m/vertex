@@ -70,6 +70,7 @@ class NcflExtractor:
             self.inputs.edition_id,
             reports_root=self.inputs.reports_root,
             issue_number=self.inputs.issue_number,
+            programs_root=self.inputs.programs_root,
         )
         if overrides is None:
             return []
@@ -107,6 +108,7 @@ class NcflExtractor:
             self.inputs.edition_id,
             reports_root=self.inputs.reports_root,
             issue_number=self.inputs.issue_number,
+            programs_root=self.inputs.programs_root,
         )
         if overrides is None:
             return []

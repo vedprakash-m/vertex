@@ -495,10 +495,7 @@ def report_command(
         raise typer.BadParameter("--reseed cannot be combined with --no-seed.")
     resolved_option_type = EditionType.from_string(edition_type) if edition_type is not None else None
     if projector_preview and (not dry_run or resolved_option_type in {EditionType.DECK, EditionType.LOOKBACK}): raise typer.BadParameter("--projector-preview requires a newsletter --dry-run.")
-    try:
-        programs_root, reports_root, archive_root = _preflight_report_workspace()
-    except typer.Exit as error:
-        raise typer.Exit(code=3 if error.exit_code == 2 else error.exit_code) from error
+    programs_root, reports_root, archive_root = _preflight_report_workspace()
     with database_read_snapshot() if dry_run else nullcontext():
         load_result = load_bundle_with_mode(
             edition, reports_root=reports_root, programs_root=programs_root
