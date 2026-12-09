@@ -75,6 +75,17 @@ def test_cli_dry_run_invocations_snapshot_startup_state(command: str) -> None:
     assert cli._should_skip_scheduled_db_maintenance(ctx, argv)
 
 
+def test_context_extract_dry_run_does_not_open_database_snapshot() -> None:
+    import cli
+
+    ctx = SimpleNamespace(invoked_subcommand="context")
+
+    assert not cli._should_snapshot_readonly_invocation(
+        ctx,
+        ["context", "extract", "--edition", "demo_weekly", "--issue", "1", "--dry-run"],
+    )
+
+
 @pytest.mark.parametrize("subcommand", ("show", "study", "vertical-evaluate", "w6"))
 def test_readiness_read_only_subcommands_snapshot_startup_state(subcommand: str) -> None:
     import cli

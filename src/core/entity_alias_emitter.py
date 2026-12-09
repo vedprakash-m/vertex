@@ -66,7 +66,7 @@ def emit_entity_alias_facts(
     if programs_root == _DEFAULT_PROGRAMS_ROOT:
         _db_root: Path | None = None
     elif programs_root.name == "programs":
-        _db_root = programs_root.parent
+        _db_root = programs_root.parent / "vertex-db"
     else:
         _db_root = programs_root
 

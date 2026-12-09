@@ -145,7 +145,7 @@ def test_bound_packet_lifecycle_rejects_storage_link_escape(tmp_path: Path, targ
     outside = tmp_path.parent / (tmp_path.name + "-outside-" + target)
     outside.mkdir()
     if target == "database":
-        link, destination = programs.parent / "sample", outside
+        link, destination = programs.parent / "vertex-db", outside
     elif target == "registry":
         link, destination = programs / "sample" / "workstream_registry.yaml", outside / "registry.yaml"
         link.rename(destination)

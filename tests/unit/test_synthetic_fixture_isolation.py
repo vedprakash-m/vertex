@@ -671,6 +671,10 @@ def test_collection_hooks_block_dotenv_before_a_consumer_import(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     namespace = _root_functions("pytest_configure")
+    # Audit hooks cannot be unregistered; stub the S-8 hook registration so this
+    # isolated call does not install a process-wide write guard.
+    namespace["sys"] = SimpleNamespace(addaudithook=lambda _hook: None)
+    namespace["_audit_repo_write_guard"] = lambda _event, _args: None
     patch = pytest.MonkeyPatch()
     namespace["_DOTENV_PATCH"] = patch
     marker_calls: list[tuple[str, str]] = []
