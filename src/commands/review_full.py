@@ -65,12 +65,18 @@ from src.core.milestone_engine import (
     summarize_milestone_completion_date_history,
     summarize_milestone_target_date_history,
 )
-from src.core.models import Confidence, DeltaKind, DimensionRisk, EditionType, EvidencePacket, ItemDelta, ReviewSection, ReviewState, ReviewStatus
+from src.core.models import Confidence, DeltaKind, DimensionRisk, EditionType, EvidencePacket, ItemDelta, ReviewSection, ReviewState, ReviewStatus, RiskLevel
 from src.core.models import ScorecardEvidencePacket, WorkItem
 from src.core.models_v2 import ActionItem, ActionStatus, Assumption, AssumptionStatus, ClaimEntry, DecisionAsk, DecisionEntry, DecisionStatus, Dependency, DependencyScheduleStatus, LeadershipReader, Milestone, MilestoneAssessment, MilestoneStatus, PersonDirectory, Signal
 from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean, assert_rendered_artifacts_clean
 from src.core.narrative_store import load_narratives
-from src.core.overrides_store import _resolve_artifact_edition, load_overrides
+from src.core.overrides_store import (
+    DimensionOverride,
+    OverridesDocument,
+    ScorecardOverrides,
+    _resolve_artifact_edition,
+    load_overrides,
+)
 from src.core.program_fact_store import (
     _resolve_fact_db_root,
     load_program_facts,
@@ -385,6 +391,15 @@ def prepare_review_full_context(
         archive_root=resolved_archive_root,
         programs_root=programs_root if resolved_v2 is not None else None,
     )
+    persisted_review_status = load_review_status(
+        edition_name,
+        reports_root=resolved_reports_root,
+        programs_root=programs_root if resolved_v2 is not None else None,
+    )
+    review_status_reconstructed = (
+        persisted_review_status is None
+        or persisted_review_status.issue_number != resolved_issue_number
+    )
     draft_state = _load_draft_state(edition_name, resolved_issue_number, programs_root=programs_root)
     published_html_path = get_program_output_dir(edition_name, programs_root=programs_root) / f"issue_{resolved_issue_number:03d}" / f"issue_{resolved_issue_number:03d}.html"
     if not published_html_path.exists():
@@ -445,6 +460,17 @@ def prepare_review_full_context(
         issue_number=resolved_issue_number,
         programs_root=programs_root if resolved_v2 is not None else None,
     )
+    if (
+        review_status_reconstructed
+        and (
+            overrides_document is None
+            or overrides_document.issue_number != resolved_issue_number
+        )
+    ):
+        overrides_document = _draft_overrides_document(
+            issue_number=resolved_issue_number,
+            override_snapshot=draft_state.get("override_snapshot"),
+        )
     if overrides_document is None or overrides_document.issue_number != resolved_issue_number:
         raise typer.BadParameter(
             f"overrides.yaml is not initialized for Issue {resolved_issue_number:03d}. Run `vertex report --dry-run --edition {edition_name}` first."
@@ -730,10 +756,61 @@ def _load_review_full_context(
     else:
         resolved_issue_number = issue_number
     if review_status is None or review_status.issue_number != resolved_issue_number:
+        if issue_number is not None and programs_root is not None:
+            draft_path = (
+                get_program_output_dir(edition_name, programs_root=programs_root)
+                / f"issue_{resolved_issue_number:03d}"
+                / f"issue_{resolved_issue_number:03d}.draft.json"
+            )
+            if draft_path.is_file():
+                return resolved_issue_number, ReviewStatus(
+                    issue_number=resolved_issue_number,
+                    sections=(),
+                )
         raise typer.BadParameter(
             f"review_status.yaml is not initialized for Issue {resolved_issue_number:03d}. Run `vertex report --dry-run --edition {edition_name} --issue {resolved_issue_number}` first."
         )
     return resolved_issue_number, review_status
+
+
+def _draft_overrides_document(
+    *,
+    issue_number: int,
+    override_snapshot: object,
+) -> OverridesDocument | None:
+    if not isinstance(override_snapshot, dict):
+        return None
+    scorecards: list[ScorecardOverrides] = []
+    for scorecard_name, raw_dimensions in override_snapshot.items():
+        if not isinstance(scorecard_name, str) or not isinstance(raw_dimensions, dict):
+            return None
+        dimensions: list[DimensionOverride] = []
+        for dimension_name, raw_dimension in raw_dimensions.items():
+            if not isinstance(dimension_name, str) or not isinstance(raw_dimension, dict):
+                return None
+            raw_risk = raw_dimension.get("risk")
+            risk = RiskLevel.from_string(raw_risk) if isinstance(raw_risk, str) else None
+            raw_eta = raw_dimension.get("eta")
+            try:
+                eta = date.fromisoformat(raw_eta) if isinstance(raw_eta, str) else None
+            except ValueError:
+                return None
+            dimensions.append(
+                DimensionOverride(
+                    name=dimension_name,
+                    risk=risk,
+                    label=str(raw_dimension["label"]) if raw_dimension.get("label") is not None else None,
+                    summary=str(raw_dimension["summary"]) if raw_dimension.get("summary") is not None else None,
+                    eta=eta,
+                    hide_details=raw_dimension.get("hide_details") is True,
+                )
+            )
+        scorecards.append(ScorecardOverrides(name=scorecard_name, dimensions=tuple(dimensions)))
+    return OverridesDocument(
+        issue_number=issue_number,
+        top_3_now=(),
+        scorecards=tuple(scorecards),
+    )
 
 
 def _build_reviewer_context(
