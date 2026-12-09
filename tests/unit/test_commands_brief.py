@@ -819,8 +819,10 @@ def test_brief_command_approve_decision_ask_nudge_applies_and_renders_updated_br
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),
@@ -886,8 +888,10 @@ def test_brief_command_approve_incident_linked_decision_ask_nudge_carries_incide
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),
@@ -942,8 +946,10 @@ def test_brief_command_approve_incident_linked_decision_ask_nudge_records_incide
     monkeypatch.setattr(
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
-            editorial_rules=EMPTY_EDITORIAL_RULES,
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),

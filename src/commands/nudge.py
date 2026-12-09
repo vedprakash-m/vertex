@@ -2286,7 +2286,6 @@ def _build_leadership_rollup(
 
 # ---------------------------------------------------------------------------
 # Rendering
-# ---------------------------------------------------------------------------
 
 
 def _hygiene_template_environment(templates_root: Path) -> Environment:

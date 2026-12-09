@@ -662,6 +662,12 @@ JINJA_FILTERS: dict[str, Any] = {
     "top_item_icon": top_item_icon,
 }
 
+
+def register_jinja_filters(environment: Any) -> Any:
+    environment.filters.update(JINJA_FILTERS)
+    return environment
+
+
 JINJA_GLOBALS: dict[str, Any] = {
     "risk_colors": RISK_COLORS,
 }
