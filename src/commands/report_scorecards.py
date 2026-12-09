@@ -26,7 +26,7 @@ from src.core.snapshot_store import ARCHIVE_ROOT
 from src.core.view_models import ScorecardData
 
 
-_DEPENDENCY_RISK_MAX_HOPS = 3
+_DEPENDENCY_RISK_MAX_HOPS = 2
 
 
 class _ArchiveOptions(TypedDict, total=False):

@@ -41,6 +41,9 @@ _RISK_ASSESSMENT_LEVELS = {
     "at risk": RiskLevel.MEDIUM,
     "off track": RiskLevel.HIGH,
 }
+_HIGH_RISK_TAGS = frozenset({"blocked", "blocker", "high risk"})
+_AT_RISK_TAGS = frozenset({"risk", "at risk"})
+RISK_ASSESSMENT_TAGS = _HIGH_RISK_TAGS | _AT_RISK_TAGS
 
 _NEWSLETTER_SAFE_REWRITES = (
     (re.compile(r"\bdue to\b", flags=re.IGNORECASE), "after"),
@@ -78,9 +81,9 @@ def infer_ado_risk_level(
         mapped = _RISK_ASSESSMENT_LEVELS.get(normalized_risk.lower())
         if mapped is not None:
             return mapped
-    if "blocked" in normalized_state or {"blocked", "blocker", "high risk"} & normalized_tags:
+    if "blocked" in normalized_state or _HIGH_RISK_TAGS & normalized_tags:
         return RiskLevel.HIGH
-    if {"risk", "at risk"} & normalized_tags:
+    if _AT_RISK_TAGS & normalized_tags:
         return RiskLevel.MEDIUM
     if normalized_state in {"off track", "at risk"}:
         return RiskLevel.HIGH if normalized_state == "off track" else RiskLevel.MEDIUM
