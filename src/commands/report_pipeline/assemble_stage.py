@@ -438,7 +438,7 @@ def _pin_program_fact_snapshot(
             current = store.snapshot(read_only=True)
             changed = fact_snapshot_content_sha256(current.facts) != pin.content_sha256
         else:
-            changed = store.detect_drift(pin.snapshot_id)
+            changed = bool(store.detect_drift(pin.snapshot_id))
         if changed:
             raise ConfigError("Program fact snapshot changed during report generation. Re-run the report.")
     return ProgramFactSnapshotDraftState(

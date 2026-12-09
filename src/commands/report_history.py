@@ -91,7 +91,7 @@ def _find_offline_snapshot_cache(
     for cached_issue_number, snapshot_path in preferred_output_candidates:
         if snapshot_path.exists():
             try:
-                snapshot = read_snapshot(snapshot_path)
+                cached_snapshot = read_snapshot(snapshot_path)
             except (
                 json.JSONDecodeError,
                 KeyError,
@@ -102,7 +102,7 @@ def _find_offline_snapshot_cache(
             ):
                 continue
             return _OfflineSnapshotCache(
-                snapshot=snapshot,
+                snapshot=cached_snapshot,
                 snapshot_path=snapshot_path,
                 source_label=f"cached draft Issue {cached_issue_number:03d}",
             )

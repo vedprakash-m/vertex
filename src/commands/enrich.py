@@ -15,7 +15,7 @@ import logging
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, Optional, Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.core.evidence_models import WorkstreamEvidence
@@ -37,8 +37,14 @@ _WORKIQ_ESTIMATED_INPUT_COST_PER_1K_CHARS = 0.004
 _WORKIQ_ESTIMATED_OUTPUT_COST_PER_1K_CHARS = 0.008
 
 
+class _CostGuardLike(Protocol):
+    def check(self, estimated_cost_usd: float = 0.0) -> None: ...
+
+    def record_actual(self, cost_usd: float, *, ai_calls: int = 1) -> object: ...
+
+
 class _DryRunCostGuard:
-    def __init__(self, delegate: Any) -> None:
+    def __init__(self, delegate: _CostGuardLike) -> None:
         self._delegate = delegate
         self._spent_usd = 0.0
 
@@ -114,7 +120,7 @@ def enrich_command(
     as_of = datetime.now(timezone.utc)
     since_dt = as_of - timedelta(days=since_days)
     enrich_run_id = _build_workiq_enrich_run_id(edition=edition, started_at=as_of)
-    workiq_cost_guard = _build_workiq_cost_guard(
+    workiq_cost_guard: _CostGuardLike | None = _build_workiq_cost_guard(
         edition=edition,
         program=resolved.program,
         started_at=as_of,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 import re
 
 from src.core.config_loader import EditorialRules
@@ -157,7 +158,7 @@ def assert_bundle_rendered_artifacts_clean(
 def assert_rendered_artifacts_clean_for_program(
     rendered_strings: dict[str, str],
     program_id: str,
-    programs_root: object,
+    programs_root: Path,
 ) -> None:
     from src.core.config_loader import load_program_editorial_rules
 

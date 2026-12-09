@@ -7,16 +7,33 @@ from queue import Empty, Queue
 import shutil
 import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 import threading
 from time import monotonic
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
-from src.core.circuit_breaker import CircuitBreaker
+from src.core.circuit_breaker import BreakerSnapshot, CircuitBreaker
 
 
 log = logging.getLogger(__name__)
 SubprocessRunner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+class CircuitBreakerLike(Protocol):
+    def get_state(self) -> BreakerSnapshot: ...
+
+    def should_allow_request(self, *, now: datetime | None = None) -> tuple[bool, bool]: ...
+
+    def record_success(self, *, is_probe: bool = False, now: datetime | None = None) -> None: ...
+
+    def record_failure(
+        self,
+        *,
+        error: str | None = None,
+        is_probe: bool = False,
+        now: datetime | None = None,
+    ) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +103,7 @@ class AgencyBridge:
         *,
         executable: str = "agency",
         runner: SubprocessRunner | None = None,
-        workiq_breaker: CircuitBreaker | None = None,
+        workiq_breaker: CircuitBreakerLike | None = None,
     ) -> None:
         self._executable = executable
         # WS-17: wrap the runner in a bounded-retry policy. The retry helper

@@ -449,7 +449,7 @@ def _build_recent_parity_window(
     program_id: str,
     programs_root: Path,
     archive_root: Path,
-    reality_db_root: Path,
+    reality_db_root: Path | None,
     resolved_workstreams: tuple[Workstream, ...],
 ) -> tuple[FactStoreFlipParityWindowResult, ...]:
     archive_index = read_archive_index(edition_name, archive_root=archive_root)
