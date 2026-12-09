@@ -6,11 +6,12 @@ from pathlib import Path
 import pytest
 
 from src.commands.doctor import run_doctor
+from src.commands.doctor_checks.storage_checks import _fact_store_authority_check
 from src.core.action_tracker import get_actions_path
 from src.core.claim_tracker import get_claims_path
 from src.core.decision_register import get_decisions_path
 from src.core.dependency_graph import get_dependencies_path
-from src.core.fact_sor_state import save_fact_sor_state
+from src.core.fact_sor_state import get_fact_sor_state_path, save_fact_sor_state
 from src.core.milestone_engine import get_milestones_path
 from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
 from src.core.risk_register_engine import get_risk_register_path
@@ -138,6 +139,40 @@ def test_flip_status_uses_persisted_primary_sor_mode_when_env_is_unset(monkeypat
     assert check.metadata is not None
     assert check.metadata["sor_mode"] == "primary"
     assert check.metadata["shim_mode"] == "disabled"
+
+
+def test_storage_and_flip_status_report_one_authority_state_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    reports_root = stage_fact_store_doctor_workspace(tmp_path)
+    programs_root = tmp_path / "programs"
+    monkeypatch.delenv("VERTEX_FACT_SOR", raising=False)
+    save_fact_sor_state(
+        "acme",
+        mode="primary",
+        recorded_at=datetime(2026, 6, 7, 10, 0, tzinfo=timezone.utc),
+        recorded_by="operator",
+        programs_root=programs_root,
+    )
+
+    flip_report = run_doctor(
+        edition_name="acme_weekly",
+        flip_status=True,
+        reports_root=reports_root,
+        editions_root=tmp_path / "editions",
+        programs_root=programs_root,
+        reality_db_root=tmp_path / "vertex-db",
+    )
+    flip = flip_report.checks[0]
+    storage = _fact_store_authority_check("acme", programs_root=programs_root)
+    expected_path = str(get_fact_sor_state_path("acme", programs_root=programs_root))
+
+    assert flip.metadata is not None
+    assert storage.metadata is not None
+    assert flip.metadata["sor_mode"] == storage.metadata["sor_mode"] == "primary"
+    assert flip.metadata["state_path"] == expected_path
+    assert storage.metadata["state_path"] == expected_path
 
 
 def _append_fact_revision(reality_db_root: Path) -> None:

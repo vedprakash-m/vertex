@@ -22,6 +22,7 @@ from src.core.decision_register import load_decisions
 from src.core.decision_register import get_decisions_path
 from src.core.dependency_graph import get_dependencies_path
 from src.core.dependency_graph import load_dependencies
+from src.core.fact_sor_state import get_fact_sor_state_path
 from src.core.milestone_engine import get_milestones_path
 from src.core.milestone_engine import load_milestones
 from src.core.program_fact_store import load_program_facts
@@ -84,6 +85,7 @@ def run_flip_status_doctor(
                     "fact_store_db_exists": fact_store_db_path.exists(),
                     "fact_store_db_path": str(fact_store_db_path),
                     "flip_status": flip_status,
+                    "state_path": str(get_fact_sor_state_path(program_id, programs_root=programs_root)),
                     "legacy_mutable_paths": tuple(str(path) for path in legacy_mutable_paths),
                     "proposed_revision_count": proposed_revision_count,
                     "shim_mode": shim_mode,

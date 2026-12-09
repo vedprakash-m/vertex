@@ -33,14 +33,12 @@ from src.core.readiness_engine import (
     ReadinessFetchLoaders,
     ReadinessSnapshot,
     build_readiness_snapshot,
-    get_readiness_snapshot_path,
     is_snapshot_stale,
     load_readiness_config,
     load_readiness_snapshot,
     snapshot_age_days,
     write_readiness_snapshot,
 )
-from src.core.program_paths import resolve_readiness_snapshot_path_for_read
 
 
 app = typer.Typer(help="Manage launch readiness snapshots.", invoke_without_command=True)
@@ -174,14 +172,18 @@ def _study_rows(
 def _show_readiness(program_id: str, *, output_format: str, programs_root: Path) -> None:
     normalized_format = _normalize_format(output_format)
     load_result = load_readiness_snapshot(program_id, programs_root=programs_root)
-    snapshot_path = resolve_readiness_snapshot_path_for_read(program_id, programs_root=programs_root)
     if load_result.snapshot is None:
-        _echo_snapshot(None, output_format=normalized_format, snapshot_path=snapshot_path, warnings=load_result.warnings)
+        _echo_snapshot(
+            None,
+            output_format=normalized_format,
+            snapshot_path=load_result.snapshot_path,
+            warnings=load_result.warnings,
+        )
         raise typer.Exit(code=2)
     _echo_snapshot(
         load_result.snapshot,
         output_format=normalized_format,
-        snapshot_path=snapshot_path,
+        snapshot_path=load_result.snapshot_path,
         warnings=load_result.warnings,
     )
 

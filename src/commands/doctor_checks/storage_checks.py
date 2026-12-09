@@ -1097,6 +1097,8 @@ def _count_fact_store_rows(db_path: Path) -> int:
 
 
 def _fact_store_authority_check(program_id: str, *, programs_root: Path) -> DoctorCheck:
+    from src.core.fact_sor_state import get_fact_sor_state_path
+
     sor_mode = resolve_fact_sor_mode(program_id=program_id, programs_root=programs_root)
     legacy_mutable_paths = tuple(
         path
@@ -1127,6 +1129,7 @@ def _fact_store_authority_check(program_id: str, *, programs_root: Path) -> Doct
             "program_id": program_id,
             "shadow_write_retention": shadow_write_retention,
             "sor_mode": sor_mode,
+            "state_path": str(get_fact_sor_state_path(program_id, programs_root=programs_root)),
         },
     )
 
