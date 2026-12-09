@@ -32,7 +32,7 @@ def test_compiler_adds_relevant_bitemporal_outcome_without_prompt_history_dump(
 ) -> None:
     roots = tmp_path / "programs"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     store.append_fact(
         ProgramFactInput(
             fact_type="risk.entry",
@@ -114,7 +114,7 @@ def test_compiler_adds_relevant_bitemporal_outcome_without_prompt_history_dump(
 def test_long_horizon_memory_is_hard_bounded_and_as_of_aware(tmp_path: Path) -> None:
     roots = tmp_path / "programs"
     as_of = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     for index in range(80):
         store.append_fact(
             ProgramFactInput(
@@ -218,7 +218,7 @@ def test_long_horizon_request_fails_when_explicit_history_is_unavailable(
 
 def test_long_horizon_requested_entity_survives_unrelated_history(tmp_path: Path) -> None:
     as_of = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     store.append_fact(
         ProgramFactInput(
             fact_type="action.item",

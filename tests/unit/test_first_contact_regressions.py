@@ -264,7 +264,7 @@ def test_program_reality_joins_prefixed_entity_refs_by_bare_record_id(
 
     monkeypatch.setenv("VERTEX_FACT_SOR", "primary")
     programs_root = _programs_root(tmp_path)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     result = store.append_fact(
         _milestone_fact_input(
             milestone_id="milestone:abc",
@@ -330,7 +330,7 @@ def test_counterfactual_render_produces_non_empty_attributable_diff(
 
     monkeypatch.setenv("VERTEX_FACT_SOR", "primary")
     programs_root = _programs_root(tmp_path)
-    store = ProgramFactStore("acme", db_root=tmp_path)
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     revision = store.append_fact(
         _milestone_fact_input(
             milestone_id="milestone:cf",
@@ -374,7 +374,7 @@ def test_program_reality_reverse_looks_up_approval_event_id(
 
     monkeypatch.setenv("VERTEX_FACT_SOR", "primary")
     programs_root = _programs_root(tmp_path)
-    ProgramFactStore("acme", db_root=tmp_path).append_fact(
+    ProgramFactStore("acme", db_root=tmp_path / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type="commitment.entry",
             entity_refs=("commitment:c1",),

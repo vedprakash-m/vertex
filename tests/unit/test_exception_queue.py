@@ -339,7 +339,7 @@ def test_cli_exceptions_discloses_risk_mirror_when_primary_differs(
     save_risk_register("synthetic", (mirror,), programs_root=root)
     recorded_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     refs = (f"RISK:{primary.id}",)
-    ProgramFactStore("synthetic", db_root=root.parent).append_fact(
+    ProgramFactStore("synthetic", db_root=root.parent / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type="risk.entry", scope="program", entity_refs=refs,
             payload=_risk_fact_payload(primary), precedence=FactPrecedence.ACTIVE_PM_JUDGMENT,

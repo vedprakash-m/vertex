@@ -371,7 +371,6 @@ def prepare_review_full_context(
         selected_reports_root,
         selected_archive_root,
     )
-    repo_root = resolved_reports_root.parent
 
     bundle = load_bundle(
         edition_name,
@@ -500,7 +499,7 @@ def prepare_review_full_context(
     )
     item_urls = _build_item_urls(bundle, items)
     program_facts = (
-        load_program_facts(resolved_v2.program.id, db_root=repo_root, programs_root=programs_root, archive_root=resolved_archive_root)
+        load_program_facts(resolved_v2.program.id, db_root=_resolve_fact_db_root(programs_root), programs_root=programs_root, archive_root=resolved_archive_root)
         if resolved_v2 is not None
         else None
     )

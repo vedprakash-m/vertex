@@ -1368,8 +1368,8 @@ def test_compute_and_persist_plane1_changes_reads_plane1_state_from_program_fact
         fact_types: tuple[str, ...],
     ):
         captured["program_id"] = program_id
-        captured["programs_root"] = programs_root
         captured["db_root"] = db_root
+        captured["programs_root"] = programs_root
         captured["fact_types"] = fact_types
         return sentinel_snapshot
 
@@ -1462,6 +1462,7 @@ def test_compute_and_persist_plane1_changes_reads_plane1_state_from_program_fact
 
     assert captured == {
         "program_id": "acme",
+        "db_root": programs_root.parent / "vertex-db",
         "programs_root": programs_root,
         "db_root": programs_root.parent / "vertex-db",
         "fact_types": (

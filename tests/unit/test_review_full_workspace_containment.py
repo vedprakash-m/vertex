@@ -354,7 +354,7 @@ def test_nested_review_full_fact_readers_keep_selected_archive(
     facts.assert_called_once()
     assert facts.call_args.kwargs["archive_root"] == tmp_path / "history"
     assert facts.call_args.kwargs["programs_root"] == tmp_path / "programs"
-    assert facts.call_args.kwargs["db_root"] == tmp_path
+    assert facts.call_args.kwargs["db_root"] == tmp_path / "vertex-db"
 
 
 @pytest.mark.parametrize("consumer", ("milestones", "assumptions"))
