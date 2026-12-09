@@ -45,6 +45,93 @@ class GatePolicy:
     implemented: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class GateReference:
+    """One runtime or contract-only gate used to generate the spec registry."""
+
+    id: str
+    check: str
+    forceable: bool
+    test_anchor: str
+
+
+RUNTIME_GATE_REFERENCES: tuple[GateReference, ...] = (
+    GateReference("QG-1", "Freshness report contains no blocking items", True, "QG-1"),
+    GateReference("QG-DM-1", "Hash-chain integrity", False, "QG-DM-1"),
+    GateReference("QG-DM-4", "Hardlock immutability", False, "QG-DM-4"),
+    GateReference("QG-DM-5", "Gap-detection SLA advisory", True, "QG-DM-5"),
+    GateReference("QG-DM-6", "Candidate-triage latency advisory", True, "QG-DM-6"),
+    GateReference("QG-DM-7", "Unresolved-conflict budget advisory", True, "QG-DM-7"),
+    GateReference("QG-DM-13", "Claim freshness advisory", True, "QG-DM-13"),
+    GateReference("QG-DM-10", "Projection freshness advisory", True, "QG-DM-10"),
+    GateReference("QG-9", "No overdue target dates", True, "QG-9"),
+    GateReference("QG-10", "Material ADO changes have narrative coverage", True, "QG-10"),
+    GateReference("QG-11", "No ADO-state versus prior-claim contradictions", False, "QG-11"),
+    GateReference("QG-17", "Contradiction packets have narrative acknowledgment", True, "QG-17"),
+    GateReference("QG-12", "Chronic High dimensions have escalation coverage", True, "QG-12"),
+    GateReference("QG-13", "Active High items have signal or narrative coverage", False, "QG-13"),
+    GateReference("QG-14", "High dimensions have next-best-action coverage", True, "QG-14"),
+    GateReference("QG-15", "Open actions have owner and due date", True, "QG-15"),
+    GateReference("QG-16", "Risk-linked milestones have recent trajectory evidence", True, "QG-16"),
+    GateReference("QG-19", "Dependency cascades have explicit resolution plans", True, "QG-19"),
+    GateReference("QG-4", "Ban-list violations are absent", False, "QG-4"),
+    GateReference("QG-5", "Verbosity violations are absent", False, "QG-5"),
+    GateReference("QG-6", "Manifest exists and matches the expected snapshot hash", False, "QG-6"),
+    GateReference("QG-8", "No dimension risk is Unknown / Needs Input", False, "QG-8"),
+    GateReference("QG-2", "Hygiene warnings are absent", True, "QG-2"),
+    GateReference("QG-3", "Review status is fully approved", True, "QG-3"),
+    GateReference("QG-7", "Archive index is consistent", True, "QG-7"),
+    GateReference("QG-18", "Rendered email remains Outlook-safe", True, "QG-18"),
+    GateReference("CG-01", "Continuity health banner is absent above scorecards", False, "CG-01"),
+    GateReference("CG-02", "Continuity decision strip is not standalone", False, "CG-02"),
+    GateReference("CG-03", "Continuity What Changed feed is absent from published output", False, "CG-03"),
+    GateReference("CG-04", "Continuity navigation uses the approved jump structure", False, "CG-04"),
+    GateReference("CG-05", "Continuity scorecard and section order is preserved", False, "CG-05"),
+    GateReference("CG-06", "Continuity cadence note precedes scorecards", False, "CG-06"),
+    GateReference("CG-07", "Continuity output has no visible tool attribution", False, "CG-07"),
+    GateReference("CG-08", "Continuity snapshot ribbon is absent", False, "CG-08"),
+    GateReference("CG-09", "Continuity issue number appears only in the title line", False, "CG-09"),
+    GateReference("QG-B1", "Trusted section roster continuity", True, "QG-B1"),
+    GateReference("QG-B2", "Trusted scorecard composition continuity", True, "QG-B2"),
+    GateReference("QG-B3", "Seeded narratives changed or received section approval", True, "QG-B3"),
+    GateReference("QG-CE1", "Claim-extraction calibration", True, "QG-CE1"),
+    GateReference("RELO-QG-05", "Claim evidence is release-blocking", False, "RELO-QG-05"),
+    GateReference("QG-P", "Persona signal compliance", False, "QG-P"),
+    GateReference("QG-CI-01", "Milestone WI IDs are not stub placeholders", True, "QG-CI-01"),
+    GateReference("QG-CI-02", "Scorecard OData filters are valid", True, "QG-CI-02"),
+    GateReference("QG-20", "Chart cache freshness", True, "QG-20"),
+    GateReference("QG-21", "Decoded chart PNG size is at most 100 KiB", False, "QG-21"),
+    GateReference("QG-22", "Blocking chart freshness", False, "QG-22"),
+    GateReference("QG-23", "Executive summary evidence similarity", True, "QG-23"),
+    GateReference("QG-24", "Metric injection and ADO field hygiene", True, "QG-24"),
+    GateReference("QG-25", "Email signal yield circuit breaker", True, "QG-25"),
+    GateReference("QG-SG-01", "Source health", True, "QG-SG-01"),
+    GateReference("QG-SG-09", "High-confidence contradiction blocks", False, "QG-SG-09"),
+    GateReference("QG-SG-20", "State-drift warning blocks", False, "QG-SG-20"),
+    GateReference("QG-26", "External-dependency state", True, "QG-26"),
+    GateReference("QG-WS5B", "AI per-run budget", True, "QG-WS5B"),
+    GateReference("QG-28", "KPI degraded-query advisory", True, "QG-28"),
+    GateReference("QG-WIQ-1", "Pending WorkIQ signal blocks confirmation", False, "QG-WIQ-1"),
+    GateReference("QG-WIQ-2", "WorkIQ evidence presence advisory", True, "QG-WIQ-2"),
+    GateReference("QG-WIQ-3", "Per-source WorkIQ freshness advisory", True, "QG-WIQ-3"),
+    GateReference("QG-WIQ-4", "WorkIQ run-cost information", False, "QG-WIQ-4"),
+    GateReference("QG-WIQ-5", "Transcript identifier doctor warning", False, "QG-WIQ-5"),
+    GateReference("QG-WIQ-6", "M365 signal-recency doctor warning", False, "QG-WIQ-6"),
+    GateReference("QG-WIQ-7", "Blurb provenance", True, "QG-WIQ-7"),
+    GateReference("QG-WIQ-8", "Transcript-extraction doctor warning", False, "QG-WIQ-8"),
+    GateReference("QG-WIQ-9", "workiq_latest divergence doctor warning", False, "QG-WIQ-9"),
+)
+
+CONTRACT_ONLY_GATE_REFERENCES: tuple[GateReference, ...] = (
+    GateReference("QG-DM-2", "CI-only data-model contract 2", False, "QG-DM-2"),
+    GateReference("QG-DM-3", "CI-only data-model contract 3", False, "QG-DM-3"),
+    GateReference("QG-DM-8", "CI-only data-model contract 8", False, "QG-DM-8"),
+    GateReference("QG-DM-9", "Backfill entity-resolution acceptance", False, "QG-DM-9"),
+    GateReference("QG-DM-11", "CI-only data-model contract 11", False, "QG-DM-11"),
+    GateReference("QG-DM-12", "CI-only data-model contract 12", False, "QG-DM-12"),
+)
+
+
 #: Section 12.1 of specs/arch-data-fix.md, verbatim. QG-33 delegates its
 #: evaluation entirely to the pre-existing QG-WS5B cost guard
 #: (src/core/quality_gates/adf_economics.py) so there is exactly one

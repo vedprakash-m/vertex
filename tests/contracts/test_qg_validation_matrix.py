@@ -13,8 +13,14 @@ import ast
 import re
 from pathlib import Path
 
+from src.core.quality_gates.gate_registry import (
+    CONTRACT_ONLY_GATE_REFERENCES,
+    RUNTIME_GATE_REFERENCES,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+SPEC_REFERENCE_SNAPSHOT = REPO_ROOT / "tests" / "contracts" / "spec_reference_snapshot.md"
 
 
 def _read_quality_gates_source() -> str:
@@ -41,96 +47,15 @@ def _read_confirm_source() -> str:
     return "\n".join(parts)
 
 
-# ── Runtime QG registry ─────────────────────────────────────────────────────
-# Each entry: (gate_id, forceable, tested_gate_id_in_test_file)
-# forceable: True = can be overridden with --force; False = hard publish-block
-# tested: gate ID string searched for in test_quality_gates.py or
-#         test_commands_confirm.py
-
-QG_REGISTRY: list[tuple[str, bool, str]] = [
-    # Phase 1a gates
-    ("QG-1", True, "QG-1"),    # Freshness gate
-    ("QG-DM-1", False, "QG-DM-1"),  # Hash-chain integrity hard block
-    ("QG-DM-4", False, "QG-DM-4"),  # Hardlock immutability hard block
-    ("QG-DM-5", True, "QG-DM-5"),  # Gap-detection SLA advisory
-    ("QG-DM-6", True, "QG-DM-6"),  # Candidate triage latency advisory
-    ("QG-DM-7", True, "QG-DM-7"),  # Unresolved conflict budget advisory
-    ("QG-DM-13", True, "QG-DM-13"),  # Claim freshness advisory
-    ("QG-DM-10", True, "QG-DM-10"),  # Projection freshness advisory
-    ("QG-9", True, "QG-9"),    # Overdue target dates
-    ("QG-10", True, "QG-10"),  # Material-change narrative
-    # Phase 1b gates
-    ("QG-11", False, "QG-11"),  # Claim contradiction (never forceable, RELO-D8)
-    ("QG-17", True, "QG-17"),  # Contradiction narrative
-    ("QG-12", True, "QG-12"),  # Chronic high-risk escalation
-    ("QG-13", False, "QG-13"), # Uncovered high-risk items
-    ("QG-14", True, "QG-14"),  # High-risk next-best-action
-    ("QG-15", True, "QG-15"),  # Open actions owner/due-date
-    ("QG-16", True, "QG-16"),  # Milestone risk-link
-    ("QG-19", True, "QG-19"),  # Cross-program dependency cascade
-    # Phase 1c gates
-    ("QG-4", False, "QG-4"),   # Ban-list validation
-    ("QG-5", False, "QG-5"),   # Verbosity validation
-    ("QG-6", False, "QG-6"),   # Manifest hash
-    ("QG-8", False, "QG-8"),   # Missing risk levels (Needs Input)
-    # Phase 2 gates
-    ("QG-2", True, "QG-2"),    # Hygiene
-    ("QG-3", True, "QG-3"),    # Review approval
-    ("QG-7", True, "QG-7"),    # Archive index consistency
-    # Email contract
-    ("QG-18", True, "QG-18"),  # Outlook compatibility
-    # Bridge gates
-    ("QG-B1", True, "QG-B1"),  # Bridge section-roster
-    ("QG-B2", True, "QG-B2"),  # Bridge scorecard-composition
-    ("QG-B3", True, "QG-B3"),  # Bridge seeded-narrative revision
-    # Claim-extraction calibration (renamed from QG-18)
-    ("QG-CE1", True, "QG-CE1"),
-    ("RELO-QG-05", False, "RELO-QG-05"),  # Claim evidence is release-blocking
-    # Persona signal gate (persona governance spec)
-    ("QG-P", False, "QG-P"),   # Persona signal compliance (hard block)
-    # Context integrity gates (program-context-maturity §5)
-    ("QG-CI-01", True, "QG-CI-01"),  # Stub placeholder WI IDs in milestones.yaml
-    ("QG-CI-02", True, "QG-CI-02"),  # Informal OData filters in scorecards.yaml
-    # Chart pipeline quality gates (charts spec R3)
-    ("QG-20", True, "QG-20"),   # Chart freshness advisory
-    ("QG-21", False, "QG-21"),  # Chart PNG size hard block
-    ("QG-22", False, "QG-22"),  # Chart blocking freshness
-    # Exec summary and ADO hygiene gates
-    ("QG-23", True, "QG-23"),   # Exec summary staleness advisory
-    ("QG-24", True, "QG-24"),   # Metric injection and ADO hygiene
-    ("QG-25", True, "QG-25"),   # Email signal coverage advisory
-    # Program Fact Store gates (signals spec §8.2)
-    ("QG-SG-01", True, "QG-SG-01"),  # Source health gate — forceable bounded slice in confirm
-    ("QG-SG-09", False, "QG-SG-09"),  # Contradiction gate — hard block on HIGH-confidence contradictions (FR-SG-35)
-    ("QG-SG-20", False, "QG-SG-20"),  # State Drift Warning — hard block (INV-SG-12)
-    # External dependency gate (WS-2)
-    ("QG-26", True, "QG-26"),  # ExternalDependency state gate — forceable
-    # AI budget gate (WS-5b) — renamed from QG-27 to avoid collision with truth/conflict gate (SD-17)
-    ("QG-WS5B", True, "QG-WS5B"),  # AI per-run budget gate — forceable
-    # KPI degradation gate (WS-1 PB-4)
-    ("QG-28", True, "QG-28"),  # KPI degraded-query advisory gate — forceable
-    # Newsletter-WorkIQ enrichment gates (spec §14.1, P4-4)
-    ("QG-WIQ-1", False, "QG-WIQ-1"),  # Pending WorkIQ signal hard block (confirm)
-    ("QG-WIQ-2", True, "QG-WIQ-2"),   # Evidence presence advisory (confirm, forceable)
-    ("QG-WIQ-3", True, "QG-WIQ-3"),   # Per-source freshness advisory (confirm, forceable)
-    ("QG-WIQ-4", False, "QG-WIQ-4"),  # WorkIQ run-cost info gate (report, never blocks)
-    ("QG-WIQ-5", False, "QG-WIQ-5"),  # Transcript identifier doctor warning
-    ("QG-WIQ-6", False, "QG-WIQ-6"),  # M365 signal recency doctor warning
-    ("QG-WIQ-7", True, "QG-WIQ-7"),   # Blurb provenance gate (confirm, forceable)
-    ("QG-WIQ-8", False, "QG-WIQ-8"),  # Transcript extraction block doctor warning
-    ("QG-WIQ-9", False, "QG-WIQ-9"),  # workiq_latest divergence doctor warning
+# Compatibility views retain the contract test's tuple-based assertions while
+# the production registry owns the IDs, descriptions and test anchors.
+QG_REGISTRY = [
+    (reference.id, reference.forceable, reference.test_anchor)
+    for reference in RUNTIME_GATE_REFERENCES
 ]
-
-
-# CI-only gates implemented by contract tests rather than runtime GateEvaluation
-# calls. Each entry: (gate_id, forceable, tested_gate_id_in_test_file).
-CONTRACT_ONLY_QG_REGISTRY: list[tuple[str, bool, str]] = [
-    ("QG-DM-2", False, "QG-DM-2"),
-    ("QG-DM-3", False, "QG-DM-3"),
-    ("QG-DM-8", False, "QG-DM-8"),
-    ("QG-DM-9", False, "QG-DM-9"),   # Backfill batch acceptance (entity-resolution ≥ 90%)
-    ("QG-DM-11", False, "QG-DM-11"),
-    ("QG-DM-12", False, "QG-DM-12"),
+CONTRACT_ONLY_QG_REGISTRY = [
+    (reference.id, reference.forceable, reference.test_anchor)
+    for reference in CONTRACT_ONLY_GATE_REFERENCES
 ]
 
 
@@ -205,14 +130,16 @@ def test_all_registered_qg_gates_have_test_coverage() -> None:
 def test_all_contract_only_qg_ids_are_listed_in_spec() -> None:
     """CI-only gates must appear in the public canonical technical specification."""
     spec_source = (REPO_ROOT / "specs" / "vertex-tech-spec.md").read_text(encoding="utf-8")
+    reference_source = SPEC_REFERENCE_SNAPSHOT.read_text(encoding="utf-8")
 
     missing: list[str] = []
     for gate_id, _, _ in CONTRACT_ONLY_QG_REGISTRY:
-        if gate_id not in spec_source:
+        if gate_id not in reference_source:
             missing.append(gate_id)
 
+    assert "spec_reference_snapshot.md#runtime-quality-gates" in spec_source
     assert missing == [], (
-        f"Contract-only QG registry contains gates not found in specs/vertex-tech-spec.md: {missing}"
+        f"Contract-only QG registry contains gates not found in generated spec reference: {missing}"
     )
 
 
@@ -280,10 +207,10 @@ def _runtime_failure_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, 
     return {gate_id: values.pop() for gate_id, values in registry.items()}
 
 
-def _tech_spec_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, int]]:
-    spec_source = (REPO_ROOT / "specs" / "vertex-tech-spec.md").read_text(encoding="utf-8")
+def _generated_gate_registry(gate_ids: set[str]) -> dict[str, tuple[bool, int]]:
+    spec_source = SPEC_REFERENCE_SNAPSHOT.read_text(encoding="utf-8")
     section = re.search(
-        r"^### 14\.1 Gate Registry\s*$\n(?P<body>.*?)(?=^### 14\.2\b)",
+        r"^## Runtime Quality Gates\s*$\n(?P<body>.*?)(?=^## Contract-Only Quality Gates\b)",
         spec_source,
         flags=re.MULTILINE | re.DOTALL,
     )
@@ -309,7 +236,7 @@ def test_tech_spec_gate_table_matches_runtime_registry() -> None:
         "QG-23",
     }
 
-    assert _tech_spec_gate_registry(gate_ids) == _runtime_failure_gate_registry(gate_ids)
+    assert _generated_gate_registry(gate_ids) == _runtime_failure_gate_registry(gate_ids)
 
 
 def test_gate_scan_ignores_ids_outside_gate_calls() -> None:
