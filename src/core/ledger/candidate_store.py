@@ -250,7 +250,6 @@ def load_pending_candidates(program_id: str, *, programs_root: Path = PROGRAMS_R
     if not rows:
         db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root, materialize=False)
         if _sqls.candidate_db_path(db_dir).exists():
-            _sqls.init_candidate_db(db_dir)
             rows = _sqls.sqlite_load_candidates(db_dir)
     rows = sorted(
         rows,
@@ -292,7 +291,6 @@ def load_triage_decisions(program_id: str, *, programs_root: Path = PROGRAMS_ROO
     if not rows:
         db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root, materialize=False)
         if _sqls.candidate_db_path(db_dir).exists():
-            _sqls.init_candidate_db(db_dir)
             rows = _sqls.sqlite_load_decisions(db_dir)
     rows = sorted(
         rows,
