@@ -247,6 +247,11 @@ def load_pending_candidates(program_id: str, *, programs_root: Path = PROGRAMS_R
         get_pending_path(program_id, programs_root=programs_root),
         stem="pending",
     )
+    if not rows:
+        db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root, materialize=False)
+        if _sqls.candidate_db_path(db_dir).exists():
+            _sqls.init_candidate_db(db_dir)
+            rows = _sqls.sqlite_load_candidates(db_dir)
     rows = sorted(
         rows,
         key=lambda row: (str(row.get("staged_at", "")), str(row.get("candidate_id", ""))),
@@ -284,6 +289,11 @@ def load_triage_decisions(program_id: str, *, programs_root: Path = PROGRAMS_ROO
         get_triaged_path(program_id, programs_root=programs_root),
         stem="triaged",
     )
+    if not rows:
+        db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root, materialize=False)
+        if _sqls.candidate_db_path(db_dir).exists():
+            _sqls.init_candidate_db(db_dir)
+            rows = _sqls.sqlite_load_decisions(db_dir)
     rows = sorted(
         rows,
         key=lambda row: (str(row.get("decided_at", "")), str(row.get("candidate_id", ""))),
