@@ -20,11 +20,9 @@ VALIDATED_PREFIXES = (
     "src/",
     "templates/",
 )
-# specs/backlog.md is the actively-edited, gitignored working copy.
-# specs/bklg.md (2026-07-27: also gitignored -- local-only, never synced to
-# the public GitHub remote) is periodically sanitized-and-resynced from it.
-# Neither may exist in a fresh clone, so neither is in VALIDATED_PREFIXES:
-# a citation to either is never flagged as unresolved either way.
+# Retired private backlog/plan paths are not general validated prefixes. They
+# are rejected as authority when the PRD or CHANGELOG is scanned; historical
+# references in other documentation remain subject to the owning spec lane.
 #
 # 2026-07-27 (first real run of backlog-protection.yml on GitHub -- this
 # checker had never actually been exercised against a genuine fresh clone
@@ -35,7 +33,7 @@ VALIDATED_PREFIXES = (
 # something that ever worked. Removed ".archive/specs/", "docs/adrs/",
 # "docs/contributing.md", "docs/runbook.md", and "knowledge/" from
 # VALIDATED_PREFIXES entirely, matching the same never-checked treatment
-# already given to specs/backlog.md and specs/bklg.md above. scripts/ stays
+# already documented for private working files. scripts/ stays
 # validated (most scripts are tracked); the specific gitignored ones a spec
 # cites are named in KNOWN_FUTURE_PATHS below instead.
 #
@@ -51,6 +49,14 @@ KNOWN_FUTURE_PATHS = {
     "src/ai/local_tier.py": "vertex-tech-spec.md's 2026-07-13 changelog line describes deleting this file (ADF-W5.3's gate was never cleared) -- correctly citing something that no longer exists on purpose.",
     "scripts/backfill_archive_to_journal.py": "Gitignored local-only script (scripts/backfill_*.py) -- never exists in a fresh clone.",
 }
+_RETIRED_AUTHORITY_PATHS = frozenset({
+    "specs/backlog.md",
+    "specs/bklg.md",
+    "specs/plan.md",
+    ".archive/specs/gaps.md",
+    ".archive/specs/still-gaps.md",
+    ".archive/specs/bklg.md",
+})
 VALIDATED_TOP_LEVEL = {"README.md", "cli.py", "pyproject.toml", "vertex.py"}
 VALIDATED_EXTENSIONS = {
     ".md",
@@ -77,10 +83,16 @@ def _iter_candidates(text: str) -> set[str]:
     return candidates
 
 
-def _validate_path(raw_path: str) -> str | None:
+def _validate_path(
+    raw_path: str,
+    *,
+    reject_retired_authority: bool = True,
+) -> str | None:
     normalized = raw_path[:-1] if raw_path.endswith("/") else raw_path
     if not normalized:
         return None
+    if reject_retired_authority and normalized in _RETIRED_AUTHORITY_PATHS:
+        return normalized
     if normalized in KNOWN_FUTURE_PATHS:
         return None
     if normalized not in VALIDATED_TOP_LEVEL and not normalized.startswith(VALIDATED_PREFIXES):
@@ -110,7 +122,13 @@ def main() -> int:
         file_path = REPO_ROOT / raw_file
         text = file_path.read_text(encoding="utf-8")
         for candidate in sorted(_iter_candidates(text)):
-            unresolved = _validate_path(candidate)
+            unresolved = _validate_path(
+                candidate,
+                reject_retired_authority=raw_file in {
+                    "specs/vertex-prd.md",
+                    "CHANGELOG.md",
+                },
+            )
             if unresolved is not None:
                 missing.append((raw_file, unresolved))
 
