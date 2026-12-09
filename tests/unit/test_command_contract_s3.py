@@ -179,7 +179,7 @@ def test_doctor_context_writes_context_gaps_only_with_record_flag(tmp_path: Path
         ["doctor", "--edition", EDITION_NAME, "--context", "--format", "json"],
         block_network=True,
     )
-    assert dry_proc.returncode in {0, 1}, dry_proc.stdout + dry_proc.stderr
+    assert dry_proc.returncode in {0, 2, 3}, dry_proc.stdout + dry_proc.stderr
     assert not gaps_path.exists(), "doctor --context without --record must not write context_gaps.jsonl"
     assert _snapshot_hashes(programs_root) == before_programs
 
@@ -188,7 +188,7 @@ def test_doctor_context_writes_context_gaps_only_with_record_flag(tmp_path: Path
         ["doctor", "--edition", EDITION_NAME, "--context", "--record", "--format", "json"],
         block_network=True,
     )
-    assert rec_proc.returncode in {0, 1}, rec_proc.stdout + rec_proc.stderr
+    assert rec_proc.returncode in {0, 2, 3}, rec_proc.stdout + rec_proc.stderr
     assert gaps_path.is_file() and gaps_path.read_text(encoding="utf-8").strip()
 
 
