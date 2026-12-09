@@ -297,7 +297,7 @@ def test_coherent_report_cli_passes_selected_root_to_configuration_and_generatio
         "--edition", "weekly", "--issue", "80" if generate else "1", "--dry-run", "--offline",
     ])
 
-    assert result.exit_code == (2 if generate else 0), result.output + repr(result.exception)
+    assert result.exit_code == (3 if generate else 0), result.output + repr(result.exception)
     if generate:
         assert "Synthetic stop before report effects" in result.output
         generator.assert_called_once()
@@ -338,7 +338,7 @@ def test_historical_issue_guard_does_not_block_new_program_editions(
         "--edition", "synthetic_weekly", "--issue", "1", "--dry-run", "--offline",
     ])
 
-    assert result.exit_code == 2, result.output + repr(result.exception)
+    assert result.exit_code == 3, result.output + repr(result.exception)
     assert "Synthetic stop before report effects" in result.output
     generator.assert_called_once()
     enrichment.assert_called_once()

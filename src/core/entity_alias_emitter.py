@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core.config_loader import PROGRAMS_ROOT
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.program_reality import CanonicalEntity
 
 
@@ -60,17 +61,11 @@ def emit_entity_alias_facts(
         AliasEmissionResult with emitted/skipped counts.
     """
     from src.core.program_fact_store import ProgramFactStore, ProgramFactInput, build_natural_key
-    from src.core.config_loader import PROGRAMS_ROOT as _DEFAULT_PROGRAMS_ROOT
 
-    # Resolve db_root from programs_root (mirrors _resolve_fact_db_root pattern)
-    if programs_root == _DEFAULT_PROGRAMS_ROOT:
-        _db_root: Path | None = None
-    elif programs_root.name == "programs":
-        _db_root = programs_root.parent / "vertex-db"
-    else:
-        _db_root = programs_root
-
-    store = ProgramFactStore(program_id, db_root=_db_root)
+    store = ProgramFactStore(
+        program_id,
+        db_root=_resolve_fact_db_root(programs_root),
+    )
     existing_natural_keys: set[str] = set()
 
     # Read existing entity.alias facts to check for duplicates
