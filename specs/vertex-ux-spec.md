@@ -1209,12 +1209,12 @@ Installed review-sections and standalone apply-overrides also reject invalid wor
 
 ### 12.3 Exit Codes
 
-| Code | Meaning | Typical Trigger |
-|------|---------|-----------------|
-| **0** | Clean | All gates passing, no warnings |
-| **2** | Warnings | Non-blocking quality issues (forceable gates) |
-| **3** | Blocks | Hard publish-blocks (❓ Needs Input, ban-list violations) |
-| **4** | Corruption | Lock collision, snapshot corruption |
+Numeric CLI exits are command-specific. The generated
+[`tests/contracts/cli_reference_snapshot.md`](../tests/contracts/cli_reference_snapshot.md)
+is the authoritative command/option and documented exit-code reference for the
+current Typer tree. UX copy must cite that snapshot rather than invent a second
+global meaning for 0/1/2/3/4; shared report/doctor quality gates still use the
+separate generated gate registry in Tech Spec §14.1.
 
 ### 12.4 Diff Mode
 

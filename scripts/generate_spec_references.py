@@ -1,8 +1,8 @@
-"""Generate E-4-independent canonical spec reference fragments.
+"""Generate canonical gate and typed-config reference fragments.
 
-SP-2 owns the final integration into the canonical specs. This preparatory
-generator intentionally does not derive CLI exit codes: those remain blocked
-on E-4's finalized exit-code authority in ``cli_reference_snapshot.md``.
+The generated ``spec_reference_snapshot.md`` owns the gate/config tables.
+CLI command and exit-code contracts remain in the separately generated
+``cli_reference_snapshot.md``.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_PATH = REPO_ROOT / "tests" / "contracts" / "spec_reference_snapshot.md"
+CLI_REFERENCE_PATH = REPO_ROOT / "tests" / "contracts" / "cli_reference_snapshot.md"
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -63,6 +64,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     rendered = render_reference_snapshot()
     target = args.output.resolve()
+    if not CLI_REFERENCE_PATH.exists():
+        print(
+            f"FAIL: {CLI_REFERENCE_PATH.relative_to(REPO_ROOT)} does not exist; "
+            "run scripts/generate_cli_reference.py first.",
+            file=sys.stderr,
+        )
+        return 2
     if args.check:
         if not target.exists():
             print(f"FAIL: {target} does not exist; run without --check to seed it.", file=sys.stderr)
@@ -85,8 +93,13 @@ def render_reference_snapshot() -> str:
         "Generated from `src/core/quality_gates/gate_registry.py` and typed config models.",
         "Do not edit manually. Regenerate with `python scripts/generate_spec_references.py`.",
         "",
-        "CLI exit-code semantics are intentionally absent until E-4 freezes",
-        "`tests/contracts/cli_reference_snapshot.md` as the final exit-code authority.",
+        "## CLI Exit-Code Authority",
+        "",
+        "Numeric CLI command semantics are owned by "
+        "`tests/contracts/cli_reference_snapshot.md`, generated from the live "
+        "Typer command tree by `scripts/generate_cli_reference.py`. This "
+        "snapshot does not duplicate command exits; canonical specs cite that "
+        "generated authority instead.",
         "",
         "## Runtime Quality Gates",
         "",

@@ -4509,6 +4509,15 @@ All editions carry `schema_version: "2.0"`. Required fields: `id`, `program_id`,
 overrides, `ai` overrides, `distribution`, `brand_name`, `cadence_note`,
 `forecast_enabled`, `workstream_filter`.
 
+**Generated config reference:** The complete required/defaulted field inventory
+for `Program`, `EditionConfig`, `ADOConfig`, `AIConfig`, `KustoConfig`,
+`M365Config`, `WorkIQRetrievalConfig` and `GatherActivationConfig` is generated
+from the live dataclasses in
+[`tests/contracts/spec_reference_snapshot.md`](../tests/contracts/spec_reference_snapshot.md#typed-config-reference).
+Regenerate with `python scripts/generate_spec_references.py`; do not hand-edit
+that table. This reference complements, rather than replaces, the behavioral
+schema notes below.
+
 **KPI chart selection (`kpi_charts`, RELO-W3.5):** optional `list[str]` of program KPI ids. Selected KPI charts are appended after golden queries in declared order. A duplicate id, an id colliding with a golden query, an unknown id or a non-string entry raises `ConfigError` at load time. Absent or empty selects no KPI charts.
 
 `chapter_contract.yaml` `include_in` accepts `[detailed, focused, deck, condensed, lookback]`; `nudge`-type editions bypass `chapter_contract.yaml` entirely.
@@ -4709,7 +4718,10 @@ Resume checks actual state and hashes rather than replaying completed moves; int
 | `issue_NNN.quality_matrix.{md,json}` | Always |
 | `issue_NNN.remediation.{md,json}` | Always |
 
-Exit codes: 0 = clean, 2 = warnings, 3 = blockers.
+**Exit-code reference:** Use the generated
+[`tests/contracts/cli_reference_snapshot.md`](../tests/contracts/cli_reference_snapshot.md)
+for command-specific CLI exits. Do not reinterpret an internal gate evaluation
+exit as the `vertex report` command's exit.
 **Blocked-draft contract:** When any non-forceable gate fails, the report still produces draft artifacts but:
 - the preview EML subject begins `[BLOCKED DRAFT]`, recipient headers are absent, and the failing gate IDs and a publication-prohibited notice appear at the top of the HTML and text bodies (`report_email._build_preview_eml_bytes`, `blocking_gate_ids`);
 - send and apply commands must refuse a blocked draft, and confirmed/published directories must not be written;
@@ -6516,49 +6528,26 @@ def combine_gate_reports(*reports) -> QualityGateReport
 def evaluate_chart_gates(kusto_sections, chart_enabled=True) -> QualityGateReport
 ```
 
-| Gate | Check | Forceable | Exit Code |
-|------|-------|-----------|-----------|
-| **QG-4** | Ban-list violations = 0 | **No** | 3 |
-| **QG-5** | Verbosity violations = 0 | **No** | 3 |
-| **QG-6** | Manifest exists AND snapshot_hash matches | **No** | 3 |
-| **QG-8** | No dimensions with `RiskLevel.UNKNOWN` | **No** | 3 |
-| **QG-13** | All active `RiskLevel.HIGH` items have signal or narrative coverage | **No** | 3 |
-| **QG-1** | `freshness_report.blocks == 0` | Yes | 2 |
-| **QG-2** | Hygiene warnings = 0 | Yes | 2 |
-| **QG-3** | `review_status.all_approved` | Yes | 2 |
-| **QG-7** | Archive index consistent | Yes | 2 |
-| **QG-9** | No overdue target dates on non-terminal items | Yes | 2 |
-| **QG-10** | High-risk items with ADO state changes since last confirmed issue have authored narrative coverage | Yes | 2 |
-| **QG-11** | No contradictions between current ADO state and prior-issue claim assertions | **No** | 3 |
-| **QG-12** | Scorecard dimensions at High risk for ≥3 consecutive confirmed issues have escalation narrative coverage | Yes | 2 |
-| **QG-17** | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | Yes | 3 |
-| **QG-18** | Rendered email HTML must remain Outlook-safe: no `<style>` blocks, no flex/grid inline layout, table styling stays inline, and inline hex colors stay within the canonical palette | Yes | 2 |
-| **QG-14** | High-risk scorecard dimensions have a next-best-action item or explicit override note | Yes | 2 |
-| **QG-15** | Open actions in signal journal have both an owner and a due date | Yes | 2 |
-| **QG-16** | Milestones with linked risk-register entries have a `TrajectoryStore` entry in the last 14 days | Yes | 2 |
-| **QG-19** | Cross-program dependency cascades detected from unresolved dependencies must carry an explicit resolution plan | Yes | 2 |
-| **QG-B1** | Prior trusted section roster preserved or explicitly retired via overrides | Yes | 2 |
-| **QG-B2** | Prior trusted scorecard composition preserved or explicitly revised via overrides | Yes | 2 |
-| **QG-B3** | Seeded narratives differ from trusted baseline or have explicit section approval | Yes | 2 |
-| **CG-01** | Continuity health banner is absent above scorecards | **No** | 3 |
-| **CG-02** | Continuity decision strip is not rendered as a standalone section | **No** | 3 |
-| **CG-03** | Continuity “What Changed” card feed is absent from published output | **No** | 3 |
-| **CG-04** | Continuity navigation uses the approved jump-to-section structure | **No** | 3 |
-| **CG-05** | Continuity scorecard and section block order is preserved | **No** | 3 |
-| **CG-06** | Continuity cadence note precedes scorecards | **No** | 3 |
-| **CG-07** | Continuity output contains no visible authoring-tool attribution | **No** | 3 |
-| **CG-08** | Continuity snapshot ribbon is absent between the jump list and first chapter | **No** | 3 |
-| **CG-09** | Continuity issue number appears only in the title line | **No** | 3 |
-| **QG-20** | Chart freshness advisory: cache age > TTL (warn only) | Yes | 2 |
-| **QG-21** | Decoded PNG size ≤ 102400 bytes (100 KiB) per chart | **No** | 3 |
-| **QG-22** | Chart publish-blocking freshness: cache too stale when `chart_blocks_publish=true` | **No** | 3 |
-| **QG-23** | Exec summary semantic similarity to ADO evidence below 0.82 threshold (soft warn) | Yes | 1 |
-| **QG-24** | Metric injection failure — one or more KPI sections failed to render data (soft warn) | Yes | 2 |
-| **QG-25** | Email signal yield zero across 3+ consecutive gather cycles for active workstreams (circuit breaker) | Yes | 2 |
+**Generated gate registry:** The runtime, contract-only, reserved and policy gate
+tables are generated from `src/core/quality_gates/gate_registry.py` and checked
+in at
+[`tests/contracts/spec_reference_snapshot.md`](../tests/contracts/spec_reference_snapshot.md#runtime-quality-gates).
+Regenerate with `python scripts/generate_spec_references.py`; do not extend a
+second hand-maintained gate inventory here. The generated table's forceability
+comes from the registry's `GateReference` rows, and its evaluator exit values
+come from current `GateEvaluation(..., passed=False, exit_code=...)` call sites.
 
-**`--force` overrides QG-1, QG-2, QG-3, QG-7, QG-9, QG-10, QG-12, QG-14, QG-15, QG-16, QG-17, QG-18, QG-19, QG-23, QG-24, QG-25, QG-B1, QG-B2, and QG-B3. QG-4, QG-5, QG-6, QG-8, QG-11, and QG-13 are never overridable. The six-level `RiskLevel` renders `BLOCKED` as "Blocked" and `UNKNOWN` as "Needs Input"; only `UNKNOWN` is admitted through QG-8's missing-risk gate. Only the soft gates listed here accept a reasoned `--force` override (RELO-D8). Bridge gates (QG-B1, QG-B2, QG-B3) evaluate only when a trusted baseline exists.**
+Only forceable registry rows accept a reasoned `--force` override (RELO-D8).
+Bridge gates (`QG-B1`, `QG-B2`, `QG-B3`) evaluate only when a trusted baseline
+exists. `RiskLevel.BLOCKED` renders as "Blocked"; `RiskLevel.UNKNOWN` renders as
+"Needs Input" and remains the missing-risk condition admitted by QG-8.
 
-This table predates QG-26 (external-dependency state), QG-27 (truth-level/material-dispute), QG-28 (KPI degradation), and QG-WS5B (AI budget) — see §1.3 for their one-line descriptions and `src/core/quality_gates/` for implementation. **QG-29 is the fail-closed AI release-audit gate** (§12.1a) — `src/core/quality_gates/ai_release_audit.py` implements it, live across every structured AI generator; `gate_registry.py` reserved the ID from unrelated work while it was being built.
+**CLI exit-code authority:** Gate-evaluator exit values are not command exits.
+Numeric command behavior is generated and cited by
+[`tests/contracts/cli_reference_snapshot.md`](../tests/contracts/cli_reference_snapshot.md);
+canonical Tech/UX prose must point there instead of restating a competing
+global taxonomy. A command may preserve its own narrow codes, so 2/3/4 meanings
+must be interpreted at the selected command boundary.
 
 ### 14.2 Ban-List Validator (`src/core/ban_list_validator.py`)
 
