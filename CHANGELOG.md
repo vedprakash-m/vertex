@@ -5,6 +5,7 @@
 | Feature | Change |
 |---|---|
 | Candidate 2 S-2/S-3 integration fallout | Reconcile read-only report/confirm/publish-gate workspace preflights with explicit doctor metric-binding/operator-gate maintenance skips. Preserve canonical fact/ledger/proposal authority, scoped context extraction, and root forwarding while retaining the S-3 live-store probe contract and S-2 dry-run protections. |
+| S-7 approval-admission specification | Document durable ADO approval/admission requirements for external operations, including zero-provider-call denial for missing, expired, mismatched, revoked, or disabled approval and exact operation/admission binding for the qualified path. |
 
 | Feature | Change |
 |---|---|
