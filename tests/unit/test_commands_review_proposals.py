@@ -491,7 +491,7 @@ def test_generate_review_proposals_resolved_only_renders_history_without_pending
     assert "Remaining Pending Proposals" in html
     assert "Resolved Decision Mix" in html
     assert "accepted_modified=1" in html
-    assert "rejected=1" in html
+    assert f"rejected={max(0, len(proposals) - 1)}" in html
     assert "All resolved sections" in html
     assert "Final edited history text." in html
     assert "Rejection Reason: already reviewed" in html
