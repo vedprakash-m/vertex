@@ -18,10 +18,10 @@ Full ADO Readiness - 2026-06-21
     5 items, 3 stale (>=2d), 2 ready
 
   > contoso Priority
-    WI:203  Contoso schedule  @schedule  N N Y N N ?  8d  N
-    WI:202  Contoso checklist  @checklist  Y N Y N N ?  7d  N
-    WI:205  Contoso documentation  @documentation  Y Y Y N Y ?  2d  Y
-    WI:201  Contoso validation  @validation  Y Y Y N Y ?  1d  Y
+    WI:203  Contoso schedule  @schedule  N N Y - N ?  8d  N
+    WI:202  Contoso checklist  @checklist  Y N Y - N ?  7d  N
+    WI:205  Contoso documentation  @documentation  Y Y Y - Y ?  2d  Y
+    WI:201  Contoso validation  @validation  Y Y Y - Y ?  1d  Y
     WI:204  Contoso dependency  @dependency  Y N Y Y Y ?  0d  N
 
 --===============NORMALIZED==
@@ -209,8 +209,8 @@ w:ellipsis;white-space:nowrap;" title=3D"Contoso schedule">
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -239,8 +239,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -269,8 +269,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -299,8 +299,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
