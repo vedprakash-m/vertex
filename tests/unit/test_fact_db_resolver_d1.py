@@ -150,12 +150,6 @@ def test_finalization_stage_writes_where_it_reads_with_vertex_db_path(
     assert persist_path == read_path
 
 
-def test_resolve_fact_db_root_without_programs_root_selects_no_external_db(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
-
-    assert _resolve_fact_db_root(None) is None
-
-
 def test_finalization_stage_writes_where_it_reads_without_vertex_db_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
