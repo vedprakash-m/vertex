@@ -245,18 +245,24 @@ from src.core.kusto_client import build_live_kusto_query_executor
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_rendering import KustoQueryExecutor, build_kusto_sections, build_offline_kpi_chart_sections, chart_pipeline_enabled
 from src.core.kusto_templates import KustoTemplateContext
-from src.core.manifest_writer import build_run_manifest, write_run_manifest
+from src.core.ban_list_validator import PolicyProfile
+from src.core.manifest_writer import build_run_manifest, hash_content, write_run_manifest
 from src.core.narrative_store import build_workstream_narrative_history
 from src.core.notification_state_store import load_latest_notification_state
 from src.core.observability import RunLoggerAdapter, configure_file_logging, get_command_trace_path
 from src.core.models import AttributionTier, Comment, Confidence, ConfirmedDimension, DeltaKind, DeltaSet, DimensionRisk, EditionType, ItemDelta
 from src.core.models import EvidencePacket, FreshnessReport, ProgramContext, ReportData, ReviewSection, ReviewState
 from src.core.models import ReviewStatus, Revision, RiskLevel, RunManifest, ScorecardDelta, ScorecardEvidencePacket, Snapshot, SnapshotItem, WorkItem
-from src.core.narrative_store import REMOVED_SECTION_MARKER, get_narratives_dir, load_narratives, merge_narratives
+from src.core.narrative_store import REMOVED_SECTION_MARKER, get_narratives_dir, inject_narrative_placeholders, load_narratives, merge_narratives
 from src.core.overrides_store import DecisionStripAck, DimensionOverride, OverridesDocument, ScorecardOverrides, Top3NowEntry
 from src.core.overrides_store import _resolve_artifact_edition, apply_pending_overrides, get_overrides_path, load_overrides, merge_overrides
 from src.core.pipeline import StageContext, run_pipeline
-from src.core.program_fact_store import FactSnapshotPin, ProgramFactStore, _resolve_fact_db_root
+from src.core.program_fact_store import (
+    FactSnapshotPin,
+    ProgramFactStore,
+    _resolve_fact_db_root,
+    fact_snapshot_content_sha256,
+)
 from src.core.quality_gates import QualityGateReport, combine_gate_reports, evaluate_chart_gates, evaluate_continuity_gates, evaluate_phase_1a_gates, evaluate_phase_1b_gates, evaluate_phase_1c_gates
 from src.core.quality_gates import evaluate_workiq_budget_gate
 from src.core.quality_matrix_engine import QualityMatrix, build_quality_matrix, render_quality_matrix_markdown
@@ -388,6 +394,8 @@ class ProgramFactSnapshotDraftState:
     program_id: str
     pinned_recorded_at: datetime | None
     pinned_revision_count: int
+    content_sha256: str
+    ephemeral: bool = False
 
 def _pin_program_fact_snapshot(
     program_id: str | None,
@@ -397,18 +405,28 @@ def _pin_program_fact_snapshot(
     generated_at: datetime,
     db_root: Path | None = None,
     pin: FactSnapshotPin | None = None,
+    dry_run: bool = False,
 ) -> ProgramFactSnapshotDraftState | None:
     if program_id is None:
         return None
     store = ProgramFactStore(program_id, db_root=db_root)
     if pin is None:
-        pin = store.pin_snapshot(
-            metadata={
-                "edition_name": edition_name,
-                "issue_number": issue_number,
-            },
-            created_at=generated_at,
-        )
+        if dry_run:
+            pin, _ = store.preview_snapshot_pin(
+                metadata={
+                    "edition_name": edition_name,
+                    "issue_number": issue_number,
+                },
+                created_at=generated_at,
+            )
+        else:
+            pin = store.pin_snapshot(
+                metadata={
+                    "edition_name": edition_name,
+                    "issue_number": issue_number,
+                },
+                created_at=generated_at,
+            )
     else:
         if (
             pin.program_id != program_id
@@ -416,13 +434,20 @@ def _pin_program_fact_snapshot(
             or pin.metadata.get("issue_number") != issue_number
         ):
             raise ConfigError("Report fact snapshot scope changed. Re-run the report.")
-        if store.detect_drift(pin.snapshot_id):
+        if dry_run:
+            current = store.snapshot(read_only=True)
+            changed = fact_snapshot_content_sha256(current.facts) != pin.content_sha256
+        else:
+            changed = bool(store.detect_drift(pin.snapshot_id))
+        if changed:
             raise ConfigError("Program fact snapshot changed during report generation. Re-run the report.")
     return ProgramFactSnapshotDraftState(
         snapshot_id=pin.snapshot_id,
         program_id=pin.program_id,
         pinned_recorded_at=pin.pinned_recorded_at,
         pinned_revision_count=pin.pinned_revision_count,
+        content_sha256=pin.content_sha256 or "",
+        ephemeral=store.load_snapshot_pin(pin.snapshot_id) is None,
     )
 
 
@@ -726,6 +751,7 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
 
     edition_name = ctx.edition_name
     offline = ctx.offline
+    dry_run = ctx.dry_run
     diff_mode = ctx.diff_mode
     lookback_range = ctx.lookback_range
     resolved_reports_root = ctx.reports_root
@@ -806,7 +832,6 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
                 archive_root=resolved_archive_root,
             )
             data_as_of = offline_cache.snapshot.ado_data_as_of
-            started_at = offline_cache.snapshot.ado_data_as_of
             items = _build_offline_work_items(offline_cache.snapshot)
             ado_calls = 0
             offline_source_label = offline_cache.source_label
@@ -901,6 +926,7 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             previous_snapshot=previous_snapshot,
             reports_root=resolved_reports_root,
             archive_root=resolved_archive_root,
+            dry_run=dry_run,
         )
         default_exec_summary = _build_exec_summary_text(
             bundle,
@@ -1167,11 +1193,18 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             render_workstream_blurbs=render_workstream_blurbs,
             render_state=render_state,
         )
-        validation_state = ValidationStage().execute(staged_validation_ctx).validation_state
+        validated_ctx = ValidationStage().execute(staged_validation_ctx)
+        validation_state = validated_ctx.validation_state
+        render_state = validated_ctx.render_state
     if validation_state is None:
         raise RuntimeError("ValidationStage must populate validation state before output generation.")
+    if render_state is None:
+        raise RuntimeError("ValidationStage must preserve render state before output generation.")
 
     report = validation_state.report
+    html_body = render_state.html_body
+    markdown_body = render_state.markdown_body
+    rendered_strings = render_state.rendered_strings
     final_manifest = validation_state.manifest
     warnings = validation_state.warnings
     draft_readiness = validation_state.draft_readiness
@@ -1411,6 +1444,7 @@ def _generate_lookback_draft(
     archive_root: Path,
     open_browser: bool,
     offline: bool = False,
+    dry_run: bool = False,
     gather_run_id: str | None = None,
     gather_run_hash: str | None = None,
     programs_root: Path | None = None,
@@ -1510,16 +1544,31 @@ def _generate_lookback_draft(
         deltas=deltas,
         scorecard_deltas=scorecard_deltas,
     )
-    narratives_dir = merge_narratives(
-        edition_name,
-        resolved_issue_number,
-        templates={"exec_summary.md": default_exec_summary},
-        reports_root=reports_root,
-        programs_root=artifact_programs_root,
-    )
-    loaded_narratives = load_narratives(
-        edition_name, resolved_issue_number, reports_root=reports_root, programs_root=artifact_programs_root,
-    )
+    if dry_run:
+        narratives_dir = get_narratives_dir(
+            edition_name,
+            resolved_issue_number,
+            reports_root=reports_root,
+            programs_root=artifact_programs_root,
+        )
+        loaded_narratives = inject_narrative_placeholders(
+            edition_name,
+            resolved_issue_number,
+            {"exec_summary.md": default_exec_summary},
+            reports_root=reports_root,
+            programs_root=artifact_programs_root,
+        )
+    else:
+        narratives_dir = merge_narratives(
+            edition_name,
+            resolved_issue_number,
+            templates={"exec_summary.md": default_exec_summary},
+            reports_root=reports_root,
+            programs_root=artifact_programs_root,
+        )
+        loaded_narratives = load_narratives(
+            edition_name, resolved_issue_number, reports_root=reports_root, programs_root=artifact_programs_root,
+        )
     exec_summary_text = loaded_narratives.get("exec_summary.md", default_exec_summary).strip()
     review_status = _ensure_review_status(
         edition_name=edition_name,
@@ -1528,6 +1577,7 @@ def _generate_lookback_draft(
         skipped_section_ids=set(),
         reports_root=reports_root,
         programs_root=artifact_programs_root,
+        persist=not dry_run,
     )
     review_status_path = get_review_status_path(
         edition_name, reports_root=reports_root, programs_root=artifact_programs_root,
@@ -1842,6 +1892,7 @@ def _generate_lookback_draft(
         archive_root=archive_root,
         programs_root=programs_root,
         reports_root=reports_root,
+        projection_read_only=offline,
         stale_claim_ids=(
             load_stale_claim_ids(resolved_edition.program.id, resolved_issue_number, programs_root=programs_root)
             if resolved_edition is not None
@@ -1903,6 +1954,20 @@ def _generate_lookback_draft(
         metadata={"ai_safety": {"trace_run_id": lookback_trace_run_id}} if lookback_trace_run_id is not None else None,
         gather_run_id=gather_run_id,
         gather_run_hash=gather_run_hash,
+    )
+    validated_render_context = replace(render_context, manifest=final_manifest)
+    html_body = HTMLRenderer(
+        edition_name,
+        reports_root=reports_root,
+    ).render(validated_render_context)
+    markdown_body = TeamsRenderer(
+        edition_name,
+        reports_root=reports_root,
+    ).render(validated_render_context)
+    final_manifest = replace(
+        final_manifest,
+        html_hash=hash_content(html_body),
+        md_hash=hash_content(markdown_body),
     )
 
     blocking_warnings = (
@@ -1983,6 +2048,7 @@ def _generate_lookback_draft(
             suggested_subject="",
             generated_at=started_at,
             blocking_gate_ids=tuple(result.gate_id for result in qg_report.failing_results),
+            ban_list_profile=PolicyProfile.RETROSPECTIVE,
         ),
     )
     html_path = _write_output_text(issue_dir / f"issue_{resolved_issue_number:03d}.html", html_body)
@@ -2008,6 +2074,7 @@ def _generate_lookback_draft(
                 issue_number=resolved_issue_number,
                 generated_at=started_at,
                 db_root=_runtime_db_root_for_reports(reports_root, programs_root=artifact_programs_root),
+                dry_run=dry_run,
             ),
             top_3_now=top_3_now,
             exec_summary_text=exec_summary_text,
@@ -2108,6 +2175,7 @@ def _load_report_signal_context(
     previous_snapshot: Snapshot | None,
     reports_root: Path,
     archive_root: Path | None = None,
+    dry_run: bool = False,
 ) -> _ReportSignalContext | None:
     return _load_report_signal_context_impl(
         edition_name=edition_name,
@@ -2117,6 +2185,7 @@ def _load_report_signal_context(
         previous_snapshot=previous_snapshot,
         reports_root=reports_root,
         item_trajectory_points=_item_trajectory_points,
+        dry_run=dry_run,
         **({"archive_root": archive_root} if archive_root is not None else {}),
     )
 

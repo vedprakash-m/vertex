@@ -8,7 +8,7 @@ import pytest
 
 from src.ai.draft_reviewer import DraftReviewerError, _suggestion_from_payload, build_review_artifact, build_suggestion_tracking_report, render_review_markdown, render_tracking_summary
 from src.ai.draft_reviewer import review_artifact_from_payload, review_draft
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.config_loader import EditorialRules, KustoQuerySettings, KustoSettings, VoiceContractSettings
 from src.core.models import DeltaKind, DeltaSet, EditionType, FreshnessReport, ProgramContext, ReportData, ReviewSection, ReviewState, ReviewStatus, RiskLevel, RunManifest, Snapshot
 from src.core.models import SnapshotItem, WorkItem
@@ -197,6 +197,100 @@ def test_build_review_artifact_captures_section_snapshot_and_query_ids(tmp_path:
     assert artifact.reviewed_sections["exec_summary"] == report.exec_summary_text
     assert artifact.reviewed_sections["ws:deployment"] == report.workstream_blurbs["deployment"]
     assert artifact.rendered_kusto_query_ids == ("existing-query",)
+    assert artifact.grounding_evidence["WI:900001"].startswith(
+        "Deployment velocity telemetry stabilization"
+    )
+
+
+def test_review_artifact_accepts_explicit_ado_grounding_without_legacy_section_citations(
+    tmp_path: Path,
+) -> None:
+    report, _, _ = _review_fixture(tmp_path)
+    artifact = review_artifact_from_payload(
+        {
+            "issue_number": 2,
+            "info_messages": [],
+            "review_report": {
+                "issue_number": 2,
+                "suggestions": [
+                    {
+                        "category": "data_gap",
+                        "section_id": "exec_summary",
+                        "suggestion_text": (
+                            "Add the deployment validation date for ADO #900001."
+                        ),
+                        "confidence": "medium",
+                    }
+                ],
+                "data_gaps": 1,
+                "leadership_questions": 0,
+                "cross_issue_flags": 0,
+                "structural_notes": 0,
+            },
+            "reviewed_sections": {
+                "exec_summary": "Deployment velocity remains elevated.",
+            },
+            "grounding_evidence": {
+                "WI:900001": "Deployment velocity telemetry stabilization",
+            },
+            "rendered_kusto_query_ids": [],
+        },
+        grounding_report=report,
+    )
+
+    assert artifact.review_report.suggestions[0].suggestion_text.endswith(
+        "[#900001]."
+    ) or "ADO #900001" in artifact.review_report.suggestions[0].suggestion_text
+
+
+def test_review_artifact_rejects_uncited_plain_section_prose() -> None:
+    with pytest.raises(DraftReviewerError, match="must be a non-empty string"):
+        review_artifact_from_payload(
+            {
+                "issue_number": 2,
+                "info_messages": [],
+                "review_report": {
+                    "issue_number": 2,
+                    "suggestions": [
+                        {
+                            "category": "data_gap",
+                            "section_id": "exec_summary",
+                            "suggestion_text": "Deployment velocity remains elevated.",
+                            "confidence": "medium",
+                        }
+                    ],
+                    "data_gaps": 1,
+                    "leadership_questions": 0,
+                    "cross_issue_flags": 0,
+                    "structural_notes": 0,
+                },
+                "reviewed_sections": {
+                    "exec_summary": "Deployment velocity remains elevated.",
+                },
+                "rendered_kusto_query_ids": [],
+            }
+        )
+
+
+def test_review_artifact_rejects_non_string_grounding_evidence() -> None:
+    with pytest.raises(DraftReviewerError, match="grounding_evidence must be an object"):
+        review_artifact_from_payload(
+            {
+                "issue_number": 2,
+                "info_messages": [],
+                "review_report": {
+                    "issue_number": 2,
+                    "suggestions": [],
+                    "data_gaps": 0,
+                    "leadership_questions": 0,
+                    "cross_issue_flags": 0,
+                    "structural_notes": 0,
+                },
+                "reviewed_sections": {},
+                "grounding_evidence": {"WI:900001": 900001},
+                "rendered_kusto_query_ids": [],
+            }
+        )
 
 
 def test_review_draft_flags_nova_authentic_voice_drift_as_structural_note(tmp_path: Path) -> None:
@@ -723,7 +817,7 @@ def test_review_artifact_from_payload_rejects_mismatched_review_report_counts() 
                         {
                             "category": "data_gap",
                             "section_id": "exec_summary",
-                            "suggestion_text": "Need clearer evidence.",
+                            "suggestion_text": "Need clearer evidence [#505].",
                             "confidence": "medium",
                             "reader_name": None,
                             "action": None,
@@ -734,7 +828,7 @@ def test_review_artifact_from_payload_rejects_mismatched_review_report_counts() 
                     "cross_issue_flags": 0,
                     "structural_notes": 0,
                 },
-                "reviewed_sections": {"exec_summary": "Summary text"},
+                "reviewed_sections": {"exec_summary": "Summary text [WI:505]"},
                 "rendered_kusto_query_ids": [],
             }
         )
@@ -991,7 +1085,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_section_id() ->
                         {
                             "category": "data_gap",
                             "section_id": "ws:fabricated",
-                            "suggestion_text": "Need clearer evidence.",
+                            "suggestion_text": "Need clearer evidence [#505].",
                             "confidence": "medium",
                             "evidence": "No supporting refs.",
                             "reader_name": None,
@@ -1003,7 +1097,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_section_id() ->
                     "cross_issue_flags": 0,
                     "structural_notes": 0,
                 },
-                "reviewed_sections": {"exec_summary": "Summary text"},
+                "reviewed_sections": {"exec_summary": "Summary text [WI:505]"},
                 "rendered_kusto_query_ids": [],
             },
             valid_reviewed_section_ids=("exec_summary", "ws:deployment"),
@@ -1022,7 +1116,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_kusto_query_id(
                         {
                             "category": "data_gap",
                             "section_id": "exec_summary",
-                            "suggestion_text": "Add the missing query.",
+                            "suggestion_text": "Add the missing query [#505].",
                             "confidence": "medium",
                             "reader_name": None,
                             "action": "add_kusto:fabricated-query",
@@ -1033,7 +1127,7 @@ def test_review_artifact_from_payload_rejects_unknown_suggestion_kusto_query_id(
                     "cross_issue_flags": 0,
                     "structural_notes": 0,
                 },
-                "reviewed_sections": {"exec_summary": "Summary text"},
+                "reviewed_sections": {"exec_summary": "Summary text [WI:505]"},
                 "rendered_kusto_query_ids": [],
             },
             valid_reviewed_section_ids=("exec_summary",),

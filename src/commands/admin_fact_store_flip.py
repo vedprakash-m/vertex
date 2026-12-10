@@ -13,6 +13,7 @@ from src.core.models_v2 import Workstream
 from src.core.checkpoint_store import create_checkpoint_snapshot
 from src.core.edition_resolver import EDITIONS_ROOT, PROGRAMS_ROOT, resolve_edition
 from src.core.exceptions import StateError
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.fact_sor_state import (
     AUTHORITY_FAMILIES,
     load_fact_sor_state,
@@ -224,11 +225,16 @@ def run_fact_store_flip_preview(
             f"Edition '{edition_name}' is bound to program '{resolved.program.id}', not '{program_id}'."
         )
 
+    resolved_db_root = (
+        reality_db_root
+        if reality_db_root is not None
+        else _resolve_fact_db_root(programs_root, canonical=True)
+    )
     flip_report = run_flip_status_doctor(
         edition_name=edition_name,
         program_id=program_id,
         programs_root=programs_root,
-        reality_db_root=reality_db_root or programs_root.parent,
+        reality_db_root=resolved_db_root,
     )
     flip_check = flip_report.checks[0]
     flip_metadata = flip_check.metadata or {}
@@ -238,7 +244,7 @@ def run_fact_store_flip_preview(
         editions_root=editions_root,
         programs_root=programs_root,
         archive_root=archive_root,
-        reality_db_root=reality_db_root,
+        reality_db_root=resolved_db_root,
     )
     authority_check = next(check for check in storage_report.checks if check.label == "Fact Store Authority")
     authority_metadata = authority_check.metadata or {}
@@ -248,7 +254,7 @@ def run_fact_store_flip_preview(
         program_id=program_id,
         programs_root=programs_root,
         archive_root=archive_root,
-        reality_db_root=reality_db_root or programs_root.parent,
+        reality_db_root=resolved_db_root,
         resolved_workstreams=resolved.workstreams,
     )
     consecutive_parity_passes = 0
@@ -443,7 +449,7 @@ def _build_recent_parity_window(
     program_id: str,
     programs_root: Path,
     archive_root: Path,
-    reality_db_root: Path,
+    reality_db_root: Path | None,
     resolved_workstreams: tuple[Workstream, ...],
 ) -> tuple[FactStoreFlipParityWindowResult, ...]:
     archive_index = read_archive_index(edition_name, archive_root=archive_root)

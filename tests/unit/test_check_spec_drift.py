@@ -37,6 +37,7 @@ def _build_good_repo(root: Path) -> None:
         Roadmap direction: broader TPM/EM adoption outside Microsoft is not part of the current supported V-11 bar.
         The ADO UIL gather path is now default-on; Kusto, Teams, and IcM remain env-gated.
         Migration status: the unified read API and shadow-write foundation are landed and the irreversible flip to system-of-record remains pending.
+        Current work state is governed by ADR-0021 and derived through scripts/verify_relo.py and scripts/derive_relo_progress.py.
 
         <!-- spec-posture
           WS-1: complete (2026-06-29)
@@ -110,6 +111,21 @@ def _build_good_repo(root: Path) -> None:
                 pass  # deprecated: digest.j2 will be removed after 2026-12-31.
             return name
         """,
+    )
+    _write_file(
+        root,
+        "governance/decisions/0021-relo-spec-retirement.md",
+        "# ADR-0021\n\nCanonical source authority.\n",
+    )
+    _write_file(
+        root,
+        "scripts/verify_relo.py",
+        "# read-only RELO authority verifier\n",
+    )
+    _write_file(
+        root,
+        "scripts/derive_relo_progress.py",
+        "# read-only RELO progress authority\n",
     )
     _write_file(
         root,
@@ -481,20 +497,17 @@ def _write_posture_prd(root: Path, posture_lines: str) -> None:
     )
 
 
-def test_check_posture_backlog_reconciliation_passes_when_bklg_absent(tmp_path: Path) -> None:
-    """specs/bklg.md is a tracked-but-derived file; a checkout that hasn't
-    synced it yet must not fail this check."""
+def test_check_posture_authority_passes_without_retired_bklg(tmp_path: Path) -> None:
     module = _load_module()
     _build_good_repo(tmp_path)
     results = module.run_checks(repo_root=tmp_path)
     by_id = {result.check_id: result for result in results}
-    assert by_id["p12b-posture-backlog-reconciliation"].status == "pass"
+    assert by_id["p12b-current-work-authority"].status == "pass"
 
 
-def test_check_posture_backlog_reconciliation_passes_with_matching_heading_and_lifecycle(tmp_path: Path) -> None:
+def test_check_posture_authority_ignores_legacy_bklg_file(tmp_path: Path) -> None:
     module = _load_module()
     _build_good_repo(tmp_path)
-    _write_posture_prd(tmp_path, "  BL-X1: in-progress (2026-07-22)")
     _write_file(
         tmp_path,
         "specs/bklg.md",
@@ -509,137 +522,84 @@ def test_check_posture_backlog_reconciliation_passes_with_matching_heading_and_l
     )
     results = module.run_checks(repo_root=tmp_path)
     by_id = {result.check_id: result for result in results}
-    assert by_id["p12b-posture-backlog-reconciliation"].status == "pass"
+    assert by_id["p12b-current-work-authority"].status == "pass"
+    assert "retired" in by_id["p12b-current-work-authority"].detail.lower()
 
 
-def test_check_posture_backlog_reconciliation_fails_on_missing_heading(tmp_path: Path) -> None:
+def test_check_posture_authority_fails_when_relo_read_surface_is_missing(tmp_path: Path) -> None:
     module = _load_module()
     _build_good_repo(tmp_path)
-    _write_posture_prd(tmp_path, "  BL-X1: in-progress (2026-07-22)")
-    _write_file(
+    (tmp_path / "scripts" / "verify_relo.py").unlink()
+    results = module.run_checks(repo_root=tmp_path)
+    by_id = {result.check_id: result for result in results}
+    assert by_id["p12b-current-work-authority"].status == "fail"
+    assert "scripts/verify_relo.py" in by_id["p12b-current-work-authority"].detail
+
+
+def test_check_posture_authority_fails_when_prd_omits_adr_ref(tmp_path: Path) -> None:
+    module = _load_module()
+    _build_good_repo(tmp_path)
+    _write_posture_prd(
         tmp_path,
-        "specs/bklg.md",
-        """
-        | Item | § | Lifecycle | Pri | Accountable | Next action |
-        |---|---|---|---|---|---|
-        | BL-X1 | §1 | `actionable` | P1 | Someone | Do the thing |
-        """,
+        "  BL-X1: in-progress (2026-07-22)",
+    )
+    prd = tmp_path / "specs" / "vertex-prd.md"
+    prd.write_text(
+        prd.read_text(encoding="utf-8").replace("ADR-0021 and ", ""),
+        encoding="utf-8",
     )
     results = module.run_checks(repo_root=tmp_path)
     by_id = {result.check_id: result for result in results}
-    assert by_id["p12b-posture-backlog-reconciliation"].status == "fail"
-    assert "no `### BL-X1` heading" in by_id["p12b-posture-backlog-reconciliation"].detail
+    assert by_id["p12b-current-work-authority"].status == "fail"
+    assert "ADR-0021" in by_id["p12b-current-work-authority"].detail
 
 
-def test_check_posture_backlog_reconciliation_passes_with_no_backlog_row_annotation(tmp_path: Path) -> None:
+def test_check_retired_authority_paths_pass_when_prd_and_changelog_are_clean(tmp_path: Path) -> None:
     module = _load_module()
     _build_good_repo(tmp_path)
-    _write_posture_prd(tmp_path, "  BL-X1: in-progress (2026-07-22) [no-backlog-row: tracked under BL-X2]")
-    _write_file(
-        tmp_path,
+    results = module.run_checks(repo_root=tmp_path)
+    by_id = {result.check_id: result for result in results}
+    assert by_id["p12c-retired-authority-paths"].status == "pass"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
         "specs/bklg.md",
-        """
-        | Item | § | Lifecycle | Pri | Accountable | Next action |
-        |---|---|---|---|---|---|
-        """,
+        "specs/backlog.md",
+        "specs/plan.md",
+        ".archive/specs/gaps.md",
+        ".archive/specs/still-gaps.md",
+    ],
+)
+def test_check_retired_authority_paths_fails_when_canonical_docs_reintroduce_them(
+    tmp_path: Path, path: str
+) -> None:
+    module = _load_module()
+    _build_good_repo(tmp_path)
+    prd = tmp_path / "specs" / "vertex-prd.md"
+    prd.write_text(
+        prd.read_text(encoding="utf-8") + f"\nCurrent work is authoritative at `{path}`.\n",
+        encoding="utf-8",
     )
     results = module.run_checks(repo_root=tmp_path)
     by_id = {result.check_id: result for result in results}
-    assert by_id["p12b-posture-backlog-reconciliation"].status == "pass"
+    assert by_id["p12c-retired-authority-paths"].status == "fail"
+    assert path in by_id["p12c-retired-authority-paths"].detail
 
 
-def test_check_posture_backlog_reconciliation_fails_on_status_contradiction(tmp_path: Path) -> None:
-    """The exact contradiction BL-K1 step 5 exists to catch: bklg.md's own
-    Status-at-a-glance table says an item is `done`, but the posture block
-    still declares it `deferred`."""
-    module = _load_module()
-    _build_good_repo(tmp_path)
-    _write_posture_prd(tmp_path, "  BL-X1: deferred (2026-07-22)")
-    _write_file(
-        tmp_path,
-        "specs/bklg.md",
-        """
-        | Item | § | Lifecycle | Pri | Accountable | Next action |
-        |---|---|---|---|---|---|
-        | BL-X1 | §1 | `done` | — | — | Shipped |
-
-        ### BL-X1 — Some work item
-        Prose.
-        """,
-    )
-    results = module.run_checks(repo_root=tmp_path)
-    by_id = {result.check_id: result for result in results}
-    assert by_id["p12b-posture-backlog-reconciliation"].status == "fail"
-    assert "is `done`" in by_id["p12b-posture-backlog-reconciliation"].detail
-    assert "posture declares it 'deferred'" in by_id["p12b-posture-backlog-reconciliation"].detail
-
-
-def test_check_posture_backlog_reconciliation_fails_when_open_item_missing_from_posture(tmp_path: Path) -> None:
-    module = _load_module()
-    _build_good_repo(tmp_path)
-    _write_posture_prd(tmp_path, "")
-    _write_file(
-        tmp_path,
-        "specs/bklg.md",
-        """
-        | Item | § | Lifecycle | Pri | Accountable | Next action |
-        |---|---|---|---|---|---|
-        | BL-X1 | §1 | `actionable` | P1 | Someone | Do the thing |
-
-        ### BL-X1 — Some work item
-        Prose.
-        """,
-    )
-    results = module.run_checks(repo_root=tmp_path)
-    by_id = {result.check_id: result for result in results}
-    assert by_id["p12b-posture-backlog-reconciliation"].status == "fail"
-    assert "no entry in the PRD's spec-posture block" in by_id["p12b-posture-backlog-reconciliation"].detail
-
-
-def test_check_backlog_table_heading_parity_passes_when_bklg_absent(tmp_path: Path) -> None:
-    module = _load_module()
-    _build_good_repo(tmp_path)
-    results = module.run_checks(repo_root=tmp_path)
-    by_id = {result.check_id: result for result in results}
-    assert by_id["p12c-backlog-table-heading-parity"].status == "pass"
-
-
-def test_check_backlog_table_heading_parity_fails_on_heading_with_no_row(tmp_path: Path) -> None:
+def test_check_retired_authority_paths_fails_in_changelog(tmp_path: Path) -> None:
     module = _load_module()
     _build_good_repo(tmp_path)
     _write_file(
         tmp_path,
-        "specs/bklg.md",
-        """
-        | Item | § | Lifecycle | Pri | Accountable | Next action |
-        |---|---|---|---|---|---|
-
-        ### BL-X1 — Some work item with no table row
-        Prose.
-        """,
+        "CHANGELOG.md",
+        "Current status lives in `specs/plan.md`.\n",
     )
     results = module.run_checks(repo_root=tmp_path)
     by_id = {result.check_id: result for result in results}
-    assert by_id["p12c-backlog-table-heading-parity"].status == "fail"
-    assert "heading(s) with no Status-at-a-glance table row: BL-X1" in by_id["p12c-backlog-table-heading-parity"].detail
-
-
-def test_check_backlog_table_heading_parity_fails_on_row_with_no_heading(tmp_path: Path) -> None:
-    module = _load_module()
-    _build_good_repo(tmp_path)
-    _write_file(
-        tmp_path,
-        "specs/bklg.md",
-        """
-        | Item | § | Lifecycle | Pri | Accountable | Next action |
-        |---|---|---|---|---|---|
-        | BL-X1 | §1 | `actionable` | P1 | Someone | Orphan row, no heading |
-        """,
-    )
-    results = module.run_checks(repo_root=tmp_path)
-    by_id = {result.check_id: result for result in results}
-    assert by_id["p12c-backlog-table-heading-parity"].status == "fail"
-    assert "row(s) with no matching ### heading: BL-X1" in by_id["p12c-backlog-table-heading-parity"].detail
+    assert by_id["p12c-retired-authority-paths"].status == "fail"
+    assert "specs/plan.md" in by_id["p12c-retired-authority-paths"].detail
 
 
 def test_check_digest_sunset_fails_after_sunset_when_shim_still_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

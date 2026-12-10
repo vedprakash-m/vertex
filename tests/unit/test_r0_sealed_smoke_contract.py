@@ -20,7 +20,8 @@ from src.commands import confirm, report
 from src.commands.confirm_stages import archive_transaction
 from src.commands.confirm_stages.draft_loaders import ConfirmDraftManifest, load_confirm_draft_manifest
 from src.core import archive_store
-from src.core.archive_store import read_archive_index, write_confirmed_issue
+from src.core.archive_store import read_archive_index
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.ban_list_validator import find_ban_list_violations
 from src.core.cockpit_builder import build_cockpit_snapshot
 from src.core.config_loader import EditorialRules, VerbositySettings, load_bundle
@@ -117,7 +118,7 @@ def _seed_cached_snapshot(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        dry_run=True,
+        dry_run=False,
         as_of=as_of,
         projector_preview=projector_preview,
         work_item_loader=lambda _bundle, ts: (_sample_items(ts)[:1], 0),

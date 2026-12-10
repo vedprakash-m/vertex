@@ -65,6 +65,12 @@ from src.core.store_factory import build_program_trajectory_store, build_signal_
 from src.core.summary_store import load_summary
 from src.core.trajectory_analyzer import DriftPattern, analyze_trajectories
 from src.core.triage import ReadinessAssessment, build_readiness_assessment, is_missing_narrative_content
+from src.core.truth_model import (
+    EXEC_SUMMARY_NO_CONFIRMED_FACTS,
+    exec_summary_confirmed_facts,
+    exec_summary_confirmed_work_item_ids,
+    exec_summary_corpus_filter,
+)
 from src.core.workstream_path_resolver import resolve_workstream_id_loose_longest as _resolve_workstream_id
 from src.core.view_models import ScorecardData
 from src.core.ado_enrichment import deserialize_trajectory_points, merge_trajectory_points
@@ -142,6 +148,7 @@ class _DraftAIContext:
     # trust badges. Built once per synthesis pass from ProgramReality; rendered to
     # prompt lines via reality_context_lines() inside the context builders below.
     reality_assessments: RealityAssessmentSummary | None = None
+    program_reality: ProgramReality | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,6 +423,7 @@ def _load_report_signal_context(
     previous_snapshot: Snapshot | None,
     reports_root: Path,
     archive_root: Path | None = None,
+    dry_run: bool = False,
     item_trajectory_points: Callable[..., tuple] | None = None,
 ) -> _ReportSignalContext | None:
     if item_trajectory_points is None:
@@ -490,7 +498,8 @@ def _load_report_signal_context(
     # FR-SG-33: compute signal-priority top_3_now candidates
     top_3_now_candidates = populate_top_3_now_candidates(approved_signals, {}, as_of=as_of)
     # Write candidates to disk so reviewers can inspect them
-    _write_top3_candidates(edition_name, top_3_now_candidates, reports_root=reports_root)
+    if not dry_run:
+        _write_top3_candidates(edition_name, top_3_now_candidates, reports_root=reports_root)
     return _ReportSignalContext(
         program_id=resolved.program.id,
         altitude=resolved.edition.altitude,
@@ -669,12 +678,14 @@ def _build_draft_readiness(
     )
     approved_signals: tuple[JournalSignal, ...] = ()
     unreviewed_signals: tuple[JournalSignal, ...] = ()
+    coverage_workstreams: tuple[Workstream, ...] = ()
     if load_result.mode == "v2":
         resolved = resolve_edition(
             edition_name,
             programs_root=programs_root,
         )
         if resolved is not None:
+            coverage_workstreams = resolved.workstreams
             signal_window_start = as_of - timedelta(days=load_result.bundle.config.ado.date_window_days)
             signal_store = build_signal_store_for_program_id(resolved.program.id, programs_root=programs_root)
             journal_signals = signal_store.read(
@@ -700,6 +711,7 @@ def _build_draft_readiness(
         narratives=loaded_narratives,
         as_of=as_of,
         covered_item_ids=covered_item_ids,
+        workstreams=coverage_workstreams,
     )
     resolved_visible_section_ids = tuple(visible_section_ids)
     if not resolved_visible_section_ids and is_continuity:
@@ -782,6 +794,7 @@ def _load_draft_ai_context(
         source_confidence_order=signal_context.source_confidence_order,
         as_of=signal_context.as_of,
         reality_assessments=reality_assessments,
+        program_reality=program_reality,
     )
 
 
@@ -922,18 +935,40 @@ def _synthesize_v2_ai_content(
     )
     budget_per_client = _report_ai_budget_per_client(bundle)
 
-    if should_ai_fill(loaded_exec_summary_text):
-        exec_supplemental_context = (
-            _exec_ai_context_lines(
-                ai_program_context,
-                ai_context,
+    confirmed_exec_facts: tuple[Any, ...] | None = None
+    exec_items = items
+    exec_deltas = deltas
+    ai_program_reality = getattr(ai_context, "program_reality", None)
+    if (
+        edition_type in {EditionType.DETAILED, EditionType.FOCUSED, EditionType.NARRATIVE}
+        and ai_program_reality is not None
+    ):
+        confirmed_exec_facts = exec_summary_confirmed_facts(ai_program_reality)
+        confirmed_ids = exec_summary_confirmed_work_item_ids(confirmed_exec_facts)
+        exec_items = tuple(item for item in items if item.id in confirmed_ids)
+        if isinstance(deltas, DeltaSet):
+            exec_deltas = replace(
+                deltas,
+                new_items=tuple(delta for delta in deltas.new_items if delta.work_item_id in confirmed_ids),
+                closed_items=tuple(delta for delta in deltas.closed_items if delta.work_item_id in confirmed_ids),
+                risk_changes=tuple(delta for delta in deltas.risk_changes if delta.work_item_id in confirmed_ids),
+                eta_changes=tuple(delta for delta in deltas.eta_changes if delta.work_item_id in confirmed_ids),
+                owner_changes=tuple(delta for delta in deltas.owner_changes if delta.work_item_id in confirmed_ids),
             )
-            + _program_synthesis_exec_summary_context_lines(
+        if not confirmed_exec_facts:
+            render_exec_summary_text = EXEC_SUMMARY_NO_CONFIRMED_FACTS
+
+    if should_ai_fill(loaded_exec_summary_text) and confirmed_exec_facts != ():
+        exec_supplemental_context = _exec_ai_context_lines(
+            ai_program_context,
+            ai_context,
+        )
+        if confirmed_exec_facts is None:
+            exec_supplemental_context += _program_synthesis_exec_summary_context_lines(
                 ai_context.program_id,
                 ai_context.programs_root,
                 **archive_options,
             )
-        )
         exec_runner_context = (
             build_exec_summary_runner_context(
                 ai_context.program_id,
@@ -966,8 +1001,8 @@ def _synthesize_v2_ai_content(
                 draft_exec_summary_via_runner(
                     context=exec_runner_context,
                     client=client,
-                    items=items,
-                    deltas=deltas,
+                    items=exec_items,
+                    deltas=exec_deltas,
                     editorial_rules=bundle.editorial_rules,
                     program_id=ai_context.program_id,
                     edition_type=edition_type,
@@ -978,8 +1013,8 @@ def _synthesize_v2_ai_content(
                 if exec_runner_context is not None
                 else draft_exec_summary_runner(
                     client=client,
-                    items=items,
-                    deltas=deltas,
+                    items=exec_items,
+                    deltas=exec_deltas,
                     editorial_rules=bundle.editorial_rules,
                     program_id=ai_context.program_id,
                     edition_type=edition_type,
@@ -1503,6 +1538,14 @@ def _exec_ai_context_lines(
     program_context: NarrativeProgramContext | None,
     ai_context: _DraftAIContext,
 ) -> tuple[str, ...]:
+    program_reality = getattr(ai_context, "program_reality", None)
+    if program_reality is not None:
+        return reality_context_lines(
+            build_reality_assessment_summary(
+                program_reality,
+                assessment_filter=exec_summary_corpus_filter,
+            )
+        )
     lines = [
         f"Rolling summary [{workstream_id}]: {summary}"
         for workstream_id, summary in sorted(ai_context.rolling_summaries.items())

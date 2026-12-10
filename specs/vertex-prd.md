@@ -1,8 +1,8 @@
 # Vertex — Product Requirements Document
 
 **Version:** 1.0  
-**Status:** Reflects implemented state as of 2026-07-08 — the newsletter read-path closure (`specs/fix-data-flow.md`, archived) landed on top of the 2026-07-07 REV activation proof; remaining work is operator/human-paced (`specs/bklg.md`)
-**Companion specs:** [vertex-tech-spec.md](vertex-tech-spec.md) (technical specification), [vertex-ux-spec.md](vertex-ux-spec.md) (binding for visual design, layout tokens, rendering rules), `specs/plan.md` (remaining work; the July backlog is archived at `.archive/specs/bklg.md`)  
+**Status:** Reflects implemented state as of 2026-07-08 — the newsletter read-path closure (`specs/fix-data-flow.md`, archived) landed on top of the 2026-07-07 REV activation proof; remaining operator/human-paced work is governed by ADR-0021 and the selected private RELO work ledger.
+**Companion specs:** [vertex-tech-spec.md](vertex-tech-spec.md) (technical specification) and [vertex-ux-spec.md](vertex-ux-spec.md) (binding for visual design, layout tokens, rendering rules). Current work status derives from `scripts/derive_relo_progress.py` and `scripts/verify_relo.py`, never from a private plan path.
 **Scope split:** This PRD owns product intent, operator workflows, constraints, and acceptance criteria. Exact schemas, module inventories, and implementation signatures live in [vertex-tech-spec.md](vertex-tech-spec.md).  
 
 ## Changelog
@@ -19,15 +19,15 @@
 
 - Last updated: 2026-11-08 — WorkIQ FQ-01 now keeps semantic-only discovery records as in-memory previews; only native-identity-backed WorkIQ signals enter persistence, evidence, actions, provenance, AI feedback context, or source-family corroboration.
 
-- Last updated: 2026-07-08 — Incorporated `specs/fix-data-flow.md` (v1.0→v1.13, archived to `.archive/specs/fix-data-flow.md`) into the canonical PRD/tech-spec. All 13 tracks (A–M) closed: the newsletter's risk and dependency read paths now route through `ProgramReality` (Track B), with the platform's first-ever trust-badge rendering markup (`templates/partials/truth_badge.j2`) live for risk, milestone, and assumption facts; `fact_bridge_enabled` now defaults to `true` with a visible doctor warning when it doesn't (Track A, ADR-0011); the incremental event-projection fold is now wired as an automatic post-write hook under WAL-mode concurrency (Track D, ADR-0010); all 7 render-pipeline `ProgramReality.load()` call sites are consolidated or documented (Track E); the AI-generated executive summary and workstream blurbs now draw on a token-budgeted reality-substrate summary (`src/commands/reality_context.py`) instead of the narrative-only `bundle.program_context`, so structured trust badges and AI prose can no longer silently contradict each other (Track J, PR-11b — closed ahead of this spec's own "next priority after Track C" schedule); a substrate health monitor (gather-freshness, bridge backlog, SoR-vs-actual-read-path consistency via a per-issue render manifest, fact-store location/schema-version consistency) is live in `vertex doctor --storage` (Track K). Per-family investigation found action/decision/commitment have no current main-newsletter read path and workstream's newsletter content is narrative-driven, not fact-per-row — reported honestly rather than force-migrated (§1.1 updated). Two operator-paced follow-ups moved to `specs/bklg.md`: deployment-specific stray-database cleanup (BL-B1) and Track D Step 2's conditional production-observation gate (BL-B2). Full suite: 6922 passed, 901 skipped, 0 failed; Deployment activation results remain private and are not certified by these implementation checks.
+- Last updated: 2026-07-08 — Incorporated `specs/fix-data-flow.md` (v1.0→v1.13, archived to `.archive/specs/fix-data-flow.md`) into the canonical PRD/tech-spec. All 13 tracks (A–M) closed: the newsletter's risk and dependency read paths now route through `ProgramReality` (Track B), with the platform's first-ever trust-badge rendering markup (`templates/partials/truth_badge.j2`) live for risk, milestone, and assumption facts; `fact_bridge_enabled` now defaults to `true` with a visible doctor warning when it doesn't (Track A, ADR-0011); the incremental event-projection fold is now wired as an automatic post-write hook under WAL-mode concurrency (Track D, ADR-0010); all 7 render-pipeline `ProgramReality.load()` call sites are consolidated or documented (Track E); the AI-generated executive summary and workstream blurbs now draw on a token-budgeted reality-substrate summary (`src/commands/reality_context.py`) instead of the narrative-only `bundle.program_context`, so structured trust badges and AI prose can no longer silently contradict each other (Track J, PR-11b — closed ahead of this spec's own "next priority after Track C" schedule); a substrate health monitor (gather-freshness, bridge backlog, SoR-vs-actual-read-path consistency via a per-issue render manifest, fact-store location/schema-version consistency) is live in `vertex doctor --storage` (Track K). Per-family investigation found action/decision/commitment have no current main-newsletter read path and workstream's newsletter content is narrative-driven, not fact-per-row — reported honestly rather than force-migrated (§1.1 updated). Two operator-paced follow-ups remain in the private RELO work ledger: deployment-specific stray-database cleanup (BL-B1) and Track D Step 2's conditional production-observation gate (BL-B2). Full suite: 6922 passed, 901 skipped, 0 failed; Deployment activation results remain private and are not certified by these implementation checks.
 
-- Last updated: 2026-07-07 — Incorporated `specs/activation.md` (ACTIVATION-1 v1.0→v1.29, archived to `.archive/specs/activation.md`) into the canonical PRD. §12.7.8 added: **the REV activation sentence has fired on real data** — a human-approved fact from a real program email now appears, cited and reverse-linkable, in a real render, proven by a counterfactual render diff. Getting there surfaced and fixed five previously-undetected code gaps on first real contact (see [tech-spec §13.6.7](vertex-tech-spec.md#1367-activation--real-data-proof-hardening-contracts-and-self-verification-2026-07-07) for the technical detail). `scripts/verify_activation.py --program <id>` now reports 51/56 checks passing for the pilot program; the remaining 5 are documented as `specs/bklg.md` (Azure Content Safety provisioning; corpus dual-annotation) — the only remaining work is external/human-paced, not engineering.
+- Last updated: 2026-07-07 — Incorporated `specs/activation.md` (ACTIVATION-1 v1.0→v1.29, archived to `.archive/specs/activation.md`) into the canonical PRD. §12.7.8 added: **the REV activation sentence has fired on real data** — a human-approved fact from a real program email now appears, cited and reverse-linkable, in a real render, proven by a counterfactual render diff. Getting there surfaced and fixed five previously-undetected code gaps on first real contact (see [tech-spec §13.6.7](vertex-tech-spec.md#1367-activation--real-data-proof-hardening-contracts-and-self-verification-2026-07-07) for the technical detail). `scripts/verify_activation.py --program <id>` now reports 51/56 checks passing for the pilot program; the remaining external/human-paced obligations (Azure Content Safety provisioning and corpus dual-annotation) remain in the ADR-0021-governed private work ledger, not in the canonical specs.
 
 - Last updated: 2026-06-29 — All model-implementable engineering is complete, including the WS-1 read-path migration. The three v1-authoritative families now have `ProgramReality` read-path overlays (`commitment.date_set`, `ownership.changed`, plus the existing `milestone.completed`); `deployment.completed` rides the same `workitem.state` family. The deterministic extractor independently clears the G-floor (G-xtract-prec 86.7%, G-accept-prec 100%) on the preliminary corpus, so the LLM extractor is not required for the precision floor. What remains is purely operator/human-paced (ADR-0006 Amendment A4.2): (1) **S-9e** — recruit a second annotator for the κ dual-label set (0 of 539 candidates dual-labeled today), grow the extraction population, freeze the train/dev/test split; (2) **Q7** — production-extractor promotion deferred until S-9e certifies; (3) **S-10a** — IT provisioning of Azure Content Safety + `VERTEX_AI_JUDGE_DEPLOYMENT` (cycle-time SLO precondition, not on the authority path). The local-only consolidated implementation spec was archived to `.archive/specs/consolidated.md`; PRD/Tech/UX are the only GitHub-synced specs and the source of truth.
 
 - Last updated: 2026-06-27 — Incorporated the remaining consolidated feature-spec decisions into the canonical PRD and made the three core specs the only GitHub-synced specs. ADR-0006 is accepted: `pilot-local` security profile, `automatic_after_deposit` automation scope, NCFL v1 writeable targets (`assumptions`, `decisions`, `milestones`, `risk_register`, `workstreams`), v1 REV-authoritative event set of 4 (`deployment.completed`, `milestone.completed`, `commitment.date_set`, `ownership.changed`), and deterministic extraction as the production default until the S-9 corpus proves LLM quality. NCFL apply is now a governed L3-style local write workflow with optimistic concurrency, recoverable state journal, canonical `save_*` writers, changelog, and ledger recording. Deliverable and incident authority remain Phase 2; scaffolding may exist, but v1 must not treat them as authoritative.
 
-- Last updated: 2026-06-25 — REV Waves 1–7 coding complete. §12.7 implementation posture updated: normalizer data-loss fix + full PII wiring (W1); acceptance as review-state transition + shadow isolation (defense-in-depth, 11 contract tests) + typed lineage fields on fact schema (`domain_event_id`/`candidate_id`) + unified event-type registry (`event_type_registry.py`) + selective family replay + gap lifecycle `GapMatchCriteria` (W2); `RealityCompletenessVector` 3-area platform-level vector + `vertex doctor --rev-health` (W3); ICS/docs wired into `vertex rev run` (W6-1); SQLite candidate/decision store (`candidate_sqlite_store.py`, WAL mode, auto-migration from JSONL+rotated files) replacing JSONL operational state (W7-1); real incremental projection fold `_incremental_fold` with full-rebuild triggers (W7-2); PII pseudonymization with `PseudonymTable` / display-name header extraction / `PERSON_N` token substitution in `privacy.py` + `normalizer.py` + `eml_hydrator.py` (W5-3). 1455 contract tests pass (up from 1405). Working spec archived to `.archive/specs/still-gaps.md`; remaining work is OPERATOR-gated or WS-1 large-scope deferred.
+- Last updated: 2026-06-25 — REV Waves 1–7 coding complete. §12.7 implementation posture updated: normalizer data-loss fix + full PII wiring (W1); acceptance as review-state transition + shadow isolation (defense-in-depth, 11 contract tests) + typed lineage fields on fact schema (`domain_event_id`/`candidate_id`) + unified event-type registry (`event_type_registry.py`) + selective family replay + gap lifecycle `GapMatchCriteria` (W2); `RealityCompletenessVector` 3-area platform-level vector + `vertex doctor --rev-health` (W3); ICS/docs wired into `vertex rev run` (W6-1); SQLite candidate/decision store (`candidate_sqlite_store.py`, WAL mode, auto-migration from JSONL+rotated files) replacing JSONL operational state (W7-1); real incremental projection fold `_incremental_fold` with full-rebuild triggers (W7-2); PII pseudonymization with `PseudonymTable` / display-name header extraction / `PERSON_N` token substitution in `privacy.py` + `normalizer.py` + `eml_hydrator.py` (W5-3). 1455 contract tests pass (up from 1405). The historical working spec is archived; remaining work derives from the private ADR-0021 ledger and is OPERATOR-gated or WS-1 large-scope deferred.
 
 - Last updated: 2026-06-24 — Incorporated `specs/program-context-intelligence.md` (REV v1.6, archived to `.archive/specs/`) into the canonical M365 integration requirements. §12.7 REV — Program-Context Intelligence Pipeline added: capability-port pipeline (FR-PCI-1..13), `vertex rev run` command, `doctor --rev-health` diagnostic, capability profiles (`legacy_nl | search_hydrate | rev_verified`), acceptance gates (RV-E1/RV-VP1/RV-V1/RV-A1), and implementation status (P1 engineering skeleton implemented; P0 live consent operator-gated). Working spec archived to `.archive/specs/program-context-intelligence.md`.
 
@@ -43,30 +43,30 @@
 
 - Last updated: 2026-06-19 — Evidence extraction pipeline (ME-01 through ME-05) incorporated. §5.3 Issue Lifecycle: `vertex enrich` noted as optional evidence enrichment step after gather. §9.1: §9.1b Evidence Extraction added documenting `--extract-evidence`, `vertex enrich`, and the WorkIQ → WorkstreamEvidence → evidence_store.jsonl pipeline. §19.1: `vertex enrich` success criterion added.
 
- Evidence pipeline Phases 1-4 complete (BL-19/20/21/22/25/26/27/31/32/40 from commit 4c3838b): `WorkstreamEvidence`/`EtaRecord`/`SourceRef` domain models (`evidence_models.py`), `ContentExtractionAgent` (`content_extractor.py`), `LocalKbReader` (`local_kb_reader.py`), `EvidenceProvenanceRecord` (`evidence_provenance.py`). Edition resolver migrated to programs-tree lookup (`programs/*/editions/<id>.yaml`) with backwards-compat root fallback (GAP-31). BL-09/10/11 doctor checks for empty workstream registry and missing `name` fields. Companion docs updated to remove stale `gaps.md` and `backlog.md` references (both archived).
+ Evidence pipeline Phases 1-4 complete (BL-19/20/21/22/25/26/27/31/32/40 from commit 4c3838b): `WorkstreamEvidence`/`EtaRecord`/`SourceRef` domain models (`evidence_models.py`), `ContentExtractionAgent` (`content_extractor.py`), `LocalKbReader` (`local_kb_reader.py`), `EvidenceProvenanceRecord` (`evidence_provenance.py`). Edition resolver migrated to programs-tree lookup (`programs/*/editions/<id>.yaml`) with backwards-compat root fallback (GAP-31). BL-09/10/11 doctor checks for empty workstream registry and missing `name` fields. Companion docs no longer treat retired gap or backlog files as current authority.
 
 - Last updated: 2026-06-21 — Incorporated `specs/fix-nudge.md` (v2.3, archived to `.archive/specs/`) into the canonical nudge requirements. §10.2 `nudge` row: clarified the heat-map EML is a generated **draft** (`X-Unsent: 1`, never sent), driven by per-edition `full_hygiene` config (data-driven N-section engine, no hardcoded A/B/C model), with cooldown from `hygiene.cooldown_days` (minimum across matching sections), `nudge_audit.jsonl` audit, and `vertex doctor --nudge` (NQ-1..NQ-9) validation. Command-options table: `--stale-a/b/c` marked as a deprecated shim (`--stale-override` is canonical).
 - Last updated: 2026-06-16 — Incorporated Acme onboarding learnings: §9.2 FR-SG-38 auto-approval policy added (≥10 signals at ≥80% approval rate → remaining PENDING auto-approved, `min_sample=10`, `ceiling_rate=0.8`, `floor_rate=0.2`); §10.2 `nudge` row updated to note `FullHygieneRow` covers QG-1/QG-9/QG-24 natively and M365/DPA approval is not required; §10.2 `discover candidates` row updated to add `--source prose_extract`, `--source-dir`, `--wave 1|2|3|4` flags (W1-W4 prose extraction implemented, commit 1eb3c30); §10.2 `confirm` flags updated to include `--ack-forecast`. Spec `specs/acme-onboard.md` archived to `.archive/specs/acme-onboard.md` (rev bw, 97% completion).
 
 - Last updated: 2026-06-12 — Incorporated `specs/data-model.md` (event-sourced program ledger) into core specs and archived the feature spec to `.archive/specs/data-model.md`. §2: Added 5 ledger/knowledge-plane glossary terms (`LedgerEvent`, `CandidateEvent`, `TemporalConfidence`, `ConfidenceTier`, `KnowledgeClaim`). §7: Added §7.4 Ledger & Knowledge Plane Models. §10.2: Added `ledger`, `discover`, and `knowledge` commands. §14.7: Added QG-DM-1..13 quality gates. §18: Added INV-DM-1..6 invariants. All implementation is complete; only OPERATOR-gated work (backfill execution, live discovery validation) remains.
 
-- Last updated: 2026-06-10 — Spec consolidation: re-debt.md and remains.md archived to `.archive/specs/`; operational readiness backlog consolidated into `specs/bklg.md` (local-only); `specs/` folder now contains only canonical committed specs. §2 Glossary expanded with reality substrate terms (TruthLevel, FactAssessment, ProgramReality, FleetReality, RealityConflict, AttentionItem, RealityDelta, ActuationProposal, FactSorState, EntityRegistry). §5.1 module counts updated to current (295/35/26/235). All `remains.md` forward-references updated to `backlog.md`.
+- Last updated: 2026-06-10 — Spec consolidation: re-debt.md and remains.md archived to `.archive/specs/`; operational readiness moved to the private ADR-0021 work ledger; `specs/` folder now contains only canonical committed specs. §2 Glossary expanded with reality substrate terms (TruthLevel, FactAssessment, ProgramReality, FleetReality, RealityConflict, AttentionItem, RealityDelta, ActuationProposal, FactSorState, EntityRegistry). §5.1 module counts updated to current (295/35/26/235). Former plan forward-references were retired.
 
 - Last updated: 2026-06-15 — re-debt WI-8.1 closeout: §1.1 TPM/EM Operating Thesis added (reality-substrate model, `ProgramReality` facade, G-1 read-contract, truth-level attribution, disposable-projection rule); §4.4 Jobs-displaced Matrix added (cross-ref to re-debt §3.2; 15 grunt-job rows with absorbing capability and phase); §1 implementation posture updated (241 Zone A modules, 30 Zone B modules; reality substrate phases 1–7.4 complete summary; Phase 5 + 7.1/7.2 + 8.2 remaining work noted).
 
-- Last updated: 2026-06-09 — Phase 4/5/6 debt-remediation wave closed (debt.md rev 277–351): persisted-state grounding hardened across all 28 file-backed stores (strict loader contracts, no silent coercion on replay); JSONL append-only rotation live for all 7 high-risk writers (10 MB per-stem cap, bounded `retain=5` window); AI safety pipeline (`process_generated_text`) now mandatory on every AI handoff — no bypass path in `src/ai/`; `frontier_eligible` flag in `ai_policy.yaml` is a real operator kill switch enforced at deployment-resolution time; `AI_PROPOSAL_TTL_DAYS = 14` constant governs proposal GC and `doctor --ai-proposals` reporting. New CLI surfaces: `vertex doctor --source-waivers` (schema validation + expiry check); `vertex rollback --drill [--archetype <name>] [--notes <text>]` (side-effect-free sandbox simulation + `s7a_rollback_drill` proof recording); `vertex facts dual-read-log`, `vertex facts pin-snapshot`, `vertex facts detect-drift`. `ProgramEvent` dataclass is the canonical seam for event-style fact types; `event.issue.skip` is the first migration; `workstream.association` and `baseline.trust_event` fact types now dual-write to the Fact Store. `ProviderRegistry` extended with connector registration (`register_connector` / `resolve_connector` / `connector_types()`). Working docs `debt.md`, `ops-ready.md`, and `prod.md` archived to `.archive/specs/`; remaining work consolidated in `specs/bklg.md` (local-only). Implementation posture: test suite at 4,300+ tests (4,023 unit + contract tests in recent targeted slice).
+- Last updated: 2026-06-09 — Phase 4/5/6 debt-remediation wave closed (debt.md rev 277–351): persisted-state grounding hardened across all 28 file-backed stores (strict loader contracts, no silent coercion on replay); JSONL append-only rotation live for all 7 high-risk writers (10 MB per-stem cap, bounded `retain=5` window); AI safety pipeline (`process_generated_text`) now mandatory on every AI handoff — no bypass path in `src/ai/`; `frontier_eligible` flag in `ai_policy.yaml` is a real operator kill switch enforced at deployment-resolution time; `AI_PROPOSAL_TTL_DAYS = 14` constant governs proposal GC and `doctor --ai-proposals` reporting. New CLI surfaces: `vertex doctor --source-waivers` (schema validation + expiry check); `vertex rollback --drill [--archetype <name>] [--notes <text>]` (side-effect-free sandbox simulation + `s7a_rollback_drill` proof recording); `vertex facts dual-read-log`, `vertex facts pin-snapshot`, `vertex facts detect-drift`. `ProgramEvent` dataclass is the canonical seam for event-style fact types; `event.issue.skip` is the first migration; `workstream.association` and `baseline.trust_event` fact types now dual-write to the Fact Store. `ProviderRegistry` extended with connector registration (`register_connector` / `resolve_connector` / `connector_types()`). Working docs `debt.md`, `ops-ready.md`, and `prod.md` archived to `.archive/specs/`; remaining work derives from the private ADR-0021 work ledger. Implementation posture: test suite at 4,300+ tests (4,023 unit + contract tests in recent targeted slice).
 
 - Last updated: 2026-06-02 — Folded autonomous M365 source-discovery behavior from `discover.md` into the canonical PRD: authored meeting/chat/email names are discovery intent, gather now auto-resolves unique high-confidence matches into UIL registrations, ambiguous matches stay in the governed candidate queue, and `doctor --operator-gates` now maps discovery debt into six actionable states.
 
 - Last updated: 2026-06-02 — P1 scope decision applied: §1 and §3 now scope Vertex to any Microsoft TPM program within the declared archetypes/exclusions, while broader TPM/EM global + non-ADO ecosystem expansion remains roadmap, not current supported scope.
 - Last updated: 2026-06-02 — P7 spec-drift closure: §9.1 updated to describe ADO UIL as default-on while Kusto/Teams/IcM remain env-gated; §2 and §9.1 source-health wording refined so `required: false` roles warn without blocking and required roles remain the bounded confirm gate; fact-store migration text kept aligned with shadow-write foundation landed / SoR flip pending.
-- Last updated: 2026-06-01 — §2: Added signals-fidelity glossary terms (`ProgramFactStore`, `ProgramFact`, `SourceContract`, `SourceHealth`, `SignalClass`, `Judgment`, `Chronicle`/`ProgramEvent`, `ExternalDependency`, `ReviewPack`, `ConversionFidelity`, `ETACredibility`, `Checkpoint`); §9.x: Signal Sourcing & Synthesis Fidelity capability (Program Fact Store system-of-record, fail-loud source health); §10.2: `facts`, `connectors`, `rollback` commands; §14.7: QG-SG-01, QG-SG-09, QG-SG-20 gates; §18: INV-SG invariants note. Reflects the implemented (coding-agent) portion of signals.md. Remaining `[OPERATOR]`/`[HUMAN GATE]` work from both `signals.md` and `backlog.md` is consolidated into the new [ops-ready.md](ops-ready.md); both `signals.md` and `backlog.md` are archived to `.archive/specs/`.
+- Last updated: 2026-06-01 — §2: Added signals-fidelity glossary terms (`ProgramFactStore`, `ProgramFact`, `SourceContract`, `SourceHealth`, `SignalClass`, `Judgment`, `Chronicle`/`ProgramEvent`, `ExternalDependency`, `ReviewPack`, `ConversionFidelity`, `ETACredibility`, `Checkpoint`); §9.x: Signal Sourcing & Synthesis Fidelity capability (Program Fact Store system-of-record, fail-loud source health); §10.2: `facts`, `connectors`, `rollback` commands; §14.7: QG-SG-01, QG-SG-09, QG-SG-20 gates; §18: INV-SG invariants note. Reflects the implemented (coding-agent) portion of signals.md. Remaining operator/human-gate work from the former signals and readiness plans derives from the private ADR-0021 ledger.
 - Last updated: 2026-05-30 — §2: Added chart pipeline glossary terms (`ChartPipeline`, `ChartCacheEntry`, `ChartRenderer`); §9.1: Chart pipeline listed as Phase L0 capability; §14.1: QG-20/21/22 added to quality gate framework; §14.7: QG-20, QG-21, QG-22 chart gates added. Reflects charts.md implementation (archived to `.archive/specs/`).
 - Last updated: 2026-05-29 — §2: Added `HintKind`, `NarrativeDeltaHint`, `HintProposal`, `GovernanceState`, `DecisionRecord`, `ExecSummaryStalenessFinding`, `PullRequestSummary` glossary terms; §10.2: `hints` command and `decisions governance` subcommand; §14.7: QG-23, QG-24, QG-25 quality gates; §19.1: hint engine and governance functional completeness criteria. Reflects hands-off.md implementation (archived to `.archive/specs/`).
 - Last updated: 2026-05-27 — §2: Added `ProgramContext`, `ContextMaturityLevel`, `ContextGap` glossary terms; §4.1: doctor --context/--fix-hints PM need; §10.2: doctor `--context`/`--fix-hints` flags, fleet context health columns; §18: context health invariants note; §18.1: context maturity integration. Reflects program-context-maturity.md implementation (spec archived to `.archive/specs/`).
 - Last updated: 2026-05-27 — §9.1: Phase 4a parity gate PASSED (`VERTEX_UIL_ADO=1` ready for default rollout), Phase 5 ADO old-path removal confirmed complete; §12.1: UIL migration spec archived (`.archive/specs/unify.md`), M365 migration ready.
 - Last updated: 2026-05-26 — Updated §9.1 with UIL channel abstraction, §10.2 with `vertex integration` commands and `vertex registry` UIL bridge, §12 with UIL architecture note.
-- Last updated: 2026-05-23 — Consolidated the former ingestion, feature backlog, and Acme readiness plans into `backlog.md` (now superseded by `.archive/specs/gaps.md`); refreshed implementation status from code walk-through and full-suite validation.
+- Last updated: 2026-05-23 — Consolidated the former ingestion, feature and readiness plans into historical archived records; current status derives from the private ADR-0021 ledger.
 
 ## Table of Contents
 
@@ -121,7 +121,7 @@ Vertex does not replace TPM/EM judgment. Human-confirmed facts outrank machine i
 - **Governed M365 enrichment.** `vertex enrich` turns WorkIQ-derived email/Teams context into `WorkstreamEvidence`, evidence-provenance records, and evidence-quality records; only approved backing signals can influence AI-generated report or proposal text.
 - **Reference and telemetry context.** Approved eng.ms / SharePoint-backed reference-doc updates, ADO analytics/sprint telemetry, and approved prior-issue feedback now flow into AI drafting context instead of remaining detached operator-only artifacts.
 - **Multi-program support.** Shared knowledge (people, teams, products) lives at the repo root. Program-specific knowledge (workstreams, history, milestones) is isolated per program.
-- **ADO write-back.** Vertex can propose and apply bulk updates to ADO work items (comments, tags, fields) with preview, revision-based concurrency guards, and full audit trail.
+- **ADO write-back.** Comment, tag and field proposal models retain a local preview/audit contract, but every current apply path is fail-closed pending per-operation qualification under RVX-FR-10. No unqualified proposal reaches an ADO provider.
 - **ADO vitality.** A culture-change capability measuring how well ADO items reflect reality (freshness, richness, leakage), with graduated nudge surfaces from author-only triage to newsletter sections to ADO board tags.
 
 **Current implementation posture (2026-07-08):**
@@ -131,28 +131,24 @@ Vertex does not replace TPM/EM judgment. Human-confirmed facts outrank machine i
 - Acme Phases 0-2 are code-complete for deterministic operation; remaining issue-078 work is PM/operator execution: approve 20 pending sections, run `review-full`, confirm issue 078 with `--untrusted`, and resolve external ADO/Kusto/M365 data-plane gaps.
 - Ingestion is approximately 94% implemented. The remaining gap is primarily live configuration and authenticated validation: ADO PR repository IDs, meeting `series_id` / Teams `thread_id`, Kusto query validation/RBAC, IcM provisioning, L1 metric rollout, and multi-session operational proof.
 - AI framework and safety plumbing are present; Acme has `ai.enabled: true`, but AI output remains gated by explicit invocation flags and missing AOAI deployment environment variables.
-- The authoritative gap register is `.archive/specs/still-gaps.md` (local-only, archived 2026-06-25 after Wave 1–7 coding complete). It supersedes `.archive/specs/gaps.md`, `backlog.md`, `signals.md`, `ops-ready.md`, `debt.md`, and `prod.md`. All former source plans are archived under `.archive/specs/`. All coding-implementable work is complete; remaining items are OPERATOR/HUMAN gates (see the changelog entries dated 2026-06-29 and 2026-07-07 for the authoritative current status — this section is a snapshot, the changelog is the source of truth for any drift).
+- Current work identity and status come from ADR-0021 and the selected private RELO work ledger, read through `scripts/verify_relo.py` and `scripts/derive_relo_progress.py`. Former gap, backlog and readiness plans are historical archives only; they do not override the canonical specs, derived ledger state or owner decisions.
 - **Reality substrate (Phases 1–7.4 complete):** `ProgramReality` is the single read facade for all projections (G-1 contract). The 5-level truth ladder (GOVERNANCE_LOCKED→RAW_OBSERVED), `disputed` flag, and `provisional_inputs` flag are all wired at read time via `derive_truth_level` + snapshot-indexed conflict and signal sets (GAP-5 complete as of 2026-06-16). Entity registry (exact/fuzzy/casefold), trust ledger, signal normalizer, fact schema registry, commitment store with slip history, and the `vertex ask` named-intent surface (10 intents, zero-frontier O-14) are implemented and contract-tested. `vertex reality export` (§6.12.2) with timeseries replay, per-program cursor manifest, audit log, `sor_flip_boundary` frames, and `NullProjection` O-15 proof are live. The WS-1 read-path migration landed on 2026-06-29: `ProgramReality` read-path overlays exist for the three v1-authoritative families (`commitment.date_set`, `ownership.changed`, plus `milestone.completed`); `deployment.completed` rides the same `workitem.state` family. **The newsletter read-path closure (formerly `specs/fix-data-flow.md`, now archived to `.archive/specs/fix-data-flow.md`) is fully closed as of 2026-07-08**: `risk_stage.py` and the dependency read path inside `milestone_stage.py` now route through `ProgramReality` when a program's SoR mode is non-legacy; the platform's first-ever trust-badge rendering markup (`templates/partials/truth_badge.j2`) now renders for risk, milestone, and assumption facts (correcting [vertex-ux-spec.md](vertex-ux-spec.md)'s 2026-06-15 changelog claim that badges were "already implemented" — direct code investigation found no trust-badge rendering markup existed anywhere until this closure); `assumption` was also migrated (`report_lookback.py`); direct per-family investigation found **action, decision, and commitment have no current main-newsletter read path to migrate**, and **workstream's newsletter content is narrative/dimension-driven prose, not a per-fact section** — reported honestly as a verified finding rather than force-migrated. `fact_bridge_enabled` now defaults to `true` platform-wide (ADR-0011) with a visible `vertex doctor` warning + durable failure backlog when a program's bridge is disabled or failing. The incremental event-projection fold is wired as an automatic post-write hook under WAL-mode concurrency (ADR-0010), removing the need for a manual rebuild step. A substrate health monitor (gather-freshness, bridge backlog, SoR-vs-actual-read-path consistency via a per-issue render manifest, fact-store location/schema-version consistency) is live in `vertex doctor --storage`. The AI-generated executive summary and workstream blurbs now draw on a token-budgeted reality-substrate summary (`src/commands/reality_context.py`) instead of the narrative-only `bundle.program_context`, so AI prose can no longer silently contradict a structured trust badge. Remaining epistemic surfaces: corroboration/conflict E2E proofs (GAP-36); EXPLAIN drill-down (GAP-37) — the mechanism is built (`vertex reality explain`/`vertex ask open_conflicts` render source, counter-source, real display values, truth level, and resolution reason), but unproven end-to-end because no real cross-source conflict has occurred in production data yet, same blocker as GAP-36; and workstream's larger render-model migration (deferred — no current per-fact section to migrate onto).
 - **REV pipeline (Waves 1–7 plus deterministic authority slices complete, 2026-06-27):** Program-Context Intelligence (REV) coding waves W1–W7 are substantially complete. Key deliverables: normalizer data-loss fix + PII wiring (W1); acceptance as review-state transition + shadow isolation + typed lineage + unified event-type registry + selective family replay + gap lifecycle (W2); `RealityCompletenessVector` + `vertex doctor --rev-health` (W3); ICS/docs wired into `rev run` (W6-1); SQLite candidate/decision store replacing JSONL operational state (W7-1); real incremental projection fold via `_incremental_fold` (W7-2); PII pseudonymization with `PseudonymTable` + display-name extraction from email headers (W5-3). ADR-0006 accepts the v1 authority boundary: REV `human_comms` can become secondary input for `workitem.state` and `commitment` after clean-cycle gates, not for `judgment`; v1 authoritative REV event types are `deployment.completed`, `milestone.completed`, `commitment.date_set`, and `ownership.changed`. Remaining: S-9 corpus proof before production LLM extraction, UX/privacy/operator proof cycles, and any Phase 2 deliverable/incident authority work.
-- **Remaining work (operator / human gates):** All coding-implementable re-debt Phases 0–8, the newsletter read-path closure, and accepted ADR-0006 deterministic gates are code-complete. Remaining items are OPERATOR gates documented in local-only archives/governance evidence and `specs/bklg.md`: production corpus proof for LLM extraction, live multi-program and multi-cycle operational proof, UX certification, privacy DPA review, deployment-specific stray-database cleanup (BL-B1), and Track D Step 2's conditional production-observation gate (BL-B2).
-- **Architecture remediation (`arch-fix`, formerly `specs/arch-fix.md`, archived 2026-07-10):** a 12-audit-reconciled program closing the gap between promised and enforced AI-safety/persistence/actuation guarantees. **Phase 0 (Contract & Evidence Freeze) is fully code-complete**: count-probe repair, model-card reconciliation (all 19 `ai_policy.yaml` features carded), the composed authority-registry view, an opt-in sanitized AI I/O capture prerequisite, and an NFR/OpEx budget freeze scaffold. **Phase 1 (Common Persistence Kernel) primitives** (monotonic sequence allocator, workspace leasing with fencing tokens, projection checkpoints, cross-database `UnitOfWork`, a generic durable outbox engine, a content-addressed program checkpoint manifest) were built here and wired into production AI-safety/actuation paths by the successor program below. **`arch-fix`'s remaining scope (the AI Safety Boundary, fail-closed AI audit, approval-anchored actuation) was inherited and completed by `arch-data-fix` (formerly `specs/arch-data-fix.md`, archived 2026-07-15)** — see §12.1a/§12.1b of `vertex-tech-spec.md` for the shipped AI Safety Boundary (`AISchemaGateway`, per-feature `SemanticValidator[T]`, the QG-29 fail-closed release-audit lifecycle, live across every structured AI generator) and the deterministic `ContextCompiler`. `arch-data-fix` additionally shipped the TPM/EM cockpit, a shared program-synthesis narrative contract, gap-driven proactive solicitation, and full operational telemetry/correlation tracing. Its own remaining scope (a production-swap decision pending real comparison data, an unfilled second-annotator governance role, and several calendar-bound items) is tracked in `specs/bklg.md` — see that file for the current, executable-gate-mapped status.
+- **Remaining work (operator / human gates):** All coding-implementable re-debt Phases 0–8, the newsletter read-path closure, and accepted ADR-0006 deterministic gates are code-complete. Remaining items are OPERATOR gates governed by private acceptance evidence and the private ADR-0021 work ledger, with current status derived by the RELO tools: production corpus proof for LLM extraction, live multi-program and multi-cycle operational proof, UX certification, privacy DPA review, deployment-specific stray-database cleanup (BL-B1), and Track D Step 2's conditional production-observation gate (BL-B2).
+- **Architecture remediation (`arch-fix`, formerly `specs/arch-fix.md`, archived 2026-07-10):** a 12-audit-reconciled program closing the gap between promised and enforced AI-safety/persistence/actuation guarantees. **Phase 0 (Contract & Evidence Freeze) is fully code-complete**: count-probe repair, model-card reconciliation (all 19 `ai_policy.yaml` features carded), the composed authority-registry view, an opt-in sanitized AI I/O capture prerequisite, and an NFR/OpEx budget freeze scaffold. **Phase 1 (Common Persistence Kernel) primitives** (monotonic sequence allocator, workspace leasing with fencing tokens, projection checkpoints, cross-database `UnitOfWork`, a generic durable outbox engine, a content-addressed program checkpoint manifest) were built here and wired into production AI-safety/actuation paths by the successor program below. **`arch-fix`'s remaining scope (the AI Safety Boundary, fail-closed AI audit, approval-anchored actuation) was inherited and completed by `arch-data-fix` (formerly `specs/arch-data-fix.md`, archived 2026-07-15)** — see §12.1a/§12.1b of `vertex-tech-spec.md` for the shipped AI Safety Boundary (`AISchemaGateway`, per-feature `SemanticValidator[T]`, the QG-29 fail-closed release-audit lifecycle, live across every structured AI generator) and the deterministic `ContextCompiler`. `arch-data-fix` additionally shipped the TPM/EM cockpit, a shared program-synthesis narrative contract, gap-driven proactive solicitation, and full operational telemetry/correlation tracing. Its own remaining scope (a production-swap decision pending real comparison data, an unfilled second-annotator governance role, and several calendar-bound items) is tracked in the private ADR-0021 work ledger; `scripts/verify_relo.py` and `scripts/derive_relo_progress.py` are the current read surfaces.
 
 <!--
   spec-posture (machine-readable; parsed by scripts/check_spec_drift.py `p12-posture-block`
-  and, bidirectionally against specs/bklg.md, by `p12b-posture-backlog-reconciliation`).
+  while the private ADR-0021 ledger and `verify_relo.py`/`derive_relo_progress.py` determine current status).
   Each line: `<work-item>: <status> (<date>)`. Statuses: complete | in-progress | deferred | not-started.
-  This block is the single source of truth for work-item status referenced from the prose
-  posture section above; the prose is a human narrative, this block is the CI-checked contract.
+  This block is a backwards-compatible posture summary. The prose is narrative; current
+  work-item authority is the private ADR-0021 ledger read by the RELO progress tools.
 
-  BL-K1 step 5 (specs/bklg.md): every not-started/deferred/in-progress line below must
-  resolve to a real `### BL-<id>` heading in specs/bklg.md, or carry a trailing
-  `[no-backlog-row: <reason>]` annotation (used for non-BL identifiers like GAP-36/37,
-  which are tracked inside a BL-* row's prose rather than owning their own heading).
-  Conversely every currently-open (non-`done`) BL-* row in specs/bklg.md's own
-  Status-at-a-glance table must appear here. Lifecycle -> posture-status mapping:
-  bklg `actionable`/`reopened` -> `in-progress`; `blocked-external`/`blocked-decision`/
-  `deferred`/`accepted-limitation` -> `deferred`; `done` -> `complete` (not required here
-  once done, but harmless to leave).
+  This legacy posture block is diagnostic history only. Current BL-* identity, status, lifecycle
+  and evidence authority come from the private ADR-0021 work ledger as read by
+  `scripts/verify_relo.py` and `scripts/derive_relo_progress.py`; the canonical PRD never links
+  to a private plan path. `not-started`, `deferred` and `in-progress` rows are retained here only
+  as a backwards-compatible posture summary, not as an independent backlog contract.
 -->
 <!-- spec-posture
 WS-1: complete (2026-06-29)
@@ -225,7 +221,7 @@ BL-L1: complete (2026-07-22)
 | **Lookback** | A quarterly retrospective edition that aggregates confirmed archive data over a configurable window. |
 | **Override** | A per-issue, per-dimension risk level set by the author, taking precedence over the derived risk. |
 | **Program** | An organizational context (e.g., Acme, Platform) with workstreams, history, milestones, and program-specific knowledge. |
-| **Proposal** | A batch manifest of proposed ADO updates generated by `vertex ado propose`. Must be explicitly applied. Expires after a default 72 hours unless overridden by proposal TTL config. |
+| **Proposal** | A batch manifest of proposed ADO updates. It remains local preview evidence and expires after a default 72 hours unless overridden by proposal TTL config. Current comment, tag and field apply paths fail closed until separately qualified. |
 | **Risk level** | Five-level scale: `High`, `Medium`, `Low`, `Done`, `❓ Needs Input`. The stored enum remains `unknown`; the rendered/operator label is `❓ Needs Input`. |
 | **Rolling summary** | AI-generated compressed workstream state (~500 words), regenerated periodically from approved signals. |
 | **Scorecard** | A named grid of dimensions, each mapped to a workstream and area-path filter. Cells show risk level, delta, and trend. |
@@ -281,7 +277,7 @@ BL-L1: complete (2026-07-22)
 | **CockpitSnapshot** | A single, versioned, read-only projection answering "what changed, what can be trusted, what did Vertex automate, what needs a human, what value was delivered, what's next" at glance/scan/deep depth for TPM/EM/operator audiences. Persisted to `programs/<id>/runtime/cockpit/latest.json` + rolling history. `vertex cockpit show\|build\|explain\|compare\|tui\|measure`. See §16.5 of `vertex-tech-spec.md`. |
 | **ValueConfidence** | A four-tier honesty bar on any claimed value/time-savings figure: `measured` (real timer-based before/after data), `calibrated` (adjusted from a measured baseline), `proxy` (a heuristic estimate), `unavailable`. A "&gt;80% time saved" claim may only render as `measured` after 8+ matched `WorkflowMeasurement` pairs clear a bootstrap confidence interval — never silently inflated. |
 | **AI Safety Boundary** | The mandatory pipeline every structured AI output passes through before consumption: `AISchemaGateway` (schema-only bounds check, both outbound request and inbound response) → per-feature `SemanticValidator[T]` (domain-specific checks) → a durable, fail-closed release-audit lifecycle (`AIRunState`: planned→requested→responded→schema_validated→semantically_validated, then a terminal `released\|rejected\|fallback\|discarded`) enforced by quality gate QG-29. No consumer may read an AI output that isn't durably `released`. See §12.1a of `vertex-tech-spec.md`. |
-| **ContextCompiler / ContextManifest** | The deterministic, mandatory evidence-assembly stage every AI feature's prompt context must be compiled through: privacy filter → injection screening → required-evidence reservation → entity/authority filtering → dedup → salience ranking → per-source quotas → token-budget packing. Emits an auditable `ContextManifest` recording exactly what evidence was included/excluded and why. See §12.1b of `vertex-tech-spec.md`. |
+| **ContextCompiler / ContextManifest** | The deterministic, mandatory evidence-assembly stage every AI feature's prompt context must be compiled through: privacy filter → injection screening → required-evidence reservation → entity/authority filtering → dedup with provenance merge → salience ranking → per-source quotas → token-budget packing, bounded compression and stable batch partitioning. Emits an auditable `ContextManifest` recording included/excluded evidence, telemetry, overflow status and the manifest persistence outcome; an uncompressible required context is rejected rather than unbounded or silently dropped. See §12.1b of `vertex-tech-spec.md`. |
 | **ProgramSynthesis** | One shared, program-wide narrative synthesis (through-line, long poles, facts, inferences, source-backed recommendations) assembled deterministically from strategic risks, contradictions, critical-path milestones, and other program-level signals, then AI-authored and QG-29-released before any consumer reads it. Feeds the cockpit, the newsletter exec summary, per-workstream blurbs, `decision_brief_advisor`'s verdict generation, and `vertex brief`'s "Program Narrative" section — one contract, multiple consumer surfaces, never re-derived per surface. See §12.2b of `vertex-tech-spec.md`. |
 | **OperationTrace** | A purely internal, Vertex-generated `correlation_id` linking every artifact one logical pipeline run produces (source acquisition, fact write, context manifest, AI release decision, rendered output, actuation intent/receipt) into one queryable trace. Never touches an external system; observability only, never a write blocker. See §12.2a of `vertex-tech-spec.md`. |
 | **Solicitation** | A targeted, human-approved question Vertex proposes to a stakeholder when required evidence is stale or missing (e.g. no recent update on a claim nearing its due date). Never auto-sent — routed through the same nudge/Teams/email review-and-approval pipeline as any other outbound draft. A reply feeds back into re-evaluating the originating context gap. |
@@ -507,7 +503,7 @@ The DRI persona (§4.2) additionally needs precise asks carrying evidence, owner
 |-------|---------|----------------|
 | Evidence Plane | Ingest and validate signals from all sources | `journal.py`, `trajectory.py`, `ado_client.py`, `agency_bridge.py` |
 | Program Model Plane | Maintain structured state across workstreams, risks, milestones, dependencies, decisions, assumptions | `scorecard_engine.py`, `delta_engine.py`, `forecast_engine.py`, RAID stores |
-| Automation Plane | Propose and apply ADO write-backs; signal dedup; vitality nudges | `ado_proposal.py`, `ado_reconcile.py`, `vitality_scorer.py` |
+| Automation Plane | Stage and audit ADO proposal evidence; signal dedup; vitality observations | `ado_proposal.py`, `ado_reconcile.py`, `vitality_scorer.py`; comment/tag/field provider dispatch is fail-closed pending qualification |
 | Collaboration Plane | Reviewer pane, Adaptive Cards, escalation, nudge, prep briefs | `review_full.py`, `escalate.py`, `notify.py`, reviewer templates |
 | Governance Plane | Quality gates, audit, manifest, lineage, maturity gating | `quality_gates.py`, `manifest_writer.py`, `lineage.py`, `maturity_check.py` |
 
@@ -737,7 +733,7 @@ All value objects use `@dataclass(frozen=True, slots=True)`. Times are UTC `date
 
 | Enum | Values | Usage |
 |------|--------|-------|
-| `RiskLevel` | HIGH, MEDIUM, LOW, DONE, UNKNOWN | Scorecard dimensions, overrides, quality gates |
+| `RiskLevel` | BLOCKED, HIGH, MEDIUM, LOW, DONE, UNKNOWN | Scorecard dimensions, overrides, quality gates |
 | `DeltaKind` | NEW, CLOSED, RISK_UP, RISK_DOWN, ETA_CHANGED, OWNER_CHANGED, UNCHANGED | Change tracking between snapshots |
 | `Confidence` | HIGH, MEDIUM, LOW, NONE | Evidence packets, signals, forecasts |
 | `EditionType` | DETAILED, FOCUSED, CONDENSED, NARRATIVE, DECK, LOOKBACK | Edition rendering archetype selection |
@@ -959,7 +955,7 @@ Shared knowledge at `knowledge/` (top-level) with program-local fallback at `pro
 3. Every `pm_owner`/`eng_owner` in `workstreams.yaml` must exist in `people_directory.yaml`
 4. Every `workstream_id` in `scorecards.yaml` must exist in `workstreams.yaml`
 
-**People/Team/Program-Affiliation Registry (governed evolution of the shape above, fully closed as of 2026-07-27):** the alias-keyed shape above has been superseded by a governed, `EntityRegistry`-integrated People/Team/Program-Affiliation Registry — stable canonical entity IDs (not alias), typed temporal team membership, field/relation-level provenance and freshness, a pluggable identity-provider port, and safe transactional shared writes. The registry extends rather than replaces this section's mechanisms; alias-keyed reads continue to work unchanged throughout the migration window (schema 2.x); the schema-3.0 hard-removal horizon is defined and measured, not open-ended — zero live legacy-alias reads across 8 consecutive weeks of real usage (instrumentation live since 2026-07-22, so the earliest possible date the horizon can report `met` is 2026-09-16). Every phase is complete: durable shared-store foundation, identity/migration, query/doctor (including scale-envelope and scoped/lazy-loading work that cut full-doctor time at a hypothetical 10,000-person/100-program fleet-scale fixture by ~84%, still short of the 10s budget at that scale — see `specs/bklg.md` BL-E2; the currently-supported, currently-met profile is 1,000 people/100 teams/20 programs, a synthetic qualification profile, not a deployment measurement), provider refresh, audience/delegation, and material ledger projection — `team.membership.changed`, `ownership.changed`, and `identity.lifecycle_changed` all register and emit for affected active programs via a steward-authorized `vertex kb people lifecycle-set` transition path. A full `DIR-*` doctor-check contract (schema/integrity, freshness, lifecycle, shadow-file hygiene, provider health, audience scope, cache, manifest-integrity) covers the shared registry end to end. The graded PII policy (365-day retention; `sensitive_only`-required/`all`-recommended encryption; an always-required reveal-authorization allowlist, workspace-global) was decided and shipped 2026-07-24. Operational pilot evidence, acceptance decisions and registry identifiers are private; the public [pilot procedure](../governance/runbooks/ppl-w64-onboarding-pilot-runbook.md) does not certify a deployment's acceptance gates. Beyond the original spec's own scope, a demand-driven freshness/enrichment cadence now runs on top of the registry: fields that are stale or were never verified become WorkIQ-question candidates for real stakeholders only, review is always human-in-the-loop (a WorkIQ answer is never auto-applied), and the cadence itself is tied to Vertex's own operational rhythm (every Nth completed report/nudge run) rather than an OS-level scheduler. The original spec is archived to `.archive/specs/people.md`; see that document for the full binding contract and work-item ledger, and `specs/bklg.md` §9 for the closure evidence.
+**People/Team/Program-Affiliation Registry (governed evolution of the shape above, fully closed as of 2026-07-27):** the alias-keyed shape above has been superseded by a governed, `EntityRegistry`-integrated People/Team/Program-Affiliation Registry — stable canonical entity IDs (not alias), typed temporal team membership, field/relation-level provenance and freshness, a pluggable identity-provider port, and safe transactional shared writes. The registry extends rather than replaces this section's mechanisms; alias-keyed reads continue to work unchanged throughout the migration window (schema 2.x); the schema-3.0 hard-removal horizon is defined and measured, not open-ended — zero live legacy-alias reads across 8 consecutive weeks of real usage (instrumentation live since 2026-07-22, so the earliest possible date the horizon can report `met` is 2026-09-16). Every phase is complete: durable shared-store foundation, identity/migration, query/doctor (including scale-envelope and scoped/lazy-loading work that cut full-doctor time at a hypothetical 10,000-person/100-program fleet-scale fixture by ~84%, still short of the 10s budget at that scale — see the private ADR-0021 work ledger (BL-E2) and its derived progress report; the currently-supported, currently-met profile is 1,000 people/100 teams/20 programs, a synthetic qualification profile, not a deployment measurement), provider refresh, audience/delegation, and material ledger projection — `team.membership.changed`, `ownership.changed`, and `identity.lifecycle_changed` all register and emit for affected active programs via a steward-authorized `vertex kb people lifecycle-set` transition path. A full `DIR-*` doctor-check contract (schema/integrity, freshness, lifecycle, shadow-file hygiene, provider health, audience scope, cache, manifest-integrity) covers the shared registry end to end. The graded PII policy (365-day retention; `sensitive_only`-required/`all`-recommended encryption; an always-required reveal-authorization allowlist, workspace-global) was decided and shipped 2026-07-24. Operational pilot evidence, acceptance decisions and registry identifiers are private; the public [pilot procedure](../governance/runbooks/ppl-w64-onboarding-pilot-runbook.md) does not certify a deployment's acceptance gates. Beyond the original spec's own scope, a demand-driven freshness/enrichment cadence now runs on top of the registry: fields that are stale or were never verified become WorkIQ-question candidates for real stakeholders only, review is always human-in-the-loop (a WorkIQ answer is never auto-applied), and the cadence itself is tied to Vertex's own operational rhythm (every Nth completed report/nudge run) rather than an OS-level scheduler. The original spec is archived to `.archive/specs/people.md`; see that document for the full binding contract and work-item ledger, and the private ADR-0021 work ledger §9 for the closure evidence.
 
 ### 8.6 Editorial Rules
 
@@ -1354,42 +1350,42 @@ When no meaningful ADO source timestamp is known, source age is unknown—not th
 | Triage section | Author only | Low | `vitality.surfaces.triage` |
 | Newsletter aggregate | All readers | Low | `vitality.surfaces.newsletter_aggregate` |
 | Reviewer-pane per-owner bars | Author only | Low | `vitality.surfaces.reviewer_pane` |
-| ADO nudge comments | Item owners | Medium | `vitality.surfaces.ado_nudge_comments` |
-| ADO board tags | Item owners (visual) | Medium | `vitality.surfaces.ado_tags` |
+| ADO nudge comment proposal | Item owners | Medium | `vitality.surfaces.ado_nudge_comments`; provider dispatch fail-closed pending qualification |
+| ADO board-tag proposal | Item owners (visual) | Medium | `vitality.surfaces.ado_tags`; provider dispatch fail-closed pending qualification |
 
-**Privacy boundary:** ADO nudge comments never quote WorkIQ content. Use neutral language: "Recent non-ADO activity was detected for this item."
+**Privacy boundary:** Any future ADO nudge comment must never quote WorkIQ content; local proposals use neutral language: "Recent non-ADO activity was detected for this item." No provider write occurs in the current qualification posture.
 
 **Communication budget and nudge cooldown:** Every governed audience artifact is capped at five material asks/changes by default, overridable with `communication_budget.max_asks`. Send consumers enforce that cap and the selected cooldown before a real send, attestation or confirmed-send record. Nudge item cooldown remains separately anchored to the attested/imported send record and defaults to 14 days. Dry-run surfaces deterministic observe findings without mutation.
 
 **Vitality trend:** Aggregate vitality stored in `vitality.json` on confirm. Trend computed from confirmed archive history.
 
-### 9.10 ADO Write-Back
+### 9.10 ADO Write-Back Containment
 
-**Propose → Preview → Apply → Audit pipeline:**
+**Proposal-only contract:**
 
-1. `vertex ado propose --type <comment|field|vitality_nudge|vitality_tag>` — generates manifest in `publications/<scope>/ado_proposals/`
-2. Author reviews terminal preview
-3. `vertex ado apply --proposal <id>` — executes with interactive confirmation or `--yes`
-4. Every write logged as `vertex/ado_update` journal signal
+1. Proposal construction may generate a local, expiring manifest in `publications/<scope>/ado_proposals/` for synthetic evidence and later operation qualification.
+2. The public/operator CLI keeps `ado propose` and `ado apply` hidden or unavailable while comment, tag and field operations are unqualified.
+3. Any invoked apply path refuses before provider access, reports the exact unqualified operation and makes zero ADO calls.
+4. Admission/refusal evidence is audited locally; `vertex/ado_update` records may claim only an actually completed qualified provider effect.
 
 **Update types:**
 
 | Type | What It Does |
 |------|-------------|
-| `comment` | Structured citation comment on work items in a confirmed issue |
-| `field` | Update ADO custom fields from Vertex data (opt-in via `ado_field_map.yaml`) |
-| `vitality_nudge` | Neutral comment on chronically stale items (composite <40, stale >14d) |
-| `vitality_tag` | Add/remove configurable tag (default: `Needs-PM-Review`) on coverage-gap items |
+| `comment` | Local proposal shape for a structured citation comment; provider dispatch currently blocked |
+| `field` | Local proposal shape for an opted-in ADO custom field; provider dispatch currently blocked |
+| `vitality_nudge` | Local proposal shape for a neutral stale-item comment; provider dispatch currently blocked |
+| `vitality_tag` | Local proposal shape for a configurable coverage-gap tag; provider dispatch currently blocked |
 
 **Safety guards:**
-- Proposals expire after a default 72 hours (configurable via `proposal_ttl_hours`)
+- Proposal evidence expires after a default 72 hours (configurable via `proposal_ttl_hours`)
 - `proposal_ttl_hours` is authored under `program.yaml -> ado`
 - The shared ADO TTL applies to `comment`, `vitality_nudge`, and `vitality_tag` proposals; `field` proposals may override it in `ado_field_map.yaml`
 - Revision-based concurrency check before each write — skip if work item modified since proposal
 - Duplicate comment detection — skip if Vertex header already present
 - Locked proposal manifest during apply (prevents concurrent apply runs)
 - Per-entry result tracking: `applied`, `failed`, `conflict`, `skipped`
-- Re-run applies only `pending`/`failed` entries (idempotent)
+- These guards become dispatch admission only after that operation's qualification; until then every path fails before provider access.
 
 An applied create retains its remote outcome when a subsequent local action-association operation fails. Expected local errors produce a content-free warning retained in the entry and repeated on replay; unexpected errors propagate after an attempt to persist that applied outcome. This does not certify that an action identity was present or matched, repair an association, or guarantee an atomic manifest write (RELO-W4.9d).
 
@@ -1451,7 +1447,7 @@ Loads last N confirmed scorecards from archive (default: 4 issues). Per-dimensio
 
 ### 9.16 Dependency Cascade Detection
 
-When a signal or drift pattern fires on a `from_item` in `Program.key_dependencies`, the pipeline surfaces downstream impact in the affected workstream's section. Single-hop only (no transitive closure).
+When a signal or drift pattern fires on a `from_item` in `Program.key_dependencies`, the pipeline surfaces downstream impact in the affected workstream's section through a bounded two-hop cascade. It does not claim unbounded transitive closure.
 
 **Explicit dependency date margins:** Structured dependencies may separately declare provider forecast-ready and consumer required-by dates. The initial supported comparison is required-by minus forecast-ready in explicitly versioned calendar days/UTC, for `blocks` with zero lag only. Positive/zero/negative values mean buffer/no buffer/breach under those declarations; missing or unsupported semantics remain unknown. Existing planned-resolution, target and due dates do not substitute for either role. The milestones assessment command exposes each selected dependency once. Node-count chain membership is not duration-based criticality or total float.
 
@@ -1502,22 +1498,22 @@ AI-generated per-workstream summaries from approved signals + drift patterns. Co
 
 ### 9.26 DRI Notifications (`vertex notify`)
 
-**Purpose:** Generate or send per-DRI freshness notifications from the current freshness report.
+**Purpose:** Generate per-DRI freshness notification drafts from the current freshness report. Provider-side email and Teams delivery is not qualified.
 
 **Channels:**
 
 | Channel | Behavior | Current scope |
 |---------|----------|---------------|
 | `eml` | Writes manual-send draft `.eml` files per DRI | Default L0-L1 path |
-| `adaptive-card` | Writes Adaptive Card JSON; posts to Teams incoming webhook when configured | Informational L0-L1 card path |
-| `email` | Sends through delegated Graph mail auth | Explicit opt-in preview path |
+| `adaptive-card` | Writes local Adaptive Card JSON | Teams webhook post is fail-closed pending qualification |
+| `email` | Writes a local EML draft | Graph/provider send is fail-closed pending qualification |
 
 **Key behaviors:**
 - Recipients come from freshness DRI grouping, not a separate notification roster.
 - Content is a per-DRI stale-item list with ADO deep links and neutral language.
 - `--dry-run` previews the run without sending or recording confirmation-side notify state.
 - Non-dry-run runs record notification state/logs for auditability.
-- Manual-send EML remains the primary operational path until broader M365 automation is enabled.
+- Manual-send EML is the only operational delivery path. Email, Teams and webhook send paths refuse before provider access until their operation, audience and recipient evidence is separately qualified.
 
 ### 9.26a Watch Polling (`vertex watch`)
 
@@ -1542,7 +1538,7 @@ The L1 engine provides a typed telemetry substrate for hypothesis-driven program
 
 **Commands:** `vertex hypothesis`, `vertex assertion`, `vertex observation inject`, `vertex reality digest/snooze/pending-review/challenges/dismiss/reopen`, `vertex bootstrap`, `vertex admin db/auth/reconcile/metric/notifications/assertion`.
 
-**Implementation status:** L1-M0, L1-M1, and L1-M2 are complete. L1-M3 core is substantially complete: CompositeAssertion authoring/evaluation, BETWEEN, dependency cascade, cross-program reality digest rollup, linear forecast assertions, and burn-rate assertions are implemented and covered by focused tests. Remaining L1 work is operational proof, live metric provisioning in the production reality store, and later non-linear/calibration-aware forecast extensions. See `.archive/specs/gaps.md` T0-11 and the V-3 reality loop gate.
+**Implementation status:** L1-M0, L1-M1, and L1-M2 are complete. L1-M3 core is substantially complete: CompositeAssertion authoring/evaluation, BETWEEN, dependency cascade, cross-program reality digest rollup, linear forecast assertions, and burn-rate assertions are implemented and covered by focused tests. Remaining L1 work is operational proof, live metric provisioning in the production reality store, and later non-linear/calibration-aware forecast extensions. See the ADR-0021 ledger entry for T0-11 and the V-3 reality loop gate.
 
 ### 9.28 Cockpit (`vertex cockpit`)
 
@@ -1569,9 +1565,9 @@ The L1 engine provides a typed telemetry substrate for hypothesis-driven program
 
 **Purpose:** When required evidence is stale or missing for a claim, decision, or milestone nearing its due date, Vertex may propose — never auto-send — a targeted, specific question to the right stakeholder, closing the loop that today requires a PM to notice the gap and chase it manually.
 
-**Flow:** context gap detected → eligibility/cooldown check (no repeat-pestering the same person) → recipient/question/channel proposed → human approves or edits → sent through the existing nudge/Teams/email outbox (same audience-policy guardrails as any other outbound draft) → a reply is ingested and feeds back into re-evaluating whether the gap is closed.
+**Flow:** context gap detected → eligibility/cooldown check (no repeat-pestering the same person) → recipient/question/channel proposed → human approves or edits → local EML/draft prepared for manual delivery. Email and Teams provider send remains fail-closed pending qualification; a reply from an approved manual delivery path is ingested and feeds back into re-evaluating whether the gap is closed.
 
-**Non-goal:** this is not a scheduled/daemon capability. Cadence comes from the operator invoking `vertex prefetch` / `vertex cockpit build` / `vertex alerts deliver` on their own schedule (an OS-level scheduler such as Task Scheduler or cron, if desired) — Vertex itself never runs as a background service.
+**Non-goal:** this is not a scheduled/daemon capability. Cadence comes from the operator invoking the existing prefetch/cockpit draft surfaces on their own schedule (an OS-level scheduler such as Task Scheduler or cron, if desired) — Vertex itself never runs as a background service and no `alerts deliver` send path is part of T1.
 
 **Acceptance criteria:**
 1. No solicitation is ever sent without an explicit human approval step, matching every other outbound-draft surface's contract.
@@ -1692,8 +1688,8 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `publish-gate` | Validate gates only | `--edition`, `--force` |
 | `manifest` | Show run manifest | `--edition`, `--issue` |
 | `deck-companion` | Markdown deck output | `--edition`, `--issue` |
-| `meeting-close` | Transcript-to-action closure packet with inline review/apply handoff | `--program`, `--transcript`, `--meeting-id`, `--html`, `--teams`, `--promote-actions`, `--apply-ado` |
-| `notify` | DRI freshness notifications | `--edition`, `--issue`, `--channel`, `--dry-run` |
+| `meeting-close` | Transcript-to-action closure packet with local review/apply handoff; ADO provider dispatch fail-closed | `--program`, `--transcript`, `--meeting-id`, `--html`, `--teams`, `--promote-actions`, `--apply-ado` |
+| `notify` | DRI freshness notification drafts; provider send fail-closed | `--edition`, `--issue`, `--channel`, `--dry-run` |
 | `ask` | Program-scoped named-intent answers or advisory natural-language routing | freeform request and at least one of `--program`, `--edition` |
 | `list editions/workstreams/dris` | List configured resources | `--edition` |
 | `setup` | Conversational AI-assisted onboarding concierge | `--from-description`, `--demo`, `--preview`, `--auto`, `--manual`, `--resume`, `--update`, `--dry-run` |
@@ -1709,7 +1705,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `backup` | Backup snapshot creation and verification | `--to`, `--verify`, `--format` |
 | `fleet` | Cross-program fleet health and dependency status; includes context health columns: `context_maturity_level` (L0–L4), `context_invariant_errors` (error count), `context_stale_file_count` | `--format` |
 | `status` | Current edition or program status surface | `--edition`, `--format` |
-| `escalate` | Rule-based escalation draft generation or send | `--edition`, `--decision-ask`, `--dry-run`, `--channel`, `--format` |
+| `escalate` | Rule-based escalation draft generation; provider send fail-closed | `--edition`, `--decision-ask`, `--dry-run`, `--channel`, `--format` |
 | `nudge` | Full-hygiene heat-map EML **draft** dispatch (`X-Unsent: 1`, never sent) — generates one audience-governed nudge draft from per-edition `full_hygiene` config; EML written to `programs/<prog>/nudge/drafts/{run_id}.eml`; `FullHygieneRow` covers QG-1 (stale_business_days), QG-9 (is_overdue), and QG-24 (has_risk_assessment) natively; milestone-backed deadlines and `[Action DUE …]` subject context resolve via `ProgramReality`; audience policy is enforced before draft creation; `--approve-draft` persists operator approval for approval-gated recipient changes; cooldown is anchored to the attested/imported send record created by `--mark-sent` / `--import-sent`, not to draft generation; nudge state is schema 1.2 and publication index is schema 1.1; run audited to `nudge/nudge_audit.jsonl`; M365/DPA approval is NOT required (nudge is ADO hygiene outreach, not M365 content extraction) | `--program`, `--dry-run`, `--approve-draft`, `--mark-sent`, `--import-sent`, `--sent-at`, `--list-drafts`, `--stale-a`, `--stale-b`, `--stale-c` (deprecated shim) |
 | `dependencies` | Infer and review dependency proposals | `--program`, `accept`, `dismiss`, `--format` |
 | `watch` | Poll ready signal sources in a foreground monitoring loop | `--program`, `--interval`, `--source`, `--cadence` |
@@ -1717,7 +1713,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `propose` | Generate section revision proposals from seeded narratives + fresh evidence | `--edition`, `--issue`, `--dry-run`, `--offline`, `--ai`, `--no-ai` |
 | `review-proposals` | Render read-only proposal review HTML for pending section revisions or resolved proposal history | `--edition`, `--issue`, `--section`, `--resolved-only`, `--open/--no-open` |
 | `apply-proposals` | Accept, reject, bulk-accept, undo, or interactively modify/apply section revision proposals | `--edition`, `--issue`, `--accept`, `--accept-modified`, `--reject`, `--accept-all`, `--interactive`, `--undo`, `--yes`, `--dry-run` |
-| `actions` | Action register management with grouped meeting-close summaries, recurring cross-meeting pattern surfacing, and reviewed-batch apply handoff | `list`, `review`, `add`, `resolve`, `--program`, `--format`, `--apply-ado` |
+| `actions` | Action register management with grouped meeting-close summaries and reviewed-batch handoff; ADO provider dispatch fail-closed | `list`, `review`, `add`, `resolve`, `--program`, `--format`, `--apply-ado` |
 | `risks` | Risk register management | `list`, `add`, `review`, `resolve`, `--program`, `--format` |
 | `milestones` | Milestone health and authoring workflows | `list`, `assess`, `update`, `--program`, `--format` |
 | `decisions` | Decision register management | `list`, `add`, `resolve`, `aging`, `nudge`, `governance show`, `governance edit`, `--program`, `--format` |
@@ -1730,8 +1726,8 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `migrate` | Storage migration preview or execution; analytics rebuild cannot be combined with `--dry-run` | `--program`, `--to`, `--rebuild-analytics`, `--dry-run` |
 | `probe-ado` | ADO connectivity probe | |
 | `ado status` | ADO coverage report | `--program` |
-| `ado propose` | Generate ADO update manifest | `--program`, `--type`, `--edition`, `--issue` |
-| `ado apply` | Apply ADO updates | `--proposal`, `--yes` |
+| `ado propose` | Internal/test-only ADO proposal generation; not operator-advertised while apply is unqualified | `--program`, `--type`, `--edition`, `--issue` |
+| `ado apply` | Fail-closed qualification/refusal seam; no provider call | `--proposal`, `--yes` |
 | `ado reconcile` | Vertex vs. ADO state comparison | `--program` |
 | `signals` | List pending signals with review-state and confidence visibility | `--program`, `--format` |
 | `signals review` | Interactive signal review with confidence-preserving prompts | `--program`, `--reviewer` |
@@ -1828,7 +1824,6 @@ All AI-generated text passes through a mandatory 4-stage pipeline (`process_gene
 |--------|---------|
 | `draft_reviewer.py` | Pre-publish advisory: data gaps, cross-issue flags, structural issues |
 | `governed_feedback_lifecycle.py` | Stores approved typed feedback and versioned offline proposal/evaluation/approval/rollback state; legacy edit-pattern readers are forensic compatibility only |
-| `learning_distiller.py` | Distills repeated corrections into editorial rule proposals |
 
 ### 11.5 Routing & Onboarding
 
@@ -1886,18 +1881,20 @@ For Acme maturity workflows, WorkIQ queries are now generated per workstream fro
 | `GraphCalendarClient` | Calendar search | WorkIQ `ask_work_iq` NL primary + `get_meetings` typed fallback |
 | `TeamsReader` | Teams message search | WorkIQ `ask_work_iq` NL only (no typed fallback) |
 | `TranscriptReader` | Meeting transcripts | WorkIQ `ask_work_iq` NL primary + `get_transcript` typed fallback |
-| `GraphSendClient` | Send emails | Graph API `POST /me/sendMail` (requires admin-consented service principal) |
+| `GraphSendClient` | Unqualified outbound adapter shape | Graph email send fails closed before provider access; local EML is operational |
 
 Note: `bluebird` (`agency mcp bluebird`) is an ADO/code-search MCP only — it has no access to personal M365 data. All personal data tools (email, calendar, Teams, transcripts) route through `workiq`. In the Microsoft corp tenant, direct Graph API access (`Mail.Read`, `Calendars.Read`, `ChatMessage.Read`) requires tenant-admin pre-consent and is blocked for delegated-auth flows; `workiq.exe` is the sanctioned pre-approved path.
 
 ### 12.4 ADO Writer
 
-`ADOWriter` applies update proposals to live ADO work items:
+`ADOWriter` retains proposal/admission evidence and the single-writer boundary for future qualified ADO operations. Current comment, tag and field apply paths make zero provider calls:
 - Reads proposal manifest → locks manifest file → re-fetches live work item state before each write
-- Applies comment/tag/field actions
-- Skips duplicate Vertex comments
-- Updates per-entry status incrementally
-- Auto-logs applied writes as `vertex/ado_update` journal signals
+- Validates the requested operation and refuses every comment/tag/field action as unqualified
+- Future qualified comment paths retain duplicate-comment detection
+- Records `refused_unqualified` locally and updates per-entry evidence without inventing a provider effect
+- A genuinely applied qualified write is logged as a `vertex/ado_update` journal signal
+
+After an operation is separately qualified, its manifest binding, revision check, provider effect, receipt and journal signal must all pass RVX-FR-10 before this wording may describe an applied live write.
 
 ### 12.5 Enricher
 
@@ -2018,10 +2015,10 @@ The operator-felt promise of REV is not "the pipeline runs" — it is **the acti
 **The four operator benefits this proves the substrate can deliver:**
 1. **Reports assemble themselves from live, validated facts** — the draft cites its sources; "what changed" is computed, not remembered.
 2. **Vertex surfaces source disagreement** before the operator finds out in a meeting (cross-source conflict detection is wired into the REV cycle finalize path).
-3. **Routine review shrinks over time** — consistently-approved signals flow automatically (tracked longitudinally as fleet scale grows; see `.archive/specs/bklg.md` §4 non-goals).
+3. **Routine review shrinks over time** — consistently-approved signals flow automatically (tracked longitudinally as fleet scale grows in the ADR-0021 ledger).
 4. **The governance loop closes** — confirmed truth writes back into the Plane-1 stores that compile `ProgramContext` (NCFL apply, §12.9 [if present] / `.archive/specs/activation.md` §6.6).
 
-**What remains** is not engineering — it is external provisioning (an Azure Content Safety resource, for the non-degraded clean-cycle authority ladder) and human annotation labor (a dual-labeled, κ-certified corpus for the keystone family). Both are tracked as an executable-gate-mapped feature spec at `specs/bklg.md`, which is the canonical place to check current status (re-run `scripts/verify_activation.py --program <id>` for a live snapshot).
+**What remains** is not engineering — it is external provisioning (an Azure Content Safety resource, for the non-degraded clean-cycle authority ladder) and human annotation labor (a dual-labeled, κ-certified corpus for the keystone family). Both are tracked in the private ADR-0021 work ledger; `scripts/derive_relo_progress.py` is the read surface for current status (re-run `scripts/verify_activation.py --program <id>` for a live snapshot).
 
 ---
 
@@ -2354,7 +2351,7 @@ pytest tests/ --run-integration             # Authorized live qualification only
 ### 16.4 Security
 
 - **ADO auth:** PAT (env var) or Azure CLI (`az account get-access-token`)
-- **Graph auth:** Admin-consented service principal required for `Mail.Send`; delegated flows (`Mail.Read`, `Calendars.Read`, `ChatMessage.Read`) are blocked in the Microsoft corp tenant without tenant-admin pre-consent. `workiq.exe` is the sanctioned path for M365 data reads.
+- **Graph auth:** Any future `Mail.Send` requires an admin-consented service principal and separate operation/recipient qualification. Current delegated or service-principal send paths fail closed before provider access. `Mail.Read`, `Calendars.Read` and `ChatMessage.Read` remain unavailable without tenant-admin pre-consent; `workiq.exe` is the sanctioned path for M365 data reads.
 - **PII scrubbing:** Gather-time filter on all signal text; journal privacy contract test
 - **Injection detection:** Regex-based prompt injection scanner on all AI inputs
 - **No secrets in code:** All credentials via environment variables or Azure Identity
@@ -2469,7 +2466,7 @@ Optimization priority is LLM cost/OpEx, then output accuracy, then execution spe
 - `vertex doctor --privacy` — scans journal files for PII violations
 - `tests/contracts/test_journal_privacy.py` — validates gather pipeline cannot produce signals with raw content
 - `signal.schema.json` — `maxLength: 500` on `text` field
-- `governance/privacy-matrix.md` — data-classification matrix, GDPR/CCPA applicability, retention policies, and DPA review checklist (WS-15; DPA review is a `[HUMAN GATE]` in `.archive/specs/bklg.md`)
+- `governance/privacy-matrix.md` — data-classification matrix, GDPR/CCPA applicability, retention policies, and DPA review checklist (WS-15; DPA review is a `[HUMAN GATE]` in the private ADR-0021 work ledger)
 ### 17.4 Trust boundaries and abuse resistance
 
 **Untrusted inputs.** Until validated, the following are untrusted data: ADO titles, descriptions, comments, links and attachments; email, calendar, Teams, transcript and document content; Kusto string fields and URLs; model output; local router/model artifacts not produced by the approved build; provider callbacks, request IDs and error text; human-supplied override reason text. Untrusted content cannot select tools, change policy, alter target identity, grant approval, raise budgets or become system instructions.
@@ -2526,7 +2523,7 @@ These are properties that must hold at all times. Violations are bugs.
 | INV-9 | **Ban-list on ALL rendered content** | `tests/contracts/test_architecture_fitness.py::test_inv9_ban_list_filtering_applied_on_all_rendered_content` |
 | INV-10 | **Email max width: 680px outer, 640px content** | `tests/contracts/test_architecture_fitness.py::test_inv10_email_template_width_constraints` |
 | INV-11 | **Edition isolation:** An edition config change cannot affect another edition's output | `tests/contracts/test_architecture_fitness.py::test_inv11_edition_resolver_has_no_shared_mutable_state` |
-| INV-12 | **ADO write-back requires explicit approval.** No ADO write without `vertex ado apply` | `tests/contracts/test_architecture_fitness.py::test_inv12_no_raw_ado_write_calls_outside_writer` |
+| INV-12 | **ADO write-back is approval- and qualification-gated.** Comment, tag and field effects require explicit approval plus a qualified operation; current paths make zero provider calls. | `tests/contracts/test_architecture_fitness.py::test_inv12_no_raw_ado_write_calls_outside_writer` |
 | INV-13 | **Echo-chamber guard:** Gather never creates signals for Vertex's own ADO revisions | `tests/contracts/test_architecture_fitness.py::test_inv13_echo_chamber_guards_exist_and_are_called` |
 | INV-14 | **Vitality nudge cooldown:** Max 1 nudge per item per 14 days | `tests/contracts/test_architecture_fitness.py::test_inv14_nudge_cooldown_default_is_14_days` |
 | INV-15 | **Uniform confidence field:** All Zone A advisory outputs (`ContradictionPacket`, `CatchupEvent`, `ForecastCalibrationModifier`, `InterventionProposal`, `SectionEvidenceBrief`, etc.) carry a `confidence` field from the standard four-level enum (`high/medium/low/none`). | Cross-cutting; enforced by focused advisory-model parity coverage in `tests/unit/test_confidence_parity.py` plus command/store coverage for proposal and brief flows |
@@ -2626,7 +2623,7 @@ These are properties that must hold at all times. Violations are bugs.
 
 **Two-lane evaluation harness:** promotion/demotion evidence is gathered through two separated lanes, per `(program_id, proposal_class)`. A **CI regression lane** gates every code/prompt merge against a synthetic fixture corpus — fast, deterministic, always-on. A **human-holdout lane** gates enforce-mode promotion itself — real labeled outcomes from a human reviewer, never a synthetic fixture. An LLM-as-judge may assist the holdout lane's diagnostics (surfacing likely-mislabeled cases for human review) but is never treated as sole ground truth for a promotion decision — only a human holdout label counts. `vertex cockpit`'s trust view (§9.28) surfaces current level, precision, acceptance rate, and promotion evidence per proposal class.
 
-**RELO-W6 qualification evidence:** `scripts/verify_relo_w6.py` creates value-free enrollment packets and mechanically verifies RELO-W6.1-W6.12 without collecting or authenticating private evidence. Study enrollment requires frozen dual-label/model-assisted labeling, explicit human adjudication, risk and dependency strata, post-RELO source diversity, and at least eight complete matched cycles. Routing enrollment keeps deterministic/local coverage separate from cache reuse and reports the unavailable or below-floor case rather than claiming avoidance. Blind output UAT records only artifact identity and checklist state locally; live Outlook/projector observations and reviewer decisions remain owner evidence.
+**RELO-W6 qualification evidence:** `scripts/verify_relo_w6.py` creates value-free enrollment packets and mechanically verifies RELO-W6.1-W6.12 without collecting or authenticating private evidence. Study enrollment requires frozen dual-label/model-assisted labeling, explicit human adjudication, risk and dependency strata and post-RELO source diversity. The former eight-cycle/49-day fixed study is retired: each eligible program cycle records the L-15 measures against that program's pre-registered manual baseline, and the frozen rolling window and thresholds determine T3 evidence. Routing enrollment keeps deterministic/local coverage separate from cache reuse and reports the unavailable or below-floor case rather than claiming avoidance. Blind output UAT records only artifact identity and checklist state locally; live Outlook/projector observations and reviewer decisions remain owner evidence.
 
 Retirement packets must name replacement paths, caller inventories, shadow/tests, dependency readiness and rollback evidence. Maturity transitions are append-only per proposal/action class; governed feedback remains typed and cannot self-update. Continuity, scale/restore and terminal-state packets fail closed on missing frozen profiles, hash parity, owner decisions or operator proficiency. A mechanically complete packet is `owner_review`, not production qualification; synthetic tests never satisfy a live evidence gate.
 
@@ -2638,29 +2635,31 @@ Retirement packets must name replacement paths, caller inventories, shadow/tests
 
 Evidence refresh: full execution evidence is recorded in `governance/test-evidence.md` (the canonical evidence log); `output/__green_run.txt` is a stale local artifact and the count there must not be cited — see `scripts/check_spec_drift.py` `p9-dead-green-run`. The current suite shape is computed at CI time by `scripts/derive_spec_counts.py` (WS-9 step 2 deliverable). Command-level and operational-proof criteria below still require their own targeted verification.
 
+Automated criteria below use an isolated copy of the tracked `programs/_templates/example_tpm/` synthetic fixture, not a live program. Private per-program operational qualification is separate acceptance evidence and never becomes a GitHub fixture.
+
 | Criterion | Verification |
 |-----------|-------------|
-| `vertex report --edition acme_weekly --dry-run` produces Issue 077+ from V2 paths | Run command, inspect HTML output |
-| `vertex report --edition acme_daily` produces condensed output | Run command, verify street-altitude rendering |
-| `vertex report --edition acme_lt_deck` produces deck Markdown | Run command, verify satellite-altitude filtering |
-| `vertex report --edition acme_quarterly` produces quarterly lookback | Run command, verify archive aggregation |
-| `vertex gather --program acme` writes signals + trajectories | Inspect `programs/acme/journal/` and `trajectories/` |
-| `vertex gather --program acme --extract-evidence` populates `evidence_store.jsonl` | Inspect `programs/acme/journal/evidence_store.jsonl`; entries have `confidence > 0` |
-| `vertex enrich --edition acme_weekly --dry-run` prints lane evidence without writing | Run command, verify no `evidence_store.jsonl` written; output contains lane names |
+| `vertex report --edition example_tpm_weekly --dry-run` produces a synthetic issue from V2 paths | Run command in the isolated fixture root and inspect HTML output |
+| Tracked daily-profile fixture produces condensed output | Run its synthetic contract/golden test and verify street-altitude rendering |
+| Tracked deck-profile fixture produces deck Markdown | Run its synthetic contract/golden test and verify satellite-altitude filtering |
+| Tracked quarterly-profile fixture produces a lookback | Run its synthetic archive contract and verify aggregation |
+| `vertex gather --program example_tpm` writes fixture signals + trajectories | Inspect only the isolated fixture `journal/` and `trajectories/` |
+| `vertex gather --program example_tpm --extract-evidence` populates fixture `evidence_store.jsonl` | Inspect the isolated fixture file; entries have `confidence > 0` |
+| `vertex enrich --edition example_tpm_weekly --dry-run` prints lane evidence without writing | Run command, verify no fixture `evidence_store.jsonl` was written; output contains lane names |
 | Trajectory analysis detects ≥2 ETA slips as `eta_drift` | Unit test with fixture data |
 | `vertex triage` produces readiness checklist with readiness score | Run command, verify all data sources aggregated |
 | `vertex confirm` archives snapshot and extracts claims | Run command, verify archive + `claims.jsonl` |
-| `vertex nudge --program acme --dry-run` writes full-hygiene EML preview | Run command, inspect `programs/acme/nudge/drafts/` |
-| `vertex propose --edition acme_weekly` writes `proposals.jsonl` with pending section revisions | Run command, inspect `programs/acme/narratives/issue_NNN/proposals.jsonl` |
-| `vertex review-proposals --edition acme_weekly --resolved-only` renders proposal history after decisions are recorded | Run command after resolving all pending proposals, inspect `programs/acme/publications/acme_weekly/review/proposals_review.html` |
-| `vertex apply-proposals --edition acme_weekly --accept-modified <section_id>=<text>` writes reviewed narrative text and preserves accepted proposal history | Apply proposal, inspect narrative file + `proposals.jsonl` |
-| `vertex doctor --edition acme_weekly --check-auth` surfaces optional-integration readiness and persisted capability state | Run command, verify ADO/Agency/Kusto readiness plus capability warnings are rendered together |
-| `vertex ado propose --type comment` generates proposal manifest | Run command, inspect manifest |
-| `vertex ado apply` writes comments with concurrency check | Apply proposal, verify ADO comments + journal signals |
+| `vertex nudge --program example_tpm --dry-run` writes a full-hygiene EML draft | Run command, inspect only the isolated fixture `nudge/drafts/` |
+| `vertex propose --edition example_tpm_weekly` writes `proposals.jsonl` with pending section revisions | Run command, inspect the isolated fixture proposal store |
+| `vertex review-proposals --edition example_tpm_weekly --resolved-only` renders proposal history after decisions are recorded | Run after resolving synthetic proposals and inspect the fixture review HTML |
+| `vertex apply-proposals --edition example_tpm_weekly --accept-modified <section_id>=<text>` writes reviewed narrative text and preserves accepted proposal history | Apply the synthetic proposal and inspect narrative plus proposal history |
+| `vertex doctor --edition example_tpm_weekly --check-auth` surfaces optional-integration readiness and persisted capability state | Run command, verify fixture readiness plus capability warnings |
+| ADO comment/tag/field proposal fixture preserves exact local intent and binding | Inspect synthetic proposal evidence; no provider call is permitted |
+| ADO comment/tag/field apply fixture refuses before provider access | Assert the operation is `refused_unqualified` and the provider mock saw zero calls |
 | `vertex vitality` produces per-owner composite scores | Run command, verify freshness/richness/leakage |
-| Shared knowledge changes reflected in both Acme and Platform | Edit `knowledge/people_directory.yaml`, verify both programs |
-| `vertex hints --edition acme_weekly --issue N` surfaces narrative delta hints and author accept/reject/modify flow | Run command, verify `hints.jsonl` written to issue narratives directory |
-| `vertex decisions governance show --program acme` renders DFD date, escalation state, and LT commitment | Run command, verify governance YAML rendered correctly |
+| Shared knowledge changes reflected in two isolated synthetic programs | Edit the fixture shared-knowledge root and verify both fixture programs |
+| `vertex hints --edition example_tpm_weekly --issue N` surfaces narrative delta hints and author accept/reject/modify flow | Run command, verify fixture `hints.jsonl` |
+| `vertex decisions governance show --program example_tpm` renders DFD date, escalation state, and LT commitment | Run command, verify fixture governance YAML |
 
 ### 19.2 Quality Assurance
 
@@ -2669,8 +2668,8 @@ Evidence refresh: full execution evidence is recorded in `governance/test-eviden
 | Full test suite passes | Latest full execution evidence: see `governance/test-evidence.md`; current suite collection count is computed at CI time by `scripts/derive_spec_counts.py` (do not hardcode) |
 | Zone boundary enforced | `tests/contracts/test_import_boundaries.py` passes |
 | `vertex doctor --kb` validates knowledge integrity | No structural errors |
-| Live dry-run smoke completes | `vertex report --edition acme_weekly --dry-run` succeeds |
-| V-11 production readiness | All coding-implementable workstreams (WS-1…WS-25) code-complete; contract tests + unit tests passing (exact counts derived at CI time by `scripts/derive_spec_counts.py`; as of 2026-06-16: ~1,259 contracts + ~4,700+ unit); remaining items are OPERATOR/HUMAN GATE/CALENDAR gates documented in `.archive/specs/gaps.md` (local-only) |
+| Synthetic dry-run smoke completes | `vertex report --edition example_tpm_weekly --dry-run` succeeds in an isolated copy of the tracked template; live-program qualification remains private |
+| V-11 production readiness | All coding-implementable workstreams (WS-1…WS-25) code-complete; contract tests + unit tests passing (exact counts derived at CI time by `scripts/derive_spec_counts.py`; as of 2026-06-16: ~1,259 contracts + ~4,700+ unit); remaining items are OPERATOR/HUMAN GATE/CALENDAR gates in the private ADR-0021 work ledger |
 | RELO-W6 local qualification enrollment | Every W6.1-W6.12 packet has a strict template/verifier; nonlocal owner/live/provider/UAT/restore evidence remains explicitly unassessed |
 
 ### 19.3 Phase Scope Boundaries
@@ -2682,7 +2681,7 @@ Evidence refresh: full execution evidence is recorded in `governance/test-eviden
 
 **Phase-2 deferrals:**
 
-- Unattended automation, AOAI narrative generation as default, Graph app-only send, headless/SPN auth, inline rendering of the 2 remaining `render_as: table` KPIs, row-returning Active-Incidents siblings, 4 Repair-Team-SLI-SLO queries, and the dashboard-catalog production tooling (`dashboard_catalog.py`, promotion script) are deferred to later phases tracked in [backlog.md](backlog.md).
+- Unattended automation, AOAI narrative generation as default, Graph app-only send, headless/SPN auth, inline rendering of the 2 remaining `render_as: table` KPIs, row-returning Active-Incidents siblings, 4 Repair-Team-SLI-SLO queries, and the dashboard-catalog production tooling (`dashboard_catalog.py`, promotion script) are deferred to later phases tracked in the private ADR-0021 work ledger.
 
 ---
 
@@ -2690,14 +2689,28 @@ Evidence refresh: full execution evidence is recorded in `governance/test-eviden
 
 Launch acceptance qualifies the launch profile defined in §9 "Launch-profile requirements". `RVX-G1`..`RVX-G8` are feature acceptance gates: they supplement, and never replace, runtime `QG-*` gates and RELO certification, and they are not runtime gate identifiers. No new gate registry, state machine or runtime "READY" value is introduced. Gate progress is tracked in the work ledger (one parent per gate), not in this spec.
 
+**Readiness tiers.** Tier qualification is per program; a tier is never a claim about an unqualified program or profile.
+
+| Tier | Name | Meaning |
+|---|---|---|
+| T1 | Operational (production ready) | One live weekly cycle runs end to end on fresh data from a frozen, CI-verified candidate: the output is reviewed, confirmed, backed by a trusted baseline, rendered, delivered by the TPM and restorable from an off-host copy. The platform and cycle are safe, green and private |
+| T2 | Advisory operational | All launch obligations that do not require elapsed observation pass. Calendar-bound evidence is collecting or blocked. Safe advisory use is permitted; no full-launch, full-autonomy or efficiency claim is made |
+| T3 | Launch qualified and vision closure | Gates and goals requiring matched cohorts, recurring evidence or observation windows pass; the supported profile reaches `RELO_PROFILE_COMPLETE`, and the separate product-vision gate reaches its own explicit owner decision |
+
+Each tier claim uses one approved private acceptance record under the approved evidence home. The record binds the candidate commit SHA, configuration and policy file hashes, issue and source snapshot where relevant, evidence-file hashes, approver, approval date and approval reference. A pending or rejected owner disposition cannot support a terminal-state claim. T1/T2/T3 are qualification tiers, not new runtime states: T2 projects to `ADVISORY_OPERATIONAL`; T3's profile and product-vision decisions remain separate.
+
+For the RELO terminal-state projection, the acceptance record also declares `record_id`, `program_id`, `candidate_sha`, `requested_terminal_state`, `captured_at`, owner disposition, digest-addressed artifacts and the exact W6.12 evidence predicates. The packet builder and verifier use a separately supplied reviewed binding for the program, candidate, acceptance-record ID, full acceptance-record digest, projected-packet digest and accepted L-12 decision identity. Missing, partial or mismatching binding is `not_assessed`; a packet cannot qualify itself by changing binding fields. `ADVISORY_OPERATIONAL` lists every unavailable metric or capability, including explicit acceptance-record limitations and every failed or unavailable advisory predicate, rather than converting any gap to a pass. The verifier never authenticates the approver or private evidence.
+
 **Outcome measures.** RVX-D08 freezes baselines, numeric targets and windows before each comparison; unknown values stay unknown, and failed or abstained cycles remain in denominators.
 
 | Goal | Measure | Pass condition |
 |---|---|---|
-| RVX-GOAL-EFFICIENT | Matched operator/DRI minutes, queue age and total cost on equivalent scope | At least eight matched cycles; 95% lower confidence bound above 80% quality-adjusted admin-time saving |
+| RVX-GOAL-EFFICIENT | Per-program operator/DRI minutes, queue age and total cost against that program's frozen manual baseline | L-15's pre-registered rolling window and workflow population; 95% lower confidence bound above 80% quality-adjusted admin-time saving |
 | RVX-GOAL-EFFECTIVE | Decision latency, warning lead time, overdue commitments, verified business closure, false-escalation/correction burden | Frozen improvement thresholds met; a created task is not a completed obligation |
 | RVX-GOAL-ACCURATE | Source/claim reconciliation, omissions, wrong-entity binding, metric parity, conflict visibility | Zero unsupported material released claims or cross-surface conflicts; applicable confidence-bound/recall/coverage gates pass |
 | RVX-GOAL-ROBUST | Recovery, duplicate/wrong/stale effects, queue/resource bounds at the frozen envelope | Zero forbidden effects; complete restore within declared RPO/RTO; approved operating budgets pass |
+
+**L-15 rolling-window authority.** L-15 is the canonical T3 measurement protocol: it pre-registers each program's eligible workflow population, manual baseline, measure definitions, rolling-window size, thresholds, exclusions and recertification triggers before eligible observations. The selected window is the only admissible T3 efficiency window; retrospective cycle counts, a different cohort, or an alternative window cannot substitute for or silently rewrite it.
 
 **Gates.**
 
@@ -2715,6 +2728,7 @@ Launch acceptance qualifies the launch profile defined in §9 "Launch-profile re
 **Gate rules.**
 - The acceptance record declares applicability separately for local edits/preservation, exact publication candidates, production cutover, feature qualification and launch qualification. A gate is not applicable only under a documented scope decision that removes no mandatory launch obligation.
 - Local design or containment approval is not GitHub publication approval; publication approval never grants live-operation authority or closes failed qualification.
+- External-effect qualification is per enabled entry point and operation. A denied, missing, expired, mismatched or revoked approval must resolve to zero provider calls; a qualified approved path must succeed only for the exact operation and matching retained/promoted admission. Proof for one command, adapter or batch rule cannot qualify a different entry point.
 - RVX-G7 checks semantic currency: touched threat/privacy, evidence, runbook, instruction and compatibility contracts name the evaluated version and are updated or carry an approved no-impact rationale. No operation passes on a stale green check when its material maintenance is overdue.
 - A qualification expires or is constrained by the recertification triggers in §16 "Launch operating envelope and continuing qualification"; restoring it requires evidence for the affected contracts.
 - The private acceptance record states the qualified profile and program, features that remain advisory/disabled/manual, mandatory source limitations and valid waivers, and whether broader RELO criteria are met. While a WorkIQ waiver applies, `RELO_PROFILE_COMPLETE` is not claimed; advisory operation is never relabeled full readiness (RVX-D03).
@@ -2857,7 +2871,7 @@ Rollback rules:
 | Context budget compliance | 100% | Every provider call | Call blocked |
 | Unsupported material claims | 0 | Released outputs | Immediate halt/demotion |
 | Cross-surface truth conflicts | 0 | Every issue | Confirm blocked |
-| Quality-adjusted human administrative time saved | 95% lower confidence bound >0.80 from an alternating/stepped-wedge design | At least eight matched operating cycles spanning ≥49 days across the applicable workflow taxonomy | Human-impact claim unavailable |
+| Quality-adjusted human administrative time saved | 95% lower confidence bound >0.80 from continuous per-program measurement against the L-15 manual baseline | The pre-registered L-15 rolling window over eligible cycles in the frozen workflow population | Human-impact claim unavailable |
 | Per-slice gate results | Every declared slice passes or reports `INSUFFICIENT_EVIDENCE` | Frozen holdout slices | Aggregate pass void |
 | Backup/restore drill | 100% pass | Before enforce and quarterly | Enforce blocked |
 | Incremental/full-rebuild equivalence | 100% canonical parity | CI plus periodic live sample | Incremental path demoted |
@@ -2972,7 +2986,7 @@ render    = matplotlib                      # Chart generation (Kusto layer)
 | Azure DevOps (ADO) | PAT or Azure CLI | OData queries, REST work item hydration, revision history |
 | Azure OpenAI | Azure Identity | Blurb generation, exec summary, anticipation, summaries |
 | Azure Data Explorer (Kusto) | Azure Identity | Telemetry queries (golden_queries.yaml) |
-| Microsoft Graph | Device-code flow | Email send, M365 enrichment |
+| Microsoft Graph | Qualified delegation required; current send unavailable | M365 enrichment evidence and future outbound qualification; production provider send fail-closed |
 | Agency CLI (MCP) | Subprocess | WorkIQ, IcM, Bluebird tools |
 
 ### 20.4 Runtime Requirements

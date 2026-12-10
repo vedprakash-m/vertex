@@ -548,7 +548,9 @@ def degraded_confirm_check(
 
     hardlock_events = [
         event
-        for event in read_events(program_id, programs_root=programs_root)
+        for event in read_events(
+            program_id, programs_root=programs_root, repair_corruption=False
+        )
         if event.event_type == "operator.baseline_hardlock.v1" and event.payload.get("issue_number") == issue_number
     ]
     hardlock_hashes = {
@@ -590,7 +592,9 @@ def degraded_confirm_check(
 def ledger_health_check(program_id: str | None, programs_root: Path) -> DoctorCheck | None:
     if program_id is None:
         return None
-    events = read_events(program_id, programs_root=programs_root)
+    events = read_events(
+        program_id, programs_root=programs_root, repair_corruption=False
+    )
     lock_health_check = _field_lock_health_summary(program_id, programs_root)
     gap_health_check = _gap_health_summary(program_id, programs_root)
     projection_schema_check = _projection_schema_health_summary(program_id, programs_root)

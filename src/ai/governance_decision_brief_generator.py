@@ -18,6 +18,7 @@ from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai.grounding import grounding_evidence_from_refs
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
@@ -259,14 +260,46 @@ def _parse_proposal(
     raw: dict[str, Any], *, request: GovernanceDecisionRequest, ai_run_id: str
 ) -> GovernanceDecisionBriefProposal | None:
     try:
+        allowed_items = grounding_evidence_from_refs(
+            (*request.evidence_refs, request.decision_text),
+            (*request.evidence_texts, request.decision_text),
+        )
         decision_raw = str(raw.get("decision", "")).strip()
-        decision = process_generated_text(decision_raw).text if decision_raw else ""
+        decision = (
+            process_generated_text(
+                decision_raw,
+                allowed_items=allowed_items,
+            ).text
+            if decision_raw
+            else ""
+        )
         context_raw = str(raw.get("context", "")).strip()
-        context = process_generated_text(context_raw).text if context_raw else ""
+        context = (
+            process_generated_text(
+                context_raw,
+                allowed_items=allowed_items,
+            ).text
+            if context_raw
+            else ""
+        )
         recommendation_raw = str(raw.get("recommendation", "")).strip()
-        recommendation = process_generated_text(recommendation_raw).text if recommendation_raw else ""
+        recommendation = (
+            process_generated_text(
+                recommendation_raw,
+                allowed_items=allowed_items,
+            ).text
+            if recommendation_raw
+            else ""
+        )
         consequences_raw = str(raw.get("consequences_of_delay", "")).strip()
-        consequences_of_delay = process_generated_text(consequences_raw).text if consequences_raw else ""
+        consequences_of_delay = (
+            process_generated_text(
+                consequences_raw,
+                allowed_items=allowed_items,
+            ).text
+            if consequences_raw
+            else ""
+        )
     except AIPipelineError:
         return None
 
@@ -282,9 +315,23 @@ def _parse_proposal(
             if not isinstance(entry, dict):
                 return None
             label_raw = str(entry.get("label", "")).strip()
-            label = process_generated_text(label_raw).text if label_raw else ""
+            label = (
+                process_generated_text(
+                    label_raw,
+                    allowed_items=allowed_items,
+                ).text
+                if label_raw
+                else ""
+            )
             tradeoffs_raw = str(entry.get("tradeoffs", "")).strip()
-            tradeoffs = process_generated_text(tradeoffs_raw).text if tradeoffs_raw else ""
+            tradeoffs = (
+                process_generated_text(
+                    tradeoffs_raw,
+                    allowed_items=allowed_items,
+                ).text
+                if tradeoffs_raw
+                else ""
+            )
             if not label or not tradeoffs:
                 return None
             option_refs_raw = entry.get("evidence_refs")
@@ -331,7 +378,14 @@ def _parse_proposal(
 
     try:
         follow_up_raw = str(raw.get("follow_up_action", "")).strip()
-        follow_up_action = process_generated_text(follow_up_raw).text if follow_up_raw else ""
+        follow_up_action = (
+            process_generated_text(
+                follow_up_raw,
+                allowed_items=allowed_items,
+            ).text
+            if follow_up_raw
+            else ""
+        )
     except AIPipelineError:
         return None
 

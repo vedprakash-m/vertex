@@ -35,7 +35,11 @@ from typing import Callable, Iterator
 
 import portalocker
 
-from src.core._db import open_program_db_with_retry as open_program_db
+from src.core._db import (
+    database_read_snapshot_active,
+    database_read_snapshot_lock_path,
+    open_program_db_with_retry as open_program_db,
+)
 from src.core.exceptions import ConfigError
 from src.core.workspace_paths import PROGRAMS_ROOT
 
@@ -47,6 +51,12 @@ _capture_state = local()
 @contextmanager
 def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
     """Exclude cooperating access for these resources until the scope exits."""
+    if getattr(_capture_state, "suppress_fence_writes", False):
+        yield
+        return
+    if database_read_snapshot_active():
+        yield
+        return
     try:
         paths = tuple(sorted({path.resolve() for path in resources}, key=lambda path: os.path.normcase(str(path))))
     except OSError as error:
@@ -60,7 +70,7 @@ def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
     with ExitStack() as stack:
         try:
             for path in paths:
-                lock_path = path.with_name(path.name + ".capture.lock")
+                lock_path = database_read_snapshot_lock_path(path)
                 lock_path.parent.mkdir(parents=True, exist_ok=True)
                 stack.enter_context(portalocker.Lock(
                     lock_path, mode="a", timeout=5,
@@ -74,6 +84,22 @@ def cooperative_capture_fence(*resources: Path) -> Iterator[None]:
             yield
         finally:
             _capture_state.resources = held
+
+
+@contextmanager
+def suppress_capture_fence_writes() -> Iterator[None]:
+    """Run a live-state read preflight without creating a persistent lock.
+
+    This scope is for read-only validation only: the preflight is intentionally
+    unfenced, while actual mutations and blocked QG-8 dry-runs use their normal
+    transaction/snapshot boundaries.
+    """
+    previous = getattr(_capture_state, "suppress_fence_writes", False)
+    _capture_state.suppress_fence_writes = True
+    try:
+        yield
+    finally:
+        _capture_state.suppress_fence_writes = previous
 
 # A gather may legitimately include several bounded remote-source calls. Keep
 # the lease alive well before the default five-minute TTL, while still leaving

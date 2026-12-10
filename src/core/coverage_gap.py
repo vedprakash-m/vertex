@@ -7,10 +7,12 @@ from collections.abc import Collection
 from typing import Iterable, Mapping
 
 from src.core.models import Confidence, WorkItem
-from src.core.models_v2 import Signal
+from src.core.models_v2 import Signal, Workstream
+from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 
 
 _INITIAL_STATES = {"new", "proposed"}
+_INACTIVE_WORKSTREAM_STATES = {"dormant", "closed"}
 _ITEM_REF_RE = re.compile(r"\bWI[:#\s-]?(\d+)\b", re.IGNORECASE)
 
 
@@ -35,13 +37,19 @@ def build_coverage_gaps(
     as_of: datetime,
     min_age_days: int = 7,
     covered_item_ids: Collection[int] = (),
+    workstreams: tuple[Workstream, ...] = (),
 ) -> tuple[CoverageGap, ...]:
     resolved_covered_item_ids = set(int(item_id) for item_id in covered_item_ids)
     resolved_covered_item_ids.update(_item_refs_from_signals(approved_signals))
     resolved_covered_item_ids.update(_item_refs_from_narratives(narratives))
     gaps: list[CoverageGap] = []
     for item in items:
-        if not _is_gap_candidate(item, as_of=as_of, min_age_days=min_age_days):
+        if not _is_gap_candidate(
+            item,
+            as_of=as_of,
+            min_age_days=min_age_days,
+            workstreams=workstreams,
+        ):
             continue
         if item.id in resolved_covered_item_ids:
             continue
@@ -57,8 +65,17 @@ def build_coverage_gaps(
     return tuple(sorted(gaps, key=lambda gap: gap.work_item_id))
 
 
-def _is_gap_candidate(item: WorkItem, *, as_of: datetime, min_age_days: int) -> bool:
-    if item.state.strip().lower() in _INITIAL_STATES:
+def _is_gap_candidate(
+    item: WorkItem,
+    *,
+    as_of: datetime,
+    min_age_days: int,
+    workstreams: tuple[Workstream, ...],
+) -> bool:
+    normalized_state = item.state.strip().lower()
+    if normalized_state in _INITIAL_STATES or normalized_state in TERMINAL_WORK_ITEM_STATES:
+        return False
+    if _belongs_only_to_inactive_workstreams(item, workstreams):
         return False
     changed_date = item.custom_fields.get("changed_date")
     if isinstance(changed_date, str):
@@ -69,6 +86,27 @@ def _is_gap_candidate(item: WorkItem, *, as_of: datetime, min_age_days: int) -> 
         if age_days < min_age_days:
             return False
     return True
+
+
+def _belongs_only_to_inactive_workstreams(
+    item: WorkItem,
+    workstreams: tuple[Workstream, ...],
+) -> bool:
+    matching = tuple(
+        workstream
+        for workstream in workstreams
+        if any(_area_path_matches(item.area_path, path) for path in workstream.area_paths)
+    )
+    return bool(matching) and all(
+        workstream.status.strip().lower() in _INACTIVE_WORKSTREAM_STATES
+        for workstream in matching
+    )
+
+
+def _area_path_matches(item_area_path: str, configured_area_path: str) -> bool:
+    normalized_item = item_area_path.strip().rstrip("\\").lower()
+    normalized_configured = configured_area_path.strip().rstrip("\\").lower()
+    return normalized_item == normalized_configured or normalized_item.startswith(f"{normalized_configured}\\")
 
 
 def _item_refs_from_signals(signals: tuple[Signal, ...]) -> set[int]:

@@ -72,8 +72,8 @@ def _request() -> DependencyBlastRadiusRequest:
 
 def _valid_response() -> dict[str, Any]:
     return {
-        "next_proving_event": "The platform API contract review scheduled for next sprint.",
-        "blast_radius_narrative": "If unresolved, Contoso's platform milestone slips, cascading to two downstream teams.",
+        "next_proving_event": "The platform API contract review scheduled for next sprint [#1001].",
+        "blast_radius_narrative": "If unresolved, Contoso's platform milestone slips, cascading to two downstream teams [#1001].",
         "evidence_refs": ["sig-1"],
     }
 
@@ -700,8 +700,8 @@ def test_dependency_release_cache_stores_only_sanitized_content_after_release(
 ) -> None:
     programs_root = tmp_path / "programs"
     response = _valid_response()
-    response["next_proving_event"] = "Contact synthetic@example.invalid due to the review."
-    response["blast_radius_narrative"] = "The change was caused by the synthetic dependency."
+    response["next_proving_event"] = "Contact synthetic@example.invalid due to the review [#1001]."
+    response["blast_radius_narrative"] = "The change was caused by the synthetic dependency [#1001]."
     response["extra_private_field"] = "synthetic-secret-extra"
     client = _FakeClient(response=response)
     original_put = blast_radius_generator.put_ai_result
@@ -1311,8 +1311,8 @@ def test_pilot_release_binding_stores_only_sanitized_proposal_fields(
 ) -> None:
     programs_root = tmp_path / "programs"
     response = _valid_response()
-    response["next_proving_event"] = "Contact synthetic@example.invalid due to the review."
-    response["blast_radius_narrative"] = "The change was caused by the synthetic dependency."
+    response["next_proving_event"] = "Contact synthetic@example.invalid due to the review [#1001]."
+    response["blast_radius_narrative"] = "The change was caused by the synthetic dependency [#1001]."
     response["extra_private_field"] = "synthetic-secret-extra"
     client = _FakeClient(response=response)
     run_ids = iter(("synthetic-sanitized-origin", "synthetic-sanitized-replay"))

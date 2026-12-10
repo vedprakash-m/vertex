@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import os
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 
 import typer
 import yaml
+from src.core._db import database_read_snapshot
 from src.commands.confirm_stages.deserialization import deserialize_items as _deserialize_items
 from src.commands.confirm_stages.deserialization import deserialize_kusto_sections as _deserialize_kusto_sections, restore_chart_placements as _restore_chart_placements, restored_chart_gate_report as _restored_chart_gate_report
 from src.commands.confirm_stages.deserialization import parse_datetime_required as _parse_datetime_required
@@ -49,13 +50,20 @@ from src.commands.confirm_stages.post_confirm_support import load_draft_continua
 from src.commands.confirm_stages.post_confirm_support import next_issue_narrative_templates as _next_issue_narrative_templates_impl
 from src.commands.confirm_stages.post_confirm_support import next_issue_number as _next_issue_number_impl
 from src.commands.confirm_stages.post_confirm_support import write_context_snapshot_for_issue as _write_context_snapshot_for_issue
+from src.commands.confirm_stages.facade_support import (
+    ConfirmResult,
+    assert_state_authority_for_confirm as _assert_state_authority_for_confirm,
+    emit_source_health_alerts_best_effort as _emit_source_health_alerts_best_effort,
+    preflight_confirm_workspace as _preflight_confirm_workspace,
+    validate_decision_strip_ack as _validate_decision_strip_ack,
+)
 from src.commands.confirm_stages.weekly_summary_card import post_confirm_weekly_summary_card as _post_confirm_weekly_summary_card
 from src.commands.confirm_stages.weekly_summary_card import validate_weekly_summary_card_request as _validate_weekly_summary_card_request
 from src.commands.doctor_checks.semantic_index_checks import semantic_index_enabled as _semantic_index_enabled
 from src.commands.report_email import _build_email_preheader, _build_email_subject
 from src.commands.report_narratives import _active_workstream_blurbs, _workstream_narrative_warnings
 from src.core.analytics_store import load_contradiction_state
-from src.core.archive_store import archive_integrity_waived, ConfirmedIssueArchivePaths, find_archive_index_inconsistencies, find_latest_confirmed_entry, read_archive_index, read_vitality_history
+from src.core.archive_store import archive_integrity_waived, find_archive_index_inconsistencies, find_latest_confirmed_entry, read_archive_index, read_vitality_history
 from src.core.archive_store import verify_archive_integrity
 from src.core.archive_store import write_confirmed_issue
 from src.core.chart_cache_store import load_chart_cache
@@ -108,6 +116,7 @@ from src.core.trusted_baseline_store import load_trusted_baseline
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
 from src.core.verbosity_enforcer import enforce_verbosity
 from src.core.view_models import EditionMeta, WorkstreamData
+from src.core.workspace_lease import suppress_capture_fence_writes
 from src.core.gather_state_store import load_gather_state
 from src.core.models_v2 import SectionRevisionStatus, Signal, SignalClass
 from src.commands.report import _ado_item_base_url, _build_auto_suggested_top_items, _build_continuity_deltas
@@ -124,38 +133,6 @@ from src.commands.report_lookback import build_lookback_ban_list_inputs
 from src.commands.report import _is_continuity_layout, _visible_continuity_chapters, _visible_detail_section_ids
 from src.commands.report import _write_output_json, _write_output_text
 from src.core.vitality_reporting import build_vitality_archive_entry, build_vitality_section, vitality_settings_from_program
-
-
-@dataclass(frozen=True, slots=True)
-class ConfirmResult:
-    issue_number: int
-    next_issue_number: int
-    exit_code: int
-    snapshot: Snapshot
-    manifest: RunManifest
-    archive_paths: ConfirmedIssueArchivePaths | None
-    failures: tuple[str, ...]
-    warnings: tuple[str, ...]
-    review_tracking_path: Path | None = None
-    review_tracking_summary: str | None = None
-    learning_md_path: Path | None = None
-    learning_json_path: Path | None = None
-    learning_summary: str | None = None
-    weekly_summary_card_path: Path | None = None
-    posted_weekly_summary_card: bool = False
-    workstream_association_log_path: Path | None = None
-    # D-17/ARM-GATHER-11 AG-6.3: populated on a failure-free --dry-run only --
-    # what upsert_risk_from_signal would do for each approved RISK-class
-    # signal, computed without mutating risk_register.yaml. Empty on a real
-    # confirm (which performs the upserts directly) and on any confirm that
-    # returned failures before reaching this computation.
-    risk_delta_preview: tuple[RiskDeltaPreviewEntry, ...] = ()
-    risk_delta_preview_hash: str | None = None
-    next_issue_overrides_preserved: bool = False
-
-
-def _validate_decision_strip_ack(overrides_document: OverridesDocument) -> tuple[str, ...]:
-    return _validate_decision_strip_ack_impl(overrides_document)
 
 
 def _confirm_additional_failures(
@@ -181,18 +158,6 @@ def _confirm_additional_failures(
         risk_level_high=RiskLevel.HIGH,
         risk_level_blocked=RiskLevel.BLOCKED,
     )
-
-
-def _preflight_confirm_workspace() -> tuple[Path, Path, Path]:
-    try:
-        return resolve_report_workspace_roots(
-            _CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None,
-            REPORTS_ROOT if REPORTS_ROOT != REPO_ROOT / "reports" else None,
-            ARCHIVE_ROOT if ARCHIVE_ROOT != REPO_ROOT / "archive" else None,
-        )
-    except ConfigError as error:
-        typer.echo(str(error), err=True)
-        raise typer.Exit(code=2) from error
 
 
 def confirm_command(
@@ -333,35 +298,6 @@ def confirm_command(
     render_confirm_result(result, edition=edition, dry_run=dry_run)
 
 
-def _assert_state_authority_for_confirm(program_id: str, *, programs_root: Path) -> None:
-    """Block mutating confirmation when fact-store authority is ambiguous."""
-    try:
-        assert_state_authority_or_raise(program_id, programs_root=programs_root)
-    except StateAuthorityAmbiguousError as exc:
-        raise ConfirmError(str(exc)) from exc
-
-
-def _emit_source_health_alerts_best_effort(
-    source_health_qg: QualityGateReport, *, program_id: str, edition_name: str, programs_root: Path
-) -> None:
-    """ADF-W5.8 (Section 8.2.5's "required-source stale or zero-yield"
-    category). A separate, tiny function so it is unit-testable without
-    ``confirm_issue``'s full pipeline, same rationale as
-    ``_assert_state_authority_for_confirm`` above."""
-    for result in source_health_qg.results:
-        if result.passed:
-            continue
-        try:
-            append_or_suppress_alert(
-                program_id=program_id, category="required_source_unhealthy",
-                entity_type="edition", entity_id=f"{edition_name}:{result.gate_id}", severity="warn",
-                message=result.message, next_command=f"vertex gather --edition {edition_name}",
-                programs_root=programs_root,
-            )
-        except (OSError, _AlertStateError):
-            pass
-
-
 def confirm_issue(
     edition_name: str,
     issue_number: int,
@@ -380,40 +316,84 @@ def confirm_issue(
     output_root: Path | None = None,
     programs_root: Path | None = None,
 ) -> ConfirmResult:
-    programs_root, resolved_reports_root, resolved_archive_root = resolve_report_workspace_roots(
-        programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None), reports_root, archive_root,
-    )
-    editions_root = programs_root.parent / "editions"
+    arguments = dict(locals())
+    if dry_run:
+        return _confirm_issue_dry_run(arguments)
+    with suppress_capture_fence_writes():
+        preflight = _load_confirm_preflight(
+            edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
+            programs_root=programs_root, post_weekly_summary_card=post_weekly_summary_card, dry_run=False,
+        )
+    with database_read_snapshot():
+        if _has_unresolved_override_risks(preflight[6]):
+            arguments.update(dry_run=True, _preflight=preflight)
+            return _confirm_issue_impl(**arguments)
+    arguments["_preflight"] = preflight
+    return _confirm_issue_impl(**arguments)
 
-    bundle = load_bundle(
-        edition_name,
-        reports_root=resolved_reports_root,
-        programs_root=programs_root,
+
+def _load_confirm_preflight(edition_name: str, issue_number: int, *, reports_root: Path | None, archive_root: Path | None, programs_root: Path | None, post_weekly_summary_card: bool, dry_run: bool) -> tuple[Path, Path, Path, Any, dict[str, Any], ConfirmDraftManifest, OverridesDocument]:
+    selected_programs_root = programs_root or (_CONFIRM_PROGRAMS_ROOT if _CONFIRM_PROGRAMS_ROOT != REPO_ROOT / "programs" else None)
+    programs_root, reports_root, archive_root = resolve_report_workspace_roots(
+        selected_programs_root, reports_root, archive_root,
     )
-    artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
+    bundle = load_bundle(edition_name, reports_root=reports_root, programs_root=programs_root)
     if not dry_run:
         _assert_state_authority_for_confirm(bundle.program.id, programs_root=programs_root)
+    artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
     draft_state = _load_draft_state(edition_name, issue_number, programs_root=programs_root)
     draft_manifest = _load_confirm_draft_manifest(edition_name, issue_number, draft_state=draft_state, programs_root=programs_root)
-    if hash_jsonable(bundle.config) != draft_manifest.config_hash:
-        raise ConfigError(
-            "Confirmation configuration changed since the draft was generated. "
-            "Re-run `vertex report --dry-run` and review the updated draft before confirming."
-        )
+    if hash_jsonable(bundle.config) != draft_manifest.config_hash: raise ConfigError("Confirmation configuration changed since the draft was generated. Re-run `vertex report --dry-run` and review the updated draft before confirming.")
     expected_program_context_sha256 = draft_state.get("program_context_sha256")
-    if expected_program_context_sha256 is not None and (
-        getattr(bundle, "program_context", None) is None
-        or hash_jsonable(bundle.program_context) != expected_program_context_sha256
-    ):
-        raise ConfigError(
-            "Program context changed since the draft was generated. "
-            "Re-run `vertex report --dry-run` and review the updated draft before confirming."
-        )
+    if expected_program_context_sha256 is not None and (getattr(bundle, "program_context", None) is None or hash_jsonable(bundle.program_context) != expected_program_context_sha256): raise ConfigError("Program context changed since the draft was generated. Re-run `vertex report --dry-run` and review the updated draft before confirming.")
     if post_weekly_summary_card:
         _validate_weekly_summary_card_request(bundle=bundle, draft_state=draft_state)
     overrides_document = _load_confirm_overrides(
-        edition_name, issue_number, bundle, resolved_reports_root, **artifact_root_kwargs,
+        edition_name, issue_number, bundle, reports_root, **artifact_root_kwargs,
+        allow_missing=dry_run,
     )
+    return programs_root, reports_root, archive_root, bundle, draft_state, draft_manifest, overrides_document
+
+
+def _has_unresolved_override_risks(overrides_document: OverridesDocument) -> bool:
+    return any(
+        dimension.risk is None and not dimension.hide_from_scorecard
+        for scorecard in overrides_document.scorecards
+        for dimension in scorecard.dimensions
+    )
+
+def _confirm_issue_dry_run(
+    arguments: dict[str, Any],
+) -> ConfirmResult:
+    with database_read_snapshot():
+        return _confirm_issue_impl(**arguments)
+
+def _confirm_issue_impl(
+    edition_name: str,
+    issue_number: int,
+    dry_run: bool = False,
+    force: bool = False,
+    ack_forecast: bool = False,
+    ack_stale_approval: bool = False,
+    untrusted: bool = False,
+    untrusted_reason: str | None = None,
+    legacy_regex_extractor: bool = False,
+    post_weekly_summary_card: bool = False,
+    skip_ncfl: bool = False,
+    use_structured_runner: bool = False,
+    reports_root: Path | None = None,
+    archive_root: Path | None = None,
+    output_root: Path | None = None,
+    programs_root: Path | None = None,
+    _preflight: tuple[Path, Path, Path, Any, dict[str, Any], ConfirmDraftManifest, OverridesDocument] | None = None,
+) -> ConfirmResult:
+    preflight = _preflight or _load_confirm_preflight(
+        edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
+        programs_root=programs_root, post_weekly_summary_card=post_weekly_summary_card, dry_run=dry_run,
+    )
+    programs_root, resolved_reports_root, resolved_archive_root, bundle, draft_state, draft_manifest, overrides_document = preflight
+    editions_root = programs_root.parent / "editions"
+    artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
     artifacts = _build_confirm_artifacts(
         edition_name=edition_name,
         issue_number=issue_number,
@@ -424,6 +404,7 @@ def confirm_issue(
         archive_root=resolved_archive_root,
         programs_root=programs_root,
         draft_manifest=draft_manifest,
+        materialize_missing=not dry_run,
     )
 
     try:
@@ -444,8 +425,12 @@ def confirm_issue(
         calibration_record = None
         claim_extraction_warnings = (f"Claim tracker skipped: {exc}",)
 
+    unresolved_risks = sorted(dimension.name for scorecard in overrides_document.scorecards for dimension in scorecard.dimensions if dimension.risk is None and not dimension.hide_from_scorecard)
+    primary_qg_report = artifacts[0]
+    if unresolved_risks:
+        primary_qg_report = QualityGateReport(results=tuple(replace(result, passed=False, message=f"Missing risk levels for: {', '.join(unresolved_risks)}") if result.gate_id == "QG-8" else result for result in primary_qg_report.results))
     qg_report = combine_gate_reports(
-        artifacts[0],
+        primary_qg_report,
         _evaluate_claim_extraction_calibration_gate(calibration_record),
         _evaluate_claim_evidence_gate(extraction_result, items=artifacts[6].items),
     )
@@ -1022,6 +1007,7 @@ def _build_confirm_artifacts(
     programs_root: Path | None = None,
     *,
     draft_manifest: ConfirmDraftManifest | None = None,
+    materialize_missing: bool = True,
 ) -> tuple[QualityGateReport, tuple[str, ...], Snapshot, RunManifest, str, str, ReportData, tuple[WorkstreamData, ...], Any]:
     started_at = datetime.now(timezone.utc)
     programs_root = programs_root if programs_root is not None else _CONFIRM_PROGRAMS_ROOT
@@ -1647,6 +1633,7 @@ def _build_confirm_artifacts(
             draft_manifest.run_evidence_snapshot.effective_family_modes
             if draft_manifest.run_evidence_snapshot is not None else None
         ),
+        materialize_missing=materialize_missing,
     )
     qg_report = combine_gate_reports(qg_report, qg_program_fact_drift)
     if program_id is not None:

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.core._db import database_read_snapshot_path
 from src.core.jsonl_utils import append_jsonl_line, read_jsonl_records, validate_jsonl_row
 from src.core.ledger import candidate_sqlite_store as _sqls
 from src.core.ledger.event_types import validate_event_payload
@@ -134,16 +135,25 @@ def get_triaged_path(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) ->
     return get_candidate_dir(program_id, programs_root=programs_root) / "triaged.jsonl"
 
 
-def _get_candidate_db_dir(program_id: str, *, programs_root: Path) -> Path:
+def _get_candidate_db_dir(
+    program_id: str, *, programs_root: Path, materialize: bool = True
+) -> Path:
     """Return the SQLite db dir for ``program_id``, initializing + migrating from JSONL on first use."""
     db_dir = get_candidate_dir(program_id, programs_root=programs_root)
     db_path = _sqls.candidate_db_path(db_dir)
-    if not db_path.exists():
+    pending_path = get_pending_path(program_id, programs_root=programs_root)
+    triaged_path = get_triaged_path(program_id, programs_root=programs_root)
+    has_legacy_state = pending_path.exists() or triaged_path.exists()
+    snapshot_path = database_read_snapshot_path(db_path)
+    if snapshot_path != db_path:
+        db_dir = snapshot_path.parent
+        db_path = snapshot_path
+    if not db_path.exists() and (materialize or has_legacy_state):
         _sqls.init_candidate_db(db_dir)
         _sqls.migrate_jsonl_to_sqlite(
             db_dir,
-            pending_path=get_pending_path(program_id, programs_root=programs_root),
-            triaged_path=get_triaged_path(program_id, programs_root=programs_root),
+            pending_path=pending_path,
+            triaged_path=triaged_path,
         )
     return db_dir
 
@@ -233,8 +243,18 @@ def append_triage_decision(
 
 
 def load_pending_candidates(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> tuple[CandidateEvent, ...]:
-    db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root)
-    rows = _sqls.sqlite_load_candidates(db_dir)
+    rows = _load_authoritative_jsonl_records(
+        get_pending_path(program_id, programs_root=programs_root),
+        stem="pending",
+    )
+    if not rows:
+        db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root, materialize=False)
+        if _sqls.candidate_db_path(db_dir).exists():
+            rows = _sqls.sqlite_load_candidates(db_dir)
+    rows = sorted(
+        rows,
+        key=lambda row: (str(row.get("staged_at", "")), str(row.get("candidate_id", ""))),
+    )
     candidates: list[CandidateEvent] = []
     for row in rows:
         validate_jsonl_row(
@@ -264,13 +284,35 @@ def load_pending_candidates(program_id: str, *, programs_root: Path = PROGRAMS_R
 
 
 def load_triage_decisions(program_id: str, *, programs_root: Path = PROGRAMS_ROOT) -> tuple[CandidateDecisionRecord, ...]:
-    db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root)
-    rows = _sqls.sqlite_load_decisions(db_dir)
+    rows = _load_authoritative_jsonl_records(
+        get_triaged_path(program_id, programs_root=programs_root),
+        stem="triaged",
+    )
+    if not rows:
+        db_dir = _get_candidate_db_dir(program_id, programs_root=programs_root, materialize=False)
+        if _sqls.candidate_db_path(db_dir).exists():
+            rows = _sqls.sqlite_load_decisions(db_dir)
+    rows = sorted(
+        rows,
+        key=lambda row: (str(row.get("decided_at", "")), str(row.get("candidate_id", ""))),
+    )
     decisions: list[CandidateDecisionRecord] = []
     for row in rows:
         validate_jsonl_row(row, ("candidate_id", "kind", "decided_at", "triage_actor"), field_name="triage decision")
         decisions.append(_decision_from_record(row))
     return tuple(decisions)
+
+
+def _load_authoritative_jsonl_records(current_path: Path, *, stem: str) -> list[dict[str, Any]]:
+    from src.core.jsonl_utils import list_rotated_jsonl_paths
+
+    paths = list(list_rotated_jsonl_paths(current_path.parent / "rotated", stem=stem))
+    if current_path.exists():
+        paths.append(current_path)
+    rows: list[dict[str, Any]] = []
+    for path in paths:
+        rows.extend(read_jsonl_records(path))
+    return rows
 
 
 def active_candidates(

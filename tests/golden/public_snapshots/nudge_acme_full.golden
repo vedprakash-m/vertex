@@ -19,23 +19,23 @@ Full ADO Readiness - 2026-06-21
     1 items, 1 stale (>=2d), 1 ready
 
   > acme Priority
-    WI:110  Acme priority review  @review  Y Y Y N Y ?  2d  Y
+    WI:110  Acme priority review  @review  Y Y Y - Y ?  2d  Y
 
 === Section B: Release Readiness ===
     4 items, 2 stale (>=4d), 1 ready
 
   > Unclassified
-    WI:103  Acme release schedule  @schedule  N N Y N N ?  8d  N
-    WI:102  Acme release checklist  @checklist  Y N Y N N ?  7d  N
-    WI:101  Acme release validation  @release  Y Y Y N Y ?  1d  Y
+    WI:103  Acme release schedule  @schedule  N N Y - N ?  8d  N
+    WI:102  Acme release checklist  @checklist  Y N Y - N ?  7d  N
+    WI:101  Acme release validation  @release  Y Y Y - Y ?  1d  Y
     WI:104  Acme release dependency  @dependency  Y N Y Y Y ?  0d  N
 
 === Section C: Release Follow-up ===
     2 items, 1 stale (>=6d), 1 ready
 
   > Unclassified
-    WI:105  Acme follow-up testing  @testing  Y N Y N N ?  9d  N
-    WI:106  Acme follow-up documentation  @documentation  Y Y Y N Y ?  1d  Y
+    WI:105  Acme follow-up testing  @testing  Y N Y - N ?  9d  N
+    WI:106  Acme follow-up documentation  @documentation  Y Y Y - Y ?  1d  Y
 
 --===============NORMALIZED==
 Content-Type: text/html; charset="utf-8"
@@ -82,8 +82,7 @@ ont-weight:600; color:#111827;">Acme Hygiene | ADO Hygiene Report | 2026-06-2=
                 </tr>
                 <tr>
                   <td style=3D"padding:24px 0; font-size:14px; line-height:1.=
-6; color:#374151;">
-                    <!-- Call to action -->
+6; color:#374151;">                    <!-- Call to action -->
 <table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=3D"=
 0" style=3D"margin-bottom:16px;border-collapse:collapse;">
   <tr>
@@ -232,8 +231,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -339,8 +338,8 @@ w:ellipsis;white-space:nowrap;" title=3D"Acme release schedule">
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -369,8 +368,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -399,8 +398,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -533,8 +532,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
 2626;font-weight:600;">=E2=9C=97</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
@@ -563,8 +562,8 @@ A34A;font-weight:600;">=E2=9C=93</span></td>
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
-    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#DC=
-2626;font-weight:600;">=E2=9C=97</span></td>
+    <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=
+A3AF;">=E2=80=94</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#16=
 A34A;font-weight:600;">=E2=9C=93</span></td>
     <td style=3D"padding:3px 6px;text-align:center;"><span style=3D"color:#9C=

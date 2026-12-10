@@ -25,10 +25,11 @@ materiality rule = one function + one YAML id. NEVER expression strings.
 from __future__ import annotations
 
 import functools
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import yaml
 
@@ -424,6 +425,86 @@ _CONFIRM_LOOP_REVIEW_STATES: frozenset[str] = frozenset({
     "approved",
     "human_confirmed",
 })
+
+
+EXEC_SUMMARY_MIN_TRUTH = TruthLevel.HUMAN_CONFIRMED
+EXEC_SUMMARY_NO_CONFIRMED_FACTS = "No confirmed facts available for this summary period."
+_EXEC_SUMMARY_TRUTH_RANK = {
+    TruthLevel.RAW_OBSERVED: 0,
+    TruthLevel.SOURCE_VALIDATED: 1,
+    TruthLevel.CORROBORATED: 2,
+    TruthLevel.HUMAN_CONFIRMED: 3,
+    TruthLevel.GOVERNANCE_LOCKED: 4,
+}
+
+
+def exec_summary_corpus_filter(
+    corpus: Iterable[Any] | None,
+    *,
+    fallback: bool = False,
+) -> tuple[Any, ...] | str:
+    """Return only facts confirmed by human/governance truth for exec summaries."""
+    filtered: list[Any] = []
+    for fact in corpus or tuple():
+        level = getattr(fact, "truth_level", None)
+        if isinstance(level, dict):
+            level = level.get("truth_level")
+        if level is None and isinstance(fact, dict):
+            level = fact.get("truth_level")
+        if isinstance(level, str):
+            try:
+                level = TruthLevel(level.strip().lower())
+            except ValueError:
+                level = None
+        if isinstance(level, TruthLevel):
+            rank = _EXEC_SUMMARY_TRUTH_RANK.get(level, -1)
+            if rank >= _EXEC_SUMMARY_TRUTH_RANK[EXEC_SUMMARY_MIN_TRUTH]:
+                filtered.append(fact)
+    if fallback:
+        return tuple(filtered) if filtered else EXEC_SUMMARY_NO_CONFIRMED_FACTS
+    return tuple(filtered)
+
+
+def exec_summary_confirmed_facts(reality: Any | None) -> tuple[Any, ...]:
+    if reality is None:
+        return ()
+    corpus: list[Any] = []
+    for family in ("risks", "decisions", "assumptions", "milestones", "dependencies"):
+        accessor = getattr(reality, family, None)
+        if callable(accessor):
+            corpus.extend(accessor())
+    filtered = exec_summary_corpus_filter(corpus)
+    return filtered if isinstance(filtered, tuple) else ()
+
+
+def exec_summary_confirmed_work_item_ids(corpus: Iterable[Any]) -> frozenset[int]:
+    work_item_ids: set[int] = set()
+    for fact in corpus:
+        record = getattr(fact, "record", fact)
+        if isinstance(record, dict):
+            linked_ids = record.get("linked_work_item_ids") or record.get("work_item_ids") or ()
+            entity_refs = record.get("entity_refs") or ()
+        else:
+            linked_ids = (
+                getattr(record, "linked_work_item_ids", None)
+                or getattr(record, "work_item_ids", None)
+                or ()
+            )
+            entity_refs = getattr(record, "entity_refs", ()) or ()
+        for value in linked_ids:
+            try:
+                work_item_ids.add(int(value))
+            except (TypeError, ValueError):
+                continue
+        for ref in entity_refs:
+            match = re.fullmatch(
+                r"(?:(?:ado|wi|workitem):|work_item:ado-|#)?(\d+)",
+                str(ref),
+                flags=re.IGNORECASE,
+            )
+            if match is not None:
+                work_item_ids.add(int(match.group(1)))
+    return frozenset(work_item_ids)
 
 
 def derive_truth_level(

@@ -12,7 +12,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from src.core.chapter_contract_loader import ChapterContract, load_chapter_contract, load_chapter_contract_for_edition
 from src.core.chart_policy import parse_chart_blocks_publish, parse_chart_cache_ttl
-from src.core.exceptions import ConfigError, PersonaSchemaError
+from src.core.communication_budget import communication_budget_policy_from_edition
+from src.core.exceptions import ConfigError, PersonaSchemaError, StateError
 from src.core.kusto_result_limits import KustoResultLimits, parse_kusto_result_limits
 from src.core.models import EditionType
 from src.core.persona_models import (
@@ -1466,25 +1467,15 @@ def _parse_report_config(raw_config: dict[str, Any]) -> ReportConfig:
     offline = m365.get("offline", {}) if isinstance(m365, dict) else {}
     archive = raw_config["archive"]
     logging = raw_config.get("logging", {})
-    communication_budget = raw_config.get("communication_budget", {})
-    if not isinstance(communication_budget, dict):
-        raise ConfigError("communication_budget must be a mapping in config.yaml")
-    communication_max_asks = communication_budget.get(
-        "max_asks", communication_budget.get("max_material_asks", 5)
-    )
-    communication_cooldown_days = communication_budget.get("cooldown_days")
-    if (
-        isinstance(communication_max_asks, bool)
-        or not isinstance(communication_max_asks, int)
-        or communication_max_asks < 0
-    ):
-        raise ConfigError("communication_budget.max_asks must be a non-negative integer")
-    if communication_cooldown_days is not None and (
-        isinstance(communication_cooldown_days, bool)
-        or not isinstance(communication_cooldown_days, int)
-        or communication_cooldown_days < 0
-    ):
-        raise ConfigError("communication_budget.cooldown_days must be a non-negative integer")
+    try:
+        communication_policy = communication_budget_policy_from_edition(
+            raw_config,
+            default_cooldown_days=7,
+        )
+    except StateError as error:
+        raise ConfigError(str(error)) from error
+    communication_max_asks = communication_policy.max_asks
+    communication_cooldown_days = communication_policy.cooldown_days
     resolved_ado_timeout_seconds = int(raw_config.get("ado_fetch_timeout_seconds") or ado.get("api_timeout_seconds") or 45)
     layout_mode = _parse_layout_mode(raw_config.get("layout_mode"))
     cadence_note = _parse_cadence_note(raw_config.get("cadence_note"))
@@ -1587,6 +1578,24 @@ def _parse_report_config(raw_config: dict[str, Any]) -> ReportConfig:
                     reference_url=query.get("reference_url"),
                     chart_blocks_publish=parse_chart_blocks_publish(query.get("chart_blocks_publish", False)),
                     chart_cache_ttl_hours=parse_chart_cache_ttl(query.get("chart_cache_ttl_hours", 26)),
+                    chart_renderer_id=query.get("chart_renderer_id"),
+                    chart_config=query.get("chart_config"),
+                    attachment_target=(
+                        query["attachment"].get("target")
+                        if isinstance(query.get("attachment"), dict)
+                        else None
+                    ),
+                    attachment_position=(
+                        query["attachment"].get("position", "after")
+                        if isinstance(query.get("attachment"), dict)
+                        else "after"
+                    ),
+                    attachment_fallback=(
+                        query["attachment"].get("fallback", "standalone")
+                        if isinstance(query.get("attachment"), dict)
+                        else "standalone"
+                    ),
+                    fallback_on_empty_rows=bool(query.get("fallback_on_empty_rows", False)),
                     result_limits=parse_kusto_result_limits(query.get("result_limits")),
                     expected_cardinality=str(query.get("expected_cardinality", "zero_ok")),
                     kpi_chart=bool(query.get("kpi_chart", False)),

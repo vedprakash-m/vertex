@@ -136,3 +136,41 @@ def test_root_whitelist_is_superset_of_runtime_legacy_names() -> None:
     filename so they are not flagged as clutter during the transition window."""
     assert RUNTIME_FILENAMES.issubset(ROOT_WHITELIST)
     assert ROOT_WHITELIST == ROOT_ENTRY_NAMES | RUNTIME_FILENAMES
+
+
+def test_root_whitelist_registers_known_program_owned_entries() -> None:
+    known_entries = {
+        "ado_field_map.yaml",
+        "alias_map.yaml",
+        "audience_scopes.yaml",
+        "chart_cache",
+        "context_proposals",
+        "entity_binding_corrections.yaml",
+        "escalation_state.json",
+        "fact_lineage_waivers.yaml",
+        "fact_store_parity_log.jsonl",
+        "fact_store_quarantine.jsonl",
+        "freshness_policy.yaml",
+        "investigations",
+        "kb",
+        "nudge_state.json",
+        "owner_packs",
+        "platform_state.yaml",
+        "reality",
+        "reviews",
+        "rev_cache",
+        "rev_ics_inbox",
+        "rev_inbox",
+        "sender_allowlist.yaml",
+        "signals",
+        "source_authority.yaml",
+        "source_intent_decisions.jsonl",
+        "_quality",
+        "_rev",
+        "README.md",
+        "_build",
+        "policies",
+    }
+
+    assert len(known_entries) >= 14
+    assert known_entries <= ROOT_ENTRY_NAMES

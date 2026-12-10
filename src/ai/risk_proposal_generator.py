@@ -17,6 +17,7 @@ from typing import Any
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
+from src.ai.grounding import grounding_evidence_from_refs
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
@@ -291,14 +292,54 @@ def _parse_proposal(
     raw: dict[str, Any], *, request: RiskProposalRequest, ai_run_id: str
 ) -> RiskProposal | None:
     try:
+        allowed_items = grounding_evidence_from_refs(
+            (
+                *request.evidence_refs,
+                request.candidate_title,
+                request.candidate_description,
+            ),
+            (
+                *request.evidence_texts,
+                request.candidate_title,
+                request.candidate_description,
+            ),
+        )
         causal_title_raw = str(raw.get("causal_title", "")).strip()
-        causal_title = process_generated_text(causal_title_raw).text if causal_title_raw else ""
+        causal_title = (
+            process_generated_text(
+                causal_title_raw,
+                allowed_items=allowed_items,
+            ).text
+            if causal_title_raw
+            else ""
+        )
         why_it_matters_raw = str(raw.get("why_it_matters", "")).strip()
-        why_it_matters = process_generated_text(why_it_matters_raw).text if why_it_matters_raw else ""
+        why_it_matters = (
+            process_generated_text(
+                why_it_matters_raw,
+                allowed_items=allowed_items,
+            ).text
+            if why_it_matters_raw
+            else ""
+        )
         mitigation_raw = str(raw.get("mitigation", "")).strip()
-        mitigation = process_generated_text(mitigation_raw).text if mitigation_raw else ""
+        mitigation = (
+            process_generated_text(
+                mitigation_raw,
+                allowed_items=allowed_items,
+            ).text
+            if mitigation_raw
+            else ""
+        )
         fallback_raw = str(raw.get("fallback", "")).strip()
-        fallback = process_generated_text(fallback_raw).text if fallback_raw else ""
+        fallback = (
+            process_generated_text(
+                fallback_raw,
+                allowed_items=allowed_items,
+            ).text
+            if fallback_raw
+            else ""
+        )
     except AIPipelineError:
         return None
 

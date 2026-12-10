@@ -31,16 +31,16 @@ def test_workstream_synthesis_snapshot(update_golden: bool, tmp_path: Path) -> N
         client=_FakeAIClient(
             json.dumps(
                 {
-                    "overall_assessment": "Networking remains the gating lane until servicing validation closes.",
+                    "overall_assessment": "Networking remains the gating lane until servicing validation closes [#1234].",
                     "proposed_risk": "high",
                     "confidence": "medium",
                     "key_findings": [
-                        "Target date slipped twice within one week.",
-                        "No confirming recovery signal is present.",
+                        "Target date slipped twice within one week [#1234].",
+                        "No confirming recovery signal is present [#1234].",
                     ],
                     "evidence_refs": ["sig-1", "sig-2"],
-                    "open_questions": ["Who owns the servicing validation exit criteria?"],
-                    "recommended_actions": ["Lock the servicing validation owner and date."],
+                    "open_questions": ["Who owns the servicing validation exit criteria [#1234]?"],
+                    "recommended_actions": ["Lock the servicing validation owner and date [#1234]."],
                 }
             )
         )

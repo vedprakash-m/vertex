@@ -813,7 +813,7 @@ def _seed_primary_risk_divergence(
     recorded_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     store = ProgramFactStore(
         program_id,
-        db_root=programs_root.parent,
+        db_root=programs_root.parent / "vertex-db",
     )
     for risk in primary_risks:
         entity_refs = (f"RISK:{risk.id}",)

@@ -7,6 +7,7 @@ from typing import Any, cast
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
+from src.ai.grounding import GroundingInput, grounding_evidence_from_refs
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
 from src.core.edition_resolver import PROGRAMS_ROOT
@@ -130,6 +131,13 @@ class WorkstreamSynthesizer:
                 cast(dict[str, object], raw),
                 workstream_id=workstream.id,
                 valid_signal_ids=valid_signal_ids,
+                allowed_items=_synthesis_grounding(
+                    signals=signals,
+                    drift_patterns=drift_patterns,
+                    open_risks=open_risks,
+                    open_actions=open_actions,
+                    contradictions=contradictions,
+                ),
             )
             return SynthesizedProposalDraft(synthesis=synthesis, prompt_version=PROMPT_VERSION)
 
@@ -246,22 +254,38 @@ def _parse_synthesis_payload(
     *,
     workstream_id: str,
     valid_signal_ids: tuple[str, ...],
+    allowed_items: tuple[GroundingInput, ...],
 ) -> WorkstreamSynthesis:
     if not isinstance(payload, dict):
         raise SynthesizerError("Workstream synthesis returned a non-object payload.")
 
-    overall_assessment = _sanitize_text(_require_string(payload, "overall_assessment"), field_name="overall_assessment")
+    overall_assessment = _sanitize_text(
+        _require_string(payload, "overall_assessment"),
+        field_name="overall_assessment",
+        allowed_items=allowed_items,
+    )
     if len(overall_assessment.split()) > 200:
         raise SynthesizerError("overall_assessment must be 200 words or fewer.")
 
-    key_findings = _sanitize_list(_require_field(payload, "key_findings"), field_name="key_findings", max_items=5)
+    key_findings = _sanitize_list(
+        _require_field(payload, "key_findings"),
+        field_name="key_findings",
+        max_items=5,
+        allowed_items=allowed_items,
+    )
     evidence_refs = _string_list(_require_field(payload, "evidence_refs"), field_name="evidence_refs")
     _validate_evidence_refs(evidence_refs, valid_signal_ids=valid_signal_ids)
-    open_questions = _sanitize_list(_require_field(payload, "open_questions"), field_name="open_questions", max_items=5)
+    open_questions = _sanitize_list(
+        _require_field(payload, "open_questions"),
+        field_name="open_questions",
+        max_items=5,
+        allowed_items=allowed_items,
+    )
     recommended_actions = _sanitize_list(
         _require_field(payload, "recommended_actions"),
         field_name="recommended_actions",
         max_items=3,
+        allowed_items=allowed_items,
     )
 
     if key_findings and not evidence_refs:
@@ -290,9 +314,60 @@ def _parse_synthesis_payload(
     )
 
 
-def _sanitize_text(value: str, *, field_name: str) -> str:
+def _synthesis_grounding(
+    *,
+    signals: tuple[Signal, ...],
+    drift_patterns: tuple[DriftPattern, ...],
+    open_risks: tuple[RiskEntry, ...],
+    open_actions: tuple[ActionItem, ...],
+    contradictions: tuple[ContradictionPacket, ...],
+) -> tuple[GroundingInput, ...]:
+    refs: list[str] = []
+    texts: list[str] = []
+    for signal in signals:
+        refs.extend((*signal.entity_refs, signal.text))
+        texts.extend((signal.text,) * (len(signal.entity_refs) + 1))
+    for pattern in drift_patterns:
+        refs.extend((f"WI:{pattern.work_item_id}", pattern.detail))
+        texts.extend((pattern.detail, pattern.detail))
+    for risk in open_risks:
+        text = f"{risk.title}: {risk.description}"
+        risk_refs = (
+            *(f"WI:{item_id}" for item_id in risk.linked_work_item_ids),
+            *risk.entity_refs,
+            *risk.source_signal_ids,
+            text,
+        )
+        refs.extend(risk_refs)
+        texts.extend((text,) * len(risk_refs))
+    for action in open_actions:
+        action_refs = (
+            *(f"WI:{item_id}" for item_id in action.linked_work_item_ids),
+            action.source_signal_id or "",
+            action.text,
+        )
+        refs.extend(action_refs)
+        texts.extend((action.text,) * len(action_refs))
+    for packet in contradictions:
+        for contradiction in packet.contradictions:
+            contradiction_refs = (
+                f"WI:{packet.work_item_id}",
+                *contradiction.evidence_refs,
+                contradiction.summary,
+            )
+            refs.extend(contradiction_refs)
+            texts.extend((contradiction.summary,) * len(contradiction_refs))
+    return grounding_evidence_from_refs(refs, texts)
+
+
+def _sanitize_text(
+    value: str,
+    *,
+    field_name: str,
+    allowed_items: tuple[GroundingInput, ...],
+) -> str:
     try:
-        processed = process_generated_text(value)
+        processed = process_generated_text(value, allowed_items=allowed_items)
     except AIPipelineError as error:
         raise SynthesizerError(f"{field_name} failed the AI safety pipeline: {error}") from error
     normalized = processed.text.strip()
@@ -301,11 +376,24 @@ def _sanitize_text(value: str, *, field_name: str) -> str:
     return normalized
 
 
-def _sanitize_list(value: object, *, field_name: str, max_items: int) -> tuple[str, ...]:
+def _sanitize_list(
+    value: object,
+    *,
+    field_name: str,
+    max_items: int,
+    allowed_items: tuple[GroundingInput, ...],
+) -> tuple[str, ...]:
     items = _string_list(value, field_name=field_name)
     if len(items) > max_items:
         raise SynthesizerError(f"{field_name} supports at most {max_items} entries.")
-    return tuple(_sanitize_text(item, field_name=field_name) for item in items)
+    return tuple(
+        _sanitize_text(
+            item,
+            field_name=field_name,
+            allowed_items=allowed_items,
+        )
+        for item in items
+    )
 
 
 def _string_list(value: object, *, field_name: str) -> tuple[str, ...]:

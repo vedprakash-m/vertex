@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Any
 import yaml
 
 from src.commands.doctor_checks.models import DoctorCheck, DoctorReport, directory_size, format_bytes
+from src.core._db import open_program_db
 from src.core.metric_registry import load_metric_definition_map
 from src.commands.gather_pipeline.lifecycle_policy import load_gather_runtime_policy
 from src.core.tag_hygiene import (
@@ -44,6 +44,7 @@ from src.ai.edit_learner import get_edit_patterns_path
 from src.core.action_tracker import get_actions_path
 from src.core.ai_proposal_store import (
     AI_PROPOSAL_TTL_DAYS,
+    expire_stale_ai_proposals,
     get_ai_proposals_path,
     load_ai_proposals,
     oldest_pending_proposal_age_days,
@@ -557,17 +558,16 @@ def _stray_fact_store_database_check(
     nondefault workspace still reports the home fallback's existence, but
     does not open that ambient database; its row count remains unknown.
     """
+    from src.core.quality_gates.state_authority import find_stray_fact_store_databases
+
     canonical_path = get_program_reality_db_path(program_id, db_root=db_root, programs_root=programs_root)
-    candidate_paths: dict[str, Path] = {
-        "home_fallback": Path.home() / ".vertex" / program_id / "vertex.sqlite3",
-        "programs_root_relative": programs_root / program_id / "vertex.sqlite3",
-    }
+    candidate_paths = find_stray_fact_store_databases(
+        program_id,
+        programs_root=programs_root,
+        db_root=db_root,
+    )
     stray: dict[str, dict[str, object]] = {}
     for label, candidate_path in candidate_paths.items():
-        if candidate_path == canonical_path:
-            continue
-        if not candidate_path.exists():
-            continue
         stray[label] = {
             "path": str(candidate_path),
             "row_count": (
@@ -1084,7 +1084,7 @@ def _count_fact_store_rows(db_path: Path) -> int:
     if not db_path.exists():
         return 0
     try:
-        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)) as connection, connection:
+        with open_program_db(db_path, read_only=True) as connection:
             table_row = connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'program_fact_revisions'",
             ).fetchone()
@@ -1097,6 +1097,8 @@ def _count_fact_store_rows(db_path: Path) -> int:
 
 
 def _fact_store_authority_check(program_id: str, *, programs_root: Path) -> DoctorCheck:
+    from src.core.fact_sor_state import get_fact_sor_state_path
+
     sor_mode = resolve_fact_sor_mode(program_id=program_id, programs_root=programs_root)
     legacy_mutable_paths = tuple(
         path
@@ -1127,6 +1129,7 @@ def _fact_store_authority_check(program_id: str, *, programs_root: Path) -> Doct
             "program_id": program_id,
             "shadow_write_retention": shadow_write_retention,
             "sor_mode": sor_mode,
+            "state_path": str(get_fact_sor_state_path(program_id, programs_root=programs_root)),
         },
     )
 
@@ -1142,7 +1145,7 @@ def _sqlite_storage_check(
     location_warning = expected_location is not None and not _path_is_within(db_path, expected_location)
 
     try:
-        with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as connection, connection:
+        with open_program_db(db_path, read_only=True) as connection:
             journal_mode_row = connection.execute("PRAGMA journal_mode").fetchone()
             journal_mode = str(journal_mode_row[0]).lower() if journal_mode_row else "unknown"
             integrity_rows = connection.execute("PRAGMA integrity_check").fetchall()
@@ -1289,6 +1292,79 @@ def _ai_proposal_queue_check(program_id: str, *, programs_root: Path) -> DoctorC
             "program_id": program_id,
         },
     )
+
+
+def run_ai_proposals_doctor(
+    *,
+    program_id: str,
+    fix: bool,
+    programs_root: Path,
+    now: datetime | None = None,
+) -> DoctorReport:
+    current_time = now or datetime.now(timezone.utc)
+    cutoff = current_time - timedelta(days=AI_PROPOSAL_TTL_DAYS)
+    pending = tuple(
+        load_ai_proposals(
+            program_id,
+            status=AIProposalStatus.PENDING,
+            programs_root=programs_root,
+        )
+    )
+    expired_ids = tuple(
+        proposal.id for proposal in pending if proposal.created_at < cutoff
+    )
+    expired = (
+        expire_stale_ai_proposals(
+            program_id,
+            resolved_at=current_time,
+            programs_root=programs_root,
+        )
+        if fix
+        else ()
+    )
+    pruned_ids = tuple(proposal.id for proposal in expired)
+    remaining = tuple(
+        load_ai_proposals(
+            program_id,
+            status=AIProposalStatus.PENDING,
+            programs_root=programs_root,
+        )
+    )
+    if expired_ids and not fix:
+        check = DoctorCheck(
+            "AI Proposal Queue",
+            "warn",
+            (
+                f"{len(expired_ids)} pending AI proposal(s) exceeded the "
+                f"{AI_PROPOSAL_TTL_DAYS}-day TTL: {', '.join(expired_ids)}. "
+                "Rerun with --fix to expire them."
+            ),
+            metadata={
+                "program_id": program_id,
+                "expired_ids": list(expired_ids),
+                "pending_count": len(remaining),
+                "ttl_days": AI_PROPOSAL_TTL_DAYS,
+            },
+        )
+    else:
+        check = DoctorCheck(
+            "AI Proposal Queue",
+            "ok",
+            (
+                f"Expired {len(pruned_ids)} stale AI proposal(s); "
+                f"{len(remaining)} pending."
+                if fix and pruned_ids
+                else f"{len(remaining)} pending AI proposal(s); no stale proposals found."
+            ),
+            metadata={
+                "program_id": program_id,
+                "expired_ids": list(expired_ids),
+                "pruned_ids": list(pruned_ids),
+                "pending_count": len(remaining),
+                "ttl_days": AI_PROPOSAL_TTL_DAYS,
+            },
+        )
+    return DoctorReport(edition=program_id, checks=(check,))
 
 
 def _path_is_within(path: Path, root: Path) -> bool:

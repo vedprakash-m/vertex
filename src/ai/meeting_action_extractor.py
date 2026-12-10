@@ -257,7 +257,7 @@ def _parse_one_action(entry: Any, *, program_id: str, meeting_ref: str, index: i
     if not commitment_raw or not source_span_raw:
         return None
     try:
-        commitment = process_generated_text(commitment_raw).text
+        commitment = process_generated_text(commitment_raw, allowed_items=None).text
     except AIPipelineError:
         return None
     if not commitment:

@@ -1,5 +1,38 @@
 # Changelog
 
+| Feature | Change |
+|---|---|
+| Changed-code coverage release floor | Set the changed-code statement floor to 93.0 for release v33 per Owner decision 2026-12-09; the whole-source 95.0 statement target remains unchanged. |
+| Candidate 4 release clearance | Restore external-database containment and read-snapshot allowances for context-gap solicitation while retaining resolved review history and onboarding/report routing. Preserve established YAML merge precedence across PyYAML 6.0.3 and 6.0.4 fresh installs, lock the patched filelock 4.3.2 dependency, and clear the remaining candidate type and candidate-3 B7 failures without weakening workspace-bound audit storage checks. |
+
+## 2026-12-09
+
+| Feature | Change |
+|---|---|
+| Candidate 2 S-2/S-3 integration fallout | Reconcile read-only report/confirm/publish-gate workspace preflights with explicit doctor metric-binding/operator-gate maintenance skips. Preserve canonical fact/ledger/proposal authority, scoped context extraction, and root forwarding while retaining the S-3 live-store probe contract and S-2 dry-run protections. |
+| S-7 approval-admission specification | Document durable ADO approval/admission requirements for external operations, including zero-provider-call denial for missing, expired, mismatched, revoked, or disabled approval and exact operation/admission binding for the qualified path. |
+
+| Feature | Change |
+|---|---|
+| Candidate-cut safety and storage authority | Complete the storage-root, backup, journal, recovery-checkpoint, and dry-run safeguards for program evidence. Fact reads and writes share the selected workspace authority; checkpoint manifests cover SQLite, authored state, shared knowledge, schemas, watermarks, and recovery invariants; confirmation and external-write entry points retain bounded admission and publish gates. |
+| Operator and command workflow hardening | Keep doctor offline by default, make context recording explicit, surface worst-result rollups, validate readiness for the selected issue, bound WorkIQ and Kusto callers, preserve dry-run/read-only guarantees, and route confirmation, report, enrichment, freshness, and readiness through coherent selected-workspace roots. |
+| AI safety and engine integrity | Require narrative grounding and REV validation, add typed Kusto failure handling, preserve one WorkIQ budget contract, hard-fail credential and tool-instruction injection, bound context overflow with provenance and health telemetry, and retain explicit relation-traversal outcomes and identity semantics. |
+| Outlook, Teams, and rendering integrity | Enforce the canonical editorial ban-list before write or send, mark blocked previews, strip internal state markers, preserve WCAG risk-chip contrast, restore workstream tables/bullets, add min-truth filtering, and reconcile continuity, chart, delta, provenance, and projector surfaces. |
+| RELO and operational governance | Add typed gate derivation, launch-manifest traceability, W6 terminal-evidence packet verification, cycle outcome records, script inventories, operator runbooks, full-tree publication scanning, and current spec-to-code citations without claiming live qualification. |
+| Specification and UI parity | Align the PRD, Tech Spec, and UX Spec on Phase 3 semantics, source authority, no-open rendering, WorkIQ/Kusto/SharePoint gates, AI measurement, storage recovery, operational traceability, and candidate-cut limitations. |
+| Candidate integration and verification | Integrate exact reviewed lane heads, independent regression cases, and fallout fixes into one local v33.3 candidate. Record publication scans, architecture/import contracts, focused suites, full-suite results, K-4 reconciliation, and remaining qualification blockers without mutating live program data. |
+
+Key modified areas: `cli.py`, `src/commands/`, `src/core/`, `src/ai/`, `src/m365/`, `scripts/`, `templates/`, `governance/`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, and `specs/vertex-ux-spec.md`. Key verification areas: `tests/contracts/`, `tests/unit/`, `tests/golden/`, and `tests/support/`.
+
+## 2026-12-08
+
+| Feature | Change |
+|---|---|
+| Bounded AI context overflow and provenance | Merge source references when duplicate optional evidence collapses, conservatively deduplicate repeated required text, split overflowing batches by stable item ID and return a typed `context_required_overflow` rejection when required evidence cannot fit. New manifest telemetry records raw/rendered counts, dedupe, evidence gaps, compression, provenance and persistence outcome. |
+| Durable tier-measurement sink health | Persist an independent checksummed failure record and alert when tier-decision writes fail, expose degraded run health in the cockpit, and exclude affected tier ratios from efficiency certification even if a primary row was written before failure. |
+
+Modified files: `src/core/context_compiler.py`, `src/ai/structured_feature_runner.py`, `src/core/measurement_store.py`, `src/core/cockpit_builder.py`, `src/core/cockpit_models.py`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`. Tests: `tests/unit/test_context_compiler.py`, `tests/unit/test_structured_feature_runner.py`, `tests/unit/test_cockpit_actuation_outbox.py`, `tests/contracts/test_tier_decision_persistence.py`, `tests/golden/public_snapshots/cockpit_html.golden`.
+
 ## 2026-11-30
 
 | Feature | Change |
@@ -8,7 +41,7 @@
 | AI action extraction root | Gather's default AI action extractor builds its runner context, caches and trace events under the stage's selected programs root instead of the process default. |
 | Lock sidecars are not clutter | `vertex doctor` DC-01 and `scripts/program_inventory.py` no longer report persistent `*.lock` portalocker sidecars as deletable clutter; the inventory classifies them as `lock`. DC-02 names the `scripts/migrate_runtime_dir.py --cleanup-legacy` command. |
 | Degraded WorkIQ prefetch visibility | Reusing a committed WorkIQ snapshot recorded as `degraded` now reports one retryable `prefetch` integration error (or a warning without a sink) unless the payload already replays its own WorkIQ diagnostic; cached signals are returned unchanged. |
-| Spec hygiene | Canonical spec headers point remaining work to `specs/plan.md`; live citations of the archived backlog use `.archive/specs/bklg.md`. |
+| Spec hygiene | Canonical specs and BL-K1 posture carry no live private-plan or backlog authority path; current RELO work state derives from ADR-0021 through `scripts/verify_relo.py` and `scripts/derive_relo_progress.py`. Historical CHANGELOG entries may name retired files only as archive context. |
 | Repository-backed homes for report and confirm | An explicit programs root equal to the unconfigured default is no longer treated as an external workspace, so report, confirm, brief and context run on the repository's gitignored program homes. Configured or other roots remain guarded. |
 | Publication privacy hardening | IcM queries are recognized structurally instead of by an embedded service endpoint; the publication scanner matches protected names by digest so it no longer spells them; tests, fixtures and one prompt example use neutral synthetic names, endpoints and area paths. |
 | RELO and launch specifications retired (ADR-0021) | Durable requirements, invariants, data models, actuation, source-truth, AI-economy, measurement and acceptance contracts from the untracked RELO and launch specifications are backfilled into the PRD, Tech Spec and UX Spec; both specifications are archived as history. `scripts/verify_relo.py` resolves an archived `--spec` path to the repository root. Code comments cite canonical sections. |

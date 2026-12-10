@@ -317,8 +317,12 @@ def _determine_source_visibility(
 def _compute_lineage_coverage(program_id: str, *, programs_root: Path) -> tuple[int, int, float | None]:
     """Return (numerator, denominator, coverage) from the live accepted fact snapshot."""
     try:
+        from src.core.fact_db_root import _resolve_fact_db_root  # lazy; Zone A ok
         from src.core.program_fact_store import ProgramFactStore  # lazy; Zone A ok
-        store = ProgramFactStore(program_id, db_root=programs_root.parent if programs_root.name == "programs" else programs_root)
+        store = ProgramFactStore(
+            program_id,
+            db_root=_resolve_fact_db_root(programs_root),
+        )
         snapshot = store.snapshot()
         facts = snapshot.facts
     except Exception as exc:

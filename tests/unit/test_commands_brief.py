@@ -23,6 +23,7 @@ from src.core.analytics_store import replace_contradiction_state
 from src.core.brief_intervention_store import BriefInterventionStatus, append_brief_intervention_resolution, load_brief_intervention_resolutions
 from src.core.catchup_scan import WatchPollResult
 from src.core.catchup_state_store import CatchupState, write_catchup_state
+from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.claim_tracker import append_claim_entry, append_decision_ask, load_open_decision_asks
 from src.core.feedback.calibration_router import write_forecast_calibration
 from src.core.feedback.salience_modeler import refresh_author_salience
@@ -36,6 +37,14 @@ from tests.support.report_test_setup import stage_v2_report_workspace
 import pytest
 
 runner = CliRunner()
+EMPTY_EDITORIAL_RULES = EditorialRules(
+    schema_version="1.0",
+    stale_warn_days=14,
+    stale_block_days=30,
+    banned_phrases=(),
+    banned_openings=(),
+    verbosity=VerbositySettings(None, None, None, None, None),
+)
 
 @pytest.mark.parametrize("field", ["now_lines", "watch_lines", "staged_lines", "reference_lines", "program_narrative_lines"])
 @pytest.mark.parametrize("content", ["Progress caused by SECRET-SYNTHETIC-CONTENT", "This week SECRET-SYNTHETIC-CONTENT", "SEM0100 SECRET-SYNTHETIC-CONTENT"])
@@ -811,6 +820,9 @@ def test_brief_command_approve_decision_ask_nudge_applies_and_renders_updated_br
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),
@@ -877,6 +889,9 @@ def test_brief_command_approve_incident_linked_decision_ask_nudge_carries_incide
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),
@@ -932,6 +947,9 @@ def test_brief_command_approve_incident_linked_decision_ask_nudge_records_incide
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root=None, *, editions_root=None, programs_root=None: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),

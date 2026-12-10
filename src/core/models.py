@@ -122,7 +122,7 @@ class ChildWorkItem:
     risk_assessment_comment: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class WorkItem:
     id: int
     type: str
@@ -371,6 +371,7 @@ class SnapshotItem:
     target_date: date | None
     risk_level: RiskLevel
     tags: list[str]
+    changed_date: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

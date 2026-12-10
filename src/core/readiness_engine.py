@@ -149,6 +149,7 @@ class ReadinessSnapshot:
 @dataclass(frozen=True, slots=True)
 class ReadinessSnapshotLoadResult:
     snapshot: ReadinessSnapshot | None
+    snapshot_path: Path
     warnings: tuple[str, ...] = ()
 
 
@@ -333,6 +334,7 @@ def load_readiness_snapshot(
     if not path.exists():
         return ReadinessSnapshotLoadResult(
             snapshot=None,
+            snapshot_path=path,
             warnings=(f"Readiness snapshot is missing for program '{program_id}'. Run `vertex readiness fetch --program {program_id}`.",),
         )
 
@@ -341,6 +343,7 @@ def load_readiness_snapshot(
     if schema_version.split(".", 1)[0] != "1":
         return ReadinessSnapshotLoadResult(
             snapshot=None,
+            snapshot_path=path,
             warnings=(f"Readiness snapshot schema_version {schema_version!r} is unsupported for program '{program_id}'.",),
         )
 
@@ -348,6 +351,7 @@ def load_readiness_snapshot(
     if not isinstance(raw_dimensions, dict):
         return ReadinessSnapshotLoadResult(
             snapshot=None,
+            snapshot_path=path,
             warnings=(f"Readiness snapshot for program '{program_id}' is unreadable: dimensions payload is missing.",),
         )
 
@@ -355,6 +359,7 @@ def load_readiness_snapshot(
     if stored_hash is None:
         return ReadinessSnapshotLoadResult(
             snapshot=None,
+            snapshot_path=path,
             warnings=(f"Readiness snapshot for program '{program_id}' is missing content_sha256.",),
         )
 
@@ -362,6 +367,7 @@ def load_readiness_snapshot(
     if calculated_hash != stored_hash:
         return ReadinessSnapshotLoadResult(
             snapshot=None,
+            snapshot_path=path,
             warnings=(
                 f"Readiness snapshot hash mismatch for program '{program_id}'. The snapshot may have been tampered with; rerun `vertex readiness fetch --program {program_id}`.",
             ),
@@ -379,6 +385,7 @@ def load_readiness_snapshot(
             content_sha256=stored_hash,
             dimensions=dimensions,
         ),
+        snapshot_path=path,
         warnings=(),
     )
 

@@ -6,9 +6,10 @@ pure-Python fallback" -- found unimplemented while diagnosing a real
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
-from src.core.yaml_utils import fast_safe_load
+from src.core.yaml_utils import UniqueKeySafeLoader, fast_safe_load
 
 
 def test_fast_safe_load_parses_a_mapping() -> None:
@@ -50,3 +51,12 @@ def test_fast_safe_load_uses_csafeloader_when_available() -> None:
         from src.core.yaml_utils import _FAST_YAML_LOADER
 
         assert _FAST_YAML_LOADER is yaml.CSafeLoader
+
+
+def test_unique_key_loader_keeps_value_tagged_key_as_string() -> None:
+    assert yaml.load("=: 1\nname: two\n", Loader=UniqueKeySafeLoader) == {"=": 1, "name": "two"}
+
+
+def test_unique_key_loader_rejects_duplicate_value_tagged_key() -> None:
+    with pytest.raises(yaml.constructor.ConstructorError, match="duplicate explicit mapping key"):
+        yaml.load("=: 1\n=: 2\n", Loader=UniqueKeySafeLoader)

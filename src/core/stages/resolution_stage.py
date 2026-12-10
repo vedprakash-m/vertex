@@ -13,7 +13,10 @@ from src.core.exceptions import ConfigError
 from src.core.gather_run_manifest import get_verified_committed_run_state
 from src.core.models import ArchiveIndex, EditionType
 from src.core.narrative_store import delete_narratives_dir
-from src.core.overrides_store import seed_overrides_from_prior
+from src.core.overrides_store import (
+    preview_overrides_from_prior,
+    seed_overrides_from_prior,
+)
 from src.core.overrides_store import delete_seedable_overrides
 from src.core.pipeline import StageContext
 from src.core.program_fact_store import ProgramFactStore, _fact_visible_under_committed_gather, _resolve_fact_db_root
@@ -74,6 +77,7 @@ class ResolutionStage:
             before_issue_number=resolved_issue_number,
             programs_root=programs_root,
         )
+        trusted_baseline_from_archive = False
         # For non-weekly editions (quarterly, daily, deck) the program-level
         # trusted_baseline.yaml stores the weekly issue number, which is always
         # >= the edition-specific issue number — so load_trusted_baseline_issue
@@ -84,6 +88,7 @@ class ResolutionStage:
             )
             if _prior is not None:
                 trusted_baseline_issue_number = _prior.issue_number
+                trusted_baseline_from_archive = True
         resolved_edition_type = EditionType.from_string(ctx.edition_type_override or bundle.config.edition.type)
         fact_snapshot_pin = None
         fact_snapshot = None
@@ -96,11 +101,20 @@ class ResolutionStage:
             fact_store = ProgramFactStore(
                 resolved_v2.program.id, db_root=_resolve_fact_db_root(programs_root),
             )
-            fact_snapshot_pin = fact_store.pin_snapshot(
-                metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
-                created_at=started_at,
-            )
-            fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
+            if ctx.dry_run:
+                fact_snapshot_pin, fact_snapshot = fact_store.preview_snapshot_pin(
+                    metadata={
+                        "edition_name": ctx.edition_name,
+                        "issue_number": resolved_issue_number,
+                    },
+                    created_at=started_at,
+                )
+            else:
+                fact_snapshot_pin = fact_store.pin_snapshot(
+                    metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
+                    created_at=started_at,
+                )
+                fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
             committed_run_ids, legacy_cutoff_at = get_verified_committed_run_state(
                 resolved_v2.program.id, programs_root=programs_root,
             )
@@ -112,7 +126,7 @@ class ResolutionStage:
                     "Report blocked: retained snapshot contains ineligible facts. "
                     "Inspect fact provenance, gather evidence and the legacy cutoff before retrying."
                 )
-        if ctx.reseed:
+        if ctx.reseed and not ctx.dry_run:
             delete_narratives_dir(
                 ctx.edition_name,
                 resolved_issue_number,
@@ -133,28 +147,47 @@ class ResolutionStage:
             editions_root=editions_root,
             **artifact_root_kwargs,
             trusted_issue_number=trusted_baseline_issue_number,
+            allow_missing_trusted_snapshot=trusted_baseline_from_archive,
         )
-        overrides_seeding = (
-            seed_overrides_from_prior(
-                ctx.edition_name,
-                target_issue_number=resolved_issue_number,
-                source_issue_number=trusted_baseline_issue_number,
-                reports_root=resolved_reports_root,
-                archive_root=resolved_archive_root,
-                programs_root=programs_root if resolved_v2 is not None else None,
-            )
-            if trusted_baseline_issue_number is not None
-            else None
-        )
+        overrides_seeding = None
+        if trusted_baseline_issue_number is not None:
+            if ctx.dry_run:
+                if previous_dry_run_state is None:
+                    overrides_seeding = preview_overrides_from_prior(
+                        ctx.edition_name,
+                        target_issue_number=resolved_issue_number,
+                        source_issue_number=trusted_baseline_issue_number,
+                        reports_root=resolved_reports_root,
+                        archive_root=resolved_archive_root,
+                        programs_root=programs_root if resolved_v2 is not None else None,
+                    )
+            else:
+                overrides_seeding = seed_overrides_from_prior(
+                    ctx.edition_name,
+                    target_issue_number=resolved_issue_number,
+                    source_issue_number=trusted_baseline_issue_number,
+                    reports_root=resolved_reports_root,
+                    archive_root=resolved_archive_root,
+                    programs_root=programs_root if resolved_v2 is not None else None,
+                )
         if resolved_v2 is not None and resolved_edition_type != EditionType.LOOKBACK and fact_snapshot_pin is None:
             fact_store = ProgramFactStore(
                 resolved_v2.program.id, db_root=_resolve_fact_db_root(programs_root),
             )
-            fact_snapshot_pin = fact_store.pin_snapshot(
-                metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
-                created_at=started_at,
-            )
-            fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
+            if ctx.dry_run:
+                fact_snapshot_pin, fact_snapshot = fact_store.preview_snapshot_pin(
+                    metadata={
+                        "edition_name": ctx.edition_name,
+                        "issue_number": resolved_issue_number,
+                    },
+                    created_at=started_at,
+                )
+            else:
+                fact_snapshot_pin = fact_store.pin_snapshot(
+                    metadata={"edition_name": ctx.edition_name, "issue_number": resolved_issue_number},
+                    created_at=started_at,
+                )
+                fact_snapshot = fact_store.load_pinned_snapshot(fact_snapshot_pin.snapshot_id)
 
         return replace(
             ctx,
@@ -206,11 +239,14 @@ def _resolve_previous_snapshot(
     editions_root: Path,
     programs_root: Path | None = None,
     trusted_issue_number: int | None = None,
+    allow_missing_trusted_snapshot: bool = False,
 ) -> tuple[Any, int | None]:
     if trusted_issue_number is not None:
         trusted_snapshot = _load_confirmed_snapshot_for_issue(archive_index, trusted_issue_number)
         if trusted_snapshot is not None:
             return trusted_snapshot, trusted_issue_number
+        if allow_missing_trusted_snapshot:
+            return None, trusted_issue_number
     return load_previous_confirmed_snapshot(
         edition_name,
         issue_number,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -615,16 +616,14 @@ def _set_program_storage_backend(programs_root: Path, *, storage_backend: str) -
     program_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-def _set_program_semantic_index(programs_root: Path, *, enabled: bool) -> None:
-    program_path = programs_root / "acme" / "program.yaml"
-    document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
-    assert isinstance(document, dict)
-    ai_document = document.get("ai")
-    if not isinstance(ai_document, dict):
-        ai_document = {}
-    ai_document["semantic_index"] = enabled
-    document["ai"] = ai_document
-    program_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+def _set_program_semantic_index(
+    programs_root: Path,
+    *,
+    enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del programs_root
+    monkeypatch.setattr("src.commands.confirm._semantic_index_enabled", lambda raw_program: enabled)
 
 
 def _set_program_ai_claim_extractor(
@@ -632,6 +631,7 @@ def _set_program_ai_claim_extractor(
     *,
     enabled: bool,
     mode: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     program_path = programs_root / "acme" / "program.yaml"
     document = yaml.safe_load(program_path.read_text(encoding="utf-8"))
@@ -640,12 +640,13 @@ def _set_program_ai_claim_extractor(
     if not isinstance(ai_document, dict):
         ai_document = {}
     ai_document["enabled"] = enabled
-    ai_document["claim_extractor"] = {
-        "mode": mode,
-        "calibration_min_confirms": 20,
-    }
     document["ai"] = ai_document
     program_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(
+        claim_resolution,
+        "claim_extractor_mode",
+        lambda raw_program: mode if enabled else None,
+    )
 
 
 def _source_health_slice_contract() -> SliceContract:
@@ -957,10 +958,12 @@ def test_confirm_issue_surfaces_claim_freshness_advisory_from_section_proposals(
     assert any("claim-stale-1" in warning for warning in result.warnings)
 
 
-def test_confirm_issue_updates_semantic_index_when_enabled(repo_root: Path, tmp_path: Path) -> None:
+def test_confirm_issue_updates_semantic_index_when_enabled(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     reports_root, archive_root, output_root = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_semantic_index(programs_root, enabled=True)
+    _set_program_semantic_index(programs_root, enabled=True, monkeypatch=monkeypatch)
 
     result = confirm_issue(
         edition_name=EDITION_NAME,
@@ -982,7 +985,7 @@ def test_confirm_issue_updates_semantic_index_when_enabled(repo_root: Path, tmp_
 def test_confirm_issue_marks_semantic_index_dirty_when_update_fails(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root, output_root = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_semantic_index(programs_root, enabled=True)
+    _set_program_semantic_index(programs_root, enabled=True, monkeypatch=monkeypatch)
 
     def _fail_index_refresh(*args, **kwargs):
         raise RuntimeError("fts refresh failed")
@@ -1686,7 +1689,9 @@ def test_draft_and_confirm_count_vitality_touches_at_data_as_of(
         assert "1 ADO touch in the last 7 days" in html
 
 
-def test_confirm_issue_v2_records_claims_and_decision_asks(repo_root: Path, tmp_path: Path) -> None:
+def test_confirm_issue_v2_records_claims_and_decision_asks(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
 
@@ -1716,7 +1721,9 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(repo_root: Path, tmp_
 
     # Disable AI claim extraction so regex extractor is used deterministically,
     # regardless of whether VERTEX_AI_DEPLOYMENT is set in the local environment.
-    _set_program_ai_claim_extractor(programs_root, enabled=False, mode="calibration")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=False, mode="calibration", monkeypatch=monkeypatch
+    )
 
     narratives_dir = programs_root / "acme" / "narratives" / "issue_001"
     narratives_dir.mkdir(parents=True, exist_ok=True)
@@ -1753,7 +1760,9 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(repo_root: Path, tmp_
 def test_confirm_issue_v2_uses_ai_claim_extractor_in_calibration_mode(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="calibration")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="calibration", monkeypatch=monkeypatch
+    )
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -1846,7 +1855,9 @@ def test_confirm_issue_v2_uses_ai_claim_extractor_in_calibration_mode(repo_root:
 def test_confirm_issue_v2_surfaces_qg18_when_ai_and_regex_claims_diverge(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="calibration")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="calibration", monkeypatch=monkeypatch
+    )
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -1949,7 +1960,9 @@ def test_confirm_issue_v2_surfaces_qg18_when_ai_and_regex_claims_diverge(repo_ro
 def test_confirm_issue_v2_falls_back_to_regex_when_ai_claim_extraction_fails(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="production")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="production", monkeypatch=monkeypatch
+    )
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -2017,7 +2030,9 @@ def test_confirm_issue_v2_budget_failure_keeps_regex_fallback_without_retry(
 
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
-    _set_program_ai_claim_extractor(programs_root, enabled=True, mode="production")
+    _set_program_ai_claim_extractor(
+        programs_root, enabled=True, mode="production", monkeypatch=monkeypatch
+    )
     as_of = datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc)
 
     generate_report_draft(
@@ -2483,7 +2498,7 @@ def test_confirm_issue_requires_forecast_ack(repo_root: Path, tmp_path: Path) ->
             for item in _forecast_items(as_of)
         )
         history_items = (replace(history_items[0], target_date=date(2026, 5, 14)), *history_items[1:])
-        archive_store.write_confirmed_issue(
+        write_confirmed_issue_fixture(
             edition=EDITION_NAME,
             issue_number=issue_number,
             snapshot=_lookback_snapshot(
@@ -3011,6 +3026,7 @@ def test_confirm_preserves_recorded_chart_hard_failure(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate_id: str, dry_run: bool, force: bool,
 ) -> None:
     from src.core.view_models import KustoSectionData
+    from src.core.manifest_writer import hash_content
 
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     archive_root = tmp_path / "archive"
@@ -3037,17 +3053,48 @@ def test_confirm_preserves_recorded_chart_hard_failure(
         as_of=as_of,
         work_item_loader=lambda bundle, timestamp: (_confirmable_items(timestamp), 0),
         open_browser=False,
+        dry_run=dry_run,
+        projector_preview=True,
     )
     assert draft.manifest.qg_results[gate_id] is False
+    assert draft.manifest.html_hash == hash_content(draft.html_body)
+    assert draft.manifest.md_hash == hash_content(draft.markdown_body)
+    for body in (draft.html_body, draft.markdown_body):
+        assert "[BLOCKED DRAFT]" in body
+        assert gate_id in body
+    issue_dir = programs_root / "acme" / "publications" / EDITION_NAME / "issue_001"
+    for path in (
+        issue_dir / "issue_001.html",
+        issue_dir / "issue_001.md",
+    ):
+        content = path.read_text(encoding="utf-8")
+        assert "[BLOCKED DRAFT]" in content
+        assert gate_id in content
+    if dry_run:
+        projector_content = (issue_dir / "issue_001.projector.html").read_text(encoding="utf-8")
+        assert "[BLOCKED DRAFT]" in projector_content
+        assert gate_id in projector_content
     _seed_high_risk_signal_coverage(programs_root, captured_at=as_of)
     overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
+    if not overrides_path.exists():
+        reset_overrides_to_seed_state(reports_root)
+        seed_path = get_overrides_path(EDITION_NAME, reports_root)
+        overrides_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+        overrides_payload["issue_number"] = 1
+        overrides_path.parent.mkdir(parents=True, exist_ok=True)
+        overrides_path.write_text(
+            yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
     for scorecard in overrides_payload["scorecards"].values():
         for dimension in scorecard.values():
             dimension["risk"] = "low"
     _ack_decision_strip(overrides_payload)
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    (get_narratives_dir(EDITION_NAME, 1, reports_root) / "exec_summary.md").write_text(
+    narratives_dir = get_narratives_dir(EDITION_NAME, 1, reports_root)
+    narratives_dir.mkdir(parents=True, exist_ok=True)
+    (narratives_dir / "exec_summary.md").write_text(
         "Confirmed executive summary.\n", encoding="utf-8",
     )
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
@@ -3553,7 +3600,7 @@ def test_confirm_issue_tracks_ai_review_acceptance_from_review_artifact(repo_roo
                 ReviewSuggestion(
                     category="leadership_question",
                     section_id="exec_summary",
-                    suggestion_text="Add a direct answer for the likely leadership question.",
+                    suggestion_text="Add a direct answer for the likely leadership question [#900002].",
                     confidence=Confidence.MEDIUM,
                 ),
             ),
@@ -3642,11 +3689,6 @@ def test_confirm_issue_does_not_run_learning_distillation_when_review_tracking_e
         rendered_kusto_query_ids=(),
     )
     _write_output_json(programs_root / "acme" / "publications" / EDITION_NAME / "issue_001" / "issue_001.review.json", review_artifact)
-
-    monkeypatch.setattr(
-        "src.commands.confirm_stages.learning_distiller.build_learning_distiller",
-        lambda **kwargs: pytest.fail("confirm must not invoke online learning distillation"),
-    )
 
     exec_summary_path = get_narratives_dir(EDITION_NAME, 1, reports_root) / "exec_summary.md"
     exec_summary_path.write_text("Confirmed executive summary with direct leadership answer.\n", encoding="utf-8")

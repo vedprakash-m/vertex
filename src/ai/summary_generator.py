@@ -10,6 +10,7 @@ from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
 from src.ai.client import AIClientError
 from src.ai.deployment_fallback import FallbackStructuredClient, LEGACY_DEPLOYMENT_ALIAS_NOTICE, resolve_ai_deployments_for_feature
+from src.ai.grounding import grounding_evidence_from_refs
 from src.ai.llm_trace import AITraceContext
 from src.ai.structured_feature_runner import RunnerContext
 from src.core.edition_resolver import PROGRAMS_ROOT
@@ -179,8 +180,30 @@ class SummaryGenerator:
 
         def _validate_summary(raw: dict[str, Any]) -> RollingSummaryDraft | None:
             text = _parse_generated_summary_text(cast(dict[str, object], raw))
+            grounding_refs: list[str] = []
+            grounding_texts: list[str] = []
+            for signal in signals:
+                for ref in signal.entity_refs:
+                    grounding_refs.append(ref)
+                    grounding_texts.append(signal.text)
+            for pattern in drift_patterns:
+                grounding_refs.append(f"WI:{pattern.work_item_id}")
+                grounding_texts.append(pattern.detail)
+            pre_grounding_findings = _validate_semantics(
+                text,
+                signals=signals,
+                drift_patterns=drift_patterns,
+            )
+            if pre_grounding_findings:
+                raise SummaryGeneratorError("; ".join(pre_grounding_findings))
             try:
-                processed = process_generated_text(text)
+                processed = process_generated_text(
+                    text,
+                    allowed_items=grounding_evidence_from_refs(
+                        grounding_refs,
+                        grounding_texts,
+                    ),
+                )
             except AIPipelineError as error:
                 raise SummaryGeneratorError(str(error)) from error
             cleaned = processed.text

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +17,7 @@ from src.core.exceptions import ConfigError
 from src.core.models_v2 import AIProposal, AIProposalStatus
 from src.core.overrides_store import DimensionOverride, OverridesDocument, ScorecardOverrides, _resolve_artifact_edition, get_overrides_path, load_overrides, save_overrides
 from src.core.snapshot_store import ARCHIVE_ROOT
+from src.core.runtime_backups import copy_runtime_backup, find_program_dir
 from src.commands.report import _load_previous_snapshot
 from src.core.models import RiskLevel
 from src.core.trusted_baseline_store import load_trusted_baseline_issue
@@ -205,8 +205,13 @@ def run_override(
     overrides_path = get_overrides_path(
         edition_name, reports_root=resolved_reports_root, programs_root=artifact_programs_root,
     )
-    backup_path = overrides_path.with_suffix(overrides_path.suffix + ".bak")
-    shutil.copy2(overrides_path, backup_path)
+    backup_path = copy_runtime_backup(
+        overrides_path,
+        program_dir=(
+            getattr(getattr(resolved, "paths", None), "program_dir", None)
+            or find_program_dir(overrides_path)
+        ),
+    )
     saved_path = save_overrides(
         edition_name, updated_document, reports_root=resolved_reports_root, programs_root=artifact_programs_root,
     )

@@ -14,7 +14,7 @@ from src.commands import escalate as escalate_cmd
 from src.commands import report as report_cmd
 from src.commands import review_full as review_full_cmd
 from src.commands.report_health import _build_health_summary
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.cockpit_builder import build_cockpit_snapshot
 from src.core.exceptions import ConfigError
 from src.core.forecast_engine import ETAForecast

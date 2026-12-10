@@ -4,16 +4,17 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 import os
 from pathlib import Path
-import shutil
 from typing import Any
 
 import portalocker
 import yaml
 
 from src.core.exceptions import ConfigError
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.journal import PROGRAMS_ROOT
 from src.core.models_v2 import DecisionEntry, DecisionStatus, LifecycleEvent, LifecycleEventKind
 from src.core.operation_trace import REF_TYPE_FACT, record_trace_link
+from src.core.runtime_backups import copy_runtime_backup
 from src.core.signal_ref_utils import extract_work_item_refs
 
 
@@ -158,7 +159,7 @@ def _write_decisions(
     path = get_decisions_path(program_id, programs_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=path.parent)
 
     document = {
         "schema_version": "1.0",
@@ -275,16 +276,6 @@ def _sync_decision_facts(
             ),
             recorded_at=sync_time,
         )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _decision_natural_key(entry: DecisionEntry) -> str:

@@ -15,7 +15,7 @@ import time
 from typing import Any, Iterator, Literal, TypedDict
 from uuid import uuid4
 
-from src.core._db import open_program_db
+from src.core._db import database_read_snapshot_path, open_program_db
 from src.core.archive_store import load_skipped_issues_for_program
 from src.core.exceptions import ConfigError
 from src.core.assumption_tracker import load_assumptions
@@ -69,34 +69,10 @@ from src.core.workstream_association_store import WorkstreamAssociationRecord, r
 from src.core.workstream_documents import _parse_workstreams
 from src.core.workspace_paths import PROGRAMS_ROOT
 from src.core.workspace_lease import cooperative_capture_fence
+from src.core.fact_db_root import _resolve_fact_db_root
 
 
 _LOG = logging.getLogger(__name__)
-
-
-def _resolve_fact_db_root(programs_root: Path | None) -> Path | None:
-    """Resolve the ``db_root`` to pass to ``ProgramFactStore``/``get_program_reality_db_path``.
-
-    Mirrors ``milestone_engine._resolve_fact_db_root``: when ``programs_root``
-    is the default production root, defer to ``None`` so
-    ``get_program_reality_db_path`` applies its own canonical resolution
-    (``programs_root.parent / "vertex-db"``) instead of the bare
-    ``programs_root.parent`` used here previously -- a mismatch that caused
-    fact-store reads and writes to silently target two different SQLite
-    files (see specs/arch-data-fix.md; the PS-14 class of split-brain bug).
-    A caller-supplied sandboxed ``programs_root`` (e.g. a test tmp dir ending
-    in "programs") still resolves to its parent, preserving prior behavior.
-    Configured database authority takes precedence over this implicit root.
-    """
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root is None:
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 class FactReviewState(StrEnum):
@@ -378,6 +354,77 @@ class ProgramFactRevision:
 class ProgramFactWriteResult:
     revision: ProgramFactRevision
     action: str
+
+
+def promote_uncommitted_gather_signal_facts(
+    program_id: str,
+    *,
+    gather_run_id: str,
+    promoted_at: datetime,
+    programs_root: Path = PROGRAMS_ROOT,
+    db_root: Path | None = None,
+    fact_candidates: tuple[tuple[str, str], ...] = (),
+) -> tuple[ProgramFactWriteResult, ...]:
+    from src.core.gather_run_manifest import get_verified_committed_run_ids
+
+    committed_run_ids = get_verified_committed_run_ids(
+        program_id,
+        programs_root=programs_root,
+    )
+    if gather_run_id not in committed_run_ids:
+        return ()
+    candidate_set = set(fact_candidates)
+    if not candidate_set:
+        return ()
+    store = ProgramFactStore(
+        program_id,
+        db_root=db_root if db_root is not None else _resolve_fact_db_root(programs_root),
+    )
+    snapshot = store.snapshot()
+    results: list[ProgramFactWriteResult] = []
+    for fact in snapshot.facts:
+        if (fact.fact_type, fact.natural_key) not in candidate_set:
+            continue
+        if fact.gather_run_id is None or fact.gather_run_id in committed_run_ids:
+            continue
+        results.append(
+            store.append_fact(
+                ProgramFactInput(
+                    fact_type=fact.fact_type,
+                    entity_refs=fact.entity_refs,
+                    payload=fact.payload,
+                    scope=fact.scope,
+                    source_signal_ids=fact.source_signal_ids,
+                    confidence=fact.confidence,
+                    precedence=fact.precedence,
+                    review_state=fact.review_state,
+                    lifecycle_state=fact.lifecycle_state,
+                    valid_from=fact.valid_from,
+                    valid_until=fact.valid_until,
+                    projection_history=fact.projection_history,
+                    natural_key=fact.natural_key,
+                    created_by=fact.created_by,
+                    privacy_classification=fact.privacy_classification,
+                    accepted_by=fact.accepted_by,
+                    write_authority=fact.write_authority,
+                    domain_event_id=fact.domain_event_id,
+                    candidate_id=fact.candidate_id,
+                    source_document_key=fact.source_document_key,
+                    source_hash=fact.source_hash,
+                    evidence_ref=fact.evidence_ref,
+                    approval_event_id=fact.approval_event_id,
+                    source_event_id=fact.source_event_id,
+                    projector_version=fact.projector_version,
+                    extractor_version=fact.extractor_version,
+                    redaction_status=fact.redaction_status,
+                    retention_class=fact.retention_class,
+                    gather_run_id=gather_run_id,
+                ),
+                recorded_at=promoted_at,
+                committed_gather_run_ids=committed_run_ids,
+            )
+        )
+    return tuple(results)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1296,7 +1343,7 @@ def persist_program_fact_snapshot(
                 privacy_classification=fact.privacy_classification,
                 accepted_by=accepted_by if accepted_by is not None else fact.accepted_by,
                 write_authority=fact.write_authority,
-                gather_run_id=gather_run_id if gather_run_id is not None else fact.gather_run_id,
+                gather_run_id=fact.gather_run_id,
             ),
             recorded_at=write_recorded_at,
         ))
@@ -1312,7 +1359,11 @@ class ProgramFactStore:
         db_root: Path | None = None,
     ) -> None:
         self._program_id = program_id.strip()
-        self._db_path = get_program_reality_db_path(self._program_id, home_root=home_root, db_root=db_root)
+        source_db_path = get_program_reality_db_path(self._program_id, home_root=home_root, db_root=db_root)
+        self._db_path = database_read_snapshot_path(source_db_path)
+        if self._db_path != source_db_path:
+            with open_program_db(self._db_path, durability="strict") as connection:
+                self._initialize_schema(connection)
 
     @property
     def db_path(self) -> Path:
@@ -1384,13 +1435,18 @@ class ProgramFactStore:
             restamp_uncommitted = (
                 committed_gather_run_ids is not None
                 and fact.gather_run_id is not None
+                and fact.gather_run_id in committed_gather_run_ids
                 and active_revision.gather_run_id != fact.gather_run_id
                 and (
                     active_revision.gather_run_id is None
                     or active_revision.gather_run_id not in committed_gather_run_ids
                 )
             )
-            if self._revisions_equivalent(active_revision, fact) and not restamp_uncommitted:
+            content_equivalent = self._revisions_equivalent(
+                active_revision,
+                replace(fact, gather_run_id=active_revision.gather_run_id),
+            )
+            if content_equivalent and not restamp_uncommitted:
                 return ProgramFactWriteResult(revision=active_revision, action="noop")
 
             if _PRECEDENCE_ORDER[fact.precedence] < _PRECEDENCE_ORDER[active_revision.precedence]:
@@ -1452,7 +1508,13 @@ class ProgramFactStore:
             )
             return ProgramFactWriteResult(revision=revision, action="superseded")
 
-    def snapshot(self, *, as_of: datetime | None = None, valid_at: datetime | None = None) -> ProgramFactSnapshot:
+    def snapshot(
+        self,
+        *,
+        as_of: datetime | None = None,
+        valid_at: datetime | None = None,
+        read_only: bool = False,
+    ) -> ProgramFactSnapshot:
         """``as_of`` is transaction time (what was recorded/known by when);
         ``valid_at`` is valid time (what state of the world does the fact
         describe). GAP-36d: these were previously conflated into a single
@@ -1465,7 +1527,12 @@ class ProgramFactStore:
         world as of valid time T2" for T1 != T2."""
         snapshot_at = as_of or datetime.now(timezone.utc)
         resolved_valid_at = valid_at if valid_at is not None else snapshot_at
-        with self._connect() as connection:
+        connection_context = (
+            open_program_db(self._db_path, read_only=True)
+            if read_only
+            else self._connect()
+        )
+        with connection_context as connection:
             rows = connection.execute(
                 """
                 SELECT revision_id, fact_id, program_id, natural_key, fact_type, scope,
@@ -1626,28 +1693,156 @@ class ProgramFactStore:
             ).fetchall()
         return tuple(self._row_to_revision(row) for row in rows)
 
+    def preview_snapshot_pin(
+        self,
+        *,
+        metadata: dict[str, Any] | None = None,
+        created_at: datetime | None = None,
+        read_only: bool = True,
+    ) -> tuple[FactSnapshotPin, ProgramFactSnapshot]:
+        pin_created_at = created_at or datetime.now(timezone.utc)
+        # Pin the live accepted snapshot at confirm/report time even when the
+        # caller supplies a synthetic created_at for deterministic artifacts.
+        snapshot = self.snapshot(read_only=read_only)
+        pinned_recorded_at = max((fact.recorded_at for fact in snapshot.facts), default=None)
+        normalized_metadata = dict(metadata or {})
+        content_sha256 = fact_snapshot_content_sha256(snapshot.facts)
+        pin_identity = hashlib.sha256(
+            json.dumps(
+                {
+                    "content_sha256": content_sha256,
+                    "metadata": normalized_metadata,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()[:32]
+        pin = FactSnapshotPin(
+            snapshot_id=f"pfs_{pin_identity}",
+            program_id=self._program_id,
+            created_at=pin_created_at,
+            pinned_recorded_at=pinned_recorded_at,
+            pinned_revision_count=len(snapshot.facts),
+            metadata=normalized_metadata,
+            membership_version=2,
+            content_sha256=content_sha256,
+        )
+        metadata_json = json.dumps(pin.metadata, sort_keys=True)
+        connection_context = (
+            open_program_db(self._db_path, read_only=True)
+            if read_only
+            else self._connect()
+        )
+        with connection_context as connection:
+            existing = connection.execute(
+                """
+                SELECT snapshot_id, program_id, created_at, pinned_recorded_at,
+                       pinned_revision_count, metadata_json, membership_version,
+                       content_sha256
+                FROM program_fact_snapshot_pins
+                WHERE program_id = ? AND content_sha256 = ?
+                  AND metadata_json = ?
+                  AND snapshot_as_of IS NOT NULL
+                  AND snapshot_valid_at IS NOT NULL
+                  AND membership_version IN (1, 2)
+                  AND (
+                    SELECT COUNT(*)
+                    FROM program_fact_snapshot_members
+                    WHERE snapshot_id = program_fact_snapshot_pins.snapshot_id
+                  ) = pinned_revision_count
+                ORDER BY created_at ASC, snapshot_id ASC
+                LIMIT 1
+                """,
+                (self._program_id, pin.content_sha256, metadata_json),
+            ).fetchone()
+        if existing is not None:
+            pin = FactSnapshotPin(
+                snapshot_id=existing["snapshot_id"],
+                program_id=existing["program_id"],
+                created_at=_deserialize_datetime(existing["created_at"]) or pin.created_at,
+                pinned_recorded_at=_deserialize_datetime(existing["pinned_recorded_at"]),
+                pinned_revision_count=int(existing["pinned_revision_count"]),
+                metadata=_loads_json_object(existing["metadata_json"]),
+                membership_version=existing["membership_version"],
+                content_sha256=existing["content_sha256"],
+            )
+        return pin, snapshot
+
     def pin_snapshot(
         self,
         *,
         metadata: dict[str, Any] | None = None,
         created_at: datetime | None = None,
     ) -> FactSnapshotPin:
-        pin_created_at = created_at or datetime.now(timezone.utc)
-        # Pin the live accepted snapshot at confirm/report time even when the
-        # caller supplies a synthetic created_at for deterministic artifacts.
-        snapshot = self.snapshot()
-        pinned_recorded_at = max((fact.recorded_at for fact in snapshot.facts), default=None)
-        pin = FactSnapshotPin(
-            snapshot_id=f"pfs_{uuid4().hex}",
-            program_id=self._program_id,
-            created_at=pin_created_at,
-            pinned_recorded_at=pinned_recorded_at,
-            pinned_revision_count=len(snapshot.facts),
-            metadata=dict(metadata or {}),
-            membership_version=2,
-            content_sha256=fact_snapshot_content_sha256(snapshot.facts),
+        pin, snapshot = self.preview_snapshot_pin(
+            metadata=metadata,
+            created_at=created_at,
+            read_only=False,
         )
+        metadata_json = json.dumps(pin.metadata, sort_keys=True)
         with self._connect() as connection:
+            existing = connection.execute(
+                """
+                SELECT snapshot_id
+                FROM program_fact_snapshot_pins
+                WHERE program_id = ? AND content_sha256 = ?
+                  AND metadata_json = ?
+                  AND snapshot_as_of IS NOT NULL
+                  AND snapshot_valid_at IS NOT NULL
+                  AND membership_version IN (1, 2)
+                  AND (
+                    SELECT COUNT(*)
+                    FROM program_fact_snapshot_members
+                    WHERE snapshot_id = program_fact_snapshot_pins.snapshot_id
+                  ) = pinned_revision_count
+                ORDER BY created_at ASC, snapshot_id ASC
+                LIMIT 1
+                """,
+                (self._program_id, pin.content_sha256, metadata_json),
+            ).fetchone()
+            if existing is not None:
+                existing_id = str(existing["snapshot_id"])
+                existing_pin = connection.execute(
+                    """
+                    SELECT snapshot_id, program_id, created_at, pinned_recorded_at,
+                           pinned_revision_count, metadata_json, membership_version,
+                           content_sha256
+                    FROM program_fact_snapshot_pins
+                    WHERE snapshot_id = ? AND program_id = ?
+                    """,
+                    (existing_id, self._program_id),
+                ).fetchone()
+                if existing_pin is None:
+                    raise ConfigError("Existing fact snapshot pin could not be reloaded.")
+                return FactSnapshotPin(
+                    snapshot_id=existing_pin["snapshot_id"],
+                    program_id=existing_pin["program_id"],
+                    created_at=(
+                        _deserialize_datetime(existing_pin["created_at"])
+                        or pin.created_at
+                    ),
+                    pinned_recorded_at=_deserialize_datetime(
+                        existing_pin["pinned_recorded_at"]
+                    ),
+                    pinned_revision_count=int(
+                        existing_pin["pinned_revision_count"]
+                    ),
+                    metadata=_loads_json_object(existing_pin["metadata_json"]),
+                    membership_version=existing_pin["membership_version"],
+                    content_sha256=existing_pin["content_sha256"],
+                )
+            if connection.execute(
+                """
+                SELECT 1
+                FROM program_fact_snapshot_pins
+                WHERE snapshot_id = ? AND program_id = ?
+                """,
+                (pin.snapshot_id, self._program_id),
+            ).fetchone() is not None:
+                pin = replace(
+                    pin,
+                    snapshot_id=f"{pin.snapshot_id}_v2",
+                )
             connection.execute(
                 """
                 INSERT INTO program_fact_snapshot_pins (
@@ -1662,7 +1857,7 @@ class ProgramFactStore:
                     _serialize_datetime(pin.created_at),
                     _serialize_datetime(pin.pinned_recorded_at),
                     pin.pinned_revision_count,
-                    json.dumps(pin.metadata, sort_keys=True),
+                    metadata_json,
                     pin.membership_version,
                     pin.content_sha256,
                     _serialize_datetime(snapshot.as_of),
@@ -2706,8 +2901,12 @@ def _build_baseline_trust_event_facts(
         _shim_fact_revision(
             program_id=program_id,
             fact_type="baseline.trust_event",
-            entity_refs=(f"BASELINE_EVENT:{entry.issue}:{entry.action}:{entry.at.isoformat()}",),
+            entity_refs=(
+                f"BASELINE_EVENT:{baseline.edition}:{entry.issue}:"
+                f"{entry.action}:{entry.at.isoformat()}",
+            ),
             payload={
+                "edition": baseline.edition,
                 "issue": entry.issue,
                 "at": _serialize_datetime(entry.at),
                 "by": entry.by,

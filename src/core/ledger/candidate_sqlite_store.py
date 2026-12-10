@@ -112,7 +112,9 @@ def candidate_db_path(db_dir: Path) -> Path:
 
 
 @contextmanager
-def _open_db(db_path: Path) -> Generator[sqlite3.Connection, None, None]:
+def _open_db(
+    db_path: Path, *, read_only: bool = False
+) -> Generator[sqlite3.Connection, None, None]:
     """INV-AF-13 (WO-2 item 5): routed through ``open_program_db()``. The
     prior code passed ``timeout=10`` (10s) to the raw sqlite3 connect call,
     which Python maps directly to ``sqlite3_busy_timeout()`` — i.e. it *was*
@@ -121,7 +123,9 @@ def _open_db(db_path: Path) -> Generator[sqlite3.Connection, None, None]:
     ``durability="balanced"`` (the default) preserves the prior
     ``synchronous=NORMAL`` on local paths.
     """
-    with cooperative_capture_fence(db_path.parent.parent), open_program_db(db_path, busy_timeout_ms=10_000) as conn:
+    with cooperative_capture_fence(db_path.parent.parent), open_program_db(
+        db_path, read_only=read_only, busy_timeout_ms=10_000
+    ) as conn:
         yield conn
 
 
@@ -174,7 +178,7 @@ def sqlite_load_candidates(db_dir: Path) -> list[dict]:
     db_path = candidate_db_path(db_dir)
     if not db_path.exists():
         return []
-    with _open_db(db_path) as conn:
+    with _open_db(db_path, read_only=True) as conn:
         rows = conn.execute(
             "SELECT payload_json FROM candidates ORDER BY staged_at, candidate_id"
         ).fetchall()
@@ -214,7 +218,7 @@ def sqlite_load_decisions(db_dir: Path) -> list[dict]:
     db_path = candidate_db_path(db_dir)
     if not db_path.exists():
         return []
-    with _open_db(db_path) as conn:
+    with _open_db(db_path, read_only=True) as conn:
         rows = conn.execute(
             "SELECT payload_json FROM candidate_decisions ORDER BY decided_at, candidate_id"
         ).fetchall()

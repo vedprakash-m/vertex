@@ -30,7 +30,8 @@ from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
 from src.commands.report import generate_report_draft, generate_report_draft_v2
 from src.core.action_tracker import append_action
 from src.core.assumption_tracker import save_assumptions
-from src.core.archive_store import write_confirmed_issue, write_skipped_issue
+from src.core.archive_store import write_skipped_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.claim_tracker import append_claim_entry, append_claim_status_update, append_decision_ask
 from src.core.config_loader import load_report_bundle
 from src.core import continuation_contract as continuation_contract_module
@@ -1016,17 +1017,24 @@ def test_generate_report_draft_renders_ado_vitality_section_with_archive_trend(r
     def _work_item_loader(bundle, timestamp):
         del bundle
         items = _sample_items(timestamp)
-        items[1].revisions = [
-            Revision(
-                work_item_id=900002,
-                rev_number=3,
-                changed_by="Vertex Maintainer",
-                changed_by_email="maintainer@example.test",
-                changed_date=timestamp - timedelta(days=1),
-                fields_changed={"State": ("Active", "At Risk")},
-            )
-        ]
-        items[1].comments = []
+        items = (
+            items[0],
+            replace(
+                items[1],
+                revisions=[
+                    Revision(
+                        work_item_id=900002,
+                        rev_number=3,
+                        changed_by="Vertex Maintainer",
+                        changed_by_email="maintainer@example.test",
+                        changed_date=timestamp - timedelta(days=1),
+                        fields_changed={"State": ("Active", "At Risk")},
+                    )
+                ],
+                comments=[],
+            ),
+            *items[2:],
+        )
         return items, 0
 
     for issue_number, score in ((1, 20), (2, 35), (3, 49)):
@@ -1155,6 +1163,16 @@ def test_generate_report_draft_rerenders_issue_077_as_continuation(repo_root: Pa
 
 def test_report_cli_diff_shows_override_ado_and_exec_summary_changes(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    reset_overrides_to_seed_state(reports_root)
+    seed_path = get_overrides_path(EDITION_NAME, reports_root)
+    seed_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+    seed_payload["issue_number"] = 1
+    overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
+    overrides_path.parent.mkdir(parents=True, exist_ok=True)
+    overrides_path.write_text(
+        yaml.safe_dump(seed_payload, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
 
     loader_calls = {"count": 0}
 
@@ -1175,7 +1193,6 @@ def test_report_cli_diff_shows_override_ado_and_exec_summary_changes(monkeypatch
 
     assert first_result.exit_code == 3
 
-    overrides_path = get_overrides_path(EDITION_NAME, reports_root, issue_number=1)
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
     scorecard_name, scorecard_dimensions = next(iter(overrides_payload["scorecards"].items()))
     changed_dimension_name, changed_dimension = next(iter(scorecard_dimensions.items()))
@@ -1184,6 +1201,7 @@ def test_report_cli_diff_shows_override_ado_and_exec_summary_changes(monkeypatch
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
     exec_summary_path = get_narratives_dir(EDITION_NAME, 1, reports_root) / "exec_summary.md"
+    exec_summary_path.parent.mkdir(parents=True, exist_ok=True)
     exec_summary_path.write_text("Updated executive summary with new rollout risk.\n", encoding="utf-8")
 
     diff_result = runner.invoke(app, ["report", "--edition", EDITION_NAME, "--dry-run", "--diff"])
@@ -1583,8 +1601,70 @@ def test_report_cli_send_draft_surfaces_transport_error(monkeypatch, repo_root: 
         ],
     )
 
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "Missing GRAPH_TENANT_ID for Graph mail send." in result.output
+
+
+def test_report_cli_send_draft_surfaces_config_error_without_sending(
+    monkeypatch, repo_root: Path, tmp_path: Path
+) -> None:
+    reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    sent_messages = []
+
+    monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
+    monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
+    monkeypatch.setattr("src.commands.report.ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(
+        "src.commands.report._load_live_work_items",
+        lambda bundle, timestamp: (_sample_items(timestamp), 0),
+    )
+    monkeypatch.setattr("src.commands.report.webbrowser.open", lambda url: True)
+    monkeypatch.setattr(
+        "src.commands.report._build_draft_email_message",
+        lambda bundle, artifacts: (_ for _ in ()).throw(
+            ConfigError("Rendered draft contains a blocked editorial term.")
+        ),
+    )
+    monkeypatch.setattr(
+        "src.commands.report._build_draft_email_sender",
+        lambda: (lambda message: sent_messages.append(message)),
+    )
+
+    result = runner.invoke(
+        app,
+        ["report", "--edition", EDITION_NAME, "--send-draft"],
+    )
+
+    assert result.exit_code == 3
+    assert "Rendered draft contains a blocked editorial term." in result.output
+    assert sent_messages == []
+
+
+def test_report_cli_no_open_suppresses_browser_launch(
+    monkeypatch, repo_root: Path, tmp_path: Path
+) -> None:
+    reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    opened_urls: list[str] = []
+
+    monkeypatch.setattr("src.commands.report.REPORTS_ROOT", reports_root)
+    monkeypatch.setattr("src.commands.report.PROGRAMS_ROOT", reports_root.parent / "programs")
+    monkeypatch.setattr("src.commands.report.ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(
+        "src.commands.report._load_live_work_items",
+        lambda bundle, timestamp: (_sample_items(timestamp), 0),
+    )
+    monkeypatch.setattr(
+        "src.commands.report.webbrowser.open",
+        lambda url: opened_urls.append(url) or True,
+    )
+
+    result = runner.invoke(
+        app,
+        ["report", "--edition", EDITION_NAME, "--dry-run", "--no-open"],
+    )
+
+    assert result.exit_code == 3
+    assert opened_urls == []
 
 
 def test_report_cli_ai_review_requires_dry_run(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -2596,8 +2676,9 @@ def test_generate_report_draft_v2_ai_seeds_empty_continuity_narratives_from_roll
     assert artifacts.report.exec_summary_text == "AI exec summary seeded from rolling summaries."
     assert artifacts.report.workstream_blurbs["deployment_readiness"] == "AI narrative for Deployment Readiness."
     exec_context = "\n".join(exec_calls[0]["supplemental_context"])
-    assert exec_calls and "Rolling summary [acme]" in exec_context
-    assert exec_calls and "Rolling summary [diagnostics_surface]" in exec_context
+    assert exec_calls and "Reality substrate confidence:" in exec_context
+    assert exec_calls and "Rolling summary [acme]" not in exec_context
+    assert exec_calls and "Rolling summary [diagnostics_surface]" not in exec_context
     assert exec_calls and "Recent calibration [" not in exec_context
     assert exec_calls and "Recent prompt " not in exec_context
     assert exec_calls and "Model leaderboard [" not in exec_context
@@ -4191,8 +4272,8 @@ def test_generate_report_draft_lookback_appends_ai_retrospective_synthesis(monke
                     "insights": [
                         {
                             "category": "AI synthesis",
-                            "title": "Checkpoint risk is chronically unmanaged",
-                            "detail": "Repeated target slips and sustained high deployment-velocity risk point to a systemic checkpoint-planning gap rather than isolated execution noise.",
+                            "title": "Checkpoint risk is chronically unmanaged [#451]",
+                            "detail": "Repeated target slips and sustained high deployment-velocity risk point to a systemic checkpoint-planning gap rather than isolated execution noise [#451].",
                         }
                     ]
                 }
@@ -4238,8 +4319,8 @@ def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
                     "insights": [
                         {
                             "category": "AI synthesis",
-                            "title": "Coordination with outside@example.test is failing",
-                            "detail": "Repeated escalations to outside@example.test show the same dependency handoff is stuck.",
+                            "title": "Coordination with outside@example.test is failing [#451]",
+                            "detail": "Repeated escalations to outside@example.test show the same dependency handoff is stuck [#451].",
                         }
                     ]
                 }
@@ -4269,7 +4350,19 @@ def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
                 generated_at=datetime(2026, 4, 7, 18, 0, tzinfo=timezone.utc),
                 ado_data_as_of=datetime(2026, 4, 7, 18, 0, tzinfo=timezone.utc),
                 edition_type=EditionType.LOOKBACK,
-                items=(),
+                items=(
+                    SnapshotItem(
+                        id=451,
+                        type="Feature",
+                        title="Checkpoint readiness keeps slipping",
+                        state="Active",
+                        assigned_to="Operator",
+                        area_path="ExampleProject\\Acme",
+                        target_date=date(2026, 5, 1),
+                        risk_level=RiskLevel.HIGH,
+                        tags=[],
+                    ),
+                ),
                 scorecards=(),
             ),
             Snapshot(
@@ -4277,7 +4370,19 @@ def test_build_lookback_ai_retrospective_rows_scrubs_pii_from_ai_output(
                 generated_at=datetime(2026, 4, 14, 18, 0, tzinfo=timezone.utc),
                 ado_data_as_of=datetime(2026, 4, 14, 18, 0, tzinfo=timezone.utc),
                 edition_type=EditionType.LOOKBACK,
-                items=(),
+                items=(
+                    SnapshotItem(
+                        id=451,
+                        type="Feature",
+                        title="Checkpoint readiness keeps slipping",
+                        state="Active",
+                        assigned_to="Operator",
+                        area_path="ExampleProject\\Acme",
+                        target_date=date(2026, 5, 1),
+                        risk_level=RiskLevel.HIGH,
+                        tags=[],
+                    ),
+                ),
                 scorecards=(),
             ),
         ),

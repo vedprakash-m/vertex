@@ -51,6 +51,10 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "Azure DevOps PAT token",
         re.compile(r"\bazdpat[_-][A-Za-z0-9]{8,}\b", re.IGNORECASE),
     ),
+    (
+        "Bearer token",
+        re.compile(r"\bBearer\s+[A-Za-z0-9._-]{20,}\b", re.IGNORECASE),
+    ),
 )
 
 

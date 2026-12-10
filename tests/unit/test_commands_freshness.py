@@ -4,8 +4,10 @@ import json
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import typer
 import yaml
 from typer.testing import CliRunner
 
@@ -13,6 +15,7 @@ from cli import app
 from src.commands import freshness as freshness_module
 from src.commands.freshness import _record_confirmed_notify_run, generate_freshness_report
 from src.core.action_tracker import append_action
+from src.core.circuit_breaker import CircuitBreaker
 from src.core.exceptions import QueryError
 from src.core.freshness_engine import build_freshness_report
 from src.core.milestone_engine import save_milestones
@@ -55,6 +58,107 @@ def test_missing_live_risk_produces_existing_fr23_warning() -> None:
     assert item.risk_level is RiskLevel.UNKNOWN
     assert finding.severity == "warn"
     assert finding.message == "Risk changed from low to unknown since the last confirmed issue."
+
+
+@pytest.mark.parametrize("area_paths", [(), ("", "  ")])
+def test_live_freshness_rejects_empty_area_scope_before_ado_client(
+    monkeypatch: pytest.MonkeyPatch,
+    area_paths: tuple[str, ...],
+) -> None:
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(
+            ado=SimpleNamespace(
+                organization="fixture",
+                project="One",
+                api_timeout_seconds=30,
+                area_paths=area_paths,
+                work_item_types=("Feature",),
+                excluded_states=(),
+            )
+        )
+    )
+    client_calls: list[object] = []
+
+    monkeypatch.setattr(
+        freshness_module,
+        "ADOClient",
+        lambda **kwargs: client_calls.append(kwargs),
+    )
+
+    with pytest.raises(
+        typer.BadParameter,
+        match="at least one non-empty ADO area path",
+    ):
+        freshness_module._load_live_freshness_items(
+            bundle,
+            AS_OF,
+            AS_OF - timedelta(days=14),
+        )
+
+    assert client_calls == []
+
+
+def test_freshness_odata_filter_ignores_blank_scope_values() -> None:
+    bundle = SimpleNamespace(
+        config=SimpleNamespace(
+            ado=SimpleNamespace(
+                area_paths=("  ", "One\\Team"),
+                work_item_types=("", "Feature"),
+                excluded_states=("", "Closed"),
+            )
+        )
+    )
+
+    result = freshness_module._build_odata_filter(
+        bundle,
+        AS_OF - timedelta(days=14),
+    )
+
+    assert "startswith(Area/AreaPath, 'One\\Team')" in result
+    assert "startswith(Area/AreaPath, '')" not in result
+    assert "WorkItemType eq 'Feature'" in result
+    assert "WorkItemType eq ''" not in result
+    assert "State eq 'Closed'" in result
+    assert "State eq ''" not in result
+
+
+def test_freshness_command_rejects_empty_area_scope_before_ado(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reports_root, archive_root, _ = _stage_freshness_workspace(
+        tmp_path,
+        tmp_path,
+    )
+    program_root = tmp_path / "programs" / "acme"
+    program_path = program_root / "program.yaml"
+    program = yaml.safe_load(program_path.read_text(encoding="utf-8"))
+    program["ado"]["area_paths"] = []
+    program_path.write_text(yaml.safe_dump(program), encoding="utf-8")
+    (program_root / "workstreams.yaml").write_text(
+        yaml.safe_dump({"schema_version": "2.0", "workstreams": []}),
+        encoding="utf-8",
+    )
+    client_calls: list[object] = []
+    monkeypatch.setattr(
+        freshness_module,
+        "ADOClient",
+        lambda **kwargs: client_calls.append(kwargs),
+    )
+
+    with pytest.raises(
+        typer.BadParameter,
+        match="at least one non-empty ADO area path",
+    ):
+        generate_freshness_report(
+            edition_name=EDITION_NAME,
+            as_of=AS_OF,
+            reports_root=reports_root,
+            archive_root=archive_root,
+            programs_root=tmp_path / "programs",
+        )
+
+    assert client_calls == []
 
 
 @pytest.fixture(autouse=True)
@@ -534,7 +638,7 @@ def test_generate_freshness_report_surfaces_non_responder_from_previous_notify(r
     assert findings[(901001, "FR-47")].message == "Route follow-up to alternate owner example1."
 
 
-def test_generate_freshness_report_falls_back_to_stale_snapshot_after_third_ado_failure(
+def test_generate_freshness_report_falls_back_when_persisted_breaker_is_open(
     repo_root: Path,
     tmp_path: Path,
 ) -> None:
@@ -543,16 +647,13 @@ def test_generate_freshness_report_falls_back_to_stale_snapshot_after_third_ado_
     reset_overrides_to_seed_state(reports_root)
     _seed_confirmed_snapshot(archive_root)
 
-    for offset in range(2):
-        with pytest.raises(QueryError):
-            generate_freshness_report(
-                edition_name=EDITION_NAME,
-                as_of=AS_OF + timedelta(minutes=offset),
-                reports_root=reports_root,
-                archive_root=archive_root,
-                programs_root=(tmp_path / "programs"),
-                work_item_loader=_always_fail_loader,
-            )
+    breaker_path = (
+        programs_root / "acme" / "publications" / EDITION_NAME / ".ado_breaker.json"
+    )
+    breaker = CircuitBreaker(state_path=breaker_path)
+    for offset in range(3):
+        breaker.record_failure(now=AS_OF + timedelta(minutes=offset))
+    breaker_before = breaker_path.read_bytes()
 
     artifacts = generate_freshness_report(
         edition_name=EDITION_NAME,
@@ -568,6 +669,7 @@ def test_generate_freshness_report_falls_back_to_stale_snapshot_after_third_ado_
     assert "STALE DATA" in artifacts.plaintext_body
     assert "snapshot from issue 001" in artifacts.markdown_body
     assert artifacts.md_path.name == "issue_002.freshness.md"
+    assert breaker_path.read_bytes() == breaker_before
 
 
 def test_generate_freshness_report_allow_stale_returns_clean_exit_when_snapshot_has_no_findings(
@@ -579,16 +681,13 @@ def test_generate_freshness_report_allow_stale_returns_clean_exit_when_snapshot_
     reset_overrides_to_seed_state(reports_root)
     _seed_confirmed_snapshot(archive_root)
 
-    for offset in range(2):
-        with pytest.raises(QueryError):
-            generate_freshness_report(
-                edition_name=EDITION_NAME,
-                as_of=AS_OF + timedelta(minutes=offset),
-                reports_root=reports_root,
-                archive_root=archive_root,
-                programs_root=(tmp_path / "programs"),
-                work_item_loader=_always_fail_loader,
-            )
+    breaker = CircuitBreaker(
+        state_path=(
+            programs_root / "acme" / "publications" / EDITION_NAME / ".ado_breaker.json"
+        )
+    )
+    for offset in range(3):
+        breaker.record_failure(now=AS_OF + timedelta(minutes=offset))
 
     artifacts = generate_freshness_report(
         edition_name=EDITION_NAME,

@@ -463,11 +463,18 @@ def _load_projection_meta_row(program_id: str, *, programs_root: Path) -> dict[s
 
 
 def _load_field_lock_rows(program_id: str, *, programs_root: Path) -> list[dict[str, object]]:
-    projection_path = get_current_projection_path(program_id, programs_root=programs_root)
-    if not projection_path.exists():
-        project_program_events(program_id, programs_root=programs_root)
-    projection = canonical_projection_dump(get_current_projection_path(program_id, programs_root=programs_root))
-    return list(projection["field_locks"])
+    from src.core.protection.field_lock_store import FieldLockStore
+
+    return [
+        {
+            "entity_id": lock.entity_id,
+            "field": lock.field,
+            "locked_value": lock.locked_value,
+            "valid_until": lock.valid_until.isoformat() if lock.valid_until is not None else None,
+            "lock_event_id": lock.lock_event_id,
+        }
+        for lock in FieldLockStore(program_id, programs_root=programs_root).load()
+    ]
 
 
 def _summarize_field_locks(rows: list[dict[str, object]]) -> dict[str, object]:

@@ -506,7 +506,7 @@ def _sanitize_generated_text(value: str, *, field_name: str) -> str:
     if not normalized:
         raise M365TopicRouterError(f"AI routing payload must include non-empty {field_name}.")
     try:
-        processed = process_generated_text(normalized)
+        processed = process_generated_text(normalized, allowed_items=None)
     except AIPipelineError as error:
         raise M365TopicRouterError(f"AI routing payload {field_name} rejected by safety pipeline: {error}") from error
     if not processed.text:

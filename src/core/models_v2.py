@@ -974,6 +974,25 @@ class CatchupEvent:
     signal_id: str | None = None
 
 
+_DEFAULT_SIGNAL_TEXT_LIMIT = 500
+_M365_SIGNAL_TEXT_LIMIT = 4000
+_M365_SIGNAL_SOURCE_PREFIXES = ("workiq", "teams", "transcript")
+
+
+def is_m365_source(source: str) -> bool:
+    normalized = source.lower()
+    return any(
+        normalized == prefix or normalized.startswith(f"{prefix}/")
+        for prefix in _M365_SIGNAL_SOURCE_PREFIXES
+    )
+
+
+def _signal_text_limit(source: str) -> int:
+    if is_m365_source(source):
+        return _M365_SIGNAL_TEXT_LIMIT
+    return _DEFAULT_SIGNAL_TEXT_LIMIT
+
+
 @dataclass(frozen=True, slots=True)
 class Signal:
     id: str
@@ -1003,6 +1022,11 @@ class Signal:
     workstream_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        text_limit = _signal_text_limit(self.source)
+        if len(self.text) > text_limit:
+            raise ValueError(
+                f"Signal text for source {self.source!r} exceeds the {text_limit}-character limit."
+            )
         if not self.workstream_ids and self.workstream_id is not None:
             object.__setattr__(self, "workstream_ids", (self.workstream_id,))
 

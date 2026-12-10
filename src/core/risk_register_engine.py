@@ -6,19 +6,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 import portalocker
 import yaml
 
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import ConfigError
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line, read_jsonl_records
 from src.core.models import RiskLevel, WorkItem
 from src.core.models_v2 import LifecycleEvent, LifecycleEventKind, RiskCategory, RiskDerivedLevel, RiskEntry, RiskImpact, RiskKind, RiskProbability, RiskStatus
 from src.core.risk_dedupe import parse_risk_lifecycle_fields, risk_lifecycle_record
+from src.core.runtime_backups import copy_runtime_backup
 
 
 _STALE_REVIEW_DAYS = 30
@@ -233,7 +234,7 @@ def save_risk_register(program_id: str, entries: tuple[RiskEntry, ...], programs
     path = get_risk_register_path(program_id, programs_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=programs_root / program_id)
 
     document = {
         "schema_version": "1.0",
@@ -344,16 +345,6 @@ def _sync_risk_facts(
             ),
             recorded_at=sync_time,
         )
-
-
-def _resolve_fact_db_root(programs_root: Path) -> Path | None:
-    if os.environ.get("VERTEX_DB_PATH"):
-        return None
-    if programs_root == PROGRAMS_ROOT:
-        return None
-    if programs_root.name == "programs":
-        return programs_root.parent
-    return programs_root
 
 
 def _risk_fact_payload(entry: RiskEntry) -> dict[str, object]:

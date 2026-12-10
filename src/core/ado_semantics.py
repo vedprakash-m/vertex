@@ -86,6 +86,16 @@ def latest_meaningful_ado_update(item: WorkItem) -> datetime | None:
     return None
 
 
+def work_item_changed_date(item: WorkItem) -> datetime | None:
+    for key in ("changed_date", "changed_at", "System.ChangedDate"):
+        parsed = _coerce_datetime(item.custom_fields.get(key))
+        if parsed is not None:
+            return parsed
+    if item.revisions:
+        return max(normalize_datetime(revision.changed_date) for revision in item.revisions)
+    return None
+
+
 def _coerce_datetime(value: object) -> datetime | None:
     if isinstance(value, datetime):
         return normalize_datetime(value)

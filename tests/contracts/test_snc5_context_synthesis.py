@@ -11,7 +11,7 @@ Verifies the guardrails and contracts for the Zone B synthesis engine:
 6. Ban-list enforcement strips banned phrases before staging (A-NC-7).
 7. Zone-boundary: context_synthesizer is in src/ai/ (Zone B), never reached
    from the post-confirm hook.
-8. knowledge_doc apply path writes knowledge/<doc>.md with a dated .bak.
+8. knowledge_doc apply path writes knowledge/<doc>.md with a dated runtime backup.
 9. Degrade: unconfigured/blocked frontier → None (no crash).
 10. Payload parsing rejects malformed / oversized / missing-field responses.
 """
@@ -90,7 +90,10 @@ def _make_inputs(
     *,
     programs_root: Path,
     accepted: tuple[ContextUpdateProposal, ...] | None = None,
-    narrative: str = "Published narrative for issue 79.",
+    narrative: str = (
+        "Published narrative for issue 79. ACME ramp resumed on 2026-06-22 [WI:101]; "
+        "LSO risk was elevated to high [WI:101]."
+    ),
     program_id: str = "alpha",
     issue_number: int = 79,
     knowledge_doc_path: Path | None = None,
@@ -129,13 +132,13 @@ class _StubProvider:
 
 def _valid_payload() -> dict[str, Any]:
     return {
-        "summary": "ACME ramp resumed on 2026-06-22; LSO risk elevated to high.",
+        "summary": "ACME ramp resumed on 2026-06-22; LSO risk elevated to high [#101].",
         "highlights": [
-            "Ramp active: 25% of 590 clusters.",
-            "LSO risk raised to high per LT review.",
+            "Ramp active: 25% of 590 clusters [#101].",
+            "LSO risk raised to high per LT review [#101].",
         ],
-        "open_risks": ["LSO saturation at 98%."],
-        "next_milestones": ["50% ramp by 2026-07-15."],
+        "open_risks": ["LSO saturation at 98% [#101]."],
+        "next_milestones": ["50% ramp by 2026-07-15 [#101]."],
         "as_of_date": "2026-06-28",
     }
 
@@ -389,8 +392,10 @@ class TestKnowledgeDocApplyPath:
         assert result.action == "applied"
         new_doc = doc_path.read_text(encoding="utf-8")
         assert "Fresh content." in new_doc
-        # A dated .bak must exist with the prior content.
-        baks = list((prog_dir / "knowledge").glob("*.bak"))
+        # A dated runtime backup must exist with the prior content.
+        baks = list(
+            (prog_dir / "runtime" / "backups" / "knowledge").glob("*.bak")
+        )
         assert len(baks) == 1, f"expected one .bak, got {baks}"
         assert "Old content." in baks[0].read_text(encoding="utf-8")
 

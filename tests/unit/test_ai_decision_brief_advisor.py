@@ -92,7 +92,7 @@ def _item(**overrides: Any) -> DecisionItem:
     defaults: dict[str, Any] = dict(
         section_id="risks",
         section_title="Risks",
-        current_text="The vendor delivery risk remains open.",
+        current_text="The vendor delivery risk remains open [WI:42].",
         proposed_text="Escalate the vendor delivery risk to leadership.",
         evidence_delta_lines=("Vendor confirmed a two-week slip.",),
         top_signals=(
@@ -125,7 +125,7 @@ def _brief(*items: DecisionItem) -> DecisionBrief:
 def _valid_response() -> dict[str, Any]:
     return {
         "verdict": "ACCEPT",
-        "reasoning": "Evidence and stale-claim resolution support acceptance.",
+        "reasoning": "Evidence and stale-claim resolution support acceptance [#42].",
         "suggested_text": None,
     }
 

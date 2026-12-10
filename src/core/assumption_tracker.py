@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import date, datetime
 import os
 from pathlib import Path
-import shutil
 from typing import Any
 
 import yaml
@@ -11,6 +10,7 @@ import yaml
 from src.core.exceptions import ConfigError
 from src.core.journal import PROGRAMS_ROOT
 from src.core.models_v2 import Assumption, AssumptionStatus
+from src.core.runtime_backups import copy_runtime_backup
 
 
 def get_assumptions_path(program_id: str, programs_root: Path = PROGRAMS_ROOT) -> Path:
@@ -60,7 +60,7 @@ def save_assumptions(program_id: str, entries: tuple[Assumption, ...], programs_
     path = get_assumptions_path(program_id, programs_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        shutil.copy2(path, path.with_suffix(f"{path.suffix}.bak"))
+        copy_runtime_backup(path, program_dir=programs_root / program_id)
 
     document = {
         "schema_version": "1.0",

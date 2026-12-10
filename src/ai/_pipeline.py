@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from src.ai.grounding import GroundingError, ground_text
+from src.ai.grounding import GroundingError, GroundingInput, ground_text
 from src.ai.injection_detector import InjectionDetector
 from src.ai.safety.causality_sanitizer import sanitize_text
 from src.ai.safety.pii_scrubber import scan_text
-from src.core.models import WorkItem
 
 
 class AIPipelineError(Exception):
@@ -22,8 +22,14 @@ class ProcessedAIText:
 def process_generated_text(
     text: str,
     *,
-    allowed_items: tuple[WorkItem, ...] = (),
+    allowed_items: Sequence[GroundingInput] | None,
 ) -> ProcessedAIText:
+    """Apply safety processing and optional mandatory narrative grounding.
+
+    ``None`` is the structured-text mode used by non-narrative extractors and
+    routers. Report-facing narrative callers must pass an explicit sequence,
+    including an empty sequence when no admissible evidence exists.
+    """
     normalized = text.strip()
     if not normalized:
         return ProcessedAIText(text="")
@@ -39,7 +45,7 @@ def process_generated_text(
     if not sanitized_text:
         return ProcessedAIText(text="")
 
-    if not allowed_items:
+    if allowed_items is None:
         return ProcessedAIText(text=sanitized_text)
 
     try:

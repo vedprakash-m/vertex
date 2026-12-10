@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from src.ai._runner_bridge import build_pinned_runner_context, run_structured_feature_via_runner
-from src.ai._pipeline import AIPipelineError
+from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai.client import AIClientError
 from src.ai.provider import LLMProvider
 from src.ai.prompt_registry import load_prompt
@@ -486,7 +486,7 @@ def _parse_judge_response(
                 ej.scores.append(ClaimScore(
                     event_type=str(s.get("event_type", "")),
                     verdict=str(s.get("verdict", "HALLUCINATED")),
-                    reason=str(s.get("reason", "")),
+                    reason=_safe_judge_text(s.get("reason", "")),
                 ))
         return ej
 
@@ -497,7 +497,7 @@ def _parse_judge_response(
     for g in raw.get("ground_truth_coverage", []):
         if isinstance(g, dict):
             coverage.append(GroundTruthCoverage(
-                fact=str(g.get("fact", "")),
+                fact=_safe_judge_text(g.get("fact", "")),
                 captured_by=str(g.get("captured_by", "neither")),
             ))
 
@@ -507,8 +507,18 @@ def _parse_judge_response(
         extractor_a=ej_a,
         extractor_b=ej_b,
         ground_truth_coverage=coverage,
-        summary=str(raw.get("summary", "")),
+        summary=_safe_judge_text(raw.get("summary", "")),
     )
+
+
+def _safe_judge_text(value: object) -> str:
+    try:
+        return process_generated_text(
+            str(value),
+            allowed_items=None,
+        ).text
+    except AIPipelineError:
+        return ""
 
 
 def _derive_recommendation(

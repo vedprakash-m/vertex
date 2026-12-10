@@ -9,6 +9,8 @@ from typing import Any
 import typer
 import yaml
 
+from src.core._db import database_read_snapshot_only
+
 from src.core.ado_client import ADOClient
 from src.core.exceptions import AuthError, ConfigError, QueryError
 from src.core.incident_journal_store import read_incident_entries
@@ -33,7 +35,6 @@ from src.core.readiness_engine import (
     ReadinessFetchLoaders,
     ReadinessSnapshot,
     build_readiness_snapshot,
-    get_readiness_snapshot_path,
     is_snapshot_stale,
     load_readiness_config,
     load_readiness_snapshot,
@@ -170,16 +171,22 @@ def _study_rows(
     return value
 
 
+@database_read_snapshot_only
 def _show_readiness(program_id: str, *, output_format: str, programs_root: Path) -> None:
     normalized_format = _normalize_format(output_format)
     load_result = load_readiness_snapshot(program_id, programs_root=programs_root)
     if load_result.snapshot is None:
-        _echo_snapshot(None, output_format=normalized_format, snapshot_path=get_readiness_snapshot_path(program_id, programs_root=programs_root), warnings=load_result.warnings)
+        _echo_snapshot(
+            None,
+            output_format=normalized_format,
+            snapshot_path=load_result.snapshot_path,
+            warnings=load_result.warnings,
+        )
         raise typer.Exit(code=2)
     _echo_snapshot(
         load_result.snapshot,
         output_format=normalized_format,
-        snapshot_path=get_readiness_snapshot_path(program_id, programs_root=programs_root),
+        snapshot_path=load_result.snapshot_path,
         warnings=load_result.warnings,
     )
 

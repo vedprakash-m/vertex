@@ -15,7 +15,7 @@ from src.commands.report_email import (
     assess_report_email_communication_budget,
     format_communication_budget_observations,
 )
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.communication_budget import (
     DEFAULT_MAX_ASKS,
     CommunicationAudienceManifest,

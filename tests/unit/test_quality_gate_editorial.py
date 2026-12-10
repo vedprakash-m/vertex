@@ -148,7 +148,7 @@ def test_unresolved_conflict_budget_gate_skips_without_program_id() -> None:
 
 def test_unresolved_conflict_budget_gate_warns_on_open_material_fact_conflicts(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
-    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+    ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type="fact.conflict",
             natural_key="conflict:commitment:1",

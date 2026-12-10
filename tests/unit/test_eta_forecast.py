@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
-from src.core.forecast_engine import ForecastMethod, forecast_etas
+from src.core import forecast_engine
+from src.core.forecast_engine import ForecastMethod, _trajectory_probability, forecast_etas
 from src.core.models import Confidence, RiskLevel
 from src.core.models_v2 import TrajectoryPoint
 
@@ -92,6 +93,46 @@ def test_forecast_etas_caps_three_slips_at_high_probability() -> None:
     assert forecasts[303].confidence == Confidence.LOW
     assert forecasts[303].prior_slips == 3
     assert forecasts[303].slip_probability >= 0.8
+
+
+def test_trajectory_probability_never_exceeds_forecast_cap() -> None:
+    probability, _confidence = _trajectory_probability(
+        prior_slips=0,
+        base_probability=0.9,
+        pattern_penalty=0.2,
+    )
+
+    assert probability == 0.95
+
+
+def test_trajectory_probability_caps_three_or_more_slips() -> None:
+    probability, confidence = _trajectory_probability(
+        prior_slips=3,
+        base_probability=0.95,
+        pattern_penalty=0.2,
+    )
+
+    assert probability == 0.95
+    assert confidence is Confidence.LOW
+
+
+def test_forecast_etas_defaults_to_utc_date(monkeypatch) -> None:
+    class RecordingDateTime(datetime):
+        observed_tz = None
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.observed_tz = tz
+            return cls(2026, 5, 1, tzinfo=tz)
+
+    monkeypatch.setattr(forecast_engine, "datetime", RecordingDateTime)
+
+    forecast_etas(
+        {101: (_point(date(2026, 4, 20), date(2026, 5, 20)),)},
+        (),
+    )
+
+    assert RecordingDateTime.observed_tz is timezone.utc
 
 
 def test_forecast_etas_uses_trajectory_history_percentiles_for_three_points() -> None:

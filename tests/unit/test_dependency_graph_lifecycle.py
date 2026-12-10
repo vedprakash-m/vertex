@@ -41,7 +41,7 @@ def test_date_margin_inputs_round_trip_all_ingress(tmp_path: Path) -> None:
     raw = yaml.safe_load((programs_root / "acme" / "dependencies.yaml").read_text())
     assert raw["schema_version"] == "1.0"
     assert all(raw["dependencies"][0][key] == value for key, value in fields.items())
-    persisted = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    persisted = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
     assert project_dependencies(persisted) == (dependency,)
     assert persisted.facts[0].payload["provider_forecast_ready_date"] == "2026-10-23"
     raw["dependencies"][0]["consumer_required_by_date"] = "2026-10-22"
@@ -54,7 +54,7 @@ def test_date_margin_inputs_round_trip_all_ingress(tmp_path: Path) -> None:
     raw = yaml.safe_load((programs_root / "acme" / "dependencies.yaml").read_text())
     assert all(raw["dependencies"][0][key] is None for key in fields)
     assert project_dependencies(load_program_facts(
-        "acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent,
+        "acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db",
     )) == (cleared,)
     assert cleared.planned_resolution_date == date(2026, 12, 1)
 
@@ -290,7 +290,7 @@ def test_save_dependencies_dual_writes_current_fact_store_projection(tmp_path: P
 
     save_dependencies("acme", (dependency,), programs_root=programs_root)
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert project_dependencies(snapshot) == (dependency,)
 
@@ -311,7 +311,7 @@ def test_save_dependencies_threads_evidence_refs_onto_the_fact_revision(tmp_path
 
     save_dependencies("acme", (dependency,), programs_root=programs_root)
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
     dependency_facts = [fact for fact in snapshot.facts if fact.fact_type == "dependency.link"]
 
     assert len(dependency_facts) == 1
@@ -341,7 +341,7 @@ def test_save_dependencies_preserves_active_fact_lineage(tmp_path: Path) -> None
     current = load_program_facts(
         "acme", programs_root=programs_root, fact_types=("dependency.link",)
     ).facts[0]
-    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+    ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type=current.fact_type,
             entity_refs=current.entity_refs,

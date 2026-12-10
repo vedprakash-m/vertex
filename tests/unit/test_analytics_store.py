@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
@@ -694,6 +695,24 @@ def test_replace_contradiction_state_writes_and_reads_packets(tmp_path: Path) ->
     assert packets[0].work_item_id == 1001
     assert packets[0].recommended_resolution is not None
     assert packets[0].recommended_resolution.winning_source == DataSourceType.WORKIQ
+
+
+def test_get_recurring_gate_failures_returns_only_gates_at_threshold(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    for gate_id, cause in (("QG-4", "missing_owner"), ("QG-5", "stale_data")):
+        analytics_store_module.record_gate_failure(
+            "acme", gate_id=gate_id, cause=cause, edition_id="acme_weekly", programs_root=programs_root,
+        )
+    db_path = get_program_analytics_store_path("acme", programs_root=programs_root)
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("UPDATE gate_failure_log SET occurrence_count = 3 WHERE gate_id = 'QG-4'")
+        connection.execute("UPDATE gate_failure_log SET occurrence_count = 2 WHERE gate_id = 'QG-5'")
+
+    recurring = analytics_store_module.get_recurring_gate_failures("acme", min_occurrences=3, programs_root=programs_root)
+
+    assert [(record.gate_id, record.cause, record.occurrence_count) for record in recurring] == [("QG-4", "missing_owner", 3)]
+    assert recurring[0].edition_id == "acme_weekly"
+    assert recurring[0].program_id == "acme"
 
 
 def _seed_program_layout(tmp_path: Path) -> Path:

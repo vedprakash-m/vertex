@@ -2101,7 +2101,7 @@ def _compact_details(details: Mapping[str, Any]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--program", default="nova")
+    parser.add_argument("--program", default="samplealpha")
     parser.add_argument("--programs-root", type=Path, default=_DEFAULT_PROGRAMS_ROOT)
     parser.add_argument("--keystone-family", default=_DEFAULT_KEYSTONE)
     parser.add_argument("--data-floor", type=int, default=_DATA_SUFFICIENCY_FLOOR)

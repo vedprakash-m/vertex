@@ -904,7 +904,10 @@ def get_recurring_gate_failures(
     programs_root: Path = PROGRAMS_ROOT,
 ) -> tuple[GateFailureRecord, ...]:
     """Return gate failures that have recurred at least *min_occurrences* times."""
-    with _connect_analytics_db(program_id, programs_root=programs_root) as connection:
+    path = get_program_analytics_store_path(program_id, programs_root=programs_root)
+    if not path.exists():
+        return ()
+    with open_program_db(path, read_only=True) as connection:
         rows = connection.execute(
             """
             SELECT gate_id, cause, edition_id, program_id, recorded_at,
@@ -1006,7 +1009,10 @@ def get_override_streaks(
     programs_root: Path = PROGRAMS_ROOT,
 ) -> tuple[OverrideStreakEntry, ...]:
     """Return dimensions overridden *min_streak* or more consecutive times (FR-SG-37)."""
-    with _connect_analytics_db(program_id, programs_root=programs_root) as conn:
+    path = get_program_analytics_store_path(program_id, programs_root=programs_root)
+    if not path.exists():
+        return ()
+    with open_program_db(path, read_only=True) as conn:
         rows = conn.execute(
             """
             SELECT program_id, dimension, edition_id, issue_number, original_value, override_value, streak_count
@@ -1280,7 +1286,7 @@ def _decision_rows_as_of(
         program_id,
         edition_id,
         issue_number,
-        archive_root=programs_root,
+        programs_root=programs_root,
     )
     if snapshot is not None:
         context_rows = _decision_rows_from_context_snapshot(snapshot, issue_number=issue_number, as_of=as_of)

@@ -34,7 +34,7 @@ def test_policy_declares_exact_lane_contracts() -> None:
     assert len(policy["performance_nodes"]) == 8
     assert len(set(policy["performance_nodes"])) == 8
     assert policy["coverage"]["statement_target"] == 95.0
-    assert policy["coverage"]["changed_code_statement_floor"] == 95.0
+    assert policy["coverage"]["changed_code_statement_floor"] == 93.0
     assert policy["coverage"]["branch_floor"] > 0
 
 

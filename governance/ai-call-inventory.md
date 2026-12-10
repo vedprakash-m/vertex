@@ -96,7 +96,6 @@ named scope. Nested functions and methods retain their lexical qualification.
 | src/ai/exec_summary_drafter.py | draft_exec_summary_via_runner.call_provider | client.structured | 1 | exec_summary_drafter | runner-adopted |
 | src/ai/governance_decision_brief_generator.py | generate_governance_decision_brief_via_runner.call_provider | client.structured | 1 | governance_decision_brief_generator | runner-adopted |
 | src/ai/intent_router.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | intent_router | runner-adopted |
-| src/ai/learning_distiller.py | LearningDistiller.distill.call_provider | client.structured | 1 | learning_distiller | runner-adopted |
 | src/ai/m365_topic_router.py | _run_ai_route_via_runner.call_provider | client.structured | 1 | m365_topic_router | runner-adopted |
 | src/ai/meeting_action_extractor.py | extract_llm_meeting_actions_via_runner.call_provider | client.structured | 1 | meeting_action_extractor | runner-adopted |
 | src/ai/onboard_assistant.py | OnboardAssistant.suggest_scorecards.call_provider | client.structured | 1 | onboard_assistant | runner-adopted |
@@ -218,7 +217,6 @@ apply this label; see rev_judge's note).
 | exec_summary_drafter | `src/ai/exec_summary_drafter.py:162` / `:159` | Yes — `exec_summary_drafter.v1` | Yes | Yes | production | Used directly in the report pipeline, auto-included once released. |
 | governance_decision_brief_generator | `src/ai/governance_decision_brief_generator.py:100` / `:97` | Yes — `governance_decision_brief_generator.v1` | Yes | Yes | advisory | Same `ai_proposals.py` staged-proposal flow as dependency/risk/top-three/meeting_action. |
 | intent_router | `src/ai/intent_router.py` (`_run_ai_route`) | Yes — `intent_router.v1` | **Yes** | **Yes** | production | Used by `src/commands/ask.py`; output (a `RoutedInvocation`) directly determines which CLI command executes. **[FIXED 2026-07-22]** Raw response now bounds-checked via `validate_bounded_payload` before `_parse_routed_invocation`'s existing route-catalog/args check (which serves as the semantic validator — no separate class, since that validation already exists and already raises the exact `IntentRouterError` callers depend on); every run gets a full `planned→...→semantically_validated` lifecycle plus a durable `released`/`rejected`/`discarded` terminal via `ai_release_audit`. `route()` gained a `programs_root` parameter for this. Tests: `tests/unit/test_ai_intent_router.py` (2 new: released-trail + rejected-trail assertions). |
-| learning_distiller | `src/ai/learning_distiller.py:156` / `:153` | Yes — `learning_distiller.v1` | No | No | advisory | Used by `src/commands/confirm_stages/learning_distiller.py`; output is a `LearningDistillation` of editorial-rule proposals, written to a proposals artifact but not auto-applied to `EditorialRules`/ban-list. |
 | m365_topic_router | `src/ai/m365_topic_router.py` (`_run_ai_route`) | Yes — `m365_topic_router.v1` | **Yes** | **Yes** | production | Used by `src/commands/gather.py`'s M365 discovery stage; feeds `promotion_candidates`/`promotion_blocked` artifact building. **[FIXED 2026-07-22]** Raw response now bounds-checked via `validate_bounded_payload` before `_parse_routing_decision`'s existing workstream-membership/confidence/topics/reasoning validation (which serves as the semantic validator — no separate class, matching the `intent_router` precedent). Full QG-29 lifecycle + `released`/`rejected`/`discarded` terminal recorded on every AI attempt; `route_artifact`'s existing graceful-degradation contract (never raises, falls back to the deterministic router on any AI failure) is unchanged. `M365TopicRouter` gained `program_id`/`programs_root` fields, set by `from_program`. Tests: `tests/unit/test_ai_m365_topic_router.py` (2 new: released-trail + rejected-trail assertions; 9 existing AI-path tests given `programs_root=tmp_path` isolation — a repo-pollution bug of the same class WO-3/BL-C2's `intent_router` fix found, caught before landing this time). |
 | meeting_action_extractor | `src/ai/meeting_action_extractor.py:128` / `:125` | Yes — `meeting_action_extractor.v1` | Yes | Yes | advisory | Sole CLI wiring is `ai_proposals.py`'s `_generate_meeting_action` → `stage_proposal` → accept/reject. |
 | onboard_assistant | `src/ai/onboard_assistant.py:181` / `:178` (structure) | Yes — `onboard_structure_assistant.v1` | No | No | advisory | Interactive `vertex setup`/onboarding suggestions; operator chooses whether to accept. |
@@ -250,24 +248,24 @@ counted as real call sites above:
   implementations — infrastructure every feature-specific call site above
   routes through, not a feature call site in its own right.
 
-## Reverse check against the 26 features
+## Reverse check against the 25 features
 
-**Features with zero call sites found:** none. All 26 features in
+**Features with zero call sites found:** none. All 25 features in
 `ai_policy.yaml` (`action_extractor, anticipation_engine,
 backfill_extractor, blurb_generator, claim_extractor, context_synthesizer,
 decision_brief_advisor, dependency_blast_radius_generator,
 exec_summary_drafter, governance_decision_brief_generator, intent_router,
-learning_distiller, m365_topic_router, meeting_action_extractor,
+m365_topic_router, meeting_action_extractor,
 onboard_assistant, summary_generator, synthesizer, risk_proposal_generator,
 top_three_candidate_generator, setup_assistant, program_synthesizer,
 prose_event_extractor, rev_extractor, rev_judge, activation_judge,
 default`) have at least one confirmed call site above.
 
-**Call sites whose feature name does not appear in the 26 (mismatch
+**Call sites whose feature name does not appear in the 25 (mismatch
 direction):**
 
 - ~~`src/commands/report_lookback.py:583`~~ **[FIXED 2026-07-22]** — given
-  its own registered feature (`lookback_retrospective`, now 27 features
+  its own registered feature (`lookback_retrospective`, now 26 features
   total) and prompt; deployment *connectivity* resolution remains
   intentionally shared with `exec_summary_drafter` (documented, not a
   mismatch).

@@ -13,6 +13,8 @@ Tests cover:
 from __future__ import annotations
 
 import json
+import sqlite3
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -515,6 +517,37 @@ class TestMigrateJsonlToSqlite:
 
 class TestCandidateStoreIntegration:
     """Verifies that the public API in candidate_store.py routes through SQLite."""
+
+    def test_read_fallback_does_not_migrate_pre_s1_database(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        candidate = _make_candidate()
+        decision = _make_decision()
+        append_candidate(candidate, programs_root=tmp_path)
+        append_triage_decision(decision, program_id="prog", programs_root=tmp_path)
+        db_dir = get_candidate_dir("prog", programs_root=tmp_path)
+        db_path = _sqls.candidate_db_path(db_dir)
+        get_pending_path("prog", programs_root=tmp_path).unlink()
+        get_triaged_path("prog", programs_root=tmp_path).unlink()
+        with sqlite3.connect(db_path) as connection:
+            connection.execute("DROP TABLE projection_outbox")
+
+        def unexpected_init(*_args, **_kwargs):
+            pytest.fail("Read fallback must not run candidate-store DDL")
+
+        monkeypatch.setattr(_sqls, "init_candidate_db", unexpected_init)
+        db_path.chmod(stat.S_IREAD)
+        try:
+            assert load_pending_candidates("prog", programs_root=tmp_path) == (candidate,)
+            assert load_triage_decisions("prog", programs_root=tmp_path) == (decision,)
+            with sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True) as connection:
+                assert connection.execute(
+                    "SELECT name FROM sqlite_master WHERE name = 'projection_outbox'"
+                ).fetchone() is None
+        finally:
+            db_path.chmod(stat.S_IWRITE | stat.S_IREAD)
 
     def test_append_and_load_round_trip(self, tmp_path: Path) -> None:
         c = _make_candidate()

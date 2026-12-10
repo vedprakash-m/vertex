@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import re
 from typing import Callable, Literal
 
+from src.core.ado_enrichment import RISK_ASSESSMENT_TAGS
 from src.core.ado_semantics import alias_from_identity, is_meaningful_owner_comment, is_vertex_generated_comment, item_owner_alias, latest_meaningful_ado_update
 from src.core.leakage_detector import LeakageReport
 from src.core.models import RiskLevel, WorkItem
@@ -229,7 +230,11 @@ def _richness_score(item: WorkItem, *, as_of: datetime, owner_alias: str | None)
     else:
         missing.append("recent_comment")
 
-    if item.risk_level != RiskLevel.UNKNOWN or bool(item.tags):
+    if (
+        item.risk_level != RiskLevel.UNKNOWN
+        or item.risk_assessment is not None
+        or bool(RISK_ASSESSMENT_TAGS.intersection(tag.strip().lower() for tag in item.tags))
+    ):
         score += 15
     else:
         missing.append("risk_assessment")

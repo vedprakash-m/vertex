@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 
 from src.core.coverage_gap import build_coverage_gaps
 from src.core.models import Confidence, RiskLevel, WorkItem
-from src.core.models_v2 import Signal
+from src.core.models_v2 import Signal, Workstream
 
 
 def test_build_coverage_gaps_excludes_items_with_approved_signal_or_narrative_reference() -> None:
@@ -62,7 +62,43 @@ def test_build_coverage_gaps_excludes_items_with_caller_supplied_coverage() -> N
     assert gaps[0].confidence is Confidence.HIGH
 
 
-def _item(work_item_id: int, title: str, *, state: str = "Active", changed_date: str) -> WorkItem:
+def test_build_coverage_gaps_excludes_terminal_and_inactive_workstream_items() -> None:
+    as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
+    items = (
+        _item(1001, "Active item", changed_date="2026-05-01T00:00:00+00:00", area_path="One\\Acme\\Active"),
+        _item(
+            1002,
+            "Terminal item",
+            state="Resolved",
+            changed_date="2026-05-01T00:00:00+00:00",
+            area_path="One\\Acme\\Active",
+        ),
+        _item(1003, "Dormant item", changed_date="2026-05-01T00:00:00+00:00", area_path="One\\Acme\\Dormant"),
+    )
+    workstreams = (
+        Workstream(id="active", name="Active", area_paths=("One\\Acme\\Active",), status="active"),
+        Workstream(id="dormant", name="Dormant", area_paths=("One\\Acme\\Dormant",), status="dormant"),
+    )
+
+    gaps = build_coverage_gaps(
+        items,
+        approved_signals=(),
+        narratives={},
+        as_of=as_of,
+        workstreams=workstreams,
+    )
+
+    assert tuple(gap.work_item_id for gap in gaps) == (1001,)
+
+
+def _item(
+    work_item_id: int,
+    title: str,
+    *,
+    state: str = "Active",
+    changed_date: str,
+    area_path: str = "One\\Adventure\\Acme",
+) -> WorkItem:
     return WorkItem(
         id=work_item_id,
         type="Feature",
@@ -70,7 +106,7 @@ def _item(work_item_id: int, title: str, *, state: str = "Active", changed_date:
         state=state,
         assigned_to="owner@example.com",
         assigned_to_email="owner@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path=area_path,
         iteration_path="Sprint 1",
         target_date=date(2026, 6, 1),
         risk_level=RiskLevel.MEDIUM,
