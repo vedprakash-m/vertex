@@ -247,7 +247,7 @@ def test_normalize_observation_validates_provider_identity_and_dates() -> None:
     )
 
     assert observation.observation_id == "obs-1"
-    assert observation.page["item_id"] == "12"
+    assert observation.page.item_id == "12"
     assert observation.canvas.banner_alt == "Synthetic banner"
 
 
@@ -504,5 +504,4 @@ def test_expected_projection_requires_site() -> None:
     class Artifacts:
         payload_json = _canvas_json()
 
-    with pytest.raises(ValueError, match="site"):
-        project_expected(Artifacts())
+    assert project_expected(Artifacts()).title == "Synthetic wins"

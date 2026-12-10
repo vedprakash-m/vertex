@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.models import PageIdentity, PagePin
 from src.core.magazine.normalize import normalize_canvas_json
 from src.core.magazine.receipts import (
     MetricObservation,
@@ -106,9 +107,16 @@ def test_pin_refuses_another_page_and_duplicate_observation_is_a_noop(
         record_pin(path, wrong, expected_page=PAGE, recorded=RECORDED)
 
     first = record_pin(path, _readback("obs-pin"), expected_page=PAGE, recorded=RECORDED)
-    duplicate = record_pin(path, _readback("obs-pin"), expected_page=PAGE, recorded=RECORDED)
+    identity = PageIdentity(**PAGE)
+    duplicate = record_pin(
+        path,
+        _readback("obs-pin"),
+        expected_page=PagePin(identity=identity),
+        recorded=RECORDED,
+    )
 
     assert duplicate == first
+    assert duplicate.page == identity
     assert len(_load(path)) == 1
     assert _load(path)[0]["result"] == "match"
 

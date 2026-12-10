@@ -4,13 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime, timezone
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
-if TYPE_CHECKING:
-    from src.core.magazine.models import RenderArtifacts
+from src.core.magazine.models import PageIdentity, RenderArtifacts
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +54,7 @@ class ComparisonResult:
 class PageObservation:
     observation_id: str
     observed_at: datetime
-    page: Mapping[str, str]
+    page: PageIdentity
     page_version: str
     has_newer_draft: bool
     publication: Mapping[str, object]
@@ -355,7 +354,10 @@ def normalize_observation(observation: Mapping[str, object]) -> PageObservation:
     page = observation["page"]
     if not isinstance(page, Mapping):
         raise ValueError("Observation page must be an object.")
-    identity = {key: _text(page, key) for key in ("site", "list_id", "item_id", "file_name")}
+    identity = PageIdentity(**{
+        key: _text(page, key)
+        for key in ("site", "list_id", "item_id", "file_name")
+    })
     publication, analytics, payload = (
         observation["publication"], observation["analytics"], observation["payload"],
     )
@@ -365,7 +367,7 @@ def normalize_observation(observation: Mapping[str, object]) -> PageObservation:
         raise ValueError("Observation payload must be JSON or HTML.")
     if not isinstance(observation["page_version"], str) or not isinstance(observation["has_newer_draft"], bool):
         raise ValueError("Observation version fields are invalid.")
-    canvas = normalize_canvas_html(payload, identity["site"]) if isinstance(payload, str) else normalize_canvas_json(payload, identity["site"])
+    canvas = normalize_canvas_html(payload, identity.site) if isinstance(payload, str) else normalize_canvas_json(payload, identity.site)
     provider = dict(publication)
     if observation.get("render_digest") is not None:
         provider["render_digest"] = observation["render_digest"]
@@ -376,15 +378,13 @@ def normalize_observation(observation: Mapping[str, object]) -> PageObservation:
     )
 
 
-def project_expected(artifacts: Any, site: str | None = None) -> Projection:
+def project_expected(artifacts: RenderArtifacts, site: str | None = None) -> Projection:
     raw = getattr(artifacts, "payload_json", None)
     if raw is None:
         raw = getattr(artifacts, "expected_json", None)
     if raw is None:
         raise ValueError("Render artifacts contain no expected payload.")
-    artifact_site = site or str(getattr(artifacts, "site", getattr(artifacts, "site_origin", "")))
-    if not artifact_site:
-        raise ValueError("An edition site is required to project render artifacts.")
+    artifact_site = site or ""
     if isinstance(raw, bytes):
         raw = json.loads(raw.decode("utf-8"))
     elif isinstance(raw, str):

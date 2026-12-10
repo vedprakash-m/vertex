@@ -11,6 +11,7 @@ import warnings
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
 from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_to_dict
 from src.core.magazine.normalize import PageObservation, Projection, compare_projection, normalize_observation
+from src.core.magazine.models import PageIdentity, PagePin
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,7 +19,7 @@ class Receipt:
     mode: str
     observation_id: str
     observed_at: datetime
-    page: Mapping[str, str]
+    page: PageIdentity
     result: str
     render_digest: str | None
     archive_digest: str | None
@@ -30,7 +31,7 @@ class Receipt:
 
 @dataclass(frozen=True, slots=True)
 class MetricObservation:
-    page: Mapping[str, str]
+    page: PageIdentity
     observation_id: str
     observed_at: datetime
     published_at: datetime
@@ -66,11 +67,24 @@ def _recorded(value: OperatorAssertionRef) -> OperatorAssertionRef:
     return value
 
 
-def _page_matches(expected: Mapping[str, str], observed: Mapping[str, str]) -> bool:
-    return all(
-        expected.get(name) == observed.get(name)
+def _identity(
+    value: PagePin | PageIdentity | Mapping[str, str],
+) -> PageIdentity:
+    if isinstance(value, PagePin):
+        return value.identity
+    if isinstance(value, PageIdentity):
+        return value
+    return PageIdentity(**{
+        name: value[name]
         for name in ("site", "list_id", "item_id", "file_name")
-    )
+    })
+
+
+def _page_matches(
+    expected: PagePin | PageIdentity | Mapping[str, str],
+    observed: PageIdentity,
+) -> bool:
+    return _identity(expected) == observed
 
 
 def _receipt_payload(record: Receipt) -> dict[str, Any]:
@@ -79,7 +93,12 @@ def _receipt_payload(record: Receipt) -> dict[str, Any]:
         "mode": record.mode,
         "observation_id": record.observation_id,
         "observed_at": _wire_time(record.observed_at),
-        "page": dict(record.page),
+        "page": {
+            "site": record.page.site,
+            "list_id": record.page.list_id,
+            "item_id": record.page.item_id,
+            "file_name": record.page.file_name,
+        },
         "result": record.result,
         "render_digest": record.render_digest,
         "archive_digest": record.archive_digest,
@@ -117,7 +136,7 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
     return Receipt(
         str(mode), str(payload["observation_id"]),
         _time(payload["observed_at"], "observed_at"),
-        {str(key): str(value) for key, value in page.items()},
+        _identity({str(key): str(value) for key, value in page.items()}),
         str(result), optional("render_digest"), optional("archive_digest"),
         optional("audience_id"), optional("publish_observation_id"), minutes,
         OperatorAssertionRef(
@@ -171,7 +190,7 @@ def latest_receipt(receipts: Iterable[Receipt], mode: str) -> Receipt | None:
 
 def record_pin(
     path: Path, observation: PageObservation | Mapping[str, object], *,
-    expected_page: Mapping[str, str] | None = None,
+    expected_page: PagePin | PageIdentity | Mapping[str, str] | None = None,
     recorded: OperatorAssertionRef,
 ) -> Receipt:
     observed = _observation(observation)
@@ -186,7 +205,7 @@ def record_pin(
 
 def record_draft(
     path: Path, observation: PageObservation | Mapping[str, object], *,
-    expected_page: Mapping[str, str], expected_projection: Projection,
+    expected_page: PagePin | PageIdentity | Mapping[str, str], expected_projection: Projection,
     render_digest: str, recorded: OperatorAssertionRef,
 ) -> Receipt:
     observed = _observation(observation)
@@ -229,7 +248,7 @@ def _require_publication(observed: PageObservation) -> datetime:
 
 def record_publish(
     path: Path, observation: PageObservation | Mapping[str, object], *,
-    expected_page: Mapping[str, str], expected_projection: Projection,
+    expected_page: PagePin | PageIdentity | Mapping[str, str], expected_projection: Projection,
     archive_digest: str, render_digest: str, recorded: OperatorAssertionRef,
 ) -> Receipt:
     observed = _observation(observation)
@@ -277,7 +296,13 @@ def record_sent(
 
 def _metric_payload(metric: MetricObservation) -> dict[str, object]:
     return {
-        "schema_version": "1.0", "page": dict(metric.page),
+        "schema_version": "1.0",
+        "page": {
+            "site": metric.page.site,
+            "list_id": metric.page.list_id,
+            "item_id": metric.page.item_id,
+            "file_name": metric.page.file_name,
+        },
         "observation_id": metric.observation_id,
         "observed_at": _wire_time(metric.observed_at),
         "published_at": _wire_time(metric.published_at),
