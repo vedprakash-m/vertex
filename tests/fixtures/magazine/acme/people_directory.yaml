@@ -1,0 +1,8 @@
+schema_version: "1.0"
+people:
+  - entity_id: person_a
+    display_name: "Person A"
+    aliases: [person_a]
+  - entity_id: person_b
+    display_name: "Person B"
+    aliases: [person_b]

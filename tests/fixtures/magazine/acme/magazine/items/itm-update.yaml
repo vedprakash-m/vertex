@@ -1,0 +1,14 @@
+schema_version: "1.0"
+id: itm-update
+program_id: acme
+kind: update
+revision: 1
+summary: "The review loop was reused in a second workflow."
+owner: person:person_b
+group: team-a
+row_label: "Reused"
+as_of: "2026-10-15"
+cta:
+  label: "See the adoption note"
+  url: "https://acme.invalid/adoption"
+sensitivity: internal

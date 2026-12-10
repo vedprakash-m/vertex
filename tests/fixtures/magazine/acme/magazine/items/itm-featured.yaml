@@ -1,0 +1,36 @@
+schema_version: "1.0"
+id: itm-featured
+program_id: acme
+kind: story
+revision: 1
+title: "A faster first pass"
+summary: "A review workflow now produces a useful starting point."
+owner: person:person_a
+group: team-a
+status:
+  text: "Prototype, validation report Sep 2026"
+  tone: gray
+  note: null
+headline: [first-pass-time]
+cta:
+  label: "Read the validation note"
+  url: "https://acme.invalid/validation"
+facts:
+  - id: first-pass-time
+    display: "90-130 sec"
+    caption: "per review, cited diagnosis"
+    label: reported
+    label_date: null
+    period: {from: 2026-09-01, to: 2026-09-30}
+    sources:
+      - ref_type: operator_assertion
+        asserted_by: person_a
+        asserted_at: "2026-10-01T12:00:00Z"
+        context: "Owner confirmed the validation note."
+    locator: "Validation note, result summary"
+    cite_url: null
+kind_fields:
+  before: "Reviewers repeated the same context checks."
+  after: "The first pass arrives with the checks grouped."
+  how_it_works: "The workflow gathers the configured evidence and drafts a review."
+sensitivity: internal

@@ -1,0 +1,13 @@
+schema_version: "1.0"
+edition_id: acme_wins
+issue: 1
+target_send_date: 2026-11-17
+slots:
+  featured: [itm-featured]
+  local: [itm-local]
+  practices: [itm-practice]
+  adoption: [itm-update]
+about_latest:
+  team-a: itm-featured
+scope_labels:
+  team-a: "engineering stories"

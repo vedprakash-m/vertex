@@ -88,6 +88,10 @@ specs/*
 _tmp_check.txt
 tests/cassettes/
 tests/fixtures/
+!tests/fixtures/
+tests/fixtures/*
+!tests/fixtures/magazine/
+!tests/fixtures/magazine/**
 tests/golden/snapshots/
 
 # Program data — internal/private. Users supply their own program configurations.

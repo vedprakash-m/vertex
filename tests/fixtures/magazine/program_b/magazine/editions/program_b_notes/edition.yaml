@@ -1,0 +1,94 @@
+schema_version: "1.0"
+edition_id: program_b_notes
+program_id: program_b
+sharepoint:
+  site: "https://program-b.invalid/teams/notes"
+  list_id: "00000000-0000-0000-0000-000000000002"
+audiences:
+  - id: readers
+    description: "Synthetic reader group"
+    distribution_list: "program-b-readers"
+page:
+  title: "Program B Notes"
+  topic: "Issue {issue}"
+  description: "A synthetic second-program issue."
+  banner:
+    url: "https://program-b.invalid/assets/notes.png"
+    alt: "Program B banner"
+intro: ["A different configuration with different sections."]
+scope_bar: false
+sections:
+  - id: spotlight
+    title: "Spotlight"
+    subtitle: "A compact feature"
+    emphasis: soft
+    kinds: [story]
+    min: 0
+    max: 1
+    pick: grid_2
+    requires: [summary]
+    headline_max: 1
+  - id: how-to
+    title: "How to"
+    subtitle: "A practical sequence"
+    emphasis: none
+    kinds: [practice]
+    min: 0
+    max: 2
+    pick: steps
+  - id: changes
+    title: "Recent changes"
+    subtitle: "Short dated notes"
+    emphasis: soft
+    kinds: [update]
+    min: 0
+    max: 3
+    pick: rows
+    requires: [row_label]
+  - id: directory
+    title: "About Program B"
+    subtitle: "People and goals"
+    emphasis: none
+    pick: about
+    about_fields: [goal, people, link]
+static_lines: []
+about_intro: "Program B uses its own vocabulary."
+groups:
+  - id: group-b
+    label: "Group B"
+    members_label: "Examples"
+    public_goal: "Test a different configured layout."
+    people:
+      - [person:person_c]
+    link: {label: "Reference", url: "https://program-b.invalid/reference"}
+    in_scope_bar: false
+about_closing: "Contact {{person:person_c}}."
+footer: ["Synthetic configuration."]
+ui_labels:
+  before: "Then."
+  after: "Now."
+  how_it_works: "Method."
+  get_help: "Ask"
+  contact: "Owner:"
+  contact_inline: "owner"
+  goal: "Outcome"
+  people: "Contributors"
+  latest: "Recent"
+  story_one: "note"
+  story_many: "notes"
+  empty_group: "see directory"
+evidence_labels:
+  measured: "observed"
+  reported: "owner report"
+  estimated: "estimate"
+palette:
+  accent: "#6B3FA0"
+  groups:
+    group-b: "#6B3FA0"
+  status_tones:
+    green: ["#E8F5E9", "#245C2A"]
+    blue: ["#EEF0FA", "#35458A"]
+    gray: ["#F1F1F1", "#404040"]
+style_literals: ["\u2014", "\u0053ponsors:", "Program B TPM"]
+identifier_formats: [version, pr_number]
+adoption_row_labels: ["Adopted"]
