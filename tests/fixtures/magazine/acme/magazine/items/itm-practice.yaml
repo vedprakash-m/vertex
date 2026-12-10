@@ -1,0 +1,20 @@
+schema_version: "1.0"
+id: itm-practice
+program_id: acme
+kind: practice
+revision: 1
+title: "Run a bounded review loop"
+summary: "Use a short loop to separate evidence checks from editorial review."
+owner: person:person_a
+group: team-a
+steps:
+  - "Choose one workflow and its success condition."
+  - "Collect the evidence in a fixed order."
+  - "Review the result and record one next step."
+help:
+  text: "Bring a small workflow and the owner will help shape the loop."
+  contact: person:person_b
+cta:
+  label: "Open the guide"
+  url: "https://acme.invalid/review-guide"
+sensitivity: internal

@@ -1,0 +1,35 @@
+schema_version: "1.0"
+id: itm-local
+program_id: acme
+kind: story
+revision: 1
+title: "A clearer handoff"
+summary: "A compact handoff now carries the context needed for review."
+owner: person:person_b
+group: team-a
+status:
+  text: "Pilot, Jun-Jul 2026"
+  tone: blue
+  note: null
+headline: [handoff-reuse]
+cta:
+  label: "View the example"
+  url: "https://acme.invalid/handoff"
+facts:
+  - id: handoff-reuse
+    display: "42 of 48"
+    caption: "handoffs used the shared format"
+    label: measured
+    label_date: null
+    period: {from: 2026-06-01, to: 2026-07-31}
+    sources:
+      - ref_type: ado_work_item
+        org: acme
+        project: example
+        work_item_id: 1
+        revision: 1
+        url: "https://acme.invalid/work-items/1"
+    locator: "Validation record, result table"
+    cite_url: null
+kind_fields: {}
+sensitivity: internal

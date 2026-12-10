@@ -1,0 +1,110 @@
+schema_version: "1.0"
+edition_id: acme_wins
+program_id: acme
+sharepoint:
+  site: "https://acme.invalid/teams/example"
+  list_id: "00000000-0000-0000-0000-000000000001"
+audiences:
+  - id: engineering
+    description: "Example engineering audience"
+    distribution_list: "example-audience"
+page:
+  title: "Acme Productivity Wins"
+  topic: "Edition {issue}, {month} {year}"
+  description: "A monthly record of repeatable engineering improvements."
+  banner:
+    url: "https://acme.invalid/assets/banner.png"
+    alt: "Abstract blocks"
+intro:
+  - "What changed this month, what improved and what readers can reuse."
+scope_bar: true
+sections:
+  - id: featured
+    title: "Featured win"
+    subtitle: "One improvement to know"
+    emphasis: soft
+    kinds: [story]
+    min: 1
+    max: 1
+    pick: featured_single
+    requires: [before, after, how_it_works]
+    headline_max: 2
+  - id: local
+    title: "Local innovations"
+    subtitle: "Useful changes close to the work"
+    emphasis: none
+    kinds: [story]
+    min: 0
+    max: 4
+    pick: grid_2
+    requires: [summary]
+    headline_max: 1
+  - id: practices
+    title: "Try this practice"
+    subtitle: "A repeatable approach"
+    emphasis: none
+    kinds: [practice]
+    min: 0
+    max: 1
+    pick: steps
+  - id: adoption
+    title: "Adoption and next steps"
+    subtitle: "Where the change is spreading"
+    emphasis: soft
+    kinds: [update]
+    min: 0
+    max: 4
+    pick: rows
+    requires: [row_label]
+  - id: about
+    title: "About this program"
+    subtitle: "Goals and people"
+    emphasis: none
+    pick: about
+    about_fields: [members_label, goal, people, latest, link]
+static_lines:
+  - section: adoption
+    label: "Share a win"
+    text: "Send the next reusable improvement to the program editor."
+    url: "https://acme.invalid/share-a-win"
+about_intro: "This example program improves engineering practice."
+groups:
+  - id: team-a
+    label: "Team A"
+    members_label: "Review and automation"
+    public_goal: "Make useful engineering changes repeatable."
+    people:
+      - [person:person_a, person:person_b]
+    link: {label: "Program page", url: "https://acme.invalid/program"}
+    in_scope_bar: true
+about_closing: "For help, contact {{person:person_a}}, Acme TPM."
+footer:
+  - "Numbers are shown with their evidence label."
+ui_labels:
+  before: "Before."
+  after: "After."
+  how_it_works: "How it works."
+  get_help: "Get help"
+  contact: "Contact:"
+  contact_inline: "contact"
+  goal: "Goal"
+  people: "People"
+  latest: "Latest"
+  story_one: "story"
+  story_many: "stories"
+  empty_group: "see About"
+evidence_labels:
+  measured: "measured"
+  reported: "reported"
+  estimated: "estimated"
+palette:
+  accent: "#2457A6"
+  groups:
+    team-a: "#2457A6"
+  status_tones:
+    green: ["#EAF4EF", "#17633D"]
+    blue: ["#EAF2FB", "#2457A6"]
+    gray: ["#F2F3F5", "#42464D"]
+style_literals: ["\u2014", "\u0053ponsors:", "Acme TPM"]
+identifier_formats: [workstream_id, version, pr_number, ado_id, t_plus]
+adoption_row_labels: ["Reused"]
