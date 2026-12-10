@@ -171,8 +171,8 @@ def test_resolve_rejects_unresolved_person(program_root: Path) -> None:
 
 
 def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
-    _edition, _plan, issue = _load_issue(program_root)
-    spans = tuple(iter_text_spans(issue))
+    edition, plan, issue = _load_issue(program_root)
+    spans = tuple(iter_text_spans(edition, plan, issue.items))
     origins = {span.origin for span in spans}
 
     assert origins == {
@@ -184,6 +184,10 @@ def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
     assert any(span.text == "90-130 sec" and span.origin is TextOrigin.FACT for span in spans)
     assert any(span.text == "Person A" and span.origin is TextOrigin.REFERENCE for span in spans)
     assert any(span.path.endswith(".step_number") for span in spans)
+    assert any(span.text == "engineering stories" for span in spans)
+    assert any(span.text == "Program page" for span in spans)
+    assert any(span.text == "Get help" for span in spans)
+    assert len([span for span in spans if span.path == "items.itm-featured.owner"]) == 1
 
 
 def test_packet_digest_excludes_section_local_order(program_root: Path) -> None:
@@ -250,6 +254,17 @@ def test_input_and_render_digests_are_stable_sha256(program_root: Path) -> None:
         "file_hashes": {"canvas.json": "a" * 64},
     }
     assert render_digest(manifest_payload) == render_digest(manifest_payload)
+
+
+def test_input_digest_uses_edition_section_order(program_root: Path) -> None:
+    edition, plan, issue = _load_issue(program_root)
+    reversed_plan = replace(plan, slots=dict(reversed(tuple(plan.slots.items()))))
+    reversed_issue = resolve_issue(program_root, edition, reversed_plan)
+
+    assert [item.placement.section_id for item in issue.items] == [
+        item.placement.section_id for item in reversed_issue.items
+    ]
+    assert input_digest(issue) == input_digest(reversed_issue)
 
 
 def test_reference_mode_and_operator_only_fact_contract(program_root: Path) -> None:

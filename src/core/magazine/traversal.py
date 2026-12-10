@@ -4,11 +4,14 @@ from collections.abc import Iterator
 import re
 
 from .models import (
+    EditionConfig,
+    IssuePlan,
     ItemFact,
     Placement,
     PracticeItem,
     ResolvedIssue,
     ResolvedItem,
+    ResolvedPerson,
     StoryItem,
     TextOrigin,
     TextSpan,
@@ -112,10 +115,6 @@ def _authored_item_spans(resolved: ResolvedItem) -> Iterator[TextSpan]:
 
 
 def _person_reference_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
-    for ref, person in issue.registry_slice.items():
-        if ref == person.entity_id:
-            continue
-        yield _span(TextOrigin.REFERENCE, f"references.{ref}", person.display_name)
     for group in issue.edition.groups:
         for group_index, people_group in enumerate(group.people):
             for person_index, ref in enumerate(people_group):
@@ -140,8 +139,41 @@ def _person_reference_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
             )
 
 
-def iter_text_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
+def _resolved_issue_from_parts(
+    edition: EditionConfig,
+    plan: IssuePlan,
+    items: tuple[ResolvedItem, ...],
+) -> ResolvedIssue:
+    registry: dict[str, ResolvedPerson] = {}
+    for resolved in items:
+        registry[resolved.item.owner] = resolved.owner
+        registry[resolved.owner.entity_id] = resolved.owner
+        if resolved.contact is not None and isinstance(resolved.item, StoryItem):
+            registry[resolved.item.contact.person] = resolved.contact  # type: ignore[union-attr]
+            registry[resolved.contact.entity_id] = resolved.contact
+        if resolved.help_contact is not None and isinstance(resolved.item, PracticeItem):
+            registry[resolved.item.help.contact] = resolved.help_contact  # type: ignore[union-attr]
+            registry[resolved.help_contact.entity_id] = resolved.help_contact
+        for token, display_name in resolved.references.items():
+            ref = token.removeprefix("{{").removesuffix("}}")
+            registry.setdefault(
+                ref, ResolvedPerson(ref.removeprefix("person:"), display_name)
+            )
+    return ResolvedIssue(edition, plan, items, registry)
+
+
+def iter_text_spans(
+    edition_or_issue: EditionConfig | ResolvedIssue,
+    plan: IssuePlan | None = None,
+    items: tuple[ResolvedItem, ...] | None = None,
+) -> Iterator[TextSpan]:
     """Yield every reader-visible string with its source origin."""
+    if isinstance(edition_or_issue, ResolvedIssue):
+        issue = edition_or_issue
+    else:
+        if plan is None or items is None:
+            raise TypeError("plan and items are required with an EditionConfig.")
+        issue = _resolved_issue_from_parts(edition_or_issue, plan, items)
     edition = issue.edition
     edition_values = (
         ("page.title", edition.page.title),
@@ -161,6 +193,8 @@ def iter_text_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
         yield _span(
             TextOrigin.AUTHORED, f"sections.{section.id}.subtitle", section.subtitle
         )
+    for name, label in edition.ui_labels.items():
+        yield _span(TextOrigin.AUTHORED, f"ui_labels.{name}", label)
     for index, line in enumerate(edition.static_lines):
         yield _span(TextOrigin.AUTHORED, f"static_lines.{index}.label", line.label)
         yield _span(TextOrigin.AUTHORED, f"static_lines.{index}.text", line.text)
@@ -176,6 +210,13 @@ def iter_text_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
             f"groups.{group.id}.public_goal",
             group.public_goal,
         )
+        yield _span(
+            TextOrigin.AUTHORED,
+            f"groups.{group.id}.link.label",
+            group.link.label,
+        )
+    for group_id, label in issue.plan.scope_labels.items():
+        yield _span(TextOrigin.AUTHORED, f"scope_labels.{group_id}", label)
 
     group_counts = {group.id: 0 for group in edition.groups}
     for resolved in issue.items:

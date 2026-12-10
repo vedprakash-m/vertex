@@ -30,6 +30,7 @@ from src.core.magazine.store import (
     write_item,
 )
 from src.core.magazine.traversal import iter_text_spans
+from src.core.exceptions import ConfigError
 from src.core.people_entity_schema import CanonicalEntity, EntityStatus
 
 
@@ -67,14 +68,14 @@ def test_low_level_invalid_shapes_fail_loudly(helper, value, message: str) -> No
 
 
 def test_record_file_and_containment_failures_are_explicit(program_root: Path) -> None:
-    with pytest.raises(ValueError, match="not found"):
+    with pytest.raises(ConfigError, match="Missing required file"):
         load_item(program_root, "itm-missing")
     with pytest.raises(ValueError, match="escapes"):
         store._safe_path(program_root, "..", "outside.yaml")
 
     path = program_root / "magazine" / "items" / "itm-featured.yaml"
     path.write_text("[broken", encoding="utf-8")
-    with pytest.raises(ValueError, match="Malformed"):
+    with pytest.raises(ConfigError, match="Invalid YAML"):
         load_item(program_root, "itm-featured")
 
 
@@ -197,7 +198,14 @@ def test_resolved_issue_checks_program_section_group_kind_and_latest(program_roo
 
     _edit(
         program_root / "magazine" / "items" / "itm-featured.yaml",
-        lambda payload: payload.update(group="missing"),
+        lambda payload: payload.update(program_id="other_program"),
+    )
+    with pytest.raises(ValueError, match="program_id"):
+        resolve_issue(program_root, edition, plan)
+
+    _edit(
+        program_root / "magazine" / "items" / "itm-featured.yaml",
+        lambda payload: payload.update(program_id="acme", group="missing"),
     )
     with pytest.raises(ValueError, match="unknown group"):
         resolve_issue(program_root, edition, plan)
@@ -214,6 +222,16 @@ def test_resolved_issue_checks_program_section_group_kind_and_latest(program_roo
     ):
         with pytest.raises(ValueError, match=message):
             resolve_issue(program_root, edition, replace(plan, about_latest=about_latest))
+
+
+def test_item_dates_reject_datetime_values(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-update.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["as_of"] = "2026-10-15T12:00:00Z"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="calendar date"):
+        load_item(program_root, "itm-update")
 
 
 def test_resolution_supports_registry_alias_and_aliases_in_item_text(program_root: Path) -> None:

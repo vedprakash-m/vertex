@@ -13,6 +13,7 @@ from src.core.people_directory_schema import load_people_directory
 from src.core.people_entity_schema import (AliasStatus, CanonicalEntity,
     EntityAlias, EntityRedirect, EntityStatus, load_entities_document)
 from src.core.people_namespace_bridge import resolve_ref_to_canonical_entity_id
+from src.core.yaml_utils import load_yaml_mapping
 from .models import (ActionLink, AudienceConfig, BannerConfig, ContactLine,
     EditionConfig, EvidenceLabel, FactPeriod, GroupConfig, HelpConfig, IssuePlan,
     ItemFact, ItemStatus, MagazineItem, PageConfig, PaletteConfig, Placement,
@@ -60,6 +61,8 @@ def _bool(value: object, name: str) -> bool:
         raise ValueError(f"{name} must be a boolean.")
     return value
 def _date(value: object, name: str) -> date:
+    if isinstance(value, datetime):
+        raise ValueError(f"{name} must be a calendar date.")
     if isinstance(value, date):
         return value
     if not isinstance(value, str):
@@ -67,7 +70,7 @@ def _date(value: object, name: str) -> date:
     try:
         return date.fromisoformat(value)
     except ValueError as error:
-        raise ValueError(f"{name} must be an ISO date.") from error
+        raise ValueError(f"{name} must be an ISO calendar date.") from error
 def _optional_date(value: object, name: str) -> date | None:
     return None if value is None else _date(value, name)
 def _strings(value: object, name: str) -> tuple[str, ...]:
@@ -94,14 +97,6 @@ def _safe_path(root: Path, *parts: str) -> Path:
     if not target.is_relative_to(resolved_root):
         raise ValueError("Magazine path escapes its program root.")
     return target
-def _load_yaml(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        raise ValueError(f"Magazine record not found: {path}")
-    try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as error:
-        raise ValueError(f"Malformed magazine YAML: {path}") from error
-    return _mapping(raw, str(path))
 def _link(payload: object, name: str) -> ActionLink:
     raw = _mapping(payload, name)
     url = _str(raw.get("url"), f"{name}.url")
@@ -165,7 +160,7 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
     edition_id = _id(edition_id, _EDITION_ID, "edition id")
     path = _safe_path(program_root, "magazine", "editions", edition_id,
                       "edition.yaml")
-    raw = _load_yaml(path)
+    raw = load_yaml_mapping(path)
     version = _schema_version(raw)
     if raw.get("edition_id") != edition_id:
         raise ValueError("edition_id in the descriptor does not match its path.")
@@ -349,7 +344,7 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
 def load_item(program_root: Path, item_id: str) -> MagazineItem:
     """Load and validate one magazine item."""
     item_id = _id(item_id, _ITEM_ID, "item id")
-    item = item_from_payload(_load_yaml(_safe_path(
+    item = item_from_payload(load_yaml_mapping(_safe_path(
         program_root, "magazine", "items", f"{item_id}.yaml"
     )))
     if item.id != item_id:
@@ -360,7 +355,7 @@ def load_plan(program_root: Path, edition_id: str, issue: int) -> IssuePlan:
     edition_id = _id(edition_id, _EDITION_ID, "edition id")
     if isinstance(issue, bool) or not isinstance(issue, int) or issue < 1:
         raise ValueError("issue must be a positive integer.")
-    raw = _load_yaml(_safe_path(
+    raw = load_yaml_mapping(_safe_path(
         program_root, "magazine", "editions", edition_id, "issues",
         f"issue_{issue:03d}", "plan.yaml",
     ))
@@ -402,7 +397,7 @@ def _registry_documents(program_root: Path) -> tuple[tuple[CanonicalEntity, ...]
     directory = load_people_directory(directory_path)
     if directory is None:
         raise ValueError("people_directory.yaml is empty.")
-    raw_people = _list(_load_yaml(directory_path).get("people"), "people")
+    raw_people = _list(load_yaml_mapping(directory_path).get("people"), "people")
     aliases_by_id: dict[str, list[str]] = {}
     display_names: dict[str, str] = {}
     for raw_person, person in zip(raw_people, directory.people, strict=True):
@@ -493,10 +488,16 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
         return cache[ref]
     resolved_items: list[ResolvedItem] = []
     registry: dict[str, ResolvedPerson] = {}
-    for section_id, item_ids in plan.slots.items():
-        section = sections[section_id]
+    for section in edition.sections:
+        section_id = section.id
+        item_ids = plan.slots.get(section_id, ())
         for item_id in item_ids:
             item = load_item(program_root, item_id)
+            if item.program_id != edition.program_id:
+                raise ValueError(
+                    f"Item {item.id} program_id does not match "
+                    f"{edition.program_id!r}."
+                )
             if item.group not in groups:
                 raise ValueError(
                     f"Item {item.id} references unknown group {item.group!r}."
