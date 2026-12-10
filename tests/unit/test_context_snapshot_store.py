@@ -222,3 +222,18 @@ def test_context_snapshot_to_from_json_round_trip() -> None:
     assert restored.plane1_change_count_since_prior == snap.plane1_change_count_since_prior
     assert len(restored.milestones) == 1
     assert restored.milestones[0]["id"] == "ms1"
+
+
+def test_write_context_snapshot_requires_programs_or_archive_root() -> None:
+    with pytest.raises(TypeError, match="programs_root is required"):
+        write_context_snapshot(
+            "acme",
+            "acme_weekly",
+            78,
+            milestones=[],
+            risks=[],
+            workstreams=[],
+            decisions=[],
+            confirmed_at=datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc),
+            plane1_change_count_since_prior=0,
+        )

@@ -138,6 +138,41 @@ def test_template_contract_rejects_unknown_family(tmp_path: Path) -> None:
         load_template_contract(path)
 
 
+def test_template_contract_rejects_family_outside_supported_set_before_allowed_check(tmp_path: Path) -> None:
+    path = tmp_path / "template_contract.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "1.0",
+                "edition_family": {"default": "detailed", "allowed": ["detailed"]},
+                "families": {
+                    "rogue": {"order": [], "mandatory": [], "optional": []},
+                    "detailed": {"order": [], "mandatory": [], "optional": []},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="'rogue' is an unsupported family"):
+        load_template_contract(path)
+
+
+def test_config_loader_reports_invalid_communication_budget_as_config_error(tmp_path: Path) -> None:
+    editions_root, programs_root = _write_demo_v2_layout(
+        tmp_path,
+        edition_extra="communication_budget:\n  max_asks: -1",
+    )
+
+    with pytest.raises(ConfigError, match="max_asks must be a non-negative integer"):
+        config_loader.load_bundle_with_mode(
+            "demo_weekly",
+            reports_root=tmp_path / "reports",
+            editions_root=editions_root,
+            programs_root=programs_root,
+        )
+
+
 def test_config_loader_uses_shared_communication_budget_parser(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

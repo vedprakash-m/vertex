@@ -83,6 +83,20 @@ class _StubAdmissionScanner:
         return self._result
 
 
+def test_evidence_admission_decision_rejects_blank_scanner_and_malformed_checks() -> None:
+    from src.core.rev.ports import EvidenceAdmissionDecision, EvidenceAdmissionStatus
+
+    passed = EvidenceAdmissionStatus.PASSED
+    with pytest.raises(ValueError, match="scanner_id must not be blank"):
+        EvidenceAdmissionDecision(scanner_id="  ", policy_version="2026.12", malware=passed, dlp=passed, privacy=passed)
+    with pytest.raises(TypeError, match="policy_version must be a string"):
+        EvidenceAdmissionDecision(scanner_id="oc5-scanner", policy_version=2026, malware=passed, dlp=passed, privacy=passed)
+    with pytest.raises(TypeError, match="admission checks must be EvidenceAdmissionStatus values"):
+        EvidenceAdmissionDecision(
+            scanner_id="oc5-scanner", policy_version="2026.12", malware="passed", dlp=passed, privacy=passed,
+        )
+
+
 def test_evidence_admission_decision_contract_properties_and_slots() -> None:
     from src.core.rev.ports import EvidenceAdmissionDecision, EvidenceAdmissionStatus
 
