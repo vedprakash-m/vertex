@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime, timezone
 import json
@@ -147,18 +147,31 @@ def _json_part(raw: object, site: str) -> WebPartProjection:
 
 def _direct_canvas(payload: Mapping[str, object]) -> Mapping[str, object]:
     if "canvas" not in payload:
-        return _merge_layout(payload, payload)
-    canvas = payload["canvas"]
-    if isinstance(canvas, str):
-        canvas = json.loads(canvas)
-    if isinstance(canvas, Mapping):
-        merged = dict(canvas)
+        canvas = _merge_layout(payload, payload)
+        return _merge_title_web_part(payload, canvas)
+    raw_canvas = payload["canvas"]
+    if isinstance(raw_canvas, str):
+        raw_canvas = (
+            _html_controls_canvas(payload, raw_canvas)
+            if raw_canvas.lstrip().startswith("<")
+            else json.loads(raw_canvas)
+        )
+        if isinstance(raw_canvas, Mapping):
+            return _merge_title_web_part(
+                payload,
+                _merge_layout(payload, raw_canvas),
+            )
+    if isinstance(raw_canvas, Mapping):
+        merged = dict(raw_canvas)
         for key in ("title", "topic", "description", "banner"):
             if key not in merged and key in payload:
                 merged[key] = payload[key]
-        return _merge_layout(payload, merged)
-    if isinstance(canvas, list):
-        return _merge_layout(payload, _controls_canvas(payload, canvas))
+        return _merge_title_web_part(payload, _merge_layout(payload, merged))
+    if isinstance(raw_canvas, list):
+        return _merge_title_web_part(
+            payload,
+            _merge_layout(payload, _controls_canvas(payload, raw_canvas)),
+        )
     raise ValueError("Unsupported canvas JSON.")
 
 
@@ -171,7 +184,11 @@ def _merge_layout(
     if isinstance(raw, str):
         if not raw.strip():
             return canvas
-        raw = json.loads(raw)
+        raw = (
+            _html_layout(raw, payload)
+            if raw.lstrip().startswith("<")
+            else json.loads(raw)
+        )
     if isinstance(raw, list):
         layout = _controls_canvas(
             {"title": payload.get("title", "")},
@@ -182,6 +199,8 @@ def _merge_layout(
     else:
         raise ValueError("Unsupported layout JSON.")
     merged = dict(canvas)
+    if layout.get("title"):
+        merged["title"] = layout["title"]
     if not merged.get("topic") and layout.get("topic"):
         merged["topic"] = layout["topic"]
     layout_banner = layout.get("banner")
@@ -195,26 +214,185 @@ def _merge_layout(
     return merged
 
 
-def _html_fragment(raw: Mapping[str, object]) -> tuple[str, Mapping[str, object]]:
+def _control_content(
+    raw: Mapping[str, object],
+) -> tuple[str, Mapping[str, object], Mapping[str, object]]:
+    inner_html = raw.get("innerHTML")
     data = raw.get("webPartData", raw.get("data"))
     if not isinstance(data, Mapping):
-        return "", {}
+        return inner_html if isinstance(inner_html, str) else "", {}, {}
     properties = data.get("properties")
     if not isinstance(properties, Mapping):
         properties = {}
+    processed = data.get("serverProcessedContent")
+    if not isinstance(processed, Mapping):
+        processed = {}
     sources = list(properties.values())
     for name in ("htmlStrings",):
         values = data.get(name)
         if isinstance(values, Mapping):
             sources.extend(values.values())
-    processed = data.get("serverProcessedContent")
     if isinstance(processed, Mapping) and isinstance(processed.get("htmlStrings"), Mapping):
         sources.extend(processed["htmlStrings"].values())
-    return next((value for value in sources if isinstance(value, str) and "<" in value), ""), properties
+    html = inner_html if isinstance(inner_html, str) else next(
+        (value for value in sources if isinstance(value, str) and "<" in value),
+        "",
+    )
+    return html, properties, processed
+
+
+def _html_styles(fragment: BeautifulSoup) -> tuple[tuple[str, str], ...]:
+    styles: list[tuple[str, str]] = []
+    for node in fragment.select("[style]"):
+        style = node.get("style")
+        if not isinstance(style, str):
+            continue
+        for declaration in style.split(";"):
+            if ":" not in declaration:
+                continue
+            name, value = declaration.split(":", 1)
+            if name.strip():
+                styles.append((name.strip(), value.strip()))
+    return tuple(sorted(set(styles)))
+
+
+def _processed_value(
+    processed: Mapping[str, object],
+    group: str,
+    key: str,
+) -> object:
+    values = processed.get(group)
+    return values.get(key) if isinstance(values, Mapping) else None
+
+
+def _merge_title_web_part(
+    payload: Mapping[str, object],
+    canvas: Mapping[str, object],
+) -> Mapping[str, object]:
+    raw = payload.get("title_web_part")
+    if not isinstance(raw, Mapping):
+        return canvas
+    data = raw.get("webPartData")
+    if not isinstance(data, Mapping):
+        return canvas
+    properties = data.get("properties")
+    processed = data.get("serverProcessedContent")
+    properties = properties if isinstance(properties, Mapping) else {}
+    processed = processed if isinstance(processed, Mapping) else {}
+    merged = dict(canvas)
+    title = properties.get("title")
+    topic = properties.get("topicHeader")
+    banner_url = properties.get("imageSource") or _processed_value(
+        processed, "imageSources", "imageSource",
+    )
+    banner_alt = properties.get("alternativeText")
+    if isinstance(title, str) and title:
+        merged["title"] = title
+    if isinstance(topic, str) and topic:
+        merged["topic"] = topic
+    current_banner = merged.get("banner")
+    banner = dict(current_banner) if isinstance(current_banner, Mapping) else {}
+    if isinstance(banner_url, str) and banner_url:
+        banner["url"] = banner_url
+    if isinstance(banner_alt, str) and banner_alt:
+        banner["alt"] = banner_alt
+    merged["banner"] = banner
+    return merged
+
+
+def _json_data_attribute(node: Tag, name: str) -> Mapping[str, object] | None:
+    value = node.get(name)
+    if not isinstance(value, str):
+        return None
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{name} must contain valid JSON.") from error
+    return decoded if isinstance(decoded, Mapping) else None
+
+
+def _html_controls_canvas(
+    payload: Mapping[str, object],
+    html: str,
+) -> Mapping[str, object]:
+    controls: list[Mapping[str, object]] = []
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.select("[data-sp-canvascontrol][data-sp-controldata]"):
+        metadata = _json_data_attribute(node, "data-sp-controldata")
+        if metadata is None or metadata.get("controlType") == 0:
+            continue
+        control = dict(metadata)
+        webpart_node = (
+            node
+            if node.get("data-sp-webpartdata") is not None
+            else node.select_one("[data-sp-webpartdata]")
+        )
+        if isinstance(webpart_node, Tag):
+            webpart_data = _json_data_attribute(
+                webpart_node, "data-sp-webpartdata",
+            )
+            if webpart_data is not None:
+                control["webPartData"] = dict(webpart_data)
+        if control.get("controlType") == 4:
+            rte = node.select_one("[data-sp-rte]")
+            control["innerHTML"] = (
+                rte.decode_contents() if isinstance(rte, Tag)
+                else node.decode_contents()
+            )
+        elif control.get("controlType") == 3:
+            label_node = node.select_one('[data-sp-prop-name="label"]')
+            link_node = node.select_one('[data-sp-prop-name="linkUrl"]')
+            label = (
+                label_node.get_text(" ", strip=True)
+                if isinstance(label_node, Tag)
+                else ""
+            )
+            link = link_node.get("href") if isinstance(link_node, Tag) else None
+            if label or isinstance(link, str):
+                data = control.get("webPartData")
+                webpart_data = dict(data) if isinstance(data, Mapping) else {}
+                processed = webpart_data.get("serverProcessedContent")
+                processed_values = (
+                    dict(processed) if isinstance(processed, Mapping) else {}
+                )
+                processed_values["searchablePlainTexts"] = {"label": label}
+                processed_values["links"] = {
+                    "linkUrl": link if isinstance(link, str) else "",
+                }
+                webpart_data["serverProcessedContent"] = processed_values
+                control["webPartData"] = webpart_data
+        controls.append(control)
+    return _controls_canvas(payload, controls)
+
+
+def _html_layout(
+    html: str,
+    payload: Mapping[str, object],
+) -> Mapping[str, object]:
+    result: Mapping[str, object] = {
+        "title": payload.get("title", ""),
+        "topic": payload.get("topic", ""),
+        "description": payload.get("description", ""),
+        "banner": payload.get("banner", {}),
+        "sections": [],
+    }
+    soup = BeautifulSoup(html, "html.parser")
+    candidates = list(soup.select("[data-sp-webpartdata]"))
+    candidates.extend(soup.select("[data-sp-controldata]"))
+    for node in candidates:
+        data = _json_data_attribute(node, "data-sp-webpartdata")
+        if data is None:
+            data = _json_data_attribute(node, "data-sp-controldata")
+        if data is not None:
+            result = _merge_title_web_part(
+                {"title_web_part": {"webPartData": data}},
+                result,
+            )
+    return result
 
 
 def _controls_canvas(
-    payload: Mapping[str, object], controls: list[object],
+    payload: Mapping[str, object], controls: Sequence[object],
 ) -> Mapping[str, object]:
     grouped: dict[tuple[int, int], list[tuple[int, Mapping[str, object]]]] = {}
     for raw in controls:
@@ -226,6 +404,7 @@ def _controls_canvas(
     banner = payload.get("banner")
     banner_values: Mapping[str, object] = banner if isinstance(banner, Mapping) else {}
     topic = str(payload.get("topic", ""))
+    page_title = str(payload.get("title", ""))
     sections: list[dict[str, object]] = []
     for key in sorted(grouped):
         ordered = sorted(grouped[key], key=lambda item: item[0])
@@ -238,19 +417,57 @@ def _controls_canvas(
         parts: list[dict[str, object]] = []
         emphasis = "none"
         for _, raw in ordered:
-            html, properties = _html_fragment(raw)
+            html, properties, processed = _control_content(raw)
             title = str(properties.get("type", ""))
             part_data = raw.get("webPartData")
             if isinstance(part_data, Mapping):
                 title = str(part_data.get("title", title))
-            if "button" in title.lower() or properties.get("buttonLink"):
+            is_title_web_part = (
+                title.lower() == "title"
+                or "topicHeader" in properties
+                or "showTopicHeader" in properties
+            )
+            if is_title_web_part and isinstance(properties.get("title"), str):
+                page_title = str(properties["title"])
+            topic = str(properties.get("topic", properties.get("topicHeader", topic)))
+            image_source = properties.get("imageSource") or _processed_value(
+                processed, "imageSources", "imageSource",
+            )
+            if image_source:
+                banner_values = {
+                    "url": str(image_source),
+                    "alt": str(properties.get("alternativeText", banner_values.get("alt", ""))),
+                }
+            raw_emphasis = raw.get("emphasis")
+            emphasis_value = (
+                raw_emphasis.get("zoneEmphasis")
+                if isinstance(raw_emphasis, Mapping)
+                else properties.get("zoneEmphasis")
+            )
+            if emphasis_value is not None:
+                emphasis = str(emphasis_value)
+            button_label = _processed_value(
+                processed, "searchablePlainTexts", "label",
+            )
+            button_url = _processed_value(processed, "links", "linkUrl")
+            if (
+                "button" in title.lower()
+                or properties.get("buttonLink")
+                or button_label is not None
+                or button_url is not None
+            ):
                 parts.append({
                     "type": "button",
-                    "label": str(properties.get("buttonText", properties.get("label", ""))),
-                    "url": str(properties.get("buttonLink", properties.get("url", ""))),
+                    "label": str(button_label or properties.get(
+                        "buttonText", properties.get("label", ""),
+                    )),
+                    "url": str(button_url or properties.get(
+                        "buttonLink", properties.get("url", ""),
+                    )),
                 })
                 continue
             fragment = BeautifulSoup(html, "html.parser")
+            styles = dict(_html_styles(fragment))
             links = [
                 {"text": node.get_text(" ", strip=True), "href": node.get("href", "")}
                 for node in fragment.select("a")
@@ -261,14 +478,12 @@ def _controls_canvas(
             parts.append({
                 "type": "text",
                 "heading_level": int(heading.name[1]) if isinstance(heading, Tag) else None,
-                "bold": heading is not None and heading.find(["strong", "b"]) is not None,
-                "emphasis": heading is not None and heading.find(["em", "i"]) is not None,
+                "bold": fragment.find(["strong", "b"]) is not None,
+                "emphasis": fragment.find(["em", "i"]) is not None,
                 "text": fragment.get_text(" ", strip=True),
                 "links": links,
-                "styles": {},
+                "styles": styles,
             })
-            emphasis = str(properties.get("zoneEmphasis", emphasis))
-            topic = str(properties.get("topic", properties.get("topicHeader", topic)))
             banner_values = {
                 "url": str(properties.get("bannerImageUrl", banner_values.get("url", ""))),
                 "alt": str(properties.get("bannerAltText", banner_values.get("alt", ""))),
@@ -279,7 +494,7 @@ def _controls_canvas(
             "web_parts": parts,
         })
     return {
-        "title": payload.get("title", ""),
+        "title": page_title,
         "topic": topic,
         "description": payload.get("description", ""),
         "banner": banner_values,
