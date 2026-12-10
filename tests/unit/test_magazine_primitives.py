@@ -327,6 +327,8 @@ def test_rows_include_update_and_static_lines() -> None:
     )
     section = SimpleNamespace(
         id="adoption",
+        title="Adoption",
+        subtitle="Where the change is spreading",
         primitive="rows",
         emphasis="soft",
         kinds=("update",),
@@ -353,6 +355,8 @@ def test_about_resolves_people_closing_and_latest() -> None:
     edition = _edition()
     section = SimpleNamespace(
         id="about",
+        title="About",
+        subtitle="Goals and people",
         primitive="about",
         emphasis="none",
         kinds=(),

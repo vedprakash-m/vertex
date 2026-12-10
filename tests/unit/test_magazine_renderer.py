@@ -379,7 +379,8 @@ def test_canvas_contract_and_button_web_part_are_sharepoint_safe() -> None:
     canvas = json.loads(artifacts.canvas_json)
     controls = json.dumps(canvas)
 
-    assert all(control["position"]["zoneIndex"] >= 2 for control in canvas)
+    assert canvas[0]["position"]["zoneIndex"] == 1
+    assert all(control["position"]["zoneIndex"] >= 2 for control in canvas[1:])
     assert _BUTTON_WEB_PART_ID in controls
     assert "fontColor" not in controls
     assert "highlightColor" not in controls
@@ -419,6 +420,65 @@ def test_canvas_contract_and_button_web_part_are_sharepoint_safe() -> None:
                 "vertical-align",
                 "white-space",
             }
+
+
+def test_title_web_part_is_first_canvas_control_only() -> None:
+    artifacts = render_issue(_issue(), (), "1.0.0")
+    canvas = json.loads(artifacts.canvas_json)
+    payload = json.loads(artifacts.payload_json)
+
+    assert "title_web_part" not in payload
+    assert canvas[0]["position"]["zoneIndex"] == 1
+    assert canvas[0]["webPartId"] == (
+        "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788"
+    )
+    assert all(
+        control.get("webPartId")
+        != "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788"
+        for control in canvas[1:]
+    )
+
+
+def test_rows_heading_and_content_share_one_zone() -> None:
+    artifacts = render_issue(_issue(), (), "1.0.0")
+    canvas = json.loads(artifacts.canvas_json)
+    adoption_controls = [
+        control
+        for control in canvas
+        if "<h2>Adoption</h2>" in control.get("innerHTML", "")
+    ]
+    row_controls = [
+        control
+        for control in canvas
+        if "<strong>Reused:</strong>" in control.get("innerHTML", "")
+    ]
+
+    assert len(adoption_controls) == 1
+    assert adoption_controls[0]["position"]["zoneIndex"] == row_controls[0][
+        "position"
+    ]["zoneIndex"]
+
+
+def test_about_heading_and_intro_share_one_zone() -> None:
+    artifacts = render_issue(_issue(), (), "1.0.0")
+    canvas = json.loads(artifacts.canvas_json)
+    about_controls = [
+        control
+        for control in canvas
+        if "<h2>About</h2>" in control.get("innerHTML", "")
+    ]
+    intro_controls = [
+        control
+        for control in canvas
+        if "This example program improves engineering practice." in control.get(
+            "innerHTML", ""
+        )
+    ]
+
+    assert len(about_controls) == 1
+    assert about_controls[0]["position"]["zoneIndex"] == intro_controls[0][
+        "position"
+    ]["zoneIndex"]
 
 
 def test_single_item_grid_has_factor_twelve() -> None:
@@ -518,7 +578,11 @@ def test_scope_bar_uses_empty_and_generated_count_labels() -> None:
     issue.plan.scope_labels = {}
 
     artifacts = render_issue(issue, (), "1.0.0")
-    intro = json.loads(artifacts.canvas_json)[0]["innerHTML"]
+    intro = next(
+        control["innerHTML"]
+        for control in json.loads(artifacts.canvas_json)
+        if "What changed this month" in control.get("innerHTML", "")
+    )
 
     assert "4 stories" in intro
     assert "Team B" in intro
