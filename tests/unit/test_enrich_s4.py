@@ -119,8 +119,11 @@ def test_enrich_uses_run_scoped_identity_instead_of_legacy_lane_date(
                 narrative_summary="Weekly sync update: readiness milestone is on track.",
             )
 
+    from src.commands.gather_pipeline import evidence_extraction_stage
+
     monkeypatch.setattr("src.m365.agency_bridge.AgencyBridge", _FakeBridge)
     monkeypatch.setattr("src.ai.content_extractor.ContentExtractionAgent", _FakeExtractor)
+    monkeypatch.setattr(evidence_extraction_stage, "ContentExtractionAgent", _FakeExtractor)
 
     import typer
     cli_app = typer.Typer()
@@ -188,8 +191,11 @@ def test_enrich_dry_run_writes_no_cost_guard_breaker_or_state_files(
                 narrative_summary="Weekly sync update: dry-run preview.",
             )
 
+    from src.commands.gather_pipeline import evidence_extraction_stage
+
     monkeypatch.setattr("src.m365.agency_bridge.AgencyBridge", _FakeBridge)
     monkeypatch.setattr("src.ai.content_extractor.ContentExtractionAgent", _FakeExtractor)
+    monkeypatch.setattr(evidence_extraction_stage, "ContentExtractionAgent", _FakeExtractor)
 
     before = _snapshot_hashes(workspace)
 
