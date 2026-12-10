@@ -216,6 +216,24 @@ class TestParseLLMRevPayload:
         assert claims[0].material is True
         assert claims[0].evidence_spans[0].excerpt_text == excerpt
 
+    def test_non_string_scalar_payload_values_are_preserved(self) -> None:
+        text = "The deployment completed successfully on 2026-06-20."
+        excerpt = "deployment completed successfully"
+        scalars = {"count": 3, "ratio": 0.5, "rolled_back": False, "owner": None}
+        payload = {
+            "events": [{
+                "event_type": "deployment.completed",
+                "payload": {"subject": "Gen9", **scalars},
+                "excerpt": excerpt,
+                "excerpt_start": text.index(excerpt),
+                "extraction_confidence": 0.9,
+            }]
+        }
+        hydrated = _hydrated(text)
+        claims = _parse_llm_rev_payload(payload, canonical_text=text, hydrated=hydrated)
+        assert len(claims) == 1
+        assert claims[0].payload == {"subject": "Gen9", **scalars}
+
     def test_ungrounded_excerpt_dropped(self) -> None:
         text = "The deployment completed."
         payload = {
