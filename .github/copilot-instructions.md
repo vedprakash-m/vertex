@@ -21,23 +21,25 @@ Architecture decision records, superseded plans, and completed feature specs: `.
 - Python 3.11.5+; type hints on all public functions; `@dataclass(frozen=True, slots=True)` for all value objects.
 - UTC `datetime`; use `datetime.now(timezone.utc)`, never `datetime.utcnow()`. ADO work item IDs: `int`; enums: `str` enums for JSON portability.
 - **Zone boundary:** `src/core/` must never import from `src/ai/` or `src/m365/`; enforced by `tests/contracts/test_import_boundaries.py`.
-- **Single write path:** only `snapshot_store.write_confirmed()` writes confirmed snapshots; only `commands/confirm.py` calls it.
-- **Narratives:** per-section Markdown in `narratives/issue_NNN/*.md`; same editing surface from Phase 1A through Phase 2 AI.
+- **Single write paths:** `snapshot_store.write_confirmed()` is the only confirmed-status snapshot writer and only `commands/confirm.py` calls it. `magazine/archive.py` exclusively writes newsletter releases and tombstones; these stores and write paths remain disjoint.
+- **Narratives:** status-edition prose lives in `narratives/issue_NNN/*.md`; the same editing surface is used from Phase 1A through Phase 2 AI. Editorial newsletter authoring is disjoint under `programs/<program>/magazine/`.
 - **Overrides:** structured risk levels, `top_3_now`, metadata in `overrides/issue_NNN.yaml`; never narrative prose.
 - **Config:** Tech Spec §10 is binding; PRD config examples are illustrative only.
+- **Magazine feedback:** `src/core/magazine/feedback.py` owns validated, idempotent, atomic `feedback.md` table updates. The approved N6 route contracts are `vertex magazine feedback record/list` and `vertex doctor --edition <magazine-edition> --magazine`; the checked-in generated command reference remains authoritative for route availability until that lane lands. `Declined` requires a reason.
 - **ADO data:** use `ADOClient` (`src/core/ado_client.py`) directly via script or CLI for all work items, area paths, queries, etc. It provides exact OData/REST/WIQL results; do not use WorkIQ's non-deterministic M365 NL search. Use WorkIQ only for M365 data without a direct API path (emails, Teams messages, meeting transcripts).
 - **CLI:** Typer subcommands, not argparse flags:
   ```
   vertex report --edition acme_weekly --dry-run
   vertex confirm --edition acme_weekly --issue 12
   vertex freshness --edition acme_weekly
+  vertex magazine render --program acme --edition acme_wins --issue 12
   ```
 
 ## Publish and Rendering Invariants
 
 - `❓ Needs Input` is a hard publish-block (QG-8); cannot confirm with missing risk levels.
 - `--dry-run` produces output artifacts but no archive writes or external sends.
-- Every published fact must be ADO-traceable (three-tier attribution).
+- Status-edition published facts remain ADO-traceable through three-tier attribution. Editorial newsletter facts are source-traceable through typed ADO, Kusto or operator-assertion references; this exception does not change status-edition authority.
 - Run the editorial ban-list on ALL rendered content (Zone A + Zone B).
 - Email maximum widths: 680px outer table, 640px content area.
 - Font stack: `Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif`.

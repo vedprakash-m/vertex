@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-10 - Add the SharePoint editorial-newsletter exception and deterministic UX contract: configured accent/group/status palette, five layout primitives, SharePoint-safe controls, readback normalization and WCAG rules.
 - Last updated: 2026-11-30 — Backfilled from the retired RELO specification (ADR-0021): §12.13 exception inbox signal set and WCAG 2.2 AA criteria; §12.14 operator readiness and remediation messaging.
 - Last updated: 2026-11-21 — Readiness, doctor and gather output distinguishes unknown, partial, quarantined, checkpoint-incomplete, cancelled and revoked evidence without treating it as full coverage.
 
@@ -105,7 +106,9 @@ If a visual element does not serve at least one speed, it is excluded.
 
 ### 1.2 Color = Risk. Always. Only.
 
-Color is never decorative. The only colors in any Vertex surface are the five risk-level colors (§2.1) and the monochrome palette (§2.4). Branding, headers, navigation, and borders are monochrome so that color always signals risk level.
+For status editions, color is never decorative. The only colors in a status surface are the five risk-level colors (§2.1) and the monochrome palette (§2.4). Branding, headers, navigation and borders are monochrome so that color always signals risk level.
+
+The opt-in SharePoint editorial-newsletter surface is the bounded exception in §3.14. It may use one configured accent, configured group markers and three configured status tones for navigation and editorial grouping. It must not use red, orange or amber, and this exception never applies to status-edition risk rendering.
 
 ### 1.3 Delta Over State
 
@@ -697,6 +700,39 @@ and nested configuration key-order changes retain eligible cache reuse.
 **Invalid SLO targets (RELO-W3.5f):** A nonfinite configured target is a configuration/hydration failure, never an OK/BREACH verdict or successful numeric-history update. Valid zero, absent targets and existing zero-row data-gap presentation remain distinct.
 
 **Caveats:** 12px, `color: #6B7280` — displayed below the section when present.
+
+### 3.14 SharePoint editorial-newsletter surface
+
+This surface is configuration-driven and separate from the Outlook email archetypes. The POC page is the visual baseline; later editions reproduce its section order and field purpose while keeping all reader-visible strings in `edition.yaml`, item YAML and issue plan data.
+
+**Page composition:**
+- Retain one SharePoint title web part with the configured title, topic, description, banner URL and banner alt text.
+- Render the optional scope bar from groups where `in_scope_bar` is true. Counts and empty-group wording are generated from issue placement and configured labels.
+- Render configured sections in order, each with its declared emphasis and primitive.
+- About is always rendered: intro, group cards, closing and footer. Group field labels and optional links come from configuration. A configured `about_latest` update can be About-only; it appears in that group card without adding a regular section or scope-bar count.
+- Optional empty sections are omitted completely. A required empty section is a release-blocking MG-6 error.
+
+**Primitive layout and field order:**
+
+| Primitive | Layout | Field order |
+|---|---|---|
+| `featured_single` | 4/8 columns | marker, headline stats, status pill; title; each configured `requires` field; CTA |
+| `grid_2` | 6/6 columns, or 12 columns for one item | title, marker, headline stat, summary, status pill, contact, CTA |
+| `steps` | 8/4 columns | title, marker, summary, numbered steps; Get help, contact and CTA |
+| `rows` | 12 columns | row label and summary with CTA, then configured static lines |
+| `about` | 12-column intro, 4-column group cards in rows of three, 12-column closing/footer | intro; marker, label and configured `about_fields`; closing; footer |
+
+**SharePoint-safe rendering:**
+- Section boundaries use `zoneEmphasis`; do not emulate tinting with tables.
+- Text controls use only `color`, `background-color`, `padding`, `text-decoration`, `border-style`, `border-width`, `width`, `vertical-align` and `white-space` inline styles.
+- Do not emit tables inside tinted cells, `fontColor*` or `highlightColor*` classes, flex/grid layout or active markup from authored text.
+- CTAs use the SharePoint Button web part; authored and configured links are HTTPS. A group link or static-line URL may be absent. Present links honor `text_decoration: none` by suppressing the underline; null retains the SharePoint default.
+- Resolved person display names omit one trailing parenthesized qualifier. Headline evidence dates render as abbreviated month and day (`Oct 1`), while the authored and archived value remains its ISO date.
+- Stable control IDs preserve deterministic bytes for identical inputs and renderer version.
+
+**Palette:** The configured palette has one accent, per-group markers and three status tones (`green`, `blue`, `gray`), plus optional primary text, secondary text and card/scope-bar surface colors. Primary text retains the current provider/default body-ink path. Missing secondary text and surface values fall back to the gray status foreground/background pair. No red, orange or amber is permitted. Every configured text/background pair meets at least 4.5:1 contrast. Status color is an editorial state tone in this separate surface, not a status-edition risk value.
+
+**Visual review:** Desktop and 390 px behavior must preserve section order, labels, button access, heading hierarchy and no mobile overflow. Provider-specific normalization ignores generated IDs but compares title, topic, description, banner, section order, layout factors, emphasis, web-part order, headings, visible text, links and allowed styles.
 
 ---
 
@@ -1894,6 +1930,15 @@ CSS is emitted. Design relies on:
 | Contrast | Chart foreground elements must meet AA contrast (4.5:1) against the chart background |
 | Provenance visible | Source and capture time must be readable at normal zoom for editorial review |
 
+
+### 15.4 SharePoint editorial-newsletter accessibility
+
+- Foreground/background pairs meet WCAG 2.1 AA 4.5:1 contrast for normal text.
+- The title remains the page h1; configured section headings use h2 and item/group titles use h3 without skipped levels.
+- The banner has non-empty alt text. Decorative group/status glyphs must not replace a textual label.
+- Button labels describe their action; inline links have descriptive text and remain distinguishable without color alone. An optional absent group or static-line link leaves no focus target.
+- Keyboard review covers every CTA and heading order. A 390 px check must not create horizontal page overflow or hide controls.
+- Same-site relative links and images are normalized for comparison against the edition site; generated SharePoint IDs are ignored.
 
 ## §16 Mobile Responsiveness
 
