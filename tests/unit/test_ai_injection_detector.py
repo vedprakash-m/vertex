@@ -6,6 +6,7 @@ import urllib.parse
 import pytest
 
 from src.ai.injection_detector import InjectionDetector
+from src.core.injection_detector import _is_credential_status_assignment
 
 
 def test_scan_detects_phrase_injection() -> None:
@@ -103,3 +104,10 @@ def test_scan_detects_tool_instructions_as_tool_signal(text: str) -> None:
 
     assert result.injection_detected is True
     assert "tool_instruction" in result.signal_types
+
+
+def test_credential_status_check_rejects_spans_that_are_not_assignments() -> None:
+    text = "the rotation status is documented in the runbook"
+
+    assert _is_credential_status_assignment(text, 0, len(text)) is False
+    assert _is_credential_status_assignment("token: rotated-q4-2026", 0, len("token: rotated-q4-2026")) is True

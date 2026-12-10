@@ -7,6 +7,7 @@ import pytest
 import src.core.quality_gates.fact_drift as fact_drift
 import src.core.program_fact_store as program_fact_store
 from src.commands.report import generate_report_draft
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.ledger.fact_bridge import run_cross_source_conflict_detection
 from src.core.program_fact_store import FactPrecedence, ProgramFactInput, ProgramFactStore, load_program_facts
 from src.core.rev.pipeline import _compute_family_divergence
@@ -18,6 +19,12 @@ from tests.unit.test_commands_confirm import (
 )
 from tests.unit.test_commands_report import _sample_items
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
+
+
+def test_resolve_fact_db_root_without_programs_root_selects_no_external_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+
+    assert _resolve_fact_db_root(None) is None
 
 
 @pytest.mark.parametrize("database_mode", ["directory", "file", "workspace"])
