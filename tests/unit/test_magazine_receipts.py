@@ -117,6 +117,7 @@ def test_pin_refuses_another_page_and_duplicate_observation_is_a_noop(
 
     assert duplicate == first
     assert duplicate.page == identity
+    assert duplicate.page_version == "2.0"
     assert len(_load(path)) == 1
     assert _load(path)[0]["result"] == "match"
 
@@ -165,6 +166,7 @@ def test_draft_failure_then_match_uses_latest_observation_order(
 
     assert failed.result == "fail"
     assert matched.result == "match"
+    assert matched.page_version == "2.0"
     assert latest_receipt([matched, failed, later_failure], "draft") == later_failure
 
 

@@ -20,6 +20,7 @@ class Receipt:
     observation_id: str
     observed_at: datetime
     page: PageIdentity
+    page_version: str | None
     result: str
     render_digest: str | None
     archive_digest: str | None
@@ -99,6 +100,7 @@ def _receipt_payload(record: Receipt) -> dict[str, Any]:
             "item_id": record.page.item_id,
             "file_name": record.page.file_name,
         },
+        "page_version": record.page_version,
         "result": record.result,
         "render_digest": record.render_digest,
         "archive_digest": record.archive_digest,
@@ -132,12 +134,15 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         isinstance(minutes, bool) or not isinstance(minutes, int)
     ):
         raise ValueError("Invalid receipt active_minutes.")
+    page_version = payload.get("page_version")
+    if page_version is not None and not isinstance(page_version, str):
+        raise ValueError("Invalid receipt page_version.")
     optional = lambda key: str(payload[key]) if payload.get(key) is not None else None
     return Receipt(
         str(mode), str(payload["observation_id"]),
         _time(payload["observed_at"], "observed_at"),
         _identity({str(key): str(value) for key, value in page.items()}),
-        str(result), optional("render_digest"), optional("archive_digest"),
+        page_version, str(result), optional("render_digest"), optional("archive_digest"),
         optional("audience_id"), optional("publish_observation_id"), minutes,
         OperatorAssertionRef(
             asserted_by=str(recorded["asserted_by"]),
@@ -198,7 +203,8 @@ def record_pin(
     if expected_page is not None and not _page_matches(expected_page, observed.page):
         raise ValueError("Readback page identity does not match the expected pin.")
     return _append(path, Receipt(
-        "pin", observed.observation_id, observed.observed_at, observed.page, "match",
+        "pin", observed.observation_id, observed.observed_at, observed.page,
+        observed.page_version, "match",
         None, None, None, None, None, recorded,
     ))
 
@@ -216,6 +222,7 @@ def record_draft(
     )
     return _append(path, Receipt(
         "draft", observed.observation_id, observed.observed_at, observed.page,
+        observed.page_version,
         "match" if matched else "fail", render_digest, None, None, None, None,
         _recorded(recorded),
     ))
@@ -260,6 +267,7 @@ def record_publish(
     )
     return _append(path, Receipt(
         "publish", observed.observation_id, observed.observed_at, observed.page,
+        observed.page_version,
         "match" if matched else "fail", render_digest, archive_digest,
         None, None, None, _recorded(recorded),
     ))
@@ -289,7 +297,8 @@ def record_sent(
     if result == "unknown":
         warnings.warn("Newsletter send state is unknown.", RuntimeWarning, stacklevel=2)
     return _append(path, Receipt(
-        "send", observation_id, key_time, publish.page, result, publish.render_digest,
+        "send", observation_id, key_time, publish.page, None, result,
+        publish.render_digest,
         archive_digest, audience_id, publish_observation_id, active_minutes, recorded,
     ))
 
