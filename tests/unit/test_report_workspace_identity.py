@@ -218,6 +218,36 @@ def test_coherent_resolution_keeps_issue_baseline_and_reseed_behavior(
     assert _files(tmp_path) == before
 
 
+def test_dry_run_previews_fact_snapshot_pin_when_committed_gather_is_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "programs"
+    dependencies = _isolate_resolution(monkeypatch)
+    dependencies["find_edition_yaml"].return_value = root / "alpha" / "editions" / "weekly.yaml"
+    program = SimpleNamespace(id="alpha", gather=SimpleNamespace(requires_committed_gather_run=True))
+    monkeypatch.setattr(resolution_stage, "resolve_edition", Mock(return_value=SimpleNamespace(program=program)))
+    monkeypatch.setattr(resolution_stage, "get_verified_committed_run_state", Mock(return_value=((), None)))
+    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+    timestamp = datetime(2026, 10, 24, tzinfo=timezone.utc)
+    ctx = StageContext(
+        edition_name="weekly", issue_number=7, programs_root=root,
+        reports_root=tmp_path / "reports", archive_root=tmp_path / "archive",
+        dry_run=True, started_at=timestamp,
+    )
+
+    resolved = resolution_stage.ResolutionStage(validate_report_fact_capture=True).execute(ctx)
+
+    fact_store = dependencies["ProgramFactStore"].return_value
+    fact_store.preview_snapshot_pin.assert_called_once_with(
+        metadata={"edition_name": "weekly", "issue_number": 7},
+        created_at=timestamp,
+    )
+    fact_store.pin_snapshot.assert_not_called()
+    preview_pin, preview_snapshot = fact_store.preview_snapshot_pin.return_value
+    assert resolved.fact_snapshot_pin is preview_pin
+    assert resolved.fact_snapshot is preview_snapshot
+
+
 @pytest.mark.parametrize("generate", [report.generate_report_draft, propose.generate_section_revision_proposals])
 def test_actual_report_and_proposal_entry_points_cannot_drop_selected_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generate: Callable[..., object],
