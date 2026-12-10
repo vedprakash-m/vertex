@@ -1,0 +1,453 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+import re
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from src.core.ban_list_validator import BanListViolation, find_ban_list_violations
+from src.core.config_loader import EditorialRules
+from src.core.ledger.source_refs import (
+    ADOWorkItemRef,
+    KustoQueryRef,
+    OperatorAssertionRef,
+    validate_typed_source_ref,
+)
+from src.core.magazine.digest import packet_digest
+from src.core.magazine.models import GateResult, PracticeItem, ResolvedIssue, StoryItem, UpdateItem
+from src.core.magazine.packets import Attestation, Packet
+from src.core.magazine.traversal import iter_text_spans
+
+
+GateStage = Literal["load", "render", "confirm"]
+
+
+@dataclass(frozen=True, slots=True)
+class GateContext:
+    issue: ResolvedIssue
+    packets: tuple[Packet, ...]
+    attestations: tuple[Attestation, ...]
+    editorial_rules: EditorialRules
+    stage: GateStage
+    rendered_text: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.stage not in {"load", "render", "confirm"}:
+            raise ValueError("stage must be load, render or confirm.")
+
+
+def evaluate_mg1(context: GateContext) -> GateResult:
+    if context.stage == "load":
+        return _pass("MG-1", "MG-1 applies at render and confirm.")
+    diagnostics: list[str] = []
+    group_ids = {str(group.id) for group in context.issue.edition.groups}
+    display_names = tuple(
+        _strip_name_qualifier(person.display_name)
+        for person in context.issue.registry_slice.values()
+        if isinstance(getattr(person, "display_name", None), str)
+        and person.display_name.strip()
+    )
+
+    for span in _authored_spans(context):
+        text_without_placeholders = _PLACEHOLDER_RE.sub("", span.text)
+        for display_name in display_names:
+            if _contains_literal_name(text_without_placeholders, display_name):
+                diagnostics.append(f"{span.path}: registry display name must use a person placeholder: {display_name!r}.")
+
+    for resolved in context.issue.items:
+        item = resolved.item
+        if item.group not in group_ids:
+            diagnostics.append(f"{item.id}: unresolved group {item.group!r}.")
+        if context.issue.registry_slice.get(item.owner) != resolved.owner:
+            diagnostics.append(f"{item.id}: owner reference did not resolve to {item.owner!r}.")
+        for fact in getattr(item, "facts", ()):
+            if not isinstance(fact.locator, str) or not fact.locator.strip():
+                diagnostics.append(f"{item.id}.{fact.id}: locator is required.")
+            if not fact.sources:
+                diagnostics.append(f"{item.id}.{fact.id}: at least one source is required.")
+            for source in fact.sources:
+                if not isinstance(source, (ADOWorkItemRef, KustoQueryRef, OperatorAssertionRef)):
+                    diagnostics.append(f"{item.id}.{fact.id}: unsupported source reference {type(source).__name__}.")
+                    continue
+                try:
+                    validate_typed_source_ref(source)
+                except ValueError as error:
+                    diagnostics.append(f"{item.id}.{fact.id}: {error}")
+                if isinstance(source, ADOWorkItemRef) and (
+                    not isinstance(source.revision, int)
+                    or isinstance(source.revision, bool)
+                    or source.revision <= 0
+                ):
+                    diagnostics.append(f"{item.id}.{fact.id}: ADO source revision is required.")
+            source_types = tuple(type(source) for source in fact.sources)
+            label = _enum_value(fact.label)
+            if label == "measured" and source_types and not any(
+                issubclass(source_type, (ADOWorkItemRef, KustoQueryRef))
+                for source_type in source_types
+            ):
+                diagnostics.append(f"{item.id}.{fact.id}: measured facts require ADO or Kusto evidence.")
+            if source_types and all(issubclass(source_type, OperatorAssertionRef) for source_type in source_types):
+                if label != "reported":
+                    diagnostics.append(f"{item.id}.{fact.id}: operator-only facts must be reported.")
+
+        _check_authored_link(item.cta, f"{item.id}.cta", diagnostics)
+        for fact in getattr(item, "facts", ()):
+            if fact.cite_url is not None:
+                _check_url(fact.cite_url, f"{item.id}.{fact.id}.cite_url", diagnostics)
+
+    for static_line in context.issue.edition.static_lines:
+        _check_authored_link(static_line, f"static_lines.{static_line.section}", diagnostics)
+    for group in context.issue.edition.groups:
+        _check_authored_link(group.link, f"groups.{group.id}.link", diagnostics)
+    banner = getattr(getattr(context.issue.edition, "page", None), "banner", None)
+    if banner is not None and banner.url is not None:
+        _check_url(banner.url, f"page.banner.url", diagnostics)
+    return _result("MG-1", diagnostics)
+
+
+def evaluate_mg2(context: GateContext) -> GateResult:
+    if context.stage == "load":
+        return _pass("MG-2", "MG-2 applies at render and confirm.")
+    diagnostics: list[str] = []
+    for resolved in context.issue.items:
+        item = resolved.item
+        latest_packet = _latest_packet_for_resolved(context.packets, context.issue, resolved)
+        if latest_packet is None:
+            diagnostics.append(f"{item.id}: no packet exists for this placement.")
+            continue
+        expected_digest = packet_digest(resolved, resolved.placement)
+        if latest_packet.digest != expected_digest:
+            diagnostics.append(f"{item.id}: latest packet digest is stale.")
+            continue
+        if latest_packet.item_revision != item.revision:
+            diagnostics.append(f"{item.id}: latest packet has a stale item revision.")
+            continue
+        if latest_packet.owner_entity_id != resolved.owner.entity_id:
+            diagnostics.append(f"{item.id}: latest packet has a stale owner.")
+            continue
+        latest_attestation = _latest_attestation_for_item(context.attestations, item.id)
+        if latest_attestation is None:
+            diagnostics.append(f"{item.id}: current packet has no attestation.")
+            continue
+        if (
+            latest_attestation.packet_id != latest_packet.packet_id
+            or latest_attestation.digest != latest_packet.digest
+            or latest_attestation.attester_entity_id != latest_packet.owner_entity_id
+        ):
+            diagnostics.append(f"{item.id}: latest attestation does not cover the current packet.")
+            continue
+        if latest_attestation.verdict != "yes":
+            diagnostics.append(f"{item.id}: latest attestation verdict is {latest_attestation.verdict!r}.")
+    return _result("MG-2", diagnostics)
+
+
+def evaluate_mg3(context: GateContext) -> GateResult:
+    if context.stage != "render":
+        return _pass("MG-3", "MG-3 applies at render.")
+    diagnostics: list[str] = []
+    for span in iter_text_spans(context.issue.edition, context.issue.plan, context.issue.items):
+        match = _PLACEHOLDER_BLOCK_RE.search(span.text)
+        if match:
+            diagnostics.append(f"{span.path}: blocked placeholder {match.group(0)!r} found.")
+    if context.rendered_text is not None:
+        match = _PLACEHOLDER_BLOCK_RE.search(context.rendered_text)
+        if match:
+            diagnostics.append(f"rendered text: blocked placeholder {match.group(0)!r} found.")
+
+    for resolved in context.issue.items:
+        item = resolved.item
+        fact_ids = {fact.id for fact in getattr(item, "facts", ())}
+        for fact_id in getattr(item, "headline", ()):
+            if fact_id not in fact_ids:
+                diagnostics.append(f"{item.id}: headline references missing fact {fact_id!r}.")
+    return _result("MG-3", diagnostics)
+
+
+def evaluate_mg4(context: GateContext) -> GateResult:
+    if context.stage != "render":
+        return _pass("MG-4", "MG-4 applies at render.")
+    diagnostics: list[str] = []
+    selected_formats = set(context.issue.edition.identifier_formats)
+    evidence_labels = tuple(str(label) for label in context.issue.edition.evidence_labels.values())
+    for span in _authored_spans(context):
+        text = _PLACEHOLDER_RE.sub("", span.text)
+        for name, pattern in _IDENTIFIER_PATTERNS.items():
+            if name in selected_formats:
+                text = pattern.sub("", text)
+        if span.path.endswith("status.text"):
+            text = _STATUS_MONTH_RE.sub("", text)
+        if re.search(r"\d", text):
+            diagnostics.append(f"{span.path}: unreferenced number in authored prose: {span.text!r}.")
+        for label in evidence_labels:
+            if re.search(rf"\(\s*{re.escape(label)}\s*\)", text, flags=re.IGNORECASE):
+                diagnostics.append(f"{span.path}: evidence label {label!r} is typed in authored prose.")
+    return _result("MG-4", diagnostics)
+
+
+def evaluate_mg5(context: GateContext) -> GateResult:
+    if context.stage != "render":
+        return _pass("MG-5", "MG-5 applies at render.")
+    diagnostics = tuple(
+        f"{resolved.item.id}: restricted items cannot render."
+        for resolved in context.issue.items
+        if str(getattr(resolved.item, "sensitivity", "")).casefold() == "restricted"
+    )
+    return _result("MG-5", list(diagnostics))
+
+
+def evaluate_mg6(context: GateContext) -> GateResult:
+    if context.stage == "confirm":
+        return _pass("MG-6", "MG-6 applies at load and render.")
+    diagnostics: list[str] = []
+    edition = context.issue.edition
+    sections_by_id = {section.id: section for section in edition.sections}
+    counts = {section.id: 0 for section in edition.sections}
+    for resolved in context.issue.items:
+        section_id = resolved.placement.section_id
+        if section_id not in sections_by_id:
+            diagnostics.append(f"{resolved.item.id}: placement section {section_id!r} does not exist.")
+            continue
+        counts[section_id] += 1
+        section = sections_by_id[section_id]
+        kind = _item_kind(resolved.item)
+        section_kinds = {_enum_value(section_kind) for section_kind in section.kinds}
+        if section.primitive != "about" and kind not in section_kinds:
+            diagnostics.append(f"{resolved.item.id}: kind {kind!r} is not allowed in {section_id!r}.")
+        compatible_kinds = _PRIMITIVE_KINDS.get(section.primitive)
+        if compatible_kinds is None or (section.primitive != "about" and kind not in compatible_kinds):
+            diagnostics.append(
+                f"{section_id}: primitive {section.primitive!r} is incompatible with kind {kind!r}."
+            )
+        for required in section.requires:
+            if not _field_present(resolved.item, required):
+                diagnostics.append(f"{resolved.item.id}: section {section_id!r} requires {required!r}.")
+            if required not in _KIND_FIELDS.get(kind, set()):
+                diagnostics.append(f"{section_id}: requires field {required!r} is not available to kind {kind!r}.")
+        headline_max = section.headline_max
+        if headline_max is not None and len(getattr(resolved.item, "headline", ())) > headline_max:
+            diagnostics.append(
+                f"{resolved.item.id}: headline count exceeds {section_id!r} headline_max {headline_max}."
+            )
+        _check_workstream_groups(resolved, edition.groups, diagnostics)
+
+    for section in edition.sections:
+        if section.primitive == "about":
+            continue
+        count = counts[section.id]
+        if count < section.min_items or count > section.max_items:
+            diagnostics.append(
+                f"{section.id}: item count {count} is outside "
+                f"{section.min_items}..{section.max_items}."
+            )
+    style_literals = tuple(context.issue.edition.style_literals)
+    candidates = tuple(
+        iter_text_spans(context.issue.edition, context.issue.plan, context.issue.items)
+    )
+    for literal in style_literals:
+        if any(literal in span.text for span in candidates) or (
+            context.rendered_text is not None and literal in context.rendered_text
+        ):
+            diagnostics.append(f"style literal {literal!r} is present in reader-visible text.")
+    return _result("MG-6", diagnostics)
+
+
+def evaluate_all(context: GateContext) -> tuple[GateResult, ...]:
+    return (
+        evaluate_mg1(context),
+        evaluate_mg2(context),
+        evaluate_mg3(context),
+        evaluate_mg4(context),
+        evaluate_mg5(context),
+        evaluate_mg6(context),
+        _evaluate_qg4(context),
+    )
+
+
+def _evaluate_qg4(context: GateContext) -> GateResult:
+    if context.stage != "render":
+        return _pass("QG-4", "QG-4 applies at render.")
+    diagnostics = [
+        f"{violation.location}: banned {violation.phrase!r} matched {violation.matched_text!r}."
+        for violation in _find_qg4_violations(context)
+    ]
+    if context.rendered_text is None:
+        diagnostics.append("rendered text is required for QG-4.")
+    return _result("QG-4", diagnostics)
+
+
+def _find_qg4_violations(context: GateContext) -> tuple[BanListViolation, ...]:
+    if context.rendered_text is None:
+        return ()
+    return find_ban_list_violations(
+        {"magazine": context.rendered_text},
+        context.editorial_rules,
+    )
+
+
+def _result(gate_id: str, diagnostics: Iterable[str]) -> GateResult:
+    values = tuple(dict.fromkeys(diagnostics))
+    return GateResult(gate_id=gate_id, passed=not values, diagnostics=values)
+
+
+def _pass(gate_id: str, diagnostic: str) -> GateResult:
+    del diagnostic
+    return GateResult(gate_id=gate_id, passed=True, diagnostics=())
+
+
+def _latest_packet_for_resolved(
+    packets: tuple[Packet, ...],
+    issue: ResolvedIssue,
+    resolved: Any,
+) -> Packet | None:
+    latest = None
+    for packet in packets:
+        if (
+            packet.program_id == issue.edition.program_id
+            and packet.edition_id == issue.edition.edition_id
+            and packet.issue == issue.plan.issue
+            and packet.item_id == resolved.item.id
+        ):
+            latest = packet
+    return latest
+
+
+def _latest_attestation_for_item(attestations: tuple[Attestation, ...], item_id: str) -> Attestation | None:
+    latest = None
+    for attestation in attestations:
+        if attestation.item_id == item_id:
+            latest = attestation
+    return latest
+
+
+def _authored_spans(context: GateContext) -> tuple[Any, ...]:
+    return tuple(
+        span
+        for span in iter_text_spans(context.issue.edition, context.issue.plan, context.issue.items)
+        if _enum_value(span.origin) == "authored"
+    )
+
+
+def _check_authored_link(value: Any, path: str, diagnostics: list[str]) -> None:
+    if value is None:
+        return
+    label = getattr(value, "label", None)
+    url = getattr(value, "url", None)
+    if not isinstance(label, str) or not label.strip() or not isinstance(url, str) or not url.strip():
+        diagnostics.append(f"{path}: link requires a label and URL.")
+        return
+    _check_url(url, f"{path}.url", diagnostics)
+
+
+def _check_url(value: object, path: str, diagnostics: list[str]) -> None:
+    if not isinstance(value, str) or urlsplit(value).scheme.casefold() != "https":
+        diagnostics.append(f"{path}: authored links must use https.")
+
+
+def _field_present(item: Any, field: str) -> bool:
+    value = getattr(item, field, None)
+    if value is not None and value != "" and value != ():
+        return True
+    kind_fields = getattr(item, "kind_fields", {})
+    return field in kind_fields and kind_fields[field] is not None and kind_fields[field] != ""
+
+
+def _check_workstream_groups(resolved: Any, groups: tuple[Any, ...], diagnostics: list[str]) -> None:
+    for workstream_id in getattr(resolved.item, "workstream_ids", ()):
+        matches = tuple(group.id for group in groups if workstream_id in group.workstream_ids)
+        if len(matches) != 1:
+            diagnostics.append(
+                f"{resolved.item.id}: workstream {workstream_id!r} must belong to exactly one group; found {len(matches)}."
+            )
+
+
+def _enum_value(value: Any) -> str:
+    raw = getattr(value, "value", value)
+    return str(raw)
+
+
+def _item_kind(item: Any) -> str:
+    configured = getattr(item, "kind", None)
+    if configured is not None:
+        return _enum_value(configured)
+    if isinstance(item, StoryItem):
+        return "story"
+    if isinstance(item, PracticeItem):
+        return "practice"
+    if isinstance(item, UpdateItem):
+        return "update"
+    return type(item).__name__
+
+
+def _strip_name_qualifier(value: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*$", "", value).strip()
+
+
+def _contains_literal_name(text: str, display_name: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(display_name)}(?![\w-])", text, flags=re.IGNORECASE) is not None
+
+
+_PLACEHOLDER_RE = re.compile(r"\{\{[^{}]+\}\}")
+_PLACEHOLDER_BLOCK_RE = re.compile(r"\[(?:TBD)[^\]]*\]|\bTBD\b|\bTODO\b", flags=re.IGNORECASE)
+_STATUS_MONTH_RE = re.compile(
+    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"(?:\s*[-\u2013]\s*(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?))?"
+    r"\s+\d{4}\b",
+    flags=re.IGNORECASE,
+)
+_IDENTIFIER_PATTERNS: dict[str, re.Pattern[str]] = {
+    "workstream_id": re.compile(r"\bWS\d+(?:-[A-Za-z0-9-]+)?\b", flags=re.IGNORECASE),
+    "version": re.compile(r"\bv\d+(?:\.\d+)*\b", flags=re.IGNORECASE),
+    "sku_tier": re.compile(r"\b[PSE]v\d+\b", flags=re.IGNORECASE),
+    "sev_range": re.compile(r"\bSev\d+(?:\s*[-\u2013]\s*\d+)?\b", flags=re.IGNORECASE),
+    "pr_number": re.compile(r"\bPR\s*\d+\b", flags=re.IGNORECASE),
+    "ado_id": re.compile(r"\bADO\s+\d+\b", flags=re.IGNORECASE),
+    "product_name": re.compile(r"\b(?:AI|ML)[A-Za-z0-9.-]*\b", flags=re.IGNORECASE),
+    "t_plus": re.compile(r"\bT\+\d+\b", flags=re.IGNORECASE),
+    "time_range": re.compile(
+        r"\b\d{1,2}:\d{2}(?:\s*(?:PT|PST|PDT))?\s*[-\u2013]\s*"
+        r"\d{1,2}:\d{2}\s*(?:PT|PST|PDT)\b",
+        flags=re.IGNORECASE,
+    ),
+}
+_PRIMITIVE_KINDS = {
+    "featured_single": {"story"},
+    "grid_2": {"story"},
+    "steps": {"practice"},
+    "rows": {"update"},
+    "about": set(),
+}
+_KIND_FIELDS = {
+    "story": {
+        "title",
+        "summary",
+        "body",
+        "before",
+        "after",
+        "how_it_works",
+        "headline",
+        "cta",
+        "contact",
+        "status",
+        "team",
+    },
+    "practice": {"title", "summary", "steps", "help", "cta"},
+    "update": {"summary", "row_label", "cta"},
+}
+
+GATE_EVALUATORS = (evaluate_mg1, evaluate_mg2, evaluate_mg3, evaluate_mg4, evaluate_mg5, evaluate_mg6)
+
+
+__all__ = [
+    "GATE_EVALUATORS",
+    "GateContext",
+    "evaluate_all",
+    "evaluate_mg1",
+    "evaluate_mg2",
+    "evaluate_mg3",
+    "evaluate_mg4",
+    "evaluate_mg5",
+    "evaluate_mg6",
+]
