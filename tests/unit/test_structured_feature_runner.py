@@ -4281,6 +4281,28 @@ def test_runner_result_surfaces_double_tier_persistence_failure(
     assert "tier_measurement_health_degraded" in outcome.limitations
 
 
+def test_existing_health_marker_is_not_duplicated_when_measurement_degrades(tmp_path: Path) -> None:
+    def provider(request: str, compiled: CompiledContext) -> str:
+        return "unsupported-value"
+
+    spec = _spec(
+        tmp_path,
+        build_context=lambda r: ContextBuildResult(compiled=_compiled()),
+        call_provider=provider,
+        semantic_validator=lambda request, response: ValidationResult(
+            valid=False,
+            reason="unsupported claim",
+            limitations=("tier_measurement_health_degraded",),
+        ),
+    )
+    runner = _runner(tmp_path, decision_sink=Mock(side_effect=RuntimeError("synthetic sink failure")))
+
+    outcome = runner.run(spec, "request")
+
+    assert outcome.status == FeatureOutcomeStatus.BLOCKED
+    assert outcome.limitations == ("tier_measurement_health_degraded", "unsupported claim")
+
+
 @pytest.mark.parametrize("invalid", [None, False, {"private": "synthetic"}])
 def test_batch_blocks_unexpected_provider_types_per_item(tmp_path: Path, invalid: object) -> None:
     provider = Mock(return_value=BatchProviderResult(
