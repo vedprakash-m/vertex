@@ -1,0 +1,508 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from src.core.magazine.normalize import (
+    ComparisonResult,
+    compare_projection,
+    normalize_canvas_html,
+    normalize_canvas_json,
+    normalize_observation,
+    project_expected,
+)
+
+
+SITE = "https://acme.invalid/sites/wins"
+PAGE = {
+    "site": SITE,
+    "list_id": "pages-list",
+    "item_id": "12",
+    "file_name": "issue.aspx",
+}
+
+
+def _canvas_json() -> dict[str, object]:
+    return {
+        "title": "Synthetic wins",
+        "topic": "Edition 1",
+        "description": "Synthetic description",
+        "banner": {"url": "/sites/wins/banner.png", "alt": "Synthetic banner"},
+        "sections": [
+            {
+                "columns": 2,
+                "zone_emphasis": "soft",
+                "web_parts": [
+                    {
+                        "type": "text",
+                        "heading_level": 2,
+                        "bold": True,
+                        "emphasis": True,
+                        "text": "A useful result",
+                        "links": [{"href": "/sites/wins/guide", "text": "Read guide"}],
+                        "styles": [{"color": "#123456"}],
+                    },
+                    {
+                        "type": "button",
+                        "label": "Open guide",
+                        "url": "/sites/wins/action",
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def _canvas_html() -> str:
+    return """
+    <main data-title="Synthetic wins" data-topic="Edition 1"
+          data-description="Synthetic description"
+          data-banner-url="/sites/wins/banner.png"
+          data-banner-alt="Synthetic banner">
+      <section data-columns="2" data-zone-emphasis="soft">
+        <div data-web-part-type="text" data-heading-level="2"
+             data-bold="true" data-emphasis="true"
+             style="color: #123456">
+          <p>A useful result</p>
+          <a href="/sites/wins/guide">Read guide</a>
+        </div>
+        <div data-web-part-type="button">
+          <a href="/sites/wins/action">Open guide</a>
+        </div>
+      </section>
+    </main>
+    """
+
+
+def test_json_and_html_normalize_to_same_projection_with_absolute_urls() -> None:
+    json_projection = normalize_canvas_json(_canvas_json(), SITE)
+    html_projection = normalize_canvas_html(_canvas_html(), SITE)
+
+    assert json_projection == html_projection
+    assert json_projection.banner_url == f"{SITE}/banner.png"
+    assert json_projection.sections[0].web_parts[0].links == (
+        ("Read guide", f"{SITE}/guide"),
+    )
+
+
+def test_html_semantics_do_not_depend_on_projection_data_attributes() -> None:
+    html = """
+    <main data-title="Synthetic wins" data-topic="Edition 1"
+          data-description="Synthetic description"
+          data-banner-url="/sites/wins/banner.png"
+          data-banner-alt="Synthetic banner">
+      <section data-columns="1" data-zone-emphasis="none">
+        <div data-web-part-type="text" style="color: #123456">
+          <h2><strong>A useful</strong> <em>result</em></h2>
+          <a href="/sites/wins/guide">Read guide</a>
+        </div>
+      </section>
+    </main>
+    """
+
+    part = normalize_canvas_html(html, SITE).sections[0].web_parts[0]
+    assert part.heading_level == 2
+    assert part.bold is True
+    assert part.emphasis is True
+    assert part.text == "A useful result"
+
+
+def test_pages_api_canvas_json_normalizes_sharepoint_controls() -> None:
+    projection = normalize_canvas_json(
+        {
+            "title": "Synthetic wins",
+            "description": "Synthetic description",
+            "canvas": [
+                {
+                    "position": {
+                        "zoneIndex": 1,
+                        "sectionIndex": 1,
+                        "controlIndex": 1,
+                        "sectionFactor": 12,
+                    },
+                    "webPartData": {
+                        "title": "Text",
+                        "properties": {
+                            "topic": "Edition 1",
+                            "bannerImageUrl": "/sites/wins/banner.png",
+                            "bannerAltText": "Synthetic banner",
+                            "zoneEmphasis": "none",
+                            "innerHTML": (
+                                '<h2><strong>A useful</strong> result</h2>'
+                                '<a href="/sites/wins/guide">Read guide</a>'
+                            ),
+                        },
+                    },
+                }
+            ],
+        },
+        SITE,
+    )
+
+    assert projection.title == "Synthetic wins"
+    assert projection.topic == "Edition 1"
+    assert projection.banner_url == f"{SITE}/banner.png"
+    assert projection.sections[0].web_parts[0].text == "A useful result"
+    assert projection.sections[0].web_parts[0].links == (
+        ("Read guide", f"{SITE}/guide"),
+    )
+
+
+def test_pages_api_button_and_wrapped_canvas_normalize() -> None:
+    direct = _canvas_json()
+    projection = normalize_canvas_json(
+        {
+            "title": direct["title"],
+            "description": direct["description"],
+            "topic": direct["topic"],
+            "banner": direct["banner"],
+            "canvas": json.dumps(direct),
+        },
+        SITE,
+    )
+    assert projection == normalize_canvas_json(direct, SITE)
+
+    button = normalize_canvas_json(
+        {
+            "title": "Synthetic wins",
+            "description": "Synthetic description",
+            "canvas": [
+                {
+                    "position": {"zoneIndex": 1, "sectionIndex": 1},
+                    "webPartData": {
+                        "title": "Button",
+                        "properties": {
+                            "buttonText": "Open guide",
+                            "buttonLink": "/sites/wins/action",
+                        },
+                    },
+                }
+            ],
+        },
+        SITE,
+    )
+    assert button.sections[0].web_parts[0].buttons == (
+        ("Open guide", f"{SITE}/action"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("title",), "Different title"),
+        (("topic",), "Different topic"),
+        (("description",), "Different description"),
+        (("banner", "url"), "/different.png"),
+        (("banner", "alt"), "Different alt"),
+    ],
+)
+def test_comparison_reports_metadata_changes(path: tuple[str, ...], value: object) -> None:
+    payload = _canvas_json()
+    target: dict[str, object] = payload
+    for part in path[:-1]:
+        target = target[part]  # type: ignore[index,assignment]
+    target[path[-1]] = value
+
+    expected = normalize_canvas_json(_canvas_json(), SITE)
+    observed = normalize_canvas_json(payload, SITE)
+
+    result = compare_projection(expected, observed)
+    assert isinstance(result, ComparisonResult)
+    assert not result.matches
+    assert path[-1] in result.differences[0]
+
+
+def test_normalizer_rejects_unknown_canvas_forms() -> None:
+    with pytest.raises(ValueError, match="Unsupported canvas"):
+        normalize_canvas_json({"unexpected": True}, SITE)
+    with pytest.raises(ValueError, match="Unsupported canvas"):
+        normalize_canvas_html("<div>unmarked</div>", SITE)
+
+
+def test_normalize_observation_validates_provider_identity_and_dates() -> None:
+    observation = normalize_observation(
+        {
+            "schema_version": "1.0",
+            "observation_id": "obs-1",
+            "observed_at": "2027-01-19T18:30:00Z",
+            "page": {
+                "site": SITE,
+                "list_id": "pages-list",
+                "item_id": "12",
+                "file_name": "issue.aspx",
+            },
+            "page_version": "2.0",
+            "has_newer_draft": False,
+            "publication": {
+                "published_version": "2.0",
+                "published_at": "2027-01-19T18:00:00Z",
+                "approved": True,
+            },
+            "checkout": None,
+            "payload": _canvas_json(),
+            "analytics": {},
+        }
+    )
+
+    assert observation.observation_id == "obs-1"
+    assert observation.page["item_id"] == "12"
+    assert observation.canvas.banner_alt == "Synthetic banner"
+
+
+def test_project_expected_reads_payload_json_or_expected_json() -> None:
+    class Artifacts:
+        payload_json = (
+            '{"title":"Synthetic wins","topic":"Edition 1","description":"Synthetic description",'
+            '"banner":{"url":"https://acme.invalid/banner.png","alt":"Synthetic banner"},'
+            '"sections":[{"columns":1,"zone_emphasis":"none","web_parts":[]}]}'
+        ).encode()
+
+    projection = project_expected(Artifacts(), SITE)
+    assert projection.title == "Synthetic wins"
+
+
+def test_read_template_is_read_only_and_has_the_frozen_download_shape(
+    tmp_path: Path,
+) -> None:
+    del tmp_path
+    template = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "core"
+        / "magazine"
+        / "templates"
+        / "read.js"
+    ).read_text(encoding="utf-8")
+
+    for field in (
+        "schema_version",
+        "observation_id",
+        "observed_at",
+        "page",
+        "page_version",
+        "has_newer_draft",
+        "publication",
+        "checkout",
+        "payload",
+        "analytics",
+    ):
+        assert field in template
+    assert "fetch(" in template
+    assert "method: 'POST'" not in template
+    assert 'method: "POST"' not in template
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"unexpected": True},
+        {**_canvas_json(), "sections": {}},
+        {**_canvas_json(), "banner": None},
+        {
+            **_canvas_json(),
+            "sections": [{"columns": "many", "web_parts": []}],
+        },
+        {
+            **_canvas_json(),
+            "sections": [{"columns": 1, "web_parts": [{}]}],
+        },
+        {
+            **_canvas_json(),
+            "sections": [
+                {
+                    "columns": 1,
+                    "web_parts": [
+                        {"type": "text", "text": "x", "links": ["bad"]}
+                    ],
+                }
+            ],
+        },
+        {
+            **_canvas_json(),
+            "sections": [
+                {
+                    "columns": 1,
+                    "web_parts": [
+                        {"type": "text", "text": 1, "links": []}
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_json_normalization_rejects_invalid_projection_shapes(
+    payload: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError):
+        normalize_canvas_json(payload, SITE)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema_version", "2.0"),
+        ("observation_id", ""),
+        ("observed_at", "not-a-date"),
+        ("observed_at", "2027-01-19T18:00:00"),
+        ("page", []),
+        ("page_version", 2),
+        ("has_newer_draft", 1),
+        ("publication", []),
+        ("analytics", []),
+        ("payload", 42),
+    ],
+)
+def test_observation_rejects_invalid_fields(field: str, value: object) -> None:
+    observation = {
+        "schema_version": "1.0",
+        "observation_id": "obs-1",
+        "observed_at": "2027-01-19T18:00:00Z",
+        "page": PAGE,
+        "page_version": "2.0",
+        "has_newer_draft": False,
+        "publication": {},
+        "checkout": None,
+        "payload": _canvas_json(),
+        "analytics": {},
+    }
+    observation[field] = value
+    with pytest.raises(ValueError):
+        normalize_observation(observation)
+
+
+def test_observation_requires_all_frozen_fields() -> None:
+    with pytest.raises(ValueError, match="missing fields"):
+        normalize_observation({})
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "null",
+        '{"not":"canvas"}',
+        b"null",
+        None,
+    ],
+)
+def test_expected_projection_rejects_invalid_artifacts(payload: object) -> None:
+    class Artifacts:
+        site = SITE
+        payload_json = payload
+
+    with pytest.raises(ValueError):
+        project_expected(Artifacts())
+
+
+def test_expected_projection_accepts_object_and_expected_json() -> None:
+    class ObjectArtifacts:
+        site = SITE
+        payload_json = _canvas_json()
+
+    class BytesArtifacts:
+        site = SITE
+        expected_json = json.dumps(_canvas_json()).encode()
+
+    assert project_expected(ObjectArtifacts()).title == "Synthetic wins"
+    assert project_expected(BytesArtifacts()).title == "Synthetic wins"
+
+
+def test_comparison_reports_order_and_count_changes() -> None:
+    payload = _canvas_json()
+    sections = payload["sections"]
+    assert isinstance(sections, list)
+    changed = dict(payload)
+    changed["sections"] = list(sections) + [dict(sections[0])]
+
+    result = compare_projection(
+        normalize_canvas_json(payload, SITE),
+        normalize_canvas_json(changed, SITE),
+    )
+    assert not result.matches
+    assert "length" in result.differences[0]
+
+
+def test_comparison_reports_nested_web_part_order_changes() -> None:
+    payload = _canvas_json()
+    original_sections = payload["sections"]
+    assert isinstance(original_sections, list)
+    original_section = original_sections[0]
+    assert isinstance(original_section, dict)
+    original_parts = original_section["web_parts"]
+    assert isinstance(original_parts, list)
+    changed_parts = list(original_parts)
+    changed_parts[0] = dict(changed_parts[0], text="Changed")
+    changed = {
+        **payload,
+        "sections": [
+            {
+                **original_section,
+                "web_parts": changed_parts,
+            }
+        ],
+    }
+    result = compare_projection(
+        normalize_canvas_json(payload, SITE),
+        normalize_canvas_json(changed, SITE),
+    )
+    assert not result
+    assert "text" in result.differences[0]
+
+
+def test_html_rejects_missing_button_target() -> None:
+    html = """
+    <main data-title="Synthetic wins">
+      <section data-columns="1">
+        <div data-web-part-type="button"><span>No link</span></div>
+      </section>
+    </main>
+    """
+    with pytest.raises(ValueError, match="anchor"):
+        normalize_canvas_html(html, SITE)
+
+
+def test_invalid_nested_projection_values_are_rejected() -> None:
+    invalid_cases = [
+        {**_canvas_json(), "sections": [None]},
+        {
+            **_canvas_json(),
+            "sections": [{
+                "columns": 1,
+                "web_parts": [{
+                    "type": "text",
+                    "heading_level": "bad",
+                    "text": "x",
+                }],
+            }],
+        },
+        {
+            **_canvas_json(),
+            "sections": [{
+                "columns": 1,
+                "web_parts": [None],
+            }],
+        },
+        {
+            **_canvas_json(),
+            "sections": [{
+                "columns": 1,
+                "web_parts": [{
+                    "type": "text",
+                    "text": "x",
+                    "links": [{"text": 1, "href": "/x"}],
+                }],
+            }],
+        },
+    ]
+    for payload in invalid_cases:
+        with pytest.raises(ValueError):
+            normalize_canvas_json(payload, SITE)
+
+
+def test_expected_projection_requires_site() -> None:
+    class Artifacts:
+        payload_json = _canvas_json()
+
+    with pytest.raises(ValueError, match="site"):
+        project_expected(Artifacts())
