@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+from dataclasses import FrozenInstanceError, replace
+from pathlib import Path
+import shutil
+
+import pytest
+import yaml
+
+from src.core.magazine.digest import input_digest, packet_digest, render_digest
+from src.core.magazine.models import (
+    ActionLink,
+    EvidenceLabel,
+    PageIdentity,
+    PagePin,
+    Placement,
+    PracticeItem,
+    RenderMode,
+    ResolvedPerson,
+    StoryItem,
+    TextOrigin,
+    UpdateItem,
+)
+from src.core.magazine.store import (
+    item_from_payload,
+    item_to_payload,
+    load_edition,
+    load_item,
+    load_plan,
+    resolved_item_from_payload,
+    resolved_item_to_payload,
+    resolve_issue,
+    write_item,
+)
+from src.core.magazine.traversal import iter_text_spans
+
+
+FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
+
+
+@pytest.fixture
+def program_root(tmp_path: Path) -> Path:
+    root = tmp_path / "acme"
+    shutil.copytree(FIXTURE_ROOT / "acme", root)
+    return root
+
+
+def _load_issue(program_root: Path):
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    return edition, plan, resolve_issue(program_root, edition, plan)
+
+
+def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
+    edition = load_edition(program_root, "acme_wins")
+    assert edition.program_id == "acme"
+    assert edition.page.title == "Acme Productivity Wins"
+    assert tuple(section.id for section in edition.sections) == (
+        "featured",
+        "local",
+        "practices",
+        "adoption",
+        "about",
+    )
+    assert isinstance(load_item(program_root, "itm-featured"), StoryItem)
+    assert isinstance(load_item(program_root, "itm-practice"), PracticeItem)
+    assert isinstance(load_item(program_root, "itm-update"), UpdateItem)
+
+
+def test_second_program_configuration_loads_without_code_changes() -> None:
+    edition = load_edition(FIXTURE_ROOT / "program_b", "program_b_notes")
+
+    assert edition.program_id == "program_b"
+    assert {section.primitive for section in edition.sections} >= {
+        "grid_2",
+        "steps",
+        "rows",
+        "about",
+    }
+    assert edition.evidence_labels["measured"] == "observed"
+    assert edition.palette.accent != "#2457A6"
+
+
+def test_public_models_are_frozen_and_slotted(program_root: Path) -> None:
+    edition, _plan, issue = _load_issue(program_root)
+    assert hasattr(edition, "__slots__")
+    assert hasattr(issue.items[0].item, "__slots__")
+    with pytest.raises(FrozenInstanceError):
+        edition.program_id = "other"  # type: ignore[misc]
+
+
+def test_page_identity_and_pin_are_frozen_value_objects() -> None:
+    page = PageIdentity(
+        site="https://acme.invalid/teams/example",
+        list_id="00000000-0000-0000-0000-000000000001",
+        item_id="42",
+        file_name="Example.aspx",
+    )
+    pin = PagePin(identity=page)
+
+    assert pin.identity == page
+    with pytest.raises(FrozenInstanceError):
+        pin.identity = PageIdentity("", "", "", "")  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("bad_id", ["con", "../acme_wins", "a/b", r"a\b", "a:b"])
+def test_load_edition_rejects_reserved_or_unsafe_ids(program_root: Path, bad_id: str) -> None:
+    with pytest.raises(ValueError):
+        load_edition(program_root, bad_id)
+
+
+def test_load_rejects_unknown_kind(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["kind"] = "announcement"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="kind"):
+        load_item(program_root, "itm-featured")
+
+
+def test_load_rejects_unknown_major_schema(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["schema_version"] = "2.0"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="schema_version"):
+        load_item(program_root, "itm-featured")
+
+
+def test_load_edition_rejects_requires_not_available_to_kind(program_root: Path) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["sections"][0]["requires"] = ["summary", "not_a_story_field"]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not_a_story_field"):
+        load_edition(program_root, "acme_wins")
+
+
+def test_load_item_rejects_ado_fact_without_revision(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-local.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del payload["facts"][0]["sources"][0]["revision"]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="revision"):
+        load_item(program_root, "itm-local")
+
+
+def test_resolves_people_and_preserves_issue_placement(program_root: Path) -> None:
+    _edition, plan, issue = _load_issue(program_root)
+    by_id = {resolved.item.id: resolved for resolved in issue.items}
+
+    assert by_id["itm-featured"].owner.display_name == "Person A"
+    assert by_id["itm-featured"].placement == Placement("featured", 1)
+    assert plan.slots["featured"] == ("itm-featured",)
+    assert by_id["itm-featured"].references["{{person:person_a}}"] == "Person A"
+
+
+def test_resolve_rejects_unresolved_person(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["owner"] = "person:missing"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    with pytest.raises(ValueError, match="missing"):
+        resolve_issue(program_root, edition, plan)
+
+
+def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
+    edition, plan, issue = _load_issue(program_root)
+    spans = tuple(iter_text_spans(edition, plan, issue.items))
+    origins = {span.origin for span in spans}
+
+    assert origins == {
+        TextOrigin.AUTHORED,
+        TextOrigin.FACT,
+        TextOrigin.REFERENCE,
+        TextOrigin.GENERATED,
+    }
+    assert any(span.text == "90-130 sec" and span.origin is TextOrigin.FACT for span in spans)
+    assert any(span.text == "Person A" and span.origin is TextOrigin.REFERENCE for span in spans)
+    assert any(span.path.endswith(".step_number") for span in spans)
+    assert any(span.text == "engineering stories" for span in spans)
+    assert any(span.text == "Program page" for span in spans)
+    assert any(span.text == "Get help" for span in spans)
+    assert len([span for span in spans if span.path == "items.itm-featured.owner"]) == 1
+
+
+def test_three_argument_traversal_preserves_group_only_people(program_root: Path) -> None:
+    for item_id in ("itm-local", "itm-update"):
+        path = program_root / "magazine" / "items" / f"{item_id}.yaml"
+        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+        payload["owner"] = "person:person_a"
+        path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    practice_path = program_root / "magazine" / "items" / "itm-practice.yaml"
+    practice = yaml.safe_load(practice_path.read_text(encoding="utf-8"))
+    practice["help"]["contact"] = "person:person_a"
+    practice_path.write_text(yaml.safe_dump(practice, sort_keys=False), encoding="utf-8")
+    edition, plan, issue = _load_issue(program_root)
+
+    spans = tuple(iter_text_spans(edition, plan, issue.items))
+
+    assert any(
+        span.origin is TextOrigin.REFERENCE and span.text == "Person B"
+        for span in spans
+    )
+
+
+def test_packet_digest_excludes_section_local_order(program_root: Path) -> None:
+    _edition, _plan, issue = _load_issue(program_root)
+    local = next(item for item in issue.items if item.item.id == "itm-local")
+
+    assert packet_digest(local, local.placement) == packet_digest(
+        local, Placement(local.placement.section_id, local.placement.issue)
+    )
+    assert packet_digest(local, local.placement) != packet_digest(
+        local, Placement("featured", local.placement.issue)
+    )
+
+
+def test_item_and_resolved_item_wire_round_trip(program_root: Path) -> None:
+    item = load_item(program_root, "itm-featured")
+    assert item_from_payload(item_to_payload(item)) == item
+
+    _edition, _plan, issue = _load_issue(program_root)
+    resolved = issue.items[0]
+    assert resolved_item_from_payload(resolved_item_to_payload(resolved)) == resolved
+
+
+def test_packet_digest_changes_for_item_and_resolved_owner_changes(program_root: Path) -> None:
+    _edition, _plan, issue = _load_issue(program_root)
+    featured = next(item for item in issue.items if item.item.id == "itm-featured")
+    original = packet_digest(featured, featured.placement)
+
+    changed_fact = replace(
+        featured,
+        item=replace(
+            featured.item,
+            facts=(
+                replace(featured.item.facts[0], display="91-131 sec"),
+                *featured.item.facts[1:],
+            ),
+        ),
+    )
+    changed_owner = replace(
+        featured,
+        owner=replace(featured.owner, display_name="Person A Revised"),
+    )
+    changed_issue_reference = replace(
+        featured,
+        issue_references={
+            "person:group_only": ResolvedPerson("group_only", "Group Person")
+        },
+    )
+
+    assert packet_digest(changed_fact, changed_fact.placement) != original
+    assert packet_digest(changed_owner, changed_owner.placement) != original
+    assert packet_digest(changed_issue_reference, changed_issue_reference.placement) == original
+
+
+def test_input_and_render_digests_are_stable_sha256(program_root: Path) -> None:
+    _edition, _plan, issue = _load_issue(program_root)
+    first = input_digest(issue)
+    second = input_digest(issue)
+
+    assert first == second
+    assert len(first) == 64
+    assert set(first) <= set("0123456789abcdef")
+
+    manifest_payload = {
+        "schema_version": "1.0",
+        "edition_id": issue.edition.edition_id,
+        "issue": issue.plan.issue,
+        "rev": 1,
+        "input_digest": first,
+        "renderer_version": "1.0.0",
+        "file_hashes": {"canvas.json": "a" * 64},
+    }
+    assert render_digest(manifest_payload) == render_digest(manifest_payload)
+
+
+def test_input_digest_uses_edition_section_order(program_root: Path) -> None:
+    edition, plan, issue = _load_issue(program_root)
+    reversed_plan = replace(plan, slots=dict(reversed(tuple(plan.slots.items()))))
+    reversed_issue = resolve_issue(program_root, edition, reversed_plan)
+
+    assert [item.placement.section_id for item in issue.items] == [
+        item.placement.section_id for item in reversed_issue.items
+    ]
+    assert input_digest(issue) == input_digest(reversed_issue)
+
+
+def test_reference_mode_and_operator_only_fact_contract(program_root: Path) -> None:
+    item = load_item(program_root, "itm-featured")
+    assert item.facts[0].label is EvidenceLabel.REPORTED
+    assert {RenderMode.ISSUE.value, RenderMode.REFERENCE_COMPARISON.value} == {
+        "issue",
+        "reference_comparison",
+    }
+    assert all(source.ref_type == "operator_assertion" for source in item.facts[0].sources)
+
+
+def test_write_item_increments_revision_atomically(program_root: Path) -> None:
+    item = load_item(program_root, "itm-featured")
+    written = write_item(program_root, item)
+    reloaded = load_item(program_root, "itm-featured")
+
+    assert written == program_root / "magazine" / "items" / "itm-featured.yaml"
+    assert reloaded.revision == item.revision + 1
+    assert not written.with_suffix(".yaml.tmp").exists()
+
+
+def test_write_item_validates_before_replacing_existing_file(program_root: Path) -> None:
+    item = load_item(program_root, "itm-featured")
+    invalid = replace(item, cta=ActionLink(label="Unsafe", url="http://acme.invalid/x"))
+
+    with pytest.raises(ValueError, match="https"):
+        write_item(program_root, invalid)
+
+    assert load_item(program_root, "itm-featured").revision == item.revision
