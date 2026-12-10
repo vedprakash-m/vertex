@@ -245,7 +245,7 @@ def test_featured_single_preserves_primitive_field_order() -> None:
     right = block.parts[1]["controls"][0]["html"]
     assert left.index("Team A") < left.index("90-130 sec") < left.index("Prototype")
     assert right.index("A faster &lt;first&gt; pass") < right.index("Before.") < right.index("After.") < right.index("How it works.")
-    assert block.parts[1]["controls"][1] == {
+    assert block.parts[0]["controls"][1] == {
         "kind": "button",
         "label": "Read the note",
         "url": "https://example.invalid/note",
@@ -276,6 +276,47 @@ def test_grid_two_renders_one_item_full_width() -> None:
     assert html.index("A faster") < html.index("Team A") < html.index("90-130 sec")
     assert "A compact summary." in html
     assert "Person B" in html
+    assert len(block.parts[0]["controls"]) == 2
+
+
+def test_grid_two_deduplicates_contact_action_button() -> None:
+    first = _story_item()
+    first.cta = SimpleNamespace(
+        label="Contact the team",
+        url="https://example.invalid/contact",
+    )
+    second = _story_item()
+    second.cta = SimpleNamespace(
+        label="Read the guide",
+        url="https://example.invalid/guide",
+    )
+    section = SimpleNamespace(
+        id="local",
+        primitive="grid_2",
+        emphasis="none",
+        kinds=("story",),
+        requires=("summary",),
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(
+            _resolved_item(first, section_id="local", contact="Person B"),
+            _resolved_item(second, section_id="local", contact="Person B"),
+        ),
+    )
+
+    block = render_grid_2(
+        issue,
+        section,
+        SimpleNamespace(section_id="local", issue=1),
+    )
+
+    assert [len(part["controls"]) for part in block.parts] == [1, 2]
+    assert block.parts[1]["controls"][1] == {
+        "kind": "button",
+        "label": "Read the guide",
+        "url": "https://example.invalid/guide",
+    }
 
 
 def test_steps_preserves_steps_help_and_cta_order() -> None:

@@ -282,6 +282,23 @@ def _cta_controls(action: ActionLink | None) -> tuple[ButtonControl, ...]:
     return (_button_control(action.label, action.url),)
 
 
+def _grid_cta_controls(
+    issue: ResolvedIssue,
+    item: StoryItem,
+) -> tuple[ButtonControl, ...]:
+    if item.cta is None or item.contact is None:
+        return _cta_controls(item.cta)
+    contact_label = issue.edition.ui_labels.get("contact", "").rstrip(":").strip()
+    if contact_label:
+        action_label = item.cta.label.casefold().strip()
+        contact_action = contact_label.casefold()
+        if action_label == contact_action or action_label.startswith(
+            contact_action + " "
+        ):
+            return ()
+    return _cta_controls(item.cta)
+
+
 def _requires_html(
     issue: ResolvedIssue,
     resolved: ResolvedItem,
@@ -323,8 +340,8 @@ def render_featured_single(
         section.primitive,
         section.emphasis,
         (
-            _part(4, (_text_control(left),)),
-            _part(8, (_text_control(right), *_cta_controls(item.cta))),
+            _part(4, (_text_control(left), *_cta_controls(item.cta))),
+            _part(8, (_text_control(right),)),
         ),
     )
 
@@ -350,7 +367,7 @@ def render_grid_2(
         parts.append(
             _part(
                 factor,
-                (_text_control(html), *_cta_controls(item.cta)),
+                (_text_control(html), *_grid_cta_controls(issue, item)),
                 row=index // 2 if factor == 6 else 0,
             )
         )

@@ -481,6 +481,48 @@ def test_about_heading_and_intro_share_one_zone() -> None:
     ]["zoneIndex"]
 
 
+def test_featured_button_groups_with_stats_column() -> None:
+    artifacts = render_issue(_issue(), (), "1.0.0")
+    canvas = json.loads(artifacts.canvas_json)
+    featured_buttons = [
+        control
+        for control in canvas
+        if control.get("webPartId") == _BUTTON_WEB_PART_ID
+        and control.get("webPartData", {})
+        .get("serverProcessedContent", {})
+        .get("searchablePlainTexts", {})
+        .get("label")
+        == "Read the note"
+        and control["position"]["zoneIndex"] == 4
+    ]
+
+    assert len(featured_buttons) == 1
+    assert featured_buttons[0]["position"]["sectionIndex"] == 1
+    assert featured_buttons[0]["position"]["sectionFactor"] == 4
+    assert featured_buttons[0]["position"]["controlIndex"] == 2
+
+
+def test_grid_contact_action_does_not_add_second_web_part() -> None:
+    issue = _issue(local_items=2)
+    first = issue.items[1].item
+    first.cta.label = "Contact the team"
+
+    canvas = json.loads(render_issue(issue, (), "1.0.0").canvas_json)
+    local_zone = next(
+        control["position"]["zoneIndex"]
+        for control in canvas
+        if "A clear result itm-local-0" in control.get("innerHTML", "")
+    )
+    by_section: dict[int, list[dict[str, object]]] = {1: [], 2: []}
+    for control in canvas:
+        position = control["position"]
+        if position["zoneIndex"] == local_zone:
+            by_section[position["sectionIndex"]].append(control)
+
+    assert [control["controlType"] for control in by_section[1]] == [4]
+    assert [control["controlType"] for control in by_section[2]] == [4, 3]
+
+
 def test_single_item_grid_has_factor_twelve() -> None:
     artifacts = render_issue(_issue(local_items=1), (), "1.0.0")
     canvas = json.loads(artifacts.canvas_json)
