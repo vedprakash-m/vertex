@@ -1,0 +1,648 @@
+from __future__ import annotations
+
+import colorsys
+import hashlib
+import json
+import uuid
+from collections import defaultdict
+from html import escape
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, cast
+
+from src.core.magazine.primitives import (
+    RenderBlock,
+    RenderPart,
+    render_about,
+    render_featured_single,
+    render_grid_2,
+    render_rows,
+    render_steps,
+    validate_primitive_compatibility,
+)
+
+if TYPE_CHECKING:
+    from src.core.magazine.models import (
+        GateResult,
+        Placement,
+        RenderArtifacts,
+        RenderMode,
+        ResolvedIssue,
+        SectionConfig,
+    )
+
+
+_SCHEMA_VERSION = "1.0"
+_BUTTON_WEB_PART_ID = "0f087d7f-520e-42b7-89c0-496aaf979d58"
+_TITLE_WEB_PART_ID = "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788"
+_CONTROL_NAMESPACE = uuid.UUID("e1ed2a4a-0d4f-48b5-92a0-df7be4f5b0ef")
+_PRIMITIVES = {
+    "featured_single": render_featured_single,
+    "grid_2": render_grid_2,
+    "steps": render_steps,
+    "rows": render_rows,
+    "about": render_about,
+}
+
+
+def _canonical_json(value: object) -> bytes:
+    return (
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+            separators=(",", ": "),
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def _sha256(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _topic_text(issue: ResolvedIssue) -> str:
+    send_date = issue.plan.target_send_date
+    topic = issue.edition.page.topic.format(
+        issue=issue.plan.issue,
+        month=send_date.strftime("%b"),
+        year=send_date.strftime("%Y"),
+    )
+    if len(topic) > 24:
+        raise ValueError("SharePoint topic header must be 24 characters or fewer.")
+    return topic
+
+
+def _stable_id(*parts: object) -> str:
+    key = "|".join(str(part) for part in parts)
+    return str(uuid.uuid5(_CONTROL_NAMESPACE, key))
+
+
+def _emphasis(section: str) -> dict[str, object]:
+    if section == "soft":
+        return {"zoneEmphasis": 2}
+    if section == "none":
+        return {}
+    raise ValueError(f"Unknown SharePoint section emphasis: {section!r}.")
+
+
+def _control_position(
+    *,
+    zone_index: int,
+    zone_id: str,
+    section_index: int,
+    section_factor: int,
+    control_index: int,
+) -> dict[str, object]:
+    return {
+        "controlIndex": control_index,
+        "layoutIndex": 1,
+        "sectionFactor": section_factor,
+        "sectionIndex": section_index,
+        "zoneId": zone_id,
+        "zoneIndex": zone_index,
+    }
+
+
+def _text_control(
+    *,
+    html: str,
+    emphasis: str,
+    stable_parts: tuple[object, ...],
+    position: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "controlType": 4,
+        "displayMode": 2,
+        "emphasis": _emphasis(emphasis),
+        "id": _stable_id(*stable_parts, "text"),
+        "innerHTML": html,
+        "position": position,
+        "zoneGroupMetadata": {"type": 0},
+    }
+
+
+def _button_control(
+    *,
+    label: str,
+    url: str,
+    emphasis: str,
+    stable_parts: tuple[object, ...],
+    position: dict[str, object],
+) -> dict[str, object]:
+    _validate_https_url(url)
+    instance_id = _stable_id(*stable_parts, "button")
+    return {
+        "controlType": 3,
+        "displayMode": 2,
+        "emphasis": _emphasis(emphasis),
+        "id": instance_id,
+        "position": position,
+        "webPartData": {
+            "dataVersion": "1.0",
+            "description": "Add a clickable button with a custom label and link.",
+            "id": _BUTTON_WEB_PART_ID,
+            "instanceId": instance_id,
+            "properties": {"alignment": "Left"},
+            "serverProcessedContent": {
+                "htmlStrings": {},
+                "imageSources": {},
+                "links": {"linkUrl": url},
+                "searchablePlainTexts": {"label": label},
+            },
+            "title": "Button",
+        },
+        "webPartId": _BUTTON_WEB_PART_ID,
+        "zoneGroupMetadata": {"type": 0},
+    }
+
+
+def _validate_https_url(url: str) -> None:
+    if not url.startswith("https://"):
+        raise ValueError(f"Newsletter authored links must use https: {url!r}.")
+
+
+def _validate_links(issue: ResolvedIssue) -> None:
+    _validate_https_url(issue.edition.sharepoint.site)
+    _validate_https_url(issue.edition.page.banner.url)
+    configured_section_ids = {section.id for section in issue.edition.sections}
+    for resolved in issue.items:
+        if (
+            resolved.placement.issue != issue.plan.issue
+            or resolved.placement.section_id not in configured_section_ids
+        ):
+            continue
+        action = getattr(resolved.item, "cta", None)
+        if action is not None:
+            _validate_https_url(action.url)
+    for group in issue.edition.groups:
+        if group.link is not None:
+            _validate_https_url(group.link.url)
+    for line in issue.edition.static_lines:
+        if line.url:
+            _validate_https_url(line.url)
+
+
+def _relative_luminance(color: str) -> float:
+    normalized = color.removeprefix("#")
+    if len(normalized) != 6:
+        raise ValueError(f"Palette color must use #RRGGBB: {color!r}.")
+    channels = [int(normalized[index:index + 2], 16) / 255 for index in (0, 2, 4)]
+    linear = [
+        value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+        for value in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast_ratio(first: str, second: str) -> float:
+    left = _relative_luminance(first)
+    right = _relative_luminance(second)
+    lighter, darker = max(left, right), min(left, right)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def _is_warm_color(color: str) -> bool:
+    normalized = color.removeprefix("#")
+    if len(normalized) != 6:
+        raise ValueError(f"Palette color must use #RRGGBB: {color!r}.")
+    rgb = tuple(int(normalized[index:index + 2], 16) / 255 for index in (0, 2, 4))
+    hue, _, saturation = colorsys.rgb_to_hls(*rgb)
+    degrees = hue * 360
+    return saturation >= 0.2 and (degrees <= 70 or degrees >= 330)
+
+
+def _validate_palette(issue: ResolvedIssue) -> None:
+    palette = issue.edition.palette
+    palette_values = {
+        palette.accent,
+        *palette.groups.values(),
+        *(color for pair in palette.status_tones.values() for color in pair),
+    }
+    for color in palette_values:
+        if _is_warm_color(color):
+            raise ValueError(
+                f"Newsletter palette cannot use red, orange or amber: {color!r}."
+            )
+    for background, foreground in palette.status_tones.values():
+        if _contrast_ratio(background, foreground) < 4.5:
+            raise ValueError(
+                f"Newsletter palette foreground/background contrast is below 4.5:1 "
+                f"for {foreground!r} on {background!r}."
+            )
+    surface = palette.status_tones["gray"][0]
+    for color in (palette.accent, *palette.groups.values()):
+        if _contrast_ratio(surface, color) < 4.5:
+            raise ValueError(
+                f"Newsletter palette group/accent contrast is below 4.5:1: {color!r}."
+            )
+
+
+def _placement(issue: ResolvedIssue, section_id: str) -> Placement:
+    from src.core.magazine.models import Placement
+
+    return Placement(section_id=section_id, issue=issue.plan.issue)
+
+
+def _scope_bar_html(issue: ResolvedIssue) -> str:
+    from src.core.magazine.models import PracticeItem, StoryItem
+
+    counts: dict[str, int] = defaultdict(int)
+    configured_section_ids = {section.id for section in issue.edition.sections}
+    for resolved in issue.items:
+        if (
+            resolved.placement.issue == issue.plan.issue
+            and resolved.placement.section_id in configured_section_ids
+            and isinstance(resolved.item, (StoryItem, PracticeItem))
+        ):
+            counts[resolved.item.group] += 1
+    groups: list[str] = []
+    for group in issue.edition.groups:
+        if not group.in_scope_bar:
+            continue
+        count = counts[group.id]
+        if count == 0:
+            detail = issue.edition.ui_labels["empty_group"]
+        elif group.id in issue.plan.scope_labels:
+            detail = (
+                f"{count} {escape(issue.plan.scope_labels[group.id], quote=True)}"
+            )
+        else:
+            noun = (
+                issue.edition.ui_labels["story_one"]
+                if count == 1
+                else issue.edition.ui_labels["story_many"]
+            )
+            detail = f"{count} {escape(noun, quote=True)}"
+        color = issue.edition.palette.groups.get(
+            group.id, issue.edition.palette.accent
+        )
+        surface, ink = issue.edition.palette.status_tones["gray"]
+        groups.append(
+            f'<span style="background-color:{escape(surface, quote=True)};'
+            f'color:{escape(ink, quote=True)};'
+            f'white-space:nowrap;padding:2px 4px;">'
+            f'<span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
+            f"<strong>{escape(group.label, quote=True)}</strong>&nbsp;·&nbsp;"
+            f"{detail}</span>"
+        )
+    return "<p>" + "&nbsp; ".join(groups) + "</p>"
+
+
+def _intro_html(issue: ResolvedIssue) -> str:
+    intro = "".join(
+        f"<p>{escape(text, quote=True)}</p>"
+        for text in issue.edition.intro
+    )
+    scope = _scope_bar_html(issue) if issue.edition.scope_bar else ""
+    return intro + scope
+
+
+def _section_header_html(section: SectionConfig) -> str:
+    return (
+        f"<h2>{escape(section.title, quote=True)}</h2>"
+        f"<p>{escape(section.subtitle, quote=True)}</p>"
+    )
+
+
+def _footer_html(issue: ResolvedIssue) -> str:
+    return "".join(
+        f"<p>{escape(text, quote=True)}</p>"
+        for text in issue.edition.footer
+    )
+
+
+def _serialize_rows(
+    *,
+    block: RenderBlock,
+    zone_start: int,
+    seed: str,
+) -> tuple[list[dict[str, object]], int]:
+    controls: list[dict[str, object]] = []
+    rows: dict[int, list[RenderPart]] = defaultdict(list)
+    for untyped_part in block.parts:
+        part = cast(RenderPart, untyped_part)
+        rows[part["row"]].append(part)
+
+    zone_index = zone_start
+    for row_index, row in sorted(rows.items()):
+        zone_id = _stable_id(seed, block.section_id, block.primitive, row_index)
+        for section_index, part in enumerate(row, start=1):
+            factor = part["section_factor"]
+            controls_for_part = part["controls"]
+            for control_index, control in enumerate(controls_for_part, start=1):
+                position = _control_position(
+                    zone_index=zone_index,
+                    zone_id=zone_id,
+                    section_index=section_index,
+                    section_factor=factor,
+                    control_index=control_index,
+                )
+                stable_parts = (
+                    seed,
+                    block.section_id,
+                    block.primitive,
+                    row_index,
+                    section_index,
+                    control_index,
+                )
+                if control["kind"] == "text":
+                    controls.append(
+                        _text_control(
+                            html=str(control["html"]),
+                            emphasis=block.emphasis,
+                            stable_parts=stable_parts,
+                            position=position,
+                        )
+                    )
+                elif control["kind"] == "button":
+                    controls.append(
+                        _button_control(
+                            label=str(control["label"]),
+                            url=str(control["url"]),
+                            emphasis=block.emphasis,
+                            stable_parts=stable_parts,
+                            position=position,
+                        )
+                    )
+                else:
+                    raise ValueError(
+                        f"Unknown primitive control kind: {control['kind']!r}."
+                    )
+        zone_index += 1
+    return controls, zone_index
+
+
+def _serialize_block(
+    *,
+    block: RenderBlock,
+    zone_start: int,
+    seed: str,
+) -> tuple[list[dict[str, object]], int]:
+    if not block.parts:
+        return [], zone_start
+    return _serialize_rows(
+        block=block,
+        zone_start=zone_start,
+        seed=seed,
+    )
+
+
+def _single_html_zone(
+    *,
+    html: str,
+    emphasis: str,
+    section_id: str,
+    zone_index: int,
+    seed: str,
+) -> dict[str, object]:
+    zone_id = _stable_id(seed, section_id, "single")
+    position = _control_position(
+        zone_index=zone_index,
+        zone_id=zone_id,
+        section_index=1,
+        section_factor=12,
+        control_index=1,
+    )
+    return _text_control(
+        html=html,
+        emphasis=emphasis,
+        stable_parts=(seed, section_id, "single"),
+        position=position,
+    )
+
+
+def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]:
+    controls = [
+        _single_html_zone(
+            html=_intro_html(issue),
+            emphasis="none",
+            section_id="intro",
+            zone_index=2,
+            seed=seed,
+        )
+    ]
+    zone_index = 3
+    for section in issue.edition.sections:
+        validate_primitive_compatibility(section)
+        primitive = _PRIMITIVES[section.primitive]
+        block = primitive(issue, section, _placement(issue, section.id))
+        if not block.parts:
+            continue
+        controls.append(
+            _single_html_zone(
+                html=_section_header_html(section),
+                emphasis=section.emphasis,
+                section_id=f"{section.id}:heading",
+                zone_index=zone_index,
+                seed=seed,
+            )
+        )
+        zone_index += 1
+        rendered, zone_index = _serialize_block(
+            block=block,
+            zone_start=zone_index,
+            seed=seed,
+        )
+        controls.extend(rendered)
+    controls.append(
+        _single_html_zone(
+            html=_footer_html(issue),
+            emphasis="soft",
+            section_id="footer",
+            zone_index=zone_index,
+            seed=seed,
+        )
+    )
+    return controls
+
+
+def _title_web_part(issue: ResolvedIssue, stable_seed: str) -> dict[str, object]:
+    instance_id = _stable_id(stable_seed, "title-web-part")
+    return {
+        "controlType": 3,
+        "id": instance_id,
+        "position": {
+            "controlIndex": 1,
+            "layoutIndex": 1,
+            "sectionFactor": 0,
+            "sectionIndex": 1,
+            "zoneId": _stable_id(stable_seed, "title-zone"),
+            "zoneIndex": 1,
+        },
+        "webPartData": {
+            "dataVersion": "1.7",
+            "id": _TITLE_WEB_PART_ID,
+            "instanceId": instance_id,
+            "properties": {
+                "alternativeText": issue.edition.page.banner.alt,
+                "imageSource": issue.edition.page.banner.url,
+                "showTopicHeader": True,
+                "title": issue.edition.page.title,
+                "topicHeader": _topic_text(issue),
+            },
+            "serverProcessedContent": {
+                "htmlStrings": {},
+                "imageSources": {
+                    "imageSource": issue.edition.page.banner.url,
+                },
+                "links": {},
+                "searchablePlainTexts": {},
+            },
+            "title": "Banner",
+        },
+        "webPartId": _TITLE_WEB_PART_ID,
+        "zoneGroupMetadata": {"type": 0},
+    }
+
+
+def _expected_projection(
+    *,
+    issue: ResolvedIssue,
+    canvas: list[dict[str, object]],
+) -> dict[str, object]:
+    return {
+        "banner": {
+            "alt": issue.edition.page.banner.alt,
+            "url": issue.edition.page.banner.url,
+        },
+        "canvas": canvas,
+        "description": issue.edition.page.description,
+        "title": issue.edition.page.title,
+        "topic": _topic_text(issue),
+    }
+
+
+def _preview_html(canvas: Iterable[dict[str, object]], issue: ResolvedIssue) -> str:
+    body: list[str] = []
+    for control in canvas:
+        if control["controlType"] == 4:
+            body.append(str(control["innerHTML"]))
+        elif control["controlType"] == 3:
+            web_data = cast(dict[str, Any], control["webPartData"])
+            processed = cast(dict[str, Any], web_data["serverProcessedContent"])
+            label = escape(
+                str(processed["searchablePlainTexts"]["label"]),
+                quote=True,
+            )
+            url = escape(str(processed["links"]["linkUrl"]), quote=True)
+            body.append(f'<p><a href="{url}">{label}</a></p>')
+    return (
+        "<!doctype html>\n<html><head><meta charset=\"utf-8\">"
+        f"<title>{escape(issue.edition.page.title, quote=True)}</title></head>"
+        "<body>" + "".join(body) + "</body></html>\n"
+    )
+
+
+def _artifact_values(
+    issue: ResolvedIssue,
+    *,
+    renderer_version: str,
+    render_mode: RenderMode,
+) -> RenderArtifacts:
+    from src.core.magazine.digest import input_digest, render_digest
+    from src.core.magazine.models import RenderArtifacts, RenderManifest
+
+    _validate_links(issue)
+    _validate_palette(issue)
+    digest_input = input_digest(issue)
+    stable_seed = digest_input + ":" + renderer_version
+    canvas = _canvas_controls(issue, stable_seed)
+    canvas_json = _canonical_json(canvas)
+    payload = {
+        "schema_version": _SCHEMA_VERSION,
+        "title": issue.edition.page.title,
+        "topic": _topic_text(issue),
+        "description": issue.edition.page.description,
+        "banner": {
+            "url": issue.edition.page.banner.url,
+            "alt": issue.edition.page.banner.alt,
+        },
+        "title_web_part": _title_web_part(issue, stable_seed),
+        "canvas": canvas,
+    }
+    payload_json = _canonical_json(payload)
+    expected_json = _canonical_json(
+        _expected_projection(issue=issue, canvas=canvas)
+    )
+    preview_html = _preview_html(canvas, issue)
+    revision = 1
+    file_hashes = (
+        ("canvas.json", _sha256(canvas_json)),
+        ("expected.json", _sha256(expected_json)),
+        ("payload.json", _sha256(payload_json)),
+        ("preview.html", _sha256(preview_html.encode("utf-8"))),
+    )
+    provisional = {
+        "schema_version": _SCHEMA_VERSION,
+        "edition_id": issue.edition.edition_id,
+        "issue": issue.plan.issue,
+        "rev": revision,
+        "input_digest": digest_input,
+        "renderer_version": renderer_version,
+        "file_hashes": file_hashes,
+    }
+    digest = render_digest(provisional)
+    manifest = RenderManifest(
+        schema_version=_SCHEMA_VERSION,
+        edition_id=issue.edition.edition_id,
+        issue=issue.plan.issue,
+        revision=revision,
+        input_digest=digest_input,
+        renderer_version=renderer_version,
+        file_hashes=file_hashes,
+        render_digest=digest,
+    )
+    artifacts = RenderArtifacts(
+        schema_version=_SCHEMA_VERSION,
+        edition_id=issue.edition.edition_id,
+        issue=issue.plan.issue,
+        revision=revision,
+        render_mode=render_mode,
+        canvas_json=canvas_json,
+        payload_json=payload_json,
+        preview_html=preview_html,
+        expected_json=expected_json,
+        manifest=manifest,
+    )
+    return artifacts
+
+
+def render_issue(
+    issue: ResolvedIssue,
+    gate_results: tuple[GateResult, ...],
+    renderer_version: str,
+) -> RenderArtifacts:
+    """Render a normal issue after every supplied hard gate has passed."""
+
+    from src.core.magazine.models import RenderMode
+
+    failed = tuple(result for result in gate_results if not result.passed)
+    if failed:
+        gate_ids = ", ".join(result.gate_id for result in failed)
+        raise ValueError(f"Newsletter render is blocked by failed gates: {gate_ids}.")
+    return _artifact_values(
+        issue,
+        renderer_version=renderer_version,
+        render_mode=RenderMode("issue"),
+    )
+
+
+def render_reference_fixture(
+    issue: ResolvedIssue,
+    renderer_version: str,
+) -> RenderArtifacts:
+    """Render the same canvas in comparison-only mode."""
+
+    from src.core.magazine.models import RenderMode
+
+    return _artifact_values(
+        issue,
+        renderer_version=renderer_version,
+        render_mode=RenderMode("reference_comparison"),
+    )
+
+
+def render_payload(artifacts: RenderArtifacts) -> bytes:
+    """Return the exact serialized provider payload produced by the render."""
+
+    return artifacts.payload_json
