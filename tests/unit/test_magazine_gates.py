@@ -423,6 +423,22 @@ def test_mg3_rejects_placeholders_and_missing_fact(monkeypatch: pytest.MonkeyPat
     assert any("missing-fact" in diagnostic for diagnostic in result.diagnostics)
 
 
+def test_mg3_rejects_unresolved_placeholder_in_rendered_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+
+    result = evaluate_mg3(
+        _context(rendered_text="<p>Latest: {{fact:build-time}}</p>")
+    )
+
+    assert not result.passed
+    assert any(
+        "unresolved placeholder '{{fact:build-time}}'" in diagnostic
+        for diagnostic in result.diagnostics
+    )
+
+
 def test_update_fact_passes_source_placeholder_and_number_gates() -> None:
     context = _fixture_context()
     update = next(

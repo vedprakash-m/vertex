@@ -165,6 +165,10 @@ def evaluate_mg3(context: GateContext) -> GateResult:
         match = _PLACEHOLDER_BLOCK_RE.search(context.rendered_text)
         if match:
             diagnostics.append(f"rendered text: blocked placeholder {match.group(0)!r} found.")
+        for unresolved in _PLACEHOLDER_RE.finditer(context.rendered_text):
+            diagnostics.append(
+                f"rendered text: unresolved placeholder {unresolved.group(0)!r} found."
+            )
 
     for resolved in context.issue.items:
         item = resolved.item
