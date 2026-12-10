@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from src.ai.draft_reviewer import review_draft
 from src.ai.blurb_generator import generate_workstream_blurb
 from src.ai.exec_summary_drafter import draft_exec_summary
-from src.core.archive_store import write_confirmed_issue
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.config_loader import KustoQuerySettings, KustoSettings
 from src.core.config_loader import VoiceContractSettings

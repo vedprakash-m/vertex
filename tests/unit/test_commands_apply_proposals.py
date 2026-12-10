@@ -2,6 +2,7 @@ from __future__ import annotations
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
 from dataclasses import replace
+from itertools import chain, repeat
 from pathlib import Path
 
 import pytest
@@ -73,7 +74,12 @@ def test_apply_section_revision_proposals_writes_ai_text_and_creates_backup(repo
         archive_root=archive_root,
     )
 
-    narratives_dir = get_narratives_dir("acme_weekly", proposal_artifacts.issue_number, reports_root=reports_root)
+    narratives_dir = get_narratives_dir(
+        "acme_weekly",
+        proposal_artifacts.issue_number,
+        reports_root=reports_root,
+        programs_root=programs_root,
+    )
     narrative_path = narratives_dir / narrative_filename_for_section("exec_summary")
     updated_proposals = load_proposals("acme", proposal_artifacts.issue_number, programs_root=programs_root)
     updated_exec_summary = next(proposal for proposal in updated_proposals if proposal.section_id == "exec_summary")
@@ -417,7 +423,7 @@ def test_prompt_for_section_revision_actions_collects_accept_reject_and_skip(rep
             programs_root=reports_root.parent / "programs",
         )
         proposals = load_proposals("acme", proposal_artifacts.issue_number, programs_root=reports_root.parent / "programs")
-    decisions = iter(("a", "r", "s"))
+    decisions = chain(("a", "r"), repeat("s"))
     echoed: list[str] = []
 
     artifacts = prompt_for_section_revision_actions(
@@ -448,7 +454,7 @@ def test_prompt_for_section_revision_actions_reprompts_on_invalid_choice(repo_ro
         programs_root=(tmp_path / "programs"),
         work_item_loader=_empty_work_item_loader,
     )
-    decisions = iter(("bad", "a", "s", "s"))
+    decisions = chain(("bad", "a"), repeat("s"))
     echoed: list[str] = []
 
     artifacts = prompt_for_section_revision_actions(
@@ -476,7 +482,7 @@ def test_prompt_for_section_revision_actions_collects_modify_decision(repo_root:
         work_item_loader=_empty_work_item_loader,
     )
     proposals = load_proposals("acme", proposal_artifacts.issue_number, programs_root=reports_root.parent / "programs")
-    decisions = iter(("m", "Interactive edited summary.", "s"))
+    decisions = chain(("m", "Interactive edited summary."), repeat("s"))
 
     artifacts = prompt_for_section_revision_actions(
         edition_name="acme_weekly",
@@ -520,7 +526,7 @@ def test_prompt_for_section_revision_actions_surfaces_signal_context(repo_root: 
         programs_root=programs_root,
     )
     echoed: list[str] = []
-    decisions = iter(("s", "s"))
+    decisions = repeat("s")
 
     prompt_for_section_revision_actions(
         edition_name="acme_weekly",

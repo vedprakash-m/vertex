@@ -2,7 +2,7 @@
 
 **Version:** 1.0  
 **Status:** Reflects implemented state as of 2026-07-08  
-**Companion docs:** [vertex-prd.md](vertex-prd.md) (requirements), [vertex-tech-spec.md](vertex-tech-spec.md) (technical), `specs/plan.md` (remaining work; the July backlog is archived at `.archive/specs/bklg.md`)
+**Companion docs:** [vertex-prd.md](vertex-prd.md) (requirements), [vertex-tech-spec.md](vertex-tech-spec.md) (technical), private operational planning (remaining work; the July backlog is archived at `.archive/specs/bklg.md`)
 **Scope:** All visual surfaces for Vertex's currently supported Microsoft TPM-program archetypes — newsletter HTML, condensed daily, deck Markdown, reviewer HTML, Teams Markdown, Adaptive Card JSON draft surfaces, freshness report, CLI terminal output, EML files. Binding for layout, color, typography, spacing, and rendering behavior. Broader TPM/EM/global/non-ADO surface expansion is roadmap, not current scope.
 
 ## Changelog
@@ -49,16 +49,16 @@
 
 - Last updated: 2026-06-12 — Incorporated `specs/data-model.md` (event-sourced program ledger) into core specs. §12.10 (new): `vertex ledger status/triage/verify/backfill/redact` and `vertex discover candidates` output format specifications. All ledger CLI surfaces follow standard §12.1 philosophy (one line per stage, quiet by default, semantic exit codes). Data-model spec archived to `.archive/specs/data-model.md`.
 
-- Last updated: 2026-06-10 — Spec consolidation: re-debt.md and remains.md archived to `.archive/specs/`; all `remains.md` forward-references updated to `backlog.md`. Reality substrate UX surfaces (truth-level badges §3.6c, exec-summary min-truth filter §3.7, disputed badge §3.6b) already implemented in WI-8.0/WI-3.9 (2026-06-15). `vertex triage --full` is the daily front door (all AttentionKind items, signal review queue, pending_actuations, conflicts). `vertex reality status` shows SoR mode, fact counts, truth-level distribution, conflict summary, and QG-27 gate status.
+- Last updated: 2026-06-10 — Spec consolidation: re-debt.md and remains.md archived to `.archive/specs/`; all former `remains.md` forward-references now point to archived material. Reality substrate UX surfaces (truth-level badges §3.6c, exec-summary min-truth filter §3.7, disputed badge §3.6b) already implemented in WI-8.0/WI-3.9 (2026-06-15). `vertex triage --full` is the daily front door (all AttentionKind items, signal review queue, pending_actuations, conflicts). `vertex reality status` shows SoR mode, fact counts, truth-level distribution, conflict summary, and QG-27 gate status.
 - Last updated: 2026-06-15 — §3.6b (new, WI-3.9 mini-delta): `[DISPUTED ⚠]` badge style and placement (color, bg, font, padding, surfaces); "⚠ includes unconfirmed sources" footer line for sections containing RAW_OBSERVED facts; dispute/confirmation invariants. Sufficient for Phase 4–7 implementers. WI-8.0 may refine style but cannot rename tokens or change meaning.
-- Last updated: 2026-06-09 — Phase 4/5/6 debt-remediation wave closed. New CLI surfaces: `vertex doctor --source-waivers` (schema validation + expiry), `vertex rollback --drill [--archetype] [--notes]` (sandbox simulation with sandbox output summary and proof recording), `vertex facts dual-read-log/pin-snapshot/detect-drift` (fact-store sustained-shadow and drift-detection surfaces). §12.9 updated to reflect `rollback --drill` dry-run sandbox output and `facts` parity/pin/drift one-liner output format. Working docs archived to `.archive/specs/`; remaining work in [backlog.md](backlog.md).
+- Last updated: 2026-06-09 — Phase 4/5/6 debt-remediation wave closed. New CLI surfaces: `vertex doctor --source-waivers` (schema validation + expiry), `vertex rollback --drill [--archetype] [--notes]` (sandbox simulation with sandbox output summary and proof recording), `vertex facts dual-read-log/pin-snapshot/detect-drift` (fact-store sustained-shadow and drift-detection surfaces). §12.9 updated to reflect `rollback --drill` dry-run sandbox output and `facts` parity/pin/drift one-liner output format. Working docs archived to `.archive/specs/`; remaining work is recorded in `.archive/specs/bklg.md`.
 - Last updated: 2026-06-02 — Folded autonomous M365 source-discovery CLI behavior from `discover.md` into the canonical UX spec: `doctor --operator-gates` now has a six-category discovery queue, `integration candidates` / `explain-source` are privacy-safe by default, and candidate review commands are treated as first-class operator surfaces.
 - Last updated: 2026-06-02 — §12.9 rollback surface now reflects current fail-loud behavior: `vertex rollback` exits non-zero when no checkpoints exist and `--dry-run`/restore both enumerate the checkpointed paths being restored.
 - Last updated: 2026-06-02 — §12.6.2 now specifies `vertex doctor --checkpoints`: checkpoint inventory/coverage output for rollback readiness, including the fail-loud warning when a program has confirmed history but no checkpoint yet.
 - Last updated: 2026-06-02 — §12.6.2 now specifies `vertex doctor --storage`: retention warning once quarterly-history buildup makes `archive-journals` due, trajectory footprint summary, and SQLite/reality-DB WAL + integrity reporting.
 - Last updated: 2026-06-02 — P1 scope decision applied: UX scope now explicitly follows the Microsoft-TPM-program archetype/exclusion boundary, with broader TPM/EM/global/non-ADO support treated as roadmap rather than current surface contract.
 - Last updated: 2026-06-02 — P7 spec-drift closure: §12.6.2 clarified required vs optional `doctor --channels` source-health messaging; §12.9 now labels richer `facts`/`connectors`/`rollback` examples as planned command-run output rather than guaranteed help-surface behavior.
-- Last updated: 2026-06-01 — §12.6.2 (new): doctor signal-fidelity diagnostics (source health in `--channels`, ConversionFidelity matrix, ETA credibility, recurring gate failures, override streaks, external dependencies); §12.9 (new): `facts`/`connectors`/`rollback` CLI output + pre-draft `--steering` prompt; §3.6a (new): ETA slip-history strikethrough rendering rule. CLI/rendering surfaces only. Reflects the implemented (coding-agent) portion of signals.md. Remaining `[OPERATOR]`/`[HUMAN GATE]` work from `signals.md` and `backlog.md` is consolidated into [backlog.md](backlog.md); both are archived to `.archive/specs/`.
+- Last updated: 2026-06-01 — §12.6.2 (new): doctor signal-fidelity diagnostics (source health in `--channels`, ConversionFidelity matrix, ETA credibility, recurring gate failures, override streaks, external dependencies); §12.9 (new): `facts`/`connectors`/`rollback` CLI output + pre-draft `--steering` prompt; §3.6a (new): ETA slip-history strikethrough rendering rule. CLI/rendering surfaces only. Reflects the implemented (coding-agent) portion of signals.md. Remaining `[OPERATOR]`/`[HUMAN GATE]` work is consolidated into `.archive/specs/bklg.md`; source specs and the working backlog are archived to `.archive/specs/`.
 - Last updated: 2026-05-30 — §10.3 (new): Teams chart summary format; §14.1: chart image rendering rules (608px frame, border, provenance footer, degraded banner); §15.3 (new): chart accessibility requirements; §17: chart items added to rendering test checklist. Reflects charts.md implementation (archived to `.archive/specs/`).
 - Last updated: 2026-05-29 — §3.6: DFD governance annotation rendering note; §12.8 (new): `vertex hints` CLI output format spec. Reflects hands-off.md implementation (archived to `.archive/specs/`).
 - Last updated: 2026-05-27 — §12.6: doctor --context context health diagnostics and --fix-hints guidance display; §18.3: fleet context health column layout rules. No new visual rendering surfaces; all changes are CLI terminal output only.
@@ -152,11 +152,12 @@ The canonical source is `src/core/jinja_filters.py → RISK_COLORS`. These are t
 
 | Level | Background | Foreground | Border | Icon | Label |
 |-------|-----------|-----------|--------|------|-------|
+| **Blocked** | `#C00000` | `#FFFFFF` | `#FFFFFF` | 🔴 | "Blocked" |
 | **High** | `#E97132` | `#FFFFFF` | `#FFFFFF` | 🔴 | "High" |
 | **Medium** | `#FFE699` | `#000000` | `#BF8F00` | 🟡 | "Medium" |
 | **Low** | `#B4E5A2` | `#000000` | `#4EA72E` | 🟢 | "Low" |
 | **Done** | `#4EA72E` | `#FFFFFF` | `#FFFFFF` | ✅ | "Done" |
-| **Unknown / Blocked** | `#C00000` | `#FFFFFF` | `#FFFFFF` | ⚪ | "Needs Input" |
+| **Unknown** | `#C00000` | `#FFFFFF` | `#FFFFFF` | ⚪ | "Needs Input" |
 
 ADO item risk labels use one shared normalization policy across hydration,
 report/gather/freshness, children and history. Terminal items show Done;
@@ -196,7 +197,7 @@ The canonical source is `src/core/jinja_filters.py → DELTA_COLORS`.
 | `--text-secondary` | `#374151` | Body text, blurbs, chapter titles |
 | `--text-tertiary` | `#4B5563` | Owner names, metadata, status text, sparklines |
 | `--text-muted` | `#6B7280` | Table headers, nav bar, section eyebrows, citations, footer |
-| `--text-faint` | `#9CA3AF` | Provenance footer, timestamps |
+| `--text-faint` | `#9CA3AF` | Decorative borders/glyphs only; not readable text |
 | `--bg-surface` | `#FFFFFF` | Main card background |
 | `--bg-subtle` | `#F9FAFB` | Page background, table headers, nav bar, metric tiles |
 | `--border` | `#E5E7EB` | All horizontal rules, table borders, card borders |
@@ -220,7 +221,7 @@ The canonical source is `src/core/jinja_filters.py → DELTA_COLORS`.
 | Section eyebrow | 12px | 600/700 | `#6B7280` | 1.4 |
 | Table header | 11px | 600 | `#6B7280` | 1.4 |
 | Table cell | 13px | 400 | `#111827` | 1.5 |
-| Caption / metadata | 11px | 400 | `#9CA3AF` | 1.3 |
+| Caption / metadata | 11px | 400 | `#6B7280` | 1.3 |
 | Navigation bar | 12px | — | `#2563EB` | 1.4 |
 | Risk chip text | 12px | 600 | per risk color | 1.4 |
 | Delta badge text | 12px | 600 | per delta color | 1.4 |
@@ -248,7 +249,9 @@ Base unit: **8px**.
 Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif
 ```
 
-Applied to `<body>` in `base.email.j2`. Monospace for manifest IDs: `Consolas, 'Courier New', monospace`. Sparklines use `'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols', monospace`.
+Applied to `<body>` in `base.email.j2`. Current provenance text inherits the
+body font; it does not wrap manifest IDs in a Consolas style. Sparklines use
+`'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols', monospace`.
 
 ---
 
@@ -303,11 +306,11 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 
 | State | Condition | Banner BG | Banner FG |
 |-------|-----------|----------|----------|
-| HEALTHY | high=0, medium=0, low+done=total, total>0 | `#D1FAE5` | `#047857` |
-| CRITICAL | high≥3 | `#FEE2E2` | `#B91C1C` |
-| AT RISK | high>0 | `#FEF3C7` | `#92400E` |
-| ON TRACK | medium>0 | `#FEF3C7` | `#92400E` |
-| NEEDS INPUT | else | `#F3F4F6` | `#4B5563` |
+| HEALTHY | high=0, medium=0, low+done=total, total>0 | `#B4E5A2` | `#000000` |
+| CRITICAL | high≥3 or overall risk is Blocked | `#C00000` | `#FFFFFF` |
+| AT RISK | high>0 or overall risk is High | `#E97132` | `#000000` |
+| ON TRACK | medium>0 or overall risk is Medium | `#BF8F00` | `#000000` |
+| NEEDS INPUT | else | `#BFBFBF` | `#000000` |
 
 **Banner structure:**
 - **State label:** 12px/700, uppercase with 0.05em letter-spacing
@@ -320,10 +323,10 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 
 | Tile | Background | Foreground |
 |------|-----------|-----------|
-| High | `#FEE2E2` | `#B91C1C` |
-| Medium | `#FEF3C7` | `#92400E` |
-| Low | `#D1FAE5` | `#047857` |
-| Done | `#F3F4F6` | `#4B5563` |
+| High | `#C00000` | `#FFFFFF` |
+| Medium | `#BF8F00` | `#000000` |
+| Low | `#B4E5A2` | `#000000` |
+| Done | `#4EA72E` | `#000000` |
 
 Tile label: 11px/700. Tile number: 18px/700. Border: `1px solid #E5E7EB`.
 
@@ -369,7 +372,9 @@ When an item's anchor matches a workstream section ID or its chapter-form anchor
 
 **Section header:** "WHAT CHANGED" — 12px/600 uppercase eyebrow.
 
-**Max visible rows:** 5 (overflow: "and N more changes…" text).
+**Max visible rows:** 5. When more rows exist, overflow text is
+`"{shown} of {total} changes shown"` followed by an optional `View all in
+ADO →` link.
 
 **Delta row:**
 - Kind label: 11px/600, uppercase, colored per delta badge tokens (§2.2)
@@ -397,9 +402,13 @@ omit up/down/New High without two known assessments. Existing stale
 diagnostics and consecutive-High observation counts remain; vector counts
 say `High N issues`, not `Nw`.
 
-Two rendering modes based on dimension label length and `mobile_safe_scorecards` setting:
+The current renderer uses one tile-table structure. It changes tile width for
+the `mobile_safe_scorecards == "row"` compatibility mode only when a
+scorecard has at most two dimensions; it does not select by label length or
+replace tiles with a separate row table.
 
-**Row-fallback mode** (labels >10 chars or explicitly set):
+**Row-width compatibility mode** (`mobile_safe_scorecards == "row"` and
+at most 2 dimensions):
 
 | Column | Width | Font | Color |
 |--------|-------|------|-------|
@@ -410,7 +419,7 @@ Two rendering modes based on dimension label length and `mobile_safe_scorecards`
 
 Row: `border: 1px solid #E5E7EB; margin-bottom: 4px`.
 
-**Tile mode** (5-column grid batches):
+**Tile mode** (all other scorecards):
 
 | Element | Style |
 |---------|-------|
@@ -448,19 +457,25 @@ Input instead of disappearing from scorecards and health totals. Explicit
 scorecard hides and effective composition retain their rules. Existing linked
 dimension presentation is unchanged; no new linked exclusion is introduced.
 
-| Risk | Background | Text | Left Border |
+| Risk | Background | Text | Top Border |
 |------|-----------|------|------------|
-| High | `#FEE2E2` | `#991B1B` | 2px `#991B1B` (row mode) |
-| Medium | `#FEF3C7` | `#92400E` | — |
-| Low | `#D1FAE5` | `#065F46` | — |
-| Done | `#DBEAFE` | `#1E40AF` | — |
-| ❓ Needs Input | `#F3F4F6` | `#4B5563` | — |
+| Blocked | `#C00000` | `#FFFFFF` | `#FFFFFF` |
+| High | `#E97132` | `#000000` | `#FFFFFF` |
+| Medium | `#FFE699` | `#000000` | `#BF8F00` |
+| Low | `#B4E5A2` | `#000000` | `#4EA72E` |
+| Done | `#4EA72E` | `#000000` | `#FFFFFF` |
+| ❓ Needs Input | `#C00000` | `#FFFFFF` | `#FFFFFF` |
 
-**DFD governance annotation:** When `GovernanceState.dfd_date` is set, append a governance badge to the scorecard header row: imminent (<14 days) → red `#A4262C` `DFD: <date>`; near (<30 days) → amber `#BC7C00`; far (≥30 days) → slate `#605E5C`. No badge when `dfd_date` is absent. Badge renders as a `<span>` inline after the edition header text, font-weight 600, 10px.
+**DFD governance annotation:** The scorecard partial does not currently
+synthesize a DFD badge. `GovernanceState.dfd_date` presentation, including any
+imminent/near/far palette, remains a separate rendering decision and must not
+be inferred from this section's risk tokens.
 
 **Delta trend in scorecard:** Uses §2.2 delta badge tokens inline.
 
-**Footer:** Unchanged count (`12px, #6B7280`), ADO view link (`13px, #2563EB`).
+**Footer:** Optional scorecard footnote and, for focused editions, an
+unchanged-dimension count (`12px, #6B7280`). The current scorecard partial
+does not append a generic ADO view link.
 
 ### 3.6a ETA Slip History (strikethrough)
 
@@ -555,9 +570,12 @@ Applies to: `vertex reality status`, triage CLI output, and any surface that ren
 
 ### 3.8 Workstream Deep Dive (`partials/workstream.j2`)
 
-**Section header:** Title at 16px/600 `#111827` + risk chip + scope counts (13px, `#6B7280`).
+**Section header:** Optional scorecard name as a 12px uppercase eyebrow,
+then the workstream title at 16px/600 `#111827` plus risk chip. No scope-count
+summary is currently rendered in the header.
 
-**Narrative missing warning:**
+**Narrative missing warning:** Current behavior renders this warning only for
+an empty narrative on a Medium-risk section.
 ```
 padding: 8px 10px; background-color: #FFFBEB;
 border: 1px solid #F59E0B; font-size: 13px; color: #92400E
@@ -567,7 +585,9 @@ border: 1px solid #F59E0B; font-size: 13px; color: #92400E
 
 **Blurb:** 14px/400, `color: #374151`. Max 90 words, ≤4 sentences. First sentence must lead with delta.
 
-**Edit locator (dry-run only):** `10px, #6B7280, border: 1px dashed #E5E7EB; padding: 3px 8px` — shows file path for direct editing.
+**Edit locator:** Not rendered by the current workstream partial. A future
+locator must retain the dry-run-only and direct-edit-path constraints rather
+than appear in reader-facing confirmed output.
 
 **Item table:**
 
@@ -580,9 +600,13 @@ border: 1px solid #F59E0B; font-size: 13px; color: #92400E
 
 Header: `11px/600 uppercase, #6B7280, bg: #F9FAFB, border-bottom: 1px solid #E5E7EB`. Max 5 items shown.
 
-**ETA forecasts:** Rendered inline per item. Low-confidence items show annotation text from `forecast.annotation`.
+**ETA forecasts:** The current item table does not append forecast annotations.
+Forecast presentation is limited to other data-bearing surfaces until the
+item-row contract is extended.
 
-**Sort:** High → Medium → Low → Done → Unknown; within risk: overdue → approaching (≤5 days) → future → alphabetical.
+**Sort:** The partial preserves the supplied `ws.items` order and caps the
+render to the first five; any risk/date/name ordering must be established by
+the view-model producer rather than re-derived in Jinja.
 
 ### 3.9 ADO Vitality Section (`partials/ado_vitality.j2`)
 
@@ -598,15 +622,25 @@ Metrics shown: Items updated (count/total/percentage), mean days since the lates
 
 ### 3.10 Provenance Footer (`partials/provenance_footer.j2`)
 
-**Style:** 11px/400, `color: #6B7280`, center-aligned. Manifest ID in `Consolas, 'Courier New', monospace`.
+**Style:** 11px/400, `color: #6B7280`, left-aligned in the current partial.
+Manifest IDs inherit the body font rather than a dedicated monospace stack.
 
-**Content:** Issue number, generation timestamp, data-as-of timestamp, manifest ID (first 8 chars), QG status (✅/⚠️/🔴), optional productivity dividend.
+**Content:** For non-executive renders: issue number, generation timestamp,
+manifest ID (first 8 chars), conditional QG summary, optional `footer_label`,
+confidentiality and privacy links. Executive renders retain the
+confidentiality/privacy text but omit the issue/generation/manifest/status
+block. The partial does not currently append `ado_data_as_of` or a
+productivity-dividend line.
 
 ### 3.11 Orientation Footer (`partials/orientation_footer.j2`)
 
 **Condition:** `edition.show_orientation` is true.
 
-**Style:** `bg: #F9FAFB, border-top: 1px solid #E5E7EB`. All text: 11px, `color: #6B7280`. Title: 700-weight uppercase. Explains three-speed reading model, risk legend, sparkline key.
+**Style:** `bg: #F9FAFB, border-top: 1px solid #E5E7EB`. All text is 11px
+`#6B7280`; the title is 700-weight uppercase. The current copy explains the
+health banner, scorecards, workstream sections, scope evidence and the
+operator's fix-before-confirm expectation. It does not provide a separate
+three-speed model or sparkline key.
 
 ### 3.12 Assembly Order (Detailed)
 
@@ -776,13 +810,12 @@ The narrative archetype (`archetypes/narrative.j2`) is used by Platform and simi
 
 ### 6.1 Assembly Order
 
-1. Navigation Bar
-2. Health Banner
-3. Top 3 Now (conditional)
-4. What Changed (conditional)
-5. Kusto Sections (loop)
-6. Workstream Deep Dives (loop — flat list, not section dispatch)
-7. Executive Summary
+1. Health Banner
+2. Top 3 Now (conditional)
+3. What Changed (conditional)
+4. Kusto Sections (loop)
+5. Workstream Deep Dives (loop — flat list, not section dispatch)
+6. Executive Summary
 
 ### 6.2 Differences from Detailed
 
@@ -836,7 +869,7 @@ The LT deck (`archetypes/deck.j2`) produces **plain Markdown** for PowerPoint pa
 - {risk_icon} **{dimension}** — {risk_label}: {summary}
 
 ## Top Risks
-- {risk_icon} **{text}** — {delta_text} (WI:{id})
+- {risk_icon} **{text}** — {delta_text} ← #{id}
 
 ## What Changed This Week
 - {text}
@@ -853,7 +886,10 @@ The LT deck (`archetypes/deck.j2`) produces **plain Markdown** for PowerPoint pa
 
 ### 8.3 Data
 
-`DeckRenderContext`: `issue_number`, `issue_date_label`, `health_rows[]`, `top_risk_rows[]`, `change_rows[]`, `data_rows[]`, `open_ask_rows[]`, `closed_ask_rows[]`.
+`DeckRenderContext` supplies the header, health, top-risk, change, data,
+telemetry, charter, milestone, open-issue, open-risk, dependency, decision,
+assumption and open/closed-ask rows. Current work-item references use
+`← #<id>` rather than a `WI:<id>` label.
 
 Each section has an empty-state fallback ("No scorecard dimensions are available…").
 
@@ -881,19 +917,22 @@ Links from the reviewer pane to the standalone draft use the configured artifact
 
 1. **Anticipated Questions** (`partials/reviewer_anticipated_questions.j2`) — AI-predicted leadership questions with suggested responses. CSS class-based styling (not inline). Each question card shows: reader, confidence badge, question text, suggested response, evidence lines.
 
-2. **Owner Vitality Bars** (`partials/vitality_reviewer.j2`) — Per-owner vitality with horizontal bar chart. Bar fill uses inline `width` style only. Shows composite score, perfect-score badge, summary text.
+2. **Calibration cards** (`partials/calibration_card.j2`,
+   `partials/reviewer_calibration.j2`) — Optional calibration evidence.
 
-3. **Coverage Gaps card** — Helicopter-altitude warning. Suppressed for satellite editions.
+3. **Owner Vitality Bars** (`partials/vitality_reviewer.j2`) — Per-owner vitality with horizontal bar chart. Bar fill uses inline `width` style only. Shows composite score, perfect-score badge, summary text.
 
-4. **Open Claims card** — Tracked commitments from prior confirmed issues.
+4. **Coverage Gaps card** — Helicopter-altitude warning. Suppressed for satellite editions.
 
-5. **Milestone Timeline card** — Ordered milestone rows with target-date and completion-history context, plus schedule variance when present.
+5. **Open Claims card** — Tracked commitments from prior confirmed issues.
 
-6. **Signal Threads card** — Approved signal conversations rendered as per-thread event timelines with metadata and timestamps.
+6. **Milestone Timeline card** — Ordered milestone rows with target-date and completion-history context, plus schedule variance when present.
 
-7. **Open Asks card** — Decision requests pending resolution.
+7. **Signal Threads card** — Approved signal conversations rendered as per-thread event timelines with metadata and timestamps.
 
-8. **Section reviews** — Each section as a `<details>` element (auto-open if not approved). Contains:
+8. **Open Asks card** — Decision requests pending resolution.
+
+9. **Section reviews** — Each section as a `<details>` element (auto-open if not approved). Contains:
    - Summary: title + state icon + state label + reviewer + section_id
    - Published Text card
    - Why Drawer (nested `<details>`) — evidence packet with confidence, reviewer summary
@@ -965,10 +1004,13 @@ Uses the same `ordered_sections` kind-dispatch as detailed.j2 but renders each k
 - `top_3` → Forwarding context + item list with labels/owners
 - `scorecard` → Dimension list with risk icons, sparklines, evidence stats
 - `selected_changes` → First 5 delta rows
-- `exec_summary` → Split on `<!-- state -->` into WHAT MOVED / WHERE WE ARE
+- `exec_summary` → strip the internal `<!-- state -->` marker before
+  rendering; never expose the marker
 - `kusto` → Metric highlights or table rendering
 - `ado_vitality` → Items updated, freshness, leakage, best documented, trend
-- `workstream` → Risk/counts, blurb, cascades, items[:5] with forecasts
+- `workstream` → Risk, scorecard label, ETA/citations, blurb, optional
+  significant findings, cascades and `items[:5]`; item rows currently show
+  title, owner, status and ADO ID without forecast annotations
 
 ### 10.3 Rendering Rules
 
@@ -1160,18 +1202,19 @@ Installed review-sections and standalone apply-overrides also reject invalid wor
 - No external sends
 - Auto-opens HTML in browser (suppress with `--no-open`)
 - DraftState written for `--diff` comparison on next run
-- Edit locators shown in rendered HTML (file paths for `vertex edit`)
+- Direct edit paths are available through authoring commands; the current
+  workstream partial does not render dry-run edit locators
 
 `vertex migrate --dry-run` labels storage counts as a preview and reports that the backend was not switched. Forward previews refuse corrupt trajectory journals without repairing them; help warns that reverse preview may initialize SQLite schema or touch sidecars. Combining `--dry-run` with `--rebuild-analytics` is rejected rather than running a rebuild.
 
 ### 12.3 Exit Codes
 
-| Code | Meaning | Typical Trigger |
-|------|---------|-----------------|
-| **0** | Clean | All gates passing, no warnings |
-| **2** | Warnings | Non-blocking quality issues (forceable gates) |
-| **3** | Blocks | Hard publish-blocks (❓ Needs Input, ban-list violations) |
-| **4** | Corruption | Lock collision, snapshot corruption |
+Numeric CLI exits are command-specific. The generated
+[`tests/contracts/cli_reference_snapshot.md`](../tests/contracts/cli_reference_snapshot.md)
+is the authoritative command/option and documented exit-code reference for the
+current Typer tree. UX copy must cite that snapshot rather than invent a second
+global meaning for 0/1/2/3/4; shared report/doctor quality gates still use the
+separate generated gate registry in Tech Spec §14.1.
 
 ### 12.4 Diff Mode
 
@@ -1573,7 +1616,7 @@ Ledger: <total> events (<source_count> source_authoritative, <ai_count> ai_extra
 - <candidate_id>  milestone.completed.v1  batch=<batch_id>  extraction_confidence=<confidence>
     why: <extraction_rationale>
 ```
-This is the minimum-viable trust surface for the "judgment, not discovery" thesis — full drill-down (source excerpt + counter-source context for `disputed` facts) remains a Vision-bar item (`GAP-36`/`GAP-37`, tracked in `specs/bklg.md`'s non-goals).
+This is the minimum-viable trust surface for the "judgment, not discovery" thesis — full drill-down (source excerpt + counter-source context for `disputed` facts) remains a Vision-bar item (`GAP-36`/`GAP-37`, tracked in `.archive/specs/bklg.md`'s non-goals).
 
 **Degraded-to-legacy banner (milestone render path, added 2026-07-07):** if the milestone section's `ProgramReality` read path fails while the family's source-of-record mode is non-legacy, it does **not** silently fall back — the operator must explicitly set `VERTEX_REPORT_ALLOW_LEGACY_MILESTONE_ROLLBACK=1`, and doing so renders a visible degraded banner on the affected section (and blocks the AG-1 activation-sentence gate for that render). This is the "no silent fallback" rule: a migrated render surface either reads real data or visibly says it didn't.
 
@@ -1761,7 +1804,7 @@ These constraints apply to ALL HTML email output (detailed, continuity, narrativ
 | JavaScript | None |
 | Media queries | Not supported (Outlook ignores) |
 | Jump links | Work in browser/OWA only; fail in Outlook reading pane |
-| Dark mode | No generated dark-mode CSS; design for resilience (risk chips include text + color) |
+| Dark mode | The email head may declare `color-scheme` metadata, but no generated dark-mode CSS is emitted; design for resilience (risk chips include text + color) |
 | `<div>` elements | Unpredictable in Outlook — use `<table>` for all layout |
 | `role` attribute | `role="presentation"` on all layout tables for accessibility |
 
@@ -1800,19 +1843,27 @@ lines remain on the reduced-height retry.
 
 | Combination | Ratio | Compliance |
 |-------------|-------|-----------|
-| `#111827` on `#FFFFFF` | 16.6:1 | AAA |
-| `#374151` on `#FFFFFF` | 10.6:1 | AAA |
-| `#991B1B` on `#FEE2E2` | 7.8:1 | AAA |
-| `#92400E` on `#FEF3C7` | 6.2:1 | AA |
-| `#065F46` on `#D1FAE5` | 5.4:1 | AA |
-| `#1E40AF` on `#DBEAFE` | 5.1:1 | AA |
-| `#4B5563` on `#F3F4F6` | 5.9:1 | AA |
-| `#6B7280` on `#FFFFFF` | 4.6:1 | AA |
-| `#9CA3AF` on `#FFFFFF` | 3.0:1 | **AA-Large only** ⚠️ |
+| `#111827` on `#FFFFFF` | 17.74:1 | AAA |
+| `#374151` on `#FFFFFF` | 10.31:1 | AAA |
+| `#991B1B` on `#FEE2E2` | 6.80:1 | AA |
+| `#92400E` on `#FEF3C7` | 6.37:1 | AA |
+| `#065F46` on `#D1FAE5` | 6.78:1 | AA |
+| `#1E40AF` on `#DBEAFE` | 7.15:1 | AAA |
+| `#4B5563` on `#F3F4F6` | 6.87:1 | AA |
+| `#6B7280` on `#FFFFFF` | 4.83:1 | AA |
+| `#9CA3AF` on `#FFFFFF` | 2.54:1 | **Fail** |
 
-The `#9CA3AF` faint color is used only for provenance/timestamps at ≥11px (meets AA-Large 3:1 threshold).
+`#9CA3AF` must not be used for 11px provenance, caption or timestamp text; it
+does not meet AA or AA-Large on white. Use `#6B7280` for readable metadata and
+reserve the faint token for non-text decoration.
 
-**Cockpit HTML target (reconciled from `.archive/specs/arch-data-fix.md` §10.3):** the standalone `vertex cockpit` HTML output (§18.5) targets **WCAG 2.2 AA**, an intentional upgrade over this section's platform-wide 2.1 AA baseline — cockpit is a newer, self-contained surface (no external JS/CSS, skip-link + semantic landmarks already implemented) where the tighter bar was adopted from the start rather than retrofitted. No independent automated WCAG audit has been run yet (no accessibility-testing tool is wired into CI); this is tracked in `specs/bklg.md`, not a blocker for cockpit's current advisory-mode use.
+**Cockpit HTML target (reconciled from `.archive/specs/arch-data-fix.md`
+§10.3):** the standalone `vertex cockpit` HTML output (§18.5) targets
+**WCAG 2.2 AA**. CI runs deterministic structure, color-pair contrast and
+keyboard-contract tests such as `test_template_accessibility.py`; an
+independent full axe audit remains external evidence, not a wired CI tool.
+These automated regression checks do not certify independent WCAG, client or
+operator qualification.
 
 ### 15.2 Screen Reader Support
 
@@ -1824,7 +1875,9 @@ The `#9CA3AF` faint color is used only for provenance/timestamps at ≥11px (mee
 
 ### 15.3 Dark Mode Resilience
 
-No generated dark-mode CSS (Outlook Desktop ignores it). Design relies on:
+Non-projector email may advertise a light/dark `color-scheme` hint in its head,
+and executive mode fixes the supported scheme to light. No generated dark-mode
+CSS is emitted. Design relies on:
 - Risk chips include both color AND text label
 - Background is never the sole information carrier
 - All risk states have emoji icon fallbacks
@@ -1844,29 +1897,19 @@ No generated dark-mode CSS (Outlook Desktop ignores it). Design relies on:
 
 ## §16 Mobile Responsiveness
 
-### 16.1 Breakpoint
+Email renders use fluid width with no breakpoint-specific layout and no media
+queries. The outer table remains bounded by 680px, the content area by 640px,
+and both use percentage widths so supported clients scale them down naturally.
+Text, links and metadata wrap in place; fixed-width columns are reserved for
+small tokens and counts.
 
-≤480px triggers mobile adaptations. Note: Outlook ignores media queries, so mobile optimization is best-effort for web/OWA clients.
-
-### 16.2 Health Banner
-
-Title + metadata stack vertically. Read time / edition type on separate line.
-
-### 16.3 Scorecard
-
-**Hidden columns:** Trend (merged into Risk cell as 2nd line), Items count, ADO link column.
-**Shown only:** Dimension name + Risk level + Delta.
-**Dimension name truncation:** Ellipsis at 18 characters.
-**Per-row ADO links replaced by section-level link.**
-
-### 16.4 Workstream Tables → Card Stack
-
-- Cards: `1px border, 8px padding, 8px gap`
-- Each card: title (bold) → owner + risk icon + ETA on one line → ADO link
-
-### 16.5 Navigation Bar
-
-Horizontal scroll with `-webkit-overflow-scrolling: touch`.
+Health banners and scorecards preserve their table structure at every width.
+Narrow scorecards use the existing row-fallback mode rather than hiding risk,
+trend or evidence columns. Workstream content remains table-based in email;
+Teams and other native text surfaces use their own non-table rendering.
+Navigation labels wrap to the next line instead of relying on horizontal
+scrolling. Outlook reading-pane behavior remains constrained by its table
+layout, and no unsupported responsive CSS is required.
 
 ---
 
@@ -1930,9 +1973,9 @@ Covers the **Supported** tier declared in §14.0. Best-effort clients (Outlook M
 
 | # | Test | Tool | Pass Criteria |
 |---|------|------|--------------|
-| C-18 | Body text contrast ≥4.5:1 | Manual | All body text passes AA |
-| C-19 | Table headers use `<th>` | HTML inspection | `scope="col"` on every `<th>` |
-| C-20 | Risk chips have aria-label | HTML inspection | Present on every risk chip |
+| C-18 | Body text contrast ≥4.5:1 | Contract test + visual review | Known rendered color pairs pass 4.5:1; client review confirms readable text |
+| C-19 | Table headers use `<th>` | Contract test + HTML inspection | `scope="col"` on applicable data-table headers |
+| C-20 | Risk chips have aria-label | Contract test + HTML inspection | Present on every risk chip |
 | C-21 | Mobile readability | 375px viewport | Key content readable without zoom |
 | C-22 | Card stack layout | 375px viewport | Workstream items stack to cards |
 
@@ -2029,7 +2072,7 @@ Pass condition: generated cards stay within body/action limits, preserve risk em
 - When a retained snapshot-bound `ProgramVerdict` exists, the cockpit program summary shows that verdict's health, schedule risk, evidence gaps and snapshot/source references. Brief, escalation and full review use the same retained verdict loader. Once an indexed confirmation exists, the loader selects only archived verdict observations. An invalid archived manifest displays a blocked or unavailable result.
 - Default `vertex doctor --edition <edition>` reports the retained verdict separately from system checks. The row distinguishes an absent confirmed observation from an invalid or unreadable one.
 - Value/time-savings figures always render their confidence tier (`measured`/`calibrated`/`proxy`/`unavailable`) alongside the number — a figure is never presented as a bare percentage without its evidence tier visible.
-- Fresh economics projections leave frontier avoidance unavailable until eligible attempts, actual frontier-model calls and complete window coverage are established. With intact nonempty tier records, the accompanying warning identifies the cache-hit ratio as an unqualified active-file diagnostic; missing or empty records get an informational explanation. Retained snapshots are not rewritten.
+- Fresh economics projections leave frontier avoidance unavailable until eligible attempts, actual frontier-model calls and complete window coverage are established. With intact nonempty tier records, the accompanying warning identifies the cache-hit ratio as an unqualified active-file diagnostic; a durable tier-measurement sink failure removes that ratio from the affected window and renders degraded run health. Missing or empty records get an informational explanation. Retained snapshots are not rewritten.
 - A failed lineage read is not "no facts": terminal data trust shows `lineage unavailable (read failed)`, while JSON and HTML retain unknown coverage with the blocked `intelligence.lineage.read_failed` explanation and manual diagnostic guidance. Successful-empty lineage remains `not measured yet` with an informational finding. Known program risk and independently released synthesis remain visible; raw exception messages are not rendered.
 - Failed earned-autonomy state is unavailable trust with the blocked `trust.autonomy_ladder.read_failed` explanation, not L0, zero reviews or "not evaluated." Fresh and retained JSON/terminal/HTML/TUI keep the finding and independent business risk; guidance is manual inspection, not automatic repair or promotion (RELO-W0.15n).
 - Fresh actuation-journal diagnostics distinguish observed exact-status counts from unavailable evidence: the three reliability counts are JSON `null` when the selected journal is absent or cannot be inspected safely. Under the strict no-write policy, WAL-mode journals and any journal with SQLite sidecars are left unread and shown as unavailable. Absence is informational; unsafe or invalid evidence and observed uncertain, dead-letter, terminal-failure or compensation-required states use existing warnings. Findings omit payloads, failure reasons, raw exceptions and private paths. They do not imply provider reconciliation or a complete current exception inbox (RELO-W4.12c).
@@ -2047,7 +2090,7 @@ Pass condition: the HTML render opens safely from a local file with no external 
 
 | Partial | File | Used By |
 |---------|------|---------|
-| Navigation Bar | `partials/nav_bar.j2` | detailed, narrative, lookback |
+| Navigation Bar | `partials/nav_bar.j2` | detailed, lookback |
 | Health Banner | `partials/health_banner.j2` | detailed, narrative, lookback, teams |
 | Top 3 Now | `partials/top_3_now.j2` | detailed, narrative, lookback, teams |
 | What Changed | `partials/what_changed.j2` | detailed, narrative, lookback, teams |
@@ -2055,10 +2098,8 @@ Pass condition: the HTML render opens safely from a local file with no external 
 | Executive Summary | `partials/exec_summary.j2` | detailed, lookback, teams |
 | Workstream | `partials/workstream.j2` | detailed, narrative, lookback, teams |
 | Risk Chip | `partials/risk_chip.j2` | scorecard, workstream, chapter |
-| Delta Badge | `partials/delta_badge.j2` | what_changed, scorecard |
-| Verify Chip | `partials/verify_chip.j2` | workstream |
 | ADO Vitality | `partials/ado_vitality.j2` | detailed, continuity, teams |
-| Provenance Footer | `partials/provenance_footer.j2` | all HTML archetypes |
+| Provenance Footer | `partials/provenance_footer.j2` | detailed, narrative, lookback, condensed, digest |
 | Orientation Footer | `partials/orientation_footer.j2` | detailed, lookback |
 | Kusto Section | `partials/kusto_section.j2` | detailed, narrative, teams |
 | Brand Header | `partials/brand_header.j2` | continuity |
@@ -2069,27 +2110,44 @@ Pass condition: the HTML render opens safely from a local file with no external 
 | Continuity Chapter | `partials/continuity_chapter.j2` | continuity |
 | Continuity Exec Summary | `partials/continuity_exec_summary.j2` | continuity |
 | Continuity Provenance | `partials/continuity_provenance_comment.j2` | continuity |
+| Continuity Unavailable KPIs | `partials/continuity_unavailable_kpis.j2` | continuity |
+| KPI Bar | `partials/kpi_bar.j2` | workstream |
+| Kusto Chart Body | `partials/kusto_chart_body.j2` | Kusto section/group |
+| Kusto Group | `partials/kusto_group_section.j2` | detailed, lookback |
+| Milestone Rows | `partials/milestone_rows.j2` | health, continuity exec |
+| Teams Chart Summary | `partials/teams_chart_summary.j2` | Teams chart sections |
+| Truth Badge | `partials/truth_badge.j2` | health, continuity, lookback, milestone |
+| Workstream Anchor | `partials/workstream_anchor.j2` | nav, scorecard, workstream |
+| Nudge Hygiene | `partials/nudge_full_hygiene.j2` | nudge primary template |
+| Nudge Hygiene Alt | `partials/nudge_full_hygiene_alt.j2` | alternate nudge template |
+| Calibration Card | `partials/calibration_card.j2` | reviewer pane |
 | Vitality Reviewer | `partials/vitality_reviewer.j2` | reviewer pane |
 | Anticipated Questions | `partials/reviewer_anticipated_questions.j2` | reviewer pane |
+| Reviewer Calibration | `partials/reviewer_calibration.j2` | reviewer pane |
+| Type Scale V2 | `partials/typography_v2.j2` | opt-in email |
+| Projector Profile | `partials/projector_1080p.j2` | opt-in projector HTML |
+
+`delta_badge.j2` and `verify_chip.j2` remain retained template assets but are
+not part of the current render graph; do not list them as active consumers.
 
 ## Appendix B: Jinja2 Filter Registry
 
 | Filter | Returns | Example |
 |--------|---------|---------|
-| `risk_bg(level)` | Background hex | `"high" → "#FEE2E2"` |
-| `risk_fg(level)` | Foreground hex | `"high" → "#991B1B"` |
+| `risk_bg(level)` | Background hex | `"high" → "#E97132"` |
+| `risk_fg(level)` | Foreground hex | `"high" → "#000000"` |
 | `risk_icon(level)` | Emoji | `"high" → "🔴"` |
 | `risk_label(level)` | Human label | `"high" → "High"` |
 | `risk_short_label(level)` | Short label | `"high" → "H"` |
 | `delta_bg(kind)` | Background hex | `"risk_up" → "#FEE2E2"` |
-| `delta_fg(kind)` | Foreground hex | `"risk_up" → "#991B1B"` |
+| `delta_fg(kind)` | Foreground hex | `"risk_up" → "#B91C1C"` |
 | `delta_label(kind, old, new)` | Human text | `"risk_up" → "▲ was High"` |
 | `top_item_border(type)` | Border color hex | `"risk" → "#92400E"` |
 | `top_item_icon(type)` | Emoji | `"risk" → "🟡"` |
 | `build_anchor(text)` | URL-safe anchor slug | `"Deployment Velocity" → "deployment-velocity"` |
 | `format_date(value)` | Formatted date | `"May 10, 2026"` |
 | `format_datetime(value)` | Formatted datetime | `"May 10 2026, 09:00 UTC"` |
-| `evidence_tooltip(packet)` | Tooltip string | `"12 items · 3 High · 2 stale"` |
+| `evidence_tooltip(packet)` | Tooltip string | `"12 items · 3 High · 2 stale · 1 overdue · Prior: Medium"` |
 | `qg_summary(results)` | Gate summary | `"QG: All gates passed"` |
 | `scorecard_short_label(name)` | Abbreviated name | `"Deployment Velocity" → "Depl Vel"` |
 | `risk_load_bar_width(load, px)` | Bar pixel width | `1.5 → 40` |
@@ -2103,10 +2161,10 @@ Prevents namespace collision when ADO risk labels and Vertex risk labels appear 
 | Namespace | Labels | Visual Treatment |
 |-----------|--------|-----------------|
 | Program Health | Healthy · At Risk · Critical · On Track · Needs Input | Banner background color |
-| Scorecard Risk | Low · Medium · High · Done · ❓ Needs Input | Colored risk chip (pill) |
+| Scorecard Risk | Blocked · Low · Medium · High · Done · ❓ Needs Input | Colored risk chip (pill) |
 | ADO State | On Track · At Risk · Off Track · Not Started · Closed | Italic text, no background |
 | Freshness Severity | Block · Warn · Info · Bad Fresh | Severity icons (🛑⚠⏰⚡) |
-| Review Status | Pending · Sent · Approved · Changes Requested · Rejected | Status emoji (⏳📤✅✏️❌) |
+| Review Status | Pending · Sent · Approved · Changes Requested · Rejected · Skipped No Delta | Status emoji |
 
 When ADO "At Risk" and Scorecard "High" appear in the same table: ADO state uses italic text (no background), Scorecard risk uses colored chip.
 

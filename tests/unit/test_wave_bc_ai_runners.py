@@ -141,8 +141,8 @@ def test_anticipation_runner_program_and_unbound_parity(tmp_path: Path) -> None:
         ),
     )
     payload = {
-        "question": "Why did UD chunking rollout slip three times before ramp?",
-        "suggested_response": "Review the latest ramp dependency exit dates.",
+        "question": "Why did WI:900001 slip three times before ramp?",
+        "suggested_response": "Review the latest ramp dependency exit dates for WI:900001.",
     }
     legacy = anticipate_questions(
         readers=readers,
@@ -250,15 +250,21 @@ def test_program_synthesizer_runner_parity_and_rejection(tmp_path: Path) -> None
     request = ProgramSynthesisRequest(
         program_id="demo",
         as_of=datetime(2026, 7, 1, tzinfo=timezone.utc),
-        items=(SynthesisInputItem(category="strategic_risk", item_id="risk-1", summary="Vendor delay."),),
+        items=(
+            SynthesisInputItem(
+                category="strategic_risk",
+                item_id="risk-1",
+                summary="Vendor delay WI:701.",
+            ),
+        ),
         coverage_notes=("note",),
     )
     payload = {
-        "through_line": "Vendor delay threatens target date.",
-        "long_poles": ["risk-1"],
-        "facts": ["Vendor X reported a delay."],
-        "inferences": ["The delay may push the milestone."],
-        "recommendations": [{"text": "Escalate vendor delay.", "evidence_refs": ["risk-1"]}],
+        "through_line": "Vendor delay threatens target date [#701].",
+        "long_poles": ["risk-1 [#701]"],
+        "facts": ["Vendor X reported a delay [#701]."],
+        "inferences": ["The delay may push the milestone [#701]."],
+        "recommendations": [{"text": "Escalate vendor delay [#701].", "evidence_refs": ["risk-1"]}],
     }
     legacy = generate_program_synthesis(
         request, client=_StaticClient(payload), programs_root=tmp_path / "legacy",
@@ -445,13 +451,13 @@ def test_summary_generator_and_synthesizer_runners_and_commands(
 
     # 2. WorkstreamSynthesizer parity + empty refusal + synthesize command opt-in.
     synth_payload = {
-        "overall_assessment": "Networking remains the gating lane.",
+        "overall_assessment": "Networking remains the gating lane [#1234].",
         "proposed_risk": "high",
         "confidence": "medium",
-        "key_findings": ["Target date slipped again."],
+        "key_findings": ["Target date slipped again [#1234]."],
         "evidence_refs": ["sig-1"],
-        "open_questions": ["Who owns sign-off?"],
-        "recommended_actions": ["Lock next validation checkpoint."],
+        "open_questions": ["Who owns sign-off [#1234]?"],
+        "recommended_actions": ["Lock next validation checkpoint [#1234]."],
     }
     legacy_synth = WorkstreamSynthesizer(client=_StaticClient(synth_payload)).generate(
         program=program,
@@ -550,18 +556,22 @@ def test_runner_bridge_error_branches_and_cache_replay(
         prior_summary="  ", signals=(), drift_patterns=(), programs_root=tmp_path,
     ) is None
 
-    monkeypatch.setattr(sg_mod, "process_generated_text", lambda _t: (_ for _ in ()).throw(AIPipelineError("bad ai text")))
+    monkeypatch.setattr(
+        sg_mod,
+        "process_generated_text",
+        lambda _t, **_kwargs: (_ for _ in ()).throw(AIPipelineError("bad ai text")),
+    )
     with pytest.raises(SummaryGeneratorError, match="bad ai text"):
         SummaryGenerator(client=_StaticClient({"text": "Networking status WI:1234."})).generate_via_runner(
             context=_ctx("demo", SUMMARY_POLICY_VERSION), program=program, workstream=workstream,
             prior_summary=None, signals=(signal,), drift_patterns=(), programs_root=tmp_path / "sg_err",
         )
-    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t: SimpleNamespace(text=""))
+    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t, **_kwargs: SimpleNamespace(text=""))
     assert SummaryGenerator(client=_StaticClient({"text": "Networking status WI:1234."})).generate_via_runner(
         context=_ctx("demo", SUMMARY_POLICY_VERSION), program=program, workstream=workstream,
         prior_summary=None, signals=(signal,), drift_patterns=(), programs_root=tmp_path / "sg_empty",
     ) is None
-    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t: SimpleNamespace(text=t))
+    monkeypatch.setattr(sg_mod, "process_generated_text", lambda t, **_kwargs: SimpleNamespace(text=t))
     monkeypatch.setattr(sg_mod, "_validate_semantics", lambda _t, **_kw: ["semantic finding"])
     with pytest.raises(SummaryGeneratorError, match="semantic finding"):
         SummaryGenerator(client=_StaticClient({"text": "Networking status WI:1234."})).generate_via_runner(

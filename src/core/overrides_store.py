@@ -124,6 +124,7 @@ class OverridesSeedingState:
     source_issue: int | None
     fields_carried: tuple[str, ...] = ()
     fields_cleared: tuple[str, ...] = ()
+    document: OverridesDocument | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,13 +191,58 @@ def seed_overrides_from_prior(
     program_id: str | None = None,
     programs_root: Path | None = None,
 ) -> OverridesSeedingState:
+    return _seed_overrides_from_prior(
+        edition,
+        target_issue_number=target_issue_number,
+        source_issue_number=source_issue_number,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        program_id=program_id,
+        programs_root=programs_root,
+        persist=True,
+    )
+
+
+def preview_overrides_from_prior(
+    edition: str,
+    *,
+    target_issue_number: int,
+    source_issue_number: int,
+    reports_root: Path = REPORTS_ROOT,
+    archive_root: Path = ARCHIVE_ROOT,
+    program_id: str | None = None,
+    programs_root: Path | None = None,
+) -> OverridesSeedingState:
+    return _seed_overrides_from_prior(
+        edition,
+        target_issue_number=target_issue_number,
+        source_issue_number=source_issue_number,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        program_id=program_id,
+        programs_root=programs_root,
+        persist=False,
+    )
+
+
+def _seed_overrides_from_prior(
+    edition: str,
+    *,
+    target_issue_number: int,
+    source_issue_number: int,
+    reports_root: Path = REPORTS_ROOT,
+    archive_root: Path = ARCHIVE_ROOT,
+    program_id: str | None = None,
+    programs_root: Path | None = None,
+    persist: bool,
+) -> OverridesSeedingState:
     current_path = get_overrides_path(edition, reports_root, issue_number=target_issue_number, programs_root=programs_root)
     current_document = _load_overrides_from_path(current_path)
     if current_document is not None and not _is_seed_like_document(current_document):
         return OverridesSeedingState(seeded=False, source_issue=source_issue_number)
 
     source_document = load_overrides(edition, reports_root=reports_root, issue_number=source_issue_number, programs_root=programs_root)
-    if source_document is None:
+    if source_document is None or (not persist and _is_seed_like_document(source_document)):
         source_document = load_archived_overrides(edition, source_issue_number, archive_root=archive_root)
     if source_document is None:
         return OverridesSeedingState(seeded=False, source_issue=source_issue_number)
@@ -223,12 +269,14 @@ def seed_overrides_from_prior(
         governance=source_document.governance,
         decisions=source_document.decisions,
     )
-    save_overrides(edition, seeded_document, reports_root=reports_root, programs_root=programs_root)
+    if persist:
+        save_overrides(edition, seeded_document, reports_root=reports_root, programs_root=programs_root)
     return OverridesSeedingState(
         seeded=True,
         source_issue=source_issue_number,
         fields_carried=_seeded_fields_carried(source_document),
         fields_cleared=_seeded_fields_cleared(source_document),
+        document=seeded_document,
     )
 
 
@@ -656,8 +704,10 @@ def _parse_dimension_override_from_list_entry(entry: dict[str, Any]) -> Dimensio
 def _parse_override_risk(value: Any) -> RiskLevel | None:
     if value is None:
         return None
-    if isinstance(value, str) and value.strip() in {"", NEEDS_INPUT_VALUE, "needs_input", "unknown"}:
-        return None
+    if isinstance(value, str):
+        normalized = value.strip()
+        if normalized.lower() in {"", "unknown", NEEDS_INPUT_VALUE.lower(), "needs_input"}:
+            return None
     return RiskLevel.from_string(str(value))
 
 

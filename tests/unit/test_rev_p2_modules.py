@@ -27,9 +27,25 @@ import pytest
 from src.core.rev.entity_types import EntityType
 from src.core.rev.governor import BudgetLimits, Governor
 from src.core.rev.identity import HydrationLocator
-from src.core.rev.ports import EnumeratedCandidate
+from src.core.rev.ports import (
+    EnumeratedCandidate,
+    EvidenceAdmissionDecision,
+    EvidenceAdmissionStatus,
+)
 from src.core.rev.result import Forbidden, Incomplete, RateLimited, Success, Unsupported
 from src.m365.rev.sharepoint_hydrator import GraphDriveItem, GraphDriveItemContent
+
+
+def test_evidence_admission_decision_rejects_blank_scanner_and_malformed_checks() -> None:
+    passed = EvidenceAdmissionStatus.PASSED
+    with pytest.raises(ValueError, match="scanner_id must not be blank"):
+        EvidenceAdmissionDecision(scanner_id="  ", policy_version="2026.12", malware=passed, dlp=passed, privacy=passed)
+    with pytest.raises(TypeError, match="policy_version must be a string"):
+        EvidenceAdmissionDecision(scanner_id="oc5-scanner", policy_version=2026, malware=passed, dlp=passed, privacy=passed)
+    with pytest.raises(TypeError, match="admission checks must be EvidenceAdmissionStatus values"):
+        EvidenceAdmissionDecision(
+            scanner_id="oc5-scanner", policy_version="2026.12", malware="passed", dlp=passed, privacy=passed,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -55,6 +71,36 @@ def _candidate(resource_id: str, relevance: float = 0.5, source_type: EntityType
         correlation_id=f"corr-{resource_id}",
         enumerator="fake",
     )
+
+
+class _FixtureAdmissionScanner:
+    def __init__(
+        self,
+        *,
+        malware: EvidenceAdmissionStatus = EvidenceAdmissionStatus.PASSED,
+        dlp: EvidenceAdmissionStatus = EvidenceAdmissionStatus.PASSED,
+        privacy: EvidenceAdmissionStatus = EvidenceAdmissionStatus.PASSED,
+        error: Exception | None = None,
+    ) -> None:
+        self.malware = malware
+        self.dlp = dlp
+        self.privacy = privacy
+        self.error = error
+        self.calls = 0
+
+    def scan(self, content: bytes, **_kwargs: object):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return Success(
+            EvidenceAdmissionDecision(
+                scanner_id="fixture-admission.v1",
+                policy_version="fixture-policy.v1",
+                malware=self.malware,
+                dlp=self.dlp,
+                privacy=self.privacy,
+            )
+        )
 
 
 # ===========================================================================
@@ -520,7 +566,14 @@ class TestCalendarHydrator:
 
 
 class TestSharePointHydrator:
-    def _make_hydrator(self, items=()) -> tuple:
+    _DEFAULT_SCANNER = object()
+
+    def _make_hydrator(
+        self,
+        items=(),
+        *,
+        admission_scanner=_DEFAULT_SCANNER,
+    ) -> tuple:
         from src.m365.rev.sharepoint_hydrator import (
             FakeRevSharePointClient,
             SharePointContext,
@@ -529,7 +582,12 @@ class TestSharePointHydrator:
 
         client = FakeRevSharePointClient(items=items)
         context = SharePointContext(tenant_id="t1", principal_mailbox="identity-2@rev-fixture.example.net", drive_id="drive-1")
-        hydrator = SharePointHydrator(client, context)
+        scanner = (
+            _FixtureAdmissionScanner()
+            if admission_scanner is self._DEFAULT_SCANNER
+            else admission_scanner
+        )
+        hydrator = SharePointHydrator(client, context, admission_scanner=scanner)
         return hydrator, client
 
     def test_hydrates_text_file(self) -> None:
@@ -543,7 +601,8 @@ class TestSharePointHydrator:
             file_content=b"The milestone was completed on 2026-06-23.",
             etag="etag-item-1",
         )
-        hydrator, _ = self._make_hydrator(items=(item,))
+        scanner = _FixtureAdmissionScanner()
+        hydrator, _ = self._make_hydrator(items=(item,), admission_scanner=scanner)
         candidate = _candidate("item-1", source_type=EntityType.DRIVE_ITEM)
         result = hydrator.hydrate(candidate, correlation_id="test")
         assert isinstance(result, Success)
@@ -558,6 +617,138 @@ class TestSharePointHydrator:
         assert hydrated.route_metadata["content_length"] == len(item.file_content)
         assert hydrated.route_metadata["content_etag"] == item.etag
         assert hydrated.route_metadata["acl_authorization_claimed"] is False
+        assert hydrated.route_metadata["admission"]["status"] == "passed"
+        assert scanner.calls == 1
+
+    def test_content_remains_metadata_only_without_admission_scanner(self) -> None:
+        from src.m365.rev.sharepoint_hydrator import GraphDriveItem
+
+        item = GraphDriveItem(
+            item_id="item-unscanned",
+            drive_id="drive-1",
+            name="status.txt",
+            mime_type="text/plain",
+            file_content=b"SENSITIVE BODY MUST NOT BE ADMITTED",
+            etag="etag-item-unscanned",
+        )
+        hydrator, client = self._make_hydrator(
+            items=(item,),
+            admission_scanner=None,
+        )
+
+        result = hydrator.hydrate(
+            _candidate("item-unscanned", source_type=EntityType.DRIVE_ITEM),
+            correlation_id="test",
+        )
+
+        assert isinstance(result, Success)
+        assert result.value.metadata_only is True
+        assert result.value.canonical_text == "status.txt"
+        assert "SENSITIVE BODY" not in result.value.canonical_text
+        assert result.value.route_metadata["fallback_reason"] == "admission_scan_unavailable"
+        assert result.value.route_metadata["admission"]["status"] == "unavailable"
+        assert [call[0] for call in client.calls] == [
+            "get_drive_item",
+            "get_drive_item_content",
+        ]
+
+    @pytest.mark.parametrize(
+        ("malware", "dlp", "privacy"),
+        [
+            (EvidenceAdmissionStatus.UNAVAILABLE, EvidenceAdmissionStatus.PASSED, EvidenceAdmissionStatus.PASSED),
+            (EvidenceAdmissionStatus.PASSED, EvidenceAdmissionStatus.UNAVAILABLE, EvidenceAdmissionStatus.PASSED),
+            (EvidenceAdmissionStatus.PASSED, EvidenceAdmissionStatus.PASSED, EvidenceAdmissionStatus.UNAVAILABLE),
+        ],
+    )
+    def test_partial_admission_remains_metadata_only(
+        self,
+        malware: EvidenceAdmissionStatus,
+        dlp: EvidenceAdmissionStatus,
+        privacy: EvidenceAdmissionStatus,
+    ) -> None:
+        from src.m365.rev.sharepoint_hydrator import GraphDriveItem
+
+        item = GraphDriveItem(
+            item_id="item-partial-admission",
+            drive_id="drive-1",
+            name="status.txt",
+            mime_type="text/plain",
+            file_content=b"BODY MUST NOT BE ADMITTED",
+        )
+        scanner = _FixtureAdmissionScanner(malware=malware, dlp=dlp, privacy=privacy)
+        hydrator, _ = self._make_hydrator(
+            items=(item,),
+            admission_scanner=scanner,
+        )
+
+        result = hydrator.hydrate(
+            _candidate("item-partial-admission", source_type=EntityType.DRIVE_ITEM),
+            correlation_id="test",
+        )
+
+        assert isinstance(result, Success)
+        assert result.value.metadata_only is True
+        assert result.value.route_metadata["fallback_reason"] == "admission_scan_unavailable"
+        assert result.value.route_metadata["admission"]["status"] == "unavailable"
+        assert "BODY MUST NOT" not in result.value.canonical_text
+
+    @pytest.mark.parametrize("check", ["malware", "dlp", "privacy"])
+    def test_denied_admission_is_forbidden(self, check: str) -> None:
+        from src.m365.rev.sharepoint_hydrator import GraphDriveItem
+
+        item = GraphDriveItem(
+            item_id="item-denied-admission",
+            drive_id="drive-1",
+            name="status.txt",
+            mime_type="text/plain",
+            file_content=b"DENIED BODY",
+        )
+        statuses = {
+            "malware": EvidenceAdmissionStatus.PASSED,
+            "dlp": EvidenceAdmissionStatus.PASSED,
+            "privacy": EvidenceAdmissionStatus.PASSED,
+        }
+        statuses[check] = EvidenceAdmissionStatus.DENIED
+        scanner = _FixtureAdmissionScanner(**statuses)
+        hydrator, _ = self._make_hydrator(
+            items=(item,),
+            admission_scanner=scanner,
+        )
+
+        result = hydrator.hydrate(
+            _candidate("item-denied-admission", source_type=EntityType.DRIVE_ITEM),
+            correlation_id="test",
+        )
+
+        assert isinstance(result, Forbidden)
+        assert result.scope == "content_admission"
+        assert result.reason == "admission_scan_denied"
+
+    def test_admission_scanner_error_remains_metadata_only(self) -> None:
+        from src.m365.rev.sharepoint_hydrator import GraphDriveItem
+
+        item = GraphDriveItem(
+            item_id="item-scan-error",
+            drive_id="drive-1",
+            name="status.txt",
+            mime_type="text/plain",
+            file_content=b"BODY MUST NOT BE ADMITTED",
+        )
+        hydrator, _ = self._make_hydrator(
+            items=(item,),
+            admission_scanner=_FixtureAdmissionScanner(error=RuntimeError("private scanner detail")),
+        )
+
+        result = hydrator.hydrate(
+            _candidate("item-scan-error", source_type=EntityType.DRIVE_ITEM),
+            correlation_id="test",
+        )
+
+        assert isinstance(result, Success)
+        assert result.value.metadata_only is True
+        assert result.value.route_metadata["fallback_reason"] == "admission_scan_error"
+        assert "private scanner detail" not in str(result.value.route_metadata)
+        assert "BODY MUST NOT" not in result.value.canonical_text
 
     def test_metadata_is_retrieved_before_bounded_content(self) -> None:
         from src.m365.rev.sharepoint_hydrator import GraphDriveItem, SharePointContext
@@ -1038,6 +1229,7 @@ class TestSharePointHydrator:
         hydrator = SharePointHydrator(
             Client(),
             SharePointContext(tenant_id="t1", principal_mailbox="owner@example.net"),
+            admission_scanner=_FixtureAdmissionScanner(),
         )
         result = hydrator.hydrate(
             _candidate("item-decode", source_type=EntityType.DRIVE_ITEM),

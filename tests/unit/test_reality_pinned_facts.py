@@ -67,7 +67,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     reports_root = _stage_pipeline_workspace(tmp_path)
     programs_root = tmp_path / "programs"
     save_fact_sor_state("acme", mode="primary", recorded_at=NOW, programs_root=programs_root)
-    return programs_root, reports_root, ProgramFactStore("acme", db_root=tmp_path)
+    return programs_root, reports_root, ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
 
 
 def _resolved(workspace) -> StageContext:

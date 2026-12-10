@@ -16,6 +16,7 @@ import yaml
 
 from src.core.edition_resolver import _parse_scorecards
 from src.core.dependency_graph import _load_shared_dependencies, build_dependency_dag, load_dependencies
+from src.core.entity_registry import EntityBindingMethod, EntityRegistry
 from src.core.exceptions import ConfigError, StateError
 from src.core.knowledge_store import (
     KnowledgeStore,
@@ -720,6 +721,7 @@ def _validate_program_documents(
 
     raw_program = _read_required_yaml_document(programs_root / program_id / "program.yaml")
     aliases = {person.alias for person in knowledge.people_directory}
+    people_registry = EntityRegistry.load(program_id, programs_root=programs_root)
     workstream_ids = {workstream.id for workstream in workstreams}
     problems: list[str] = []
     problems.extend(_validate_charter_references(program_id=program_id, raw_program=raw_program, aliases=aliases))
@@ -730,6 +732,7 @@ def _validate_program_documents(
             programs_root=programs_root,
             aliases=aliases,
             people_directory=knowledge.people_directory,
+            people_registry=people_registry,
         )
     )
     for workstream in workstreams:
@@ -940,6 +943,7 @@ def _validate_workstream_registry_references(
     programs_root: Path,
     aliases: set[str],
     people_directory: tuple[Any, ...],
+    people_registry: EntityRegistry,
 ) -> list[str]:
     registry_path = programs_root / program_id / "workstream_registry.yaml"
     try:
@@ -960,6 +964,11 @@ def _validate_workstream_registry_references(
         str(getattr(person, "email", "")).strip().lower()
         for person in people_directory
         if str(getattr(person, "email", "")).strip()
+    }
+    normalized_aliases = {
+        normalized
+        for normalized in (_normalize_person_reference(alias) for alias in aliases)
+        if normalized is not None
     }
 
     problems: list[str] = []
@@ -994,7 +1003,20 @@ def _validate_workstream_registry_references(
                     f"Registry workstream '{workstream_id}' stakeholder entry #{stakeholder_index} has invalid name '{stakeholder_name}'."
                 )
                 continue
-            if normalized_name not in known_display_names and normalized_name not in aliases:
+            binding = people_registry.resolve_with_binding(
+                stakeholder_name,
+                entity_type="person",
+                scope="org",
+            )
+            resolved_by_registry = (
+                binding.resolved_entity is not None
+                and binding.method in (EntityBindingMethod.EXACT, EntityBindingMethod.CASEFOLD)
+            )
+            if (
+                normalized_name not in known_display_names
+                and normalized_name not in normalized_aliases
+                and not resolved_by_registry
+            ):
                 problems.append(
                     f"Unknown registry stakeholder '{stakeholder_name}' referenced by workstream '{workstream_id}'."
                 )

@@ -853,7 +853,9 @@ def test_synthetic_onboard_context_solicitation_and_stale_reply(monkeypatch, tmp
     doctor_args = ["--no-catchup", "doctor", "--context", "--edition", "synthetic_weekly", "--format", "json"]
     initial = runner.invoke(app, doctor_args)
     initial_payload = json.loads(initial.output)
-    assert initial.exit_code == (1 if initial_payload["failures"] else 0)
+    assert initial.exit_code == (
+        3 if initial_payload["failures"] else 2 if initial_payload["warnings"] else 0
+    )
     coverage, = [check for check in initial_payload["checks"] if check["label"] == "Registry coverage"]
     assert coverage["status"] == "info" and "not evaluated" in coverage["detail"]
     assert not registry.exists()
@@ -867,9 +869,11 @@ def test_synthetic_onboard_context_solicitation_and_stale_reply(monkeypatch, tmp
         encoding="utf-8",
     )
     original_registry = registry.read_bytes()
-    detected = runner.invoke(app, doctor_args)
+    detected = runner.invoke(app, doctor_args + ["--record"])
     detected_payload = json.loads(detected.output)
-    assert detected.exit_code == (1 if detected_payload["failures"] else 0)
+    assert detected.exit_code == (
+        3 if detected_payload["failures"] else 2 if detected_payload["warnings"] else 0
+    )
     assert not any(check["label"] == "Registry coverage" for check in detected_payload["checks"])
     gaps = load_context_gaps("storage_demo", programs_root=programs_root)
     assert any(
@@ -1529,7 +1533,7 @@ def test_write_yaml_creates_backup_when_overwriting_existing_file(tmp_path: Path
 
     _write_yaml(target, {"name": "after", "schema_version": "1.0"})
 
-    backup_path = target.with_suffix(f"{target.suffix}.bak")
+    backup_path = tmp_path / "runtime" / "backups" / "program.yaml.bak"
 
     assert _read_yaml(target) == {"name": "after", "schema_version": "1.0"}
     assert _read_yaml(backup_path) == {"name": "before", "schema_version": "1.0"}
@@ -1971,7 +1975,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     )
     initial = store.append_fact(fact).revision
     report_module.generate_report_draft(
-        edition, issue_number=1, dry_run=True, as_of=as_of, programs_root=programs,
+        edition, issue_number=1, dry_run=False, as_of=as_of, programs_root=programs,
         reports_root=reports, archive_root=archive, work_item_loader=acquire,
     )
     overrides_path = get_overrides_path(edition, reports, issue_number=1, programs_root=programs)

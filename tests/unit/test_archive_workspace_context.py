@@ -216,6 +216,10 @@ def test_archive_transaction_allows_unlocked_issue_with_locked_baseline(
             EDITION, 79, snapshot, archive_root=archive, programs_root=selected,
         )
         kwargs["snapshot_source"] = existing
+    else:
+        kwargs["snapshot_source"] = snapshot_store.write_confirmed(
+            EDITION, 79, snapshot, archive_root=archive, programs_root=selected,
+        )
 
     paths = archive_store.write_confirmed_issue(
         EDITION, 79, snapshot, "next html", "next markdown", _build_manifest(79),
@@ -272,13 +276,18 @@ def test_selected_archive_transaction_retains_history_and_index(tmp_path: Path) 
     _seed(decoy, 77)
     before = _bytes(decoy)
     kwargs: dict[str, Any] = {"archive_root": archive, "programs_root": selected}
+    snapshot = _build_snapshot(79)
+    snapshot_source = snapshot_store.write_confirmed(
+        EDITION, 79, snapshot, archive_root=archive, programs_root=selected,
+    )
     paths = archive_store.write_confirmed_issue(
-        EDITION, 79, _build_snapshot(79), "next html", "next markdown", _build_manifest(79),
+        EDITION, 79, snapshot, "next html", "next markdown", _build_manifest(79),
         vitality_record=VitalityArchiveEntry(
             issue_number=79, confirmed_at=datetime(2040, 1, 1, tzinfo=timezone.utc),
             aggregate_score=70, items_total=10, items_fresh=7, avg_richness=70, leakage_events=0,
             per_workstream={}, per_owner={},
         ),
+        snapshot_source=snapshot_source,
         **kwargs,
     )
     assert paths.index_path == selected / "acme" / "archive" / EDITION / "index.json"
@@ -380,14 +389,26 @@ def test_selected_archive_transaction_failure_restores_selected_bytes(
         return promote(*args, **kwargs)
 
     monkeypatch.setattr(archive_store, "_promote_file_with_rollback", fail_after_promotions)
+    snapshot = _build_snapshot()
+    staged = snapshot_store.write_confirmed(
+        EDITION,
+        78,
+        snapshot,
+        archive_root=archive,
+        programs_root=selected,
+        promote=False,
+        acquire_lock=False,
+    )
     with pytest.raises(OSError, match="synthetic promotion"):
         archive_store.write_confirmed_issue(
-            EDITION, 78, _build_snapshot(), "replacement", "replacement", _build_manifest(),
+            EDITION, 78, snapshot, "replacement", "replacement", _build_manifest(),
+            snapshot_source=staged,
+            snapshot_is_staged=True,
+            acquire_lock=False,
             archive_root=archive, programs_root=selected,
         )
     assert calls == 4
-    guard = selected / "acme" / "archive" / EDITION / ".archive.guard"
-    assert _bytes(tmp_path) == before | {str(guard.relative_to(tmp_path)): b""}
+    assert _bytes(tmp_path) == before
     assert not (selected / "acme" / "archive" / EDITION / "staging").exists()
 
 

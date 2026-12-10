@@ -626,7 +626,10 @@ def test_lookback_assumption_synthetic_bridged_fact_renders_trust_badge(tmp_path
         },
         source_ref=OperatorAssertionRef(asserted_by="synthetic-fixture", asserted_at=NOW),
     )
-    append_bridged_assumption_event(event, db_root=programs_root.parent)
+    append_bridged_assumption_event(
+        event,
+        db_root=programs_root.parent / "vertex-db",
+    )
 
     summary, warnings = report_lookback_module._build_lookback_assumption_lifecycle(
         program_id="nova",

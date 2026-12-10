@@ -43,6 +43,7 @@ from src.core.ncfl_apply_policy import (
 from src.core.ncfl_models import ContextUpdateProposal
 from src.core.exceptions import ConfigError, StateError
 from src.core.knowledge_store import get_shared_knowledge_root
+from src.core.runtime_backups import copy_runtime_backup, move_runtime_backup
 from src.core.ncfl_proposal_store import (
     _queue_lock,
     _update_proposal_status,
@@ -774,12 +775,19 @@ def _apply_to_knowledge_doc(
     # Dated .bak of the prior content (only the last .bak pattern is kept).
     if doc_path.exists():
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        bak_path = doc_path.with_suffix(doc_path.suffix + f".{stamp}.bak")
         try:
-            os.replace(doc_path, bak_path)
+            move_runtime_backup(
+                doc_path,
+                program_dir=programs_root / prog_id,
+                suffix=f".{stamp}.bak",
+            )
         except OSError:
             # If rename fails (e.g. lock), fall back to copy + truncate.
-            bak_path.write_bytes(doc_path.read_bytes())
+            copy_runtime_backup(
+                doc_path,
+                program_dir=programs_root / prog_id,
+                suffix=f".{stamp}.bak",
+            )
 
     doc_path.write_text(source_value, encoding="utf-8")
 

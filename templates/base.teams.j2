@@ -1,7 +1,15 @@
 # {{ title }}
 
+{% if blocking_gate_ids | default([]) %}
+> [BLOCKED DRAFT] Publication is prohibited until quality gates pass: {{ blocking_gate_ids | join(", ") }}.
+{% endif %}
+
 **Issue {{ edition.issue_number }}**  
 Data as of {{ edition.ado_data_as_of | format_datetime("%b %d %Y, %H:%M UTC") }}
+{% if health and health.status_note %}
+
+> {{ health.status_note }}
+{% endif %}
 
 {% set health_state = health.health_state if health else "NEEDS INPUT" %}
 
@@ -60,7 +68,18 @@ Risk Load: {{ '%.1f' | format(health.risk_load) }}{% if health.risk_load_incompl
 
 {% elif section.kind == "exec_summary" %}
 ## Executive Summary
-{{ report.exec_summary_text }}
+{% if report.exec_summary_text | default('') | trim %}
+{{ report.exec_summary_text | strip_state_marker }}
+{% if exec_summary_citations %}
+{% if exec_summary_citations | length <= 3 %}
+Sources: {% for citation in exec_summary_citations %}[{{ citation.display_label }}]({{ citation.ado_url }}){% if not loop.last %} · {% endif %}{% endfor %}
+{% else %}
+{{ exec_summary_citations | length }} ADO sources cited.
+{% endif %}
+{% endif %}
+{% else %}
+No confirmed facts available for this summary period.
+{% endif %}
 {% if exec_summary_chart and (exec_summary_chart.render_mode == "chart" or (exec_summary_chart.render_mode == "chart_image" and exec_summary_chart.image_data_url)) %}
 {% set ks = exec_summary_chart %}
 {% include "partials/teams_chart_summary.j2" %}
@@ -183,6 +202,9 @@ Query {{ subgroup.query_id }} · {{ subgroup.source_label }} · Confidence {{ su
 {% endif %}
 {% if ws.blurb %}{{ ws.blurb | linkify_ado_tokens_markdown }}
 {% endif %}
+{% if ws.items %}Items:
+{% for item in ws.items[:5] %}{% set item_url = item_urls.get(item.id) %}- **{{ item.title }}** — Owner: {{ item.assigned_to or "Unowned" }} · Status: {{ item.state or "Unknown" }} · {% if item_url %}[ADO#{{ item.id }}]({{ item_url }}){% else %}ADO#{{ item.id }}{% endif %}
+{% endfor %}{% endif %}
 {% if ws.kpi_tiles %}KPIs:
 {% for tile in ws.kpi_tiles %}- **{{ tile.label }}**{% if tile.shared %} _(shared)_{% endif %}: {{ tile.value }}{% if tile.confidence %} ({{ tile.confidence | lower }} confidence){% endif %}{% if tile.as_of %} | as of {{ tile.as_of | format_date("%b %d") }}{% endif %}
 {% endfor %}{% endif %}

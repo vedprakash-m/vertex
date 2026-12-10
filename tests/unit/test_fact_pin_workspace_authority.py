@@ -7,6 +7,7 @@ import pytest
 import src.core.quality_gates.fact_drift as fact_drift
 import src.core.program_fact_store as program_fact_store
 from src.commands.report import generate_report_draft
+from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.ledger.fact_bridge import run_cross_source_conflict_detection
 from src.core.program_fact_store import FactPrecedence, ProgramFactInput, ProgramFactStore, load_program_facts
 from src.core.rev.pipeline import _compute_family_divergence
@@ -18,6 +19,12 @@ from tests.unit.test_commands_confirm import (
 )
 from tests.unit.test_commands_report import _sample_items
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
+
+
+def test_resolve_fact_db_root_without_programs_root_selects_no_external_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+
+    assert _resolve_fact_db_root(None) is None
 
 
 @pytest.mark.parametrize("database_mode", ["directory", "file", "workspace"])
@@ -33,7 +40,7 @@ def test_actual_report_pin_uses_current_fact_database(
     disable_kusto_in_report_copy(reports_root)
     if database_mode == "workspace":
         monkeypatch.delenv("VERTEX_DB_PATH")
-        db_root = tmp_path
+        db_root = tmp_path / "vertex-db"
     else:
         db_root = tmp_path / ("configured.sqlite3" if database_mode == "file" else "configured-db")
         monkeypatch.setenv("VERTEX_DB_PATH", str(db_root))
@@ -139,7 +146,10 @@ def _rev_fact_stores(
         "custom-root" if mode == "custom-root" else "programs"
     )
     if mode == "default":
+        from src.core import fact_db_root
+
         monkeypatch.setattr(program_fact_store, "PROGRAMS_ROOT", programs_root)
+        monkeypatch.setattr(fact_db_root, "PROGRAMS_ROOT", programs_root)
         resolve_path = program_fact_store.get_program_reality_db_path
 
         def resolve_default(
@@ -158,7 +168,13 @@ def _rev_fact_stores(
     else:
         if mode == "empty-override":
             monkeypatch.setenv("VERTEX_DB_PATH", "")
-        root = programs_root if mode == "custom-root" else programs_root.parent
+        root = (
+            programs_root
+            if mode == "custom-root"
+            else programs_root.parent / "vertex-db"
+            if mode in {"workspace", "empty-override"}
+            else programs_root.parent
+        )
         selected = ProgramFactStore("acme", db_root=root)
 
     decoy_root = tmp_path / "unselected" if mode in {"workspace", "empty-override"} else programs_root.parent

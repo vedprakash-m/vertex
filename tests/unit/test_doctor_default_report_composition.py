@@ -93,4 +93,74 @@ def test_doctor_report_healthy_when_only_ok_and_warn() -> None:
     )
     assert report.failures == 0
     assert report.warnings == 1
-    assert report.overall == "HEALTHY"
+    assert report.overall == "DEGRADED"
+
+
+def test_run_default_doctor_report_offline_skips_live_probes(tmp_path: Path) -> None:
+    def live_probe(*_args, **_kwargs):
+        raise AssertionError("offline doctor attempted a live probe")
+
+    archive_root = tmp_path / "archive"
+    archive_root.mkdir()
+    report = run_default_doctor_report(
+        edition_name="demo_weekly",
+        reports_root=tmp_path / "reports",
+        editions_root=tmp_path / "editions",
+        programs_root=tmp_path / "programs",
+        archive_root=archive_root,
+        templates_root=tmp_path / "templates",
+        fix=False,
+        live=False,
+        ado_probe=None,
+        load_bundle_fn=lambda *args, **kwargs: SimpleNamespace(
+            config=SimpleNamespace(schema_version="2.0", edition=SimpleNamespace(type="deck")),
+            program_context=None,
+            slice_contracts=[],
+            editorial_rules=SimpleNamespace(banned_phrases=()),
+        ),
+        validate_slice_contracts_fn=lambda _contracts: SimpleNamespace(
+            slice_count=0,
+            failure_count=0,
+            warning_count=0,
+            failures=(),
+            warnings=(),
+        ),
+        run_id_doctor=lambda **kwargs: DoctorReport("demo_weekly", ()),
+        probe_ado_access_fn=live_probe,
+        token_check_fn=live_probe,
+        mail_preview_check_fn=live_probe,
+        resolve_edition_fn=lambda *args, **kwargs: None,
+        template_contract_edition_check_fn=lambda *args, **kwargs: DoctorCheck("Contract", "ok", "ok"),
+        config_governance_check_fn=lambda **kwargs: DoctorCheck("Governance", "ok", "ok"),
+        latest_gather_integration_check_fn=lambda *args, **kwargs: None,
+        slice_telemetry_runtime_check_fn=lambda *args, **kwargs: None,
+        capability_review_check_fn=lambda *args, **kwargs: None,
+        hygiene_nudge_check_fn=lambda **kwargs: None,
+        audit_hygiene_check_fn=lambda **kwargs: None,
+        read_archive_index_fn=lambda *args, **kwargs: SimpleNamespace(issues=()),
+        get_archive_root_fn=lambda edition, archive_root: archive_root,
+        latest_snapshot_check_fn=lambda *args, **kwargs: DoctorCheck("Snapshot", "ok", "ok"),
+        semantic_index_enabled_fn=lambda raw_program: False,
+        build_semantic_index_checks_fn=lambda **kwargs: (),
+        load_overrides_fn=lambda *args, **kwargs: None,
+        seed_overrides_fn=live_probe,
+        template_check_fn=lambda templates_root: DoctorCheck("Templates", "ok", "ok"),
+        recurring_gate_failures_check_fn=lambda *args, **kwargs: None,
+        override_streak_check_fn=lambda *args, **kwargs: None,
+        candidate_queue_backlog_check_fn=lambda *args, **kwargs: None,
+        claim_freshness_check_fn=lambda *args, **kwargs: None,
+        coverage_range_check_fn=lambda *args, **kwargs: None,
+        degraded_confirm_check_fn=lambda *args, **kwargs: None,
+        ledger_health_check_fn=lambda *args, **kwargs: None,
+        external_dependencies_check_fn=lambda *args, **kwargs: None,
+        directory_size_fn=lambda path: 0,
+        format_bytes_fn=lambda size: "0B",
+        default_banned_phrases=(),
+    )
+
+    skipped = {
+        check.label: check
+        for check in report.checks
+        if check.status == "info" and "offline" in check.detail.lower()
+    }
+    assert {"ADO Access", "Token", "Mail Preview"} <= skipped.keys()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import logging
 import json
 from datetime import date, datetime, timedelta, timezone
@@ -182,7 +183,10 @@ def _load_live_work_items(
         )
         saved_query_ids = saved_query_membership.get(work_item_id, ())
         if saved_query_ids:
-            item.custom_fields["saved_query_ids"] = saved_query_ids
+            item = replace(
+                item,
+                custom_fields={**item.custom_fields, "saved_query_ids": saved_query_ids},
+            )
         work_items.append(item)
 
     work_item_lookup = {item.id: item for item in work_items}
@@ -218,18 +222,30 @@ def _load_live_work_items(
             history_ado_calls = 0
     else:
         history_ado_calls = 0
-    for item in work_items:
-        item.child_items = tuple(
-            child_lookup[child_id]
-            for child_id in child_ids_by_parent.get(item.id, ())
-            if child_id in child_lookup
-        )
+    for index, item in enumerate(work_items):
+        custom_fields = dict(item.custom_fields)
         history_points = analytics_history.get(item.id, ())
         if history_points:
-            item.custom_fields["analytics_history"] = list(serialize_trajectory_points(history_points))
+            custom_fields["analytics_history"] = list(serialize_trajectory_points(history_points))
+        item = replace(
+            item,
+            child_items=tuple(
+                child_lookup[child_id]
+                for child_id in child_ids_by_parent.get(item.id, ())
+                if child_id in child_lookup
+            ),
+            custom_fields=custom_fields,
+        )
         significant_findings = build_significant_findings(item, history_points, as_of=as_of.date())
         if significant_findings:
-            item.custom_fields["significant_findings"] = list(significant_findings)
+            item = replace(
+                item,
+                custom_fields={
+                    **item.custom_fields,
+                    "significant_findings": list(significant_findings),
+                },
+            )
+        work_items[index] = item
     return (
         tuple(work_items),
         1 + saved_query_ado_calls + batch_ado_calls + child_batch_ado_calls + history_ado_calls + (len(ids) if child_ids_by_parent else 0),

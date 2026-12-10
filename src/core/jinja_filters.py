@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 from html import escape, unescape
 from typing import Any
 
+from jinja2 import Environment
 from markupsafe import Markup
 
 from src.core.exceptions import ConfigError
@@ -44,10 +45,10 @@ def configure_scorecard_labels(labels: Mapping[str, Any] | None) -> None:
 
 RISK_COLORS: dict[RiskLevel, dict[str, str]] = {
     RiskLevel.BLOCKED: {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "Blocked"},
-    RiskLevel.HIGH:    {"bg": "#E97132", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
+    RiskLevel.HIGH:    {"bg": "#E97132", "fg": "#000000", "border": "#FFFFFF", "icon": "🔴", "label": "High"},
     RiskLevel.MEDIUM:  {"bg": "#FFE699", "fg": "#000000", "border": "#BF8F00", "icon": "🟡", "label": "Medium"},
     RiskLevel.LOW:     {"bg": "#B4E5A2", "fg": "#000000", "border": "#4EA72E", "icon": "🟢", "label": "Low"},
-    RiskLevel.DONE:    {"bg": "#4EA72E", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
+    RiskLevel.DONE:    {"bg": "#4EA72E", "fg": "#000000", "border": "#FFFFFF", "icon": "✅", "label": "Done"},
     RiskLevel.UNKNOWN: {"bg": "#C00000", "fg": "#FFFFFF", "border": "#FFFFFF", "icon": "⚪", "label": "Needs Input"},
 }
 
@@ -312,8 +313,21 @@ def linkify_ado_tokens_markdown(value: str | None) -> str:
     return _ADO_TOKEN_RE.sub(_make_link, value)
 
 
+_STATE_MARKER_RE = re.compile(r"<!--\s*state\s*-->", re.IGNORECASE)
+
+
+def strip_state_marker(value: str | None) -> str:
+    if value is None:
+        return ""
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n{3,}", "\n\n", _STATE_MARKER_RE.sub("\n\n", normalized)).strip()
+
+
 def rich_text_html(value: str | None) -> Markup:
     if value is None or not value.strip():
+        return Markup("")
+    value = strip_state_marker(value)
+    if not value:
         return Markup("")
 
     fragments: list[str] = []
@@ -632,6 +646,7 @@ JINJA_FILTERS: dict[str, Any] = {
     "pluralize": pluralize,
     "qg_summary": qg_summary,
     "rich_text_html": rich_text_html,
+    "strip_state_marker": strip_state_marker,
     "executive_html": executive_html,
     "evidence_tooltip": evidence_tooltip,
     "risk_bg": risk_bg,
@@ -647,6 +662,18 @@ JINJA_FILTERS: dict[str, Any] = {
     "top_item_icon": top_item_icon,
 }
 
+
+def register_jinja_filters(environment: Any) -> Any:
+    environment.filters.update(JINJA_FILTERS)
+    return environment
+
+
 JINJA_GLOBALS: dict[str, Any] = {
     "risk_colors": RISK_COLORS,
 }
+
+
+def configure_jinja_environment(environment: Environment) -> Environment:
+    environment.filters.update(JINJA_FILTERS)
+    environment.globals.update(JINJA_GLOBALS)
+    return environment

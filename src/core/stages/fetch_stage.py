@@ -92,6 +92,8 @@ def _record_acquisition_trace(
     unchanged acquisition is dedup-idempotent (the ledger dedupes on
     ``(correlation_id, ref_type, ref_id)``) while a genuinely different
     fetch produces a distinct, meaningful ref."""
+    if ctx.dry_run:
+        return
     correlation_id = ctx.correlation_id
     if not correlation_id or ctx.bundle is None or ctx.programs_root is None:
         return
@@ -199,7 +201,11 @@ def _build_offline_work_items(snapshot: Snapshot) -> tuple[WorkItem, ...]:
             target_date=item.target_date,
             risk_level=item.risk_level,
             tags=list(item.tags),
-            custom_fields={},
+            custom_fields=(
+                {"changed_date": item.changed_date.isoformat()}
+                if item.changed_date is not None
+                else {}
+            ),
             revisions=[],
             comments=[],
             fetched_at=fetched_at,

@@ -464,7 +464,7 @@ def test_facts_dual_read_log_writes_jsonl_per_cycle_and_returns_zero_when_passed
 
 
 def test_facts_dual_read_log_writes_quarantine_records_when_families_mismatch(
-    repo_root: Path, tmp_path: Path
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Spec §22: mismatched families are appended to a sibling
     fact_store_quarantine.jsonl so the operator has a per-cycle audit trail
@@ -492,12 +492,15 @@ def test_facts_dual_read_log_writes_quarantine_records_when_families_mismatch(
         db_root=reality_db_root,
     )
     # Inject a legacy-only action after the fact-store snapshot is captured,
-    # so the parity check sees a mismatch in the actions family.
-    append_action(
-        "acme",
-        _build_action_item(id="action-2", text="Late-added by editor"),
-        programs_root=programs_root,
-    )
+    # so the parity check sees a mismatch in the actions family. The fact-side
+    # dual-write is suppressed here; otherwise it would land in the canonical DB.
+    with monkeypatch.context() as scoped:
+        scoped.setattr("src.core.action_tracker._sync_action_fact", lambda *_args, **_kwargs: None)
+        append_action(
+            "acme",
+            _build_action_item(id="action-2", text="Late-added by editor"),
+            programs_root=programs_root,
+        )
 
     result = runner.invoke(
         app,

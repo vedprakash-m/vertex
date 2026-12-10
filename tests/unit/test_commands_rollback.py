@@ -130,6 +130,28 @@ def test_rollback_cli_drill_records_s7a_proof_and_does_not_mutate_live(
     assert f"checkpoint={checkpoint_path.name}" in (s7a[0].notes or "")
 
 
+def test_rollback_drill_uses_workspace_sandbox_and_cleans_it(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from src.commands.rollback import _run_rollback_drill
+
+    reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    programs_root = reports_root.parent / "programs"
+    chronicle_path = programs_root / "acme" / "chronicle.jsonl"
+    chronicle_path.write_text('{"event":"baseline"}\n', encoding="utf-8")
+    checkpoint_path = create_checkpoint_snapshot("acme", 1, programs_root=programs_root)
+
+    status, sandbox_dir, warning = _run_rollback_drill(
+        program_id="acme",
+        checkpoint_path=checkpoint_path,
+        programs_root=programs_root,
+    )
+
+    assert status == "passed", warning
+    assert sandbox_dir.parent == programs_root.parent / ".rollback_sandbox"
+    assert not sandbox_dir.exists()
+
+
 def test_rollback_cli_drill_defaults_to_newest_checkpoint(
     repo_root: Path, tmp_path: Path
 ) -> None:

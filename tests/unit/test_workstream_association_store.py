@@ -264,9 +264,9 @@ def test_append_workstream_association_records_also_writes_fact_to_fact_store(tm
     assert len(rows) == 1
     assert rows[0]["workstream_id"] == "deployment"
 
-    # Fact-store revision landed.  The writer resolves ``db_root`` from
-    # ``programs_root.parent`` so we use the same value here.
-    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    # Fact-store revision landed.  The writer resolves ``db_root`` to
+    # ``programs_root.parent / "vertex-db"`` so we use the same value here.
+    store = ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db")
     store.initialize()
     snapshot = store.snapshot()
     assoc_facts = tuple(fact for fact in snapshot.facts if fact.fact_type == "workstream.association")
@@ -301,7 +301,7 @@ def test_append_workstream_association_records_is_idempotent_within_a_single_cal
     # Fact store has exactly 1 active revision (the second call's fact write
     # returned ``noop`` because the natural key already exists with an
     # equivalent payload).
-    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    store = ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db")
     snapshot = store.snapshot()
     assoc_facts = tuple(fact for fact in snapshot.facts if fact.fact_type == "workstream.association")
     assert len(assoc_facts) == 1
@@ -323,7 +323,7 @@ def test_append_workstream_association_records_with_distinct_recorded_at_writes_
 
     append_workstream_association_records("acme", (first, second), programs_root=programs_root)
 
-    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    store = ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db")
     snapshot = store.snapshot()
     assoc_facts = tuple(fact for fact in snapshot.facts if fact.fact_type == "workstream.association")
     assert len(assoc_facts) == 2
@@ -354,7 +354,7 @@ def test_append_workstream_association_fact_restamps_existing_unqualified_revisi
     )
 
     assert result.action == "superseded"
-    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    store = ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db")
     association_facts = tuple(
         fact
         for fact in store.snapshot().facts
@@ -404,7 +404,7 @@ def test_append_workstream_association_records_binds_committed_gather_run(
         gather_run_id="gather-approved",
     )
 
-    store = ProgramFactStore("acme", db_root=programs_root.parent)
+    store = ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db")
     facts = [f for f in store.snapshot().facts if f.fact_type == "workstream.association"]
     assert [f.gather_run_id for f in facts] == ["gather-approved"]
 

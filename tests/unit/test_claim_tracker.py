@@ -439,7 +439,7 @@ def test_load_open_decision_asks_projects_latest_open_touch_timestamp(tmp_path) 
     )
 
     asks = load_open_decision_asks("acme", programs_root)
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert len(asks) == 1
     assert asks[0].last_touched_at == datetime(2026, 5, 18, 9, 30, tzinfo=timezone.utc)
@@ -475,7 +475,7 @@ def test_claim_tracker_dual_writes_claim_entry_and_status_update_to_fact_store(t
         programs_root=programs_root,
     )
 
-    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent)
+    snapshot = load_program_facts("acme", as_of=datetime.now(timezone.utc), db_root=programs_root.parent / "vertex-db")
 
     assert project_claim_entries(snapshot) == ()
     assert project_claim_status_updates(snapshot)[0].claim_id == "claim-1"

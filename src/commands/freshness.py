@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import csv
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -7,8 +8,10 @@ from html import escape
 from io import StringIO
 import json
 import os
+import shutil
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from typing import Any, Callable
 
 import typer
@@ -23,6 +26,7 @@ from src.core.ado_enrichment import ADO_RISK_ASSESSMENT_COMMENT_FIELD, ADO_RISK_
 from src.core.action_tracker import assess_action_staleness
 from src.core.archive_store import load_previous_confirmed_snapshot, read_archive_index
 from src.core.circuit_breaker import CircuitBreaker, CircuitBreakerState
+from src.core._db import database_read_snapshot_active
 from src.core.config_loader import ReportBundle, load_bundle
 from src.core.edition_resolver import get_program_output_dir, resolve_edition
 from src.core.exceptions import ConfigError, QueryError, StateError
@@ -423,15 +427,17 @@ def generate_freshness_report(
     }
 
     loader = work_item_loader or _load_live_freshness_items
-    breaker = CircuitBreaker(state_path=_breaker_state_path(resolved_programs_root, edition_name))
-    items, _ado_calls, stale_banner = _load_items_with_fallback(
-        bundle=bundle,
-        as_of=data_as_of,
-        since=since_datetime,
-        previous_snapshot=previous_snapshot,
-        loader=loader,
-        breaker=breaker,
-    )
+    breaker_path = _breaker_state_path(resolved_programs_root, edition_name)
+    with _freshness_breaker(breaker_path) as (breaker, persist_success):
+        items, _ado_calls, stale_banner = _load_items_with_fallback(
+            bundle=bundle,
+            as_of=data_as_of,
+            since=since_datetime,
+            previous_snapshot=previous_snapshot,
+            loader=loader,
+            breaker=breaker,
+            persist_success=persist_success,
+        )
     previous_notification_state = None if stale_banner is not None else load_latest_notification_state(
         edition=edition_name,
         programs_root=resolved_programs_root,
@@ -578,6 +584,24 @@ def _breaker_state_path(programs_root: Path, edition_name: str) -> Path:
     return get_program_output_dir(edition_name, programs_root=programs_root) / ".ado_breaker.json"
 
 
+@contextmanager
+def _ephemeral_freshness_breaker(state_path: Path):
+    with TemporaryDirectory(prefix="vertex-freshness-breaker-") as directory:
+        temporary_path = Path(directory) / state_path.name
+        if state_path.exists():
+            shutil.copy2(state_path, temporary_path)
+        yield CircuitBreaker(state_path=temporary_path)
+
+
+@contextmanager
+def _freshness_breaker(state_path: Path):
+    if database_read_snapshot_active():
+        with _ephemeral_freshness_breaker(state_path) as breaker:
+            yield breaker, True
+        return
+    yield CircuitBreaker(state_path=state_path), state_path.exists()
+
+
 def _load_items_with_fallback(
     *,
     bundle: ReportBundle,
@@ -586,6 +610,7 @@ def _load_items_with_fallback(
     previous_snapshot: Snapshot | None,
     loader: FreshnessLoader,
     breaker: CircuitBreaker,
+    persist_success: bool = True,
 ) -> tuple[tuple[WorkItem, ...], int, str | None]:
     allow_request, is_probe = breaker.should_allow_request(now=as_of)
     if not allow_request:
@@ -601,7 +626,8 @@ def _load_items_with_fallback(
             return (_snapshot_to_work_items(previous_snapshot), 0, _build_stale_banner(previous_snapshot))
         raise
 
-    breaker.record_success(is_probe=is_probe, now=as_of)
+    if persist_success:
+        breaker.record_success(is_probe=is_probe, now=as_of)
     return (items, ado_calls, None)
 
 
@@ -673,13 +699,14 @@ def _load_live_freshness_items(
     as_of: datetime,
     since: datetime,
 ) -> tuple[tuple[WorkItem, ...], int]:
+    filter_expression = _build_odata_filter(bundle, since)
     client = ADOClient(
         organization=bundle.config.ado.organization,
         project=bundle.config.ado.project,
         timeout=bundle.config.ado.api_timeout_seconds or 30,
     )
     rows = client.query_all(
-        filter_expression=_build_odata_filter(bundle, since),
+        filter_expression=filter_expression,
         select_fields=(
             "WorkItemId",
             "WorkItemType",
@@ -715,9 +742,46 @@ def _load_live_freshness_items(
 
 
 def _build_odata_filter(bundle: ReportBundle, since: datetime) -> str:
-    conditions = [f"startswith(Area/AreaPath, '{p}')" for p in [x.replace("'", "''") for x in bundle.config.ado.area_paths]]
-    type_conditions = [f"WorkItemType eq '{t}'" for t in [x.replace("'", "''") for x in bundle.config.ado.work_item_types]]
-    state_conditions = [f"State eq '{s}'" for s in [x.replace("'", "''") for x in bundle.config.ado.excluded_states]]
+    area_paths = tuple(
+        value.strip()
+        for value in bundle.config.ado.area_paths
+        if isinstance(value, str) and value.strip()
+    )
+    if not area_paths:
+        raise typer.BadParameter(
+            "Freshness requires at least one non-empty ADO area path in the configured program scope."
+        )
+    work_item_types = tuple(
+        value.strip()
+        for value in bundle.config.ado.work_item_types
+        if isinstance(value, str) and value.strip()
+    )
+    if not work_item_types:
+        raise typer.BadParameter(
+            "Freshness requires at least one non-empty ADO work item type in the configured program scope."
+        )
+    excluded_states = tuple(
+        value.strip()
+        for value in bundle.config.ado.excluded_states
+        if isinstance(value, str) and value.strip()
+    )
+    escaped_area_paths = tuple(path.replace("'", "''") for path in area_paths)
+    escaped_work_item_types = tuple(
+        work_item_type.replace("'", "''") for work_item_type in work_item_types
+    )
+    escaped_states = tuple(state.replace("'", "''") for state in excluded_states)
+    conditions = [
+        f"startswith(Area/AreaPath, '{path}')"
+        for path in escaped_area_paths
+    ]
+    type_conditions = [
+        f"WorkItemType eq '{work_item_type}'"
+        for work_item_type in escaped_work_item_types
+    ]
+    state_conditions = [
+        f"State eq '{state}'"
+        for state in escaped_states
+    ]
     since_value = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return " and ".join(
         [

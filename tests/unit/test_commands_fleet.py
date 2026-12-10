@@ -2529,6 +2529,11 @@ def _write_program(
                 "ado:",
                 "  organization: your-org",
                 "  project: One",
+                "  area_paths:",
+                "    - One\\\\Synthetic",
+                "  work_item_types:",
+                "    - Feature",
+                "  date_window_days: 14",
             )
         ),
         encoding="utf-8",

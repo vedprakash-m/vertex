@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
 import json
@@ -73,6 +75,38 @@ def test_evidence_cli_traces_section_lineage(monkeypatch, repo_root: Path, tmp_p
     assert "Claim:" in result.stdout
     assert "Source system: ADO" in result.stdout
     assert "Narrative: narratives/issue_001/chapter_deployment_readiness.md" in result.stdout
+
+
+def test_evidence_cli_lists_all_claim_lineage_for_an_issue(
+    monkeypatch,
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    archive_root = tmp_path / "archive"
+    disable_kusto_in_report_copy(reports_root)
+    generate_report_draft(
+        edition_name=EDITION_NAME,
+        reports_root=reports_root,
+        archive_root=archive_root,
+        programs_root=tmp_path / "programs",
+        as_of=datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc),
+        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
+        open_browser=False,
+    )
+    monkeypatch.setattr(evidence_module, "REPORTS_ROOT", reports_root)
+    monkeypatch.setattr(evidence_module, "ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(evidence_module, "PROGRAMS_ROOT", tmp_path / "programs")
+
+    result = runner.invoke(
+        app,
+        ["evidence", "--edition", EDITION_NAME, "--issue", "latest"],
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.count("Claim:") >= 2
+    assert "exec_summary.summary" not in result.stdout
+    assert "Published in: Issue 001" in result.stdout
 
 
 def test_evidence_cli_uses_trusted_baseline_for_previous_snapshot(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -163,7 +197,7 @@ def test_evidence_cli_traces_forecast_claim_when_enabled(monkeypatch, repo_root:
 
     for issue_number in range(1, 5):
         as_of = datetime(2026, 4, issue_number, 18, 0, tzinfo=timezone.utc)
-        archive_store.write_confirmed_issue(
+        write_confirmed_issue_fixture(
             edition=EDITION_NAME,
             issue_number=issue_number,
             snapshot=_lookback_snapshot(

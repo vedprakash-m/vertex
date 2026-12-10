@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from src.core.attribution_engine import build_delta_link, build_inline_citations, build_reviewer_citations
 from src.core.attribution_engine import build_section_citations
@@ -103,3 +103,19 @@ def test_attribution_engine_ignores_unknown_enrichment_time_when_ordering() -> N
 
     assert [citation.work_item_id for citation in citations] == [1, 2]
     assert latest_lineage_timestamp(unknown) is None
+
+
+def test_tsa_g19_inline_citations_report_overflow_after_limit() -> None:
+    items = tuple(_item(work_item_id, f"Item {work_item_id}") for work_item_id in range(1, 8))
+    evidence_by_item = {
+        work_item_id: _evidence(
+            work_item_id,
+            datetime(2026, 5, 1, tzinfo=timezone.utc) + timedelta(days=work_item_id),
+        )
+        for work_item_id in range(1, 8)
+    }
+
+    citations = build_inline_citations(items, evidence_by_item)
+
+    assert [citation.work_item_id for citation in citations] == [7, 6, 5, 4, 3]
+    assert citations[-1].display_label == "ADO#3 +2 more"

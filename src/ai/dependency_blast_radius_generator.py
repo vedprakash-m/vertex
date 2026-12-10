@@ -22,6 +22,7 @@ from typing import Any
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.ai._runner_bridge import build_pinned_runner_context
 from src.ai.deployment_fallback import FallbackAIClient
+from src.ai.grounding import grounding_evidence_from_refs
 from src.ai.prompt_registry import PromptRegistryError, load_prompt
 from src.ai.provider import LLMProvider
 from src.ai.structured_feature_runner import (
@@ -476,10 +477,34 @@ def _parse_proposal(
         return None
 
     try:
+        context_texts = (
+            request.from_summary,
+            request.to_summary,
+            request.risk_if_broken,
+            request.current_status,
+        )
+        allowed_items = grounding_evidence_from_refs(
+            (*request.evidence_refs, *context_texts),
+            (*request.evidence_texts, *context_texts),
+        )
         next_event_raw = next_event_raw.strip()
-        next_proving_event = process_generated_text(next_event_raw).text if next_event_raw else ""
+        next_proving_event = (
+            process_generated_text(
+                next_event_raw,
+                allowed_items=allowed_items,
+            ).text
+            if next_event_raw
+            else ""
+        )
         narrative_raw = narrative_raw.strip()
-        blast_radius_narrative = process_generated_text(narrative_raw).text if narrative_raw else ""
+        blast_radius_narrative = (
+            process_generated_text(
+                narrative_raw,
+                allowed_items=allowed_items,
+            ).text
+            if narrative_raw
+            else ""
+        )
     except AIPipelineError:
         return None
 

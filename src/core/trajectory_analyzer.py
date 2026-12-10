@@ -87,6 +87,7 @@ def _detect_eta_drift(
 ) -> tuple[DriftPattern, ...]:
     target_date_changes = 0
     later_slips = 0
+    net_shift_days = 0
 
     for previous, current in zip(points, points[1:], strict=False):
         previous_target = previous.target_date
@@ -96,11 +97,12 @@ def _detect_eta_drift(
         if previous_target == current_target:
             continue
         target_date_changes += 1
+        net_shift_days += (current_target - previous_target).days
         if current_target <= previous_target:
             continue
         later_slips += 1
 
-    if target_date_changes < 2:
+    if target_date_changes < 2 or net_shift_days <= 0:
         return ()
 
     severity: PatternSeverity = "high" if later_slips >= 3 else "medium"

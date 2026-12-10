@@ -256,7 +256,7 @@ def test_actual_confirm_excludes_cooperating_writers_until_archive_promotion(
     programs_root = tmp_path / "programs"
     if db_root_kind == "implicit":
         monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
-        store = ProgramFactStore("acme", db_root=tmp_path)
+        store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
     else:
         db_root = tmp_path / ("facts.sqlite3" if db_root_kind == "file" else "fact-db")
         monkeypatch.setenv("VERTEX_DB_PATH", str(db_root))

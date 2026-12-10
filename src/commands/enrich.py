@@ -15,7 +15,7 @@ import logging
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, Optional, Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.core.evidence_models import WorkstreamEvidence
@@ -37,6 +37,50 @@ _WORKIQ_ESTIMATED_INPUT_COST_PER_1K_CHARS = 0.004
 _WORKIQ_ESTIMATED_OUTPUT_COST_PER_1K_CHARS = 0.008
 
 
+class _CostGuardLike(Protocol):
+    def check(self, estimated_cost_usd: float = 0.0) -> None: ...
+
+    def record_actual(self, cost_usd: float, *, ai_calls: int = 1) -> object: ...
+
+
+class _DryRunCostGuard:
+    def __init__(self, delegate: _CostGuardLike) -> None:
+        self._delegate = delegate
+        self._spent_usd = 0.0
+
+    def check(self, estimated_cost_usd: float = 0.0) -> None:
+        self._delegate.check(self._spent_usd + estimated_cost_usd)
+
+    def record_actual(self, cost_usd: float, *, ai_calls: int = 1) -> None:
+        del ai_calls
+        self._spent_usd += cost_usd
+
+
+class _DryRunCircuitBreaker:
+    def __init__(self, delegate: Any) -> None:
+        self._delegate = delegate
+
+    def get_state(self) -> Any:
+        return self._delegate.get_state()
+
+    def should_allow_request(self, *, now: datetime | None = None) -> tuple[bool, bool]:
+        del now
+        snapshot = self._delegate.get_state()
+        return snapshot.state.value == "CLOSED", False
+
+    def record_success(self, *, is_probe: bool = False, now: datetime | None = None) -> None:
+        del is_probe, now
+
+    def record_failure(
+        self,
+        *,
+        error: str | None = None,
+        is_probe: bool = False,
+        now: datetime | None = None,
+    ) -> None:
+        del error, is_probe, now
+
+
 def enrich_command(
     edition: str = typer.Option(..., "--edition", help="Edition name (e.g. acme_weekly)"),
     lane: Optional[str] = typer.Option(None, "--lane", help="Target a single lane ID. Omit for all lanes."),
@@ -50,31 +94,41 @@ def enrich_command(
     programs_root = _PROGRAMS_ROOT
     editions_root = _EDITIONS_ROOT
 
-    resolved = resolve_edition(edition, editions_root=editions_root, programs_root=programs_root)
+    resolved = resolve_edition(
+        edition,
+        editions_root=editions_root,
+        programs_root=programs_root,
+        read_only=dry_run,
+    )
     if resolved is None:
         typer.echo(f"ERROR: Edition '{edition}' not found.", err=True)
         raise typer.Exit(1)
 
     if dry_run:
         typer.echo(
-            "(dry-run: enrich does not save evidence; WorkIQ budget and circuit-breaker state may be written; "
+            "(dry-run: enrich does not write evidence, WorkIQ cost/breaker state, or lane state; "
             "CLI startup may also write state)",
             err=True,
         )
 
     program_id = resolved.paths.program_id
-    _ctx = load_program_context(program_id, programs_root=programs_root, editions_root=editions_root)
+    if not dry_run:
+        load_program_context(program_id, programs_root=programs_root, editions_root=editions_root)
 
     # Parse since window
     since_days = _parse_since(since)
     as_of = datetime.now(timezone.utc)
     since_dt = as_of - timedelta(days=since_days)
-    workiq_cost_guard = _build_workiq_cost_guard(
+    enrich_run_id = _build_workiq_enrich_run_id(edition=edition, started_at=as_of)
+    workiq_cost_guard: _CostGuardLike | None = _build_workiq_cost_guard(
         edition=edition,
         program=resolved.program,
         started_at=as_of,
         programs_root=programs_root,
+        run_id=enrich_run_id,
     )
+    if dry_run and workiq_cost_guard is not None and not isinstance(workiq_cost_guard, _DryRunCostGuard):
+        workiq_cost_guard = _DryRunCostGuard(workiq_cost_guard)
 
     # Load registry lanes
     registry_entries = _load_registry_lanes(program_id, programs_root)
@@ -87,10 +141,15 @@ def enrich_command(
     # Initialize AgencyBridge
     try:
         from src.m365.agency_bridge import AgencyBridge
+        workiq_breaker = _build_workiq_breaker(
+            edition=edition,
+            programs_root=programs_root,
+        )
         bridge = AgencyBridge(
-            workiq_breaker=_build_workiq_breaker(
-                edition=edition,
-                programs_root=programs_root,
+            workiq_breaker=(
+                _DryRunCircuitBreaker(workiq_breaker)
+                if dry_run
+                else workiq_breaker
             )
         )
         caps = bridge.probe()
@@ -140,6 +199,7 @@ def enrich_command(
             bridge=bridge,
             workiq_cost_guard=workiq_cost_guard,
             budget_refusals=budget_refusals,
+            dry_run=dry_run,
         )
         if budget_refusals:
             # Re-Vertex C.46 containment: a cluster budget refusal stops all lane
@@ -319,7 +379,7 @@ def enrich_command(
         from src.core.models import Enrichment
         enrichment = Enrichment(
             source="mail",        # "workiq_email" is not a valid Literal; "mail" is correct
-            source_id=f"enrich:{lane_id}:{as_of.date().isoformat()}",  # required field
+            source_id=f"{enrich_run_id}:lane:{lane_id}",
             author="workiq",      # required field; NL response has no specific author
             timestamp=as_of,
             excerpt=f"enrich:{lane_id}",  # per-lane id; query not available in batch path
@@ -618,6 +678,7 @@ def _build_workiq_cost_guard(
     program: Any,
     started_at: datetime,
     programs_root: Path,
+    run_id: str | None = None,
 ) -> "CostGuard | None":
     ai_config = getattr(program, "ai", None)
     if ai_config is None or not bool(getattr(ai_config, "enabled", False)):
@@ -630,7 +691,7 @@ def _build_workiq_cost_guard(
 
     return CostGuard(
         edition=edition,
-        run_id=_build_workiq_enrich_run_id(edition=edition, started_at=started_at),
+        run_id=run_id or _build_workiq_enrich_run_id(edition=edition, started_at=started_at),
         budget_usd=budget_usd,
         programs_root=programs_root,
     )
@@ -861,7 +922,13 @@ def _enrich_signal_id(*, lane_id: str, evidence: "WorkstreamEvidence", as_of: da
         lane_id,
         as_of.strftime("%Y-%m-%d"),
         ",".join(
-            ref.canonical_id if isinstance(ref.canonical_id, str) else ""
+            (
+                f"enrich:{lane_id}"
+                if ":enrich:workiq:" in ref.canonical_id
+                else ref.canonical_id
+            )
+            if isinstance(ref.canonical_id, str)
+            else ""
             for ref in evidence.source_refs
         ),
         evidence.narrative_summary or "",
@@ -898,6 +965,7 @@ def _emit_enrich_signal(
 
     sanitized = sanitize_workiq_evidence(evidence)
     text = (sanitized.narrative_summary or "WorkIQ extraction summary unavailable.")[:500]
+    source_ref = next(iter(evidence.source_refs), None)
     sig = Signal(
         id=signal_id,
         timestamp=as_of,
@@ -906,7 +974,7 @@ def _emit_enrich_signal(
         workstream_id=lane_id,
         entity_refs=tuple(evidence.blocking_items),
         text=text,
-        raw_ref=f"enrich:{lane_id}:{as_of.date().isoformat()}",
+        raw_ref=source_ref.canonical_id if source_ref and source_ref.canonical_id else signal_id,
         confidence=Confidence.MEDIUM,
         metadata={
             "source_type": "enrich",
@@ -1095,6 +1163,7 @@ def _build_cluster_response_cache(
     bridge: Any,
     workiq_cost_guard: Any,
     budget_refusals: list[str] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, str | None]:
     """Pre-fetch WorkIQ responses for clusters of lanes (§16.4 P4-17).
 
@@ -1104,6 +1173,9 @@ def _build_cluster_response_cache(
     is appended to ``budget_refusals`` when provided.
     """
     from collections import defaultdict
+
+    if dry_run and workiq_cost_guard is not None:
+        workiq_cost_guard = _DryRunCostGuard(workiq_cost_guard)
 
     by_cluster: dict[str, list[dict]] = defaultdict(list)
     for entry in registry_entries:

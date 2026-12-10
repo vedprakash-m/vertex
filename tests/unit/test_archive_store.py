@@ -5,15 +5,36 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from src.core.archive_store import find_archive_index_inconsistencies, get_all_green_streak, load_previous_confirmed_snapshot, read_archive_index, read_scorecard_history, read_vitality_history
-from src.core.archive_store import write_confirmed_issue, write_skipped_issue
+from src.core.archive_store import write_confirmed_issue as _write_confirmed_issue
+from src.core.archive_store import write_skipped_issue
 from src.core.archive_store import update_archive_issue_metadata
 from src.core.archive_store import verify_archive_integrity, archive_integrity_waived
 from src.core.models import ConfirmedDimension, EditionType, RunManifest, RiskLevel, Snapshot, SnapshotItem
 from src.core.models_v2 import VitalityArchiveEntry, VitalityArchiveWorkstream
+from src.core.snapshot_store import write_confirmed
 
 
 EDITION_NAME = "acme_weekly"
+
+
+def write_confirmed_issue(*args, **kwargs):
+    edition = kwargs.get("edition", args[0] if args else None)
+    issue_number = kwargs.get("issue_number", args[1] if len(args) > 1 else None)
+    snapshot = kwargs.get("snapshot", args[2] if len(args) > 2 else None)
+    archive_root = kwargs.get("archive_root")
+    programs_root = kwargs.get("programs_root")
+    assert edition and type(issue_number) is int and snapshot is not None and archive_root is not None
+    kwargs["snapshot_source"] = write_confirmed(
+        edition=edition,
+        issue_number=issue_number,
+        snapshot=snapshot,
+        archive_root=archive_root,
+        programs_root=programs_root,
+    )
+    return _write_confirmed_issue(*args, **kwargs)
 
 
 def _build_snapshot(issue_number: int = 78) -> Snapshot:
@@ -91,6 +112,23 @@ def test_read_archive_index_retains_legacy_kind_coercion(tmp_path: Path) -> None
     assert tuple(entry.kind for entry in read_archive_index(EDITION_NAME, archive_root).issues) == (
         "confirmed", "confirmed",
     )
+
+
+def test_write_confirmed_issue_requires_canonical_snapshot_source(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+
+    with pytest.raises(ValueError, match="snapshot_source"):
+        _write_confirmed_issue(
+            edition=EDITION_NAME,
+            issue_number=78,
+            snapshot=_build_snapshot(),
+            html_body="<html><body>Rendered</body></html>",
+            markdown_body="# Rendered",
+            manifest=_build_manifest(),
+            archive_root=archive_root,
+        )
+
+    assert not archive_root.exists()
 
 
 def test_write_confirmed_issue_archives_outputs_and_updates_index(tmp_path: Path) -> None:
@@ -387,3 +425,62 @@ def test_get_all_green_streak_counts_only_consecutive_confirmed_issues(tmp_path:
 
     assert get_all_green_streak(EDITION_NAME, archive_root=archive_root, before_issue_number=3) == 2
     assert get_all_green_streak(EDITION_NAME, archive_root=archive_root, before_issue_number=4) == 0
+
+
+def test_load_previous_confirmed_snapshot_skips_unreadable_entries_to_nearest_readable(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+    write_confirmed_issue(
+        edition=EDITION_NAME,
+        issue_number=1,
+        snapshot=_build_snapshot(issue_number=1),
+        html_body="<html><body>Rendered</body></html>",
+        markdown_body="# Rendered",
+        manifest=_build_manifest(issue_number=1),
+        archive_root=archive_root,
+    )
+    readable_path = read_archive_index(EDITION_NAME, archive_root).issues[0].snapshot_path
+    index_path = archive_root / EDITION_NAME / "index.json"
+    generated_at = "2026-05-05T09:00:00+00:00"
+    index_path.write_text(
+        json.dumps(
+            {
+                "issues": [
+                    {"issue_number": 1, "generated_at": generated_at, "kind": "confirmed", "snapshot_path": readable_path},
+                    {"issue_number": 2, "generated_at": generated_at, "kind": "confirmed", "snapshot_path": None},
+                    {
+                        "issue_number": 3,
+                        "generated_at": generated_at,
+                        "kind": "confirmed",
+                        "snapshot_path": str(tmp_path / "missing.json"),
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot, previous_issue_number = load_previous_confirmed_snapshot(EDITION_NAME, 4, archive_root=archive_root)
+
+    assert previous_issue_number == 1
+    assert snapshot is not None
+    assert snapshot.issue_number == 1
+
+
+def test_write_confirmed_issue_rejects_non_canonical_snapshot_source(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="canonical confirmed-snapshot path"):
+        _write_confirmed_issue(
+            edition=EDITION_NAME,
+            issue_number=78,
+            snapshot=_build_snapshot(),
+            html_body="<html><body>Rendered</body></html>",
+            markdown_body="# Rendered",
+            manifest=_build_manifest(),
+            archive_root=archive_root,
+            snapshot_source=elsewhere,
+        )
+
+    assert not archive_root.exists()

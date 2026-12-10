@@ -196,7 +196,7 @@ def test_report_cli_reports_state_failure_on_stderr(tmp_path: Path, monkeypatch:
     app = Typer()
     app.command()(report.report_command)
     result = CliRunner().invoke(app, ["--edition", "fixture", "--dry-run", "--offline", "--stdout"])
-    assert result.exit_code == 2
+    assert result.exit_code == 3
     assert "Cannot read draft" in result.stderr
     assert not result.stdout
 

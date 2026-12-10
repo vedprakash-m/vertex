@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import date, datetime, timezone
-from typing import get_type_hints
+from typing import Any, get_type_hints
 
 import pytest
 
@@ -13,7 +13,9 @@ from src.core.models import NotificationRecord, NotifyPreview, PersonProfile, Pr
 from src.core.models import ReviewSection, ReviewState, ReviewStatus, Revision, RiskLevel, RunManifest
 from src.core.models import ScorecardDelta, ScorecardEvidencePacket, Snapshot, SnapshotItem, WorkItem
 from src.core.models import Workstream
-from src.core.models_v2 import KustoQuery
+import src.core.models_v2 as models_v2
+from src.core.models_v2 import HygieneCoverageAlert, KustoQuery, Signal, SignalUsageMarker
+from src.core.program_context import MaturityLevel
 from src.core.view_models import Citation, DeltaReport, EditionMeta, HealthSummary, ScorecardData
 from src.core.view_models import Top3Item, WorkstreamData
 
@@ -108,7 +110,7 @@ def test_frozen_dataclass_contracts(cls: type) -> None:
     assert hasattr(cls, "__slots__")
 
 
-def test_work_item_is_slotted_but_mutable_with_independent_defaults() -> None:
+def test_tsa_g22_work_item_is_frozen_and_keeps_defaults_independent() -> None:
     first = WorkItem(
         id=1,
         type="Feature",
@@ -150,12 +152,94 @@ def test_work_item_is_slotted_but_mutable_with_independent_defaults() -> None:
     )
 
     assert dataclasses.is_dataclass(WorkItem)
-    assert WorkItem.__dataclass_params__.frozen is False
+    assert WorkItem.__dataclass_params__.frozen is True
     assert hasattr(WorkItem, "__slots__")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        first.title = "Changed"
     assert len(first.revisions) == 1
     assert second.revisions == []
     assert first.comments is not second.comments
     assert first.fetched_at.tzinfo == timezone.utc
+
+
+def test_tsa_g17_signal_usage_marker_matches_persisted_schema() -> None:
+    used_at = datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc)
+    marker = SignalUsageMarker(
+        signal_id="signal-1",
+        issue_number=7,
+        edition_id="acme-weekly",
+        manifest_id="manifest-1",
+        used_at=used_at,
+    )
+
+    assert tuple(field.name for field in dataclasses.fields(marker)) == (
+        "signal_id",
+        "issue_number",
+        "edition_id",
+        "manifest_id",
+        "used_at",
+        "record_type",
+    )
+    assert marker.record_type == "usage_marker"
+    assert marker.used_at == used_at
+
+
+def test_tsa_g18_signal_metadata_is_an_untyped_dictionary() -> None:
+    signal = Signal(
+        id="signal-1",
+        timestamp=datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc),
+        source="manual",
+        program_id="acme",
+        workstream_id=None,
+        entity_refs=(),
+        text="Manual evidence.",
+        raw_ref=None,
+        confidence=Confidence.HIGH,
+        metadata={"source_type": "manual"},
+    )
+
+    assert get_type_hints(Signal)["metadata"] == dict[str, Any] | None
+    assert signal.metadata == {"source_type": "manual"}
+    assert not hasattr(models_v2, "SignalMetadata")
+
+
+def test_tsa_g20_context_maturity_uses_implemented_maturity_level() -> None:
+    assert [(level.name, level.value, str(level)) for level in MaturityLevel] == [
+        ("L0", 0, "L0"),
+        ("L1", 1, "L1"),
+        ("L2", 2, "L2"),
+        ("L3", 3, "L3"),
+        ("L4", 4, "L4"),
+    ]
+    assert not hasattr(models_v2, "ContextMaturityLevel")
+
+
+def test_tsa_g35_hygiene_coverage_alert_matches_runtime_model() -> None:
+    alert = HygieneCoverageAlert(
+        recipient_alias="maintainer",
+        recipient_email="maintainer@example.com",
+        recipient_display_name="Maintainer",
+        total_items=10,
+        items_missing_multiple_fields=3,
+        required_fields=("state", "assigned_to"),
+        observed_ratio=0.3,
+        threshold_ratio=0.25,
+        summary_text="Coverage threshold exceeded.",
+    )
+
+    assert tuple(field.name for field in dataclasses.fields(alert)) == (
+        "recipient_alias",
+        "recipient_email",
+        "recipient_display_name",
+        "total_items",
+        "items_missing_multiple_fields",
+        "required_fields",
+        "observed_ratio",
+        "threshold_ratio",
+        "summary_text",
+        "confidence",
+    )
+    assert alert.confidence == Confidence.NONE
 
 
 def test_model_properties_and_annotations_match_the_spec_contract() -> None:

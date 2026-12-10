@@ -383,6 +383,8 @@ Run vertex doctor --context to see the LT deck freshness status.
 |---|---|---|---|---|
 | --edition TEXT | text | No |  | Edition name. Uses the only configured edition when omitted. |
 | --fix | boolean | No | False | Auto-create missing overrides.yaml when possible. |
+| --live | boolean | No | False | Allow doctor to perform live ADO and mail-capability probes. |
+| --record | boolean | No | False | Record context-gap observations during --context; reads remain unchanged otherwise. |
 | --check-auth | boolean | No | False | Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability. |
 | --operator-gates | boolean | No | False | Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities. |
 | --platform-readiness | boolean | No | False | Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN. |
@@ -408,6 +410,7 @@ Run vertex doctor --context to see the LT deck freshness status.
 | --consistency | boolean | No | False | Validate trusted baseline, confirmed archive, and review-state issue alignment. |
 | --checkpoints | boolean | No | False | Validate checkpoint inventory and whether the latest checkpoint covers the mutable program stores needed for rollback. |
 | --storage | boolean | No | False | Validate journal retention posture, trajectory footprint, and SQLite storage health. |
+| --ai-proposals | boolean | No | False | Inspect pending AI proposal TTLs; with --fix, mark expired proposals as EXPIRED. |
 | --flip-status | boolean | No | False | Report the current Fact Store source-of-record posture for the resolved edition (legacy, dual, or fact-store). |
 | --flip-parity | boolean | No | False | Compare legacy mutable-state projections against Fact Store projections for one confirmed issue. |
 | --fact-parity | boolean | No | False | Check whether enough dual-read parity cycles have been logged for the resolved program (reads fact_store.dual_read_cycles from platform_state.yaml, default 5). |
@@ -918,6 +921,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --range INTEGER RANGE | integer range | No |  | Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted. |
 | --sections TEXT | text | No |  | Limit rendered detail sections to these section ids. Repeat or comma-separate values; ws:<id> is accepted. |
 | --stdout | boolean | No | False | Emit compact JSON manifest to stdout. |
+| --no-open | boolean | No | False | Generate report outputs without opening the rendered HTML. |
 | --format TEXT | text | No | json | Stdout payload format: json, html, or md. |
 | --verbose | boolean | No | False | Include evidence packet details in --stdout json output. |
 
@@ -958,6 +962,7 @@ Use --drill to run the rollback in a sandbox and record proof s7a_rollback_drill
 | --range INTEGER RANGE | integer range | No |  | Number of confirmed issues to include for lookback editions. Defaults to the edition window when omitted. |
 | --sections TEXT | text | No |  | Limit rendered detail sections to these section ids. Repeat or comma-separate values; ws:<id> is accepted. |
 | --stdout | boolean | No | False | Emit compact JSON manifest to stdout. |
+| --no-open | boolean | No | False | Generate report outputs without opening the rendered HTML. |
 | --format TEXT | text | No | json | Stdout payload format: json, html, or md. |
 | --verbose | boolean | No | False | Include evidence packet details in --stdout json output. |
 
@@ -1345,7 +1350,6 @@ ADO diagnostics and update workflows.
 | Option | Type | Required | Default | Description |
 |---|---|---|---|---|
 | --proposal TEXT | text | Yes |  | Proposal id or manifest path. |
-| --yes | boolean | No | False | Apply without interactive confirmation. |
 
 #### `vertex ado reconcile`
 
@@ -1583,6 +1587,8 @@ Vertex operator and debug commands.
 |---|---|---|---|---|
 | --edition TEXT | text | No |  | Edition name. Uses the only configured edition when omitted. |
 | --fix | boolean | No | False | Auto-create missing overrides.yaml when possible. |
+| --live | boolean | No | False | Allow doctor to perform live ADO and mail-capability probes. |
+| --record | boolean | No | False | Record context-gap observations during --context; reads remain unchanged otherwise. |
 | --check-auth | boolean | No | False | Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability. |
 | --operator-gates | boolean | No | False | Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities. |
 | --platform-readiness | boolean | No | False | Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN. |
@@ -1608,6 +1614,7 @@ Vertex operator and debug commands.
 | --consistency | boolean | No | False | Validate trusted baseline, confirmed archive, and review-state issue alignment. |
 | --checkpoints | boolean | No | False | Validate checkpoint inventory and whether the latest checkpoint covers the mutable program stores needed for rollback. |
 | --storage | boolean | No | False | Validate journal retention posture, trajectory footprint, and SQLite storage health. |
+| --ai-proposals | boolean | No | False | Inspect pending AI proposal TTLs; with --fix, mark expired proposals as EXPIRED. |
 | --flip-status | boolean | No | False | Report the current Fact Store source-of-record posture for the resolved edition (legacy, dual, or fact-store). |
 | --flip-parity | boolean | No | False | Compare legacy mutable-state projections against Fact Store projections for one confirmed issue. |
 | --fact-parity | boolean | No | False | Check whether enough dual-read parity cycles have been logged for the resolved program (reads fact_store.dual_read_cycles from platform_state.yaml, default 5). |

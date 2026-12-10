@@ -330,7 +330,9 @@ def test_kb_workstream_cli_failure_has_no_success_audit(
         assert path.read_bytes() == before
     else:
         assert yaml.safe_load(path.read_text(encoding="utf-8"))["workstreams"][0]["pm_owner"] == "bob"
-        assert path.with_suffix(".yaml.bak").read_bytes() == before
+        assert (
+            path.parent / "runtime" / "backups" / f"{path.name}.bak"
+        ).read_bytes() == before
     persisted = project_workstreams(load_program_facts("acme", programs_root=root, as_of=datetime.now(timezone.utc)))
     assert next(entry for entry in persisted if entry.id == "delivery").pm_owner == "alice"
 

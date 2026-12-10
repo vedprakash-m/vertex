@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import date
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from typing import Any, Callable
 
 import typer
 import yaml
+from src.core._db import database_read_snapshot
 
 from src.commands.metric import _build_metric_rollout_status, _build_program_metric_binding_probe, _resolve_runtime_db_root, validate_metric_bindings_command
 from src.commands import watch as watch_command
@@ -24,22 +26,32 @@ from src.commands.doctor_checks.auth_checks import run_auth_doctor as _run_auth_
 from src.commands.doctor_checks.action_checks import run_action_doctor as _run_action_doctor_impl
 from src.commands.doctor_checks.cadence_checks import describe_cadence_status
 from src.commands.doctor_checks.cadence_checks import run_cadence_doctor as _run_cadence_doctor_impl
-from src.commands.doctor_checks.capability_checks import run_capability_review_check as _run_capability_review_check_impl
 from src.commands.doctor_checks.catchup_log_checks import run_catchup_log_doctor as _run_catchup_log_doctor_impl
 from src.commands.doctor_checks.channel_composition import run_channel_doctor as _run_channel_doctor_impl
+from src.commands.doctor_checks.channel_adapters import (
+    _ado_pr_coverage_check,
+    _artifact_is_missing_m365_id,
+    _capability_review_check,
+    _channel_delta_check,
+    _channel_detail_check,
+    _channel_health_snapshot,
+    _channel_last_error,
+    _extract_kusto_failed_target,
+    _hygiene_nudge_check,
+    _m365_discovery_check,
+    _m365_registry_promotion_check,
+    _m365_registry_review_check,
+    _summarize_m365_discovery,
+    _summarize_m365_discovery_comparison,
+    _summarize_m365_registry_review,
+)
 from src.commands.doctor_checks.channel_quality_checks import conversion_fidelity_check as _conversion_fidelity_check
 from src.commands.doctor_checks.channel_quality_checks import eta_credibility_check as _eta_credibility_check
 from src.commands.doctor_checks.channel_runtime_support_checks import channel_auth_failure_detail as _channel_auth_failure_detail
 from src.commands.doctor_checks.channel_runtime_support_checks import current_doctor_kusto_targets as _current_doctor_kusto_targets
 from src.commands.doctor_checks.channel_source_health_checks import slice_source_health_check as _slice_source_health_check
-from src.commands.doctor_checks.channel_surface_checks import ado_pr_coverage_check as _ado_pr_coverage_check_impl
-from src.commands.doctor_checks.channel_surface_checks import channel_detail_check as _channel_detail_check_impl
-from src.commands.doctor_checks.channel_surface_checks import extract_kusto_failed_target as _extract_kusto_failed_target_impl
-from src.commands.doctor_checks.channel_surface_checks import channel_last_error as _channel_last_error_impl
 from src.commands.doctor_checks.channel_surface_checks import uil_registry_check as _uil_registry_check
 from src.commands.doctor_checks.channel_surface_checks import uil_registry_checks as _uil_registry_checks
-from src.commands.doctor_checks.channel_delta_checks import channel_delta_check as _channel_delta_check_impl
-from src.commands.doctor_checks.channel_delta_checks import channel_health_snapshot as _channel_health_snapshot_impl
 from src.commands.doctor_checks.circuit_breaker_checks import default_breaker_snapshot
 from src.commands.doctor_checks.circuit_breaker_checks import describe_circuit_breaker_snapshot
 from src.commands.doctor_checks.circuit_breaker_checks import display_path
@@ -78,7 +90,6 @@ from src.commands.doctor_checks.dependency_checks import validate_dependency_ref
 from src.commands.doctor_checks.decision_checks import run_decision_doctor as _run_decision_doctor_impl
 from src.commands.doctor_checks.escalation_checks import run_escalation_doctor as _run_escalation_doctor_impl
 from src.commands.doctor_checks.governance_checks import run_config_governance_check as _run_config_governance_check_impl
-from src.commands.doctor_checks.hygiene_checks import run_hygiene_nudge_check as _run_hygiene_nudge_check_impl
 from src.commands.doctor_checks.id_checks import run_id_doctor as _run_id_doctor_impl
 from src.commands.doctor_checks.id_checks import load_dependency_workstream_ids as _load_dependency_workstream_ids_impl
 from src.commands.doctor_checks.id_checks import load_scorecard_dimension_bindings as _load_scorecard_dimension_bindings
@@ -99,13 +110,6 @@ from src.commands.doctor_checks.milestone_checks import run_milestone_doctor as 
 from src.commands.doctor_checks.yaml_support import _raise_if_unsafe_doctor_yaml
 from src.commands.doctor_checks.metric_binding_checks import run_metric_binding_doctor as _run_metric_binding_doctor_impl
 from src.commands.doctor_checks.m365_review_checks import build_m365_registry_review_metadata as _build_m365_registry_review_metadata_impl
-from src.commands.doctor_checks.m365_review_checks import artifact_is_missing_m365_id as _artifact_is_missing_m365_id_impl
-from src.commands.doctor_checks.m365_review_checks import m365_discovery_check as _m365_discovery_check_impl
-from src.commands.doctor_checks.m365_review_checks import m365_registry_promotion_check as _m365_registry_promotion_check_impl
-from src.commands.doctor_checks.m365_review_checks import m365_registry_review_check as _m365_registry_review_check_impl
-from src.commands.doctor_checks.m365_review_checks import summarize_m365_discovery as _summarize_m365_discovery_impl
-from src.commands.doctor_checks.m365_review_checks import summarize_m365_discovery_comparison as _summarize_m365_discovery_comparison_impl
-from src.commands.doctor_checks.m365_review_checks import summarize_m365_registry_review as _summarize_m365_registry_review_impl
 from src.commands.doctor_checks.models import ADOProbeResult, DoctorCheck, DoctorReport, directory_size, format_bytes
 from src.commands.doctor_checks.operator_gate_composition import run_operator_gates_doctor as _run_operator_gates_doctor_impl
 from src.commands.doctor_checks.operator_gate_followup_checks import operator_gate_checkpoint_creation_check as _operator_gate_checkpoint_creation_check_impl
@@ -140,6 +144,7 @@ from src.commands.doctor_checks.fact_store_flip_checks import run_flip_parity_do
 from src.commands.doctor_checks.fact_store_flip_checks import run_flip_status_doctor as _run_flip_status_doctor
 from src.commands.doctor_checks.storage_checks import (
     run_storage_doctor as _run_storage_doctor,
+    run_ai_proposals_doctor as _run_ai_proposals_doctor,
     _dc02_runtime_layout_check,
 )
 from src.commands.doctor_checks.source_waiver_checks import run_source_waiver_doctor as _run_source_waiver_doctor
@@ -222,6 +227,8 @@ _METRIC_BINDING_REVALIDATION_DAYS = 30
 def doctor_command(
     edition: str | None = typer.Option(None, "--edition", help="Edition name. Uses the only configured edition when omitted."),
     fix: bool = typer.Option(False, "--fix", help="Auto-create missing overrides.yaml when possible."),
+    live: bool = typer.Option(False, "--live", help="Allow doctor to perform live ADO and mail-capability probes."),
+    record: bool = typer.Option(False, "--record", help="Record context-gap observations during --context; reads remain unchanged otherwise."),
     check_auth: bool = typer.Option(False, "--check-auth", help="Validate ADO auth reachability/token age, Graph send prerequisites, and Agency CLI availability."),
     operator_gates: bool = typer.Option(False, "--operator-gates", help="Summarize the remaining PM/operator gates with live evidence, next commands, and explicit operator-vs-LLM responsibilities."),
     platform_readiness: bool = typer.Option(False, "--platform-readiness", help="Measure fleet-scoped P4/P5/V-11 readiness from provable repo signals and mark unrecorded proof criteria as UNPROVEN."),
@@ -247,6 +254,7 @@ def doctor_command(
     consistency: bool = typer.Option(False, "--consistency", help="Validate trusted baseline, confirmed archive, and review-state issue alignment."),
     checkpoints: bool = typer.Option(False, "--checkpoints", help="Validate checkpoint inventory and whether the latest checkpoint covers the mutable program stores needed for rollback."),
     storage: bool = typer.Option(False, "--storage", help="Validate journal retention posture, trajectory footprint, and SQLite storage health."),
+    ai_proposals: bool = typer.Option(False, "--ai-proposals", help="Inspect pending AI proposal TTLs; with --fix, mark expired proposals as EXPIRED."),
     flip_status: bool = typer.Option(False, "--flip-status", help="Report the current Fact Store source-of-record posture for the resolved edition (legacy, dual, or fact-store)."),
     flip_parity: bool = typer.Option(False, "--flip-parity", help="Compare legacy mutable-state projections against Fact Store projections for one confirmed issue."),
     fact_parity: bool = typer.Option(False, "--fact-parity", help="Check whether enough dual-read parity cycles have been logged for the resolved program (reads fact_store.dual_read_cycles from platform_state.yaml, default 5)."),
@@ -322,8 +330,10 @@ def doctor_command(
 
     if fix_hints and not context:
         raise typer.BadParameter("--fix-hints requires --context.")
-    if issue is not None and not flip_parity:
-        raise typer.BadParameter("--issue requires --flip-parity.")
+    if record and not context:
+        raise typer.BadParameter("--record requires --context.")
+    if issue is not None and not (flip_parity or confirm_readiness):
+        raise typer.BadParameter("--issue requires --flip-parity or --confirm-readiness.")
 
     try:
         try:
@@ -347,59 +357,65 @@ def doctor_command(
     except (OSError, _StateError, ValueError):
         pass
 
-    report = run_doctor(
-        edition_name=edition,
-        fix=fix,
-        check_auth=check_auth,
-        operator_gates=operator_gates,
-        platform_readiness=platform_readiness,
-        kb=kb,
-        kb_check_origins=kb_check_origins,
-        context=context,
-        ids=ids,
-        cadence=cadence,
-        channels=channels,
-        privacy=privacy,
-        kusto=kusto,
-        milestones=milestones,
-        dependencies=dependencies,
-        actions=actions,
-        risks=risks,
-        escalations=escalations,
-        decisions=decisions,
-        assumptions=assumptions,
-        readiness=readiness,
-        semantic_index=semantic_index,
-        personas=personas,
-        metric_bindings=metric_bindings,
-        consistency=consistency,
-        checkpoints=checkpoints,
-        storage=storage,
-        flip_status=flip_status,
-        flip_parity=flip_parity,
-        fact_parity=fact_parity,
-        fact_bridge=fact_bridge,
-        fact_deserialization=fact_deserialization,
-        confirm_readiness=confirm_readiness,
-        adapter_cert=adapter_cert,
-        issue_number=issue,
-        charts=charts,
-        source_waivers=source_waivers,
-        watch_sources=watch_sources,
-        watch_source_values=tuple(source),
-        catchup_log=catchup_log,
-        nudge=nudge,
-        circuit_breakers=circuit_breakers,
-        reset_circuit_breakers=reset_circuit_breakers,
-        fix_hints=fix_hints,
-        sharepoint=sharepoint,
-        strict_lt_alignment=strict_lt_alignment,
-        schedule_health=schedule_health,
-        reports_root=effective_reports_root,
-        archive_root=effective_archive_root,
-        editions_root=effective_editions_root,
-        programs_root=effective_programs_root,
-    )
+    with database_read_snapshot() if not (
+        fix or record or reset_circuit_breakers or metric_bindings or operator_gates
+    ) else nullcontext():
+        report = run_doctor(
+            edition_name=edition,
+            fix=fix,
+            live=live,
+            record=record,
+            check_auth=check_auth,
+            operator_gates=operator_gates,
+            platform_readiness=platform_readiness,
+            kb=kb,
+            kb_check_origins=kb_check_origins,
+            context=context,
+            ids=ids,
+            cadence=cadence,
+            channels=channels,
+            privacy=privacy,
+            kusto=kusto,
+            milestones=milestones,
+            dependencies=dependencies,
+            actions=actions,
+            risks=risks,
+            escalations=escalations,
+            decisions=decisions,
+            assumptions=assumptions,
+            readiness=readiness,
+            semantic_index=semantic_index,
+            personas=personas,
+            metric_bindings=metric_bindings,
+            consistency=consistency,
+            checkpoints=checkpoints,
+            storage=storage,
+            ai_proposals=ai_proposals,
+            flip_status=flip_status,
+            flip_parity=flip_parity,
+            fact_parity=fact_parity,
+            fact_bridge=fact_bridge,
+            fact_deserialization=fact_deserialization,
+            confirm_readiness=confirm_readiness,
+            adapter_cert=adapter_cert,
+            issue_number=issue,
+            charts=charts,
+            source_waivers=source_waivers,
+            watch_sources=watch_sources,
+            watch_source_values=tuple(source),
+            catchup_log=catchup_log,
+            nudge=nudge,
+            circuit_breakers=circuit_breakers,
+            reset_circuit_breakers=reset_circuit_breakers,
+            fix_hints=fix_hints,
+            sharepoint=sharepoint,
+            strict_lt_alignment=strict_lt_alignment,
+            schedule_health=schedule_health,
+            reports_root=effective_reports_root,
+            archive_root=effective_archive_root,
+            editions_root=effective_editions_root,
+            programs_root=effective_programs_root,
+        )
 
     tip = _doctor_tip(
         check_auth=check_auth,
@@ -424,6 +440,7 @@ def doctor_command(
         consistency=consistency,
         checkpoints=checkpoints,
         storage=storage,
+        ai_proposals=ai_proposals,
         flip_status=flip_status,
         flip_parity=flip_parity,
         fact_parity=fact_parity,
@@ -460,6 +477,8 @@ def doctor_command(
             ),
             nl=False,
         )
+    if context:
+        raise typer.Exit(code=3 if report.failures else 2 if report.warnings else 0)
     raise typer.Exit(code=1 if report.failures else 0)
 
 
@@ -473,6 +492,8 @@ _build_doctor_payload = build_doctor_payload
 def run_doctor(
     edition_name: str | None = None,
     fix: bool = False,
+    live: bool = False,
+    record: bool = False,
     check_auth: bool = False,
     operator_gates: bool = False,
     platform_readiness: bool = False,
@@ -498,6 +519,7 @@ def run_doctor(
     consistency: bool = False,
     checkpoints: bool = False,
     storage: bool = False,
+    ai_proposals: bool = False,
     flip_status: bool = False,
     flip_parity: bool = False,
     fact_parity: bool = False,
@@ -541,9 +563,9 @@ def run_doctor(
         default_reports_root=REPORTS_ROOT,
     )
     resolved_reality_db_root = _resolve_runtime_db_root(reality_db_root, programs_root=resolved_programs_root)
-    if sum(1 for option in (check_auth, operator_gates, platform_readiness, kb, context, ids, cadence, channels, privacy, kusto, milestones, dependencies, actions, risks, escalations, decisions, assumptions, readiness, semantic_index, personas, metric_bindings, consistency, checkpoints, storage, flip_status, flip_parity, fact_parity, fact_bridge, fact_deserialization, confirm_readiness, adapter_cert, charts, source_waivers, watch_sources, catchup_log, nudge, circuit_breakers, sharepoint, schedule_health) if option) > 1:
+    if sum(1 for option in (check_auth, operator_gates, platform_readiness, kb, context, ids, cadence, channels, privacy, kusto, milestones, dependencies, actions, risks, escalations, decisions, assumptions, readiness, semantic_index, personas, metric_bindings, consistency, checkpoints, storage, ai_proposals, flip_status, flip_parity, fact_parity, fact_bridge, fact_deserialization, confirm_readiness, adapter_cert, charts, source_waivers, watch_sources, catchup_log, nudge, circuit_breakers, sharepoint, schedule_health) if option) > 1:
         raise typer.BadParameter(
-            "Choose only one of --check-auth, --operator-gates, --platform-readiness, --kb, --context, --ids, --cadence, --channels, --privacy, --kusto, --milestones, --dependencies, --actions, --risks, --escalations, --decisions, --assumptions, --readiness, --semantic-index, --personas, --metric-bindings, --consistency, --checkpoints, --storage, --flip-status, --flip-parity, --fact-parity, --fact-bridge, --fact-deserialization, --confirm-readiness, --adapter-cert, --charts, --source-waivers, --watch-sources, --catchup-log, --nudge, --circuit-breakers, --sharepoint, or --schedule-health."
+            "Choose only one of --check-auth, --operator-gates, --platform-readiness, --kb, --context, --ids, --cadence, --channels, --privacy, --kusto, --milestones, --dependencies, --actions, --risks, --escalations, --decisions, --assumptions, --readiness, --semantic-index, --personas, --metric-bindings, --consistency, --checkpoints, --storage, --ai-proposals, --flip-status, --flip-parity, --fact-parity, --fact-bridge, --fact-deserialization, --confirm-readiness, --adapter-cert, --charts, --source-waivers, --watch-sources, --catchup-log, --nudge, --circuit-breakers, --sharepoint, or --schedule-health."
         )
     if watch_source_values and not watch_sources:
         raise typer.BadParameter("--source requires --watch-sources.")
@@ -551,6 +573,8 @@ def run_doctor(
         raise typer.BadParameter("--kb-check-origins requires --kb.")
     if reset_circuit_breakers and not circuit_breakers:
         raise typer.BadParameter("--reset-circuit-breakers requires --circuit-breakers.")
+    if record and not context:
+        raise typer.BadParameter("--record requires --context.")
     if flip_parity and issue_number is None:
         raise typer.BadParameter("--flip-parity requires --issue.")
     if check_auth:
@@ -597,6 +621,7 @@ def run_doctor(
             programs_root=resolved_programs_root,
             editions_root=resolved_editions_root,
             fix_hints=fix_hints,
+            record=record,
         )
     # Source-waiver governance is fleet-scoped: it audits every program's
     # policy file and does not consume an edition.  Resolve it before the
@@ -742,6 +767,20 @@ def run_doctor(
             archive_root=resolved_archive_root,
             reality_db_root=resolved_reality_db_root,
         )
+    if ai_proposals:
+        resolved = resolve_edition(
+            resolved_edition,
+            editions_root=resolved_editions_root,
+            programs_root=resolved_programs_root,
+        )
+        if resolved is None:
+            raise typer.BadParameter(f"Unknown edition '{resolved_edition}'.")
+        return _run_ai_proposals_doctor(
+            program_id=resolved.program.id,
+            fix=fix,
+            programs_root=resolved_programs_root,
+            now=now,
+        )
     if flip_status:
         resolved = resolve_edition(
             resolved_edition,
@@ -838,6 +877,7 @@ def run_doctor(
             editions_root=resolved_editions_root,
             archive_root=resolved_archive_root,
             cadence=resolved.edition.cadence,
+            issue_number=issue_number,
             now=now,
         )
     if adapter_cert:
@@ -932,6 +972,7 @@ def run_doctor(
         archive_root=resolved_archive_root,
         templates_root=resolved_templates_root,
         fix=fix,
+        live=live or ado_probe is not None,
         ado_probe=ado_probe,
         load_bundle_fn=load_bundle,
         validate_slice_contracts_fn=validate_slice_contracts,
@@ -1036,47 +1077,16 @@ def _run_channel_doctor(*, edition_name: str, reports_root: Path, editions_root:
     )
 
 
-def _ado_pr_coverage_check(workstreams: tuple[Any, ...]) -> DoctorCheck:
-    return _ado_pr_coverage_check_impl(workstreams)
 
 
-def _channel_detail_check(
-    channel_name: str,
-    entry: dict[str, Any],
-    *,
-    current_kusto_targets: tuple[str, ...] = (),
-) -> DoctorCheck:
-    return _channel_detail_check_impl(
-        channel_name,
-        entry,
-        current_kusto_targets=current_kusto_targets,
-        channel_auth_failure_detail_fn=_channel_auth_failure_detail,
-    )
 
 
-def _channel_last_error(
-    channel_name: str,
-    entry: dict[str, Any],
-    *,
-    current_kusto_targets: tuple[str, ...] = (),
-) -> str | None:
-    return _channel_last_error_impl(
-        channel_name,
-        entry,
-        current_kusto_targets=current_kusto_targets,
-    )
 
 
-def _extract_kusto_failed_target(last_error: str) -> str | None:
-    return _extract_kusto_failed_target_impl(last_error)
 
 
-def _m365_discovery_check(entry: dict[str, Any], *, previous_entry: dict[str, Any] | None = None) -> DoctorCheck:
-    return _m365_discovery_check_impl(entry, previous_entry=previous_entry)
 
 
-def _summarize_m365_discovery(entry: dict[str, Any]) -> str:
-    return _summarize_m365_discovery_impl(entry)
 
 
 def _build_m365_registry_review_metadata(program_id: str, *, programs_root: Path) -> dict[str, Any]:
@@ -1094,70 +1104,22 @@ def _build_m365_registry_review_metadata(program_id: str, *, programs_root: Path
     )
 
 
-def _artifact_is_missing_m365_id(artifact: M365RegistryArtifact) -> bool:
-    return _artifact_is_missing_m365_id_impl(artifact)
 
 
-def _summarize_m365_registry_review(metadata: dict[str, Any]) -> str:
-    return _summarize_m365_registry_review_impl(metadata)
 
 
-def _m365_registry_review_check(metadata: dict[str, Any]) -> DoctorCheck:
-    return _m365_registry_review_check_impl(metadata)
 
 
-def _m365_registry_promotion_check(metadata: dict[str, Any]) -> DoctorCheck:
-    return _m365_registry_promotion_check_impl(metadata)
 
 
-def _channel_delta_check(
-    *,
-    previous_gathered_at: datetime,
-    current_channels: dict[str, dict[str, Any]],
-    previous_channels: dict[str, dict[str, Any]],
-    current_failed_queries: list[str],
-    previous_query_states: dict[str, dict[str, Any]],
-    current_stale_queries: list[str],
-    current_frozen_queries: list[str],
-    current_m365_discovery: dict[str, Any],
-    previous_m365_discovery: dict[str, Any],
-) -> DoctorCheck:
-    return _channel_delta_check_impl(
-        previous_gathered_at=previous_gathered_at,
-        current_channels=current_channels,
-        previous_channels=previous_channels,
-        current_failed_queries=current_failed_queries,
-        previous_query_states=previous_query_states,
-        current_stale_queries=current_stale_queries,
-        current_frozen_queries=current_frozen_queries,
-        current_m365_discovery=current_m365_discovery,
-        previous_m365_discovery=previous_m365_discovery,
-    )
 
 
-def _channel_health_snapshot(channel_entries: dict[str, dict[str, Any]]) -> tuple[list[str], list[str], int | None]:
-    return _channel_health_snapshot_impl(channel_entries)
 
 
-def _summarize_m365_discovery_comparison(entry: dict[str, Any], previous_entry: dict[str, Any] | None) -> str:
-    return _summarize_m365_discovery_comparison_impl(entry, previous_entry)
 
 
-def _capability_review_check(
-    program_id: str | None,
-    programs_root: Path,
-    *,
-    warn_on_incomplete: bool = False,
-) -> DoctorCheck | None:
-    return _run_capability_review_check_impl(
-        program_id,
-        programs_root,
-        warn_on_incomplete=warn_on_incomplete,
-    )
 
 
-def _hygiene_nudge_check(*, resolved, programs_root: Path) -> DoctorCheck | None:
-    return _run_hygiene_nudge_check_impl(resolved=resolved, programs_root=programs_root)
 
 
 def _run_auth_doctor(
@@ -1327,12 +1289,14 @@ def _run_rev_health(
 def _run_context_doctor(
     *, edition_name: str | None, programs_root: Path, editions_root: Path,
     fix_hints: bool = False,
+    record: bool = False,
 ) -> DoctorReport:
     return _run_context_doctor_impl(
         edition_name=edition_name,
         programs_root=programs_root,
         editions_root=editions_root,
         fix_hints=fix_hints,
+        record=record,
     )
 def _run_id_doctor(*, edition_name: str, reports_root: Path, editions_root: Path, programs_root: Path) -> DoctorReport:
     return _run_id_doctor_impl(

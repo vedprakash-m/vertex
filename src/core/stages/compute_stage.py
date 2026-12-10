@@ -11,7 +11,12 @@ from src.core.evidence_engine import build_evidence
 from src.core.journal import classify_signal, get_weekly_journal_path, _signal_to_record
 from src.core.jsonl_utils import append_jsonl_lines
 from src.core.models import EditionType, Snapshot
-from src.core.overrides_store import load_overrides, merge_overrides, save_overrides
+from src.core.overrides_store import (
+    get_overrides_path,
+    load_overrides,
+    merge_overrides,
+    save_overrides,
+)
 from src.core.pipeline import StageContext
 from src.core.plane1_changelog import load_plane1_changes, plane1_change_to_signal
 
@@ -63,17 +68,36 @@ class ComputeStage:
         overrides_document, _ = merge_overrides(
             issue_number=ctx.resolved_issue_number,
             expected_scorecards=expected_scorecards,
-            existing=load_overrides(
-                ctx.edition_name, reports_root=ctx.reports_root, issue_number=ctx.resolved_issue_number,
-                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            existing=(
+                ctx.overrides_seeding.document
+                if (
+                    ctx.dry_run
+                    and ctx.overrides_seeding is not None
+                    and ctx.overrides_seeding.seeded
+                )
+                else load_overrides(
+                    ctx.edition_name, reports_root=ctx.reports_root, issue_number=ctx.resolved_issue_number,
+                    programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                )
             ),
         )
         override_snapshot = support.build_override_snapshot(overrides_document)
         top_3_now = tuple(entry.text.strip() for entry in overrides_document.top_3_now if entry.text.strip())
-        overrides_path = save_overrides(
-            ctx.edition_name, overrides_document, reports_root=ctx.reports_root,
-            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+        overrides_path = get_overrides_path(
+            ctx.edition_name,
+            ctx.reports_root,
+            issue_number=ctx.resolved_issue_number,
+            programs_root=(
+                ctx.programs_root
+                if ctx.resolved_v2 is not None
+                else None
+            ),
         )
+        if not ctx.dry_run:
+            overrides_path = save_overrides(
+                ctx.edition_name, overrides_document, reports_root=ctx.reports_root,
+                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            )
         scorecard_packets = support.build_scorecard_packets(
             ctx.bundle,
             ctx.items,
@@ -97,15 +121,18 @@ class ComputeStage:
             programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
             prior_at=(continuity_snapshot.generated_at if continuity_snapshot is not None else None),
         )
-        signal_context = support.load_report_signal_context(
-            edition_name=ctx.edition_name,
-            bundle=ctx.bundle,
-            items=ctx.items,
-            as_of=ctx.data_as_of,
-            previous_snapshot=ctx.previous_snapshot,
-            reports_root=ctx.reports_root,
-            archive_root=ctx.archive_root,
-        )
+        signal_context_kwargs = {
+            "edition_name": ctx.edition_name,
+            "bundle": ctx.bundle,
+            "items": ctx.items,
+            "as_of": ctx.data_as_of,
+            "previous_snapshot": ctx.previous_snapshot,
+            "reports_root": ctx.reports_root,
+            "archive_root": ctx.archive_root,
+        }
+        if ctx.dry_run:
+            signal_context_kwargs["dry_run"] = True
+        signal_context = support.load_report_signal_context(**signal_context_kwargs)
         default_exec_summary = support.build_exec_summary_text(
             ctx.bundle,
             ctx.items,

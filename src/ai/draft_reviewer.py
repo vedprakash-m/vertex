@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
+from src.ai.grounding import (
+    GroundingInput,
+    grounding_evidence_from_refs,
+    grounding_evidence_from_texts,
+)
 from src.core.archive_store import read_archive_index
 from src.core.config_loader import EditorialRules, KustoSettings
 from src.core.models import Confidence, ReportData, RiskLevel
@@ -47,6 +53,7 @@ class DraftReviewArtifact:
     review_report: DraftReviewReport
     reviewed_sections: dict[str, str]
     rendered_kusto_query_ids: tuple[str, ...]
+    grounding_evidence: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,12 +155,14 @@ def build_review_artifact(
         review_report=review_report,
         reviewed_sections=_section_texts(report),
         rendered_kusto_query_ids=tuple(rendered_kusto_query_ids),
+        grounding_evidence=_report_grounding_evidence(report),
     )
 def review_artifact_from_payload(
     payload: dict[str, Any],
     *,
     valid_reviewed_section_ids: tuple[str, ...] = (),
     valid_rendered_kusto_query_ids: tuple[str, ...] = (),
+    grounding_report: ReportData | None = None,
 ) -> DraftReviewArtifact:
     if not isinstance(payload, dict):
         raise DraftReviewerError("Review artifact payload must be an object.")
@@ -198,12 +207,40 @@ def review_artifact_from_payload(
                 "Review artifact rendered_kusto_query_ids contains unknown ids: "
                 + ", ".join(unknown_query_ids)
             )
+    reviewed_sections = {
+        _required_review_artifact_string(section_id, field_name="reviewed_sections key"): _required_review_artifact_string(
+            text,
+            field_name="reviewed_sections value",
+        )
+        for section_id, text in reviewed_sections_payload.items()
+    }
+    stored_grounding_evidence = payload.get("grounding_evidence", {})
+    if not isinstance(stored_grounding_evidence, dict) or any(
+        not isinstance(ref, str) or not isinstance(text, str)
+        for ref, text in stored_grounding_evidence.items()
+    ):
+        raise DraftReviewerError("Review artifact grounding_evidence must be an object of strings.")
+    grounding_evidence = (
+        _report_grounding_evidence(grounding_report)
+        if grounding_report is not None
+        else {}
+    )
+    grounding_items = (
+        *grounding_evidence_from_texts(reviewed_sections.values()),
+        *grounding_evidence_from_refs(
+            grounding_evidence,
+            grounding_evidence.values(),
+        ),
+    )
     suggestions: list[ReviewSuggestion] = []
     allowed_section_ids = set(valid_reviewed_section_ids)
     for entry in suggestions_payload:
         if not isinstance(entry, dict):
             raise DraftReviewerError("Review artifact review_report.suggestions[] must be an object.")
-        suggestion = _suggestion_from_payload(entry)
+        suggestion = _suggestion_from_payload(
+            entry,
+            allowed_items=grounding_items,
+        )
         if valid_reviewed_section_ids and suggestion.section_id not in allowed_section_ids:
             raise DraftReviewerError(
                 f"Review artifact suggestion.section_id contains unknown section id: {suggestion.section_id}"
@@ -215,13 +252,6 @@ def review_artifact_from_payload(
                     f"Review artifact suggestion.action contains unknown Kusto query id: {query_id}"
                 )
         suggestions.append(suggestion)
-    reviewed_sections = {
-        _required_review_artifact_string(section_id, field_name="reviewed_sections key"): _required_review_artifact_string(
-            text,
-            field_name="reviewed_sections value",
-        )
-        for section_id, text in reviewed_sections_payload.items()
-    }
     if valid_reviewed_section_ids:
         unknown_section_ids = tuple(
             section_id for section_id in reviewed_sections if section_id not in allowed_section_ids
@@ -280,6 +310,7 @@ def review_artifact_from_payload(
         ),
         reviewed_sections=reviewed_sections,
         rendered_kusto_query_ids=rendered_kusto_query_ids,
+        grounding_evidence=grounding_evidence,
     )
 
 
@@ -301,12 +332,20 @@ def _required_review_artifact_string(value: Any, *, field_name: str) -> str:
     return value
 
 
-def _required_suggestion_string(value: Any, *, field_name: str) -> str:
+def _required_suggestion_string(
+    value: Any,
+    *,
+    field_name: str,
+    allowed_items: Sequence[GroundingInput] | None,
+) -> str:
     if not isinstance(value, str) or not value.strip():
         raise DraftReviewerError(f"Review artifact {field_name} must be a non-empty string.")
     normalized = value.strip()
     try:
-        processed = process_generated_text(normalized)
+        processed = process_generated_text(
+            normalized,
+            allowed_items=allowed_items,
+        )
     except AIPipelineError as error:
         raise DraftReviewerError(f"Review artifact {field_name} rejected by safety pipeline: {error}") from error
     if not processed.text:
@@ -317,13 +356,22 @@ def _required_suggestion_string(value: Any, *, field_name: str) -> str:
 def _coerce_suggestion_category(value: Any) -> Literal["data_gap", "leadership_question", "cross_issue", "structural"]:
     from typing import cast
 
-    category = _required_suggestion_string(value, field_name="suggestion.category")
+    category = _required_suggestion_string(
+        value,
+        field_name="suggestion.category",
+        allowed_items=None,
+    )
     if category not in SUGGESTION_CATEGORIES:
         raise DraftReviewerError("Review artifact suggestion.category must be a valid suggestion category.")
     return cast("Literal['data_gap', 'leadership_question', 'cross_issue', 'structural']", category)
 
 
-def _optional_suggestion_string(value: Any, *, field_name: str) -> str | None:
+def _optional_suggestion_string(
+    value: Any,
+    *,
+    field_name: str,
+    allowed_items: Sequence[GroundingInput] | None,
+) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
@@ -332,14 +380,21 @@ def _optional_suggestion_string(value: Any, *, field_name: str) -> str | None:
     if not text:
         return None
     try:
-        processed = process_generated_text(text)
+        processed = process_generated_text(
+            text,
+            allowed_items=allowed_items,
+        )
     except AIPipelineError as error:
         raise DraftReviewerError(f"Review artifact {field_name} rejected by safety pipeline: {error}") from error
     return processed.text or None
 
 
 def _coerce_suggestion_confidence(value: Any) -> Confidence:
-    text = _required_suggestion_string(value, field_name="suggestion.confidence")
+    text = _required_suggestion_string(
+        value,
+        field_name="suggestion.confidence",
+        allowed_items=None,
+    )
     try:
         return Confidence(text.strip().lower())
     except ValueError as error:
@@ -629,7 +684,11 @@ def _render_category(title: str, suggestions: tuple[ReviewSuggestion, ...]) -> l
     return lines
 
 
-def _suggestion_from_payload(payload: dict[str, Any]) -> ReviewSuggestion:
+def _suggestion_from_payload(
+    payload: dict[str, Any],
+    *,
+    allowed_items: Sequence[GroundingInput] | None = None,
+) -> ReviewSuggestion:
     if not isinstance(payload, dict):
         raise DraftReviewerError("Review artifact suggestion payload must be an object.")
     if "category" not in payload:
@@ -640,16 +699,34 @@ def _suggestion_from_payload(payload: dict[str, Any]) -> ReviewSuggestion:
         raise DraftReviewerError("Review artifact suggestion payload must include suggestion_text as a string.")
     if "confidence" not in payload:
         raise DraftReviewerError("Review artifact suggestion payload must include confidence as a string.")
+    category = _coerce_suggestion_category(payload.get("category"))
+    section_id = _required_suggestion_string(
+        payload.get("section_id"),
+        field_name="suggestion.section_id",
+        allowed_items=None,
+    )
+    confidence = _coerce_suggestion_confidence(payload.get("confidence"))
+    reader_name = _optional_suggestion_string(
+        payload.get("reader_name"),
+        field_name="suggestion.reader_name",
+        allowed_items=None,
+    )
+    action = _optional_suggestion_string(
+        payload.get("action"),
+        field_name="suggestion.action",
+        allowed_items=None,
+    )
     return ReviewSuggestion(
-        category=_coerce_suggestion_category(payload.get("category")),
-        section_id=_required_suggestion_string(payload.get("section_id"), field_name="suggestion.section_id"),
+        category=category,
+        section_id=section_id,
         suggestion_text=_required_suggestion_string(
             payload.get("suggestion_text"),
             field_name="suggestion.suggestion_text",
+            allowed_items=allowed_items,
         ),
-        confidence=_coerce_suggestion_confidence(payload.get("confidence")),
-        reader_name=_optional_suggestion_string(payload.get("reader_name"), field_name="suggestion.reader_name"),
-        action=_optional_suggestion_string(payload.get("action"), field_name="suggestion.action"),
+        confidence=confidence,
+        reader_name=reader_name,
+        action=action,
     )
 
 
@@ -658,6 +735,22 @@ def _section_texts(report: ReportData) -> dict[str, str]:
         "exec_summary": report.exec_summary_text.strip(),
         **{f"ws:{section_id}": blurb.strip() for section_id, blurb in report.workstream_blurbs.items()},
     }
+
+
+def _report_grounding_evidence(report: ReportData) -> dict[str, str]:
+    evidence: dict[str, str] = {}
+    for item in getattr(report, "items", ()):
+        source_text = "\n".join(
+            text
+            for text in (
+                item.title,
+                *(comment.text for comment in item.comments),
+            )
+            if text.strip()
+        )
+        if source_text:
+            evidence[f"WI:{item.id}"] = source_text
+    return evidence
 
 
 def _normalize_text(text: str | None) -> str:

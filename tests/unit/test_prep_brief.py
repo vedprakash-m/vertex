@@ -56,6 +56,25 @@ def _isolate_prep_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(f"{__name__}.generate_report_draft", generate_draft)
 
 
+def test_prep_dependency_diagram_defaults_to_two_hops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_hops: list[int] = []
+
+    def load_dependencies(**kwargs):
+        observed_hops.append(kwargs["max_hops"])
+        return ()
+
+    monkeypatch.setattr(prep_module, "_load_reachable_cross_program_dependencies", load_dependencies)
+
+    assert prep_module._build_prep_dependency_diagram_lines(
+        program_id="acme",
+        programs_root=tmp_path,
+    ) == ()
+    assert observed_hops == [2]
+
+
 def _seed_v2_report_layout(
     _repo_root: Path,
     tmp_path: Path,
@@ -173,7 +192,7 @@ def test_generate_prep_brief_keeps_selected_context_at_consumers(
     def load_facts(*args, **kwargs):
         assert kwargs["programs_root"] == programs_root
         assert kwargs["archive_root"] == archive_root
-        assert kwargs["db_root"] == tmp_path
+        assert kwargs["db_root"] == tmp_path / "vertex-db"
         fact_calls.append(args[0])
         return original_facts(*args, **kwargs)
 

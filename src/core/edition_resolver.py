@@ -291,6 +291,7 @@ def resolve_edition(
     *,
     editions_root: Path | None = None,
     programs_root: Path = PROGRAMS_ROOT,
+    read_only: bool = False,
 ) -> ResolvedEdition | None:
     paths = resolve_edition_paths(
         edition_id,
@@ -317,6 +318,7 @@ def resolve_edition(
         programs_root=programs_root,
         raw_workstreams=raw_workstreams,
         workstreams_path=paths.program_dir / "workstreams.yaml",
+        read_only=read_only,
     )
     scorecards = _parse_scorecards(raw_scorecards, paths.program_dir / "scorecards.yaml")
 
@@ -339,17 +341,21 @@ def _load_resolved_workstreams(
     programs_root: Path,
     raw_workstreams: dict[str, Any],
     workstreams_path: Path,
+    read_only: bool = False,
 ) -> tuple[Workstream, ...]:
     from src.core.program_fact_store import load_current_workstreams
+    from src.core.workstream_documents import load_workstreams_document
 
     authored_order = {
         workstream_id: index
         for index, workstream_id in enumerate(_raw_workstream_ids(raw_workstreams))
     }
-    workstreams = load_current_workstreams(program_id, programs_root=programs_root)
+    workstreams = (
+        ()
+        if read_only
+        else load_current_workstreams(program_id, programs_root=programs_root)
+    )
     if not workstreams:
-        from src.core.workstream_documents import load_workstreams_document
-
         return load_workstreams_document(raw_workstreams, workstreams_path)
     fallback_index = len(authored_order)
     return tuple(
@@ -903,11 +909,28 @@ def _parse_distribution(value: Any) -> DistributionConfig | None:
 
 
 def _parse_ado(value: Any) -> ADOConfig | None:
+    if value is None:
+        return None
     if not isinstance(value, dict):
-        return None
+        raise ConfigError("ado block must be a mapping.")
+    allowed = {
+        "organization",
+        "project",
+        "area_paths",
+        "work_item_types",
+        "excluded_states",
+        "date_window_days",
+        "api_timeout_seconds",
+        "proposal_ttl_hours",
+        "required_tags",
+    }
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ConfigError(f"ado block contains unknown keys: {', '.join(unknown)}.")
     required = ("organization", "project", "area_paths", "work_item_types", "date_window_days")
-    if any(key not in value for key in required):
-        return None
+    missing = [key for key in required if key not in value]
+    if missing:
+        raise ConfigError(f"ado block is incomplete; missing keys: {', '.join(missing)}.")
     return ADOConfig(
         organization=str(value["organization"]),
         project=str(value["project"]),
@@ -922,10 +945,28 @@ def _parse_ado(value: Any) -> ADOConfig | None:
 
 
 def _parse_ai(value: Any) -> AIConfig | None:
+    if value is None:
+        return None
     if not isinstance(value, dict):
-        return None
+        raise ConfigError("ai block must be a mapping.")
+    allowed = {
+        "enabled",
+        "budget_usd_per_run",
+        "budget_usd_per_feature",
+        "blurb_deployment",
+        "blurb_backup_deployment",
+        "exec_summary_deployment",
+        "exec_summary_backup_deployment",
+        "temperature",
+        "requests_per_minute",
+        "semantic_index",
+        "claim_extractor",
+    }
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ConfigError(f"ai block contains unknown keys: {', '.join(unknown)}.")
     if "enabled" not in value:
-        return None
+        raise ConfigError("ai block is incomplete; missing key: enabled.")
     return AIConfig(
         enabled=bool(value.get("enabled", False)),
         budget_usd_per_run=float(value.get("budget_usd_per_run", 0.5)),

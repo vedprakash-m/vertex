@@ -37,9 +37,14 @@ def _isolate_resolution(monkeypatch: pytest.MonkeyPatch) -> dict[str, Mock]:
         "_resolve_previous_snapshot": Mock(return_value=(None, None)),
         "delete_narratives_dir": Mock(),
         "delete_seedable_overrides": Mock(),
+        "preview_overrides_from_prior": Mock(),
         "seed_overrides_from_prior": Mock(),
         "ProgramFactStore": Mock(),
     }
+    dependencies["ProgramFactStore"].return_value.preview_snapshot_pin.return_value = (
+        Mock(),
+        SimpleNamespace(facts=()),
+    )
     for name, dependency in dependencies.items():
         monkeypatch.setattr(resolution_stage, name, dependency)
     return dependencies
@@ -182,32 +187,65 @@ def test_coherent_resolution_keeps_issue_baseline_and_reseed_behavior(
     assert resolved.trusted_baseline_issue_number == (None if baseline == "empty" else 3)
     assert resolved.resolved_v2 is typed_edition.return_value
     typed_edition.assert_called_once_with("weekly", programs_root=root)
-    dependencies["ProgramFactStore"].assert_called_once_with("alpha", db_root=tmp_path)
+    dependencies["ProgramFactStore"].assert_called_once_with(
+        "alpha", db_root=tmp_path / "vertex-db"
+    )
     fact_store = dependencies["ProgramFactStore"].return_value
-    fact_store.pin_snapshot.assert_called_once_with(
+    fact_store.preview_snapshot_pin.assert_called_once_with(
         metadata={"edition_name": "weekly", "issue_number": resolved.resolved_issue_number},
         created_at=timestamp,
     )
-    fact_store.load_pinned_snapshot.assert_called_once_with(fact_store.pin_snapshot.return_value.snapshot_id)
-    assert resolved.fact_snapshot_pin is fact_store.pin_snapshot.return_value
-    assert resolved.fact_snapshot is fact_store.load_pinned_snapshot.return_value
+    preview_pin, preview_snapshot = fact_store.preview_snapshot_pin.return_value
+    assert resolved.fact_snapshot_pin is preview_pin
+    assert resolved.fact_snapshot is preview_snapshot
+    fact_store.pin_snapshot.assert_not_called()
     dependencies["read_archive_index"].assert_called_once_with(
         "weekly", archive_root=ctx.archive_root, programs_root=root,
     )
     for name in ("delete_narratives_dir", "delete_seedable_overrides"):
-        dependencies[name].assert_called_once_with(
-            "weekly", resolved.resolved_issue_number, reports_root=ctx.reports_root, programs_root=root,
-        )
+        dependencies[name].assert_not_called()
     if baseline == "empty":
+        dependencies["preview_overrides_from_prior"].assert_not_called()
         dependencies["seed_overrides_from_prior"].assert_not_called()
         assert resolved.overrides_seeding is None
     else:
-        dependencies["seed_overrides_from_prior"].assert_called_once_with(
+        dependencies["preview_overrides_from_prior"].assert_called_once_with(
             "weekly", target_issue_number=4, source_issue_number=3,
             reports_root=ctx.reports_root, archive_root=ctx.archive_root, programs_root=root,
         )
-        assert resolved.overrides_seeding is dependencies["seed_overrides_from_prior"].return_value
+        dependencies["seed_overrides_from_prior"].assert_not_called()
+        assert resolved.overrides_seeding is dependencies["preview_overrides_from_prior"].return_value
     assert _files(tmp_path) == before
+
+
+def test_dry_run_previews_fact_snapshot_pin_when_committed_gather_is_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "programs"
+    dependencies = _isolate_resolution(monkeypatch)
+    dependencies["find_edition_yaml"].return_value = root / "alpha" / "editions" / "weekly.yaml"
+    program = SimpleNamespace(id="alpha", gather=SimpleNamespace(requires_committed_gather_run=True))
+    monkeypatch.setattr(resolution_stage, "resolve_edition", Mock(return_value=SimpleNamespace(program=program)))
+    monkeypatch.setattr(resolution_stage, "get_verified_committed_run_state", Mock(return_value=((), None)))
+    monkeypatch.delenv("VERTEX_DB_PATH", raising=False)
+    timestamp = datetime(2026, 10, 24, tzinfo=timezone.utc)
+    ctx = StageContext(
+        edition_name="weekly", issue_number=7, programs_root=root,
+        reports_root=tmp_path / "reports", archive_root=tmp_path / "archive",
+        dry_run=True, started_at=timestamp,
+    )
+
+    resolved = resolution_stage.ResolutionStage(validate_report_fact_capture=True).execute(ctx)
+
+    fact_store = dependencies["ProgramFactStore"].return_value
+    fact_store.preview_snapshot_pin.assert_called_once_with(
+        metadata={"edition_name": "weekly", "issue_number": 7},
+        created_at=timestamp,
+    )
+    fact_store.pin_snapshot.assert_not_called()
+    preview_pin, preview_snapshot = fact_store.preview_snapshot_pin.return_value
+    assert resolved.fact_snapshot_pin is preview_pin
+    assert resolved.fact_snapshot is preview_snapshot
 
 
 @pytest.mark.parametrize("generate", [report.generate_report_draft, propose.generate_section_revision_proposals])
@@ -289,7 +327,7 @@ def test_coherent_report_cli_passes_selected_root_to_configuration_and_generatio
         "--edition", "weekly", "--issue", "80" if generate else "1", "--dry-run", "--offline",
     ])
 
-    assert result.exit_code == (2 if generate else 0), result.output + repr(result.exception)
+    assert result.exit_code == (3 if generate else 0), result.output + repr(result.exception)
     if generate:
         assert "Synthetic stop before report effects" in result.output
         generator.assert_called_once()
@@ -330,7 +368,7 @@ def test_historical_issue_guard_does_not_block_new_program_editions(
         "--edition", "synthetic_weekly", "--issue", "1", "--dry-run", "--offline",
     ])
 
-    assert result.exit_code == 2, result.output + repr(result.exception)
+    assert result.exit_code == 3, result.output + repr(result.exception)
     assert "Synthetic stop before report effects" in result.output
     generator.assert_called_once()
     enrichment.assert_called_once()
@@ -424,12 +462,23 @@ def test_report_command_runs_offline_dry_run_in_external_workspace(
     narrative_dir = get_narratives_dir(
         "acme_weekly", issue, reports_root, programs_root=programs_root,
     )
+    narrative_dir.mkdir(parents=True, exist_ok=True)
     (narrative_dir / "exec_summary.md").write_text("Synthetic offline summary.\n", encoding="utf-8")
-    overrides_path = get_overrides_path("acme_weekly", reports_root, issue_number=issue)
-    overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
+    seed_path = get_overrides_path(
+        "acme_weekly", reports_root, programs_root=programs_root
+    )
+    overrides_payload = yaml.safe_load(seed_path.read_text(encoding="utf-8"))
+    overrides_payload["issue_number"] = issue
     for scorecard in overrides_payload["scorecards"].values():
         for dimension in scorecard.values():
             dimension["risk"] = "low"
+    overrides_path = get_overrides_path(
+        "acme_weekly",
+        reports_root,
+        issue_number=issue,
+        programs_root=programs_root,
+    )
+    overrides_path.parent.mkdir(parents=True, exist_ok=True)
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False), encoding="utf-8")
     confirm_result = confirm.confirm_issue(
         "acme_weekly", issue, dry_run=True, reports_root=reports_root,

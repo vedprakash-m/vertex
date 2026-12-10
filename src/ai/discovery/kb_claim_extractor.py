@@ -84,7 +84,7 @@ def _parse_claim_line(raw_line: str) -> dict[str, str] | None:
     if match is None:
         return None
     try:
-        processed = process_generated_text(match.group("body"))
+        processed = process_generated_text(match.group("body"), allowed_items=None)
     except AIPipelineError as error:
         raise ValueError(f"Unsafe extracted claim line: {error}") from error
     result: dict[str, str] = {}

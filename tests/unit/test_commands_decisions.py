@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from cli import app
 from src.core.analytics_store import get_program_autonomy_audit_path
 from src.core.claim_tracker import append_decision_ask, load_latest_claim_statuses, load_open_decision_asks
+from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.decision_register import load_decisions, save_decisions
 from src.core.incident_journal_store import append_incident_entry
 from src.core.knowledge_store import KnowledgeStore
@@ -19,6 +20,14 @@ from src.core.models_v2 import DecisionAsk, DecisionEntry, DecisionStatus, Incid
 
 
 runner = CliRunner()
+EMPTY_EDITORIAL_RULES = EditorialRules(
+    schema_version="1.0",
+    stale_warn_days=14,
+    stale_block_days=30,
+    banned_phrases=(),
+    banned_openings=(),
+    verbosity=VerbositySettings(None, None, None, None, None),
+)
 
 
 def test_decisions_add_and_list_cli(monkeypatch, tmp_path: Path) -> None:
@@ -494,6 +503,9 @@ def test_decisions_nudge_cli_previews_decision_ask_email(monkeypatch, tmp_path: 
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(workstreams=(), leadership_readers=()),
         ),
     )
@@ -563,6 +575,9 @@ def test_decisions_nudge_cli_writes_eml_with_leadership_fallback(monkeypatch, tm
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(
                 workstreams=(),
                 leadership_readers=(SimpleNamespace(name="ltlead"),),
@@ -624,6 +639,9 @@ def test_decisions_nudge_cli_records_declined_review_without_writing_eml(monkeyp
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(workstreams=(), leadership_readers=()),
         ),
     )
@@ -698,6 +716,9 @@ def test_decisions_aging_apply_dry_run_previews_due_followups(monkeypatch, tmp_p
         "src.commands.notify.load_bundle",
         lambda edition_name, reports_root="_", **_kw: SimpleNamespace(
             config=SimpleNamespace(author=SimpleNamespace(email="author@example.com")),
+            editorial_rules=EditorialRules(
+                "1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None)
+            ),
             program_context=SimpleNamespace(workstreams=(), leadership_readers=()),
         ),
     )
@@ -838,7 +859,7 @@ def _seed_decision_and_get_natural_key(programs_root: Path) -> str:
     save_decisions("demo", (entry,), programs_root=programs_root)
 
     # Load back to get the natural_key from the fact store
-    db_root = programs_root.parent
+    db_root = programs_root.parent / "vertex-db"
     snapshot = load_program_facts("demo", programs_root=programs_root, db_root=db_root)
     for fact in snapshot.facts:
         if fact.fact_type == "decision.entry":
@@ -967,7 +988,7 @@ def test_link_outcome_persisted_to_fact_store(monkeypatch, tmp_path: Path) -> No
     assert result.exit_code == 0, result.stdout
 
     # Reload from fact store to verify persistence
-    db_root = programs_root.parent
+    db_root = programs_root.parent / "vertex-db"
     snapshot = load_program_facts("demo", programs_root=programs_root, db_root=db_root)
     linked_facts = [
         f for f in snapshot.facts

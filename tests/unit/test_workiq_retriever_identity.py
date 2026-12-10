@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from src.core.models_v2 import WorkIQRetrievalConfig
 from src.core.workiq_freshness import mark_workiq_freshness_success
 from src.m365.workiq_ask_support import DiscoveryRequest, validate_structured_discovery_payload
 from src.m365.workiq_retriever import (
@@ -347,7 +348,7 @@ def test_retrieval_budgets_remain_bounded(budget: str, monkeypatch: pytest.Monke
     if budget == "calls":
         kwargs["max_calls"] = 1
     elif budget == "clock":
-        clock = iter((0, 31))
+        clock = iter((0, 0, 31))
         monkeypatch.setattr("src.m365.workiq_retriever.monotonic", lambda: next(clock))
     else:
         kwargs["top_k"] = 1
@@ -380,11 +381,32 @@ def test_run_budget_rejects_invalid_and_elapsed_reservations(
     with pytest.raises(ValueError, match="per-run retrieval budget"):
         WorkIQRunBudget(max_calls=0, max_wall_clock_seconds=30)
 
-    clock = iter((0.0, 2.0))
+    clock = iter((0.0, 0.0, 2.0))
     monkeypatch.setattr("src.m365.workiq_retriever.monotonic", lambda: next(clock))
     budget = WorkIQRunBudget(max_calls=2, max_wall_clock_seconds=1)
     assert budget.reserve_call() == 1.0
     assert budget.reserve_call() is None
+
+
+def test_run_budget_builds_from_one_retrieval_config_and_shared_clock() -> None:
+    config = WorkIQRetrievalConfig(
+        max_calls_per_cycle=7,
+        max_wall_clock_seconds=45,
+    )
+
+    budget = WorkIQRunBudget.from_retrieval_config(config, started_at=12.5)
+
+    assert budget.max_calls == 7
+    assert budget.max_wall_clock_seconds == 45
+    assert budget.started_at == 12.5
+    assert WorkIQRunBudget.from_retrieval_config(None).max_calls == 40
+    assert (
+        WorkIQRunBudget.from_retrieval_config(
+            config,
+            wall_clock_override=20,
+        ).max_wall_clock_seconds
+        == 20
+    )
 
 
 @pytest.mark.parametrize("body", [{}, ""])
@@ -986,7 +1008,7 @@ def test_enrich_cli_does_not_record_rejected_only_results_as_zero_yield(
         assert state["last_observed_yield"] == int(include_native)
     assert persist.call_count == (int(include_native) if not dry_run else 0)
     preview_warning = (
-        "(dry-run: enrich does not save evidence; WorkIQ budget and circuit-breaker state may be written; "
+        "(dry-run: enrich does not write evidence, WorkIQ cost/breaker state, or lane state; "
         "CLI startup may also write state)\n"
     )
     if dry_run:

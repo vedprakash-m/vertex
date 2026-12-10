@@ -45,7 +45,9 @@ def test_bound_context_with_legacy_capture_fences_both_fact_authorities(
     programs_root = tmp_path / "workspace" / "programs"
     retained_db_root = tmp_path / "retained"
     retained_db = ProgramFactStore("acme", db_root=retained_db_root).db_path
-    reality_db = ProgramFactStore("acme", db_root=programs_root.parent).db_path
+    reality_db = ProgramFactStore(
+        "acme", db_root=programs_root.parent / "vertex-db"
+    ).db_path
     assert retained_db != reality_db
 
     resources = archive_transaction.evidence_fence_resources(

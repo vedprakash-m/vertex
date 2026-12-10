@@ -64,7 +64,6 @@ from src.commands.gather_pipeline.m365_discovery_stage import (
     build_current_m365_promotion_blocked_artifacts as _stage_build_current_m365_promotion_blocked_artifacts,
     build_current_m365_promotion_candidates as _stage_build_current_m365_promotion_candidates,
     build_m365_discovery_state as _stage_build_m365_discovery_state,
-    configured_m365_artifact_ids as _configured_m365_artifact_ids_impl,
     count_chat_thread_state as _count_chat_thread_state,
     count_transcript_series_state as _count_transcript_series_state,
 )
@@ -111,9 +110,33 @@ from src.commands.gather_pipeline.uil_loader_stage import load_signal_channel_vi
 from src.commands.gather_pipeline.m365_workstream_profile_stage import augment_m365_workstream_profiles as _augment_m365_workstream_profiles_impl
 from src.commands.gather_pipeline.channel_runtime import run_channel as _run_channel_impl
 from src.commands.gather_pipeline.channel_runtime import run_channel_with_extraction as _run_channel_with_extraction_impl
+from src.commands.gather_pipeline.workiq_planning_stage import (
+    _M365_DISCOVERY_RESULT_LIMIT,
+    _ADAPTIVE_KEYWORD_STOPWORDS,
+    _ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT,
+    _ADAPTIVE_WORKIQ_LEARNED_KEYWORD_LIMIT,
+    _build_adaptive_workiq_state,
+    _build_adaptive_workiq_terms,
+    _build_m365_artifact_search_query,
+    _build_m365_discovery_query,
+    _build_m365_discovery_query_for_workstream,
+    _build_m365_discovery_queries,
+    _build_scoped_workiq_question,
+    _build_workiq_query_plans,
+    _configured_m365_artifact_ids,
+    _dedupe_workiq_terms,
+    _derive_workiq_exploration_terms,
+    _load_discovery_milestones,
+    _load_workstream_source_yield_state,
+    _normalize_workiq_alias,
+    _registry_keywords_for_workstream,
+    _targeted_registry_artifacts_for_workstream,
+    _workiq_term_is_excluded,
+    _workstream_owner_aliases,
+)
 from src.commands.gather_pipeline.uil_binding_stage import resolve_uil_channel_binding_for_gather as _resolve_uil_channel_binding_for_gather_impl
 from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals as _resolve_workiq_signals
-from src.commands.gather_workiq_helpers import WorkIQQueryPlan as _WorkIQQueryPlan, _truncate_signal_text, apply_structured_workiq_discovery as _apply_structured_workiq_discovery, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
+from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
 from src.ai.m365_topic_router import M365TopicRouter, resolve_m365_topic_router as _resolve_m365_topic_router
 from src.commands.console_output import echo_console_safe
 from src.core.ado_enrichment import ADO_ANALYTICS_HISTORY_FIELDS, ADO_CHILD_BATCH_FIELDS, ADO_RISK_ASSESSMENT_COMMENT_FIELD, ADO_RISK_ASSESSMENT_FIELD, build_analytics_history, build_child_work_items, build_significant_findings, extract_child_ids_by_parent, infer_ado_risk_level, normalize_risk_assessment, serialize_trajectory_points
@@ -229,16 +252,12 @@ from src.core.knowledge_store import load_program_knowledge
 from src.core.kusto_client import build_live_kusto_query_executor, build_live_kusto_query_probe
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_ref_utils import extract_kusto_entity_refs as _extract_kusto_entity_refs
-from src.core.keyword_topic_router import KeywordM365TopicRouter, suggest_keyword_expansions
+from src.core.keyword_topic_router import KeywordM365TopicRouter
 from src.core.m365_discovery_support import (
     RegistryIdCandidate,
-    build_m365_discovery_queries as _core_build_m365_discovery_queries,
-    build_m365_discovery_query as _core_build_m365_discovery_query,
-    build_m365_discovery_query_for_workstream as _core_build_m365_discovery_query_for_workstream,
     build_workstream_match_aliases,
     candidate_match_score,
     normalize_match_text,
-    registry_keywords_for_workstream as _core_registry_keywords_for_workstream,
     rank_registry_id_candidates,
     tokenize_match_text,
     use_match_aliases,
@@ -257,11 +276,11 @@ from src.core.m365_payload_support import (
 from src.core.m365_router_interface import IM365TopicRouter, M365ReassignCorrection
 from src.core.context_gap_store import append_context_gap
 from src.core.exceptions import AuthError, ConfigError, CredentialExpired, QueryError, StateError
-from src.core.failure_taxonomy import safe_failure_suffix
+from src.core.failure_taxonomy import classify_exception, safe_failure_suffix
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
 from src.core.m365_signal_corpus import build_m365_corpus_texts_by_workstream, build_m365_reassign_corrections_by_workstream, build_m365_rejected_texts_by_workstream, load_approved_m365_corpus_signals
 from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id
-from src.core.m365_registry_store import M365RegistryArtifact, _artifact_meets_auto_promotion_confidence_gate, build_auto_meeting_artifact_id, build_auto_thread_artifact_id, describe_current_m365_registry_promotion_blockers, ensure_m365_registry_bootstrap, is_current_m365_registry_promotion_candidate, load_m365_registry, read_m365_routing_feedback_events, refresh_m365_registry_metrics, tracked_registry_thread_ids, upsert_m365_registry_artifacts
+from src.core.m365_registry_store import M365RegistryArtifact, build_auto_meeting_artifact_id, build_auto_thread_artifact_id, describe_current_m365_registry_promotion_blockers, ensure_m365_registry_bootstrap, is_current_m365_registry_promotion_candidate, load_m365_registry, read_m365_routing_feedback_events, refresh_m365_registry_metrics, tracked_registry_thread_ids, upsert_m365_registry_artifacts
 from src.core.metric_models import MetricObservation
 from src.core.integration_types import (
     ChannelRegistration,
@@ -331,6 +350,7 @@ from src.m365.registry_id_discovery import (
 from src.m365.teams_reader import TeamsReader
 from src.m365.transcript_reader import TranscriptReader
 from src.m365.workiq_ask_support import validate_structured_discovery_payload_with_diagnostics
+from src.m365.workiq_retriever import WorkIQRunBudget
 
 
 class _GatherActorKwargs(TypedDict, total=False):
@@ -362,19 +382,8 @@ _FRESHNESS_SIGNAL_RULE_IDS = {"FR-21", "FR-22", "FR-43", "FR-46"}
 _DEFAULT_WEEKLY_JOURNAL_RETENTION_WEEKS = 52
 _DEFAULT_KUSTO_EXPECTED_MAX_AGE_HOURS = 24
 _DEFAULT_ADO_ANALYTICS_EXPECTED_MAX_AGE_HOURS = 48
-_M365_DISCOVERY_RESULT_LIMIT = 50
 _SEEDED_SOURCE_DISCOVERY_LIMIT = 10
 _SEEDED_SOURCE_ATTEMPT_TTL_HOURS = 24
-_ADAPTIVE_WORKIQ_LEARNED_KEYWORD_LIMIT = 3
-# Structural source-type labels that must not become adaptive search keywords —
-# they are mined from artifact display names ("Example Chat") but carry no content.
-_ADAPTIVE_KEYWORD_STOPWORDS = frozenset({
-    "chat", "chats", "channel", "channels", "mail", "email", "emails",
-    "thread", "threads", "meeting", "meetings", "series", "sync", "weekly",
-    "review", "reviews", "standup", "stand-up",
-})
-_ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT = 3
-
 log = logging.getLogger(__name__)
 
 GatherLoader = Callable[[Program, tuple[Workstream, ...], datetime], tuple[tuple[WorkItem, ...], int]]
@@ -1528,8 +1537,17 @@ def _gather_program_impl(
                     "Renew the token and re-run gather. Run: vertex doctor --adapter-cert",
                     err=True,
                 )
-            message = f"Kusto gather failed{safe_failure_suffix(str(exc))}"
-            integration_error_details.append(_build_integration_error(source="kusto", stage="gather", error=message))
+            message = f"Kusto gather failed{safe_failure_suffix(exc)}"
+            classification = classify_exception(exc)
+            integration_error_details.append(
+                _build_integration_error(
+                    source="kusto",
+                    stage="gather",
+                    error=message,
+                    retryable=classification.retryable,
+                    failure_category=classification.category,
+                )
+            )
             kusto_signals = (
                 classify_signal(
                     _build_integration_error_signal(
@@ -3506,8 +3524,6 @@ def _build_current_m365_promotion_blocked_artifacts(
     )
 
 
-def _configured_m365_artifact_ids(workstreams: tuple[Workstream, ...]) -> set[str]:
-    return _configured_m365_artifact_ids_impl(workstreams, normalize_thread_id=normalize_thread_id)
 
 
 def _configured_work_item_entity_refs_by_m365_id(
@@ -3710,6 +3726,18 @@ def _build_workiq_signals(
     if not query_plans:
         raise typer.BadParameter(f"Program '{program_id}' is missing workiq query configuration.")
     started_at = monotonic()
+    immediately_exhausted = (
+        total_budget_seconds is not None
+        and total_budget_seconds <= 0
+    )
+    workiq_run_budget = WorkIQRunBudget.from_retrieval_config(
+        program.m365.retrieval,
+        started_at=started_at,
+        wall_clock_override=(
+            None if immediately_exhausted else total_budget_seconds
+        ),
+        clock=monotonic,
+    )
     tracked_workstream_ids_by_m365_id = _tracked_workstream_ids_by_m365_id(
         registry_artifacts,
         feedback_events=feedback_events if programs_root is not None else (),
@@ -3722,14 +3750,17 @@ def _build_workiq_signals(
     for plan in query_plans:
         allow_unknown_source_time = False
         effective_timeout = timeout_seconds
-        if total_budget_seconds is not None:
-            remaining_budget = total_budget_seconds - (monotonic() - started_at)
-            if remaining_budget <= 0:
-                signals.append(_build_workiq_plan_budget_signal(
-                    program_id=program_id, as_of=as_of, integration_error_sink=integration_error_sink))
-                break
-            budget_capped_timeout = max(1, int(remaining_budget))
-            effective_timeout = budget_capped_timeout if effective_timeout is None else min(effective_timeout, budget_capped_timeout)
+        remaining_budget = (
+            None
+            if immediately_exhausted
+            else workiq_run_budget.reserve_call()
+        )
+        if remaining_budget is None:
+            signals.append(_build_workiq_plan_budget_signal(
+                program_id=program_id, as_of=as_of, integration_error_sink=integration_error_sink))
+            break
+        budget_capped_timeout = max(1, int(remaining_budget))
+        effective_timeout = budget_capped_timeout if effective_timeout is None else min(effective_timeout, budget_capped_timeout)
         if plan.mcp_tool is None:
             try:
                 payload = bridge_client.ask_workiq(
@@ -4542,674 +4573,38 @@ def _teams_record_payload(record: Any) -> dict[str, Any]:
     }
 
 
-def _build_m365_discovery_queries(
-    *,
-    workstreams: tuple[Workstream, ...],
-    registry_artifacts: tuple[M365RegistryArtifact, ...],
-    feedback_events: tuple[Any, ...] = (),
-    as_of: datetime | None = None,
-) -> tuple[str, ...]:
-    return _core_build_m365_discovery_queries(
-        workstreams=workstreams,
-        registry_artifacts=registry_artifacts,
-        feedback_events=feedback_events,
-        as_of=as_of,
-    )
 
 
-def _build_m365_discovery_query_for_workstream(
-    *,
-    workstream: Workstream,
-    registry_artifacts: tuple[M365RegistryArtifact, ...],
-    feedback_events: tuple[Any, ...] = (),
-    as_of: datetime | None = None,
-) -> str | None:
-    return _core_build_m365_discovery_query_for_workstream(
-        workstream=workstream,
-        registry_artifacts=registry_artifacts,
-        feedback_events=feedback_events,
-        as_of=as_of,
-    )
 
 
-def _build_m365_discovery_query(
-    *,
-    workstreams: tuple[Workstream, ...],
-    registry_artifacts: tuple[M365RegistryArtifact, ...],
-    feedback_events: tuple[Any, ...] = (),
-    as_of: datetime | None = None,
-) -> str | None:
-    return _core_build_m365_discovery_query(
-        workstreams=workstreams,
-        registry_artifacts=registry_artifacts,
-        feedback_events=feedback_events,
-        as_of=as_of,
-    )
 
 
-def _build_workiq_query_plans(
-    *,
-    program: Program,
-    workstreams: tuple[Workstream, ...],
-    items: tuple[WorkItem, ...] = (),
-    milestones: tuple[Milestone, ...] = (),
-    registry_artifacts: tuple[M365RegistryArtifact, ...] = (),
-    approved_signals_by_workstream: dict[str, tuple[str, ...]] | None = None,
-    rejected_signals_by_workstream: dict[str, tuple[str, ...]] | None = None,
-    feedback_events: tuple[Any, ...] = (),
-    as_of: datetime | None = None,
-) -> tuple[_WorkIQQueryPlan, ...]:
-    if program.m365 is None or not program.m365.enabled:
-        return ()
-
-    plans: list[_WorkIQQueryPlan] = []
-    legacy_queries = dict(program.m365.workiq_queries or {})
-    approved_signals_by_workstream = approved_signals_by_workstream or {}
-    rejected_signals_by_workstream = rejected_signals_by_workstream or {}
-
-    configured_artifact_ids = _configured_m365_artifact_ids(workstreams)
-    for workstream in workstreams:
-        signal_sources = workstream.signal_sources
-        # base_keywords = authored (or registry-fallback) keywords used for *precise*
-        # thread-targeted queries, which already carry the exact display + durable id.
-        # The adaptively-expanded `keywords` below (ADO/milestone/approved-signal terms)
-        # are for the broad NL/exploration queries only — injecting them into a targeted
-        # query just adds noise (e.g. "mail"/"chat" tokens).
-        base_keywords = signal_sources.workiq_keywords if signal_sources is not None else ()
-        exclude_keywords = signal_sources.workiq_exclude_keywords if signal_sources is not None else ()
-        if not base_keywords:
-            base_keywords = _registry_keywords_for_workstream(
-                workstream.id,
-                registry_artifacts,
-                feedback_events=feedback_events,
-                as_of=as_of,
-            )
-        keywords, exclude_keywords, exploration_terms = _build_adaptive_workiq_terms(
-            workstream=workstream,
-            items=items,
-            milestones=milestones,
-            base_keywords=base_keywords,
-            exclude_keywords=exclude_keywords,
-            approved_signals=approved_signals_by_workstream.get(workstream.id, ()),
-            rejected_signals=rejected_signals_by_workstream.get(workstream.id, ()),
-        )
-        meeting_series_entries = signal_sources.teams_meeting_series if signal_sources is not None else ()
-        for meeting_series in meeting_series_entries:
-            normalized_series_id = normalize_thread_id(meeting_series.series_id)
-            if normalized_series_id is None:
-                continue
-            search_query = _build_m365_artifact_search_query(
-                display_name=meeting_series.display_name,
-                artifact_id=normalized_series_id,
-                keywords=base_keywords,
-            )
-            plans.append(
-                _WorkIQQueryPlan(
-                    query_name=f"meeting_series:{workstream.id}:{normalized_series_id}",
-                    question=search_query,
-                    workstream_id=workstream.id,
-                    exclude_keywords=exclude_keywords,
-                    mcp_tool="calendar_gather",
-                    tool_args={"query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                    allowed_thread_ids=(normalized_series_id,),
-                    include_transcripts=meeting_series.include_transcripts,
-                )
-            )
-        email_threads = signal_sources.email_threads if signal_sources is not None else ()
-        for email_thread in email_threads:
-            search_query = _build_m365_artifact_search_query(
-                display_name=email_thread.display_name,
-                artifact_id=email_thread.thread_id,
-                keywords=base_keywords,
-            )
-            plans.append(
-                _WorkIQQueryPlan(
-                    query_name=f"email_thread:{workstream.id}:{email_thread.thread_id}",
-                    question=search_query,
-                    workstream_id=workstream.id,
-                    exclude_keywords=exclude_keywords,
-                    mcp_tool="search_emails",
-                    tool_args={"query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                    allowed_thread_ids=(email_thread.thread_id,),
-                )
-            )
-        teams_chats = signal_sources.teams_chats if signal_sources is not None else ()
-        for teams_chat in teams_chats:
-            normalized_thread_id = normalize_thread_id(teams_chat.thread_id)
-            if normalized_thread_id is None:
-                continue
-            search_query = _build_m365_artifact_search_query(
-                display_name=teams_chat.display_name,
-                artifact_id=normalized_thread_id,
-                keywords=base_keywords,
-            )
-            plans.append(
-                _WorkIQQueryPlan(
-                    query_name=f"teams_chat:{workstream.id}:{normalized_thread_id}",
-                    question=search_query,
-                    workstream_id=workstream.id,
-                    exclude_keywords=exclude_keywords,
-                    mcp_tool="teams_chat",
-                    tool_args={"channel": "all", "query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                    allowed_thread_ids=(normalized_thread_id,),
-                )
-            )
-        for artifact in _targeted_registry_artifacts_for_workstream(
-            workstream_id=workstream.id,
-            registry_artifacts=registry_artifacts,
-            configured_artifact_ids=configured_artifact_ids,
-            feedback_events=feedback_events,
-            as_of=as_of,
-        ):
-            normalized_artifact_id = normalize_thread_id(artifact.series_id or artifact.thread_id)
-            if normalized_artifact_id is None:
-                continue
-            search_query = _build_m365_artifact_search_query(
-                display_name=artifact.display_name or "",
-                artifact_id=normalized_artifact_id,
-                keywords=keywords,
-            )
-            if artifact.artifact_type == "meeting_series":
-                plans.append(
-                    _WorkIQQueryPlan(
-                        query_name=f"meeting_series:{workstream.id}:{normalized_artifact_id}",
-                        question=search_query,
-                        workstream_id=workstream.id,
-                        exclude_keywords=exclude_keywords,
-                        mcp_tool="calendar_gather",
-                        tool_args={"query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                        allowed_thread_ids=(normalized_artifact_id,),
-                        include_transcripts=True,
-                    )
-                )
-            elif artifact.artifact_type == "email_thread":
-                plans.append(
-                    _WorkIQQueryPlan(
-                        query_name=f"email_thread:{workstream.id}:{normalized_artifact_id}",
-                        question=search_query,
-                        workstream_id=workstream.id,
-                        exclude_keywords=exclude_keywords,
-                        mcp_tool="search_emails",
-                        tool_args={"query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                        allowed_thread_ids=(normalized_artifact_id,),
-                    )
-                )
-            elif artifact.artifact_type == "teams_channel":
-                plans.append(
-                    _WorkIQQueryPlan(
-                        query_name=f"teams_chat:{workstream.id}:{normalized_artifact_id}",
-                        question=search_query,
-                        workstream_id=workstream.id,
-                        exclude_keywords=exclude_keywords,
-                        mcp_tool="teams_chat",
-                        tool_args={"channel": "all", "query": search_query, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                        allowed_thread_ids=(normalized_artifact_id,),
-                    )
-                )
-        # G10/G13 fix: generate an email subject search from email_subject_filters.
-        # email_subject_filters is an explicit, operator-configured email signal source
-        # (distinct from workiq_keywords, which drives general WorkIQ feedback search).
-        # It is suppressed only when precise email_threads are configured for the
-        # workstream — threads target the same email source more precisely, so emitting
-        # a broad subject search alongside them would double-count. Keywords do NOT
-        # suppress it, so a workstream can carry both feedback-search and email coverage.
-        email_subject_filters = signal_sources.email_subject_filters if signal_sources else ()
-        if not email_threads and email_subject_filters:
-            or_joined_filters = " OR ".join(f'"{kw.strip()}"' for kw in email_subject_filters if kw.strip())
-            if or_joined_filters:
-                plans.append(
-                    _WorkIQQueryPlan(
-                        query_name=f"subject_filter:{workstream.id}",
-                        question=f"Search emails about: {or_joined_filters}",
-                        workstream_id=workstream.id,
-                        exclude_keywords=exclude_keywords,
-                        mcp_tool="search_emails",
-                        tool_args={"query": or_joined_filters, "limit": _M365_DISCOVERY_RESULT_LIMIT},
-                    )
-                )
-        if keywords:
-            if legacy_queries:
-                for base_query_name, base_question in legacy_queries.items():
-                    plans.append(
-                        _WorkIQQueryPlan(
-                            query_name=f"{base_query_name}:{workstream.id}",
-                            question=_build_scoped_workiq_question(
-                                workstream_name=workstream.name,
-                                base_question=base_question,
-                                keywords=keywords,
-                                exclude_keywords=exclude_keywords,
-                            ),
-                            workstream_id=workstream.id,
-                            exclude_keywords=exclude_keywords,
-                            discovery_terms=keywords,
-                        )
-                    )
-            else:
-                plans.append(
-                    _WorkIQQueryPlan(
-                        query_name=f"feedback_search:{workstream.id}",
-                        question=_build_scoped_workiq_question(
-                            workstream_name=workstream.name,
-                            base_question=None,
-                            keywords=keywords,
-                            exclude_keywords=exclude_keywords,
-                        ),
-                        workstream_id=workstream.id,
-                        exclude_keywords=exclude_keywords,
-                        discovery_terms=keywords,
-                    )
-                    )
-            continue
-
-        if exploration_terms:
-            if legacy_queries:
-                # Never drop operator-authored workiq_queries: scope each one with the
-                # adaptive exploration terms instead of replacing it with a generic probe.
-                for base_query_name, base_question in legacy_queries.items():
-                    plans.append(
-                        _WorkIQQueryPlan(
-                            query_name=f"{base_query_name}:{workstream.id}",
-                            question=_build_scoped_workiq_question(
-                                workstream_name=workstream.name,
-                                base_question=base_question,
-                                keywords=exploration_terms,
-                                exclude_keywords=exclude_keywords,
-                            ),
-                            workstream_id=workstream.id,
-                            exclude_keywords=exclude_keywords,
-                            discovery_terms=exploration_terms,
-                        )
-                    )
-            else:
-                plans.append(
-                    _WorkIQQueryPlan(
-                        query_name=f"feedback_explore:{workstream.id}",
-                        question=_build_scoped_workiq_question(
-                            workstream_name=workstream.name,
-                            base_question="Find recent decisions, risks, blockers, and stakeholder feedback",
-                            keywords=exploration_terms,
-                            exclude_keywords=exclude_keywords,
-                        ),
-                        workstream_id=workstream.id,
-                        exclude_keywords=exclude_keywords,
-                        discovery_terms=exploration_terms,
-                    )
-                )
-            continue
-
-        fallback_question = legacy_queries.get(workstream.id)
-        if isinstance(fallback_question, str) and fallback_question.strip():
-            plans.append(
-                _WorkIQQueryPlan(
-                    query_name=workstream.id,
-                    question=fallback_question.strip(),
-                    workstream_id=workstream.id,
-                    discovery_terms=(workstream.name,),
-                )
-            )
-
-    if plans:
-        return _apply_structured_workiq_discovery(
-            plans=tuple(plans),
-            program=program,
-            workstreams=workstreams,
-            as_of=as_of,
-        )
-
-    return tuple(
-        _WorkIQQueryPlan(query_name=query_name, question=question)
-        for query_name, question in legacy_queries.items()
-        if isinstance(question, str) and question.strip()
-    )
 
 
-def _build_adaptive_workiq_terms(
-    *,
-    workstream: Workstream,
-    items: tuple[WorkItem, ...],
-    milestones: tuple[Milestone, ...],
-    base_keywords: tuple[str, ...],
-    exclude_keywords: tuple[str, ...],
-    approved_signals: tuple[str, ...],
-    rejected_signals: tuple[str, ...],
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    effective_keywords = _dedupe_workiq_terms(base_keywords)
-    learned_keywords = suggest_keyword_expansions(
-        existing_keywords=effective_keywords,
-        texts=approved_signals,
-        max_suggestions=_ADAPTIVE_WORKIQ_LEARNED_KEYWORD_LIMIT,
-        min_frequency=1,
-    )
-    # Drop structural source-type labels (e.g. "chat"/"mail"/"thread") mined from
-    # artifact display names — they are noise as search keywords, not content.
-    learned_keywords = tuple(
-        kw for kw in learned_keywords if kw.strip().lower() not in _ADAPTIVE_KEYWORD_STOPWORDS
-    )
-    if learned_keywords:
-        effective_keywords = _dedupe_workiq_terms((*effective_keywords, *learned_keywords))
-
-    effective_excludes = _dedupe_workiq_terms(exclude_keywords)
-    learned_excludes = suggest_keyword_expansions(
-        existing_keywords=effective_excludes,
-        texts=rejected_signals,
-        max_suggestions=_ADAPTIVE_WORKIQ_LEARNED_KEYWORD_LIMIT,
-        min_frequency=1,
-    )
-    if learned_excludes:
-        effective_excludes = _dedupe_workiq_terms((*effective_excludes, *learned_excludes))
-
-    exploration_terms = _derive_workiq_exploration_terms(
-        workstream=workstream,
-        items=items,
-        milestones=milestones,
-        existing_keywords=effective_keywords,
-        exclude_keywords=effective_excludes,
-    )
-    return effective_keywords, effective_excludes, exploration_terms
 
 
-def _derive_workiq_exploration_terms(
-    *,
-    workstream: Workstream,
-    items: tuple[WorkItem, ...],
-    milestones: tuple[Milestone, ...],
-    existing_keywords: tuple[str, ...],
-    exclude_keywords: tuple[str, ...],
-) -> tuple[str, ...]:
-    item_titles = tuple(
-        item.title
-        for item in items
-        if item.title.strip() and _resolve_workstream_id(item.area_path, (workstream,)) == workstream.id
-    )
-    title_terms = suggest_keyword_expansions(
-        existing_keywords=existing_keywords,
-        texts=item_titles,
-        max_suggestions=_ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT,
-        min_frequency=1,
-    )
-    terms = list(title_terms)
-    milestone_names = tuple(
-        milestone.name
-        for milestone in milestones
-        if milestone.name.strip() and workstream.id in milestone.linked_workstream_ids
-    )
-    milestone_terms = suggest_keyword_expansions(
-        existing_keywords=(*existing_keywords, *tuple(terms)),
-        texts=milestone_names,
-        max_suggestions=_ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT,
-        min_frequency=1,
-    )
-    for term in milestone_terms:
-        if len(terms) >= _ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT:
-            break
-        terms.append(term)
-    for alias in _workstream_owner_aliases(workstream):
-        if len(terms) >= _ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT:
-            break
-        terms.append(alias)
-    return tuple(
-        term
-        for term in _dedupe_workiq_terms(tuple(terms))
-        if not _workiq_term_is_excluded(term, existing_keywords=existing_keywords, exclude_keywords=exclude_keywords)
-    )[:_ADAPTIVE_WORKIQ_EXPLORATION_TERM_LIMIT]
 
 
-def _workstream_owner_aliases(workstream: Workstream) -> tuple[str, ...]:
-    aliases: list[str] = []
-    for value in (
-        workstream.pm_owner,
-        workstream.eng_owner,
-        workstream.alternate_owner,
-        workstream.accountable_owner,
-        workstream.dri_email,
-        *workstream.aliases,
-    ):
-        alias = _normalize_workiq_alias(value)
-        if alias:
-            aliases.append(alias)
-    return _dedupe_workiq_terms(tuple(aliases))
 
 
-def _normalize_workiq_alias(value: str | None) -> str | None:
-    if value is None:
-        return None
-    text = value.strip().lower()
-    if not text:
-        return None
-    if "@" in text:
-        text = text.split("@", 1)[0].strip()
-    else:
-        text = text.split()[0].strip()
-    return text or None
 
 
-def _dedupe_workiq_terms(terms: tuple[str, ...]) -> tuple[str, ...]:
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for candidate in terms:
-        normalized = " ".join(candidate.split())
-        if not normalized:
-            continue
-        lowered = normalized.lower()
-        if lowered in seen:
-            continue
-        seen.add(lowered)
-        deduped.append(normalized)
-    return tuple(deduped)
 
 
-def _workiq_term_is_excluded(
-    term: str,
-    *,
-    existing_keywords: tuple[str, ...],
-    exclude_keywords: tuple[str, ...],
-) -> bool:
-    normalized = term.strip().lower()
-    if not normalized:
-        return True
-    existing = {keyword.strip().lower() for keyword in existing_keywords if keyword.strip()}
-    excluded = {keyword.strip().lower() for keyword in exclude_keywords if keyword.strip()}
-    return normalized in existing or normalized in excluded
 
 
-def _load_discovery_milestones(program_id: str, *, programs_root: Path) -> tuple[Milestone, ...]:
-    try:
-        # INV-SG-10: migrated readers must read current state via the Program Fact
-        # Store, not the raw milestone-engine loader. Names feed adaptive discovery.
-        return load_current_milestones(program_id, programs_root=programs_root)
-    except (ConfigError, OSError, TypeError, ValueError):
-        return ()
 
 
-def _build_adaptive_workiq_state(
-    *,
-    program_id: str,
-    programs_root: Path,
-    workstreams: tuple[Workstream, ...],
-    items: tuple[WorkItem, ...],
-    milestones: tuple[Milestone, ...],
-    registry_artifacts: tuple[M365RegistryArtifact, ...],
-    feedback_events: tuple[Any, ...],
-    as_of: datetime | None,
-) -> dict[str, Any]:
-    approved_signals_by_workstream = build_m365_corpus_texts_by_workstream(
-        workstreams=workstreams,
-        registry_artifacts=registry_artifacts,
-        feedback_events=feedback_events,
-        approved_signals=load_approved_m365_corpus_signals(program_id, as_of=as_of or datetime.now(timezone.utc), programs_root=programs_root),
-        as_of=as_of,
-    )
-    rejected_signals_by_workstream = build_m365_rejected_texts_by_workstream(
-        workstreams=workstreams,
-        registry_artifacts=registry_artifacts,
-        feedback_events=feedback_events,
-        as_of=as_of,
-    )
-    source_yield_by_workstream = _load_workstream_source_yield_state(
-        program_id=program_id,
-        programs_root=programs_root,
-        workstreams=workstreams,
-    )
-
-    profiles: dict[str, dict[str, Any]] = {}
-    for workstream in workstreams:
-        signal_sources = workstream.signal_sources
-        base_keywords = signal_sources.workiq_keywords if signal_sources is not None else ()
-        exclude_keywords = signal_sources.workiq_exclude_keywords if signal_sources is not None else ()
-        if not base_keywords:
-            base_keywords = _registry_keywords_for_workstream(
-                workstream.id,
-                registry_artifacts,
-                feedback_events=feedback_events,
-                as_of=as_of,
-            )
-        effective_keywords, effective_excludes, exploration_terms = _build_adaptive_workiq_terms(
-            workstream=workstream,
-            items=items,
-            milestones=milestones,
-            base_keywords=base_keywords,
-            exclude_keywords=exclude_keywords,
-            approved_signals=approved_signals_by_workstream.get(workstream.id, ()),
-            rejected_signals=rejected_signals_by_workstream.get(workstream.id, ()),
-        )
-        source_yield = source_yield_by_workstream.get(workstream.id, {"active_source_count": 0, "yield_total_last_3": 0, "top_sources": []})
-        profiles[workstream.id] = {
-            "effective_keywords": list(effective_keywords),
-            "effective_excludes": list(effective_excludes),
-            "exploration_terms": list(exploration_terms),
-            "approved_signal_count": len(approved_signals_by_workstream.get(workstream.id, ())),
-            "rejected_signal_count": len(rejected_signals_by_workstream.get(workstream.id, ())),
-            "active_source_count": int(source_yield["active_source_count"]),
-            "yield_total_last_3": int(source_yield["yield_total_last_3"]),
-            "top_sources": list(source_yield["top_sources"]),
-        }
-    return {
-        "workstream_count": len(profiles),
-        "workstreams": profiles,
-    }
 
 
-def _load_workstream_source_yield_state(
-    *,
-    program_id: str,
-    programs_root: Path,
-    workstreams: tuple[Workstream, ...],
-) -> dict[str, dict[str, Any]]:
-    db_path = resolve_channel_registry_path_for_read(program_id, programs_root=programs_root)
-    if not db_path.exists():
-        return {}
-    store = ChannelRegistryStore(db_path, program_id, ensure_schema=False)
-    snapshots: dict[str, dict[str, Any]] = {}
-    for workstream in workstreams:
-        sources: list[dict[str, Any]] = []
-        for channel in store.registered_channels():
-            for registration in store.active_registrations(channel, workstream_id=workstream.id):
-                yield_total = sum(registration.signal_yield_last_3)
-                sources.append(
-                    {
-                        "channel": registration.channel,
-                        "ref_kind": registration.ref_kind,
-                        "ref_id": registration.ref_id,
-                        "ref_title": registration.ref_title,
-                        "signal_yield_last_3": list(registration.signal_yield_last_3),
-                        "yield_total_last_3": yield_total,
-                    }
-                )
-        sources.sort(
-            key=lambda entry: (
-                -int(entry["yield_total_last_3"]),
-                -int((entry["signal_yield_last_3"] or [0])[0]),
-                str(entry["ref_title"] or entry["ref_id"]),
-            )
-        )
-        snapshots[workstream.id] = {
-            "active_source_count": len(sources),
-            "yield_total_last_3": sum(int(entry["yield_total_last_3"]) for entry in sources),
-            "top_sources": sources[:3],
-        }
-    return snapshots
 
 
-def _build_m365_artifact_search_query(
-    *,
-    display_name: str,
-    artifact_id: str,
-    keywords: tuple[str, ...],
-) -> str:
-    terms: list[str] = []
-    seen: set[str] = set()
-    for candidate in (display_name, artifact_id, *keywords):
-        normalized = candidate.strip()
-        if not normalized:
-            continue
-        lowered = normalized.lower()
-        if lowered in seen:
-            continue
-        seen.add(lowered)
-        terms.append(f'"{normalized}"' if " " in normalized else normalized)
-    return " OR ".join(terms[:12])
 
 
-def _registry_keywords_for_workstream(
-    workstream_id: str,
-    registry_artifacts: tuple[M365RegistryArtifact, ...],
-    *,
-    feedback_events: tuple[Any, ...] = (),
-    as_of: datetime | None = None,
-) -> tuple[str, ...]:
-    return _core_registry_keywords_for_workstream(
-        workstream_id,
-        registry_artifacts,
-        feedback_events=feedback_events,
-        as_of=as_of,
-    )
 
 
-def _targeted_registry_artifacts_for_workstream(
-    *,
-    workstream_id: str,
-    registry_artifacts: tuple[M365RegistryArtifact, ...],
-    configured_artifact_ids: set[str],
-    feedback_events: tuple[Any, ...] = (),
-    as_of: datetime | None = None,
-) -> tuple[M365RegistryArtifact, ...]:
-    targeted_artifacts: list[M365RegistryArtifact] = []
-    seen_ids: set[str] = set()
-    for artifact in registry_artifacts:
-        if artifact.inferred_workstream != workstream_id:
-            continue
-        if not artifact.pm_confirmed and not _artifact_meets_auto_promotion_confidence_gate(artifact):
-            continue
-        if "recent_rejection" in describe_current_m365_registry_promotion_blockers(
-            artifact,
-            feedback_events=feedback_events,
-            as_of=as_of,
-        ):
-            continue
-        normalized_artifact_id = normalize_thread_id(artifact.series_id or artifact.thread_id)
-        if normalized_artifact_id is None:
-            continue
-        if normalized_artifact_id in configured_artifact_ids or normalized_artifact_id in seen_ids:
-            continue
-        if artifact.artifact_type not in {"meeting_series", "email_thread", "teams_channel"}:
-            continue
-        seen_ids.add(normalized_artifact_id)
-        targeted_artifacts.append(artifact)
-    return tuple(targeted_artifacts)
 
 
-def _build_scoped_workiq_question(
-    *,
-    workstream_name: str,
-    base_question: str | None,
-    keywords: tuple[str, ...],
-    exclude_keywords: tuple[str, ...],
-) -> str:
-    kw_string = ", ".join(keyword for keyword in keywords if keyword.strip())
-    exclude_suffix = f" Exclude: {', '.join(exclude_keywords)}." if exclude_keywords else ""
-    if base_question is not None and base_question.strip():
-        return f"{base_question.strip()}. Focus on {workstream_name}. Keywords: {kw_string}.{exclude_suffix}".strip()
-    return f"What is the latest status on {workstream_name}? Focus on: {kw_string}.{exclude_suffix}".strip()
 
 
 def _signals_from_workiq_payload(

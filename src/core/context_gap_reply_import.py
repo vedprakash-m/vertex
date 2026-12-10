@@ -27,7 +27,7 @@ from pathlib import Path
 import yaml
 
 from src.core.context_gap_reply import ParsedReply
-from src.core.context_gap_solicitation import validate_solicitation_draft
+from src.core.context_gap_solicitation import ContextGapSolicitationError, validate_solicitation_draft
 from src.core.edition_resolver import PROGRAMS_ROOT, get_nudge_paths
 from src.core.context_gap_store import (
     ContextGapRecord,
@@ -202,6 +202,8 @@ def import_context_gap_reply(
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
         if isinstance(error, ContextGapReplyImportError):
             raise
+        if isinstance(error, ContextGapSolicitationError):
+            raise ContextGapReplyImportError(str(error)) from error
         raise ContextGapReplyImportError(f"Reply intake unavailable ({type(error).__name__}).") from error
 
 

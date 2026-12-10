@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from random import Random
@@ -17,6 +17,7 @@ from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 
 _MIN_HISTORY_ENTRIES = 4
 _DEFAULT_SLIP_THRESHOLD_DAYS = 5
+_MAX_SLIP_PROBABILITY = 0.95
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +111,7 @@ def forecast_etas(
     window_days: int = 90,
     as_of: date | None = None,
 ) -> dict[int, ETAForecast]:
-    reference_date = as_of or datetime.now().date()
+    reference_date = as_of or datetime.now(timezone.utc).date()
     pattern_map_lists: dict[int, list[DriftPattern]] = {}
     for pattern in drift_patterns:
         pattern_map_lists.setdefault(pattern.work_item_id, []).append(pattern)
@@ -297,12 +298,12 @@ def _trajectory_probability(
     pattern_penalty: float,
 ) -> tuple[float, Confidence]:
     if prior_slips <= 0:
-        return (min(1.0, base_probability + pattern_penalty), Confidence.HIGH)
+        return (min(_MAX_SLIP_PROBABILITY, base_probability + pattern_penalty), Confidence.HIGH)
     if prior_slips == 1:
-        return (min(1.0, base_probability + 0.2 + pattern_penalty), Confidence.MEDIUM)
+        return (min(_MAX_SLIP_PROBABILITY, base_probability + 0.2 + pattern_penalty), Confidence.MEDIUM)
     if prior_slips == 2:
-        return (min(1.0, base_probability + 0.4 + pattern_penalty), Confidence.LOW)
-    return (max(0.8, min(1.0, base_probability + pattern_penalty)), Confidence.LOW)
+        return (min(_MAX_SLIP_PROBABILITY, base_probability + 0.4 + pattern_penalty), Confidence.LOW)
+    return (max(0.8, min(_MAX_SLIP_PROBABILITY, base_probability + pattern_penalty)), Confidence.LOW)
 
 
 def _predicted_slip_days(prior_slips: int, slip_probability: float) -> int:
@@ -312,7 +313,7 @@ def _predicted_slip_days(prior_slips: int, slip_probability: float) -> int:
 
 
 def _apply_calibration_adjustment(slip_probability: float, adjustment: float) -> float:
-    return min(0.95, max(0.0, round(slip_probability + adjustment, 2)))
+    return min(_MAX_SLIP_PROBABILITY, max(0.0, round(slip_probability + adjustment, 2)))
 
 
 def _forecast_percentiles(

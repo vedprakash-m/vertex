@@ -10,7 +10,6 @@ from typing import Any, cast
 import pytest
 
 from src.commands.confirm_stages import post_confirm_artifacts as artifacts_module
-from src.core.config_loader import EditorialRules
 from src.core.edition_resolver import get_program_output_dir
 from src.core.exceptions import ConfigError
 from src.core.models import ReportData
@@ -132,52 +131,6 @@ def test_record_review_tracking_warns_on_unknown_reviewed_section_id(tmp_path: P
     assert summary is None
     assert warning is not None
     assert "unknown section ids: ws:fabricated" in warning
-
-
-def test_record_learning_distillation_writes_outputs(monkeypatch, tmp_path: Path) -> None:
-    programs_root = tmp_path / "programs"
-    issue_dir = _edition_output(programs_root) / "issue_001"
-    issue_dir.mkdir(parents=True)
-    (issue_dir / "issue_001.review_tracking.json").write_text("{}", encoding="utf-8")
-
-    class _FakeDistiller:
-        def distill(self, *, editorial_rules, tracking_reports, program_id, programs_root):
-            del editorial_rules, tracking_reports, programs_root
-            assert program_id == PROGRAM_ID
-            return {"proposal_count": 1}
-
-    monkeypatch.setattr(artifacts_module, "load_tracking_reports", lambda root: ({"issue_number": 1},))
-    monkeypatch.setattr(
-        artifacts_module,
-        "resolve_edition",
-        lambda *_args, **_kwargs: SimpleNamespace(program=SimpleNamespace(id=PROGRAM_ID)),
-    )
-    monkeypatch.setattr(artifacts_module, "build_default_learning_distiller", lambda *, trace_context: _FakeDistiller())
-    monkeypatch.setattr(artifacts_module, "render_learning_markdown", lambda distillation: f"md:{distillation['proposal_count']}")
-    monkeypatch.setattr(artifacts_module, "render_learning_summary", lambda distillation: "summary")
-
-    def _write_text(path: Path, content: str) -> Path:
-        path.write_text(content, encoding="utf-8")
-        return path
-
-    def _write_json(path: Path, payload: object) -> Path:
-        path.write_text(json.dumps(payload), encoding="utf-8")
-        return path
-
-    monkeypatch.setattr(artifacts_module, "_write_output_text", _write_text)
-    monkeypatch.setattr(artifacts_module, "_write_output_json", _write_json)
-
-    md_path, json_path, summary, warning = artifacts_module.record_learning_distillation(
-        edition_name=EDITION,
-        issue_number=1,
-        editorial_rules=cast(EditorialRules, SimpleNamespace()),
-        programs_root=programs_root,
-    )
-
-    assert md_path is not None and md_path.exists()
-    assert json_path is not None and json_path.exists()
-    assert summary == "summary"
-    assert warning is None
 
 
 @pytest.mark.parametrize("selected", [False, True])

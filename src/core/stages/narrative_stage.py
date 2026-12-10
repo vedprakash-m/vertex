@@ -6,8 +6,9 @@ from src.core.continuation_contract import build_bridge_section_roster_ids
 from src.core.exceptions import ConfigError
 from src.core.jinja_filters import build_anchor
 from src.core.models import EditionType
-from src.core.narrative_store import REMOVED_SECTION_MARKER, build_workstream_narrative_history, load_narrative_seeding_state, load_narratives, merge_narratives
+from src.core.narrative_store import REMOVED_SECTION_MARKER, build_workstream_narrative_history, get_narratives_dir, inject_narrative_placeholders, load_narrative_seeding_state, load_narratives, merge_narratives
 from src.core.narrative_store import narrative_seeding_disabled
+from src.core.narrative_store import preview_narratives_from_prior
 from src.core.narrative_store import seed_narratives_from_prior
 from src.core.narrative_store import sync_published_baseline_to_target
 from src.core.pipeline import StageContext
@@ -107,32 +108,45 @@ class NarrativeStage:
         )
         valid_seed_filenames = _build_valid_seed_filenames(ctx, continuity_chapters, narrative_templates)
         removed_section_ids = set(ctx.overrides_document.removed_sections)
+        previewed_narratives: dict[str, str] = {}
         if (
             ctx.trusted_baseline_issue_number is not None
             and not ctx.no_seed
             and not seeding_disabled
         ):
-            seed_narratives_from_prior(
-                ctx.edition_name,
-                target_issue_number=ctx.resolved_issue_number,
-                source_issue_number=ctx.trusted_baseline_issue_number,
-                valid_filenames=valid_seed_filenames,
-                removed_section_ids=removed_section_ids,
-                reports_root=ctx.reports_root,
-                archive_root=ctx.archive_root,
-                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
-            )
-            if ctx.resolved_issue_number == ctx.trusted_baseline_issue_number + 1:
-                sync_published_baseline_to_target(
+            if ctx.dry_run:
+                previewed_narratives = preview_narratives_from_prior(
                     ctx.edition_name,
                     target_issue_number=ctx.resolved_issue_number,
                     source_issue_number=ctx.trusted_baseline_issue_number,
-                    reports_root=ctx.reports_root,
-                    archive_root=ctx.archive_root,
                     valid_filenames=valid_seed_filenames,
                     removed_section_ids=removed_section_ids,
+                    reports_root=ctx.reports_root,
+                    archive_root=ctx.archive_root,
                     programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
                 )
+            else:
+                seed_narratives_from_prior(
+                    ctx.edition_name,
+                    target_issue_number=ctx.resolved_issue_number,
+                    source_issue_number=ctx.trusted_baseline_issue_number,
+                    valid_filenames=valid_seed_filenames,
+                    removed_section_ids=removed_section_ids,
+                    reports_root=ctx.reports_root,
+                    archive_root=ctx.archive_root,
+                    programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                )
+                if ctx.resolved_issue_number == ctx.trusted_baseline_issue_number + 1:
+                    sync_published_baseline_to_target(
+                        ctx.edition_name,
+                        target_issue_number=ctx.resolved_issue_number,
+                        source_issue_number=ctx.trusted_baseline_issue_number,
+                        reports_root=ctx.reports_root,
+                        archive_root=ctx.archive_root,
+                        valid_filenames=valid_seed_filenames,
+                        removed_section_ids=removed_section_ids,
+                        programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+                    )
         existing_narratives = load_narratives(
             ctx.edition_name,
             ctx.resolved_issue_number,
@@ -159,19 +173,37 @@ class NarrativeStage:
                     and name.removeprefix("ws_").removesuffix(".md") not in set(ctx.overrides_document.removed_sections)
                 }
             )
-        narratives_dir = merge_narratives(
-            ctx.edition_name,
-            ctx.resolved_issue_number,
-            templates=narrative_templates,
-            reports_root=ctx.reports_root,
-            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
-        )
-        loaded_narratives = load_narratives(
-            ctx.edition_name,
-            ctx.resolved_issue_number,
-            reports_root=ctx.reports_root,
-            programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
-        )
+        if ctx.dry_run:
+            narratives_dir = get_narratives_dir(
+                ctx.edition_name,
+                ctx.resolved_issue_number,
+                ctx.reports_root,
+                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            )
+            loaded_narratives = dict(narrative_templates)
+            loaded_narratives.update(previewed_narratives)
+            loaded_narratives.update(existing_narratives)
+            loaded_narratives = inject_narrative_placeholders(
+                ctx.edition_name,
+                ctx.resolved_issue_number,
+                loaded_narratives,
+                reports_root=ctx.reports_root,
+                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            )
+        else:
+            narratives_dir = merge_narratives(
+                ctx.edition_name,
+                ctx.resolved_issue_number,
+                templates=narrative_templates,
+                reports_root=ctx.reports_root,
+                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            )
+            loaded_narratives = load_narratives(
+                ctx.edition_name,
+                ctx.resolved_issue_number,
+                reports_root=ctx.reports_root,
+                programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            )
         loaded_exec_summary_text = loaded_narratives.get("exec_summary.md", "").strip()
         exec_summary_text = loaded_exec_summary_text or ctx.default_exec_summary
 

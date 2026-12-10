@@ -50,8 +50,8 @@ def context_diff(
 
     if between_start is not None and between_end is not None:
         from src.core.context_snapshot_store import load_context_snapshot
-        start_snap = load_context_snapshot(program_id, edition, between_start, archive_root=resolved_programs_root)
-        end_snap = load_context_snapshot(program_id, edition, between_end, archive_root=resolved_programs_root)
+        start_snap = load_context_snapshot(program_id, edition, between_start, programs_root=resolved_programs_root)
+        end_snap = load_context_snapshot(program_id, edition, between_end, programs_root=resolved_programs_root)
         if start_snap is None:
             raise typer.BadParameter(f"No context snapshot found for issue {between_start}.")
         if end_snap is None:
@@ -66,7 +66,7 @@ def context_diff(
     elif since_issue is not None:
         from src.core.context_snapshot_store import load_context_snapshot
         from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
-        snap = load_context_snapshot(program_id, edition, since_issue, archive_root=resolved_programs_root)
+        snap = load_context_snapshot(program_id, edition, since_issue, programs_root=resolved_programs_root)
         if snap is not None:
             since_dt = snap.confirmed_at
         else:

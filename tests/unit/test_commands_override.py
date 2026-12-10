@@ -62,7 +62,15 @@ def test_override_cli_updates_single_dimension_and_creates_backup(monkeypatch, r
     assert result.exit_code == 0, result.stdout
     assert "Evidence:" in result.stdout
     assert "Prior confirmed risk:" in result.stdout
-    assert overrides_path.with_suffix(overrides_path.suffix + ".bak").exists()
+    assert (
+        tmp_path
+        / "programs"
+        / "acme"
+        / "runtime"
+        / "backups"
+        / "overrides"
+        / f"{overrides_path.name}.bak"
+    ).exists()
     assert updated is not None
     deployment = next(
         dimension

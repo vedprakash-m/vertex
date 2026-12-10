@@ -13,7 +13,9 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands.report import generate_report_draft
-from src.core.archive_store import write_confirmed_issue
+from src.commands.report_review import _ensure_review_status
+from src.core.draft_artifact_store import load_draft_state
+from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.models import RiskLevel
 from src.core.quality_gates import QualityGateReport
 from src.core.narrative_store import get_narratives_dir
@@ -174,9 +176,38 @@ def _prepare_publishable_overrides(
     edition_name: str = EDITION_NAME,
 ) -> None:
     del archive_root, output_root
-    overrides_path = get_overrides_path(edition_name, reports_root, issue_number=issue_number)
-    narratives_dir = get_narratives_dir(edition_name, issue_number, reports_root)
+    programs_root = reports_root.parent / "programs"
+    overrides_path = get_overrides_path(
+        edition_name,
+        reports_root,
+        issue_number=issue_number,
+        programs_root=programs_root,
+    )
+    narratives_dir = get_narratives_dir(
+        edition_name,
+        issue_number,
+        reports_root,
+        programs_root=programs_root,
+    )
 
+    if not overrides_path.exists():
+        draft_state = load_draft_state(
+            edition_name,
+            issue_number=issue_number,
+            programs_root=programs_root,
+        )
+        overrides_path.parent.mkdir(parents=True, exist_ok=True)
+        overrides_path.write_text(
+            yaml.safe_dump(
+                {
+                    "issue_number": issue_number,
+                    "scorecards": draft_state.get("override_snapshot", {}),
+                },
+                sort_keys=False,
+                allow_unicode=True,
+            ),
+            encoding="utf-8",
+        )
     overrides_payload = yaml.safe_load(overrides_path.read_text(encoding="utf-8"))
     overrides_payload["decision_strip_ack"] = {
         "no_leadership_ask": True,
@@ -188,6 +219,12 @@ def _prepare_publishable_overrides(
 
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
+    draft_state = load_draft_state(
+        edition_name,
+        issue_number=issue_number,
+        programs_root=programs_root,
+    )
+    narratives_dir.mkdir(parents=True, exist_ok=True)
     for narrative_path in narratives_dir.glob("ws_*.md"):
         narrative_path.write_text(
             "Execution is tracking to plan this week. No new leadership decision is required today.",
@@ -201,6 +238,15 @@ def _prepare_publishable_overrides(
     (narratives_dir / "exec_summary.md").write_text(
         "The release remains conditional. Deployment parity and service performance remain the next leadership decisions.",
         encoding="utf-8",
+    )
+    _ensure_review_status(
+        edition_name,
+        issue_number,
+        tuple(draft_state.get("workstream_blurbs", {})),
+        set(),
+        reports_root,
+        programs_root=programs_root,
+        persist=True,
     )
 
 
@@ -490,7 +536,7 @@ def test_issue_077_operating_loop_writes_artifacts_and_confirms(
         input="y\n",
     )
 
-    assert confirm_result.exit_code == 0
+    assert confirm_result.exit_code == 0, confirm_result.output
     assert "Confirmed issue 077 for acme_weekly." in confirm_result.stdout
     edition_archive_root = get_archive_root(edition_name, archive_root)
     assert (edition_archive_root / "snapshots" / "issue_077.snapshot.json").exists()

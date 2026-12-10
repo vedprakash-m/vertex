@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from types import SimpleNamespace
 
 import pytest
 
-from src.ai.synthesizer import PROMPT_VERSION, SynthesizerError, WorkstreamSynthesizer
+from src.ai.synthesizer import (
+    PROMPT_VERSION,
+    SynthesizerError,
+    WorkstreamSynthesizer,
+    _synthesis_grounding,
+)
 from src.core.models import Confidence, RiskLevel
 from src.core.models_v2 import Contradiction, ContradictionPacket, DataSourceType, Program, ResolvedContradiction, Workstream
 
@@ -39,13 +45,13 @@ def test_workstream_synthesizer_parses_structured_json(tmp_path) -> None:
     client = _FakeAIClient(
         json.dumps(
             {
-                "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+                "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
                 "proposed_risk": "high",
                 "confidence": "medium",
-                "key_findings": ["Target date slipped again."],
+                "key_findings": ["Target date slipped again [#1234]."],
                 "evidence_refs": ["sig-1", "sig-2"],
-                "open_questions": ["Who owns the final validation sign-off?"],
-                "recommended_actions": ["Lock the next validation checkpoint and owner."],
+                "open_questions": ["Who owns the final validation sign-off [#1234]?"],
+                "recommended_actions": ["Lock the next validation checkpoint and owner [#1234]."],
             }
         )
     )
@@ -81,10 +87,10 @@ def test_workstream_synthesizer_rejects_invalid_proposed_risk(tmp_path) -> None:
     client = _FakeAIClient(
         json.dumps(
             {
-                "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+                "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
                 "proposed_risk": "urgent",
                 "confidence": "medium",
-                "key_findings": ["Target date slipped again."],
+                "key_findings": ["Target date slipped again [#1234]."],
                 "evidence_refs": ["sig-1"],
                 "open_questions": [],
                 "recommended_actions": [],
@@ -106,10 +112,10 @@ def test_workstream_synthesizer_rejects_invalid_confidence(tmp_path) -> None:
     client = _FakeAIClient(
         json.dumps(
             {
-                "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+                "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
                 "proposed_risk": "high",
                 "confidence": "certain",
-                "key_findings": ["Target date slipped again."],
+                "key_findings": ["Target date slipped again [#1234]."],
                 "evidence_refs": ["sig-1"],
                 "open_questions": [],
                 "recommended_actions": [],
@@ -131,10 +137,10 @@ def test_workstream_synthesizer_rejects_blank_evidence_ref_entry(tmp_path) -> No
     client = _FakeAIClient(
         json.dumps(
             {
-                "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+                "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
                 "proposed_risk": "high",
                 "confidence": "medium",
-                "key_findings": ["Target date slipped again."],
+                "key_findings": ["Target date slipped again [#1234]."],
                 "evidence_refs": ["sig-1", "   "],
                 "open_questions": [],
                 "recommended_actions": [],
@@ -156,10 +162,10 @@ def test_workstream_synthesizer_rejects_unknown_evidence_ref(tmp_path) -> None:
     client = _FakeAIClient(
         json.dumps(
             {
-                "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+                "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
                 "proposed_risk": "high",
                 "confidence": "medium",
-                "key_findings": ["Target date slipped again."],
+                "key_findings": ["Target date slipped again [#1234]."],
                 "evidence_refs": ["sig-2"],
                 "open_questions": [],
                 "recommended_actions": [],
@@ -184,10 +190,10 @@ def test_workstream_synthesizer_rejects_missing_required_list_fields(tmp_path) -
         payload = {
             key: value
             for key, value in {
-                "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+                "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
                 "proposed_risk": "high",
                 "confidence": "medium",
-                "key_findings": ["Target date slipped again."],
+                "key_findings": ["Target date slipped again [#1234]."],
                 "evidence_refs": ["sig-1"],
                 "open_questions": [],
                 "recommended_actions": [],
@@ -211,10 +217,10 @@ def test_workstream_synthesizer_rejects_null_required_list_fields(tmp_path) -> N
 
     for field_name in null_fields:
         payload = {
-            "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+            "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
             "proposed_risk": "high",
             "confidence": "medium",
-            "key_findings": ["Target date slipped again."],
+            "key_findings": ["Target date slipped again [#1234]."],
             "evidence_refs": ["sig-1"],
             "open_questions": [],
             "recommended_actions": [],
@@ -236,10 +242,10 @@ def test_workstream_synthesizer_includes_contradictions_in_prompt(tmp_path) -> N
     client = _FakeAIClient(
         json.dumps(
             {
-                "overall_assessment": "Networking remains the gating lane because source disagreement is unresolved.",
+                "overall_assessment": "Networking remains the gating lane because source disagreement is unresolved [#1234].",
                 "proposed_risk": "high",
                 "confidence": "medium",
-                "key_findings": ["Claim and ADO dates still disagree."],
+                "key_findings": ["Claim and ADO dates still disagree [#1234]."],
                 "evidence_refs": ["sig-1"],
                 "open_questions": [],
                 "recommended_actions": [],
@@ -284,6 +290,56 @@ def test_workstream_synthesizer_includes_contradictions_in_prompt(tmp_path) -> N
     assert "- WI:1234 | journal vs ado | target_date | Claim says 2026-05-17 while ADO shows 2026-05-12. | recommended=workiq (high)" in client.last_system
 
 
+def test_synthesis_grounding_keeps_ado_refs_from_all_prompt_evidence() -> None:
+    grounding = _synthesis_grounding(
+        signals=(),
+        drift_patterns=(
+            SimpleNamespace(
+                work_item_id=401,
+                detail="The target date slipped again.",
+            ),
+        ),
+        open_risks=(
+            SimpleNamespace(
+                title="Vendor delay",
+                description="Delivery risk remains open.",
+                linked_work_item_ids=(101,),
+                entity_refs=("ADO#102",),
+                source_signal_ids=("WI:103",),
+            ),
+        ),
+        open_actions=(
+            SimpleNamespace(
+                linked_work_item_ids=(201,),
+                source_signal_id="WI:202",
+                text="Close the validation gap.",
+            ),
+        ),
+        contradictions=(
+            SimpleNamespace(
+                work_item_id=301,
+                contradictions=(
+                    SimpleNamespace(
+                        evidence_refs=("ADO-302",),
+                        summary="The target dates disagree.",
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    assert {item.id for item in grounding} == {
+        101,
+        102,
+        103,
+        201,
+        202,
+        301,
+        302,
+        401,
+    }
+
+
 def _program() -> Program:
     return Program(
         schema_version="2.0",
@@ -316,10 +372,10 @@ def _signal(signal_id: str, *, text: str = "Servicing validation moved to 2026-0
 
 _VALID_PAYLOAD_TEXT = json.dumps(
     {
-        "overall_assessment": "Networking remains the gating lane until the servicing validation closes.",
+        "overall_assessment": "Networking remains the gating lane until the servicing validation closes [#1234].",
         "proposed_risk": "high",
         "confidence": "medium",
-        "key_findings": ["Target date slipped again."],
+        "key_findings": ["Target date slipped again [#1234]."],
         "evidence_refs": ["sig-1"],
         "open_questions": [],
         "recommended_actions": [],
@@ -408,14 +464,15 @@ def test_workstream_synthesizer_oversized_request_discarded_before_calling_the_p
     # payload before ever invoking the frontier provider (avoids paying for
     # a call the schema gateway will discard anyway).
     client = _FakeAIClient(_VALID_PAYLOAD_TEXT)
+    # Keep each Signal valid; exceed the gateway's 1000-item array bound.
+    signals = tuple(_signal(f"sig-{index}", text="x") for index in range(1001))
 
     with pytest.raises(SynthesizerError, match="AISchemaGateway rejected the outbound request"):
         WorkstreamSynthesizer(client=client).generate(
             program=_program(),
             workstream=_workstream(),
-            signals=(_signal("sig-1", text="x" * 200_001),),
+            signals=signals,
             drift_patterns=(),
             programs_root=tmp_path,
         )
-
     assert client.calls == 0

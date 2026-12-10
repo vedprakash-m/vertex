@@ -50,6 +50,23 @@ from src.core.operation_capabilities import (
     semantic_effect_key,
 )
 from src.m365.ado_writer import ADOWriter, _build_create_task_patch
+from tests.support.ado_approval_fixture import admit_ado_create_manifest
+
+
+@pytest.fixture(autouse=True)
+def _qualify_create_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = ADOWriter.apply_manifest
+
+    def apply_manifest(writer, manifest_path, *, applied_at=None):
+        admit_ado_create_manifest(
+            manifest_path,
+            client=writer._client,
+            programs_root=writer._programs_root,
+            now=applied_at,
+        )
+        return original(writer, manifest_path, applied_at=applied_at)
+
+    monkeypatch.setattr(ADOWriter, "apply_manifest", apply_manifest)
 
 
 class _FakeADOBackend:
@@ -155,7 +172,11 @@ class _LossyMutationSession:
             "id": work_item_id,
             "rev": 1,
             "intent_id": marker,
-            "approval_id": "approval-1",
+            "approval_id": (
+                "approval-1"
+                if marker == "fixed-intent-abc123"
+                else f"approval:{marker}"
+            ),
             "provider": "ado",
             "provider_tenant_id": "contoso",
             "provider_project": "One",
@@ -256,6 +277,7 @@ def _rebind_task_authorization(task: dict, intent_id: str) -> dict:
         for item in _build_create_task_patch({**rebound, "tags": marker})
     }
     effect["intent_id"] = intent_id
+    effect["approval_id"] = f"approval:{intent_id}"
     effect["desired_value"] = desired
     rebound["authorized_effect"] = effect
     return rebound
@@ -1026,7 +1048,6 @@ def test_ado_apply_cli_warns_on_original_apply_and_retained_replay(tmp_path, mon
         ),
     )
     monkeypatch.setattr(ado_command, "PROGRAMS_ROOT", programs_root)
-    monkeypatch.setattr(ado_command, "_batch_approval_rule_for_action_type", lambda *args, **kwargs: None)
     monkeypatch.setattr(ado_command.gather_command_helpers, "_load_program_context", lambda *args: (program, ()))
     monkeypatch.setattr(ado_command, "_build_ado_client", lambda _: client)
     monkeypatch.setattr(logging.getLogger(), "handlers", [])
@@ -1034,10 +1055,10 @@ def test_ado_apply_cli_warns_on_original_apply_and_retained_replay(tmp_path, mon
     monkeypatch.setattr(logger, "handlers", [])
     monkeypatch.setattr(logger, "propagate", True)
     runner = CliRunner()
-    arguments = ["ado", "apply", "--proposal", str(manifest_path), "--yes"]
+    arguments = ["ado", "apply", "--proposal", str(manifest_path)]
 
     for _ in range(2):
-        result = runner.invoke(app, arguments)
+        result = runner.invoke(app, arguments, input="y\n")
         assert result.exit_code == 0, result.output
         assert "1 applied" in result.stdout
         assert _ASSOCIATION_WARNING in result.stderr

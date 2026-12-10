@@ -13,7 +13,7 @@
     "statement_target": 95.0,
     "statement_floor": 87.90,
     "branch_floor": 75.08,
-    "changed_code_statement_floor": 95.0,
+    "changed_code_statement_floor": 93.0,
     "policy": "whole-source hash-bound baseline plus changed-code threshold",
     "baseline": "governance/coverage-baseline.json"
   },

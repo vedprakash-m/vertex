@@ -1063,7 +1063,7 @@ def test_qg_dm_5_warns_when_gather_heartbeat_is_stale_without_gap_record(tmp_pat
 
 def test_qg_dm_7_warns_when_unresolved_material_fact_conflicts_exist(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
-    ProgramFactStore("acme", db_root=programs_root.parent).append_fact(
+    ProgramFactStore("acme", db_root=programs_root.parent / "vertex-db").append_fact(
         ProgramFactInput(
             fact_type="fact.conflict",
             natural_key="conflict:commitment:1",

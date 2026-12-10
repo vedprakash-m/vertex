@@ -106,25 +106,25 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="Track C (closed 2026-07-08): report_lookback's assumption lifecycle now routes through sor_gated_family_load(family=\"judgment\", ...)",
         path="src/commands/report_lookback.py",
-        line=968,
+        line=985,
         must_contain='family="judgment"',
     ),
     Citation(
         claim="Track A (closed 2026-07-07): bridge-disabled early return now gated by _ledger_fact_bridge_enabled, with a reactive warning added alongside it",
         path="src/commands/ledger.py",
-        line=2326,
+        line=2333,
         must_contain="_ledger_fact_bridge_enabled",
     ),
     Citation(
         claim="Track A (closed 2026-07-07): PASSTHROUGH branch now logs at debug (previously a bare silent return, per PS-2's v1.1 addition)",
         path="src/commands/ledger.py",
-        line=2347,
+        line=2354,
         must_contain='"bridge: event type %r is PASSTHROUGH',
     ),
     Citation(
         claim="Track A (closed 2026-07-07): bridge except-Exception handler (logs ERROR, now also records to bridge_failures.jsonl for the backlog doctor check)",
         path="src/commands/ledger.py",
-        line=2395,
+        line=2402,
         must_contain="except Exception as exc:",
     ),
     Citation(
@@ -154,19 +154,19 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-6: digest.j2 deprecation shim with 2026-12-31 sunset",
         path="src/core/html_renderer.py",
-        line=237,
+        line=242,
         must_contain="digest.j2",
     ),
     Citation(
         claim="PS-10 / Track J: AI narrative context now derives a reality assessment summary from loaded ProgramReality, carried to blurb and executive-summary prompt context",
         path="src/commands/report_ai.py",
-        line=772,
+        line=782,
         must_contain="reality_assessments = build_reality_assessment_summary(program_reality)",
     ),
     Citation(
         claim="Track B (closed 2026-07-08): render_stage.py's former 7th risk-read call site now reuses ctx.risks, falling back to _load_current_risks only for isolated-stage execution",
         path="src/core/stages/render_stage.py",
-        line=667,
+        line=698,
         must_contain="_load_current_risks",
     ),
     Citation(
@@ -195,8 +195,8 @@ CITATIONS: tuple[Citation, ...] = (
     ),
     Citation(
         claim="PS-14: fact-store default program root now defers db_root to canonical database resolution instead of blindly using programs_root.parent",
-        path="src/core/program_fact_store.py",
-        line=93,
+        path="src/core/fact_db_root.py",
+        line=17,
         must_contain="if programs_root == PROGRAMS_ROOT:",
     ),
     Citation(

@@ -108,6 +108,7 @@ def load_ado_field_mapping_config(
     program_id: str,
     *,
     programs_root: Path = PROGRAMS_ROOT,
+    default_proposal_ttl_hours: int = 72,
 ) -> ADOFieldMappingConfig:
     path = programs_root / program_id / "ado_field_map.yaml"
     if not path.exists():
@@ -124,7 +125,12 @@ def load_ado_field_mapping_config(
     if schema_version.split(".", 1)[0] != "1":
         raise ValueError(f"Unsupported ado_field_map schema_version '{schema_version}'.")
 
-    proposal_ttl_hours = _coerce_int(document.get("proposal_ttl_hours")) or 72
+    configured_ttl = _coerce_int(document.get("proposal_ttl_hours"))
+    proposal_ttl_hours = (
+        configured_ttl
+        if configured_ttl is not None
+        else default_proposal_ttl_hours
+    )
     if proposal_ttl_hours <= 0:
         raise ValueError("ado_field_map proposal_ttl_hours must be a positive integer.")
 

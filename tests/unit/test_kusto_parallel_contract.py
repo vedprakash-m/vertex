@@ -104,7 +104,7 @@ def test_parallel_execution_isolates_a_failing_query_from_the_others(tmp_path: P
     assert [rs.query_id for rs in result.resources.result_sets] == ["query-a", "query-c"]
     assert result.failed_ref_ids == (("query-b", "kusto_query"),)
     assert result.errors[0].ref_id == "query-b"
-    assert "simulated Kusto query failure" in result.errors[0].message
+    assert result.errors[0].message == "Kusto query failed."
 
 
 def test_parallel_execution_isolates_a_timed_out_query_from_the_others(tmp_path: Path) -> None:
@@ -278,14 +278,19 @@ def test_pre_cancelled_token_withholds_execution(tmp_path: Path) -> None:
     token = KustoCancellationToken()
     token.cancel()
 
-    with pytest.raises(TimeoutError, match="cancelled before execution"):
-        provider._run_one(
-            _registration("query-a"),
-            query,
-            "demo",
-            KustoHydrationConfig(programs_root=tmp_path),
-            token,
-        )
+    execution = provider._run_one(
+        _registration("query-a"),
+        query,
+        "demo",
+        KustoHydrationConfig(programs_root=tmp_path),
+        token,
+    )
+
+    assert execution.rows is None
+    assert execution.cancelled is True
+    assert "locally cancelled" in execution.error
+    assert execution.failure_category.value == "query_timeout"
+    assert execution.retryable is True
 
 
 def test_max_concurrency_bounds_simultaneous_executor_threads(tmp_path: Path) -> None:

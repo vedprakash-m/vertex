@@ -538,7 +538,7 @@ def _optional_ai_text(value: Any, *, field_name: str) -> str | None:
     if not normalized:
         return None
     try:
-        processed = process_generated_text(normalized)
+        processed = process_generated_text(normalized, allowed_items=None)
     except AIPipelineError as error:
         raise OnboardAssistantError(f"AI suggestion {field_name} rejected by safety pipeline: {error}") from error
     return processed.text or None

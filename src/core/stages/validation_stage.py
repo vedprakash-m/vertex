@@ -9,8 +9,9 @@ from src.core.ban_list_validator import find_ban_list_violations, find_structura
 from src.core.continuation_contract import build_continuation_contract
 from src.core.edition_resolver import get_program_output_dir
 from src.core.hygiene_engine import evaluate_hygiene
-from src.core.manifest_writer import build_run_manifest
-from src.core.models import ReportData, RunManifest
+from src.core.html_renderer import HTMLRenderer, RenderContext, render_projector_variant
+from src.core.manifest_writer import build_run_manifest, hash_content
+from src.core.models import EditionType, ReportData, RunManifest
 from src.core.pipeline import StageContext
 from src.core.persona_checker import run_persona_checks
 from src.core.published_narrative_store import load_published_narratives
@@ -22,6 +23,7 @@ from src.core.section_proposal_store import load_stale_claim_ids
 from src.core.store_factory import build_signal_store_for_program_id
 from src.core.stages.sor_gated_load import report_family_selectors
 from src.core.trusted_baseline_store import load_trusted_baseline
+from src.core.teams_renderer import TeamsRenderer
 from src.core.verbosity_enforcer import enforce_verbosity
 from src.core.voice_validator import find_voice_violations
 
@@ -236,6 +238,7 @@ class ValidationStage:
             archive_root=archive_root,
             programs_root=programs_root,
             reports_root=ctx.reports_root,
+            projection_read_only=ctx.dry_run,
             stale_claim_ids=(
                 load_stale_claim_ids(ctx.resolved_v2.program.id, ctx.resolved_issue_number, programs_root=programs_root)
                 if ctx.resolved_v2 is not None
@@ -361,6 +364,11 @@ class ValidationStage:
             gather_run_id=ctx.gather_run_id,
             gather_run_hash=ctx.gather_run_hash,
         )
+        render_state, final_manifest = _render_post_validation_previews(
+            ctx=ctx,
+            render_state=render_state,
+            manifest=final_manifest,
+        )
 
         blocking_warnings = (
             tuple(support.format_ban_violation(violation) for violation in ban_violations)
@@ -392,6 +400,7 @@ class ValidationStage:
 
         return replace(
             ctx,
+            render_state=render_state,
             validation_state=ValidationStageState(
                 report=report,
                 manifest=final_manifest,
@@ -401,6 +410,53 @@ class ValidationStage:
                 persona_coverage=persona_coverage,
             ),
         )
+
+
+def _render_post_validation_previews(
+    *,
+    ctx: StageContext,
+    render_state: Any,
+    manifest: RunManifest,
+) -> tuple[Any, RunManifest]:
+    render_context: RenderContext | None = getattr(render_state, "render_context", None)
+    if (
+        render_context is None
+        or ctx.resolved_edition_type == EditionType.DECK
+        or ctx.reports_root is None
+    ):
+        return render_state, manifest
+    validated_context = replace(render_context, manifest=manifest)
+    renderer = HTMLRenderer(ctx.edition_name, reports_root=ctx.reports_root)
+    html_body = renderer.render(validated_context)
+    projector_html = (
+        render_projector_variant(renderer, validated_context)
+        if render_state.projector_html is not None
+        else None
+    )
+    markdown_body = TeamsRenderer(
+        ctx.edition_name,
+        reports_root=ctx.reports_root,
+    ).render(validated_context)
+    updated_rendered_strings = {
+        **render_state.rendered_strings,
+        "html": html_body,
+        "markdown": markdown_body,
+        **({"projector_html": projector_html} if projector_html is not None else {}),
+    }
+    updated_render_state = replace(
+        render_state,
+        render_context=validated_context,
+        html_body=html_body,
+        projector_html=projector_html,
+        markdown_body=markdown_body,
+        rendered_strings=updated_rendered_strings,
+    )
+    updated_manifest = replace(
+        manifest,
+        html_hash=hash_content(html_body),
+        md_hash=hash_content(markdown_body),
+    )
+    return updated_render_state, updated_manifest
 
 
 def _format_structural_violation(violation: Any) -> str:

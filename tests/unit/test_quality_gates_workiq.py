@@ -71,8 +71,11 @@ def test_is_m365_signal_classifies_namespace() -> None:
     assert is_m365_signal(_sig(id="a", source="workiq/email"))
     assert is_m365_signal(_sig(id="b", source="teams"))
     assert is_m365_signal(_sig(id="c", source="transcript"))
-    assert not is_m365_signal(_sig(id="d", source="ado/comment"))
-    assert not is_m365_signal(_sig(id="e", source="kusto"))
+    assert is_m365_signal(_sig(id="d", source="WORKIQ"))
+    assert is_m365_signal(_sig(id="e", source="Teams/chat"))
+    assert is_m365_signal(_sig(id="f", source="Transcript/meeting"))
+    assert not is_m365_signal(_sig(id="g", source="ado/comment"))
+    assert not is_m365_signal(_sig(id="h", source="kusto"))
 
 
 # ── QG-WIQ-1 ───────────────────────────────────────────────────────────────────

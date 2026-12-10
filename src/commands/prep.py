@@ -572,7 +572,7 @@ def _build_prep_dependency_diagram_lines(
     *,
     program_id: str,
     programs_root: Path,
-    max_hops: int = 3,
+    max_hops: int = 2,
     archive_root: Path | None = None,
 ) -> tuple[str, ...]:
     reachable_dependencies = _load_reachable_cross_program_dependencies(

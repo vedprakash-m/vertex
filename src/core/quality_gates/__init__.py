@@ -178,6 +178,7 @@ def evaluate_phase_1b_gates(
     budget_usd_per_run: float = 0.0,
     stale_claim_ids: Collection[str] = (),
     reports_root: Path | None = None,
+    projection_read_only: bool = False,
 ) -> QualityGateReport:
     resolved_items = tuple(items)
     resolved_publishable_item_ids = (
@@ -220,6 +221,7 @@ def evaluate_phase_1b_gates(
         _evaluate_projection_freshness_gate(
             program_id=program_id,
             programs_root=programs_root,
+            immutable=projection_read_only,
         ),
         _evaluate_overdue_target_gate(scoped_items, today),
         _evaluate_material_change_narrative_gate(

@@ -101,47 +101,48 @@ _PAIRING_GENERATORS = {
 
 def _pairing_cli_response(proposal_type: str, evidence_ref: str | None) -> dict[str, Any]:
     evidence_refs = [evidence_ref] if evidence_ref is not None else []
+    citation = " [#1001]"
     if proposal_type == "risk":
         return {
-            "causal_title": "Synthetic supplier delay",
-            "why_it_matters": "The synthetic milestone could slip.",
+            "causal_title": f"Synthetic supplier delay{citation}",
+            "why_it_matters": f"The synthetic milestone could slip{citation}.",
             "probability": "likely",
             "impact": "high",
             "category": "external",
-            "mitigation": "Verify the supplier plan.",
+            "mitigation": f"Verify the supplier plan{citation}.",
             "owner": "synthetic-owner",
             "by_when": "2026-11-15",
-            "fallback": "Use the synthetic contingency.",
+            "fallback": f"Use the synthetic contingency{citation}.",
             "evidence_refs": evidence_refs,
         }
     if proposal_type == "governance_decision_brief":
         return {
-            "decision": "Escalate the synthetic supplier delay.",
-            "context": "Synthetic context.",
+            "decision": f"Escalate the synthetic supplier delay{citation}.",
+            "context": f"Synthetic context{citation}.",
             "options": [
                 {
-                    "label": "Escalate",
-                    "tradeoffs": "Faster response.",
+                    "label": f"Escalate{citation}",
+                    "tradeoffs": f"Faster response{citation}.",
                     "evidence_refs": evidence_refs,
                     "unknowns": ["Evidence was not supplied."] if evidence_ref is None else [],
                 },
                 {
-                    "label": "Wait",
-                    "tradeoffs": "Lower immediate effort.",
+                    "label": f"Wait{citation}",
+                    "tradeoffs": f"Lower immediate effort{citation}.",
                     "evidence_refs": [],
                     "unknowns": ["Whether delivery slips."],
                 },
             ],
-            "recommendation": "Escalate.",
-            "consequences_of_delay": "Synthetic milestone risk.",
+            "recommendation": f"Escalate{citation}.",
+            "consequences_of_delay": f"Synthetic milestone risk{citation}.",
             "owner": "synthetic-owner",
             "due_date": "2026-11-15",
-            "follow_up_action": "Review the supplier plan.",
+            "follow_up_action": f"Review the supplier plan{citation}.",
             "evidence_refs": evidence_refs,
         }
     return {
-        "next_proving_event": "Verify delivery at the next checkpoint.",
-        "blast_radius_narrative": "A missed delivery could delay the downstream milestone.",
+        "next_proving_event": f"Verify delivery at the next checkpoint{citation}.",
+        "blast_radius_narrative": f"A missed delivery could delay the downstream milestone{citation}.",
         "evidence_refs": evidence_refs,
     }
 
@@ -149,15 +150,15 @@ def _pairing_cli_response(proposal_type: str, evidence_ref: str | None) -> dict[
 def _pairing_cli_args(proposal_type: str, refs: tuple[str, ...], texts: tuple[str, ...]) -> list[str]:
     type_args = {
         "risk": [
-            "--candidate-risk-id", "risk-synthetic", "--title", "Synthetic supplier delay",
-            "--description", "Synthetic description",
+            "--candidate-risk-id", "risk-synthetic", "--title", "Synthetic supplier delay WI:1001",
+            "--description", "Synthetic description WI:1001",
         ],
         "governance_decision_brief": [
-            "--decision-ask-id", "ask-synthetic", "--decision-text", "Synthetic decision?",
+            "--decision-ask-id", "ask-synthetic", "--decision-text", "Synthetic decision WI:1001?",
         ],
         "dependency_blast_radius": [
-            "--dependency-id", "dep-synthetic", "--from-summary", "Synthetic upstream",
-            "--to-summary", "Synthetic downstream", "--risk-if-broken", "Synthetic risk",
+            "--dependency-id", "dep-synthetic", "--from-summary", "Synthetic upstream WI:1001",
+            "--to-summary", "Synthetic downstream WI:1001", "--risk-if-broken", "Synthetic risk WI:1001",
             "--current-status", "active",
         ],
     }
@@ -272,7 +273,9 @@ def test_generate_dependency_cli_partitions_real_fallback_client_by_deployment(
     def factory(*, deployment: str, **kwargs: Any) -> _ProposalGenerationClient:
         calls.append(deployment)
         response = _pairing_cli_response(proposal_type, "selected-ref")
-        response["next_proving_event"] = f"Verify delivery through {deployment} at the next checkpoint."
+        response["next_proving_event"] = (
+            f"Verify delivery through {deployment} at the next checkpoint [#1001]."
+        )
         return _ProposalGenerationClient(response)
 
     monkeypatch.setattr(deployment_fallback, "AIClient", factory)
@@ -285,7 +288,7 @@ def test_generate_dependency_cli_partitions_real_fallback_client_by_deployment(
     assert calls == ["synthetic-alpha", "synthetic-beta"]
     assert len(staged) == 3
     assert sorted(proposal.next_proving_event for proposal in staged) == sorted(
-        f"Verify delivery through {deployment} at the next checkpoint."
+        f"Verify delivery through {deployment} at the next checkpoint [#1001]."
         for deployment in ("synthetic-alpha", "synthetic-alpha", "synthetic-beta")
     )
 
@@ -712,7 +715,9 @@ def test_dependency_release_cache_cli_retries_rejected_output_and_stages_only_re
         assert connection.execute("SELECT COUNT(*) FROM released_result_cache").fetchone()[0] == 0
 
     client.response = _pairing_cli_response(proposal_type, "selected-ref")
-    client.response["next_proving_event"] = "Contact synthetic@example.invalid due to the review."
+    client.response["next_proving_event"] = (
+        "Contact synthetic@example.invalid due to the review [#1001]."
+    )
     client.response["extra_private_field"] = "synthetic-secret-extra"
     accepted = runner.invoke(app, args)
     replayed = runner.invoke(app, args)

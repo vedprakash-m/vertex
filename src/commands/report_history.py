@@ -1,16 +1,18 @@
 from __future__ import annotations
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.core.archive_store import find_latest_confirmed_entry, load_previous_confirmed_snapshot, read_archive_index
+from src.core.ado_semantics import work_item_changed_date
+from src.core.archive_store import load_previous_confirmed_snapshot, read_archive_index
 from src.core.delta_engine import build_deltas
 from src.core.draft_artifact_store import load_draft_state
-from src.core.exceptions import QueryError
+from src.core.exceptions import QueryError, SnapshotCorruptionError, StateError
 from src.core.jinja_filters import risk_label
 from src.core.models import Comment, DeltaKind, EditionType, EvidencePacket, ItemDelta, Revision, RiskLevel, Snapshot, SnapshotItem, WorkItem
 from src.core.snapshot_store import read_snapshot
@@ -37,7 +39,18 @@ def _load_previous_snapshot(
             snapshot_path = Path(entry.snapshot_path)
             if not snapshot_path.exists():
                 break
-            return read_snapshot(snapshot_path), trusted_issue_number
+            try:
+                return read_snapshot(snapshot_path), trusted_issue_number
+            except (
+                json.JSONDecodeError,
+                KeyError,
+                OSError,
+                SnapshotCorruptionError,
+                StateError,
+                TypeError,
+                ValueError,
+            ):
+                break
     return load_previous_confirmed_snapshot(edition_name, issue_number, archive_root=archive_root)
 
 
@@ -77,25 +90,48 @@ def _find_offline_snapshot_cache(
 
     for cached_issue_number, snapshot_path in preferred_output_candidates:
         if snapshot_path.exists():
+            try:
+                cached_snapshot = read_snapshot(snapshot_path)
+            except (
+                json.JSONDecodeError,
+                KeyError,
+                OSError,
+                StateError,
+                TypeError,
+                ValueError,
+            ):
+                continue
             return _OfflineSnapshotCache(
-                snapshot=read_snapshot(snapshot_path),
+                snapshot=cached_snapshot,
                 snapshot_path=snapshot_path,
                 source_label=f"cached draft Issue {cached_issue_number:03d}",
             )
 
+    snapshot, confirmed_issue_number = load_previous_confirmed_snapshot(
+        edition_name,
+        issue_number + 1,
+        archive_root=archive_root,
+    )
+    if snapshot is None or confirmed_issue_number is None:
+        return None
     archive_index = read_archive_index(edition_name, archive_root=archive_root)
-    latest_confirmed_entry = find_latest_confirmed_entry(archive_index)
-    if latest_confirmed_entry is None or latest_confirmed_entry.snapshot_path in (None, ""):
-        return None
-
-    assert latest_confirmed_entry.snapshot_path is not None
-    snapshot_path = Path(latest_confirmed_entry.snapshot_path)
-    if not snapshot_path.exists():
-        return None
+    confirmed_entry = next(
+        (
+            entry
+            for entry in archive_index.issues
+            if entry.kind == "confirmed" and entry.issue_number == confirmed_issue_number
+        ),
+        None,
+    )
+    if confirmed_entry is None or confirmed_entry.snapshot_path is None:
+        raise SnapshotCorruptionError(
+            f"Confirmed snapshot Issue {confirmed_issue_number:03d} is missing from the archive index."
+        )
+    snapshot_path = Path(confirmed_entry.snapshot_path)
     return _OfflineSnapshotCache(
-        snapshot=read_snapshot(snapshot_path),
+        snapshot=snapshot,
         snapshot_path=snapshot_path,
-        source_label=f"confirmed snapshot Issue {latest_confirmed_entry.issue_number:03d}",
+        source_label=f"confirmed snapshot Issue {confirmed_issue_number:03d}",
     )
 
 
@@ -141,7 +177,11 @@ def _build_offline_work_items(snapshot: Snapshot) -> tuple[WorkItem, ...]:
             target_date=item.target_date,
             risk_level=item.risk_level,
             tags=list(item.tags),
-            custom_fields={},
+            custom_fields=(
+                {"changed_date": item.changed_date.isoformat()}
+                if item.changed_date is not None
+                else {}
+            ),
             revisions=[],
             comments=[],
             fetched_at=fetched_at,
@@ -225,6 +265,7 @@ def _build_draft_snapshot_from_items(
                 target_date=item.target_date,
                 risk_level=item.risk_level,
                 tags=list(item.tags),
+                changed_date=work_item_changed_date(item),
             )
             for item in items
         ),
