@@ -13,6 +13,8 @@ from src.core.magazine.normalize import normalize_canvas_json
 from src.core.magazine.receipts import (
     MetricObservation,
     latest_receipt,
+    load_metric_observations,
+    load_receipts,
     metric_totals,
     record_draft,
     record_metrics,
@@ -120,6 +122,33 @@ def test_pin_refuses_another_page_and_duplicate_observation_is_a_noop(
     assert duplicate.page_version == "2.0"
     assert len(_load(path)) == 1
     assert _load(path)[0]["result"] == "match"
+    assert load_receipts(path) == (first,)
+
+
+def test_load_receipts_returns_empty_for_absent_and_empty_files(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    assert load_receipts(path) == ()
+    path.write_text("", encoding="utf-8")
+    assert load_receipts(path) == ()
+
+
+def test_load_receipts_preserves_append_order_for_equal_times(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    first = record_pin(path, _readback("obs-first"), expected_page=PAGE, recorded=RECORDED)
+    second = record_pin(path, _readback("obs-second"), expected_page=PAGE, recorded=RECORDED)
+
+    assert load_receipts(path) == (first, second)
+    assert latest_receipt(load_receipts(path), "pin") == second
+
+
+def test_load_receipts_refuses_corrupt_jsonl_without_modification(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    corrupt = b'{"schema_version":"1.0"\n'
+    path.write_bytes(corrupt)
+
+    with pytest.raises(json.JSONDecodeError):
+        load_receipts(path)
+    assert path.read_bytes() == corrupt
 
 
 def test_draft_failure_then_match_uses_latest_observation_order(
@@ -318,6 +347,19 @@ def test_metrics_deduplicate_and_exclude_publication_day(tmp_path: Path) -> None
     assert totals["complete_days"] == 1
     assert totals["unique_viewers_daily"] is None
     assert totals["unique_viewers_lifetime"] == 18
+    assert load_metric_observations(path) == metrics
+
+
+def test_load_metric_observations_handles_empty_and_corrupt_files(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "metrics.jsonl"
+    assert load_metric_observations(path) == ()
+    path.write_text("", encoding="utf-8")
+    assert load_metric_observations(path) == ()
+    path.write_bytes(b'{"schema_version":"1.0"\n')
+    with pytest.raises(json.JSONDecodeError):
+        load_metric_observations(path)
 
 
 @pytest.mark.parametrize(

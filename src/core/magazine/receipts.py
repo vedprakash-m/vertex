@@ -156,7 +156,7 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
     )
 
 
-def _receipts(path: Path) -> tuple[Receipt, ...]:
+def load_receipts(path: Path) -> tuple[Receipt, ...]:
     if not path.exists():
         return ()
     records: list[Receipt] = []
@@ -172,7 +172,7 @@ def _receipts(path: Path) -> tuple[Receipt, ...]:
 
 def _append(path: Path, receipt: Receipt) -> Receipt:
     duplicate = next(
-        (row for row in _receipts(path) if row.observation_id == receipt.observation_id),
+        (row for row in load_receipts(path) if row.observation_id == receipt.observation_id),
         None,
     )
     if duplicate is not None:
@@ -282,7 +282,7 @@ def record_sent(
         raise ValueError("Send result must be sent, failed or unknown.")
     if active_minutes is not None and active_minutes < 0:
         raise ValueError("active_minutes cannot be negative.")
-    publish = latest_receipt(_receipts(path), "publish")
+    publish = latest_receipt(load_receipts(path), "publish")
     if (
         publish is None or publish.result != "match"
         or publish.archive_digest != archive_digest
@@ -321,21 +321,41 @@ def _metric_payload(metric: MetricObservation) -> dict[str, object]:
 
 
 def _metric_keys(path: Path) -> set[tuple[str, str, str]]:
+    return {
+        (row.observation_id, row.metric, row.interval)
+        for row in load_metric_observations(path)
+    }
+
+
+def load_metric_observations(path: Path) -> tuple[MetricObservation, ...]:
     if not path.exists():
-        return set()
-    result: set[tuple[str, str, str]] = set()
+        return ()
+    metrics: list[MetricObservation] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         payload = parse_jsonl_line(line)
         if not isinstance(payload, Mapping):
             raise ValueError("Metric journal entries must be objects.")
-        result.add((
-            str(payload["observation_id"]),
-            str(payload["metric"]),
-            str(payload["interval"]),
+        if payload.get("schema_version") != "1.0":
+            raise ValueError("Unsupported metric schema version.")
+        page = payload.get("page")
+        if not isinstance(page, Mapping):
+            raise ValueError("Invalid metric page.")
+        value, complete = payload.get("value"), payload.get("complete")
+        if isinstance(value, bool) or not isinstance(value, int) or not isinstance(complete, bool):
+            raise ValueError("Invalid metric value.")
+        metrics.append(MetricObservation(
+            page=_identity({str(key): str(item) for key, item in page.items()}),
+            observation_id=str(payload["observation_id"]),
+            observed_at=_time(payload["observed_at"], "observed_at"),
+            published_at=_time(payload["published_at"], "published_at"),
+            metric=str(payload["metric"]),
+            interval=str(payload["interval"]),
+            value=value,
+            complete=complete,
         ))
-    return result
+    return tuple(metrics)
 
 
 def _metric_rows(value: object, name: str) -> list[tuple[str, int, bool]]:
