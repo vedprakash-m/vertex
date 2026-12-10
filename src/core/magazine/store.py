@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterator, Mapping
 import yaml
+from src.core.exceptions import ConfigError
 from src.core.ledger.source_refs import (ADOWorkItemRef, KustoQueryRef,
     OperatorAssertionRef, source_ref_from_dict, source_ref_to_dict,
     validate_typed_source_ref)
@@ -561,7 +562,12 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
         if group_id not in groups:
             raise ValueError(f"about_latest references unknown group {group_id!r}.")
         if latest_item not in placed_ids:
-            item = load_item(program_root, latest_item)
+            try:
+                item = load_item(program_root, latest_item)
+            except ConfigError as error:
+                raise ValueError(
+                    f"about_latest references unplaced item {latest_item!r}."
+                ) from error
             if item.program_id != edition.program_id:
                 raise ValueError(
                     f"Item {item.id} program_id does not match "
