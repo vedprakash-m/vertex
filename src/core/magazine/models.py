@@ -246,6 +246,7 @@ class UpdateItem:
     row_label: str | None
     cta: ActionLink | None
     sensitivity: str
+    facts: tuple[ItemFact, ...] = ()
 
 
 MagazineItem: TypeAlias = StoryItem | PracticeItem | UpdateItem

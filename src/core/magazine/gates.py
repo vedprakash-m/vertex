@@ -165,6 +165,10 @@ def evaluate_mg3(context: GateContext) -> GateResult:
         match = _PLACEHOLDER_BLOCK_RE.search(context.rendered_text)
         if match:
             diagnostics.append(f"rendered text: blocked placeholder {match.group(0)!r} found.")
+        for unresolved in _PLACEHOLDER_RE.finditer(context.rendered_text):
+            diagnostics.append(
+                f"rendered text: unresolved placeholder {unresolved.group(0)!r} found."
+            )
 
     for resolved in context.issue.items:
         item = resolved.item
@@ -172,6 +176,12 @@ def evaluate_mg3(context: GateContext) -> GateResult:
         for fact_id in getattr(item, "headline", ()):
             if fact_id not in fact_ids:
                 diagnostics.append(f"{item.id}: headline references missing fact {fact_id!r}.")
+        if isinstance(item, UpdateItem):
+            for fact_id in _FACT_TOKEN_RE.findall(item.summary):
+                if fact_id not in fact_ids:
+                    diagnostics.append(
+                        f"{item.id}: summary references missing fact {fact_id!r}."
+                    )
     return _result("MG-3", diagnostics)
 
 
@@ -424,6 +434,7 @@ def _contains_literal_name(text: str, display_name: str) -> bool:
 
 
 _PLACEHOLDER_RE = re.compile(r"\{\{[^{}]+\}\}")
+_FACT_TOKEN_RE = re.compile(r"\{\{fact:([^{}]+)\}\}")
 _PLACEHOLDER_BLOCK_RE = re.compile(r"\[(?:TBD)[^\]]*\]|\bTBD\b|\bTODO\b", flags=re.IGNORECASE)
 _STATUS_MONTH_RE = re.compile(
     r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"

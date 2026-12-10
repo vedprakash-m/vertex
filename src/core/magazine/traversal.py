@@ -224,7 +224,7 @@ def iter_text_spans(
     for resolved in issue.items:
         yield from _authored_item_spans(resolved)
         group_counts[resolved.item.group] += 1
-        if isinstance(resolved.item, StoryItem):
+        if isinstance(resolved.item, (StoryItem, UpdateItem)):
             for fact in resolved.item.facts:
                 yield from _fact_spans(issue, resolved, fact)
         if isinstance(resolved.item, PracticeItem):

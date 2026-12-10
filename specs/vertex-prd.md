@@ -1666,7 +1666,7 @@ Operator documentation separates edit (config, narratives, overrides), review/us
 The SharePoint editorial-newsletter capability is a separate, opt-in output family. A program adopts it by supplying `edition.yaml`, item YAML and issue `plan.yaml` under `programs/<program>/magazine/`; no code or status-edition literal is required for a second configured program.
 
 **Identity and content contract:**
-- Item kinds are `story`, `practice` and `update`. New kinds require a typed model and tests.
+- Item kinds are `story`, `practice` and `update`. `update` may carry the same optional typed `facts[]` as `story`; its `summary` renders `{{fact:<id>}}` as inline evidence and remains subject to MG-1, MG-3 and MG-4. New kinds require a typed model and tests.
 - Reader-visible wording comes from item, plan and edition records. Program-specific people, URLs, palettes and labels do not enter the kernel.
 - People are stored as registry entity references and must resolve; copied display names are not authoritative.
 - Facts carry a typed ADO, Kusto or operator source and a locator. An operator-only fact is `reported`; `measured` requires ADO or Kusto evidence.

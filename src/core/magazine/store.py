@@ -356,6 +356,10 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             as_of=_date(raw.get("as_of"), "as_of"),
             row_label=_optional_str(raw.get("row_label"), "row_label"),
             cta=_optional_link(raw.get("cta"), "cta"),
+            facts=tuple(
+                _fact(fact, index)
+                for index, fact in enumerate(_list(raw.get("facts") or [], "facts"))
+            ),
         )
     raise ValueError(f"Unknown magazine item kind: {kind!r}.")
 def load_item(program_root: Path, item_id: str) -> MagazineItem:
@@ -656,6 +660,7 @@ def item_to_payload(item: MagazineItem) -> dict[str, Any]:
         **common, "kind": "update", "summary": item.summary,
         "as_of": item.as_of.isoformat(), "row_label": item.row_label,
         "cta": _link_payload(item.cta),
+        "facts": [_fact_payload(fact) for fact in item.facts],
     }
 def write_item(program_root: Path, item: MagazineItem) -> Path:
     """Atomically write a validated item at its next revision."""

@@ -396,6 +396,55 @@ def test_rows_include_update_and_static_lines() -> None:
     assert 'href="https://example.invalid/share"' in html
 
 
+def test_rows_render_operator_only_update_fact_inline() -> None:
+    item = SimpleNamespace(
+        summary=(
+            "The loop reached {{fact:adoption-count}} and "
+            "{{fact:dated-adoption-count}}."
+        ),
+        row_label="Reused",
+        cta=None,
+        facts=(
+            SimpleNamespace(
+                id="adoption-count",
+                display="2 workflows",
+                label=SimpleNamespace(value="reported"),
+                label_date=None,
+            ),
+            SimpleNamespace(
+                id="dated-adoption-count",
+                display="3 workflows",
+                label=SimpleNamespace(value="reported"),
+                label_date=date(2026, 10, 15),
+            ),
+        ),
+    )
+    section = SimpleNamespace(
+        id="adoption",
+        title="Adoption",
+        subtitle="Where the change is spreading",
+        primitive="rows",
+        emphasis="soft",
+        kinds=("update",),
+        requires=("row_label",),
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(_resolved_item(item, section_id="adoption"),),
+    )
+
+    block = render_rows(
+        issue,
+        section,
+        SimpleNamespace(section_id="adoption", issue=1),
+    )
+
+    html = block.parts[0]["controls"][0]["html"]
+    assert "2 workflows (reported)" in html
+    assert "3 workflows (reported, Oct 15)" in html
+    assert "{{fact:" not in html
+
+
 def test_about_resolves_people_closing_and_latest() -> None:
     item = _story_item()
     resolved = _resolved_item(item, section_id="featured")
@@ -434,6 +483,47 @@ def test_about_resolves_people_closing_and_latest() -> None:
     assert "A faster &lt;first&gt; pass" in group_html
     assert "Person A" in closing_html
     assert "{{person:" not in closing_html
+
+
+def test_about_latest_resolves_update_facts_inline() -> None:
+    item = SimpleNamespace(
+        id="itm-update",
+        summary="The build takes {{fact:build-time}}.",
+        facts=(
+            SimpleNamespace(
+                id="build-time",
+                display="2 minutes",
+                label=SimpleNamespace(value="reported"),
+                label_date=None,
+            ),
+        ),
+    )
+    resolved = _resolved_item(item, section_id="about:team-a")
+    section = SimpleNamespace(
+        id="about",
+        title="About",
+        subtitle="Goals and people",
+        primitive="about",
+        emphasis="none",
+        kinds=(),
+        requires=(),
+        about_fields=("latest",),
+    )
+
+    block = render_about(
+        SimpleNamespace(
+            edition=_edition(),
+            items=(resolved,),
+            plan=SimpleNamespace(about_latest={"team-a": "itm-update"}),
+            registry_slice={},
+        ),
+        section,
+        SimpleNamespace(section_id="about", issue=1),
+    )
+
+    group_html = block.parts[1]["controls"][0]["html"]
+    assert "The build takes 2 minutes (reported)." in group_html
+    assert "{{fact:" not in group_html
 
 
 def test_about_omits_link_decoration_when_configured() -> None:
