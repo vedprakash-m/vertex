@@ -222,7 +222,11 @@ def _headline_stat(issue: ResolvedIssue, fact: ItemFact) -> str:
         _evidence_label_value(fact.label),
         _evidence_label_value(fact.label),
     )
-    date = f" {fact.label_date.isoformat()}" if fact.label_date is not None else ""
+    date = (
+        f" {fact.label_date.strftime('%b')} {fact.label_date.day}"
+        if fact.label_date is not None
+        else ""
+    )
     return (
         f'<p><strong style="color:{escape(issue.edition.palette.accent, quote=True)};">'
         f"{escape(fact.display, quote=True)}</strong><br>"

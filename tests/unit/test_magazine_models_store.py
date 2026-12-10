@@ -191,6 +191,33 @@ def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
     assert len([span for span in spans if span.path == "items.itm-featured.owner"]) == 1
 
 
+def test_resolved_person_strips_trailing_qualifier(program_root: Path) -> None:
+    path = program_root / "people_directory.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["people"][0]["display_name"] = "Person A (Synthetic)"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    _edition, _plan, issue = _load_issue(program_root)
+
+    assert issue.items[0].owner.display_name == "Person A"
+    assert issue.registry_slice["person:person_a"].display_name == "Person A"
+
+
+def test_load_edition_accepts_missing_group_and_static_line_urls(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["groups"][0]["link"] = None
+    payload["static_lines"][0]["url"] = None
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    edition = load_edition(program_root, "acme_wins")
+
+    assert edition.groups[0].link is None
+    assert edition.static_lines[0].url is None
+
+
 def test_three_argument_traversal_preserves_group_only_people(program_root: Path) -> None:
     for item_id in ("itm-local", "itm-update"):
         path = program_root / "magazine" / "items" / f"{item_id}.yaml"

@@ -86,7 +86,7 @@ class StaticLine:
     section: str
     label: str
     text: str
-    url: str
+    url: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +103,7 @@ class GroupConfig:
     workstream_ids: tuple[str, ...]
     public_goal: str
     people: tuple[tuple[str, ...], ...]
-    link: ActionLink
+    link: ActionLink | None
     in_scope_bar: bool
 
 

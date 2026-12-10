@@ -524,5 +524,5 @@ def test_status_note_custom_contact_and_label_date_are_resolved() -> None:
 
     html = block.parts[0]["controls"][0]["html"]
     assert "Person B, owner team" in html
-    assert "reported 2026-10-01" in html
+    assert "reported Oct 1" in html
     assert "Ask:</strong> Person B" in html

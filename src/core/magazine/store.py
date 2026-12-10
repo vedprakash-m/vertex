@@ -152,7 +152,7 @@ def _group(value: object) -> GroupConfig:
         _str(raw.get("public_goal"), "group.public_goal"),
         tuple(_strings(group, "people group") for group in
               _list(raw.get("people"), "group.people")),
-        _link(raw.get("link"), "group.link"),
+        _optional_link(raw.get("link"), "group.link"),
         _bool(raw.get("in_scope_bar"), "group.in_scope_bar"),
     )
 def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
@@ -213,7 +213,7 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
             _str(line.get("section"), "static line section"),
             _str(line.get("label"), "static line label"),
             _str(line.get("text"), "static line text"),
-            _str(line.get("url"), "static line url"))
+            _optional_str(line.get("url"), "static line url"))
             for line in map(lambda value: _mapping(value, "static line"),
                             _list(raw.get("static_lines") or [], "static_lines"))),
         _str(raw.get("about_intro"), "about_intro"), groups,
@@ -448,7 +448,10 @@ def _resolve_person(ref: str, *, entities: tuple[CanonicalEntity, ...],
     display_name = display_names.get(entity.entity_id)
     if display_name is None:
         raise ValueError(f"Resolved person has no display name: {ref!r}.")
-    return ResolvedPerson(entity.entity_id, display_name)
+    rendered_name = re.sub(r"\s+\([^()]+\)\s*$", "", display_name).strip()
+    if not rendered_name:
+        raise ValueError(f"Resolved person has no renderable display name: {ref!r}.")
+    return ResolvedPerson(entity.entity_id, rendered_name)
 def _walk_strings(value: object) -> Iterator[str]:
     if isinstance(value, str): yield value
     elif is_dataclass(value):
