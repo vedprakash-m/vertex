@@ -154,6 +154,9 @@ def _edition() -> SimpleNamespace:
         },
         palette=SimpleNamespace(
             accent="#2457A6",
+            text_primary="#1D1D1F",
+            text_secondary="#5F6368",
+            surface="#F5F6F8",
             groups={"team-a": "#2457A6"},
             status_tones={
                 "green": ("#EAF4EF", "#17633D"),
@@ -243,8 +246,8 @@ def test_featured_single_preserves_primitive_field_order() -> None:
     assert [part["section_factor"] for part in block.parts] == [4, 8]
     left = block.parts[0]["controls"][0]["html"]
     right = block.parts[1]["controls"][0]["html"]
-    assert left.index("Team A") < left.index("90-130 sec") < left.index("Prototype")
-    assert right.index("A faster &lt;first&gt; pass") < right.index("Before.") < right.index("After.") < right.index("How it works.")
+    assert left.index("90-130 sec") < left.index("Prototype")
+    assert right.index("A faster &lt;first&gt; pass") < right.index("Team A") < right.index("Before.") < right.index("After.") < right.index("How it works.")
     assert block.parts[0]["controls"][1] == {
         "kind": "button",
         "label": "Read the note",
@@ -352,7 +355,9 @@ def test_steps_preserves_steps_help_and_cta_order() -> None:
     )
 
     assert [part["section_factor"] for part in block.parts] == [8, 4]
-    assert block.parts[0]["controls"][0]["html"].count("<li>") == 3
+    main_html = block.parts[0]["controls"][0]["html"]
+    assert "<ol>" not in main_html
+    assert [f"<strong>{index}</strong>" in main_html for index in range(1, 4)] == [True, True, True]
     assert "Person B" in block.parts[1]["controls"][0]["html"]
     assert block.parts[1]["controls"][1]["kind"] == "button"
 
@@ -423,6 +428,8 @@ def test_about_resolves_people_closing_and_latest() -> None:
     group_html = block.parts[1]["controls"][0]["html"]
     closing_html = block.parts[-1]["controls"][0]["html"]
     assert "Person A, Person B" in group_html
+    assert "<h3>" not in group_html
+    assert group_html.count("<table") == 1
     assert "A faster &lt;first&gt; pass" in group_html
     assert "Person A" in closing_html
     assert "{{person:" not in closing_html

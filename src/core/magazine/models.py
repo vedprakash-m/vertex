@@ -112,6 +112,9 @@ class PaletteConfig:
     accent: str
     groups: Mapping[str, str]
     status_tones: Mapping[str, tuple[str, str]]
+    text_primary: str | None
+    text_secondary: str | None
+    surface: str | None
 
 
 @dataclass(frozen=True, slots=True)

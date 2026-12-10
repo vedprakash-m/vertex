@@ -325,6 +325,9 @@ def _issue(*, local_items: int = 1, retained_items: int = 0) -> SimpleNamespace:
         },
         palette=SimpleNamespace(
             accent="#2457A6",
+            text_primary="#1D1D1F",
+            text_secondary="#5F6368",
+            surface="#F5F6F8",
             groups={"team-a": "#2457A6"},
             status_tones={
                 "green": ("#EAF4EF", "#17633D"),
@@ -384,7 +387,12 @@ def test_canvas_contract_and_button_web_part_are_sharepoint_safe() -> None:
     assert _BUTTON_WEB_PART_ID in controls
     assert "fontColor" not in controls
     assert "highlightColor" not in controls
-    assert "<table" not in controls
+    for html in (
+        control["innerHTML"]
+        for control in canvas
+        if control.get("controlType") == 4
+    ):
+        assert html.count("<table") <= 1
     assert any(control.get("emphasis", {}).get("zoneEmphasis") == 2 for control in canvas)
     assert '"webPartId": "' + _BUTTON_WEB_PART_ID + '"' in json.dumps(canvas)
     local_controls = [
@@ -437,6 +445,9 @@ def test_title_web_part_is_first_canvas_control_only() -> None:
         != "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788"
         for control in canvas[1:]
     )
+    title = canvas[0]["webPartData"]
+    assert title["properties"]["headingLevel"] == 1
+    assert "<h1" in title["properties"]["htmlTitle"]
 
 
 def test_rows_heading_and_content_share_one_zone() -> None:
@@ -626,9 +637,13 @@ def test_scope_bar_uses_empty_and_generated_count_labels() -> None:
         if "What changed this month" in control.get("innerHTML", "")
     )
 
-    assert "4 stories" in intro
+    assert "4&nbsp;stories" in intro
     assert "Team B" in intro
-    assert "see About" in intro
+    assert "see&nbsp;About" in intro
+    assert "background-color:#F5F6F8" in intro
+    assert "color:#5F6368" in intro
+    assert "padding:" not in intro
+    assert "· 4&nbsp;stories" in intro
 
 
 def test_manifest_hashes_cover_all_rendered_files() -> None:

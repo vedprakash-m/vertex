@@ -180,6 +180,15 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         accent=_str(palette_raw.get("accent"), "palette.accent"),
         groups=_string_map(palette_raw.get("groups"), "palette.groups"),
         status_tones=tones,
+        text_primary=_optional_str(
+            palette_raw.get("text_primary"), "palette.text_primary"
+        ),
+        text_secondary=_optional_str(
+            palette_raw.get("text_secondary"), "palette.text_secondary"
+        ),
+        surface=_optional_str(
+            palette_raw.get("surface"), "palette.surface"
+        ),
     )
     sections = tuple(
         _parse_section(section, index)

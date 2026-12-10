@@ -99,6 +99,9 @@ evidence_labels:
   estimated: "estimated"
 palette:
   accent: "#2457A6"
+  text_primary: "#1D1D1F"
+  text_secondary: "#5F6368"
+  surface: "#F5F6F8"
   groups:
     team-a: "#2457A6"
   status_tones:

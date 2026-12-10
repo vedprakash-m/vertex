@@ -65,6 +65,9 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert isinstance(load_item(program_root, "itm-featured"), StoryItem)
     assert isinstance(load_item(program_root, "itm-practice"), PracticeItem)
     assert isinstance(load_item(program_root, "itm-update"), UpdateItem)
+    assert edition.palette.text_primary == "#1D1D1F"
+    assert edition.palette.text_secondary == "#5F6368"
+    assert edition.palette.surface == "#F5F6F8"
 
 
 def test_second_program_configuration_loads_without_code_changes() -> None:
@@ -216,6 +219,18 @@ def test_load_edition_accepts_missing_group_and_static_line_urls(
 
     assert edition.groups[0].link is None
     assert edition.static_lines[0].url is None
+    plan = load_plan(program_root, "acme_wins", 1)
+    spans = tuple(
+        iter_text_spans(
+            edition,
+            plan,
+            resolve_issue(program_root, edition, plan).items,
+        )
+    )
+    assert not any(
+        span.path == "groups.team-a.link.label"
+        for span in spans
+    )
 
 
 def test_three_argument_traversal_preserves_group_only_people(program_root: Path) -> None:

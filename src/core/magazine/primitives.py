@@ -152,10 +152,38 @@ def _part(
     }
 
 
-def _section_heading(section: SectionConfig) -> str:
+def _palette_secondary(issue: ResolvedIssue) -> str:
+    return getattr(
+        issue.edition.palette,
+        "text_secondary",
+        None,
+    ) or issue.edition.palette.status_tones["gray"][1]
+
+
+def _palette_surface(issue: ResolvedIssue) -> str:
+    return getattr(
+        issue.edition.palette,
+        "surface",
+        None,
+    ) or issue.edition.palette.status_tones["gray"][0]
+
+
+def _section_heading(issue: ResolvedIssue, section: SectionConfig) -> str:
     return (
         f"<h2>{escape(section.title, quote=True)}</h2>"
-        f"<p>{escape(section.subtitle, quote=True)}</p>"
+        f'<p style="color:{escape(_palette_secondary(issue), quote=True)};">'
+        f"{escape(section.subtitle, quote=True)}</p>"
+    )
+
+
+def _card(issue: ResolvedIssue, html: str) -> str:
+    return (
+        '<table style="width:100%;border-style:none;border-width:0;">'
+        '<tbody><tr style="border-style:none;border-width:0;">'
+        f'<td style="background-color:{escape(_palette_surface(issue), quote=True)};'
+        f'color:{escape(_palette_secondary(issue), quote=True)};padding:18px 20px;'
+        f'vertical-align:top;border-style:none;border-width:0;">'
+        f"{html}</td></tr></tbody></table>"
     )
 
 
@@ -200,12 +228,19 @@ def _group(issue: ResolvedIssue, group_id: str) -> GroupConfig | None:
     return None
 
 
-def _marker(issue: ResolvedIssue, item: StoryItem | PracticeItem | UpdateItem) -> str:
+def _marker(
+    issue: ResolvedIssue,
+    item: StoryItem | PracticeItem | UpdateItem,
+    *,
+    color: str | None = None,
+) -> str:
     group = _group(issue, item.group)
     label = group.label if group is not None else item.group
-    color = issue.edition.palette.groups.get(item.group, issue.edition.palette.accent)
+    marker_color = color or issue.edition.palette.groups.get(
+        item.group, issue.edition.palette.accent
+    )
     return (
-        f'<p><span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
+        f'<p><span style="color:{escape(marker_color, quote=True)};">■</span>&nbsp;'
         f"{escape(label, quote=True)}</p>"
     )
 
@@ -251,7 +286,8 @@ def _status(
     status = item.status
     if status is None:
         return ""
-    background, foreground = issue.edition.palette.status_tones[status.tone]
+    background, _foreground = issue.edition.palette.status_tones[status.tone]
+    foreground = _palette_secondary(issue)
     owner_team = status.note
     if not owner_team:
         owner_team = resolved.owner.display_name
@@ -261,7 +297,7 @@ def _status(
         '<p><span style="'
         f"background-color:{escape(background, quote=True)};"
         f"color:{escape(foreground, quote=True)};"
-        'padding:2px 4px;"><strong>●&nbsp;'
+        '"><strong>●&nbsp;'
         f"{escape(status.text, quote=True)}</strong></span>&nbsp;&nbsp;"
         f"<span>{_resolved_text(owner_team, resolved)}</span></p>"
     )
@@ -274,10 +310,11 @@ def _contact(issue: ResolvedIssue, resolved: ResolvedItem, item: StoryItem) -> s
     if resolved.contact is None:
         raise ValueError(f"Item {item.id!r} has an unresolved contact.")
     label = contact.label or issue.edition.ui_labels["contact"]
-    return (
+    rendered = (
         f"<p><strong>{escape(label, quote=True)}</strong> "
         f"{escape(resolved.contact.display_name, quote=True)}</p>"
     )
+    return rendered.replace("</p>", ".</p>") if not rendered.endswith(".</p>") else rendered
 
 
 def _cta_controls(action: ActionLink | None) -> tuple[ButtonControl, ...]:
@@ -332,11 +369,12 @@ def render_featured_single(
         return RenderBlock(section.id, section.primitive, section.emphasis, ())
     resolved = placed[0]
     item = cast("StoryItem", resolved.item)
-    left = _marker(issue, item) + _headline_facts(issue, item) + _status(
+    left = _headline_facts(issue, item) + _status(
         issue, resolved, item
     )
     right = (
         f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+        f"{_marker(issue, item)}"
         f"{_requires_html(issue, resolved, item, section)}"
     )
     return RenderBlock(
@@ -360,9 +398,14 @@ def render_grid_2(
     parts: list[Mapping[str, object]] = []
     for index, resolved in enumerate(placed):
         item = cast("StoryItem", resolved.item)
+        marker_color = (
+            _palette_secondary(issue)
+            if section.emphasis == "soft"
+            else None
+        )
         html = (
             f"<h3>{_resolved_text(item.title, resolved)}</h3>"
-            f"{_marker(issue, item)}"
+            f"{_marker(issue, item, color=marker_color)}"
             f"{_headline_facts(issue, item)}"
             f"<p>{_resolved_text(item.summary, resolved)}</p>"
             f"{_status(issue, resolved, item)}"
@@ -389,13 +432,16 @@ def render_steps(
     resolved = placed[0]
     item = cast("PracticeItem", resolved.item)
     steps = "".join(
-        f"<li>{_resolved_text(step, resolved)}</li>" for step in item.steps
+        f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+        f"<strong>{index}</strong></span>&nbsp;&nbsp;"
+        f"{_resolved_text(step, resolved)}</p>"
+        for index, step in enumerate(item.steps, start=1)
     )
     main = (
         f"<h3>{_resolved_text(item.title, resolved)}</h3>"
-        f"{_marker(issue, item)}"
+        f"{_marker(issue, item, color=_palette_secondary(issue))}"
         f"<p>{_resolved_text(item.summary, resolved)}</p>"
-        f"<ol>{steps}</ol>"
+        f"{steps}"
     )
     help_html = ""
     help_controls: tuple[PrimitiveControl, ...] = ()
@@ -408,7 +454,7 @@ def render_steps(
             f"<p>{escape(issue.edition.ui_labels['contact_inline'], quote=True)} "
             f"{escape(resolved.help_contact.display_name, quote=True)}</p>"
         )
-        help_controls = (_text_control(help_html),)
+        help_controls = (_text_control(_card(issue, help_html)),)
     return RenderBlock(
         section.id,
         section.primitive,
@@ -465,7 +511,7 @@ def render_rows(
         (
             _part(
                 12,
-                (_text_control(_section_heading(section) + "".join(rows)),),
+                (_text_control(_section_heading(issue, section) + "".join(rows)),),
             ),
         )
         if rows
@@ -483,7 +529,7 @@ def render_about(
             12,
             (
                 _text_control(
-                    _section_heading(section)
+                    _section_heading(issue, section)
                     + f"<p>{escape(issue.edition.about_intro, quote=True)}</p>"
                 ),
             ),
@@ -495,8 +541,8 @@ def render_about(
         )
         values: list[str] = [
             (
-                f'<h3><span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
-                f"{escape(group.label, quote=True)}</h3>"
+                f'<p><span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
+                f"<strong>{escape(group.label, quote=True)}</strong></p>"
             )
         ]
         for field in section.about_fields:
@@ -544,7 +590,7 @@ def render_about(
         parts.append(
             _part(
                 4,
-                (_text_control("".join(values)),),
+                (_text_control(_card(issue, "".join(values))),),
                 row=1 + group_index // 3,
             )
         )
@@ -555,10 +601,12 @@ def render_about(
             (
                 _text_control(
                     "<p>"
+                    f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
                     + _replace_edition_references(
                         issue.edition.about_closing,
                         issue.registry_slice,
                     )
+                    + "</span>"
                     + "</p>"
                 ),
             ),
