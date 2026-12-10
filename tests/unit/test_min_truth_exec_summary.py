@@ -67,3 +67,28 @@ def test_exec_summary_confirmed_facts_collects_confirmed_reality_and_item_ids() 
 def test_exec_summary_confirmed_facts_returns_empty_without_reality() -> None:
     assert exec_summary_confirmed_facts(None) == ()
     assert exec_summary_confirmed_work_item_ids(()) == frozenset()
+
+
+def test_exec_summary_corpus_filter_reads_truth_level_from_dict_and_nested_facts() -> None:
+    corpus = (
+        {"text": "dict-confirmed", "truth_level": "human_confirmed"},
+        SimpleNamespace(text="nested-locked", truth_level={"truth_level": "governance_locked"}),
+        {"text": "unknown-level", "truth_level": "not_a_level"},
+        {"text": "raw", "truth_level": "raw_observed"},
+    )
+
+    filtered = exec_summary_corpus_filter(corpus)
+
+    assert [fact["text"] if isinstance(fact, dict) else fact.text for fact in filtered] == [
+        "dict-confirmed",
+        "nested-locked",
+    ]
+
+
+def test_exec_summary_confirmed_work_item_ids_reads_dict_records_and_skips_non_integers() -> None:
+    corpus = (
+        {"linked_work_item_ids": [201, "202", "not-an-id"]},
+        {"work_item_ids": (203,), "entity_refs": ["ado:204"]},
+    )
+
+    assert exec_summary_confirmed_work_item_ids(corpus) == frozenset({201, 202, 203, 204})
