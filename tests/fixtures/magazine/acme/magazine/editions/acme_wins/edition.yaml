@@ -108,6 +108,6 @@ palette:
     green: ["#EAF4EF", "#17633D"]
     blue: ["#EAF2FB", "#2457A6"]
     gray: ["#F2F3F5", "#42464D"]
-style_literals: ["\u2014", "\u0053ponsors:", "Acme TPM"]
+style_literals: ["\u2014", "\u0053ponsors:", "Acme Signature"]
 identifier_formats: [workstream_id, version, pr_number, ado_id, t_plus]
 adoption_row_labels: ["Reused"]

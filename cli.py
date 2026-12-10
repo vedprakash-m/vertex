@@ -94,6 +94,7 @@ from src.commands.knowledge import app as knowledge_app
 from src.commands.ledger import app as ledger_app
 from src.commands.list import app as list_app
 from src.commands.manifest import manifest_command
+from src.commands.magazine import app as magazine_app
 from src.commands.meeting_close import meeting_close_command
 from src.commands.metric import app as metric_app
 from src.commands.maturity_check import maturity_check_command
@@ -401,7 +402,9 @@ class VertexRootGroup(TyperGroup):
                 _, remaining, _ = resolved[1].make_parser(probe).parse_args(list(resolved[2]))
                 ctx.meta["offline_readiness_study"] = remaining[:1] == ["study"]
             elif resolved[0] == "doctor" and resolved[1] is not None and any(
-                arg == "--rev-health" or arg.startswith("--rev-health=") for arg in resolved[2]
+                arg in {"--rev-health", "--magazine"}
+                or arg.startswith("--rev-health=")
+                for arg in resolved[2]
             ):
                 flag_options = {
                     option
@@ -420,6 +423,7 @@ class VertexRootGroup(TyperGroup):
                 )
                 with probe:
                     ctx.meta["offline_rev_health_command"] = probe.params.get("rev_health") is True
+                    ctx.meta["offline_magazine_doctor"] = probe.params.get("magazine") is True
             elif resolved[0] in {"migrate", "enrich"} and resolved[1] is not None and (
                 resolved[0] == "enrich" or any(
                     arg == "--dry-run" or arg.startswith("--dry-run=") for arg in resolved[2]
@@ -531,6 +535,10 @@ def main(
         ctx, command_argv if isinstance(command_argv, list) else sys.argv[1:],
     ):
         ctx.with_resource(database_read_snapshot())
+    if ctx.invoked_subcommand == "magazine":
+        if skip_issue_flag:
+            raise typer.BadParameter("--skip-issue cannot be combined with a subcommand.")
+        return
     if (
         ctx.invoked_subcommand == "ask" and ctx.meta.get("ask_skip_startup") is True
     ) or (
@@ -578,7 +586,11 @@ def main(
         ) or (
             ctx.invoked_subcommand == "nudge" and ctx.meta.get("offline_nudge_command") is True
         ) or (
-            ctx.invoked_subcommand == "doctor" and ctx.meta.get("offline_rev_health_command") is True
+            ctx.invoked_subcommand == "doctor"
+            and (
+                ctx.meta.get("offline_rev_health_command") is True
+                or ctx.meta.get("offline_magazine_doctor") is True
+            )
         ) or (
             ctx.invoked_subcommand == "migrate" and ctx.meta.get("offline_migrate_dry_run") is True
         ):
@@ -882,6 +894,7 @@ app.add_typer(ledger_app, name="ledger")
 app.add_typer(inspect_app, name="inspect")
 app.add_typer(integration_app, name="integration")
 app.add_typer(index_app, name="index")
+app.add_typer(magazine_app, name="magazine")
 app.add_typer(milestones_app, name="milestones")
 hypothesis_app.command("quickstart")(quickstart_command)
 app.add_typer(hypothesis_app, name="hypothesis")

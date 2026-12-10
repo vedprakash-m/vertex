@@ -3,9 +3,25 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
+import re
 from typing import Literal, Mapping, TypeAlias
 
 from src.core.ledger.source_refs import SourceRef
+
+
+_PLACEMENT_LOCAL_ID = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+
+
+def validate_placement_section_id(section_id: object) -> str:
+    if not isinstance(section_id, str):
+        raise ValueError("section id must be a string.")
+    if _PLACEMENT_LOCAL_ID.fullmatch(section_id):
+        return section_id
+    if section_id.startswith("about:"):
+        group_id = section_id.removeprefix("about:")
+        if _PLACEMENT_LOCAL_ID.fullmatch(group_id):
+            return section_id
+    raise ValueError(f"section id has invalid format: {section_id!r}.")
 
 
 class EvidenceLabel(str, Enum):
@@ -250,6 +266,9 @@ class IssuePlan:
 class Placement:
     section_id: str
     issue: int
+
+    def __post_init__(self) -> None:
+        validate_placement_section_id(self.section_id)
 
 
 @dataclass(frozen=True, slots=True)

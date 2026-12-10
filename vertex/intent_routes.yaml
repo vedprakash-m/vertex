@@ -248,9 +248,6 @@ commands:
         - --binding-id
         - --program
         - --template
-      composite:
-        flags: []
-        value_options: []
       export:
         flags:
         - --include-history
@@ -729,9 +726,6 @@ commands:
         - --format
         - --min-age-days
         - --program
-      governance:
-        flags: []
-        value_options: []
       link-outcome:
         flags: []
         value_options:
@@ -864,6 +858,7 @@ commands:
       - --kb-check-origins
       - --kusto
       - --live
+      - --magazine
       - --metric-bindings
       - --milestones
       - --nudge
@@ -1090,18 +1085,6 @@ commands:
         - --format
         - --program
         - --since
-      people:
-        flags: []
-        value_options: []
-      profiles:
-        flags: []
-        value_options: []
-      registry:
-        flags: []
-        value_options: []
-      teams:
-        flags: []
-        value_options: []
       update:
         flags:
         - --ai
@@ -1189,9 +1172,6 @@ commands:
         - --valid-until
         - --value
         - --value-json
-      triage:
-        flags: []
-        value_options: []
   ledger:
     subcommands:
       backfill:
@@ -1305,9 +1285,6 @@ commands:
         - --batch-id
         - --format
         - --program
-      triage:
-        flags: []
-        value_options: []
       unlock:
         flags: []
         value_options:
@@ -1351,6 +1328,59 @@ commands:
         value_options:
         - --edition
         - --format
+  magazine:
+    subcommands:
+      attest:
+        flags: []
+        value_options:
+        - --edition
+        - --note
+        - --packet
+        - --program
+        - --verdict
+      confirm:
+        flags: []
+        value_options:
+        - --audience
+        - --edition
+        - --issue
+        - --program
+      packets:
+        flags: []
+        value_options:
+        - --edition
+        - --issue
+        - --program
+      record:
+        flags:
+        - --draft
+        - --metrics
+        - --pin
+        - --publish
+        value_options:
+        - --active-minutes
+        - --edition
+        - --file-name
+        - --issue
+        - --item-id
+        - --program
+        - --readback
+        - --sent
+      render:
+        flags:
+        - --check
+        value_options:
+        - --edition
+        - --issue
+        - --program
+      withdraw:
+        flags: []
+        value_options:
+        - --arev
+        - --edition
+        - --issue
+        - --program
+        - --reason
   manifest:
     callback:
       flags: []
@@ -1468,9 +1498,6 @@ commands:
         flags: []
         value_options:
         - --channel
-      people:
-        flags: []
-        value_options: []
       purge:
         flags:
         - --apply

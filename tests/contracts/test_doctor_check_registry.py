@@ -48,6 +48,7 @@ _EXPECTED_BRANCH_RUNNERS = {
     "adapter_cert": "_run_adapter_cert_doctor",
     "sharepoint": "_run_sharepoint_doctor",
     "schedule_health": "_run_schedule_health_doctor",
+    "magazine": "_run_magazine_doctor",
 }
 
 

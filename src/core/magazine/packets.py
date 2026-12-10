@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -9,7 +9,11 @@ from typing import Any, Literal
 
 from src.core.jsonl_utils import append_jsonl_line, read_jsonl_records
 from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_from_dict, source_ref_to_dict
-from src.core.magazine.models import ResolvedItem
+from src.core.magazine.models import (
+    Placement,
+    ResolvedItem,
+    validate_placement_section_id,
+)
 from src.core.magazine.store import resolved_item_from_payload, resolved_item_to_payload
 
 
@@ -41,6 +45,7 @@ class Packet:
         _require_digest(self.digest)
         if not isinstance(self.resolved_item, ResolvedItem):
             raise TypeError("resolved_item must be a ResolvedItem.")
+        validate_placement_section_id(self.resolved_item.placement.section_id)
         _require_utc(self.created_at, "created_at")
 
 
@@ -134,6 +139,7 @@ def _read_records(path: Path) -> tuple[dict[str, Any], ...]:
 
 
 def _packet_to_dict(packet: Packet) -> dict[str, Any]:
+    validate_placement_section_id(packet.resolved_item.placement.section_id)
     return {
         "schema_version": _SCHEMA_VERSION,
         "packet_id": packet.packet_id,
@@ -161,11 +167,35 @@ def _packet_from_dict(payload: dict[str, Any]) -> Packet:
             item_revision=payload["item_revision"],
             owner_entity_id=payload["owner_entity_id"],
             digest=payload["digest"],
-            resolved_item=resolved_item_from_payload(payload["resolved_item"]),
+            resolved_item=_resolved_item_from_packet_payload(payload["resolved_item"]),
             created_at=_parse_datetime(payload["created_at"], "created_at"),
         )
     except KeyError as error:
         raise ValueError(f"packet record is missing {error.args[0]!r}.") from error
+
+
+def _resolved_item_from_packet_payload(payload: object) -> ResolvedItem:
+    if not isinstance(payload, dict):
+        raise ValueError("resolved_item must be an object.")
+    placement_payload = payload.get("placement")
+    if not isinstance(placement_payload, dict):
+        raise ValueError("resolved_item.placement must be an object.")
+    section_id = validate_placement_section_id(placement_payload.get("section_id"))
+    if not section_id.startswith("about:"):
+        return resolved_item_from_payload(payload)
+    group_id = section_id.removeprefix("about:")
+    decoded_payload = {
+        **payload,
+        "placement": {**placement_payload, "section_id": group_id},
+    }
+    decoded = resolved_item_from_payload(decoded_payload)
+    return replace(
+        decoded,
+        placement=Placement(
+            section_id=section_id,
+            issue=decoded.placement.issue,
+        ),
+    )
 
 
 def _attestation_to_dict(attestation: Attestation) -> dict[str, Any]:
