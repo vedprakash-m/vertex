@@ -44,7 +44,7 @@ RVX_GATE_ROWS = (
     },
     {
         "id": "RVX-G4",
-        "pass_condition": "Every enabled launch-manifest consumer uses one reproducible pin/verdict and safe output gates",
+        "pass_condition": "Every enabled launch-manifest consumer uses one reproducible pin/verdict, the RVX-FR-03 policy table, atomic review binding and safe output gates",
         "blocking_result": "No launch-profile publication qualification",
     },
     {
@@ -59,8 +59,8 @@ RVX_GATE_ROWS = (
     },
     {
         "id": "RVX-G7",
-        "pass_condition": "Synthetic clean-clone/onboarding, package guards, caller retirement and current runbook evidence",
-        "blocking_result": "Ineligible candidates cannot upload or claim completed convergence",
+        "pass_condition": "Synthetic clean-clone/onboarding, program-neutral publication candidate, pre-upload/package guards, layout usability, caller retirement, RVX-FR-20 loop, supported environment, current touched-area governance/runbook evidence",
+        "blocking_result": "Ineligible candidates cannot upload; failing scope cannot claim completed convergence or launch",
     },
     {
         "id": "RVX-G8",
