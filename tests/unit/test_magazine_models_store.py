@@ -230,6 +230,64 @@ def test_load_edition_accepts_missing_group_and_static_line_urls(
     assert not any(span.path == "groups.team-a.link.label" for span in spans)
 
 
+def test_resolve_issue_keeps_surface_item_for_about_latest(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["about_latest"]["team-a"] = "itm-update"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    issue = resolve_issue(
+        program_root,
+        load_edition(program_root, "acme_wins"),
+        load_plan(program_root, "acme_wins", 1),
+    )
+    matching = tuple(
+        resolved for resolved in issue.items if resolved.item.id == "itm-update"
+    )
+
+    assert len(matching) == 1
+    assert matching[0].placement.section_id == "adoption"
+
+
+def test_resolve_issue_admits_about_only_update_without_surface_placement(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["slots"]["adoption"] = []
+    payload["about_latest"]["team-a"] = "itm-update"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    issue = resolve_issue(
+        program_root,
+        load_edition(program_root, "acme_wins"),
+        load_plan(program_root, "acme_wins", 1),
+    )
+    latest = next(
+        resolved for resolved in issue.items if resolved.item.id == "itm-update"
+    )
+
+    assert latest.placement.section_id == "about:team-a"
+    assert latest.item.group == "team-a"
+
+
+def test_resolve_issue_rejects_about_only_story(program_root: Path) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["slots"]["featured"] = []
+    payload["about_latest"]["team-a"] = "itm-featured"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be an update"):
+        resolve_issue(
+            program_root,
+            load_edition(program_root, "acme_wins"),
+            load_plan(program_root, "acme_wins", 1),
+        )
+
+
 def test_load_edition_accepts_about_link_without_text_decoration(
     program_root: Path,
 ) -> None:

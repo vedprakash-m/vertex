@@ -556,15 +556,48 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
     for ref in group_refs | set(_person_refs(edition)):
         person = resolve(ref)
         registry[ref] = registry[person.entity_id] = person
-    resolved_items = [
-        replace(item, issue_references=dict(registry)) for item in resolved_items
-    ]
     placed_ids = {resolved.item.id for resolved in resolved_items}
     for group_id, latest_item in plan.about_latest.items():
         if group_id not in groups:
             raise ValueError(f"about_latest references unknown group {group_id!r}.")
         if latest_item not in placed_ids:
-            raise ValueError(f"about_latest references unplaced item {latest_item!r}.")
+            item = load_item(program_root, latest_item)
+            if item.program_id != edition.program_id:
+                raise ValueError(
+                    f"Item {item.id} program_id does not match "
+                    f"{edition.program_id!r}."
+                )
+            if item.group != group_id:
+                raise ValueError(
+                    f"about_latest item {item.id!r} belongs to "
+                    f"{item.group!r}, not {group_id!r}."
+                )
+            if not isinstance(item, UpdateItem):
+                raise ValueError(
+                    f"about_latest-only item {item.id!r} must be an update."
+                )
+            owner = resolve(item.owner)
+            registry[item.owner] = registry[owner.entity_id] = owner
+            refs = _person_refs(item)
+            references = {
+                f"{{{{{ref}}}}}": resolve(ref).display_name for ref in refs
+            }
+            references[f"{{{{{item.owner}}}}}"] = owner.display_name
+            for ref in refs:
+                person = resolve(ref)
+                registry[ref] = registry[person.entity_id] = person
+            resolved_items.append(ResolvedItem(
+                item,
+                Placement(f"about:{group_id}", plan.issue),
+                owner,
+                None,
+                None,
+                references,
+            ))
+            placed_ids.add(item.id)
+    resolved_items = [
+        replace(item, issue_references=dict(registry)) for item in resolved_items
+    ]
     return ResolvedIssue(edition, plan, tuple(resolved_items), registry)
 def _link_payload(link: ActionLink | None) -> dict[str, Any] | None:
     if link is None:
