@@ -485,6 +485,47 @@ def test_about_resolves_people_closing_and_latest() -> None:
     assert "{{person:" not in closing_html
 
 
+def test_about_latest_resolves_update_facts_inline() -> None:
+    item = SimpleNamespace(
+        id="itm-update",
+        summary="The build takes {{fact:build-time}}.",
+        facts=(
+            SimpleNamespace(
+                id="build-time",
+                display="2 minutes",
+                label=SimpleNamespace(value="reported"),
+                label_date=None,
+            ),
+        ),
+    )
+    resolved = _resolved_item(item, section_id="about:team-a")
+    section = SimpleNamespace(
+        id="about",
+        title="About",
+        subtitle="Goals and people",
+        primitive="about",
+        emphasis="none",
+        kinds=(),
+        requires=(),
+        about_fields=("latest",),
+    )
+
+    block = render_about(
+        SimpleNamespace(
+            edition=_edition(),
+            items=(resolved,),
+            plan=SimpleNamespace(about_latest={"team-a": "itm-update"}),
+            registry_slice={},
+        ),
+        section,
+        SimpleNamespace(section_id="about", issue=1),
+    )
+
+    group_html = block.parts[1]["controls"][0]["html"]
+    assert "The build takes 2 minutes (reported)." in group_html
+    assert "{{fact:" not in group_html
+
+
 def test_about_omits_link_decoration_when_configured() -> None:
     item = _story_item()
     resolved = _resolved_item(item, section_id="featured")
