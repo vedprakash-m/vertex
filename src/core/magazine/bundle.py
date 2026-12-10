@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+import json
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Mapping
+
+import portalocker
+
+from src.core.archive_store import _to_jsonable
+from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_from_dict
+
+if TYPE_CHECKING:
+    from src.core.magazine.models import PagePin, RenderArtifacts
+
+
+DRAFT_VISIBILITY_ANSWER = "A draft on this page is visible only to its editors."
+
+
+@dataclass(frozen=True, slots=True)
+class DraftVisibilityApproval:
+    approval_id: str
+    page_pin: PagePin
+    expected_version: str
+    render_digest: str
+    answer: str
+    recorded_at: datetime
+    recorded: OperatorAssertionRef
+
+
+def append_approval(path: Path, approval: DraftVisibilityApproval) -> bool:
+    record = _to_jsonable(approval)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with portalocker.Lock(str(path), mode="a+", timeout=5, encoding="utf-8") as handle:
+        handle.seek(0)
+        for existing in _read_records(handle):
+            if existing.get("approval_id") != approval.approval_id:
+                continue
+            if existing == record:
+                return False
+            raise ValueError(f"approval_id {approval.approval_id!r} is already bound")
+        handle.seek(0, 2)
+        handle.write(_canonical_json(record).decode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    return True
+
+
+def current_approval(
+    path: Path,
+    *,
+    page_pin: PagePin,
+    expected_version: str,
+    render_digest: str,
+) -> DraftVisibilityApproval | None:
+    if not path.exists():
+        return None
+    serialized_pin = _to_jsonable(page_pin)
+    matches: list[dict[str, Any]] = []
+    with path.open(encoding="utf-8") as handle:
+        for record in _read_records(handle):
+            if (
+                record.get("page_pin") == serialized_pin
+                and record.get("expected_version") == expected_version
+                and record.get("render_digest") == render_digest
+                and record.get("answer") == DRAFT_VISIBILITY_ANSWER
+            ):
+                matches.append(record)
+    if not matches:
+        return None
+    latest = matches[-1]
+    recorded_payload = latest.get("recorded")
+    if not isinstance(recorded_payload, dict):
+        raise ValueError("approval record is missing recorded identity")
+    try:
+        recorded = source_ref_from_dict(recorded_payload)
+    except ValueError as error:
+        raise ValueError("approval record recorded identity is invalid") from error
+    if not isinstance(recorded, OperatorAssertionRef):
+        raise ValueError("approval record recorded identity must be an operator assertion")
+    return DraftVisibilityApproval(
+        approval_id=str(latest["approval_id"]),
+        page_pin=page_pin,
+        expected_version=expected_version,
+        render_digest=render_digest,
+        answer=str(latest["answer"]),
+        recorded_at=datetime.fromisoformat(str(latest["recorded_at"])),
+        recorded=recorded,
+    )
+
+
+def issue_save_bundle(
+    artifacts: RenderArtifacts,
+    pin: PagePin,
+    expected_version: str,
+    render_digest: str,
+    approval: DraftVisibilityApproval,
+) -> bytes:
+    if approval.page_pin != pin:
+        raise ValueError("approval.page_pin does not match the requested page pin")
+    if approval.expected_version != expected_version:
+        raise ValueError("approval.expected_version does not match the requested version")
+    if approval.render_digest != render_digest:
+        raise ValueError("approval.render_digest does not match the requested render")
+    if approval.answer != DRAFT_VISIBILITY_ANSWER:
+        raise ValueError("approval.answer is not the required affirmative")
+    mode = _render_mode(artifacts)
+    if mode == "reference_comparison":
+        raise ValueError("reference_comparison artifacts cannot issue a save bundle")
+
+    payload = _payload(artifacts)
+    template = (
+        Path(__file__).with_name("templates") / "save.js"
+    ).read_text(encoding="utf-8")
+    replacements = {
+        "__VERTEX_PIN__": _compact_json(_to_jsonable(pin.identity)),
+        "__VERTEX_EXPECTED_VERSION__": _compact_json(expected_version),
+        "__VERTEX_RENDER_DIGEST__": _compact_json(render_digest),
+        "__VERTEX_PAYLOAD__": _compact_json(payload),
+    }
+    for marker, value in replacements.items():
+        if marker not in template:
+            raise ValueError(f"save.js is missing required marker {marker}")
+        template = template.replace(marker, value)
+    return template.encode("utf-8")
+
+
+def _read_records(handle: Any) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for line_number, line in enumerate(handle, start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"invalid approval record at line {line_number}") from error
+        if not isinstance(record, dict):
+            raise ValueError(f"invalid approval record at line {line_number}")
+        records.append(record)
+    return records
+
+
+def _payload(artifacts: object) -> dict[str, Any]:
+    raw = getattr(artifacts, "payload_json", None)
+    if raw is None:
+        raw = getattr(artifacts, "payload", None)
+    if raw is None:
+        raise ValueError("render artifacts do not contain a payload")
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("render payload is not UTF-8") from error
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise ValueError("render payload is not valid JSON") from error
+    if not isinstance(raw, Mapping):
+        raise ValueError("render payload must be a JSON object")
+    return dict(raw)
+
+
+def _render_mode(artifacts: object) -> str | None:
+    for value in (
+        getattr(artifacts, "mode", None),
+        getattr(artifacts, "render_mode", None),
+        getattr(getattr(artifacts, "manifest", None), "mode", None),
+        getattr(getattr(artifacts, "manifest", None), "render_mode", None),
+    ):
+        if isinstance(value, Enum):
+            return str(value.value)
+        if value is not None:
+            return str(value)
+    return None
+
+
+def _compact_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _canonical_json(value: Any) -> bytes:
+    return (_compact_json(value) + "\n").encode("utf-8")
