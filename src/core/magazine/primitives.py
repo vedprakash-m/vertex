@@ -152,6 +152,13 @@ def _part(
     }
 
 
+def _section_heading(section: SectionConfig) -> str:
+    return (
+        f"<h2>{escape(section.title, quote=True)}</h2>"
+        f"<p>{escape(section.subtitle, quote=True)}</p>"
+    )
+
+
 def _resolved_text(text: str | None, resolved: ResolvedItem) -> str:
     if text is None:
         return ""
@@ -434,7 +441,12 @@ def render_rows(
         section.id,
         section.primitive,
         section.emphasis,
-        (_part(12, (_text_control("".join(rows)),)),)
+        (
+            _part(
+                12,
+                (_text_control(_section_heading(section) + "".join(rows)),),
+            ),
+        )
         if rows
         else (),
     )
@@ -450,7 +462,8 @@ def render_about(
             12,
             (
                 _text_control(
-                    f"<p>{escape(issue.edition.about_intro, quote=True)}</p>"
+                    _section_heading(section)
+                    + f"<p>{escape(issue.edition.about_intro, quote=True)}</p>"
                 ),
             ),
         )

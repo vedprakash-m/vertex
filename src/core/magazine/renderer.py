@@ -413,6 +413,7 @@ def _single_html_zone(
 
 def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]:
     controls = [
+        _title_web_part(issue, seed),
         _single_html_zone(
             html=_intro_html(issue),
             emphasis="none",
@@ -428,16 +429,17 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
         block = primitive(issue, section, _placement(issue, section.id))
         if not block.parts:
             continue
-        controls.append(
-            _single_html_zone(
-                html=_section_header_html(section),
-                emphasis=section.emphasis,
-                section_id=f"{section.id}:heading",
-                zone_index=zone_index,
-                seed=seed,
+        if section.primitive not in {"rows", "about"}:
+            controls.append(
+                _single_html_zone(
+                    html=_section_header_html(section),
+                    emphasis=section.emphasis,
+                    section_id=f"{section.id}:heading",
+                    zone_index=zone_index,
+                    seed=seed,
+                )
             )
-        )
-        zone_index += 1
+            zone_index += 1
         rendered, zone_index = _serialize_block(
             block=block,
             zone_start=zone_index,
@@ -520,6 +522,8 @@ def _preview_html(canvas: Iterable[dict[str, object]], issue: ResolvedIssue) -> 
         elif control["controlType"] == 3:
             web_data = cast(dict[str, Any], control["webPartData"])
             processed = cast(dict[str, Any], web_data["serverProcessedContent"])
+            if control.get("webPartId") == _TITLE_WEB_PART_ID:
+                continue
             label = escape(
                 str(processed["searchablePlainTexts"]["label"]),
                 quote=True,
@@ -557,7 +561,6 @@ def _artifact_values(
             "url": issue.edition.page.banner.url,
             "alt": issue.edition.page.banner.alt,
         },
-        "title_web_part": _title_web_part(issue, stable_seed),
         "canvas": canvas,
     }
     payload_json = _canonical_json(payload)
