@@ -207,7 +207,8 @@ def _is_warm_color(color: str) -> bool:
         raise ValueError(f"Palette color must use #RRGGBB: {color!r}.")
     rgb = tuple(int(normalized[index:index + 2], 16) / 255 for index in (0, 2, 4))
     hue, _, saturation = colorsys.rgb_to_hls(*rgb)
-    return saturation >= 0.2 and hue * 360 <= 70
+    degrees = hue * 360
+    return saturation >= 0.2 and (degrees <= 70 or degrees >= 330)
 
 
 def _validate_palette(issue: ResolvedIssue) -> None:
@@ -423,6 +424,10 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
     zone_index = 3
     for section in issue.edition.sections:
         validate_primitive_compatibility(section)
+        primitive = _PRIMITIVES[section.primitive]
+        block = primitive(issue, section, _placement(issue, section.id))
+        if not block.parts:
+            continue
         controls.append(
             _single_html_zone(
                 html=_section_header_html(section),
@@ -433,8 +438,6 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
             )
         )
         zone_index += 1
-        primitive = _PRIMITIVES[section.primitive]
-        block = primitive(issue, section, _placement(issue, section.id))
         rendered, zone_index = _serialize_block(
             block=block,
             zone_start=zone_index,

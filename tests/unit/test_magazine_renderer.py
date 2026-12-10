@@ -433,6 +433,29 @@ def test_single_item_grid_has_factor_twelve() -> None:
     assert factors == {12}
 
 
+def test_empty_optional_sections_emit_no_heading_controls() -> None:
+    issue = _issue()
+    empty_section_ids = {"featured", "local", "practice"}
+    issue.items = tuple(
+        resolved
+        for resolved in issue.items
+        if resolved.placement.section_id not in empty_section_ids
+    )
+    for section in issue.edition.sections:
+        if section.id in empty_section_ids:
+            section.min_items = 0
+
+    artifacts = render_issue(issue, (), "1.0.0")
+    canvas_html = "".join(
+        str(control.get("innerHTML", ""))
+        for control in json.loads(artifacts.canvas_json)
+    )
+
+    assert "<h2>Featured</h2>" not in canvas_html
+    assert "<h2>Local</h2>" not in canvas_html
+    assert "<h2>Practice</h2>" not in canvas_html
+
+
 def test_non_https_authored_link_fails_render() -> None:
     issue = _issue()
     featured = issue.items[0].item
@@ -455,6 +478,11 @@ def test_warm_or_malformed_palette_values_fail_render() -> None:
     warm.edition.palette.groups["team-a"] = "#C2410C"
     with pytest.raises(ValueError, match="red, orange or amber"):
         render_issue(warm, (), "1.0.0")
+
+    crimson = _issue()
+    crimson.edition.palette.groups["team-a"] = "#BE123C"
+    with pytest.raises(ValueError, match="red, orange or amber"):
+        render_issue(crimson, (), "1.0.0")
 
     malformed = _issue()
     malformed.edition.palette.accent = "blue"
