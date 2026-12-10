@@ -1,0 +1,489 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.core.config_loader import EditorialRules, VerbositySettings
+from src.core.ledger.source_refs import ADOWorkItemRef, OperatorAssertionRef
+from src.core.magazine import gates
+from src.core.magazine.digest import packet_digest
+from src.core.magazine.gates import GateContext, evaluate_all, evaluate_mg1, evaluate_mg2, evaluate_mg3
+from src.core.magazine.gates import evaluate_mg4, evaluate_mg5, evaluate_mg6
+from src.core.magazine.packets import Attestation, Packet
+from src.core.magazine.store import load_edition, load_plan, resolve_issue
+
+
+UTC = timezone.utc
+FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
+
+
+def _fact(**overrides: object) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "id": "fact-time",
+        "display": "90-130 sec",
+        "caption": "per review",
+        "label": SimpleNamespace(value="reported"),
+        "label_date": None,
+        "period": None,
+        "sources": (
+            OperatorAssertionRef(
+                asserted_by="person_a",
+                asserted_at=datetime(2026, 11, 1, tzinfo=UTC),
+                context="Owner confirmed.",
+            ),
+        ),
+        "locator": "Validation note",
+        "cite_url": None,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _item(**overrides: object) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "id": "itm-featured",
+        "revision": 1,
+        "program_id": "acme",
+        "kind": SimpleNamespace(value="story"),
+        "title": "A useful change",
+        "summary": "A concise description.",
+        "owner": "person_a",
+        "group": "team-a",
+        "workstream_ids": ("ws-example",),
+        "status": SimpleNamespace(text="Prototype", tone="gray", note=None),
+        "headline": ("fact-time",),
+        "cta": SimpleNamespace(label="Read the note", url="https://acme.invalid/note"),
+        "contact": None,
+        "facts": (_fact(),),
+        "kind_fields": {"before": "Before", "after": "After", "how_it_works": "Method"},
+        "sensitivity": "internal",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _section(**overrides: object) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "id": "featured",
+        "kinds": (SimpleNamespace(value="story"),),
+        "min_items": 1,
+        "max_items": 1,
+        "primitive": "featured_single",
+        "requires": ("before", "after", "how_it_works"),
+        "headline_max": 2,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _resolved_item(*, item: SimpleNamespace | None = None) -> SimpleNamespace:
+    item = item or _item()
+    return SimpleNamespace(
+        item=item,
+        placement=SimpleNamespace(section_id="featured", issue=1),
+        owner=SimpleNamespace(entity_id="person_a", display_name="Person A"),
+        contact=None,
+        help_contact=None,
+        references={},
+    )
+
+
+def _issue(*, resolved_items: tuple[SimpleNamespace, ...] | None = None) -> SimpleNamespace:
+    resolved_items = resolved_items or (_resolved_item(),)
+    edition = SimpleNamespace(
+        edition_id="acme_wins",
+        program_id="acme",
+        sections=(_section(),),
+        groups=(
+            SimpleNamespace(
+                id="team-a",
+                workstream_ids=("ws-example",),
+                link=SimpleNamespace(label="Program page", url="https://acme.invalid"),
+            ),
+        ),
+        audiences=(SimpleNamespace(id="engineering"),),
+        static_lines=(),
+        style_literals=("\u2014", "Sponsors:"),
+        evidence_labels={"measured": "measured", "reported": "reported", "estimated": "estimated"},
+        identifier_formats=(
+            "workstream_id",
+            "version",
+            "sku_tier",
+            "sev_range",
+            "pr_number",
+            "ado_id",
+            "t_plus",
+            "time_range",
+        ),
+    )
+    plan = SimpleNamespace(edition_id="acme_wins", issue=1)
+    return SimpleNamespace(
+        edition=edition,
+        plan=plan,
+        items=resolved_items,
+        registry_slice={"person_a": resolved_items[0].owner},
+    )
+
+
+def _context(
+    *,
+    issue: SimpleNamespace | None = None,
+    packets: tuple[Packet, ...] = (),
+    attestations: tuple[Attestation, ...] = (),
+    stage: str = "render",
+    rendered_text: str | None = "A useful change",
+) -> GateContext:
+    return GateContext(
+        issue=issue or _issue(),
+        packets=packets,
+        attestations=attestations,
+        editorial_rules=EditorialRules(
+            schema_version="1.0",
+            stale_warn_days=14,
+            stale_block_days=30,
+            banned_phrases=(),
+            banned_openings=(),
+            verbosity=VerbositySettings(None, None, None, None, None),
+        ),
+        stage=stage,
+        rendered_text=rendered_text,
+    )
+
+
+def _span(text: str, *, origin: str = "authored", path: str = "items.itm-featured.summary") -> SimpleNamespace:
+    return SimpleNamespace(
+        origin=SimpleNamespace(value=origin),
+        path=path,
+        text=text,
+        item_id="itm-featured",
+        placement=None,
+    )
+
+
+def _packet(*, packet_id: str = "packet-1", digest: str = "a" * 64) -> Packet:
+    program_root = FIXTURE_ROOT / "acme"
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    resolved = next(
+        item
+        for item in resolve_issue(program_root, edition, plan).items
+        if item.item.id == "itm-featured"
+    )
+    return Packet(
+        packet_id=packet_id,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        item_id="itm-featured",
+        item_revision=1,
+        owner_entity_id="person_a",
+        digest=digest,
+        resolved_item=resolved,
+        created_at=datetime(2026, 11, 1, 10, tzinfo=UTC),
+    )
+
+
+def _attestation(packet: Packet, *, verdict: str = "yes") -> Attestation:
+    return Attestation(
+        packet_id=packet.packet_id,
+        item_id=packet.item_id,
+        digest=packet.digest,
+        attester_entity_id=packet.owner_entity_id,
+        verdict=verdict,
+        recorded=OperatorAssertionRef(
+            asserted_by=packet.owner_entity_id,
+            asserted_at=datetime(2026, 11, 1, 11, tzinfo=UTC),
+            context="Owner replied.",
+        ),
+    )
+
+
+def _fixture_context(*, rendered_text: str = "A useful change") -> GateContext:
+    program_root = FIXTURE_ROOT / "acme"
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    issue = resolve_issue(program_root, edition, plan)
+    issue = replace(
+        issue,
+        edition=replace(
+            issue.edition,
+            about_closing="For help, contact {{person:person_a}}.",
+        ),
+    )
+    packets = tuple(
+        Packet(
+            packet_id=f"packet-{index}",
+            program_id=issue.edition.program_id,
+            edition_id=issue.edition.edition_id,
+            issue=issue.plan.issue,
+            item_id=resolved.item.id,
+            item_revision=resolved.item.revision,
+            owner_entity_id=resolved.owner.entity_id,
+            digest=packet_digest(resolved, resolved.placement),
+            resolved_item=resolved,
+            created_at=datetime(2026, 11, 1, 10, index, tzinfo=UTC),
+        )
+        for index, resolved in enumerate(issue.items)
+    )
+    attestations = tuple(_attestation(packet) for packet in packets)
+    return _context(
+        issue=issue,
+        packets=packets,
+        attestations=attestations,
+        rendered_text=rendered_text,
+    )
+
+
+def test_all_gate_identifiers_are_registered_and_non_forceable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    monkeypatch.setattr(gates, "_find_qg4_violations", lambda context: ())
+    packet = _packet()
+    results = evaluate_all(
+        _context(
+            packets=(packet,),
+            attestations=(_attestation(packet),),
+        )
+    )
+
+    assert [result.gate_id for result in results] == [
+        "MG-1",
+        "MG-2",
+        "MG-3",
+        "MG-4",
+        "MG-5",
+        "MG-6",
+        "QG-4",
+    ]
+    assert all(hasattr(result, "forceable") is False for result in results)
+
+
+def test_gate_context_and_stage_guards() -> None:
+    with pytest.raises(ValueError, match="stage"):
+        _context(stage="batch")  # type: ignore[arg-type]
+
+    assert evaluate_mg1(_context(stage="load")).passed
+    assert evaluate_mg2(_context(stage="load")).passed
+    assert evaluate_mg3(_context(stage="confirm")).passed
+    assert evaluate_mg4(_context(stage="confirm")).passed
+    assert evaluate_mg5(_context(stage="confirm")).passed
+    assert evaluate_mg6(_context(stage="confirm")).passed
+    assert next(
+        result
+        for result in evaluate_all(replace(_fixture_context(), stage="confirm"))
+        if result.gate_id == "QG-4"
+    ).passed
+
+
+def test_qg4_requires_full_rendered_text() -> None:
+    result = next(
+        result
+        for result in evaluate_all(_fixture_context(rendered_text=None))
+        if result.gate_id == "QG-4"
+    )
+    assert not result.passed
+    assert "rendered text" in result.diagnostics[0]
+
+
+def test_synthetic_fixture_passes_all_gates() -> None:
+    results = evaluate_all(_fixture_context())
+    assert all(result.passed for result in results), results
+
+
+def test_qg4_uses_existing_ban_list_evaluator() -> None:
+    results = evaluate_all(_fixture_context(rendered_text="We unlock a repeatable workflow."))
+    assert not next(result for result in results if result.gate_id == "QG-4").passed
+
+
+def test_mg1_rejects_authored_registry_name_and_bad_fact(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = _item(
+        cta=SimpleNamespace(label="Open", url="http://acme.invalid"),
+        facts=(
+            _fact(
+                sources=(ADOWorkItemRef(org="acme", project="example", work_item_id=1),),
+                label=SimpleNamespace(value="measured"),
+                locator="",
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        gates,
+        "iter_text_spans",
+        lambda *_: iter((_span("Person A approved the copy."),)),
+    )
+
+    result = evaluate_mg1(_context(issue=_issue(resolved_items=(_resolved_item(item=item),))))
+
+    assert result.gate_id == "MG-1"
+    assert not result.passed
+    assert any("registry display name" in diagnostic for diagnostic in result.diagnostics)
+    assert any("revision" in diagnostic for diagnostic in result.diagnostics)
+    assert any("locator" in diagnostic for diagnostic in result.diagnostics)
+    assert any("https" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg1_covers_unresolved_and_source_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = _item(
+        group="missing",
+        cta=SimpleNamespace(label="", url=""),
+        facts=(
+            _fact(
+                label=SimpleNamespace(value="measured"),
+                locator="",
+                sources=(SimpleNamespace(ref_type="unknown"),),
+                cite_url="http://acme.invalid/note",
+            ),
+            _fact(
+                id="fact-no-source",
+                label=SimpleNamespace(value="estimated"),
+                sources=(),
+            ),
+            _fact(
+                id="fact-operator",
+                label=SimpleNamespace(value="estimated"),
+                sources=_fact().sources,
+            ),
+        ),
+    )
+    issue = _issue(resolved_items=(_resolved_item(item=item),))
+    issue.registry_slice = {}
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+
+    result = evaluate_mg1(_context(issue=issue))
+
+    assert not result.passed
+    assert any("unresolved group" in diagnostic for diagnostic in result.diagnostics)
+    assert any("owner reference" in diagnostic for diagnostic in result.diagnostics)
+    assert any("unsupported source" in diagnostic for diagnostic in result.diagnostics)
+    assert any("at least one source" in diagnostic for diagnostic in result.diagnostics)
+    assert any("operator-only" in diagnostic for diagnostic in result.diagnostics)
+    assert any("requires a label and URL" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg2_accepts_only_latest_current_yes_attestation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    current = _packet()
+    stale = _packet(packet_id="packet-stale", digest="b" * 64)
+    yes = _attestation(current)
+    no = _attestation(current, verdict="no")
+
+    assert evaluate_mg2(_context(packets=(stale, current), attestations=(yes,))).passed
+    assert not evaluate_mg2(_context(packets=(current, stale), attestations=(yes,))).passed
+    assert not evaluate_mg2(_context(packets=(current,), attestations=(yes, no))).passed
+    wrong_owner = Attestation(
+        packet_id=current.packet_id,
+        item_id=current.item_id,
+        digest=current.digest,
+        attester_entity_id="person_b",
+        verdict="yes",
+        recorded=yes.recorded,
+    )
+    assert not evaluate_mg2(_context(packets=(current,), attestations=(wrong_owner,))).passed
+
+
+def test_mg2_diagnoses_each_currentness_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    current = _packet()
+    assert not evaluate_mg2(_context()).passed
+    assert not evaluate_mg2(_context(packets=(replace(current, item_revision=2),))).passed
+    assert not evaluate_mg2(_context(packets=(replace(current, owner_entity_id="person_b"),))).passed
+    assert not evaluate_mg2(_context(packets=(current,))).passed
+    assert not evaluate_mg2(
+        _context(
+            packets=(current,),
+            attestations=(
+                replace(
+                    _attestation(current),
+                    packet_id="packet-stale",
+                ),
+            ),
+        )
+    ).passed
+
+
+def test_mg3_rejects_placeholders_and_missing_fact(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = _item(headline=("missing-fact",))
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter((_span("Pending [TBD] copy."),)))
+
+    result = evaluate_mg3(
+        _context(
+            issue=_issue(resolved_items=(_resolved_item(item=item),)),
+            rendered_text="Pending TODO copy.",
+        )
+    )
+
+    assert not result.passed
+    assert any("[TBD]" in diagnostic for diagnostic in result.diagnostics)
+    assert any("TODO" in diagnostic for diagnostic in result.diagnostics)
+    assert any("missing-fact" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg4_checks_authored_spans_but_not_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        gates,
+        "iter_text_spans",
+        lambda *_: iter(
+            (
+                _span("fell from 3,000 to 800"),
+                _span("90-130 sec", origin="fact"),
+                _span("WS06, v10, Pv1, Sev0-2, PR 44, ADO 40700225, T+30 and 11:30-12:15 PT"),
+                _span("Sep 2026", path="items.itm-featured.status.text"),
+                _span("Jun-Jul 2026", path="items.itm-featured.status.text"),
+                _span("A (measured) claim"),
+            )
+        ),
+    )
+
+    result = evaluate_mg4(_context())
+
+    assert not result.passed
+    assert sum("unreferenced number" in diagnostic for diagnostic in result.diagnostics) == 1
+    assert sum("evidence label" in diagnostic for diagnostic in result.diagnostics) == 1
+
+
+def test_mg6_rejects_unknown_placement_and_primitive(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = _item(kind=SimpleNamespace(value="practice"))
+    unknown = _resolved_item(item=item)
+    unknown.placement.section_id = "missing"
+    compatible = _resolved_item(item=item)
+    issue = _issue(resolved_items=(unknown, compatible))
+    issue.edition.sections[0].primitive = "cards"
+    issue.edition.sections[0].min_items = 2
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+
+    result = evaluate_mg6(_context(issue=issue))
+
+    assert not result.passed
+    assert any("does not exist" in diagnostic for diagnostic in result.diagnostics)
+    assert any("primitive" in diagnostic for diagnostic in result.diagnostics)
+    assert any("outside" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg5_rejects_restricted_item() -> None:
+    item = _item(sensitivity="restricted")
+    result = evaluate_mg5(_context(issue=_issue(resolved_items=(_resolved_item(item=item),))))
+    assert not result.passed
+    assert "restricted" in result.diagnostics[0]
+
+
+def test_mg6_rejects_layout_and_style_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = _item(
+        headline=("fact-time", "fact-time", "fact-time"),
+        kind_fields={"before": "Before"},
+        workstream_ids=("ws-example", "ws-missing"),
+    )
+    issue = _issue(resolved_items=(_resolved_item(item=item),))
+    issue.edition.sections[0].headline_max = 2
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter((_span("Wins \u2014 and reuse"),)))
+
+    result = evaluate_mg6(_context(issue=issue, rendered_text="Wins \u2014 and reuse"))
+
+    assert not result.passed
+    assert any("requires" in diagnostic for diagnostic in result.diagnostics)
+    assert any("headline" in diagnostic for diagnostic in result.diagnostics)
+    assert any("group" in diagnostic for diagnostic in result.diagnostics)
+    assert any("style literal" in diagnostic for diagnostic in result.diagnostics)
