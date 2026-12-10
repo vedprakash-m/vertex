@@ -231,4 +231,3 @@ def test_source_health_alert_emission_continues_past_a_failed_gate(tmp_path: Pat
     emit_source_health_alerts_best_effort(report, program_id="samplealpha", edition_name="samplealpha_weekly", programs_root=tmp_path)
 
     assert attempted == ["samplealpha_weekly:QG-SG-01", "samplealpha_weekly:QG-SG-02"]
-
