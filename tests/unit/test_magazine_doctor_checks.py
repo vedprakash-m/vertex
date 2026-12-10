@@ -1,0 +1,683 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import shutil
+
+import pytest
+
+from src.commands.doctor_checks import magazine_checks
+from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
+from src.commands.doctor_checks import (
+    MAGAZINE_DOCTOR_CHECKS,
+    MAGAZINE_DOCTOR_REGISTRY_ENTRY,
+)
+from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.digest import packet_digest
+from src.core.magazine.models import PageIdentity
+from src.core.magazine.archive import ArchiveRevision
+from src.core.magazine.packets import (
+    Attestation,
+    Packet,
+    append_attestation,
+    append_packet,
+)
+from src.core.magazine.store import load_edition, load_plan, resolve_issue
+
+
+FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
+NOW = datetime(2027, 3, 1, 12, tzinfo=timezone.utc)
+PAGE = PageIdentity(
+    site="https://acme.invalid",
+    list_id="site-pages",
+    item_id="page-1",
+    file_name="Example.aspx",
+)
+RECORDED = OperatorAssertionRef(
+    asserted_by="person_a",
+    asserted_at=NOW - timedelta(days=40),
+    context="Owner confirmed.",
+)
+
+
+def test_doctor_registry_entry_matches_public_runner() -> None:
+    assert MAGAZINE_DOCTOR_REGISTRY_ENTRY == ("magazine", run_magazine_doctor)
+    assert "Magazine References" in MAGAZINE_DOCTOR_CHECKS
+    assert "Magazine Metrics" in MAGAZINE_DOCTOR_CHECKS
+
+
+@pytest.fixture
+def program_roots(tmp_path: Path) -> tuple[Path, Path]:
+    programs_root = tmp_path / "programs"
+    shutil.copytree(FIXTURE_ROOT / "acme", programs_root / "acme")
+    return programs_root, tmp_path / "editions"
+
+
+def _report_check(report, label: str):
+    return next(check for check in report.checks if check.label == label)
+
+
+def _populate_current_attestations(program_root: Path) -> None:
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    issue = resolve_issue(program_root, edition, plan)
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    for index, resolved in enumerate(issue.items):
+        packet = Packet(
+            packet_id=f"packet-{index}",
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            item_id=resolved.item.id,
+            item_revision=resolved.item.revision,
+            owner_entity_id=resolved.owner.entity_id,
+            digest=packet_digest(resolved, resolved.placement),
+            resolved_item=resolved,
+            created_at=NOW - timedelta(days=1),
+        )
+        append_packet(issue_root / "packets.jsonl", packet)
+        append_attestation(
+            issue_root / "attestations.jsonl",
+            Attestation(
+                packet_id=packet.packet_id,
+                item_id=packet.item_id,
+                digest=packet.digest,
+                attester_entity_id=packet.owner_entity_id,
+                verdict="yes",
+                recorded=RECORDED,
+            ),
+        )
+
+
+def test_reference_and_attestation_checks_use_resolved_current_state(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    _populate_current_attestations(programs_root / "acme")
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert _report_check(report, "Magazine References").status == "ok"
+    assert _report_check(report, "Magazine Attestations").status == "ok"
+
+    featured = programs_root / "acme" / "magazine" / "items" / "itm-featured.yaml"
+    featured.write_text(
+        featured.read_text(encoding="utf-8").replace(
+            "A review workflow now produces a useful starting point.",
+            "A changed review workflow produces a useful starting point.",
+        ),
+        encoding="utf-8",
+    )
+    stale = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(stale, "Magazine Attestations").status == "warn"
+    assert "stale" in _report_check(stale, "Magazine Attestations").detail
+
+
+def test_attestation_check_reports_missing_no_and_malformed(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    missing = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert "packet is missing" in _report_check(
+        missing, "Magazine Attestations"
+    ).detail
+
+    _populate_current_attestations(programs_root / "acme")
+    issue_root = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    packet_lines = (issue_root / "packets.jsonl").read_text(encoding="utf-8").splitlines()
+    latest_packet_payload = json.loads(packet_lines[-1])
+    recorded = {
+        "ref_type": "operator_assertion",
+        "asserted_by": latest_packet_payload["owner_entity_id"],
+        "asserted_at": (NOW - timedelta(hours=1)).isoformat(),
+        "context": "Owner rejected.",
+        "vault_hash": None,
+        "principal": None,
+        "machine": None,
+        "session": None,
+    }
+    attestation_payload = {
+        "schema_version": "1.0",
+        "packet_id": latest_packet_payload["packet_id"],
+        "item_id": latest_packet_payload["item_id"],
+        "digest": latest_packet_payload["digest"],
+        "attester_entity_id": latest_packet_payload["owner_entity_id"],
+        "verdict": "no",
+        "recorded": recorded,
+    }
+    with (issue_root / "attestations.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(attestation_payload) + "\n")
+    rejected = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert "latest verdict is 'no'" in _report_check(
+        rejected, "Magazine Attestations"
+    ).detail
+
+    (issue_root / "packets.jsonl").write_text("[]\n", encoding="utf-8")
+    malformed = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert "Invalid JSONL record" in _report_check(
+        malformed, "Magazine Attestations"
+    ).detail
+
+
+def test_attestation_check_reports_packet_without_attestation(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    _populate_current_attestations(programs_root / "acme")
+    attestations = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "attestations.jsonl"
+    )
+    attestations.unlink()
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert "attestation is missing or stale" in _report_check(
+        report, "Magazine Attestations"
+    ).detail
+
+
+def test_reference_errors_are_reported_without_blocking_other_checks(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    featured = programs_root / "acme" / "magazine" / "items" / "itm-featured.yaml"
+    featured.write_text(
+        featured.read_text(encoding="utf-8").replace(
+            "owner: person:person_a",
+            "owner: person:missing",
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert _report_check(report, "Magazine References").status == "fail"
+    assert _report_check(report, "Magazine Archives").status == "ok"
+    invalid = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "invalid"
+        / "edition.yaml"
+    )
+    invalid.parent.mkdir(parents=True)
+    invalid.write_text("[]\n", encoding="utf-8")
+    invalid_report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert "invalid" in _report_check(
+        invalid_report, "Magazine References"
+    ).detail
+
+
+def test_program_without_magazine_is_informational(tmp_path: Path) -> None:
+    (tmp_path / "programs" / "acme").mkdir(parents=True)
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=tmp_path / "programs",
+        now=NOW,
+    )
+    assert {check.status for check in report.checks} == {"info"}
+    with pytest.raises(ValueError, match="UTC offset"):
+        run_magazine_doctor(
+            program_id="acme",
+            programs_root=tmp_path / "programs",
+            now=NOW.replace(tzinfo=None),
+        )
+
+
+def test_archive_check_fails_corrupt_but_ignores_tombstone(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    revision = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "archive"
+        / "acme_wins"
+        / "issue_001"
+        / "arev_1"
+    )
+    revision.mkdir(parents=True)
+    (revision / "manifest.json").write_text("{not-json", encoding="utf-8")
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(report, "Magazine Archives").status == "fail"
+
+    (revision / "tombstone.json").write_text(
+        json.dumps({"schema_version": "1.0", "state": "withdrawn"}),
+        encoding="utf-8",
+    )
+    withdrawn = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(withdrawn, "Magazine Archives").status == "ok"
+
+
+def test_archive_manifest_and_missing_release_are_corrupt(
+    program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, editions_root = program_roots
+    program_root = programs_root / "acme"
+    revision = _fake_release(program_root)
+    manifest = json.loads((revision.path / "manifest.json").read_text(encoding="utf-8"))
+    manifest["publisher_approval"]["recorded"]["asserted_at"] = 4
+    (revision.path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: revision)
+    monkeypatch.setattr(magazine_checks, "verify_release", lambda _revision: True)
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(report, "Magazine Archives").status == "fail"
+
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: None)
+    missing = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(missing, "Magazine Archives").status == "fail"
+
+
+def test_archive_accepts_operator_assertion_as_publisher_approval(
+    program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, editions_root = program_roots
+    program_root = programs_root / "acme"
+    revision = _fake_release(program_root)
+    manifest_path = revision.path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["publisher_approval"] = {
+        "ref_type": "operator_assertion",
+        "asserted_at": (NOW - timedelta(days=1)).isoformat(),
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: revision)
+    monkeypatch.setattr(magazine_checks, "verify_release", lambda _revision: True)
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert _report_check(report, "Magazine Archives").status == "ok"
+
+
+def test_release_without_issue_inputs_is_a_delivery_failure(
+    program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, editions_root = program_roots
+    program_root = programs_root / "acme"
+    revision = _fake_release(program_root)
+    revision = replace(
+        revision,
+        issue=2,
+        path=(
+            program_root
+            / "magazine"
+            / "archive"
+            / "acme_wins"
+            / "issue_002"
+            / "arev_1"
+        ),
+    )
+    revision.path.mkdir(parents=True)
+    (revision.path / "manifest.json").write_text(
+        (program_root / "magazine" / "archive" / "acme_wins" / "issue_001" / "arev_1" / "manifest.json")
+        .read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: revision)
+    monkeypatch.setattr(magazine_checks, "verify_release", lambda _revision: True)
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert "issue inputs are missing" in _report_check(
+        report, "Magazine Publish Receipts"
+    ).detail
+
+
+def _fake_release(program_root: Path) -> ArchiveRevision:
+    revision_path = (
+        program_root
+        / "magazine"
+        / "archive"
+        / "acme_wins"
+        / "issue_001"
+        / "arev_1"
+    )
+    revision_path.mkdir(parents=True, exist_ok=True)
+    (revision_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "archive_digest": "a" * 64,
+                "publisher_approval": {
+                    "recorded": {
+                        "asserted_at": (NOW - timedelta(days=40)).isoformat(),
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return ArchiveRevision(
+        edition_id="acme_wins",
+        issue=1,
+        arev=1,
+        path=revision_path,
+        archive_digest="a" * 64,
+    )
+
+
+def _receipt_payload(
+    *,
+    mode: str,
+    result: str,
+    observed_at: datetime,
+    archive_digest: str = "a" * 64,
+    observation_id: str,
+) -> dict[str, object]:
+    return {
+        "schema_version": "1.0",
+        "mode": mode,
+        "observation_id": observation_id,
+        "observed_at": observed_at.isoformat(),
+        "page": {
+            "site": PAGE.site,
+            "list_id": PAGE.list_id,
+            "item_id": PAGE.item_id,
+            "file_name": PAGE.file_name,
+        },
+        "page_version": "1.0",
+        "result": result,
+        "render_digest": "r" * 64,
+        "archive_digest": archive_digest,
+        "audience_id": "engineering",
+        "publish_observation_id": "publish-1" if mode == "send" else None,
+        "active_minutes": None,
+        "recorded": {
+            "ref_type": "operator_assertion",
+            "asserted_by": "person_a",
+            "asserted_at": observed_at.isoformat(),
+            "context": "Recorded for doctor test.",
+            "vault_hash": None,
+            "principal": "operator",
+            "machine": "host",
+            "session": "session",
+        },
+    }
+
+
+def test_receipt_age_checks_report_missing_publish_send_unknown_and_missing_metrics(
+    program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, editions_root = program_roots
+    program_root = programs_root / "acme"
+    revision = _fake_release(program_root)
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: revision)
+    monkeypatch.setattr(magazine_checks, "verify_release", lambda _revision: True)
+
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    no_publish = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(no_publish, "Magazine Publish Receipts").status == "warn"
+
+    receipts = issue_root / "receipts.jsonl"
+    observed = NOW - timedelta(days=36)
+    payloads = [
+        _receipt_payload(
+            mode="publish",
+            result="match",
+            observed_at=observed,
+            observation_id="publish-1",
+        ),
+        _receipt_payload(
+            mode="send",
+            result="unknown",
+            observed_at=observed + timedelta(hours=1),
+            observation_id="send-1",
+        ),
+    ]
+    receipts.write_text(
+        "".join(json.dumps(payload, sort_keys=True) + "\n" for payload in payloads),
+        encoding="utf-8",
+    )
+    with_receipts = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert _report_check(with_receipts, "Magazine Publish Receipts").status == "ok"
+    assert _report_check(with_receipts, "Magazine Send State").status == "warn"
+    assert _report_check(with_receipts, "Magazine Metrics").status == "warn"
+
+    failed_publish = _receipt_payload(
+        mode="publish",
+        result="fail",
+        observed_at=observed + timedelta(hours=2),
+        observation_id="publish-2",
+    )
+    with receipts.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(failed_publish) + "\n")
+    latest_failed = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(
+        latest_failed, "Magazine Publish Receipts"
+    ).status == "warn"
+
+
+def test_malformed_receipts_are_a_delivery_failure(
+    program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, editions_root = program_roots
+    program_root = programs_root / "acme"
+    revision = _fake_release(program_root)
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: revision)
+    monkeypatch.setattr(magazine_checks, "verify_release", lambda _revision: True)
+    receipts = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "receipts.jsonl"
+    )
+    receipts.write_text("[]\n", encoding="utf-8")
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert _report_check(report, "Magazine Publish Receipts").status == "fail"
+    assert _report_check(report, "Magazine Metrics").status == "fail"
+
+
+def test_malformed_metrics_and_naive_confirmation_are_failures(
+    program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, editions_root = program_roots
+    program_root = programs_root / "acme"
+    revision = _fake_release(program_root)
+    manifest_path = revision.path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["publisher_approval"]["recorded"]["asserted_at"] = (
+        NOW - timedelta(days=40)
+    ).replace(tzinfo=None).isoformat()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(magazine_checks, "load_release", lambda *_args: revision)
+    monkeypatch.setattr(magazine_checks, "verify_release", lambda _revision: True)
+
+    naive = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(naive, "Magazine Archives").status == "fail"
+
+    manifest["publisher_approval"]["recorded"]["asserted_at"] = (
+        NOW - timedelta(days=40)
+    ).isoformat()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    (issue_root / "receipts.jsonl").write_text(
+        json.dumps(
+            _receipt_payload(
+                mode="publish",
+                result="match",
+                observed_at=NOW - timedelta(days=36),
+                observation_id="publish-1",
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (issue_root / "metrics.jsonl").write_text("[]\n", encoding="utf-8")
+    malformed_metrics = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(
+        malformed_metrics, "Magazine Publish Receipts"
+    ).status == "ok"
+    assert _report_check(
+        malformed_metrics, "Magazine Metrics"
+    ).status == "fail"
+
+
+def test_edition_id_collision_is_reported(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    editions_root.mkdir(parents=True)
+    (editions_root / "acme_wins.yaml").write_text("edition_id: acme_wins\n", encoding="utf-8")
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    collision = _report_check(report, "Magazine Edition IDs")
+    assert collision.status == "fail"
+    assert "acme_wins" in collision.detail
