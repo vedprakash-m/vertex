@@ -81,7 +81,7 @@
         title: item.Title || "",
         description: item.Description || "",
         canvas: item.CanvasContent1 || "",
-        layout: item.LayoutWebpartsContent || ""
+        layout: item.LayoutWebpartsContent || null
       },
       analytics
     });

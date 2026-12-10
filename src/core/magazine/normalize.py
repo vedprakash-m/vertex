@@ -169,6 +169,8 @@ def _merge_layout(
     if raw is None:
         return canvas
     if isinstance(raw, str):
+        if not raw.strip():
+            return canvas
         raw = json.loads(raw)
     if isinstance(raw, list):
         layout = _controls_canvas(
@@ -180,9 +182,16 @@ def _merge_layout(
     else:
         raise ValueError("Unsupported layout JSON.")
     merged = dict(canvas)
-    for key in ("topic", "banner"):
-        if key not in merged and key in layout:
-            merged[key] = layout[key]
+    if not merged.get("topic") and layout.get("topic"):
+        merged["topic"] = layout["topic"]
+    layout_banner = layout.get("banner")
+    current_banner = merged.get("banner")
+    if isinstance(layout_banner, Mapping):
+        banner = dict(current_banner) if isinstance(current_banner, Mapping) else {}
+        for key in ("url", "alt"):
+            if not banner.get(key) and layout_banner.get(key):
+                banner[key] = layout_banner[key]
+        merged["banner"] = banner
     return merged
 
 

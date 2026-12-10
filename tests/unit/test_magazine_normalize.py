@@ -214,6 +214,48 @@ def test_layout_webparts_supply_topic_and_banner_metadata() -> None:
     assert projection.banner_alt == "Synthetic banner"
 
 
+def test_empty_layout_keeps_canvas_metadata() -> None:
+    payload = _canvas_json()
+    payload["layout"] = "  "
+    assert normalize_canvas_json(payload, SITE) == normalize_canvas_json(
+        _canvas_json(), SITE,
+    )
+
+
+def test_layout_metadata_fills_empty_values_from_controls_canvas() -> None:
+    canvas_control = {
+        "position": {"zoneIndex": 1, "sectionIndex": 1},
+        "webPartData": {
+            "title": "Text",
+            "properties": {"innerHTML": "<p>Synthetic content</p>"},
+        },
+    }
+    layout_control = {
+        "position": {"zoneIndex": 1, "sectionIndex": 1},
+        "webPartData": {
+            "title": "Title",
+            "properties": {
+                "topicHeader": "Edition 1",
+                "bannerImageUrl": "/sites/wins/banner.png",
+                "bannerAltText": "Synthetic banner",
+            },
+        },
+    }
+    projection = normalize_canvas_json(
+        {
+            "title": "Synthetic wins",
+            "description": "Synthetic description",
+            "canvas": [canvas_control],
+            "layout": json.dumps([layout_control]),
+        },
+        SITE,
+    )
+
+    assert projection.topic == "Edition 1"
+    assert projection.banner_url == f"{SITE}/banner.png"
+    assert projection.banner_alt == "Synthetic banner"
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [
