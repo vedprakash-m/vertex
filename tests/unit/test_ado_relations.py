@@ -386,6 +386,21 @@ def test_attributes_name_is_preserved_without_becoming_target_title() -> None:
     assert edges[0].attributes == (("name", "Sibling epic"),)
 
 
+def test_nested_relation_attributes_are_frozen_into_tuples() -> None:
+    raw = {
+        "rel": "System.LinkTypes.Related",
+        "url": "vstfs:///WorkItemTracking/WorkItem/502",
+        "attributes": {"detail": {"source": "ado"}, "tags": ["a", {"k": "v"}]},
+    }
+
+    edges = parse_relations_for_work_item(500, [raw])
+
+    assert edges[0].attributes == (
+        ("detail", (("source", "ado"),)),
+        ("tags", ("a", (("k", "v"),))),
+    )
+
+
 def test_missing_rel_skipped() -> None:
     edges = parse_relations_for_work_item(
         600,

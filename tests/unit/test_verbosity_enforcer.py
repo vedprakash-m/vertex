@@ -58,6 +58,26 @@ def test_enforce_verbosity_flags_overlong_sections() -> None:
     assert "Subject line exceeds 80 characters." in messages
 
 
+def test_enforce_verbosity_flags_executive_summary_with_too_many_bullets() -> None:
+    verbosity = VerbositySettings(
+        workstream_blurb_max_sentences=3,
+        workstream_blurb_max_words=60,
+        exec_bullet_max_words=25,
+        exec_max_bullets=2,
+        scorecard_summary_max_sentences=3,
+    )
+
+    violations = enforce_verbosity(
+        workstream_blurbs={},
+        exec_summary_text="- Risk one\n- Risk two\n- Risk three",
+        scorecard_summaries={},
+        subject_line=None,
+        verbosity=verbosity,
+    )
+
+    assert "Executive summary exceeds 2 bullets." in {violation.message for violation in violations}
+
+
 def test_enforce_verbosity_uses_edition_specific_exec_summary_limit() -> None:
     verbosity = VerbositySettings(
         workstream_blurb_max_sentences=3,

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from src.core.runtime_backups import copy_runtime_backup, move_runtime_backup
 
 
@@ -41,6 +43,34 @@ def test_runtime_backup_move_keeps_dated_suffix(tmp_path: Path) -> None:
         / "program_context.md.20261208T120000Z.bak"
     )
     assert backup.read_text(encoding="utf-8") == "old\n"
+    assert not source.exists()
+
+
+def test_runtime_backup_rejects_source_outside_program_directory(tmp_path: Path) -> None:
+    program_dir = tmp_path / "programs" / "demo"
+    program_dir.mkdir(parents=True)
+    outside = tmp_path / "elsewhere.yaml"
+    outside.write_text("x: 1\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="escapes its program directory"):
+        copy_runtime_backup(outside, program_dir=program_dir)
+
+    assert not (program_dir / "runtime").exists()
+
+
+def test_runtime_backup_move_replaces_existing_backup_of_same_name(tmp_path: Path) -> None:
+    program_dir = tmp_path / "programs" / "demo"
+    program_dir.mkdir(parents=True)
+    existing = program_dir / "runtime" / "backups" / "risk_register.yaml.bak"
+    existing.parent.mkdir(parents=True)
+    existing.write_text("stale\n", encoding="utf-8")
+    source = program_dir / "risk_register.yaml"
+    source.write_text("fresh\n", encoding="utf-8")
+
+    backup = move_runtime_backup(source, program_dir=program_dir)
+
+    assert backup == existing
+    assert backup.read_text(encoding="utf-8") == "fresh\n"
     assert not source.exists()
 
 

@@ -3,9 +3,11 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import sqlite3
 
 import pytest
 
+from src.core import channel_registry_serialization as serialization
 from src.core import channel_registry_store
 from src.core.channel_registry_store import ChannelRegistryStore, RegistryConcurrencyError, RegistryError, RegistryMetadataError, SchemaVersionError, ShrinkageGuardError
 from src.core.integration_types import (
@@ -1587,3 +1589,110 @@ def test_reassign_ref_id_noop_when_old_equals_new(tmp_path) -> None:
     assert migrated == 0
     # Registration is still present, untouched.
     assert any(r.ref_id == "1001" for r in store.active_registrations("ado"))
+
+
+def _sqlite_row(**values) -> sqlite3.Row:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    columns = ", ".join(f":{name} AS {name}" for name in values)
+    row = connection.execute(f"SELECT {columns}", values).fetchone()
+    connection.close()
+    return row
+
+
+def test_delta_entry_that_is_not_a_mapping_becomes_placeholder_registration() -> None:
+    row = _sqlite_row(channel="ado", program_id="demo", provider_instance_id="default")
+    computed_at = datetime(2026, 5, 24, 1, tzinfo=timezone.utc)
+
+    registration = serialization._registration_from_detail("101", row, computed_at=computed_at)
+
+    assert registration.ref_id == "_delta_placeholder"
+    assert registration.ref_kind == "delta_placeholder"
+    assert registration.provider_instance_id == "default"
+    assert registration.last_seen_at == computed_at
+
+
+def test_delta_entry_with_unknown_status_falls_back_to_active() -> None:
+    row = _sqlite_row(channel="ado", program_id="demo", provider_instance_id="default")
+    entry = {"ref_id": "101", "ref_kind": "work_item", "status": "not-a-status", "last_seen_at": "2026-05-23T00:00:00Z"}
+
+    registration = serialization._registration_from_detail(
+        entry, row, computed_at=datetime(2026, 5, 24, tzinfo=timezone.utc)
+    )
+
+    assert registration.ref_id == "101"
+    assert registration.status is RegistrationStatus.ACTIVE
+    assert registration.last_seen_at == datetime(2026, 5, 23, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("raw", [None, "   ", "{not json", "[1, 2]"])
+def test_parse_delta_detail_returns_empty_mapping_for_unusable_payloads(raw) -> None:
+    assert serialization._parse_delta_detail(raw) == {}
+
+
+def test_parse_delta_detail_returns_mapping_for_valid_payload() -> None:
+    assert serialization._parse_delta_detail('{"added": [{"ref_id": "101"}]}') == {"added": [{"ref_id": "101"}]}
+
+
+def test_failed_scopes_skip_malformed_entries_and_keep_valid_status() -> None:
+    raw = {
+        "scope-ok": {"status": "timeout", "completeness": "partial", "item_count": 2, "error_message": "slow"},
+        "scope-not-mapping": "text",
+        "scope-missing-status": {"status": ""},
+        "scope-unknown-kind": {"status": "not-a-kind"},
+        "scope-unknown-completeness": {"status": "error", "completeness": "bogus"},
+    }
+
+    failed = serialization._failed_scopes_from_detail(raw)
+
+    assert set(failed) == {"scope-ok"}
+    assert serialization._failed_scopes_from_detail(["not", "a", "mapping"]) == {}
+    assert failed["scope-ok"].status is ScopeStatusKind.TIMEOUT
+    assert failed["scope-ok"].completeness is DiscoveryCompleteness.PARTIAL
+    assert failed["scope-ok"].item_count == 2
+    assert failed["scope-ok"].error_message == "slow"
+
+
+def test_scope_state_from_row_decodes_tombstone_ids() -> None:
+    row = _sqlite_row(
+        scope_id="scope-a",
+        cursor_value="cursor-1",
+        watermark_at="2026-05-24T00:00:00+00:00",
+        last_success_at=None,
+        tombstone_ids_json='["101", "102"]',
+    )
+
+    state = serialization._scope_state_from_row(row)
+
+    assert state.scope_id == "scope-a"
+    assert state.cursor_value == "cursor-1"
+    assert state.watermark_at == datetime(2026, 5, 24, tzinfo=timezone.utc)
+    assert state.tombstone_ids == ("101", "102")
+
+
+def test_additive_column_migration_adds_work_item_ids_json_once() -> None:
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.execute("CREATE TABLE registrations (channel TEXT, ref_id TEXT)")
+
+    serialization._ensure_registrations_additive_columns(connection)
+    serialization._ensure_registrations_additive_columns(connection)
+
+    columns = [row["name"] for row in connection.execute("PRAGMA table_info(registrations)")]
+    assert columns.count("work_item_ids_json") == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("not json", ()),
+        ('{"ref": 1}', ()),
+        ('[101, "x", 102]', (101, 102)),
+    ],
+)
+def test_parse_work_item_ids_json_keeps_only_integer_ids(raw, expected) -> None:
+    assert serialization._parse_work_item_ids_json(raw) == expected
+
+
+def test_parse_datetime_treats_naive_timestamps_as_utc() -> None:
+    assert serialization._parse_datetime("2026-05-24T06:30:00") == datetime(2026, 5, 24, 6, 30, tzinfo=timezone.utc)

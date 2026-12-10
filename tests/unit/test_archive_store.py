@@ -425,3 +425,62 @@ def test_get_all_green_streak_counts_only_consecutive_confirmed_issues(tmp_path:
 
     assert get_all_green_streak(EDITION_NAME, archive_root=archive_root, before_issue_number=3) == 2
     assert get_all_green_streak(EDITION_NAME, archive_root=archive_root, before_issue_number=4) == 0
+
+
+def test_load_previous_confirmed_snapshot_skips_unreadable_entries_to_nearest_readable(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+    write_confirmed_issue(
+        edition=EDITION_NAME,
+        issue_number=1,
+        snapshot=_build_snapshot(issue_number=1),
+        html_body="<html><body>Rendered</body></html>",
+        markdown_body="# Rendered",
+        manifest=_build_manifest(issue_number=1),
+        archive_root=archive_root,
+    )
+    readable_path = read_archive_index(EDITION_NAME, archive_root).issues[0].snapshot_path
+    index_path = archive_root / EDITION_NAME / "index.json"
+    generated_at = "2026-05-05T09:00:00+00:00"
+    index_path.write_text(
+        json.dumps(
+            {
+                "issues": [
+                    {"issue_number": 1, "generated_at": generated_at, "kind": "confirmed", "snapshot_path": readable_path},
+                    {"issue_number": 2, "generated_at": generated_at, "kind": "confirmed", "snapshot_path": None},
+                    {
+                        "issue_number": 3,
+                        "generated_at": generated_at,
+                        "kind": "confirmed",
+                        "snapshot_path": str(tmp_path / "missing.json"),
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot, previous_issue_number = load_previous_confirmed_snapshot(EDITION_NAME, 4, archive_root=archive_root)
+
+    assert previous_issue_number == 1
+    assert snapshot is not None
+    assert snapshot.issue_number == 1
+
+
+def test_write_confirmed_issue_rejects_non_canonical_snapshot_source(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="canonical confirmed-snapshot path"):
+        _write_confirmed_issue(
+            edition=EDITION_NAME,
+            issue_number=78,
+            snapshot=_build_snapshot(),
+            html_body="<html><body>Rendered</body></html>",
+            markdown_body="# Rendered",
+            manifest=_build_manifest(),
+            archive_root=archive_root,
+            snapshot_source=elsewhere,
+        )
+
+    assert not archive_root.exists()
