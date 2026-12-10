@@ -2,6 +2,7 @@
 
 | Feature | Change |
 |---|---|
+| Changed-code coverage release floor | Set the changed-code statement floor to 93.0 for release v33 per Owner decision 2026-12-09; the whole-source 95.0 statement target remains unchanged. |
 | Candidate 4 release clearance | Restore external-database containment and read-snapshot allowances for context-gap solicitation while retaining resolved review history and onboarding/report routing. Preserve established YAML merge precedence across PyYAML 6.0.3 and 6.0.4 fresh installs, lock the patched filelock 4.3.2 dependency, and clear the remaining candidate type and candidate-3 B7 failures without weakening workspace-bound audit storage checks. |
 
 ## 2026-12-09
