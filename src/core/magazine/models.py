@@ -47,6 +47,19 @@ class PageConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class PageIdentity:
+    site: str
+    list_id: str
+    item_id: str
+    file_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class PagePin:
+    identity: PageIdentity
+
+
+@dataclass(frozen=True, slots=True)
 class AudienceConfig:
     id: str
     description: str

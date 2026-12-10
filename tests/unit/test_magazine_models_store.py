@@ -11,6 +11,8 @@ from src.core.magazine.digest import input_digest, packet_digest, render_digest
 from src.core.magazine.models import (
     ActionLink,
     EvidenceLabel,
+    PageIdentity,
+    PagePin,
     Placement,
     PracticeItem,
     RenderMode,
@@ -84,6 +86,20 @@ def test_public_models_are_frozen_and_slotted(program_root: Path) -> None:
     assert hasattr(issue.items[0].item, "__slots__")
     with pytest.raises(FrozenInstanceError):
         edition.program_id = "other"  # type: ignore[misc]
+
+
+def test_page_identity_and_pin_are_frozen_value_objects() -> None:
+    page = PageIdentity(
+        site="https://acme.invalid/teams/example",
+        list_id="00000000-0000-0000-0000-000000000001",
+        item_id="42",
+        file_name="Example.aspx",
+    )
+    pin = PagePin(identity=page)
+
+    assert pin.identity == page
+    with pytest.raises(FrozenInstanceError):
+        pin.identity = PageIdentity("", "", "", "")  # type: ignore[misc]
 
 
 @pytest.mark.parametrize("bad_id", ["con", "../acme_wins", "a/b", r"a\b", "a:b"])
