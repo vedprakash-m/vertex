@@ -1675,11 +1675,16 @@ The SharePoint editorial-newsletter capability is a separate, opt-in output fami
 **Collaboration and approval:**
 - `vertex magazine packets` emits one current packet per owner and item. Packet identity binds the exact item revision, issue, placement and resolved render model.
 - `vertex magazine attest` records `yes`, `no` or edit guidance. A stale or superseded packet cannot be attested. Only a current `yes` permits the item to render or confirm.
+- `about_latest` may select an update item that appears only in that group's About card. Resolution gives it an `about:<group>` placement; it is not counted in a section or the scope bar, but it still requires a current packet and `yes` attestation through MG-2.
 - A render is blocked when a placed item has no current attestation, contains unresolved references or violates the editorial, sensitivity, layout or evidence contract.
 - Draft visibility, page access and the final audience are operator decisions. The exact typed statement `A draft on this page is visible only to its editors.` authorizes one save bundle for one pin, page version and render digest; it does not authorize publish or send.
 - Publish and send authority remain manual and separate from draft saving. A failed or mismatched readback requires a new pin and verification.
 
-**Magazine gates MG-1 through MG-6:** MG-1 validates schema and references; MG-2 validates current item attestation; MG-3 rejects placeholders and missing referenced facts; MG-4 validates unreferenced digits and evidence labels in authored spans; MG-5 blocks restricted items; MG-6 validates layout, section cardinality, required fields, primitive compatibility and style literals. These gates are additive to the program's existing QG-4 ban-list and cannot be disabled by edition configuration. Exact evaluators and payloads are in Tech Spec §14.1a.
+**Display and configuration:** Group links and static-line URLs are optional. When present, authored links remain HTTPS and may select either no text decoration or the configured SharePoint default. The palette accepts optional primary text, secondary text and surface values; current secondary-text and surface rendering falls back to the established gray status pair when absent. Resolved person display names omit one trailing parenthesized qualifier; the canonical entity reference and matching registry identity remain unchanged. Fact `label_date` values render as an abbreviated month and day, for example `Oct 1`; their stored form remains an ISO date.
+
+**Feedback and health:** `editions/<id>/feedback.md` is a fixed Markdown table with date, source, request, disposition and notes. Supported dispositions are `Configuration change`, `Design change`, `Content correction` and `Declined`; declined records require a reason. The approved N6 route `vertex magazine feedback record` appends an exact record idempotently under the program lease, and `feedback list` renders the retained order. Its `vertex doctor --edition <magazine-edition> --magazine` route verifies current references and attestations, archive integrity, delivery receipts, metrics state and magazine/status edition-ID isolation. Exact CLI options and current availability remain owned by the generated command reference.
+
+**Magazine gates MG-1 through MG-6:** MG-1 validates schema and references; MG-2 validates current item attestation for section and `about:<group>` placements; MG-3 rejects placeholders and missing referenced facts; MG-4 validates unreferenced digits and evidence labels in authored spans; MG-5 blocks restricted items; MG-6 validates layout, section cardinality, About placement consistency, required fields, primitive compatibility and style literals. These gates are additive to the program's existing QG-4 ban-list and cannot be disabled by edition configuration. Exact evaluators and payloads are in Tech Spec §14.1a.
 
 
 ## §10 CLI Reference
@@ -2224,7 +2229,7 @@ The magazine path uses its own fixed additive gate family. MG-6 runs during edit
 | Gate | Release condition |
 |---|---|
 | MG-1 | Records, IDs, kinds, major versions, people, workstreams, groups, audiences, facts, locators, CTA shapes and authored links are valid. |
-| MG-2 | Every placed item has a current `yes` attestation for the issue and exact packet digest. |
+| MG-2 | Every section-placed or `about:<group>`-placed item has a current `yes` attestation for the issue and exact packet digest. |
 | MG-3 | No `[TBD]`, `TBD`, `TODO` or missing referenced fact is present. |
 | MG-4 | Authored prose contains no unreferenced digit-bearing number, percentage, duration or date and no typed evidence label outside a rendered fact, except the fixed identifier and status-date allowances. |
 | MG-5 | No placed item is `restricted`. |

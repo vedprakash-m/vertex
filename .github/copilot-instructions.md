@@ -25,6 +25,7 @@ Architecture decision records, superseded plans, and completed feature specs: `.
 - **Narratives:** status-edition prose lives in `narratives/issue_NNN/*.md`; the same editing surface is used from Phase 1A through Phase 2 AI. Editorial newsletter authoring is disjoint under `programs/<program>/magazine/`.
 - **Overrides:** structured risk levels, `top_3_now`, metadata in `overrides/issue_NNN.yaml`; never narrative prose.
 - **Config:** Tech Spec §10 is binding; PRD config examples are illustrative only.
+- **Magazine feedback:** `src/core/magazine/feedback.py` owns validated, idempotent, atomic `feedback.md` table updates. The approved N6 route contracts are `vertex magazine feedback record/list` and `vertex doctor --edition <magazine-edition> --magazine`; the checked-in generated command reference remains authoritative for route availability until that lane lands. `Declined` requires a reason.
 - **ADO data:** use `ADOClient` (`src/core/ado_client.py`) directly via script or CLI for all work items, area paths, queries, etc. It provides exact OData/REST/WIQL results; do not use WorkIQ's non-deterministic M365 NL search. Use WorkIQ only for M365 data without a direct API path (emails, Teams messages, meeting transcripts).
 - **CLI:** Typer subcommands, not argparse flags:
   ```

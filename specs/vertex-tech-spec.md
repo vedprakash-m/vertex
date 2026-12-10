@@ -217,7 +217,7 @@
 | Protection tiers | `protection/supersession.py`, `protection/field_lock_store.py` |
 | Knowledge plane | `src/core/knowledge/predicate_registry.py` (closed claim-predicate vocabulary); claim store integrated with `src/core/knowledge_claim_store.py` |
 | Rendering | `html_renderer.py`, `deck_renderer.py`, `reviewer_renderer.py`, `teams_renderer.py`, `eml_writer.py`, `jinja_filters.py`, `chart_cache_store.py`, `chart_renderer_registry.py`, `theme_context.py`, `charts/` (package: `declarative.py`, `deployment_velocity.py`, `chart_config_schema.py`) |
-| Editorial newsletter | `magazine/` (`models.py`, `store.py`, `traversal.py`, `digest.py`, `packets.py`, `gates.py`, `primitives.py`, `renderer.py`, `normalize.py`, `receipts.py`, `bundle.py`, `archive.py`) |
+| Editorial newsletter | `magazine/` (`models.py`, `store.py`, `traversal.py`, `digest.py`, `packets.py`, `gates.py`, `primitives.py`, `renderer.py`, `normalize.py`, `receipts.py`, `feedback.py`, `bundle.py`, `archive.py`) |
 | Attribution | `attribution_engine.py`, `lineage.py` |
 | Workflow | `triage.py`, `publish_diff.py`, `owner_pack.py`, `catchup_runner.py`, `catchup_scan.py`, `signal_review.py`, `action_mapper.py` |
 | Feedback | `feedback/_advisory_yaml.py`, `feedback/catchup_classifier.py`, `feedback/salience_modeler.py`, `feedback/calibration_router.py`, `feedback/edit_weight_updater.py`, `feedback/signal_approval_learner.py`, `feedback/anomaly_kinds.py` |
@@ -1324,7 +1324,9 @@ An exemption is a durable, versioned record, not a boolean flag: exemption ID, e
 
 The magazine model is a frozen, slotted, schema-versioned record family. Core enums are `EvidenceLabel` (`measured`, `reported`, `estimated`), `TextOrigin` (`authored`, `fact`, `reference`, `generated`) and `RenderMode` (`issue`, `reference_comparison`). Reference-comparison artifacts can be normalized and inspected but cannot become a release.
 
-`EditionConfig` contains the site/list, audiences, page metadata, intro, sections, static lines, About groups, labels, evidence-label wording, palette, editorial literals, identifier-format selection and adoption labels. `StoryItem`, `PracticeItem` and `UpdateItem` are the only item kinds. `IssuePlan` binds issue, target date and section slots. `ResolvedItem` adds the placement, resolved owner/contact/help person and reference-token map to one item; `ResolvedIssue` contains the resolved items and registry slice.
+`EditionConfig` contains the site/list, audiences, page metadata, intro, sections, static lines, About groups, labels, evidence-label wording, palette, editorial literals, identifier-format selection and adoption labels. Group links and static-line URLs are nullable. `ActionLink.text_decoration` accepts `none` or null. `PaletteConfig` additionally accepts nullable `text_primary`, `text_secondary` and `surface`; current secondary-text and surface rendering falls back to the established gray status pair when absent. `StoryItem`, `PracticeItem` and `UpdateItem` are the only item kinds. `IssuePlan` binds issue, target date and section slots plus `about_latest`. `ResolvedItem` adds the placement, resolved owner/contact/help person and reference-token map to one item; `ResolvedIssue` contains the resolved items and registry slice.
+
+Person resolution strips one trailing parenthesized display-name qualifier for rendering while retaining the canonical registry entity. Fact dates remain ISO `date` values in models and payloads but render as abbreviated month and day. An `about_latest` update item may have no regular section slot: resolution adds it with `Placement("about:<group>", issue)`. The item must belong to that configured group, be an update and remain subject to the same packet and attestation contracts. Unknown item IDs preserve the established unplaced-item `ValueError`; they are not surfaced as an unrelated configuration read failure.
 
 `PageIdentity`, `PagePin`, `RenderManifest` and `RenderArtifacts` bind provider target and deterministic output. `GateResult(gate_id, passed, diagnostics)` is the shared N1/N2 renderer contract. Every persisted record carries `schema_version`; readers reject unknown major versions. IDs and paths are validated before I/O and remain below the selected `programs/<program>/magazine/` root.
 
@@ -2624,9 +2626,9 @@ grouped metric rows do not rely on an unavailable parent-loop property.
 
 The renderer consumes a `ResolvedIssue`, runs only after fixed magazine gates pass and returns `RenderArtifacts`. `renderer.py` emits byte-identical `canvas.json` and `payload.json` for equal inputs and renderer version. `render_reference_fixture()` uses `RenderMode.reference_comparison` and follows the same normal renderer path; it cannot produce an archive release.
 
-Five registered primitives are validated at edition load: `featured_single` and `grid_2` accept stories, `steps` accepts practices, `rows` accepts updates, and `about` accepts configured groups rather than items. Primitive output is a typed block serialized into SharePoint controls. Empty optional sections render no heading or zone; a required empty `featured_single` fails MG-6. A one-item `grid_2` section uses the full 12-column width.
+Five registered primitives are validated at edition load: `featured_single` and `grid_2` accept stories, `steps` accepts practices, `rows` accepts updates, and `about` accepts configured groups rather than items. Primitive output is a typed block serialized into SharePoint controls. Empty optional sections render no heading or zone; a required empty `featured_single` fails MG-6. A one-item `grid_2` section uses the full 12-column width. About groups serialize in deterministic rows of three 4-column cards. The intro starts its own row, and the closing follows after the last group row.
 
-The title web part is retained. The topic header is limited to 24 characters. Section boundaries use `zoneEmphasis`; text controls use the provider's inline-style allowlist, and CTAs use the Button web part. Tables inside tinted cells, `fontColor*` classes, `highlightColor*` classes and non-HTTPS authored links are refused. Palette and text pairs meet 4.5:1 contrast and exclude red, orange and amber. Render controls have stable IDs derived from the input/render identity.
+The title web part is retained. The topic header is limited to 24 characters. Section boundaries use `zoneEmphasis`; text controls use the provider's inline-style allowlist, and CTAs use the Button web part. Tables inside tinted cells, `fontColor*` classes, `highlightColor*` classes and non-HTTPS authored links are refused. A group link or static-line URL may be absent; when absent, no link control or anchor is emitted. Link decoration is `text-decoration:none` for `none`, or omitted for null. Headline fact dates use `Mon D` rather than ISO. Palette and text pairs meet 4.5:1 contrast and exclude red, orange and amber. Render controls have stable IDs derived from the input/render identity.
 
 `RenderArtifacts` contains `canvas_json`, `payload_json`, `preview_html`, `expected_json` and a manifest. The manifest hashes each artifact and binds input digest, renderer version and render digest. `render_payload()` returns the exact serialized payload; neither the renderer nor preview opens a provider connection.
 
@@ -3630,6 +3632,8 @@ A gather never mutates a pin. An older pin is releasable only within the artifac
 **Packets and attestations.** A packet is keyed by program, edition, issue and item. Its digest binds item revision, owner entity ID, placement, resolved reader-visible strings, links, labels, source references and locators. `current_attestation()` returns only the latest current-digest decision. Exact duplicate append keys are no-ops; a changed item, placement or resolved identity invalidates the packet. The owner and the attester must be the same canonical entity.
 
 **Page receipts.** `PageObservation` is normalized before use. Pin, draft, publish and send receipts are append-only and deduplicate by observation ID. A later observation decides state order; a failed draft cannot advance the expected page version. A successful published release is required before a sent receipt can be accepted. Metrics retain provider publication time and interval completeness.
+
+**Feedback.** `src/core/magazine/feedback.py` owns the edition-level `feedback.md` table. The fixed header is `Date | From | Request | Disposition | Notes`; dates parse as ISO dates, source and request are nonempty, disposition is one of the four enum values, and a `Declined` record requires a nonempty note. Readers refuse malformed headers, row widths, escapes, dates and dispositions. `append_feedback()` deduplicates an exact `FeedbackRecord`, preserves existing order and writes with temp-file fsync plus `os.replace`; a malformed existing table is never repaired or overwritten.
 
 **Bundle.** `DraftVisibilityApproval` binds the page pin, expected version and render digest to the exact affirmative `A draft on this page is visible only to its editors.` `issue_save_bundle()` refuses a mismatched or missing approval. The issued JavaScript checks origin, page identity, version and checkout; its only POST endpoints are `contextinfo`, `checkoutpage` and `savepageasdraft`; it reads back and never retries an ambiguous save. Vertex does not execute the bundle.
 
@@ -5024,8 +5028,12 @@ The Typer group requires explicit `--program` and `--edition` on every mutating 
 | `vertex magazine record` | Record pin, draft, publish, send or metric observations from explicit operator readback. |
 | `vertex magazine confirm --issue N --audience A` | Confirm one exact render, pin, draft observation, audience and publisher approval binding. |
 | `vertex magazine withdraw --issue N --arev K --reason TEXT` | Replace a release with a privacy tombstone. |
+| `vertex magazine feedback record` | Append one validated, idempotent feedback row to the selected edition's `feedback.md`. |
+| `vertex magazine feedback list` | Render all valid feedback rows in retained order. |
 
-Magazine commands validate program/workspace identity before any effect and skip unrelated root startup maintenance and catch-up. Only `confirm` may make a provider read to resolve cited ADO revisions. `render` may issue `save.js`, but no command executes provider JavaScript; `record` derives state only from the supplied observation. Attestation, draft-visibility approval, confirm and withdraw require an interactive typed step and captured operator identity. CLI option and exit details remain owned by the generated command reference; this section defines route intent only.
+Magazine commands validate program/workspace identity before any effect and skip unrelated root startup maintenance and catch-up. Only `confirm` may make a provider read to resolve cited ADO revisions. `render` may issue `save.js`, but no command executes provider JavaScript; `record` derives state only from the supplied observation. Attestation, draft-visibility approval, confirm and withdraw require an interactive typed step and captured operator identity. Feedback `record` requires `--date`, `--from`, `--request`, `--disposition` and `--note`; it accepts enum values or their normalized names and returns `recorded` for a new row and `duplicate` for an exact repeat. `feedback list` is read-only. `vertex doctor --edition <magazine-edition> --magazine` resolves exactly one magazine program without requiring a status edition and reports references, attestations, archive integrity, publish/send/metrics state and edition-ID isolation independently. CLI option and exit details remain owned by the generated command reference; this section defines route intent only.
+
+The feedback and magazine-doctor routes above are approved N6 implementation contracts. A spec-only N7 backfill does not make them available in its own generated command reference.
 
 ### 11.7 Scheduled Runtime and Runtime Alerts
 
@@ -6619,11 +6627,11 @@ must be interpreted at the selected command boundary.
 | Gate | Evaluator contract |
 |---|---|
 | MG-1 | Reject invalid records, IDs, kinds, major versions, unresolved person/workstream/group/audience references, missing fact sources/locators, malformed CTAs, non-HTTPS authored links and registry display names copied into authored prose. |
-| MG-2 | Reject a placed item without a current `yes` attestation for this issue and exact packet digest. |
+| MG-2 | Reject a section-placed or `about:<group>`-placed item without a current `yes` attestation for this issue and exact packet digest. |
 | MG-3 | Reject `[TBD]`, `TBD`, `TODO` and missing headline facts. |
 | MG-4 | Scan authored spans only for unsupported digit-bearing values and typed evidence-label prose; fact displays and fixed identifier/status-date formats are excluded. |
 | MG-5 | Reject `restricted` items. |
-| MG-6 | Enforce section min/max, `requires`, headline limits, primitive/kind compatibility, single group membership and configured style literals plus SharePoint renderer safety. |
+| MG-6 | Enforce section min/max, `requires`, headline limits, primitive/kind compatibility, single group membership, configured style literals and SharePoint renderer safety. An `about:<group>` placement must match `plan.about_latest`, name an existing group, contain an update item and match that item's group. It does not increment any section count. |
 
 No MG evaluator is forceable or configuration-disableable. Edition load runs MG-6; render runs all six; confirm reruns MG-1 and MG-2 and also consumes the render manifest. QG-4 runs separately over the complete rendered text through the existing ban-list validator.
 
