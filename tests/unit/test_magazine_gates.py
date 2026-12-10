@@ -423,6 +423,87 @@ def test_mg3_rejects_placeholders_and_missing_fact(monkeypatch: pytest.MonkeyPat
     assert any("missing-fact" in diagnostic for diagnostic in result.diagnostics)
 
 
+def test_update_fact_passes_source_placeholder_and_number_gates() -> None:
+    context = _fixture_context()
+    update = next(
+        resolved for resolved in context.issue.items
+        if resolved.item.id == "itm-update"
+    )
+    update_item = replace(
+        update.item,
+        summary="The loop reached {{fact:adoption-count}} workflows.",
+        facts=(_fact(id="adoption-count", display="2"),),
+    )
+    issue = replace(
+        context.issue,
+        items=tuple(
+            replace(update, item=update_item)
+            if resolved.item.id == update.item.id
+            else resolved
+            for resolved in context.issue.items
+        ),
+    )
+    fact_context = replace(context, issue=issue)
+
+    assert evaluate_mg1(fact_context).passed
+    assert evaluate_mg3(fact_context).passed
+    assert evaluate_mg4(fact_context).passed
+
+
+def test_update_raw_number_still_fails_mg4() -> None:
+    context = _fixture_context()
+    update = next(
+        resolved for resolved in context.issue.items
+        if resolved.item.id == "itm-update"
+    )
+    update_item = replace(
+        update.item,
+        summary="The loop was reused by 2 workflows.",
+        facts=(),
+    )
+    issue = replace(
+        context.issue,
+        items=tuple(
+            replace(update, item=update_item)
+            if resolved.item.id == update.item.id
+            else resolved
+            for resolved in context.issue.items
+        ),
+    )
+
+    result = evaluate_mg4(replace(context, issue=issue))
+
+    assert not result.passed
+    assert any("items.itm-update.summary" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_update_missing_fact_reference_fails_mg3() -> None:
+    context = _fixture_context()
+    update = next(
+        resolved for resolved in context.issue.items
+        if resolved.item.id == "itm-update"
+    )
+    update_item = replace(
+        update.item,
+        summary="The loop reached {{fact:missing-count}} workflows.",
+        facts=(),
+    )
+    issue = replace(
+        context.issue,
+        items=tuple(
+            replace(update, item=update_item)
+            if resolved.item.id == update.item.id
+            else resolved
+            for resolved in context.issue.items
+        ),
+    )
+
+    result = evaluate_mg3(replace(context, issue=issue))
+
+    assert not result.passed
+    assert any("missing fact 'missing-count'" in diagnostic for diagnostic in result.diagnostics)
+
+
 def test_mg4_checks_authored_spans_but_not_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         gates,

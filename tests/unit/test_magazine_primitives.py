@@ -396,6 +396,55 @@ def test_rows_include_update_and_static_lines() -> None:
     assert 'href="https://example.invalid/share"' in html
 
 
+def test_rows_render_operator_only_update_fact_inline() -> None:
+    item = SimpleNamespace(
+        summary=(
+            "The loop reached {{fact:adoption-count}} and "
+            "{{fact:dated-adoption-count}}."
+        ),
+        row_label="Reused",
+        cta=None,
+        facts=(
+            SimpleNamespace(
+                id="adoption-count",
+                display="2 workflows",
+                label=SimpleNamespace(value="reported"),
+                label_date=None,
+            ),
+            SimpleNamespace(
+                id="dated-adoption-count",
+                display="3 workflows",
+                label=SimpleNamespace(value="reported"),
+                label_date=date(2026, 10, 15),
+            ),
+        ),
+    )
+    section = SimpleNamespace(
+        id="adoption",
+        title="Adoption",
+        subtitle="Where the change is spreading",
+        primitive="rows",
+        emphasis="soft",
+        kinds=("update",),
+        requires=("row_label",),
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(_resolved_item(item, section_id="adoption"),),
+    )
+
+    block = render_rows(
+        issue,
+        section,
+        SimpleNamespace(section_id="adoption", issue=1),
+    )
+
+    html = block.parts[0]["controls"][0]["html"]
+    assert "2 workflows (reported)" in html
+    assert "3 workflows (reported, Oct 15)" in html
+    assert "{{fact:" not in html
+
+
 def test_about_resolves_people_closing_and_latest() -> None:
     item = _story_item()
     resolved = _resolved_item(item, section_id="featured")

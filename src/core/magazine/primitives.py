@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html import escape
+import re
 from typing import TYPE_CHECKING, Literal, Mapping, Sequence, TypedDict, cast
 
 if TYPE_CHECKING:
@@ -102,6 +103,7 @@ _PRIMITIVE_REQUIRED_FIELDS = {
     "rows": frozenset({"summary", "owner", "group", "as_of", "row_label", "cta"}),
     "about": frozenset(),
 }
+_FACT_TOKEN_RE = re.compile(r"\{\{fact:([^{}]+)\}\}")
 
 
 def validate_primitive_compatibility(section: SectionConfig) -> None:
@@ -194,6 +196,32 @@ def _resolved_text(text: str | None, resolved: ResolvedItem) -> str:
     for token, display_name in resolved.references.items():
         rendered = rendered.replace(token, escape(display_name, quote=True))
     return rendered
+
+
+def _resolved_update_text(
+    issue: ResolvedIssue,
+    resolved: ResolvedItem,
+    item: UpdateItem,
+) -> str:
+    rendered = _resolved_text(item.summary, resolved)
+    facts = {fact.id: fact for fact in getattr(item, "facts", ())}
+
+    def replace_fact(match: re.Match[str]) -> str:
+        fact = facts.get(match.group(1))
+        if fact is None:
+            return match.group(0)
+        label = issue.edition.evidence_labels.get(
+            _evidence_label_value(fact.label),
+            _evidence_label_value(fact.label),
+        )
+        date = (
+            f", {fact.label_date.strftime('%b')} {fact.label_date.day}"
+            if fact.label_date is not None
+            else ""
+        )
+        return escape(f"{fact.display} ({label}{date})", quote=True)
+
+    return _FACT_TOKEN_RE.sub(replace_fact, rendered)
 
 
 def _evidence_label_value(label: object) -> str:
@@ -488,7 +516,7 @@ def render_rows(
             )
         rows.append(
             f"<p><strong>{escape(label, quote=True)}:</strong>&nbsp;"
-            f"{_resolved_text(item.summary, resolved)}{link}</p>"
+            f"{_resolved_update_text(issue, resolved, item)}{link}</p>"
         )
     for line in issue.edition.static_lines:
         if line.section != section.id:

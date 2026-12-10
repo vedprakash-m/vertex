@@ -65,7 +65,9 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     )
     assert isinstance(load_item(program_root, "itm-featured"), StoryItem)
     assert isinstance(load_item(program_root, "itm-practice"), PracticeItem)
-    assert isinstance(load_item(program_root, "itm-update"), UpdateItem)
+    update = load_item(program_root, "itm-update")
+    assert isinstance(update, UpdateItem)
+    assert update.facts == ()
     assert edition.palette.text_primary == "#1D1D1F"
     assert edition.palette.text_secondary == "#5F6368"
     assert edition.palette.surface == "#F5F6F8"
@@ -193,6 +195,48 @@ def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
     assert any(span.text == "Program page" for span in spans)
     assert any(span.text == "Get help" for span in spans)
     assert len([span for span in spans if span.path == "items.itm-featured.owner"]) == 1
+
+
+def test_update_fact_round_trips_and_traverses_as_fact_span(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "items" / "itm-update.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["summary"] = "The loop reached {{fact:adoption-count}} workflows."
+    payload["facts"] = [
+        {
+            "id": "adoption-count",
+            "display": "2",
+            "caption": "workflows",
+            "label": "reported",
+            "label_date": None,
+            "period": {"from": "2026-10-01", "to": "2026-10-15"},
+            "sources": [
+                {
+                    "ref_type": "operator_assertion",
+                    "asserted_by": "person_b",
+                    "asserted_at": "2026-10-15T12:00:00Z",
+                    "context": "Owner confirmed the adoption count.",
+                }
+            ],
+            "locator": "Owner confirmation",
+            "cite_url": None,
+        }
+    ]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    item = load_item(program_root, "itm-update")
+    _edition, _plan, issue = _load_issue(program_root)
+    spans = tuple(iter_text_spans(issue))
+
+    assert isinstance(item, UpdateItem)
+    assert item_from_payload(item_to_payload(item)) == item
+    assert any(
+        span.path == "items.itm-update.facts.adoption-count.display"
+        and span.origin is TextOrigin.FACT
+        and span.text == "2"
+        for span in spans
+    )
 
 
 def test_resolved_person_strips_trailing_qualifier(program_root: Path) -> None:
@@ -407,6 +451,29 @@ def test_packet_digest_changes_for_item_and_resolved_owner_changes(program_root:
     assert packet_digest(changed_fact, changed_fact.placement) != original
     assert packet_digest(changed_owner, changed_owner.placement) != original
     assert packet_digest(changed_issue_reference, changed_issue_reference.placement) == original
+
+
+def test_packet_digest_changes_when_update_fact_changes(program_root: Path) -> None:
+    _edition, _plan, issue = _load_issue(program_root)
+    update = next(item for item in issue.items if item.item.id == "itm-update")
+    featured = next(item for item in issue.items if item.item.id == "itm-featured")
+    original_fact = replace(
+        featured.item.facts[0],
+        id="adoption-count",
+        display="2",
+        caption="workflows",
+    )
+    with_fact = replace(update, item=replace(update.item, facts=(original_fact,)))
+    original = packet_digest(with_fact, with_fact.placement)
+    changed = replace(
+        with_fact,
+        item=replace(
+            with_fact.item,
+            facts=(replace(original_fact, display="3"),),
+        ),
+    )
+
+    assert packet_digest(changed, changed.placement) != original
 
 
 def test_input_and_render_digests_are_stable_sha256(program_root: Path) -> None:
