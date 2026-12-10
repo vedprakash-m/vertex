@@ -4,14 +4,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 import hashlib
-import importlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
-from typing import TYPE_CHECKING, Any, ContextManager, Mapping, cast
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any, ContextManager, Mapping
 from uuid import uuid4
 
 import yaml
@@ -24,6 +24,8 @@ from src.core.archive_store import (
     _write_atomic_json,
 )
 from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.renderer import render_issue
+from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.workspace_lease import (
     acquire_lease,
     cooperative_capture_fence,
@@ -32,7 +34,7 @@ from src.core.workspace_lease import (
 )
 
 if TYPE_CHECKING:
-    from src.core.magazine.models import PagePin, RenderArtifacts
+    from src.core.magazine.models import PagePin, RenderArtifacts, ResolvedIssue
     from src.core.magazine.packets import Attestation, Packet
 
 
@@ -317,19 +319,45 @@ def replay_release(revision: ArchiveRevision) -> RenderArtifacts:
     if not verify_release(revision):
         raise ValueError("archive revision is corrupt")
     manifest = _read_manifest(revision.path)
-    inputs = {
-        path.relative_to(revision.path / "inputs").as_posix(): path.read_bytes()
-        for path in sorted((revision.path / "inputs").rglob("*"))
-        if path.is_file()
-    }
-    values = {
+    input_root = revision.path / "inputs"
+    with TemporaryDirectory(prefix="vertex-magazine-replay-") as temporary:
+        program_root = Path(temporary) / str(manifest["program_id"])
+        edition_id = str(manifest["render"]["edition_id"])
+        issue_number = int(manifest["render"]["issue"])
+        magazine_root = program_root / "magazine"
+        edition_root = magazine_root / "editions" / edition_id
+        issue_root = edition_root / "issues" / f"issue_{issue_number:03d}"
+        for relative, destination in (
+            ("edition.yaml", edition_root / "edition.yaml"),
+            ("plan.yaml", issue_root / "plan.yaml"),
+            ("people_directory.yaml", program_root / "people_directory.yaml"),
+        ):
+            _copy_replay_input(input_root / relative, destination)
+        for source in sorted((input_root / "items").rglob("*")):
+            if source.is_file():
+                destination = (
+                    magazine_root
+                    / "items"
+                    / source.relative_to(input_root / "items")
+                )
+                _copy_replay_input(source, destination)
+        edition = load_edition(program_root, edition_id)
+        plan = load_plan(program_root, edition_id, issue_number)
+        replayed = render_issue(
+            resolve_issue(program_root, edition, plan),
+            (),
+            str(manifest["renderer_version"]),
+        )
+    expected = {
         "canvas_json": (revision.path / "canvas.json").read_bytes(),
         "payload_json": (revision.path / "payload.json").read_bytes(),
         "preview_html": (revision.path / "preview.html").read_text(encoding="utf-8"),
         "expected_json": (revision.path / "expected.json").read_bytes(),
-        "render": manifest["render"],
     }
-    return _restore_render_artifacts(values)
+    for name, archived in expected.items():
+        if getattr(replayed, name) != archived:
+            raise ValueError(f"archive replay differs for {name}")
+    return replayed
 
 
 def is_confirmed(render_digest: str, *, edition_root: Path, issue: int) -> bool:
@@ -371,6 +399,7 @@ def _write_revision(
     render_manifest = request.artifacts.manifest
     manifest: dict[str, Any] = {
         "schema_version": "1.0",
+        "program_id": request.program_id,
         "binding": _to_jsonable(request.binding),
         "render": {
             "schema_version": request.artifacts.schema_version,
@@ -408,6 +437,7 @@ def _archive_inputs(
         "plan.yaml": (issue_root / "plan.yaml").read_bytes(),
     }
     registry_rows = []
+    resolved_issue = _resolve_archive_issue(program_root, request)
     for packet in request.packets:
         item_id = str(_field(packet, "item_id") or "")
         revision = _field(packet, "item_revision")
@@ -434,7 +464,39 @@ def _archive_inputs(
             }
         )
     inputs["registry.json"] = _canonical_json(registry_rows)
+    aliases_by_entity: dict[str, set[str]] = {}
+    for reference, person in resolved_issue.registry_slice.items():
+        aliases_by_entity.setdefault(person.entity_id, set()).update(
+            (person.entity_id, reference)
+        )
+    inputs["people_directory.yaml"] = yaml.safe_dump(
+        {
+            "schema_version": "1.0",
+            "people": [
+                {
+                    "entity_id": entity_id,
+                    "display_name": next(
+                        person.display_name
+                        for person in resolved_issue.registry_slice.values()
+                        if person.entity_id == entity_id
+                    ),
+                    "aliases": sorted(aliases),
+                }
+                for entity_id, aliases in sorted(aliases_by_entity.items())
+            ],
+        },
+        sort_keys=False,
+    ).encode("utf-8")
     return inputs
+
+
+def _resolve_archive_issue(
+    program_root: Path,
+    request: ConfirmReleaseRequest,
+) -> ResolvedIssue:
+    edition = load_edition(program_root, request.edition_id)
+    plan = load_plan(program_root, request.edition_id, request.issue)
+    return resolve_issue(program_root, edition, plan)
 
 
 def _ado_revisions(packets: tuple[Any, ...]) -> list[dict[str, Any]]:
@@ -587,37 +649,9 @@ def _read_manifest(path: Path) -> dict[str, Any]:
     return payload
 
 
-def _restore_render_artifacts(values: dict[str, Any]) -> RenderArtifacts:
-    models = sys.modules.get("src.core.magazine.models")
-    if models is None:
-        models = importlib.import_module("src.core.magazine.models")
-    artifacts_cls = cast(Any, getattr(models, "RenderArtifacts"))
-    manifest_cls = cast(Any, getattr(models, "RenderManifest"))
-    mode_cls = cast(Any, getattr(models, "RenderMode"))
-    render = values["render"]
-    manifest_payload = render["manifest"]
-    manifest = manifest_cls(
-        schema_version=str(manifest_payload["schema_version"]),
-        edition_id=str(manifest_payload["edition_id"]),
-        issue=int(manifest_payload["issue"]),
-        revision=int(manifest_payload["revision"]),
-        input_digest=str(manifest_payload["input_digest"]),
-        renderer_version=str(manifest_payload["renderer_version"]),
-        file_hashes=tuple(tuple(value) for value in manifest_payload["file_hashes"]),
-        render_digest=str(manifest_payload["render_digest"]),
-    )
-    return artifacts_cls(
-        schema_version=str(render["schema_version"]),
-        edition_id=str(render["edition_id"]),
-        issue=int(render["issue"]),
-        revision=int(render["revision"]),
-        render_mode=mode_cls(str(render["render_mode"])),
-        canvas_json=values["canvas_json"],
-        payload_json=values["payload_json"],
-        preview_html=values["preview_html"],
-        expected_json=values["expected_json"],
-        manifest=manifest,
-    )
+def _copy_replay_input(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
 
 
 def _canonical_json(value: Any) -> bytes:
