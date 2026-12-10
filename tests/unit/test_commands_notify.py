@@ -375,4 +375,3 @@ def test_teams_card_sender_dispatches_clean_card_and_records_success(monkeypatch
     assert dispatched == [payload]
     assert record.channel == "teams"
     assert record.success is True
-
