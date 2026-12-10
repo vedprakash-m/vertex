@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from dataclasses import asdict, fields, is_dataclass
+from datetime import date, datetime
+from enum import Enum
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Mapping
+
+from .models import Placement, RenderManifest, ResolvedIssue, ResolvedItem
+
+
+def _jsonable(value: object) -> object:
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Path):
+        return str(value)
+    if is_dataclass(value):
+        return {
+            field.name: _jsonable(getattr(value, field.name))
+            for field in fields(value)
+        }
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(child) for key, child in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_jsonable(child) for child in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError(f"Cannot canonicalize magazine value {type(value).__name__}.")
+
+
+def canonical_json_bytes(value: object) -> bytes:
+    return json.dumps(
+        _jsonable(value),
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def _sha256(value: object) -> str:
+    return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+
+
+def packet_digest(resolved: ResolvedItem, placement: Placement) -> str:
+    return _sha256({"resolved_item": resolved, "placement": placement})
+
+
+def input_digest(issue: ResolvedIssue) -> str:
+    return _sha256(issue)
+
+
+def render_digest(manifest: RenderManifest | Mapping[str, Any]) -> str:
+    if isinstance(manifest, RenderManifest):
+        payload = asdict(manifest)
+        payload["rev"] = payload.pop("revision")
+        payload.pop("render_digest", None)
+        return _sha256(payload)
+    payload = dict(manifest)
+    payload.pop("render_digest", None)
+    return _sha256(payload)

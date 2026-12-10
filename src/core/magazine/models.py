@@ -1,0 +1,301 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from enum import Enum
+from typing import Literal, Mapping, TypeAlias
+
+from src.core.ledger.source_refs import SourceRef
+
+
+class EvidenceLabel(str, Enum):
+    MEASURED = "measured"
+    REPORTED = "reported"
+    ESTIMATED = "estimated"
+
+
+class TextOrigin(str, Enum):
+    AUTHORED = "authored"
+    FACT = "fact"
+    REFERENCE = "reference"
+    GENERATED = "generated"
+
+
+class RenderMode(str, Enum):
+    ISSUE = "issue"
+    REFERENCE_COMPARISON = "reference_comparison"
+
+
+@dataclass(frozen=True, slots=True)
+class SharePointConfig:
+    site: str
+    list_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BannerConfig:
+    url: str
+    alt: str
+
+
+@dataclass(frozen=True, slots=True)
+class PageConfig:
+    title: str
+    topic: str
+    description: str
+    banner: BannerConfig
+
+
+@dataclass(frozen=True, slots=True)
+class AudienceConfig:
+    id: str
+    description: str
+    distribution_list: str
+
+
+@dataclass(frozen=True, slots=True)
+class SectionConfig:
+    id: str
+    title: str
+    subtitle: str
+    emphasis: str
+    kinds: tuple[str, ...]
+    min_items: int
+    max_items: int
+    primitive: str
+    requires: tuple[str, ...]
+    headline_max: int | None
+    about_fields: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StaticLine:
+    section: str
+    label: str
+    text: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class ActionLink:
+    label: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class GroupConfig:
+    id: str
+    label: str
+    members_label: str
+    workstream_ids: tuple[str, ...]
+    public_goal: str
+    people: tuple[tuple[str, ...], ...]
+    link: ActionLink
+    in_scope_bar: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PaletteConfig:
+    accent: str
+    groups: Mapping[str, str]
+    status_tones: Mapping[str, tuple[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class EditionConfig:
+    schema_version: str
+    edition_id: str
+    program_id: str
+    sharepoint: SharePointConfig
+    audiences: tuple[AudienceConfig, ...]
+    page: PageConfig
+    intro: tuple[str, ...]
+    scope_bar: bool
+    sections: tuple[SectionConfig, ...]
+    static_lines: tuple[StaticLine, ...]
+    about_intro: str
+    groups: tuple[GroupConfig, ...]
+    about_closing: str
+    footer: tuple[str, ...]
+    ui_labels: Mapping[str, str]
+    evidence_labels: Mapping[str, str]
+    palette: PaletteConfig
+    style_literals: tuple[str, ...]
+    identifier_formats: tuple[str, ...]
+    adoption_row_labels: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FactPeriod:
+    start: date
+    end: date
+
+
+@dataclass(frozen=True, slots=True)
+class ItemFact:
+    id: str
+    display: str
+    caption: str
+    label: EvidenceLabel
+    label_date: date | None
+    period: FactPeriod
+    sources: tuple[SourceRef, ...]
+    locator: str
+    cite_url: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemStatus:
+    text: str
+    tone: Literal["green", "blue", "gray"]
+    note: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ContactLine:
+    label: str | None
+    person: str
+
+
+@dataclass(frozen=True, slots=True)
+class HelpConfig:
+    text: str
+    contact: str
+
+
+@dataclass(frozen=True, slots=True)
+class StoryItem:
+    schema_version: str
+    id: str
+    program_id: str
+    revision: int
+    title: str
+    summary: str | None
+    owner: str
+    team: str | None
+    group: str
+    workstream_ids: tuple[str, ...]
+    status: ItemStatus | None
+    headline: tuple[str, ...]
+    cta: ActionLink | None
+    contact: ContactLine | None
+    facts: tuple[ItemFact, ...]
+    kind_fields: Mapping[str, str]
+    sensitivity: str
+
+
+@dataclass(frozen=True, slots=True)
+class PracticeItem:
+    schema_version: str
+    id: str
+    program_id: str
+    revision: int
+    title: str
+    summary: str
+    owner: str
+    group: str
+    steps: tuple[str, ...]
+    help: HelpConfig | None
+    cta: ActionLink | None
+    sensitivity: str
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateItem:
+    schema_version: str
+    id: str
+    program_id: str
+    revision: int
+    summary: str
+    owner: str
+    group: str
+    as_of: date
+    row_label: str | None
+    cta: ActionLink | None
+    sensitivity: str
+
+
+MagazineItem: TypeAlias = StoryItem | PracticeItem | UpdateItem
+
+
+@dataclass(frozen=True, slots=True)
+class IssuePlan:
+    schema_version: str
+    edition_id: str
+    issue: int
+    target_send_date: date
+    slots: Mapping[str, tuple[str, ...]]
+    about_latest: Mapping[str, str]
+    scope_labels: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class Placement:
+    section_id: str
+    issue: int
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedPerson:
+    entity_id: str
+    display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedItem:
+    item: MagazineItem
+    placement: Placement
+    owner: ResolvedPerson
+    contact: ResolvedPerson | None
+    help_contact: ResolvedPerson | None
+    references: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedIssue:
+    edition: EditionConfig
+    plan: IssuePlan
+    items: tuple[ResolvedItem, ...]
+    registry_slice: Mapping[str, ResolvedPerson]
+
+
+@dataclass(frozen=True, slots=True)
+class TextSpan:
+    origin: TextOrigin
+    path: str
+    text: str
+    item_id: str | None = None
+    placement: Placement | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GateResult:
+    gate_id: str
+    passed: bool
+    diagnostics: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RenderManifest:
+    schema_version: str
+    edition_id: str
+    issue: int
+    revision: int
+    input_digest: str
+    renderer_version: str
+    file_hashes: tuple[tuple[str, str], ...]
+    render_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class RenderArtifacts:
+    schema_version: str
+    edition_id: str
+    issue: int
+    revision: int
+    render_mode: RenderMode
+    canvas_json: bytes
+    payload_json: bytes
+    preview_html: str
+    expected_json: bytes
+    manifest: RenderManifest
