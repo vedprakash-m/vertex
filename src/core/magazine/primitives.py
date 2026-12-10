@@ -595,11 +595,11 @@ def render_about(
                 if resolved is None:
                     continue
                 if hasattr(resolved.item, "title"):
-                    latest_item = cast("StoryItem | PracticeItem", resolved.item)
-                    value = escape(latest_item.title, quote=True)
+                    latest_titled = cast("StoryItem | PracticeItem", resolved.item)
+                    value = escape(latest_titled.title, quote=True)
                 else:
-                    latest_item = cast("UpdateItem", resolved.item)
-                    value = _resolved_update_text(issue, resolved, latest_item)
+                    latest_update = cast("UpdateItem", resolved.item)
+                    value = _resolved_update_text(issue, resolved, latest_update)
             elif field == "link":
                 if group.link is None:
                     continue
