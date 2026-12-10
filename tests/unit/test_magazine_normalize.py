@@ -188,6 +188,32 @@ def test_pages_api_button_and_wrapped_canvas_normalize() -> None:
     )
 
 
+def test_layout_webparts_supply_topic_and_banner_metadata() -> None:
+    payload = _canvas_json()
+    payload.pop("topic")
+    payload.pop("banner")
+    payload["layout"] = json.dumps(
+        [
+            {
+                "position": {"zoneIndex": 1, "sectionIndex": 1},
+                "webPartData": {
+                    "title": "Title",
+                    "properties": {
+                        "topicHeader": "Edition 1",
+                        "bannerImageUrl": "/sites/wins/banner.png",
+                        "bannerAltText": "Synthetic banner",
+                    },
+                },
+            }
+        ]
+    )
+
+    projection = normalize_canvas_json(payload, SITE)
+    assert projection.topic == "Edition 1"
+    assert projection.banner_url == f"{SITE}/banner.png"
+    assert projection.banner_alt == "Synthetic banner"
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [
@@ -289,6 +315,8 @@ def test_read_template_is_read_only_and_has_the_frozen_download_shape(
         "analytics",
     ):
         assert field in template
+    assert "LayoutWebpartsContent" in template
+    assert "layout:" in template
     assert "fetch(" in template
     assert "method: 'POST'" not in template
     assert 'method: "POST"' not in template

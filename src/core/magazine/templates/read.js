@@ -41,7 +41,7 @@
     const itemPath = `${site}/_api/web/lists(guid'${listId}')/items(${itemId})`;
     const item = await get(
       `${itemPath}?$select=Title,Description,FileRef,FileLeafRef,CanvasContent1,` +
-      "OData__UIVersionString,CheckoutUser/Title,ModerationStatus"
+      "LayoutWebpartsContent,OData__UIVersionString,CheckoutUser/Title,ModerationStatus"
     );
     const versions = (await get(`${itemPath}/versions?$select=VersionLabel,Created`)).value || [];
     const latestPublished = versions
@@ -77,7 +77,12 @@
         approved: item.ModerationStatus == null ? null : item.ModerationStatus === 0
       },
       checkout: item.CheckoutUser?.Title ?? null,
-      payload: {title: item.Title || "", description: item.Description || "", canvas: item.CanvasContent1 || ""},
+      payload: {
+        title: item.Title || "",
+        description: item.Description || "",
+        canvas: item.CanvasContent1 || "",
+        layout: item.LayoutWebpartsContent || ""
+      },
       analytics
     });
   })();

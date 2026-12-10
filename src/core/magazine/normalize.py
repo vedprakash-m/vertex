@@ -147,7 +147,7 @@ def _json_part(raw: object, site: str) -> WebPartProjection:
 
 def _direct_canvas(payload: Mapping[str, object]) -> Mapping[str, object]:
     if "canvas" not in payload:
-        return payload
+        return _merge_layout(payload, payload)
     canvas = payload["canvas"]
     if isinstance(canvas, str):
         canvas = json.loads(canvas)
@@ -156,10 +156,34 @@ def _direct_canvas(payload: Mapping[str, object]) -> Mapping[str, object]:
         for key in ("title", "topic", "description", "banner"):
             if key not in merged and key in payload:
                 merged[key] = payload[key]
-        return merged
+        return _merge_layout(payload, merged)
     if isinstance(canvas, list):
-        return _controls_canvas(payload, canvas)
+        return _merge_layout(payload, _controls_canvas(payload, canvas))
     raise ValueError("Unsupported canvas JSON.")
+
+
+def _merge_layout(
+    payload: Mapping[str, object], canvas: Mapping[str, object],
+) -> Mapping[str, object]:
+    raw = payload.get("layout")
+    if raw is None:
+        return canvas
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if isinstance(raw, list):
+        layout = _controls_canvas(
+            {"title": payload.get("title", "")},
+            raw,
+        )
+    elif isinstance(raw, Mapping):
+        layout = raw
+    else:
+        raise ValueError("Unsupported layout JSON.")
+    merged = dict(canvas)
+    for key in ("topic", "banner"):
+        if key not in merged and key in layout:
+            merged[key] = layout[key]
+    return merged
 
 
 def _html_fragment(raw: Mapping[str, object]) -> tuple[str, Mapping[str, object]]:
