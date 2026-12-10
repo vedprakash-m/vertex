@@ -117,6 +117,7 @@ Vertex hybrid journal automation CLI.
 | `inspect` | Inspect runtime state for deterministic command surfaces. |
 | `integration` | Inspect and manage the unified integration registry. |
 | `index` | Manage the local semantic archive index. |
+| `magazine` | Create and verify SharePoint newsletter issues. |
 | `milestones` | Manage milestone health and authored milestone data. |
 | `hypothesis` | Manage L1 reality hypotheses. |
 | `observation` | Inject manual telemetry observations into L1 reality state. |
@@ -422,6 +423,7 @@ Run vertex doctor --context to see the LT deck freshness status.
 | --charts | boolean | No | False | Validate chart cache TTL vs edition cadence, attachment targets, exec-summary uniqueness, and renderer IDs. |
 | --source-waivers | boolean | No | False | Audit programs/<id>/source_waivers.yaml against vertex/policies/source_waivers.schema.yaml (D-32). |
 | --schedule-health | boolean | No | False | Check whether scheduled prefetch/cockpit-build artifacts are present and fresh (ADF-W5.10). |
+| --magazine | boolean | No | False | Validate newsletter references, approvals, archives, receipts, metrics, and edition-ID isolation. |
 | --watch-sources | boolean | No | False | Validate selected vertex watch signal sources without starting the polling loop. |
 | --source TEXT | text | No |  | Watch signal source to validate with --watch-sources. Repeat or use comma-separated values: ado, workiq, kusto, analytics, sprints, icm. |
 | --catchup-log | boolean | No | False | Show recent catchup failures or truncation events from _feedback/usage_log.jsonl. |
@@ -1626,6 +1628,7 @@ Vertex operator and debug commands.
 | --charts | boolean | No | False | Validate chart cache TTL vs edition cadence, attachment targets, exec-summary uniqueness, and renderer IDs. |
 | --source-waivers | boolean | No | False | Audit programs/<id>/source_waivers.yaml against vertex/policies/source_waivers.schema.yaml (D-32). |
 | --schedule-health | boolean | No | False | Check whether scheduled prefetch/cockpit-build artifacts are present and fresh (ADF-W5.10). |
+| --magazine | boolean | No | False | Validate newsletter references, approvals, archives, receipts, metrics, and edition-ID isolation. |
 | --watch-sources | boolean | No | False | Validate selected vertex watch signal sources without starting the polling loop. |
 | --source TEXT | text | No |  | Watch signal source to validate with --watch-sources. Repeat or use comma-separated values: ado, workiq, kusto, analytics, sprints, icm. |
 | --catchup-log | boolean | No | False | Show recent catchup failures or truncation events from _feedback/usage_log.jsonl. |
@@ -5888,6 +5891,190 @@ Manage the local semantic archive index.
 |---|---|---|---|---|
 | --edition TEXT | text | Yes |  | Edition name to optimize, e.g. myprogram_weekly. |
 | --if-needed | boolean | No | False | Only optimize when more than 1000 new excerpts have been indexed since the last optimize. |
+
+### `vertex magazine`
+
+**Usage:** `vertex magazine [OPTIONS] COMMAND [ARGS]...`
+
+Create and verify SharePoint newsletter issues.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `packets` |  |
+| `attest` |  |
+| `render` |  |
+| `record` |  |
+| `confirm` |  |
+| `withdraw` |  |
+| `item` | Create or revise an editorial item. |
+| `feedback` | Record and list newsletter feedback. |
+
+#### `vertex magazine packets`
+
+**Usage:** `vertex magazine packets [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+
+#### `vertex magazine attest`
+
+**Usage:** `vertex magazine attest [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --packet TEXT | text | Yes |  | Packet id. |
+| --verdict TEXT | text | Yes |  | yes, no, or edit. |
+| --note TEXT | text | Yes |  | How and when the owner replied. |
+
+#### `vertex magazine render`
+
+**Usage:** `vertex magazine render [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --check | boolean | No | False | Evaluate without writing. |
+
+#### `vertex magazine record`
+
+**Usage:** `vertex magazine record [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --pin | boolean | No | False |  |
+| --draft | boolean | No | False |  |
+| --publish | boolean | No | False |  |
+| --sent TEXT | text | No |  |  |
+| --metrics | boolean | No | False |  |
+| --issue INTEGER RANGE | integer range | No |  |  |
+| --item-id TEXT | text | No |  |  |
+| --file-name TEXT | text | No |  |  |
+| --readback FILE | file | No |  |  |
+| --active-minutes INTEGER RANGE | integer range | No |  |  |
+
+#### `vertex magazine confirm`
+
+**Usage:** `vertex magazine confirm [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --audience TEXT | text | Yes |  | Configured audience id. |
+
+#### `vertex magazine withdraw`
+
+**Usage:** `vertex magazine withdraw [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --arev INTEGER RANGE | integer range | Yes |  |  |
+| --reason TEXT | text | Yes |  | Privacy withdrawal reason. |
+
+#### `vertex magazine item`
+
+**Usage:** `vertex magazine item [OPTIONS] COMMAND [ARGS]...`
+
+Create or revise an editorial item.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `new` |  |
+| `edit` |  |
+
+#### `vertex magazine item new`
+
+**Usage:** `vertex magazine item new [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --file FILE | file | Yes |  |  |
+
+#### `vertex magazine item edit`
+
+**Usage:** `vertex magazine item edit [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --item TEXT | text | Yes |  | Existing item id. |
+| --file FILE | file | Yes |  |  |
+
+#### `vertex magazine feedback`
+
+**Usage:** `vertex magazine feedback [OPTIONS] COMMAND [ARGS]...`
+
+Record and list newsletter feedback.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `record` |  |
+| `list` |  |
+
+#### `vertex magazine feedback record`
+
+**Usage:** `vertex magazine feedback record [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --date TEXT | text | Yes |  | Feedback date (YYYY-MM-DD). |
+| --from TEXT | text | Yes |  | Feedback source or person label. |
+| --request TEXT | text | Yes |  | What they asked. |
+| --disposition TEXT | text | Yes |  | Validated disposition. |
+| --note TEXT | text | Yes |  | Disposition note; required for Declined. |
+
+#### `vertex magazine feedback list`
+
+**Usage:** `vertex magazine feedback list [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
 
 ### `vertex milestones`
 

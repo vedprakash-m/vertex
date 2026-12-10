@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 import shutil
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -332,6 +333,40 @@ def test_packet_digest_excludes_section_local_order(program_root: Path) -> None:
     assert packet_digest(local, local.placement) != packet_digest(
         local, Placement("featured", local.placement.issue)
     )
+
+
+@pytest.mark.parametrize("section_id", ["about:", "about:Bad Id", "other:x"])
+def test_placement_rejects_invalid_about_forms(section_id: str) -> None:
+    with pytest.raises(ValueError, match="section id"):
+        Placement(section_id, 1)
+
+
+def test_placement_accepts_about_group_and_preserves_digest_identity(
+    program_root: Path,
+) -> None:
+    edition, plan, _issue = _load_issue(program_root)
+    plan = replace(
+        plan,
+        slots={**plan.slots, "adoption": ()},
+        about_latest={"team-a": "itm-update"},
+    )
+    about_issue = resolve_issue(program_root, edition, plan)
+    resolved = next(
+        item for item in about_issue.items if item.item.id == "itm-update"
+    )
+
+    assert resolved.placement == Placement("about:team-a", 1)
+    assert len(packet_digest(resolved, resolved.placement)) == 64
+
+
+def test_packet_digest_independently_rejects_invalid_placement(
+    program_root: Path,
+) -> None:
+    _edition, _plan, issue = _load_issue(program_root)
+    invalid = SimpleNamespace(section_id="other:x")
+
+    with pytest.raises(ValueError, match="section id"):
+        packet_digest(issue.items[0], invalid)  # type: ignore[arg-type]
 
 
 def test_item_and_resolved_item_wire_round_trip(program_root: Path) -> None:

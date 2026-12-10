@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.models import Placement
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.magazine.packets import (
     Attestation,
@@ -139,6 +140,42 @@ def test_packet_by_id_loads_typed_packet(tmp_path: Path) -> None:
 
     assert packet_by_id(path, "packet-1") == packet
     assert packet_by_id(path, "packet-missing") is None
+
+
+def test_about_only_packet_round_trips_with_attestation(tmp_path: Path) -> None:
+    program_root = FIXTURE_ROOT / "acme"
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    plan = replace(
+        plan,
+        slots={**plan.slots, "adoption": ()},
+        about_latest={"team-a": "itm-update"},
+    )
+    issue = resolve_issue(program_root, edition, plan)
+    resolved = next(
+        item for item in issue.items if item.item.id == "itm-update"
+    )
+    packet = Packet(
+        packet_id="packet-about",
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        item_id=resolved.item.id,
+        item_revision=resolved.item.revision,
+        owner_entity_id=resolved.owner.entity_id,
+        digest="a" * 64,
+        resolved_item=resolved,
+        created_at=datetime(2026, 12, 10, tzinfo=timezone.utc),
+    )
+    packets_path = tmp_path / "packets.jsonl"
+    attestations_path = tmp_path / "attestations.jsonl"
+    attestation = _attestation(packet=packet)
+
+    assert packet.resolved_item.placement == Placement("about:team-a", 1)
+    assert append_packet(packets_path, packet)
+    assert packet_by_id(packets_path, "packet-about") == packet
+    assert append_attestation(attestations_path, attestation)
+    assert current_attestation(attestations_path, packet) == attestation
 
 
 def test_append_packet_refuses_reused_packet_id(tmp_path: Path) -> None:
@@ -282,6 +319,21 @@ def test_current_attestation_rejects_wrong_recorded_shape(
 
     with pytest.raises(ValueError, match=message):
         current_attestation(path, _packet())
+
+
+@pytest.mark.parametrize("section_id", ["about:", "about:Bad Id", "other:x"])
+def test_packet_reload_rejects_invalid_placement(
+    tmp_path: Path,
+    section_id: str,
+) -> None:
+    path = tmp_path / "packets.jsonl"
+    append_packet(path, _packet())
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["resolved_item"]["placement"]["section_id"] = section_id
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="section id"):
+        packet_by_id(path, "packet-1")
 
 
 def test_attestation_returns_none_for_superseded_packet(tmp_path: Path) -> None:

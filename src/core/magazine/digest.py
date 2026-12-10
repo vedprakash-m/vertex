@@ -8,7 +8,13 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from .models import Placement, RenderManifest, ResolvedIssue, ResolvedItem
+from .models import (
+    Placement,
+    RenderManifest,
+    ResolvedIssue,
+    ResolvedItem,
+    validate_placement_section_id,
+)
 
 
 def _jsonable(value: object) -> object:
@@ -47,6 +53,7 @@ def _sha256(value: object) -> str:
 
 
 def packet_digest(resolved: ResolvedItem, placement: Placement) -> str:
+    validate_placement_section_id(placement.section_id)
     resolved_payload = asdict(resolved)
     resolved_payload.pop("issue_references", None)
     return _sha256({"resolved_item": resolved_payload, "placement": placement})

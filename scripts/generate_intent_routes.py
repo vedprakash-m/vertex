@@ -115,7 +115,7 @@ def build_intent_route_catalog() -> dict[str, object]:
         if subcommands:
             subcommand_specs: dict[str, object] = {}
             for subcommand_name, subcommand in sorted(subcommands.items()):
-                if subcommand_name.startswith("_"):
+                if subcommand_name.startswith("_") or _iter_command_entries(subcommand):
                     continue
                 subcommand_specs[subcommand_name] = _extract_option_tokens(subcommand)
             if subcommand_specs:
