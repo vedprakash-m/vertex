@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
+
+import yaml
 
 from src.core.magazine.models import GateResult
 from src.core.magazine.renderer import render_issue
@@ -40,3 +43,39 @@ def test_renderer_consumes_resolved_store_fixture() -> None:
         and "A clearer handoff" in control.get("innerHTML", "")
         for control in canvas
     )
+
+
+def test_about_only_latest_item_does_not_render_as_update_row(tmp_path: Path) -> None:
+    program_root = tmp_path / "acme"
+    shutil.copytree(FIXTURE_ROOT, program_root)
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "plan.yaml"
+    )
+    plan_payload = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+    plan_payload["slots"]["adoption"] = []
+    plan_payload["about_latest"]["team-a"] = "itm-update"
+    plan_path.write_text(
+        yaml.safe_dump(plan_payload, sort_keys=False),
+        encoding="utf-8",
+    )
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+
+    artifacts = render_issue(
+        resolve_issue(program_root, edition, plan),
+        (GateResult(gate_id="MG-1", passed=True),),
+        "1.0.0",
+    )
+    canvas_html = "".join(
+        str(control.get("innerHTML", ""))
+        for control in json.loads(artifacts.canvas_json)
+    )
+
+    assert "<strong>Reused:</strong>" not in canvas_html
+    assert "The review loop was reused in a second workflow." in canvas_html

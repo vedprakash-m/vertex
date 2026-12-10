@@ -13,6 +13,7 @@ from src.core.magazine import gates
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.gates import GateContext, evaluate_all, evaluate_mg1, evaluate_mg2, evaluate_mg3
 from src.core.magazine.gates import evaluate_mg4, evaluate_mg5, evaluate_mg6
+from src.core.magazine.models import Placement
 from src.core.magazine.packets import Attestation, Packet
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
@@ -487,3 +488,78 @@ def test_mg6_rejects_layout_and_style_failures(monkeypatch: pytest.MonkeyPatch) 
     assert any("headline" in diagnostic for diagnostic in result.diagnostics)
     assert any("group" in diagnostic for diagnostic in result.diagnostics)
     assert any("style literal" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg1_rejects_unknown_about_latest_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issue = _issue()
+    issue.plan.about_latest = {"team-a": "itm-missing"}
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+
+    result = evaluate_mg1(_context(issue=issue))
+
+    assert not result.passed
+    assert any("about_latest" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg6_accepts_about_only_update_placement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _item(
+        id="itm-about-team-a",
+        kind=SimpleNamespace(value="update"),
+        workstream_ids=(),
+        summary="A governed About update.",
+    )
+    resolved = _resolved_item(item=item)
+    resolved.placement = Placement("about:team-a", 1)
+    issue = _issue(resolved_items=(resolved,))
+    issue.edition.sections[0].min_items = 0
+    issue.plan.about_latest = {"team-a": item.id}
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+
+    result = evaluate_mg6(_context(issue=issue))
+
+    assert result.passed
+
+
+def test_mg2_requires_attestation_for_about_only_item() -> None:
+    program_root = FIXTURE_ROOT / "acme"
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    slots = dict(plan.slots)
+    slots["adoption"] = ()
+    plan = replace(
+        plan,
+        slots=slots,
+        about_latest={"team-a": "itm-update"},
+    )
+    issue = resolve_issue(program_root, edition, plan)
+    about_item = next(
+        resolved
+        for resolved in issue.items
+        if resolved.item.id == "itm-update"
+    )
+    packet = Packet(
+        packet_id="packet-about",
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        item_id=about_item.item.id,
+        item_revision=about_item.item.revision,
+        owner_entity_id=about_item.owner.entity_id,
+        digest=packet_digest(about_item, about_item.placement),
+        resolved_item=about_item,
+        created_at=datetime(2026, 12, 10, tzinfo=UTC),
+    )
+
+    result = evaluate_mg2(
+        _context(issue=issue, packets=(packet,), attestations=())
+    )
+
+    assert not result.passed
+    assert any(
+        "no attestation" in diagnostic
+        for diagnostic in result.diagnostics
+    )

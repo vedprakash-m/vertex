@@ -65,6 +65,9 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert isinstance(load_item(program_root, "itm-featured"), StoryItem)
     assert isinstance(load_item(program_root, "itm-practice"), PracticeItem)
     assert isinstance(load_item(program_root, "itm-update"), UpdateItem)
+    assert edition.palette.text_primary == "#1D1D1F"
+    assert edition.palette.text_secondary == "#5F6368"
+    assert edition.palette.surface == "#F5F6F8"
 
 
 def test_second_program_configuration_loads_without_code_changes() -> None:
@@ -189,6 +192,114 @@ def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
     assert any(span.text == "Program page" for span in spans)
     assert any(span.text == "Get help" for span in spans)
     assert len([span for span in spans if span.path == "items.itm-featured.owner"]) == 1
+
+
+def test_resolved_person_strips_trailing_qualifier(program_root: Path) -> None:
+    path = program_root / "people_directory.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["people"][0]["display_name"] = "Person A (Synthetic)"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    _edition, _plan, issue = _load_issue(program_root)
+
+    assert issue.items[0].owner.display_name == "Person A"
+    assert issue.registry_slice["person:person_a"].display_name == "Person A"
+
+
+def test_load_edition_accepts_missing_group_and_static_line_urls(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["groups"][0]["link"] = None
+    payload["static_lines"][0]["url"] = None
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    edition = load_edition(program_root, "acme_wins")
+
+    assert edition.groups[0].link is None
+    assert edition.static_lines[0].url is None
+    plan = load_plan(program_root, "acme_wins", 1)
+    spans = tuple(
+        iter_text_spans(
+            edition,
+            plan,
+            resolve_issue(program_root, edition, plan).items,
+        )
+    )
+    assert not any(span.path == "groups.team-a.link.label" for span in spans)
+
+
+def test_resolve_issue_keeps_surface_item_for_about_latest(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["about_latest"]["team-a"] = "itm-update"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    issue = resolve_issue(
+        program_root,
+        load_edition(program_root, "acme_wins"),
+        load_plan(program_root, "acme_wins", 1),
+    )
+    matching = tuple(
+        resolved for resolved in issue.items if resolved.item.id == "itm-update"
+    )
+
+    assert len(matching) == 1
+    assert matching[0].placement.section_id == "adoption"
+
+
+def test_resolve_issue_admits_about_only_update_without_surface_placement(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["slots"]["adoption"] = []
+    payload["about_latest"]["team-a"] = "itm-update"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    issue = resolve_issue(
+        program_root,
+        load_edition(program_root, "acme_wins"),
+        load_plan(program_root, "acme_wins", 1),
+    )
+    latest = next(
+        resolved for resolved in issue.items if resolved.item.id == "itm-update"
+    )
+
+    assert latest.placement.section_id == "about:team-a"
+    assert latest.item.group == "team-a"
+
+
+def test_resolve_issue_rejects_about_only_story(program_root: Path) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["slots"]["featured"] = []
+    payload["about_latest"]["team-a"] = "itm-featured"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be an update"):
+        resolve_issue(
+            program_root,
+            load_edition(program_root, "acme_wins"),
+            load_plan(program_root, "acme_wins", 1),
+        )
+
+
+def test_load_edition_accepts_about_link_without_text_decoration(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["groups"][0]["link"]["text_decoration"] = None
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    edition = load_edition(program_root, "acme_wins")
+
+    assert edition.groups[0].link is not None
+    assert edition.groups[0].link.text_decoration is None
 
 
 def test_three_argument_traversal_preserves_group_only_people(program_root: Path) -> None:

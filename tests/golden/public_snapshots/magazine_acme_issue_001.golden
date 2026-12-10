@@ -17,6 +17,8 @@
         "instanceId": "343ab0cd-a319-54c4-931b-4569b451248d",
         "properties": {
           "alternativeText": "Abstract blocks",
+          "headingLevel": 1,
+          "htmlTitle": "<h1 class=\"headingSpacingAbove headingSpacingBelow\">Acme Productivity Wins</h1>",
           "imageSource": "https://acme.invalid/banner.png",
           "showTopicHeader": true,
           "title": "Acme Productivity Wins",
@@ -42,7 +44,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "57fa38fe-aad4-580a-90ff-3750dced46c1",
-      "innerHTML": "<p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F2F3F5;color:#42464D;white-space:nowrap;padding:2px 4px;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;·&nbsp;3 engineering stories</span></p>",
+      "innerHTML": "<p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F5F6F8;color:#5F6368;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;· 3&nbsp;engineering&nbsp;stories</span></p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -62,7 +64,7 @@
         "zoneEmphasis": 2
       },
       "id": "baf69e15-8c26-5301-b05b-481b5f9d3ac8",
-      "innerHTML": "<h2>Featured</h2><p>featured subtitle</p>",
+      "innerHTML": "<h2>Featured</h2><p style=\"color:#5F6368;\">featured subtitle</p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -82,7 +84,7 @@
         "zoneEmphasis": 2
       },
       "id": "05950d60-394a-558c-81dc-72c14c5a3267",
-      "innerHTML": "<p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p>",
+      "innerHTML": "<p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -96,37 +98,17 @@
       }
     },
     {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {
-        "zoneEmphasis": 2
-      },
-      "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
-      "innerHTML": "<h3>A clear result itm-featured</h3><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 8,
-        "sectionIndex": 2,
-        "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-        "zoneIndex": 4
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
       "controlType": 3,
       "displayMode": 2,
       "emphasis": {
         "zoneEmphasis": 2
       },
-      "id": "e6755fa2-c9ad-555f-9f77-e548009e524a",
+      "id": "d473601f-8c50-56fc-b1fc-210121cd59c0",
       "position": {
         "controlIndex": 2,
         "layoutIndex": 1,
-        "sectionFactor": 8,
-        "sectionIndex": 2,
+        "sectionFactor": 4,
+        "sectionIndex": 1,
         "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
         "zoneIndex": 4
       },
@@ -134,7 +116,7 @@
         "dataVersion": "1.0",
         "description": "Add a clickable button with a custom label and link.",
         "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "instanceId": "e6755fa2-c9ad-555f-9f77-e548009e524a",
+        "instanceId": "d473601f-8c50-56fc-b1fc-210121cd59c0",
         "properties": {
           "alignment": "Left"
         },
@@ -158,9 +140,29 @@
     {
       "controlType": 4,
       "displayMode": 2,
+      "emphasis": {
+        "zoneEmphasis": 2
+      },
+      "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
+      "innerHTML": "<h3>A clear result itm-featured</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
+      "position": {
+        "controlIndex": 1,
+        "layoutIndex": 1,
+        "sectionFactor": 8,
+        "sectionIndex": 2,
+        "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
+        "zoneIndex": 4
+      },
+      "zoneGroupMetadata": {
+        "type": 0
+      }
+    },
+    {
+      "controlType": 4,
+      "displayMode": 2,
       "emphasis": {},
       "id": "3a32804c-ff23-56d9-8aab-e47ef2e20572",
-      "innerHTML": "<h2>Local</h2><p>local subtitle</p>",
+      "innerHTML": "<h2>Local</h2><p style=\"color:#5F6368;\">local subtitle</p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -178,7 +180,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "464923a4-a772-53b2-b011-e2d6fe30a367",
-      "innerHTML": "<h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B</p>",
+      "innerHTML": "<h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B.</p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -234,7 +236,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "3572d54e-f02f-5b77-9c1a-6fb3d12c0960",
-      "innerHTML": "<h2>Practice</h2><p>practice subtitle</p>",
+      "innerHTML": "<h2>Practice</h2><p style=\"color:#5F6368;\">practice subtitle</p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -252,7 +254,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "a70d2c24-6479-5e5c-8b9b-064da3c7aa59",
-      "innerHTML": "<h3>Run a bounded review</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><ol><li>Choose a workflow.</li><li>Collect evidence.</li><li>Record one next step.</li></ol>",
+      "innerHTML": "<h3>Run a bounded review</h3><p><span style=\"color:#5F6368;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><p><span style=\"color:#5F6368;\"><strong>1</strong></span>&nbsp;&nbsp;Choose a workflow.</p><p><span style=\"color:#5F6368;\"><strong>2</strong></span>&nbsp;&nbsp;Collect evidence.</p><p><span style=\"color:#5F6368;\"><strong>3</strong></span>&nbsp;&nbsp;Record one next step.</p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -270,7 +272,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "e9f1c974-1f86-5104-965a-e229dee35adc",
-      "innerHTML": "<p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p>",
+      "innerHTML": "<table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p></td></tr></tbody></table>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -328,7 +330,7 @@
         "zoneEmphasis": 2
       },
       "id": "245fd45b-8d81-5787-998c-e0662e128d6d",
-      "innerHTML": "<h2>Adoption</h2><p>adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p>",
+      "innerHTML": "<h2>Adoption</h2><p style=\"color:#5F6368;\">adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -346,7 +348,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "8f787941-1ca2-5b20-a8e4-040438c5c052",
-      "innerHTML": "<h2>About</h2><p>about subtitle</p><p>This example program improves engineering practice.</p>",
+      "innerHTML": "<h2>About</h2><p style=\"color:#5F6368;\">about subtitle</p><p>This example program improves engineering practice.</p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -364,7 +366,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "f43b3995-1f09-5fac-bcda-a63ce6ae9060",
-      "innerHTML": "<h3><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</h3><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p>",
+      "innerHTML": "<table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong></p><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p></td></tr></tbody></table>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -382,7 +384,7 @@
       "displayMode": 2,
       "emphasis": {},
       "id": "af20c952-9e82-5542-b030-c6fb5356455b",
-      "innerHTML": "<p>For help, contact Person A, Acme TPM.</p>",
+      "innerHTML": "<p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -402,7 +404,7 @@
         "zoneEmphasis": 2
       },
       "id": "cb1b4656-b062-5f62-8f13-83e7495aa53e",
-      "innerHTML": "<p>Numbers are shown with their evidence label.</p>",
+      "innerHTML": "<p><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></p>",
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -439,6 +441,8 @@
           "instanceId": "343ab0cd-a319-54c4-931b-4569b451248d",
           "properties": {
             "alternativeText": "Abstract blocks",
+            "headingLevel": 1,
+            "htmlTitle": "<h1 class=\"headingSpacingAbove headingSpacingBelow\">Acme Productivity Wins</h1>",
             "imageSource": "https://acme.invalid/banner.png",
             "showTopicHeader": true,
             "title": "Acme Productivity Wins",
@@ -464,7 +468,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "57fa38fe-aad4-580a-90ff-3750dced46c1",
-        "innerHTML": "<p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F2F3F5;color:#42464D;white-space:nowrap;padding:2px 4px;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;·&nbsp;3 engineering stories</span></p>",
+        "innerHTML": "<p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F5F6F8;color:#5F6368;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;· 3&nbsp;engineering&nbsp;stories</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -484,7 +488,7 @@
           "zoneEmphasis": 2
         },
         "id": "baf69e15-8c26-5301-b05b-481b5f9d3ac8",
-        "innerHTML": "<h2>Featured</h2><p>featured subtitle</p>",
+        "innerHTML": "<h2>Featured</h2><p style=\"color:#5F6368;\">featured subtitle</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -504,7 +508,7 @@
           "zoneEmphasis": 2
         },
         "id": "05950d60-394a-558c-81dc-72c14c5a3267",
-        "innerHTML": "<p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p>",
+        "innerHTML": "<p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -518,37 +522,17 @@
         }
       },
       {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
-        "innerHTML": "<h3>A clear result itm-featured</h3><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 2,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
         "controlType": 3,
         "displayMode": 2,
         "emphasis": {
           "zoneEmphasis": 2
         },
-        "id": "e6755fa2-c9ad-555f-9f77-e548009e524a",
+        "id": "d473601f-8c50-56fc-b1fc-210121cd59c0",
         "position": {
           "controlIndex": 2,
           "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 2,
+          "sectionFactor": 4,
+          "sectionIndex": 1,
           "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
           "zoneIndex": 4
         },
@@ -556,7 +540,7 @@
           "dataVersion": "1.0",
           "description": "Add a clickable button with a custom label and link.",
           "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "e6755fa2-c9ad-555f-9f77-e548009e524a",
+          "instanceId": "d473601f-8c50-56fc-b1fc-210121cd59c0",
           "properties": {
             "alignment": "Left"
           },
@@ -580,9 +564,29 @@
       {
         "controlType": 4,
         "displayMode": 2,
+        "emphasis": {
+          "zoneEmphasis": 2
+        },
+        "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
+        "innerHTML": "<h3>A clear result itm-featured</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
+        "position": {
+          "controlIndex": 1,
+          "layoutIndex": 1,
+          "sectionFactor": 8,
+          "sectionIndex": 2,
+          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
+          "zoneIndex": 4
+        },
+        "zoneGroupMetadata": {
+          "type": 0
+        }
+      },
+      {
+        "controlType": 4,
+        "displayMode": 2,
         "emphasis": {},
         "id": "3a32804c-ff23-56d9-8aab-e47ef2e20572",
-        "innerHTML": "<h2>Local</h2><p>local subtitle</p>",
+        "innerHTML": "<h2>Local</h2><p style=\"color:#5F6368;\">local subtitle</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -600,7 +604,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "464923a4-a772-53b2-b011-e2d6fe30a367",
-        "innerHTML": "<h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B</p>",
+        "innerHTML": "<h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B.</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -656,7 +660,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "3572d54e-f02f-5b77-9c1a-6fb3d12c0960",
-        "innerHTML": "<h2>Practice</h2><p>practice subtitle</p>",
+        "innerHTML": "<h2>Practice</h2><p style=\"color:#5F6368;\">practice subtitle</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -674,7 +678,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "a70d2c24-6479-5e5c-8b9b-064da3c7aa59",
-        "innerHTML": "<h3>Run a bounded review</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><ol><li>Choose a workflow.</li><li>Collect evidence.</li><li>Record one next step.</li></ol>",
+        "innerHTML": "<h3>Run a bounded review</h3><p><span style=\"color:#5F6368;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><p><span style=\"color:#5F6368;\"><strong>1</strong></span>&nbsp;&nbsp;Choose a workflow.</p><p><span style=\"color:#5F6368;\"><strong>2</strong></span>&nbsp;&nbsp;Collect evidence.</p><p><span style=\"color:#5F6368;\"><strong>3</strong></span>&nbsp;&nbsp;Record one next step.</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -692,7 +696,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "e9f1c974-1f86-5104-965a-e229dee35adc",
-        "innerHTML": "<p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p>",
+        "innerHTML": "<table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p></td></tr></tbody></table>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -750,7 +754,7 @@
           "zoneEmphasis": 2
         },
         "id": "245fd45b-8d81-5787-998c-e0662e128d6d",
-        "innerHTML": "<h2>Adoption</h2><p>adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p>",
+        "innerHTML": "<h2>Adoption</h2><p style=\"color:#5F6368;\">adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -768,7 +772,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "8f787941-1ca2-5b20-a8e4-040438c5c052",
-        "innerHTML": "<h2>About</h2><p>about subtitle</p><p>This example program improves engineering practice.</p>",
+        "innerHTML": "<h2>About</h2><p style=\"color:#5F6368;\">about subtitle</p><p>This example program improves engineering practice.</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -786,7 +790,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "f43b3995-1f09-5fac-bcda-a63ce6ae9060",
-        "innerHTML": "<h3><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</h3><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p>",
+        "innerHTML": "<table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong></p><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p></td></tr></tbody></table>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -804,7 +808,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "af20c952-9e82-5542-b030-c6fb5356455b",
-        "innerHTML": "<p>For help, contact Person A, Acme TPM.</p>",
+        "innerHTML": "<p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -824,7 +828,7 @@
           "zoneEmphasis": 2
         },
         "id": "cb1b4656-b062-5f62-8f13-83e7495aa53e",
-        "innerHTML": "<p>Numbers are shown with their evidence label.</p>",
+        "innerHTML": "<p><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -865,6 +869,8 @@
           "instanceId": "343ab0cd-a319-54c4-931b-4569b451248d",
           "properties": {
             "alternativeText": "Abstract blocks",
+            "headingLevel": 1,
+            "htmlTitle": "<h1 class=\"headingSpacingAbove headingSpacingBelow\">Acme Productivity Wins</h1>",
             "imageSource": "https://acme.invalid/banner.png",
             "showTopicHeader": true,
             "title": "Acme Productivity Wins",
@@ -890,7 +896,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "57fa38fe-aad4-580a-90ff-3750dced46c1",
-        "innerHTML": "<p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F2F3F5;color:#42464D;white-space:nowrap;padding:2px 4px;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;·&nbsp;3 engineering stories</span></p>",
+        "innerHTML": "<p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F5F6F8;color:#5F6368;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;· 3&nbsp;engineering&nbsp;stories</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -910,7 +916,7 @@
           "zoneEmphasis": 2
         },
         "id": "baf69e15-8c26-5301-b05b-481b5f9d3ac8",
-        "innerHTML": "<h2>Featured</h2><p>featured subtitle</p>",
+        "innerHTML": "<h2>Featured</h2><p style=\"color:#5F6368;\">featured subtitle</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -930,7 +936,7 @@
           "zoneEmphasis": 2
         },
         "id": "05950d60-394a-558c-81dc-72c14c5a3267",
-        "innerHTML": "<p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p>",
+        "innerHTML": "<p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -944,37 +950,17 @@
         }
       },
       {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
-        "innerHTML": "<h3>A clear result itm-featured</h3><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 2,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
         "controlType": 3,
         "displayMode": 2,
         "emphasis": {
           "zoneEmphasis": 2
         },
-        "id": "e6755fa2-c9ad-555f-9f77-e548009e524a",
+        "id": "d473601f-8c50-56fc-b1fc-210121cd59c0",
         "position": {
           "controlIndex": 2,
           "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 2,
+          "sectionFactor": 4,
+          "sectionIndex": 1,
           "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
           "zoneIndex": 4
         },
@@ -982,7 +968,7 @@
           "dataVersion": "1.0",
           "description": "Add a clickable button with a custom label and link.",
           "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "e6755fa2-c9ad-555f-9f77-e548009e524a",
+          "instanceId": "d473601f-8c50-56fc-b1fc-210121cd59c0",
           "properties": {
             "alignment": "Left"
           },
@@ -1006,9 +992,29 @@
       {
         "controlType": 4,
         "displayMode": 2,
+        "emphasis": {
+          "zoneEmphasis": 2
+        },
+        "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
+        "innerHTML": "<h3>A clear result itm-featured</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
+        "position": {
+          "controlIndex": 1,
+          "layoutIndex": 1,
+          "sectionFactor": 8,
+          "sectionIndex": 2,
+          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
+          "zoneIndex": 4
+        },
+        "zoneGroupMetadata": {
+          "type": 0
+        }
+      },
+      {
+        "controlType": 4,
+        "displayMode": 2,
         "emphasis": {},
         "id": "3a32804c-ff23-56d9-8aab-e47ef2e20572",
-        "innerHTML": "<h2>Local</h2><p>local subtitle</p>",
+        "innerHTML": "<h2>Local</h2><p style=\"color:#5F6368;\">local subtitle</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1026,7 +1032,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "464923a4-a772-53b2-b011-e2d6fe30a367",
-        "innerHTML": "<h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B</p>",
+        "innerHTML": "<h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B.</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1082,7 +1088,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "3572d54e-f02f-5b77-9c1a-6fb3d12c0960",
-        "innerHTML": "<h2>Practice</h2><p>practice subtitle</p>",
+        "innerHTML": "<h2>Practice</h2><p style=\"color:#5F6368;\">practice subtitle</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1100,7 +1106,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "a70d2c24-6479-5e5c-8b9b-064da3c7aa59",
-        "innerHTML": "<h3>Run a bounded review</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><ol><li>Choose a workflow.</li><li>Collect evidence.</li><li>Record one next step.</li></ol>",
+        "innerHTML": "<h3>Run a bounded review</h3><p><span style=\"color:#5F6368;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><p><span style=\"color:#5F6368;\"><strong>1</strong></span>&nbsp;&nbsp;Choose a workflow.</p><p><span style=\"color:#5F6368;\"><strong>2</strong></span>&nbsp;&nbsp;Collect evidence.</p><p><span style=\"color:#5F6368;\"><strong>3</strong></span>&nbsp;&nbsp;Record one next step.</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1118,7 +1124,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "e9f1c974-1f86-5104-965a-e229dee35adc",
-        "innerHTML": "<p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p>",
+        "innerHTML": "<table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p></td></tr></tbody></table>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1176,7 +1182,7 @@
           "zoneEmphasis": 2
         },
         "id": "245fd45b-8d81-5787-998c-e0662e128d6d",
-        "innerHTML": "<h2>Adoption</h2><p>adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p>",
+        "innerHTML": "<h2>Adoption</h2><p style=\"color:#5F6368;\">adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1194,7 +1200,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "8f787941-1ca2-5b20-a8e4-040438c5c052",
-        "innerHTML": "<h2>About</h2><p>about subtitle</p><p>This example program improves engineering practice.</p>",
+        "innerHTML": "<h2>About</h2><p style=\"color:#5F6368;\">about subtitle</p><p>This example program improves engineering practice.</p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1212,7 +1218,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "f43b3995-1f09-5fac-bcda-a63ce6ae9060",
-        "innerHTML": "<h3><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</h3><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p>",
+        "innerHTML": "<table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong></p><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p></td></tr></tbody></table>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1230,7 +1236,7 @@
         "displayMode": 2,
         "emphasis": {},
         "id": "af20c952-9e82-5542-b030-c6fb5356455b",
-        "innerHTML": "<p>For help, contact Person A, Acme TPM.</p>",
+        "innerHTML": "<p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1250,7 +1256,7 @@
           "zoneEmphasis": 2
         },
         "id": "cb1b4656-b062-5f62-8f13-83e7495aa53e",
-        "innerHTML": "<p>Numbers are shown with their evidence label.</p>",
+        "innerHTML": "<p><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></p>",
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -1269,5 +1275,5 @@
     "title": "Acme Productivity Wins",
     "topic": "Edition 1, Nov 2026"
   },
-  "preview_html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Acme Productivity Wins</title></head><body><p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F2F3F5;color:#42464D;white-space:nowrap;padding:2px 4px;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;·&nbsp;3 engineering stories</span></p><h2>Featured</h2><p>featured subtitle</p><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><h3>A clear result itm-featured</h3><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p><p><a href=\"https://acme.invalid/note\">Read the note</a></p><h2>Local</h2><p>local subtitle</p><h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#17633D;padding:2px 4px;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B</p><p><a href=\"https://acme.invalid/note\">Read the note</a></p><h2>Practice</h2><p>practice subtitle</p><h3>Run a bounded review</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><ol><li>Choose a workflow.</li><li>Collect evidence.</li><li>Record one next step.</li></ol><p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p><p><a href=\"https://acme.invalid/guide\">Open the guide</a></p><h2>Adoption</h2><p>adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p><h2>About</h2><p>about subtitle</p><p>This example program improves engineering practice.</p><h3><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</h3><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p><p>For help, contact Person A, Acme TPM.</p><p>Numbers are shown with their evidence label.</p></body></html>\n"
+  "preview_html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Acme Productivity Wins</title></head><body><p>What changed this month and what readers can reuse.</p><p><span style=\"background-color:#F5F6F8;color:#5F6368;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;· 3&nbsp;engineering&nbsp;stories</span></p><h2>Featured</h2><p style=\"color:#5F6368;\">featured subtitle</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><a href=\"https://acme.invalid/note\">Read the note</a></p><h3>A clear result itm-featured</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p><h2>Local</h2><p style=\"color:#5F6368;\">local subtitle</p><h3>A clear result itm-local-0</h3><p><span style=\"color:#2457A6;\">■</span>&nbsp;Team A</p><p><strong style=\"color:#2457A6;\">42 of 48</strong><br><span>checks used the shared format · measured</span></p><p>A compact handoff carries useful context.</p><p><span style=\"background-color:#EAF4EF;color:#5F6368;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span>Person A, Example</span></p><p><strong>Contact:</strong> Person B.</p><p><a href=\"https://acme.invalid/note\">Read the note</a></p><h2>Practice</h2><p style=\"color:#5F6368;\">practice subtitle</p><h3>Run a bounded review</h3><p><span style=\"color:#5F6368;\">■</span>&nbsp;Team A</p><p>Separate evidence checks from editorial review.</p><p><span style=\"color:#5F6368;\"><strong>1</strong></span>&nbsp;&nbsp;Choose a workflow.</p><p><span style=\"color:#5F6368;\"><strong>2</strong></span>&nbsp;&nbsp;Collect evidence.</p><p><span style=\"color:#5F6368;\"><strong>3</strong></span>&nbsp;&nbsp;Record one next step.</p><table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p>Bring a small workflow.</p><p>contact Person B</p></td></tr></tbody></table><p><a href=\"https://acme.invalid/guide\">Open the guide</a></p><h2>Adoption</h2><p style=\"color:#5F6368;\">adoption subtitle</p><p><strong>Reused:</strong>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"text-decoration:none;\">See the note</a></p><p><strong>Share a win:</strong>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"text-decoration:none;\">Share a win</a></p><h2>About</h2><p style=\"color:#5F6368;\">about subtitle</p><p>This example program improves engineering practice.</p><table style=\"width:100%;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;color:#5F6368;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong></p><p>Review and automation</p><p><strong>Goal</strong><br>Make useful changes repeatable.</p><p><strong>People</strong><br>Person A, Person B</p><p><strong>Latest</strong><br>A clear result itm-featured</p><p><a href=\"https://acme.invalid/program\" style=\"text-decoration:none;\">Program page</a></p></td></tr></tbody></table><p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p><p><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></p></body></html>\n"
 }
