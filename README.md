@@ -1,387 +1,349 @@
 # Vertex
 
-**The Governed Program-Intelligence Platform for Technical Program Managers (TPMs) and Engineering Managers (EMs).**
+[![CI](https://github.com/vedprakash-m/vertex/actions/workflows/ci.yml/badge.svg)](https://github.com/vedprakash-m/vertex/actions/workflows/ci.yml)
 
-> [!IMPORTANT]
-> **Stop chasing status. Align delivery with executive trust.**
-> Vertex transforms fragmented delivery evidence from work trackers, telemetry databases, incident portals, and communication feeds into a single, continuous, and highly auditable program-intelligence model. It projects this model into multiple decision-ready surfaces—newsletters, daily digests, executive decks, and engineering hygiene nudges—while keeping TPMs and EMs firmly in the editorial driver's seat.
+Vertex is a governed intelligence platform for Technical Program Managers and Engineering Managers. It ingests multi-source evidence, computes deltas and judgments, and renders Outlook-compatible HTML newsletters and related delivery surfaces. The product is designed to reduce manual status assembly while keeping source traceability, editorial judgment, and publication controls explicit.
+
+> **Project status**
 >
-> **Current scope:** Vertex targets Microsoft-ecosystem TPM/EM workflows within declared archetypes and exclusions. Implementation is in progress; installed adapters, passing tests and generated reports do not establish production readiness for a program. Broader TPM/EM adoption and additional ecosystems (for example Jira and Slack) remain roadmap work.
+> The deterministic workflow, report pipeline, review surfaces, governed stores,
+> and optional integration/AI boundaries are implemented and covered by the
+> repository's tests. Operational qualification for a real program, source set,
+> and operator environment remains separate evidence. Passing tests or generating
+> a synthetic report does not establish production readiness.
 
-## Implementation status
+## Why Vertex exists
 
-Recent local hardening adds workspace-scoped reads, stricter draft/confirmation evidence checks, retained fact assessments, failed/invalid metric admission, and payload-bound context approvals. Eligible milestone and risk consumers reuse one retained assessment within a report invocation. These are bounded improvements, not completion of the shared-verdict architecture or operational qualification.
+Program status is usually spread across work trackers, telemetry, documents, communications, and local editorial decisions. Manually reconciling those sources creates several recurring risks:
 
-Context apply retains completion journals to suppress repeat writes. Interrupted or invalid journals require explicit reconciliation; ordinary retries and dry-run do not automatically recover uncertain partial writes. Production AI migration, full recovery, source completeness, policy decisions and repeated-cycle qualification remain open.
+- published statements can lose their evidence;
+- changes are harder to see than the current state;
+- stale or incomplete inputs can look authoritative;
+- report assembly becomes detached from structured program state;
+- automated assistance can cross a boundary the operator has not approved.
 
-Context synthesis defaults to `program_context.md`. To update an existing differently named knowledge document, select its filename with `vertex context synthesize --knowledge-doc <filename>`; existing documents are not automatically renamed. The inventory utility requires an explicit `--program`.
+Vertex addresses these problems with a shared, source-aware program model and a CLI workflow for gathering evidence, reviewing changes, drafting outputs, and confirming an approved snapshot. The report is a projection of the program model, not a separate source of truth.
 
-The public NFR registry contains unset candidates, not deployment approvals. Operator verification requires an explicitly selected private registry (`scripts/verify_relo.py --repo-root <root> --spec <spec> --budgets <registry>`). Existing tag-hygiene queries require explicit `VERTEX_LEAKAGE_QUERY_ID` selection when their ID differs from `tag-hygiene-candidates`. Precision monitoring requires private-policy values in both `VERTEX_REV_PRECISION_BASELINE` and `VERTEX_REV_PRECISION_REGRESSION_DELTA`; missing or invalid values produce an unknown-status warning, not a passed check.
+## Design principles
 
-Keep credentials, real program configuration, communications, generated publications, operational evidence and private design records outside the publication set. An ignored file, private repository, scrubbed name or passing secret scan is not publication approval.
+### Deterministic core
 
----
+Domain models, analytical engines, stores, renderers, and quality gates live in the deterministic core. Optional AI and external integrations are composed at the command boundary rather than imported into the core.
 
-## 🚀 Why Vertex?
+### Traceability by construction
 
-High-performance product delivery is often slowed down by the friction between **program coordination** and **engineering execution**:
-* **TPMs** spend hours chasing updates across teams, copying fields from tickets, and manually compiling executive newsletters.
-* **EMs** struggle to ensure that tracking systems (Jira*/ADO) accurately reflect real engineering activity, resulting in stale data, missed dependencies, and silent telemetry slips.
+Every published fact is expected to cite its origin. Attribution, provenance records, lineage, and retained source references are part of the data and rendering model rather than an afterthought.
 
-**Vertex bridges this gap. It maintains a single program-intelligence model and projects it at the exact altitudes that leaders, program managers, and engineering leads need:**
+### Human confirmation before publication
 
-```text
-  [ Raw Program Evidence ]  ──( Telemetry, Trackers, Chat, Incidents )
-             │
-             ▼
-      [ Gather Phase ]      ──( Normalize into Append-Only Signal Journal )
-             │
-             ▼
-   [ Program Model Plane ]  ──( Delta Engines, Forecasts, Trajectory Analysis )
-             │
-             ▼
-     [ Triage & Review ]    ──( TPM & EM-in-the-Loop Joint Judgment )
-             │
-             ▼
-     [ Multi-Altitude ]     ──( Glance: 10s Banner | Scan: 60s Scorecard | Deep: Narratives )
-             │
-             ▼
-   [ Governed Execution ]   ──( Outlook HTML, Teams cards, Decks, Hygiene Nudges, Proposals )
+Vertex surfaces evidence and proposals; it does not silently replace author judgment. The normal cycle includes draft generation, author edits, explicit review, and a confirmation step. Supported report dry runs do not write confirmed archive state.
+
+### Quality gates fail closed
+
+Publication validation covers manifest integrity, source and risk completeness, editorial rules, review state, and other configured contracts. A missing risk level represented as `Needs Input` is a hard publication block. Forceable warnings remain distinct from non-forceable blocks.
+
+### Privacy by default
+
+Real programs, credentials, communications, generated publications, operational evidence, and program databases are local or ignored. The tracked repository contains generic source code, sealed synthetic fixtures, schemas, templates, canonical specifications, and public governance contracts.
+
+## Architecture
+
+Vertex uses a three-zone hybrid architecture:
+
+```mermaid
+flowchart LR
+    C["Zone C: M365 and external adapters"] -->|"typed evidence and proposals"| O["CLI orchestration"]
+    B["Zone B: optional AI"] -->|"validated drafts and analysis"| O
+    O -->|"governed reads and workflows"| A["Zone A: deterministic core"]
+    C -->|"normalized evidence"| A
+    B -->|"validated outputs"| A
+    A --> R["Reports, reviews, ledgers, and local state"]
+    O --> G["Quality gates and confirmation"]
+    G -->|"confirmed snapshot"| R
 ```
 
----
+| Zone | Location | Responsibility |
+|---|---|---|
+| A — deterministic core | `src/core/` | Models, engines, stores, renderers, validators, quality gates, and program-state projections |
+| B — AI | `src/ai/` | Opt-in drafting, synthesis, extraction, review assistance, routing, and safety processing |
+| C — external integration | `src/m365/` | Microsoft 365 and supported external-source adapters, enrichment, and delivery integrations |
+| Orchestration | `src/commands/` | CLI workflows that compose the zones and enforce command-level controls |
 
-## ✨ Core Pillars
+The import boundary is an architectural invariant: `src/core/` must not import from `src/ai/` or `src/m365/`. The rule is enforced by an AST-based contract test in `tests/contracts/test_import_boundaries.py`.
 
-### 1. The Three-Speed Reading Model
-Every report generated by Vertex is automatically structured for three reading speeds, ensuring executive sponsors, program leads, and engineering directors get value within their exact time budget:
+Azure DevOps and Kusto acquisition clients are allowed in the deterministic core. They provide typed external data acquisition; AI and Microsoft 365 concerns still remain outside the core.
 
-| Speed | Target Time | Visual Surface | Purpose |
-| :--- | :--- | :--- | :--- |
-| 🔴 **Glance** | **≤10 seconds** | Health Banner & Nav Bar | High-impact, color-coded risk indicators that require no reading. |
-| 🟡 **Scan** | **≤60 seconds** | Top 3 Highlights, What Changed & Scorecards | Delta-first summaries, engineering metrics, and telemetry trends. |
-| 🟢 **Deep Dive** | **2–8 minutes** | Executive Summaries & Workstream Sections | Rich narrative updates with inline source-traceable evidence and citations. |
+### Confirmed snapshot write path
 
-### 2. Delta-First Engineering Awareness
-Vertex focuses heavily on **change and trajectory** rather than static status:
-* **Drift & Oscillation Tracking:** Detects work items experiencing chronic target-date slipping, ownership transitions, and state oscillations.
-* **Telemetry-Backed Validation:** Compares tracker states (Jira*/ADO) against telemetry (Kusto/BigQuery*) to catch silent delivery gaps before they become incidents.
-* **Source Health:** Source contracts describe required sources, freshness and minimum yield. Missing or degraded evidence must remain visible; publication blocking and waivers follow the applicable gate policy. Fact-store adoption and shared assessment integration are still being completed across consumers.
-* **Author Overrides:** Derived risk levels are calculated programmatically from code/issue behavior, but authors apply overrides to add human judgment.
-* **Narrative Delta Hints:** The `ado_narrative_hint_engine` continuously compares ADO evidence against authored narratives and surfaces targeted, per-workstream improvement hints (`vertex hints`) for author accept/reject/modify — keeping narratives current without manual drift detection.
-* **Governance Tracking:** Decision records, DFD dates, and escalation state are tracked as structured data (`vertex decisions governance`) and surface as annotated scorecard badges, keeping leadership alignment visible in every publication cycle.
-
-> \* **Planned integrations:** Jira and BigQuery adapters are on the roadmap via the Unified Integration Layer. Current shipping adapters are ADO and Kusto (see [Ecosystem & Integration Layer](#-ecosystem--integration-layer) below).
-
-### 3. Developer Hygiene & Vitality Loops
-Vertex helps EMs maintain healthy tracking practices without manual nagging:
-* **Vitality & Freshness Scores:** Measures work items on a 0–100 composite scale based on update frequency, comment richness, and cross-channel activity.
-* **Automated Nudges:** Generates drafted, contextual, and polite email notifications (or Teams card alerts) to help item owners update stale cards ahead of publication loops.
-  Nudge drafts stay human-sent, honor audience-policy guardrails, support `--approve-draft` / `--import-sent`, and only start cooldown after send attestation or import.
-
-### 4. Program Event Ledger
-Vertex maintains an append-only, hash-chained event log (`programs/<id>/ledger/`) that captures longitudinal program reality — milestone changes, risk events, dependency status, operator decisions — as typed, bi-temporal, source-traceable events:
-* **52 Event Types** across 7 categories (Identity, Structure, Reality, Observation, Knowledge, Meta/Control, Discovery). Every event carries provenance, a confidence tier, and a content hash.
-* **Replayable Projections:** `vertex ledger replay` rebuilds the current program state deterministically from the event log at any point in time.
-* **Discovery Pipelines:** AI extractors and M365 connectors stage candidates; `vertex ledger triage` governs their lifecycle before events land in the authoritative log.
-* **Compliance Redaction:** `vertex ledger redact` performs targeted §10.8 payload scrubs while preserving hash-chain continuity via a redaction registry.
-* **Knowledge Plane:** `vertex knowledge` manages scope-tagged claims (program/domain/portfolio) with a closed predicate vocabulary, content-addressed vault, and `knowledge_context()` time-travel queries.
-
-### 5. Governed Context Updates
-Vertex stages context proposals for review and applies accepted payloads only through supported local write paths. Apply checks the retained acceptance against the current proposal content and verifies a current-value hash when one was captured. Cooperative writers use locks, successful completion remains journaled, and uncertain partial writes require reconciliation rather than automatic replay. A content digest does not authenticate a reviewer or make editable local records tamper-proof.
-
----
-
-## 💡 What the Output Looks Like
-
-Vertex projects your program model into a clean, high-contrast, Outlook-safe layout. Color is reserved **strictly** for risk representation:
+Confirmed snapshots have one canonical writer:
 
 ```text
-┌──────────────────────────────────────────────────────────────────────────┐
-│  🔴 PROGRAM COMPLIANCE STATUS                                            │
-├──────────────────────┬─────────────┬─────────────────┬───────────────────┤
-│  Dimension          │ Risk Level  │ Trend           │ Delta vs May 18   │
-├──────────────────────┼─────────────┼─────────────────┼───────────────────┤
-│  Feature Delivery   │ 🔴 High     │ ➘ Slips (2)     │ ▲ was Medium      │
-│  Compliance         │ 🟡 Medium   │ ➔ Stable        │ ETA: 06/15 → 06/20│
-│  Capacity           │ 🟢 Low      │ ➚ Improved      │ ▼ was Medium      │
-│  Risk Mitigation    │ ✅ Done     │ ➔ Stable        │ ✓ DONE            │
-└──────────────────────┴─────────────┴─────────────────┴───────────────────┘
-
-🔗 Feature Delivery: ETA slipped due to upstream dependency delays on cluster provisioning.
-   - 3 active blocking issues tracked in ADO. (View 3 items in Tracker ➔)
+vertex confirm
+    -> validation and quality gates
+    -> snapshot_store.write_confirmed()
+    -> staged, guarded archive promotion
 ```
 
----
+Only `src/commands/confirm.py` calls `snapshot_store.write_confirmed()`. Draft generation and review are separate paths. This single-write-path invariant is checked in CI.
 
-## 🛡️ The Autonomy Ladder (Maturity Levels)
+## Capabilities and status
 
-We believe automation must be earned. Vertex includes a **5-Level Autonomy Ladder** that gates system authority based on historical trust, safety checks, and user verification. This ensures EMs and TPMs can scale from basic deterministic compiles to automated hygiene nudge campaigns without giving up control:
+Vertex has a broad implementation surface, but implemented code and qualified operation are intentionally described separately.
 
-| Level | Profile | System Authority | Human Role | Promotion Criteria |
-| :---: | :--- | :--- | :--- | :--- |
-| **L0** | **Deterministic Compiler** | Formats, renders, and validates deterministic inputs. | Manually drives every step. | Baseline state. |
-| **L1** | **Advisory Detection** | Surfaces anomalies, contradictions, and stale commitments. | Reviews recommendations. | Acceptable false-positive rate over 5 sessions. |
-| **L2** | **AI-Assisted Proposal Staging** | Drafts narratives, comments, briefs, and tag proposals locally. | Explicitly approves or rejects each staged item. | Prior proposal acceptance rate ≥ 70%. |
-| **L3** | **Governed Bounded Writes** | Automatically applies approved updates within a locked blast radius. | Approves batches; retains full rollback control. | Blast radius defined, rollback exists, acceptance ≥ 90%. |
-| **L4** | **Scheduled Low-Risk Autonomy** | Executes standing-policy writes (e.g., hygiene nudges) on a timer. | Monitors audit logs and holds a "kill switch." | Proven at L3 for ≥10 cycles; zero recent contradictions. |
+### What works today
 
----
+The repository contains capability areas for:
 
-## 🔒 Local-First Security & Data Privacy
+- source gathering and enrichment across configured tracker, telemetry, document, communication, and analytics adapters;
+- a shared program model covering workstreams, risks, dependencies, milestones, decisions, actions, claims, and evidence;
+- append-only journals, event ledgers, trajectory history, projections, retained snapshots, and program fact stores;
+- delta, freshness, scorecard, vitality, trajectory, dependency, and coverage analysis;
+- Outlook-compatible HTML, Markdown, EML, Teams-oriented output, reviewer panes, decks, briefs, and related local artifacts;
+- explicit override, narrative, proposal, review, and confirmation workflows;
+- optional AI drafting and synthesis behind safety, validation, policy, and release-audit boundaries;
+- diagnostics, readiness checks, privacy checks, storage inspection, and operator-focused cockpits;
+- synthetic programs, contract tests, golden render fixtures, and fresh-clone smoke paths.
 
-Engineering Managers and compliance officers love Vertex because it is built around strict, local-first data isolation:
+The weekly newsletter remains the primary operating loop. The PRD defines a larger program-intelligence direction, but code presence is not a deployment approval.
 
-* **Local-first storage:** Vertex is a CLI application, not a hosted program database. Operators remain responsible for access controls, backup, retention and the handling of local reports, logs and agent state.
-* **Explicit external processing:** Optional integrations and AI providers require approved endpoints and source permissions. Provider configuration, data handling and retention must be reviewed before sending private content; local execution alone does not prevent disclosure.
-* **Redaction is not publication approval:** Ingestion and AI safety checks reduce exposure, but do not prove that every identifier or sensitive fact was removed. Review the exact content and destination before sharing.
+### In progress or aspirational
 
----
+The canonical product direction includes broader TPM and Engineering Manager adoption, additional source ecosystems, stronger multi-program operation, and more earned automation. The PRD also identifies later-phase work involving unattended operation, additional source authority, richer source completeness, production AI adoption, recovery qualification, and higher-autonomy actuation.
 
-## 🔌 Ecosystem & Integration Layer
+These areas may contain interfaces, policy, scaffolding, or shadow paths, but must be described as in qualification unless their required live evidence and owner approval exist. Current roadmap work has no public date commitment in this README.
 
-Vertex utilizes a **Unified Integration Layer (UIL)**. All external integrations reside in the **Integration Adapters** layer, keeping the core platform logic completely generic and vendor-neutral.
+## Quick start
 
-```text
-                               ┌───────────────┐
-                               │  Core Zone A  │ (Generic TPM/EM Domain Models)
-                               └───────┬───────┘
-                                       │
-                                       ▼
-                       ┌───────────────────────────────┐
-                       │ Unified Integration Layer     │ (sqlite3 Channel Registry)
-                       └───────────────┬───────────────┘
-                                       │
-                ┌──────────────────────┼──────────────────────┐
-                ▼                      ▼                      ▼
-      ┌──────────────────┐   ┌──────────────────┐   ┌──────────────────┐
-      │  Microsoft Pack  │   │  Atlassian Pack  │   │ Collaboration    │
-      │  (ADO, Kusto,    │   │  (Jira, Conflu-  │   │ (Slack, Workspace,│
-      │   IcM, Outlook)  │   │   ence, BigQuery)│   │  PagerDuty, etc.)│
-      └──────────────────┘   └──────────────────┘   └──────────────────┘
-         [INCLUDED BASE]         [ROADMAP PATH]         [ROADMAP PATH]
-```
+### Prerequisites
 
-### 1. Included Microsoft Adapter Pack
-Vertex ships with an out-of-the-box, enterprise-grade adapter pack for the Microsoft ecosystem:
-* **Work Tracking:** Azure DevOps (ADO) OData/REST query hydration, revision history parsing, and secure, concurrent tag/comment write-backs.
-* **Telemetry & Observability:** Azure Data Explorer (Kusto) query execution, binding raw metrics directly to program KPIs. The chart pipeline (`render_as: chart_image` + `chart_config`) extends Kusto sections with gather-time cached PNG charts, a renderer registry, and quality gates (QG-20/21/22). Set `VERTEX_CHARTS=0` to disable.
-* **Incident Management:** IcM ticket tracking and priority incident journal synchronization.
-* **Collaboration & Delivery:** Outlook-safe HTML formatting, Microsoft Teams Adaptive Cards, Graph Mail sending, and meeting transcript ingestion. The **REV pipeline** (`vertex rev run`) adds a governed M365 retrieval arm: locally-exported `.eml` mail, `.ics` calendar events, and `.docx`/`.pdf` documents are enumerated, hydrated, vaulted, and extracted into `CandidateEvent`s for `vertex ledger triage`. Graph API consent is not required for the default path — ingestion uses local desktop exports.
-* **AI Assistance:** Optional Azure OpenAI integration for secure, grounded blurb and executive summary drafts behind a 4-stage safety pipeline.
+- Python 3.11.5 or later;
+- Git;
+- a local Python virtual environment.
 
-### 2. Generic Ecosystem Roadmap
-The UIL defines standard `DiscoveryProvider`, `HydrationProvider`, and `SignalExtractor` trios. Standard adapter interfaces are currently being modeled to support seamless integrations with **Jira, GitHub Issues, Slack, PagerDuty, BigQuery, and Google Workspace** without requiring modification of core engines.
+Vertex is developed and tested on Linux and Windows. Installable extras are split by optional capability.
 
----
+### Install
 
-## 📂 Repository Guide
-
-```text
-vertex/
-├── knowledge/          # Shared entity graph (People directory, Teams, Products)
-├── programs/           # Program-isolated state (YAML configurations, local knowledge)
-│   └── <program_id>/
-│       ├── program.yaml        # Authored config (operator-owned)
-│       ├── workstreams.yaml    # Authored config (operator-owned)
-│       ├── editions/           # Edition YAML configs for this program
-│       ├── runtime/            # Platform-owned runtime state (never hand-edit)
-│       │   ├── gather_state.json
-│       │   ├── channel_registry.sqlite3
-│       │   └── …               # 7 machine-managed files total
-│       ├── docs/               # One-time human documents (decision records, run logs)
-│       ├── journal/            # Append-only JSONL signal journals & ledgers
-│       ├── trajectories/       # Per-item revision and date history files
-│       ├── overrides/          # Per-issue manual risk overrides
-│       ├── narratives/         # Per-issue markdown updates & proposed revisions
-│       ├── publications/       # Rendered deliverables + edition runtime state (local-only)
-│       └── nudge/              # Hygiene nudge drafts, state, and sent-EML archive (local-only)
-├── output/             # Temp directory for dry-run artifacts
-├── src/
-│   ├── core/           # Zone A: Deterministic core models, engines, and stores (No AI/Adapters)
-│   ├── ai/             # Zone B: Optional generative AI and AST safety pipelines
-│   └── m365/           # Zone C: Microsoft ecosystem integration adapters
-├── templates/          # Rich Jinja2 archetypes (Detailed newsletter, Daily, Decks, Teams)
-└── tests/              # Unit, golden, integration, and boundary contract tests
-```
-
----
-
-## 🛠️ Getting Started
-
-### 1. Prerequisites
-* Python **3.11.5** or higher.
-* Operating System: Windows (optimized with cross-platform `portalocker` file locking), macOS, or Linux.
-* Git.
-
-### 2. Install
-Clone the repository and initialize the Python virtual environment:
 ```bash
-# Create and activate virtual environment
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .\.venv\Scripts\activate
+git clone https://github.com/vedprakash-m/vertex.git
+cd vertex
 
-# Install the platform (editable) plus every optional integration and dev tool.
+python -m venv .venv
+# Linux/macOS
+source .venv/bin/activate
+# Windows PowerShell
+# .\.venv\Scripts\Activate.ps1
+
 pip install -e ".[dev,ai,ai-local,m365,kusto,render]"
 ```
 
-This editable install from a source checkout is the only supported install mode. Vertex is not distributed as a wheel or published package.
+The base package has no runtime requirement for the optional AI, Microsoft 365, Kusto, rendering, or development extras. Install only the extras needed for a deployment if desired.
 
-Configure your local environment by copying the example:
+### Use the sealed synthetic example
+
+The repository ships `programs/_templates/example_tpm/` and the edition `example_tpm_weekly`. To keep generated files out of the checkout, point `VERTEX_PROGRAMS_ROOT` at an external local directory and copy the sealed template tree there:
+
 ```bash
-cp .env.example .env
-# Edit .env to add your credentials (PATs, API keys, endpoints)
+export VERTEX_PROGRAMS_ROOT="/path/outside/the/checkout/programs"
+mkdir -p "$VERTEX_PROGRAMS_ROOT"
+cp -R programs/_templates "$VERTEX_PROGRAMS_ROOT/"
+
+vertex doctor --edition example_tpm_weekly
+vertex report --edition example_tpm_weekly --dry-run --no-open
 ```
 
-Canonical specs live in `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, and `specs/vertex-ux-spec.md`. Other spec drafts are local-only and intentionally ignored.
+On Windows PowerShell, set the same variable with `$env:VERTEX_PROGRAMS_ROOT = "C:\path\outside\the\checkout\programs"` and use the corresponding directory copy command.
 
-### 3. Verify
-```bash
-pytest tests/ -q -m "not perf and not integration and not operator"
-# Opt into measured local parallelism:
-pytest tests/ -q -n 4 -m "not perf and not integration and not operator"
-# Explicit bounded performance lane:
-pytest tests/ -q -m perf
-```
+The report command produces draft artifacts. It does not establish that the example is suitable for a real program or that live providers are configured. Use `--dry-run` while learning the workflow.
 
-The public deterministic selection includes offline provider cassettes and
-synthetic integration tests. `integration` is reserved for authorized live
-provider use; `operator` is reserved for private-data or scheduled operator
-qualification. CI uses measured disjoint shards, complete line/branch coverage,
-and a fail-closed `Vertex required` aggregate.
+For a no-write conversational preview of the bundled fictional setup, run:
 
-Report and nudge regression fixtures are deliberately synthetic and live under `tests/data/`; public rendering baselines live under `tests/golden/public_snapshots/`. They do not require private program trees or recorded operational cassettes. Regenerate a baseline only with an explicit `--update-golden` run after reviewing the intended change, then rerun without that option. Synthetic tests do not establish operational readiness.
-
-Before local architecture checks, set `VERTEX_PRIVATE_PROGRAM_IDS` to a comma-separated list of private program identifiers that must not appear in shared source. The tests retain generic hardcoding checks without this setting, but cannot detect deployment-specific identifiers that have not been supplied. Keep the values local; never embed private names in test policies or commit messages. This check does not replace full-content publication review.
-
-Cross-program activation checks use the same private identifier policy. An unset policy does not certify the absence of cross-program hardcoding: that activation check remains unqualified until the policy is explicitly supplied. The schema-sample output field is `hardcoded_program_refs`; consumers of the former deployment-specific field must update their private tooling.
-
-Deployment-specific routing aliases are not public contracts. Use authored chapter namespaces and workstream `sub_program_id` values, and reference canonical rendered anchors in overrides rather than relying on a program-name prefix. Review existing private mappings before upgrading; the scrub does not rewrite operator data. The generic legacy `ramp_p1_tag` configuration key remains supported; only deployment-specific tag values in public examples are replaced.
-
-Scheduled ADO credential setup and status use `vertex admin auth scheduled-pat` (add `--status` for a read-only check). The generic keyring namespace is service `vertex.ado`, account `scheduled`. After upgrading from a deployment-specific account, explicitly provision the approved read-only credential through the hidden interactive prompt and update private launchers to use the generic account. Existing credentials are not read, copied or deleted automatically; no legacy-name alias or fallback is retained. Secrets must not appear in command arguments.
-
----
-
-## ⚡ Quick Start
-
-For M365-backed newsletters, the durable operator loop is `vertex gather` → `vertex enrich` → review pending M365 signals → `vertex report`. When an edition sets `m365.workiq_enrich_schedule: pre_report`, `vertex report` automatically runs `vertex enrich` first unless `--offline` is used.
-
-WorkIQ discovery supports legacy natural-language and bounded structured modes. Successful retrieval alone does not prove complete coverage, authoritative source time or independent corroboration; WorkIQ remains degraded under the current policy. Configuration and limitations live in the [technical specification](specs/vertex-tech-spec.md#1311-workiq-retrieval-contract).
-
-### Option A — See it in 30 seconds (no credentials needed)
-
-Run the interactive demo. No files are written; it just shows you exactly what setup produces for a fictional program:
 ```bash
 vertex setup --demo
 ```
 
-### Option B — Set up your own program (5 minutes)
+### Key commands
 
-`vertex setup` is a conversational, AI-assisted wizard. It asks a few questions, optionally queries your ADO workspace, proposes a workstream structure, and writes all config files after you confirm:
-```bash
-vertex setup
-```
-
-Type `?` at any prompt for contextual help. Press `Ctrl-C` to cancel safely at any point — no files are written until you confirm.
-
-**Flags you'll use most:**
-```bash
-vertex setup --demo                         # walkthrough with a fictional program
-vertex setup --from-description "..."       # skip greeting; AI infers workstreams
-vertex setup --manual                       # skip ADO discovery; guided questions only
-vertex setup --dry-run                      # preview the generated YAML without writing
-vertex setup --resume                       # continue an interrupted session
-```
-
-### Option C — AI-assisted from a one-liner
-
-If `VERTEX_AI_DEPLOYMENT` or `AZURE_OPENAI_DEPLOYMENT` is set, Vertex will suggest workstreams automatically:
-```bash
-vertex setup --from-description "Weekly reliability report for the Platform team shipping in Q3"
-```
-
----
-
-## 🔄 The Full Authoring Loop
-
-After setup, the weekly workflow is:
-```bash
-vertex reality status --program my_program  # daily front door: SoR mode, conflicts, truth distribution
-vertex doctor --edition my_weekly            # validate config, schemas, source health
-vertex gather --program my_program           # ingest live tracker & telemetry data
-vertex gather --program my_program --sharepoint --lt-deck  # also gather SharePoint ref docs & LT deck (optional)
-vertex enrich --edition my_weekly            # extract structured WorkstreamEvidence from transcripts (optional, when WorkIQ signals present)
-vertex triage --full --edition my_weekly     # prioritized checklist: all attention items, conflicts, pending actuations
-vertex override --edition my_weekly          # apply human judgment to risk levels
-vertex report --edition my_weekly            # draft and preview the newsletter
-vertex review-full --edition my_weekly       # DRI section sign-off
-vertex confirm --edition my_weekly           # archive snapshot and extract commitments
-```
-
-If you're using M365 signals, authored meeting/chat/email names are treated as discovery intent. `vertex gather` will auto-resolve unique high-confidence matches and queue the rest for `vertex integration candidates --program my_program --requires-decision`; `vertex doctor --operator-gates --edition my_weekly` tells you whether the next step is PM review, manual seeding, auth/admin work, or config cleanup.
-
----
-
-## 💻 Operating Vertex (Daily Front Door)
-
-Vertex runs entirely on-demand via the CLI — no daemon, no auto-send. The fastest daily entry points:
-
-```bash
-vertex reality status --program my_program  # SoR mode, conflicts, truth distribution
-vertex doctor    --edition my_weekly        # config/schema/source-health validation
-vertex triage    --full --edition my_weekly # prioritized checklist of every attention item
-```
-
-For the full weekly authoring loop (`gather` → `enrich` → `override` → `report` → `review-full` → `confirm`) and all flags, see [The Full Authoring Loop](#-the-full-authoring-loop) above and the `vertex --help` tree. The generated [command reference](tests/contracts/cli_reference_snapshot.md) comes from the live CLI; CI checks it without rewriting it.
-
-### Keeping it running: recurring operational tasks
-
-Vertex has no daemon and nothing runs itself — a short list of things need to happen on a cadence you choose, either by hand or via OS scheduling:
-
-| Task | Why | Cadence | Reference |
-|---|---|---|---|
-| `vertex doctor --edition <edition>` | Catches config drift, stale/missing sources, and schema issues before they silently degrade a report | Before each report cycle (at minimum) | — |
-| `vertex gather --program <id>` | Refreshes tracked evidence (ADO/Kusto/M365) | Operator-selected cadence | Unattended operation additionally requires approved principal, scope, host, monitoring and recovery evidence |
-| People-registry enrichment | Keeps the shared people/team directory (title, manager, etc.) from silently going stale | Event-driven, not wall-clock — Vertex reminds you automatically every few `nudge`/`report` runs | Run `vertex kb people enrich --program <id>` when the printed reminder appears |
-| `vertex backup --to <dir>` | Capture supported local state before risky operations | Before destructive operations and periodically | `--verify` checks supported integrity evidence; it does not alone prove complete program scope, consistent cross-store capture or successful recovery |
-
----
-
-## 🔒 High-Confidence Security & Design Invariants
-
-Vertex is built to be secure, audit-friendly, and enterprise-resilient:
-* **The Sacred Zone Boundary:** Enforced by AST-level unit tests, `src/core/` can **never** import from `src/ai/` (probabilistic AI) or `src/m365/` (integrations). This ensures the core analytical loop remains completely isolated and deterministic.
-* **Single Write Path:** Only `snapshot_store.write_confirmed()` can write confirmed issues to the program archive, preventing draft generations from polluting program history.
-* **PII Scrubber:** Collaboration signals are scrubbed of personal addresses, phone numbers, and emails at ingestion time.
-* **Echo-Chamber Guard:** Discovery algorithms skip work item revisions authored by Vertex itself during write-back operations.
-* **Outlook-Safe Risk Rendering:** Risk chips and health banners use table-based inline CSS with fixed foreground/background color pairs selected for AA contrast compliance across Outlook Desktop, OWA, and mobile clients.
-* **Supply-Chain Hardening:** `pip-audit --strict` runs in CI on every push; HMAC archive-signing (QG-26) guards the confirmed-issue archive. Threat model, AI model lifecycle, and privacy data-classification matrix are in `governance/`.
-
----
-
-## 🛡️ Platform Health & Governance
-
-Vertex ships a tracked `governance/` directory with the following compliance artifacts:
-
-| Artifact | Purpose |
+| Command | Purpose |
 |---|---|
-| `governance/threat-model.md` | STRIDE threat analysis, trust boundaries, mitigations, and residual risks |
-| `governance/privacy-matrix.md` | Data-classification matrix, GDPR/CCPA applicability, retention policies, and DPA review checklist |
-| `governance/model-cards.md` | AI model version registry, recertification policy, and `frontier_eligible` lifecycle |
-| `governance/test-evidence.md` | Canonical test-evidence log (use this, not `output/__green_run.txt`) |
-| `governance/decisions/` | Architectural Decision Records (ADR) templates and signed decisions |
-| `governance/graduations/` | AI feature graduation records (co-signed before a feature is promoted to `frontier_eligible: true`) |
-| `governance/nfr-budgets.yaml` | Non-functional/cost budget candidates pending ratification (latency, capacity, reliability, OpEx ceilings) |
-| `governance/runbooks/` | Operator procedures; program-specific instructions and execution evidence require separate privacy review |
+| `vertex report --edition <edition> --dry-run` | Generate report drafts without confirmed archive writes |
+| `vertex confirm --edition <edition>` | Validate and confirm an issue through the governed archive path |
+| `vertex freshness --edition <edition>` | Report stale work and grouped freshness findings |
+| `vertex doctor --edition <edition>` | Validate configuration, references, state, and selected readiness checks |
 
----
+The live CLI is the command contract. Run `vertex --help` and `vertex <command> --help` for current options. CI verifies the generated [`cli_reference_snapshot.md`](tests/contracts/cli_reference_snapshot.md).
 
-## 🗺️ Product Direction
+## Typical workflow
 
-Vertex aims to reduce the effort required to turn program evidence into trustworthy decisions and completed follow-ups. Human review, context upkeep and operational ownership remain necessary.
+A representative deterministic authoring loop is:
 
-The deterministic core, fact store, event ledger, assessment facade and AI safety mechanisms provide foundations. Remaining engineering includes coherent snapshot/policy binding across consumers, production adoption of structured AI execution, complete metric/source contracts, maintained context workflows and recovery. Passing a synthetic cohort qualifies its tested behavior, not the entire platform.
+```text
+gather
+  -> enrich when configured
+  -> triage and proposal review
+  -> report --dry-run
+  -> edit narratives and overrides
+  -> review sections and supporting evidence
+  -> confirm
+```
 
-Operational readiness also requires authorized source access, approved policies and budgets, recovery drills, longitudinal evidence and accountable owners. See the [PRD](specs/vertex-prd.md), [technical specification](specs/vertex-tech-spec.md) and [UX specification](specs/vertex-ux-spec.md) for product contracts. Private plans and execution evidence are intentionally not linked as public documentation.
+Commands that can contact external systems are configuration- and credential-dependent. Use local fixtures or dry-run paths until the selected source contract, access, and privacy boundary are understood.
 
-Broader ecosystems and higher-autonomy actuation remain separate extensions subject to their own qualification.
+## Configuration
+
+Vertex is configuration-driven. Program-owned inputs, edition definitions, and runtime state are deliberately separated:
+
+- `programs/<program>/program.yaml` — program identity and source policy;
+- `programs/<program>/editions/*.yaml` — output and workflow definitions;
+- `programs/<program>/narratives/` — per-issue editorial Markdown;
+- `programs/<program>/overrides/` — structured risk and metadata overrides;
+- `programs/<program>/journal/` — append-only signals and decisions;
+- `programs/<program>/runtime/` — managed runtime state;
+- `programs/<program>/publications/` — generated local delivery artifacts;
+- `vertex/policies/` — versioned platform policy;
+- `reports/schemas/` — tracked report and artifact schemas.
+
+The binding configuration contract is [Technical Specification §10, Configuration System](specs/vertex-tech-spec.md#10-configuration-system). The PRD configuration examples are illustrative, not a substitute for the technical schema and resolution rules.
+
+Operating program homes are expected to be local and private. The repository `programs/`, `vertex-db/`, `knowledge/`, and generated report areas are gitignored except for explicitly tracked examples and schemas. A configured external `VERTEX_PROGRAMS_ROOT` must be absolute and pass workspace admission checks.
+
+Keep local credentials in an ignored `.env` or an approved credential store. Never place them in command arguments, YAML, documentation, fixtures, or commit metadata.
+
+## Outputs and rendering
+
+The UX contract supports multiple reading speeds:
+
+| Reading mode | Intended use | Typical content |
+|---|---|---|
+| Glance | Fast orientation | health and navigation |
+| Scan | Change review | top items, deltas, and scorecards |
+| Deep dive | Evidence and narrative review | workstream detail, executive context, and attribution |
+
+Rendering principles are:
+
+- lead with meaningful change instead of static state;
+- omit or visibly mute unchanged detail when appropriate;
+- use color for risk meaning rather than decoration;
+- preserve source attribution in published output;
+- treat the author as editor rather than assembler;
+- render Outlook email with table-based HTML and inline styles;
+- keep accessibility, client compatibility, and degradation explicit.
+
+The email contract uses a 680px outer table and a 640px content area. The canonical font stack is `Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif`. Outlook constraints and the supported/best-effort client matrix are defined in the [UX specification](specs/vertex-ux-spec.md#14-outlook-html-constraints).
+
+## Quality and governance
+
+### Tests
+
+Run the normal non-live functional selection with:
+
+```bash
+python -m pytest tests/ -q -m "not perf and not integration and not operator"
+```
+
+The CI workflow also runs performance nodes, ten functional shards, Windows smoke tests, a fresh-clone install and migration path, and a final fail-closed evidence check. `integration` and `operator` markers represent qualification that is not covered by the standard public selection.
+
+Coverage policy is defined in [`governance/test-policy.json`](governance/test-policy.json). It includes:
+
+- a 95.0 whole-source statement target;
+- hash-bound whole-source baseline floors;
+- branch coverage checks;
+- a 93.0 changed-code statement floor for the current release policy;
+- required architecture, dry-run, quality-gate, and zone-boundary tests.
+
+Coverage policy values can change through governance. The policy file is the source of truth.
+
+### CI quality gates
+
+The [`CI` workflow](.github/workflows/ci.yml) contains:
+
+- canonical spec drift, citation, and bulk-deletion checks;
+- publication-content privacy and secret scanning;
+- outgoing commit metadata review;
+- CLI reference drift checks;
+- type checking and frozen-install validation;
+- functional shards with line and branch coverage;
+- bounded performance checks;
+- fresh-clone wheel-only install and synthetic-program smoke tests;
+- selected Windows concurrency and encoding smoke tests;
+- `pip-audit --strict`;
+- a required aggregate that rejects incomplete or failed evidence.
+
+Local publication and specification checks include:
+
+```bash
+python scripts/check_spec_drift.py
+python scripts/verify_spec_citations.py
+python scripts/check_publication_content.py README.md
+```
+
+These checks reduce common release and disclosure risks. They do not replace review of the exact content, destination, credentials, provider permissions, or operational evidence.
+
+### Architecture decisions
+
+Non-trivial architectural choices are recorded as Architecture Decision Records under [`governance/decisions/`](governance/decisions/). ADRs are dated, numbered, cross-referenced, and immutable once accepted. Use the tracked [ADR template](governance/decisions/0000-template.md) for a new decision.
+
+Governance also tracks threat modeling, privacy classification, AI model lifecycles, non-functional policy, test evidence, role charters, and operator runbooks.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `.github/` | CI and repository automation |
+| `governance/` | ADRs, policy, threat and privacy contracts, model records, and test policy |
+| `programs/` | Ignored local program homes plus the tracked synthetic template |
+| `reports/` | Generated local reports; tracked JSON schemas live under `reports/schemas/` |
+| `scripts/` | Validation, migration, setup, evidence, and maintenance tools |
+| `specs/` | The three canonical product, technical, and UX specifications |
+| `src/core/` | Zone A deterministic models, engines, stores, and rendering |
+| `src/ai/` | Zone B optional AI features and safety pipeline |
+| `src/m365/` | Zone C external and Microsoft 365 integration adapters |
+| `src/commands/` | CLI orchestration and command workflows |
+| `templates/` | Jinja2 email, Markdown, Teams, review, and deck templates |
+| `tests/` | Unit, contract, golden, synthetic, performance, and integration tests |
+| `vertex/` | Policies, policy data, and intent-route metadata |
+
+## Documentation
+
+- [Product Requirements Document](specs/vertex-prd.md) — vision, goals, functional requirements, scope, phases, and success criteria;
+- [Technical Specification](specs/vertex-tech-spec.md) — architecture, data models, CLI behavior, configuration, storage, and implementation contracts;
+- [UX Specification](specs/vertex-ux-spec.md) — reading model, rendering contracts, accessibility, client constraints, and CLI experience;
+- [Changelog](CHANGELOG.md) — recent implementation and verification changes;
+- [Governance index](governance/README.md) — ADRs, policy, role, privacy, and threat-model entry points.
+
+## Contributing
+
+Vertex follows a spec-first lifecycle:
+
+1. Define or update a feature specification with requirements, data model, alternatives, risks, assumptions, and acceptance criteria.
+2. Obtain review and approval before non-trivial implementation.
+3. Write focused failing tests, then implement the minimum sufficient change.
+4. Run the relevant tests and coverage policy.
+5. Run spec-drift, citation, parity, and publication-content checks.
+6. For user-facing rendering, generate and review synthetic HTML for the relevant rendering profiles.
+7. Backfill the three canonical specifications when the feature changes architecture or published contracts.
+8. Update the changelog and audit the privacy boundary before any release action.
+
+Do not include real program identifiers, communications, generated operational reports, credentials, or private design records. Keep changes scoped to the request, and record material architectural decisions as ADRs.
+
+See [`.github/copilot-instructions.md`](.github/copilot-instructions.md) for the repository's detailed engineering rules.
+
+## Security and privacy
+
+Do not commit private operational data to this public repository. This includes:
+
+- credentials and tokens;
+- people or stakeholder details;
+- private program names and identifiers;
+- work-item details, source paths, query endpoints, or live cluster data;
+- communication bodies or meeting content;
+- generated publications and review evidence;
+- private provider configuration and policy values.
+
+The repository includes a publication scanner and CI privacy checks, but a passing scan is not authorization to publish. Review the exact outgoing content and metadata, the intended audience, and the applicable source permissions.
+
+For security-sensitive findings, follow the repository owner's private disclosure channel rather than posting exploit details in a public issue.
+
+## License
+
+Vertex is licensed under the [GNU Affero General Public License v3.0](LICENSE).
