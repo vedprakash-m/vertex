@@ -8,6 +8,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-10 - Backfill the editorial-newsletter kernel from ADR-0022 to ADR-0024: magazine models, stores, gates, SharePoint rendering, readback receipts, operator bundles, release archive, CLI routes and disjoint write ownership.
 - Last updated: 2026-12-08 — Complete RELO-W1.2 context overflow and telemetry: preserve merged provenance on deduplicated spans, safely compress repeated required text, split overflowing batches by stable item ID, emit the `context_required_overflow` terminal reason when required evidence still cannot fit, and persist compiler measurements. Tier-decision sink failures now append durable degraded-health records, raise run alerts and disqualify surviving same-window efficiency ratios (§12.1b, §12.2a).
 - Last updated: 2026-11-30 — Backfilled durable contracts from the retired RELO and launch specifications (ADR-0021): §1.5 planes; §2.12 run-evidence, verdict, actuation and governed-learning models; §3.4b, §5.4—§5.7 source truth; §4.7—§4.11, §6.8—§6.15 program truth, knowledge and feedback; §9.17.1 effectively-once actuation; §9.18—§9.21; §10.8 program-home ownership; §11.7 scheduled runtime; §12.1c structured feature runner; §15.4; §16.6 measurement; §17.4 deletion ratchets. Unimplemented items are tagged with their open ledger card.
 - Last updated: 2026-11-29 — §10: repository-backed homes for operating programs (owner decision) and the canonical fact-database root contract after removing 27 bare `programs_root.parent` fact `db_root` call sites; §3.4a: saved-query `WorkItemLinks` scope qualification and the versioned relation inventory (backfilled from the archived operational-compatibility spec).
@@ -216,6 +217,7 @@
 | Protection tiers | `protection/supersession.py`, `protection/field_lock_store.py` |
 | Knowledge plane | `src/core/knowledge/predicate_registry.py` (closed claim-predicate vocabulary); claim store integrated with `src/core/knowledge_claim_store.py` |
 | Rendering | `html_renderer.py`, `deck_renderer.py`, `reviewer_renderer.py`, `teams_renderer.py`, `eml_writer.py`, `jinja_filters.py`, `chart_cache_store.py`, `chart_renderer_registry.py`, `theme_context.py`, `charts/` (package: `declarative.py`, `deployment_velocity.py`, `chart_config_schema.py`) |
+| Editorial newsletter | `magazine/` (`models.py`, `store.py`, `traversal.py`, `digest.py`, `packets.py`, `gates.py`, `primitives.py`, `renderer.py`, `normalize.py`, `receipts.py`, `bundle.py`, `archive.py`) |
 | Attribution | `attribution_engine.py`, `lineage.py` |
 | Workflow | `triage.py`, `publish_diff.py`, `owner_pack.py`, `catchup_runner.py`, `catchup_scan.py`, `signal_review.py`, `action_mapper.py` |
 | Feedback | `feedback/_advisory_yaml.py`, `feedback/catchup_classifier.py`, `feedback/salience_modeler.py`, `feedback/calibration_router.py`, `feedback/edit_weight_updater.py`, `feedback/signal_approval_learner.py`, `feedback/anomaly_kinds.py` |
@@ -239,12 +241,24 @@ AI drafting contract note: approved `WorkstreamEvidenceBundle` inputs now includ
 
 ### 1.3 Key Structural Properties
 
-1. **Single write path:** Only `snapshot_store.write_confirmed()` writes confirmed snapshots, called only from `commands/confirm.py`.
-2. **Author-in-the-loop:** The editorial pipeline runs multiple times per issue cycle (`report --dry-run` → edit → re-run → confirm). The pipeline is read-only; only `confirm` writes to the archive.
+1. **Disjoint single write paths:** Only `snapshot_store.write_confirmed()` writes confirmed status snapshots, called only from `commands/confirm.py`. Only `magazine/archive.py` writes editorial-newsletter releases and tombstones, through `confirm_release()` and `withdraw_release()`. No helper calls both public mutation APIs.
+2. **Author-in-the-loop:** The status-edition pipeline runs multiple times per issue cycle (`report --dry-run` → edit → re-run → confirm). The pipeline is read-only; only status `confirm` writes to the status archive. Magazine confirmation uses the separate `magazine/archive.py` writer.
 3. **Multi-output from single snapshot:** One confirmed snapshot → HTML email, Teams Markdown, reviewer HTML, deck Markdown, EML, freshness report.
 4. **Journal immutability:** Signal journal files are append-only. Review decisions live in a separate `reviews.jsonl` sidecar.
 5. **No new source of truth:** every runtime artifact added for AI economy, source coverage, actuation or measurement is an append-only evidence or decision record, a deterministic projection over an existing source of truth, a versioned manifest or receipt, or a bounded cache that can be discarded and rebuilt. No component may become a parallel editable program database.
 6. **Extend before build:** before a new module or persistent store is created, its capability is resolved in an architecture-convergence matrix — `proposed capability → existing substrate → extend | reuse | build-with-ADR → migration → retirement evidence` — tested against the Program Fact Store, `ProgramReality`, UIL/REV ports, candidate/approval machinery, the existing policy loader, alert machinery and `durable_outbox_store`. A `build-with-ADR` row must name the substrate it provably cannot extend. The matrix is mandatory for `RunEvidenceSnapshot`, `SourceScopeContract`, `PolicyExemption`, `FeedbackTelemetry`, governed improvement proposals, `KnowledgeCandidate`, `OperationCapability` and the local-router registry (open: RELO-W6.6).
+
+**Newsletter convergence matrix (ADR-0022 to ADR-0024):**
+
+| Proposed capability | Existing substrate | Decision |
+|---|---|---|
+| Editorial items and plans | Status `editions/` and narratives | Build in `programs/<program>/magazine/`; status models cannot represent per-item owner attestation and issue placement. |
+| Person identity | People registry bridge | Reuse resolved entity IDs; unresolved or tombstoned references fail. |
+| Fact evidence | `ledger/source_refs.py` | Reuse typed references and require newsletter-specific ADO revision, Kusto or operator-assertion semantics. |
+| Editorial policy | Program `EditorialRules` and ban-list validator | Reuse QG-4 read-only; MG-1 through MG-6 are additive. |
+| Rendering | Outlook Jinja archetypes | Build a separate deterministic SharePoint renderer; preserve status-template outputs. |
+| Release archive | Snapshot and archive locking/atomic helpers | Build a status-free single-writer magazine archive over shared mechanisms. |
+| Draft save | Outbox/provider clients | Issue an operator-run bundle; Vertex never executes the provider write. |
 
 **Archive adapter boundary (RELO-W0.12r):** `ArchiveStore` and
 `FileArchiveStore` expose archive index and scorecard-history reads, not a
@@ -1304,6 +1318,15 @@ An exemption is a durable, versioned record, not a boolean flag: exemption ID, e
 - Default maximum duration is 30 days with at most one evidence-backed renewal; no exemption survives a phase exit without explicit reapproval.
 - Expiry restores the compliant default or returns typed `UNAVAILABLE`; it never silently renews or promotes the exempt path.
 - The cockpit lists active, expiring, expired and over-renewed exemptions.
+
+
+### 2.13 Editorial-newsletter models (`src/core/magazine/models.py`)
+
+The magazine model is a frozen, slotted, schema-versioned record family. Core enums are `EvidenceLabel` (`measured`, `reported`, `estimated`), `TextOrigin` (`authored`, `fact`, `reference`, `generated`) and `RenderMode` (`issue`, `reference_comparison`). Reference-comparison artifacts can be normalized and inspected but cannot become a release.
+
+`EditionConfig` contains the site/list, audiences, page metadata, intro, sections, static lines, About groups, labels, evidence-label wording, palette, editorial literals, identifier-format selection and adoption labels. `StoryItem`, `PracticeItem` and `UpdateItem` are the only item kinds. `IssuePlan` binds issue, target date and section slots. `ResolvedItem` adds the placement, resolved owner/contact/help person and reference-token map to one item; `ResolvedIssue` contains the resolved items and registry slice.
+
+`PageIdentity`, `PagePin`, `RenderManifest` and `RenderArtifacts` bind provider target and deterministic output. `GateResult(gate_id, passed, diagnostics)` is the shared N1/N2 renderer contract. Every persisted record carries `schema_version`; readers reject unknown major versions. IDs and paths are validated before I/O and remain below the selected `programs/<program>/magazine/` root.
 
 
 ## §3 ADO Client
@@ -2597,6 +2620,17 @@ summary as standalone output. Grouped messages are literal HTML text, and
 grouped metric rows do not rely on an unavailable parent-loop property.
 
 
+### 8.8 Editorial-newsletter SharePoint renderer (`src/core/magazine/`)
+
+The renderer consumes a `ResolvedIssue`, runs only after fixed magazine gates pass and returns `RenderArtifacts`. `renderer.py` emits byte-identical `canvas.json` and `payload.json` for equal inputs and renderer version. `render_reference_fixture()` uses `RenderMode.reference_comparison` and follows the same normal renderer path; it cannot produce an archive release.
+
+Five registered primitives are validated at edition load: `featured_single` and `grid_2` accept stories, `steps` accepts practices, `rows` accepts updates, and `about` accepts configured groups rather than items. Primitive output is a typed block serialized into SharePoint controls. Empty optional sections render no heading or zone; a required empty `featured_single` fails MG-6. A one-item `grid_2` section uses the full 12-column width.
+
+The title web part is retained. The topic header is limited to 24 characters. Section boundaries use `zoneEmphasis`; text controls use the provider's inline-style allowlist, and CTAs use the Button web part. Tables inside tinted cells, `fontColor*` classes, `highlightColor*` classes and non-HTTPS authored links are refused. Palette and text pairs meet 4.5:1 contrast and exclude red, orange and amber. Render controls have stable IDs derived from the input/render identity.
+
+`RenderArtifacts` contains `canvas_json`, `payload_json`, `preview_html`, `expected_json` and a manifest. The manifest hashes each artifact and binds input digest, renderer version and render digest. `render_payload()` returns the exact serialized payload; neither the renderer nor preview opens a provider connection.
+
+
 ## §9 Storage Layer
 
 ### 9.1 Snapshot Store (`src/core/snapshot_store.py`)
@@ -3587,6 +3621,19 @@ A gather never mutates a pin. An older pin is releasable only within the artifac
 
 (open: RELO-W6.10)
 
+
+
+### 9.22 Editorial-newsletter stores and archive
+
+**Authoring and event stores.** `programs/<program>/magazine/` separates mutable authoring (`items/`, `editions/<id>/edition.yaml`, issue `plan.yaml`), immutable render revisions, overwrite-only save-bundle output, append-only packet/attestation/receipt/metric events and immutable releases. Every path is derived from validated IDs and stays below the program magazine root.
+
+**Packets and attestations.** A packet is keyed by program, edition, issue and item. Its digest binds item revision, owner entity ID, placement, resolved reader-visible strings, links, labels, source references and locators. `current_attestation()` returns only the latest current-digest decision. Exact duplicate append keys are no-ops; a changed item, placement or resolved identity invalidates the packet. The owner and the attester must be the same canonical entity.
+
+**Page receipts.** `PageObservation` is normalized before use. Pin, draft, publish and send receipts are append-only and deduplicate by observation ID. A later observation decides state order; a failed draft cannot advance the expected page version. A successful published release is required before a sent receipt can be accepted. Metrics retain provider publication time and interval completeness.
+
+**Bundle.** `DraftVisibilityApproval` binds the page pin, expected version and render digest to the exact affirmative `A draft on this page is visible only to its editors.` `issue_save_bundle()` refuses a mismatched or missing approval. The issued JavaScript checks origin, page identity, version and checkout; its only POST endpoints are `contextinfo`, `checkoutpage` and `savepageasdraft`; it reads back and never retries an ambiguous save. Vertex does not execute the bundle.
+
+**Release archive.** `src/core/magazine/archive.py` is the only writer below the magazine archive. `confirm_release()` binds render digest, page pin, matched draft observation/page version, audience and publisher approval. Exact whole-binding retries reuse the existing revision; every other binding creates a new `arev_N`. Each complete revision contains `canvas.json`, `payload.json`, `preview.html`, `expected.json`, `inputs/` and `manifest.json`. Archived inputs include the exact `edition.yaml`, `plan.yaml`, item YAML, resolved `registry.json` and replay-safe `people_directory.yaml`. Reads verify every manifest hash; replay reproduces all four rendered artifacts byte-for-byte. `withdraw_release()` atomically replaces retained content with a sole `tombstone.json`; it is valid archive state, not corruption, and cannot be replayed, re-confirmed or sent.
 
 
 ## §10 Configuration System
@@ -4964,6 +5011,22 @@ Each failed remediation gate must name a read-only verification command and an e
 - Explicit source selection is gated by readiness validation before polling begins. `workiq`, `kusto`, and `icm` each fail fast with actionable readiness errors when auth/config/provider prerequisites are not met.
 - The command shares the governed discovery substrate with gather/watch-scan helpers, so new signals, auto-review records, and trajectory updates are written through the same deterministic stores rather than a separate watch-only path.
 - Analytics polling through watch or catchup loads saved WIQL queries from the selected program workspace, retaining its existing shared-knowledge and program-local precedence. The default workspace remains unchanged; previously retained signals are not rewritten (RELO-W2.4i).
+### 11.6a Editorial-newsletter commands (`src/commands/magazine.py`)
+
+The Typer group requires explicit `--program` and `--edition` on every mutating path. Public routes are:
+
+| Route | Purpose |
+|---|---|
+| `vertex magazine item` | Create or edit one schema-validated magazine item revision. |
+| `vertex magazine packets --issue N` | Issue current owner packets for placed items. |
+| `vertex magazine attest --packet P --verdict yes\|no\|edit` | Record an interactive, revision-bound owner attestation. |
+| `vertex magazine render --issue N [--check]` | Evaluate gates and create deterministic render revisions; `--check` writes nothing. |
+| `vertex magazine record` | Record pin, draft, publish, send or metric observations from explicit operator readback. |
+| `vertex magazine confirm --issue N --audience A` | Confirm one exact render, pin, draft observation, audience and publisher approval binding. |
+| `vertex magazine withdraw --issue N --arev K --reason TEXT` | Replace a release with a privacy tombstone. |
+
+Magazine commands validate program/workspace identity before any effect and skip unrelated root startup maintenance and catch-up. Only `confirm` may make a provider read to resolve cited ADO revisions. `render` may issue `save.js`, but no command executes provider JavaScript; `record` derives state only from the supplied observation. Attestation, draft-visibility approval, confirm and withdraw require an interactive typed step and captured operator identity. CLI option and exit details remain owned by the generated command reference; this section defines route intent only.
+
 ### 11.7 Scheduled Runtime and Runtime Alerts
 
 Manual operation is the supported mode. Vertex never runs as a background service; any cadence comes from an OS-level scheduler invoking ordinary commands. Scheduled unattended operation must not be enabled until ADR-0019 (gather refresh mode) is amended or superseded and the contract below is qualified (open: RELO-W3.9). Scheduled-readiness checks are specified in §11.3.
@@ -6549,6 +6612,21 @@ canonical Tech/UX prose must point there instead of restating a competing
 global taxonomy. A command may preserve its own narrow codes, so 2/3/4 meanings
 must be interpreted at the selected command boundary.
 
+### 14.1a Editorial-newsletter gates (`src/core/magazine/gates.py`)
+
+`GateContext` binds the resolved issue and event context to six additive evaluators. `evaluate_all()` returns fixed IDs MG-1 through MG-6 and `GateResult(gate_id, passed, diagnostics)` rows. Evaluator inventory and invocation are covered by a contract test.
+
+| Gate | Evaluator contract |
+|---|---|
+| MG-1 | Reject invalid records, IDs, kinds, major versions, unresolved person/workstream/group/audience references, missing fact sources/locators, malformed CTAs, non-HTTPS authored links and registry display names copied into authored prose. |
+| MG-2 | Reject a placed item without a current `yes` attestation for this issue and exact packet digest. |
+| MG-3 | Reject `[TBD]`, `TBD`, `TODO` and missing headline facts. |
+| MG-4 | Scan authored spans only for unsupported digit-bearing values and typed evidence-label prose; fact displays and fixed identifier/status-date formats are excluded. |
+| MG-5 | Reject `restricted` items. |
+| MG-6 | Enforce section min/max, `requires`, headline limits, primitive/kind compatibility, single group membership and configured style literals plus SharePoint renderer safety. |
+
+No MG evaluator is forceable or configuration-disableable. Edition load runs MG-6; render runs all six; confirm reruns MG-1 and MG-2 and also consumes the render manifest. QG-4 runs separately over the complete rendered text through the existing ban-list validator.
+
 ### 14.2 Ban-List Validator (`src/core/ban_list_validator.py`)
 
 Single-pass regex/word-boundary scan on all rendered content (Zone A + Zone B output):
@@ -6833,7 +6911,10 @@ Clock injection (`datetime(2025,11,10,17,0,0,UTC)`), seeded UUIDs, sort-before-e
 |----------|------|-----------|
 | Zone boundary | `test_import_boundaries.py` | AST scan: zero `src.ai` or `src.m365` imports in `src/core/` |
 | Journal immutability | Unit tests | Journal files never modified; review decisions in sidecar |
-| Single write path | `test_inv2_write_confirmed_single_write_path` | Only `snapshot_store.write_confirmed()` writes confirmed snapshots, and only `commands/confirm.py` calls it |
+| Status single write path | `test_inv2_write_confirmed_single_write_path` | Only `snapshot_store.write_confirmed()` writes confirmed status snapshots, and only `commands/confirm.py` calls it |
+| Magazine single write path | Magazine archive contract | Only `magazine/archive.py` creates, replaces or removes newsletter release content |
+| Magazine render replay | Synthetic renderer golden and archive replay tests | Equal inputs and renderer version are byte-identical; replay reproduces `canvas.json` and `payload.json` |
+| Magazine bundle safety | Bundle contract | Approval, pin, version and render digest must match; only allowlisted SharePoint POST endpoints are present |
 | Signal dedup | `test_signal_dedup.py` | Same fingerprint → deduplicated; different sources → both kept |
 | Single external mutation path | `test_relo_actuation_single_path.py` | Direct actuation dispatch is refused even with an environment override; retired direct provider calls are absent from command paths; `ado_writer.py` has exactly one provider request primitive |
 | Legacy dual-path ratchet | `test_legacy_path_retirement.py` | D-16 `cost_guard.json` projection write frozen at one site; SQLite read precedes JSON fallback; governance tokens present in this spec |

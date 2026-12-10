@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-10 - Add the SharePoint editorial-newsletter capability (ADR-0022 to ADR-0024): program-scoped magazine authoring, owner packets and attestations, MG-1 through MG-6, deterministic SharePoint rendering, operator-run draft bundles, normalized readback, and a separate release archive.
 - Last updated: 2026-11-30 — Backfilled durable requirements from the retired RELO and launch specifications (ADR-0021): non-goals NG-7..NG-19; §4.5—§4.6 roles; §9.30 launch-profile requirements RVX-FR-01..20 (program homes per the 2026-11-29 repository-home decision); §14.7 RELO-QG gates; §16.6—§16.8 envelopes and remediation NFRs; §17.4 trust boundaries; §18 INV-RELO-1..29; §19.4 launch acceptance; §19.5 remediation acceptance and terminal states. Unimplemented items are tagged with their open ledger card.
 - Last updated: 2026-11-21 — RELO-W2/W3 adds hydrated-evidence checkpoints, shared fail-closed completeness, bounded WorkIQ/SharePoint restart semantics, typed Kusto interpretation and cancellation, and explicit scheduled-acquisition degradation. Live provider permission, revocation and operational evidence remain separate.
 
@@ -587,6 +588,14 @@ The editorial workflow follows an eight-stage state machine per issue:
                  Claims extracted. Edit patterns and accepted proposals archived.
 ```
 
+### 5.3a SharePoint editorial-newsletter lifecycle
+
+A program may opt into a separate `vertex magazine` capability when it needs an editorial SharePoint page rather than a status-edition EML. Adoption is configuration-driven under `programs/<program>/magazine/`; it never changes `editions/`, `narratives/`, `overrides/`, status snapshots or the status archive.
+
+The issue lifecycle is: author or edit an item, place it in a validated plan, issue owner packets, record owner attestations, render and pin the page, approve the exact draft visibility, run the operator bundle, record a matching draft readback, confirm the exact render/pin/observation/audience binding, publish in SharePoint, record the published observation and record delivery. `render`, `confirm` and `withdraw` use deterministic kernel state; Vertex issues provider JavaScript but never executes it.
+
+Every placed item needs a current `yes` attestation for that issue. The packet digest binds the resolved owner, reader-visible text, links, labels, placement, source references and locators. A changed source, owner, placement or resolved name requires a new packet and attestation. Corrections create a new release; earlier releases remain immutable unless withdrawn under the privacy lifecycle.
+
 ---
 
 ## §6 Directory Structure
@@ -633,6 +642,10 @@ vertex/
 │   │   │       ├── proposals.jsonl         # Pending section revision proposals
 │   │   │       └── ws_acme.md
 │   │   ├── summaries/              # AI-generated rolling summaries (Markdown)
+│   │   ├── magazine/               # Editorial newsletter items, editions, events, renders and releases
+│   │   │   ├── items/
+│   │   │   ├── editions/<edition>/issues/issue_NNN/
+│   │   │   └── archive/<edition>/issue_NNN/arev_N/
 │   │   ├── knowledge/              # Program-local knowledge (fallback)
 │   │   ├── trusted_baseline.yaml   # Weekly continuation baseline, bridge graduation state
 │   │   ├── capability_status.yaml  # Kusto/M365/Graph capability activation state for maturity gating
@@ -1648,6 +1661,27 @@ Operator documentation separates edit (config, narratives, overrides), review/us
 **RVX-FR-20 — Complete and correct the context-maintenance loop.** Launch reuses the existing maturity, gap, candidate, solicitation, reply and review mechanisms (§9.29; Tech §10.2 W4.11 contracts); no new stewardship store, health score or service. The launch manifest names the knowledge enabled consumers need — charter/objectives/success criteria/constraints, glossary/entities/aliases, people/roles/audiences, workstream purpose/interfaces, milestone assumptions/decisions, metric/query/source bindings and approved references/prior outcomes — each with a canonical home, steward/delegate and review/expiry/failure policy. Missing or invalid review metadata is unknown/unreviewed, never fresh; review binds actor, reviewed value/revision, evidence, time and next-due rule, and retrieval, file mtime, `doctor`, report generation or unrelated edits never renew it. Source recency stays distinct from context review; earlier maturity blockers cannot be overwritten by later stages, and changelog/snapshot files prove neither currency nor meaning. Coverage derives from the authored-state inventory plus existing schema/taxonomy; each entry has a review rule or a justified not-applicable disposition. Versioned thresholds and per-program overrides extend `freshness_policy.yaml`; malformed rules fail visibly. Templates declare required owner/review fields as unreviewed, never fake dates. The loop is detect → deduplicate/assign → solicit → review → revision-checked apply → verify resolution; draft, reply or approval alone never resolves a gap, contradiction or expiry reopens one logical gap, and controlled writes check the expected prior revision while direct editor changes are detected, validated and audited before acceptance into a pin or release. Authored config/context/policy history supports attributable diff, prior-value inspection and safe restore; a revert is a new audited revision that never restores obsolete approval or permission. (open: RELO-W4.11, RELO-W6.11)
 
 
+### 9.31 SharePoint editorial-newsletter requirements
+
+The SharePoint editorial-newsletter capability is a separate, opt-in output family. A program adopts it by supplying `edition.yaml`, item YAML and issue `plan.yaml` under `programs/<program>/magazine/`; no code or status-edition literal is required for a second configured program.
+
+**Identity and content contract:**
+- Item kinds are `story`, `practice` and `update`. New kinds require a typed model and tests.
+- Reader-visible wording comes from item, plan and edition records. Program-specific people, URLs, palettes and labels do not enter the kernel.
+- People are stored as registry entity references and must resolve; copied display names are not authoritative.
+- Facts carry a typed ADO, Kusto or operator source and a locator. An operator-only fact is `reported`; `measured` requires ADO or Kusto evidence.
+- The walk over reader-visible text preserves span origin: `authored`, `fact`, `reference` or `generated`.
+
+**Collaboration and approval:**
+- `vertex magazine packets` emits one current packet per owner and item. Packet identity binds the exact item revision, issue, placement and resolved render model.
+- `vertex magazine attest` records `yes`, `no` or edit guidance. A stale or superseded packet cannot be attested. Only a current `yes` permits the item to render or confirm.
+- A render is blocked when a placed item has no current attestation, contains unresolved references or violates the editorial, sensitivity, layout or evidence contract.
+- Draft visibility, page access and the final audience are operator decisions. The exact typed statement `A draft on this page is visible only to its editors.` authorizes one save bundle for one pin, page version and render digest; it does not authorize publish or send.
+- Publish and send authority remain manual and separate from draft saving. A failed or mismatched readback requires a new pin and verification.
+
+**Magazine gates MG-1 through MG-6:** MG-1 validates schema and references; MG-2 validates current item attestation; MG-3 rejects placeholders and missing referenced facts; MG-4 validates unreferenced digits and evidence labels in authored spans; MG-5 blocks restricted items; MG-6 validates layout, section cardinality, required fields, primitive compatibility and style literals. These gates are additive to the program's existing QG-4 ban-list and cannot be disabled by edition configuration. Exact evaluators and payloads are in Tech Spec §14.1a.
+
+
 ## §10 CLI Reference
 
 ### 10.1 Entry Point
@@ -2183,6 +2217,21 @@ Quality gates are evaluated during `vertex confirm`. Gate phases:
 | QG-DM-12 | Self-containment: all external-origin claims and events must have vault-backed evidence; bare external URLs without a vault hash are rejected at write time | Yes | No |
 | QG-DM-13 | Claim freshness: knowledge claims older than the configured staleness window surface as an advisory listing | No | Yes |
 
+#### Editorial-newsletter gates (MG-1 through MG-6)
+
+The magazine path uses its own fixed additive gate family. MG-6 runs during edition load and render; MG-3 through MG-5 run at render; MG-1 and MG-2 run at render and confirm.
+
+| Gate | Release condition |
+|---|---|
+| MG-1 | Records, IDs, kinds, major versions, people, workstreams, groups, audiences, facts, locators, CTA shapes and authored links are valid. |
+| MG-2 | Every placed item has a current `yes` attestation for the issue and exact packet digest. |
+| MG-3 | No `[TBD]`, `TBD`, `TODO` or missing referenced fact is present. |
+| MG-4 | Authored prose contains no unreferenced digit-bearing number, percentage, duration or date and no typed evidence label outside a rendered fact, except the fixed identifier and status-date allowances. |
+| MG-5 | No placed item is `restricted`. |
+| MG-6 | Section counts, `requires` fields, headline limits, primitive/kind compatibility, group membership and configured style literals are valid. |
+
+No MG gate is forceable. QG-4 still runs over the complete magazine render using the program's `EditorialRules`.
+
 **Bridge gate behavior:** QG-B1 and QG-B2 are enabled only when `trusted_baseline.yaml` exists. They act as forceable hard blocks during the bridge period (before `bridge_graduated: true` in `trusted_baseline.yaml`) and automatically downgrade to advisory warnings after bridge graduation. QG-B3 is retired after bridge graduation.
 
 #### Remediation release gates (RELO-QG)
@@ -2250,7 +2299,7 @@ The `remediation_engine.py` generates actionable fix instructions from the quali
 
 ### 14.5 Source Attribution
 
-Every published fact must be source-traceable (INV-8). Three tiers:
+Every published fact must be source-traceable (INV-8). Status-edition facts retain the ADO-traceable three-tier model below. Editorial-newsletter facts use the same traceability intent with typed ADO revision, Kusto query or operator-assertion references; their evidence label does not replace the source and locator. A note-only fact is labeled `reported`. The status-edition tiers are:
 
 | Tier | Mechanism | Surface |
 |------|-----------|---------|
@@ -2513,7 +2562,7 @@ These are properties that must hold at all times. Violations are bugs.
 | ID | Invariant | Enforcement |
 |----|-----------|-------------|
 | INV-1 | **Zone boundary:** `src/core/` never imports from `src/ai/` or `src/m365/` | `tests/contracts/test_import_boundaries.py` |
-| INV-2 | **Single write path:** Only `snapshot_store.write_confirmed()` writes confirmed snapshots, called only from `confirm.py` | `tests/contracts/test_architecture_fitness.py::test_inv2_write_confirmed_single_write_path` |
+| INV-2 | **Disjoint single write paths:** Only `snapshot_store.write_confirmed()` writes confirmed status snapshots, called only from `commands/confirm.py`; only `magazine/archive.py` writes newsletter releases and tombstones | status write-path architecture contract plus magazine archive single-writer contract |
 | INV-3 | **Journal immutability:** Journal files never modified after write. Review decisions in separate sidecar. | `tests/contracts/test_architecture_fitness.py::test_inv3_journal_append_only_no_write_mode` |
 | INV-4 | **Trajectory append-only:** Trajectory points only appended, never overwritten | `tests/contracts/test_architecture_fitness.py::test_inv4_trajectory_append_only_no_write_mode` |
 | INV-5 | **Signal review gate:** Published output only includes signals with `approved` decision in `reviews.jsonl` | `tests/contracts/test_signal_review_gate_contract.py` |
