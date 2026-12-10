@@ -1,2 +1,1 @@
 """Deterministic newsletter kernel."""
-
