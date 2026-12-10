@@ -146,6 +146,7 @@ def _resolved_issue_from_parts(
 ) -> ResolvedIssue:
     registry: dict[str, ResolvedPerson] = {}
     for resolved in items:
+        registry.update(resolved.issue_references)
         registry[resolved.item.owner] = resolved.owner
         registry[resolved.owner.entity_id] = resolved.owner
         if resolved.contact is not None and isinstance(resolved.item, StoryItem):

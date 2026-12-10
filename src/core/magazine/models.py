@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
 from typing import Literal, Mapping, TypeAlias
@@ -262,6 +262,7 @@ class ResolvedItem:
     contact: ResolvedPerson | None
     help_contact: ResolvedPerson | None
     references: Mapping[str, str]
+    issue_references: Mapping[str, ResolvedPerson] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

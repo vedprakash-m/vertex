@@ -537,6 +537,9 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
     for ref in group_refs | set(_person_refs(edition)):
         person = resolve(ref)
         registry[ref] = registry[person.entity_id] = person
+    resolved_items = [
+        replace(item, issue_references=dict(registry)) for item in resolved_items
+    ]
     placed_ids = {resolved.item.id for resolved in resolved_items}
     for group_id, latest_item in plan.about_latest.items():
         if group_id not in groups:
@@ -627,6 +630,10 @@ def resolved_item_to_payload(item: ResolvedItem) -> dict[str, Any]:
         "help_contact": (None if item.help_contact is None else
                          _person_payload(item.help_contact)),
         "references": dict(item.references),
+        "issue_references": {
+            ref: _person_payload(person)
+            for ref, person in item.issue_references.items()
+        },
     }
 def resolved_item_from_payload(payload: Mapping[str, Any]) -> ResolvedItem:
     raw = _mapping(dict(payload), "resolved item")
@@ -643,4 +650,12 @@ def resolved_item_from_payload(payload: Mapping[str, Any]) -> ResolvedItem:
         None if help_contact is None else
         _person_from_payload(help_contact, "resolved item.help_contact"),
         _string_map(raw.get("references"), "resolved item.references"),
+        {
+            _str(ref, "resolved item.issue reference key"):
+            _person_from_payload(person, "resolved item.issue reference")
+            for ref, person in _mapping(
+                raw.get("issue_references") or {},
+                "resolved item.issue_references",
+            ).items()
+        },
     )

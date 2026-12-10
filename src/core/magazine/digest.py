@@ -47,7 +47,9 @@ def _sha256(value: object) -> str:
 
 
 def packet_digest(resolved: ResolvedItem, placement: Placement) -> str:
-    return _sha256({"resolved_item": resolved, "placement": placement})
+    resolved_payload = asdict(resolved)
+    resolved_payload.pop("issue_references", None)
+    return _sha256({"resolved_item": resolved_payload, "placement": placement})
 
 
 def input_digest(issue: ResolvedIssue) -> str:

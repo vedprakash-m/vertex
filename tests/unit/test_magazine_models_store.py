@@ -16,6 +16,7 @@ from src.core.magazine.models import (
     Placement,
     PracticeItem,
     RenderMode,
+    ResolvedPerson,
     StoryItem,
     TextOrigin,
     UpdateItem,
@@ -190,6 +191,26 @@ def test_traversal_tags_reader_visible_text_origins(program_root: Path) -> None:
     assert len([span for span in spans if span.path == "items.itm-featured.owner"]) == 1
 
 
+def test_three_argument_traversal_preserves_group_only_people(program_root: Path) -> None:
+    for item_id in ("itm-local", "itm-update"):
+        path = program_root / "magazine" / "items" / f"{item_id}.yaml"
+        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+        payload["owner"] = "person:person_a"
+        path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    practice_path = program_root / "magazine" / "items" / "itm-practice.yaml"
+    practice = yaml.safe_load(practice_path.read_text(encoding="utf-8"))
+    practice["help"]["contact"] = "person:person_a"
+    practice_path.write_text(yaml.safe_dump(practice, sort_keys=False), encoding="utf-8")
+    edition, plan, issue = _load_issue(program_root)
+
+    spans = tuple(iter_text_spans(edition, plan, issue.items))
+
+    assert any(
+        span.origin is TextOrigin.REFERENCE and span.text == "Person B"
+        for span in spans
+    )
+
+
 def test_packet_digest_excludes_section_local_order(program_root: Path) -> None:
     _edition, _plan, issue = _load_issue(program_root)
     local = next(item for item in issue.items if item.item.id == "itm-local")
@@ -230,9 +251,16 @@ def test_packet_digest_changes_for_item_and_resolved_owner_changes(program_root:
         featured,
         owner=replace(featured.owner, display_name="Person A Revised"),
     )
+    changed_issue_reference = replace(
+        featured,
+        issue_references={
+            "person:group_only": ResolvedPerson("group_only", "Group Person")
+        },
+    )
 
     assert packet_digest(changed_fact, changed_fact.placement) != original
     assert packet_digest(changed_owner, changed_owner.placement) != original
+    assert packet_digest(changed_issue_reference, changed_issue_reference.placement) == original
 
 
 def test_input_and_render_digests_are_stable_sha256(program_root: Path) -> None:
