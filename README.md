@@ -38,7 +38,7 @@ hygiene is measured per owner, and the draft is visibly blocked because quality 
 (including **QG-8, missing risk levels**) have not passed:
 
 <p align="center">
-  <img src="docs/images/report-example.png" alt="Vertex draft newsletter for a synthetic program, showing a blocked-draft banner, risk heatmaps and work-tracker vitality" width="620">
+  <img src="https://github.com/user-attachments/assets/0470f821-d50d-4cdb-b2ef-f024d38cd336" alt="Vertex draft newsletter for a synthetic program, showing a blocked-draft banner, risk heatmaps and work-tracker vitality" width="620">
 </p>
 
 The same issue renders as a skimmable glance layer, a scan layer of deltas and top items, and a
