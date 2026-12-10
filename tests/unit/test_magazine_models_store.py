@@ -227,10 +227,21 @@ def test_load_edition_accepts_missing_group_and_static_line_urls(
             resolve_issue(program_root, edition, plan).items,
         )
     )
-    assert not any(
-        span.path == "groups.team-a.link.label"
-        for span in spans
-    )
+    assert not any(span.path == "groups.team-a.link.label" for span in spans)
+
+
+def test_load_edition_accepts_about_link_without_text_decoration(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["groups"][0]["link"]["text_decoration"] = None
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    edition = load_edition(program_root, "acme_wins")
+
+    assert edition.groups[0].link is not None
+    assert edition.groups[0].link.text_decoration is None
 
 
 def test_three_argument_traversal_preserves_group_only_people(program_root: Path) -> None:

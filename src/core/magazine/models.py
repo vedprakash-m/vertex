@@ -93,6 +93,7 @@ class StaticLine:
 class ActionLink:
     label: str
     url: str
+    text_decoration: str | None = "none"
 
 
 @dataclass(frozen=True, slots=True)

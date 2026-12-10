@@ -102,7 +102,14 @@ def _link(payload: object, name: str) -> ActionLink:
     url = _str(raw.get("url"), f"{name}.url")
     if not url.startswith("https://"):
         raise ValueError(f"{name}.url must use https.")
-    return ActionLink(label=_str(raw.get("label"), f"{name}.label"), url=url)
+    decoration = raw.get("text_decoration", "none")
+    if decoration is not None and decoration != "none":
+        raise ValueError(f"{name}.text_decoration must be none or null.")
+    return ActionLink(
+        label=_str(raw.get("label"), f"{name}.label"),
+        url=url,
+        text_decoration=decoration,
+    )
 def _optional_link(payload: object, name: str) -> ActionLink | None: return None if payload is None else _link(payload, name)
 def _parse_section(raw_value: object, index: int) -> SectionConfig:
     raw = _mapping(raw_value, f"sections[{index}]")
@@ -559,7 +566,13 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
         if latest_item not in placed_ids:
             raise ValueError(f"about_latest references unplaced item {latest_item!r}.")
     return ResolvedIssue(edition, plan, tuple(resolved_items), registry)
-def _link_payload(link: ActionLink | None) -> dict[str, Any] | None: return None if link is None else {"label": link.label, "url": link.url}
+def _link_payload(link: ActionLink | None) -> dict[str, Any] | None:
+    if link is None:
+        return None
+    payload: dict[str, Any] = {"label": link.label, "url": link.url}
+    if link.text_decoration != "none":
+        payload["text_decoration"] = link.text_decoration
+    return payload
 def _fact_payload(fact: ItemFact) -> dict[str, Any]:
     return {
         "id": fact.id, "display": fact.display,

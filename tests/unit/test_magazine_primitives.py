@@ -174,6 +174,7 @@ def _edition() -> SimpleNamespace:
                 link=SimpleNamespace(
                     label="Program page",
                     url="https://example.invalid/program",
+                    text_decoration="none",
                 ),
             ),
         ),
@@ -433,6 +434,38 @@ def test_about_resolves_people_closing_and_latest() -> None:
     assert "A faster &lt;first&gt; pass" in group_html
     assert "Person A" in closing_html
     assert "{{person:" not in closing_html
+
+
+def test_about_omits_link_decoration_when_configured() -> None:
+    item = _story_item()
+    resolved = _resolved_item(item, section_id="featured")
+    edition = _edition()
+    edition.groups[0].link.text_decoration = None
+    section = SimpleNamespace(
+        id="about",
+        title="About",
+        subtitle="Goals and people",
+        primitive="about",
+        emphasis="none",
+        kinds=(),
+        requires=(),
+        about_fields=("link",),
+    )
+
+    block = render_about(
+        SimpleNamespace(
+            edition=edition,
+            items=(resolved,),
+            plan=SimpleNamespace(about_latest={}),
+            registry_slice={},
+        ),
+        section,
+        SimpleNamespace(section_id="about", issue=1),
+    )
+
+    group_html = block.parts[1]["controls"][0]["html"]
+    assert 'href="https://example.invalid/program"' in group_html
+    assert "text-decoration:none" not in group_html
 
 
 def test_optional_primitives_omit_absent_controls_and_content() -> None:

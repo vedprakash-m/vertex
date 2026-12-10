@@ -575,10 +575,15 @@ def render_about(
             elif field == "link":
                 if group.link is None:
                     continue
+                decoration = (
+                    ' style="text-decoration:none;"'
+                    if getattr(group.link, "text_decoration", "none") is not None
+                    else ""
+                )
                 values.append(
                     "<p>"
-                    f'<a href="{escape(group.link.url, quote=True)}" '
-                    'style="text-decoration:none;">'
+                    f'<a href="{escape(group.link.url, quote=True)}"'
+                    f"{decoration}>"
                     f"{escape(group.link.label, quote=True)}</a></p>"
                 )
                 continue
