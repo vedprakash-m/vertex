@@ -1,0 +1,554 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from html import escape
+from typing import TYPE_CHECKING, Literal, Mapping, Sequence, TypedDict, cast
+
+if TYPE_CHECKING:
+    from src.core.magazine.models import (
+        ActionLink,
+        GroupConfig,
+        ItemFact,
+        Placement,
+        PracticeItem,
+        ResolvedIssue,
+        ResolvedItem,
+        ResolvedPerson,
+        SectionConfig,
+        StoryItem,
+        UpdateItem,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RenderBlock:
+    section_id: str
+    primitive: str
+    emphasis: str
+    parts: tuple[Mapping[str, object], ...]
+
+
+class TextControl(TypedDict):
+    kind: Literal["text"]
+    html: str
+
+
+class ButtonControl(TypedDict):
+    kind: Literal["button"]
+    label: str
+    url: str
+
+
+PrimitiveControl = TextControl | ButtonControl
+
+
+class RenderPart(TypedDict):
+    section_factor: int
+    row: int
+    controls: tuple[PrimitiveControl, ...]
+
+
+_PRIMITIVE_KINDS = {
+    "featured_single": frozenset({"story"}),
+    "grid_2": frozenset({"story"}),
+    "steps": frozenset({"practice"}),
+    "rows": frozenset({"update"}),
+    "about": frozenset(),
+}
+
+_PRIMITIVE_REQUIRED_FIELDS = {
+    "featured_single": frozenset(
+        {
+            "title",
+            "owner",
+            "group",
+            "summary",
+            "body",
+            "before",
+            "after",
+            "how_it_works",
+            "headline",
+            "status",
+            "contact",
+            "cta",
+            "team",
+        }
+    ),
+    "grid_2": frozenset(
+        {
+            "title",
+            "owner",
+            "group",
+            "summary",
+            "body",
+            "headline",
+            "status",
+            "contact",
+            "cta",
+            "team",
+        }
+    ),
+    "steps": frozenset(
+        {
+            "title",
+            "summary",
+            "owner",
+            "group",
+            "steps",
+            "help",
+            "cta",
+        }
+    ),
+    "rows": frozenset({"summary", "owner", "group", "as_of", "row_label", "cta"}),
+    "about": frozenset(),
+}
+
+
+def validate_primitive_compatibility(section: SectionConfig) -> None:
+    """Validate the static primitive, kind and required-field contract."""
+
+    primitive = section.primitive
+    allowed_kinds = _PRIMITIVE_KINDS.get(primitive)
+    if allowed_kinds is None:
+        raise ValueError(f"Unknown newsletter primitive: {primitive!r}.")
+
+    actual_kinds = frozenset(section.kinds)
+    if primitive == "about":
+        compatible = not actual_kinds
+    else:
+        compatible = bool(actual_kinds) and actual_kinds <= allowed_kinds
+    if not compatible:
+        raise ValueError(
+            f"Newsletter primitive {primitive!r} is incompatible with kinds "
+            f"{sorted(actual_kinds)!r}."
+        )
+
+    unsupported = frozenset(section.requires) - _PRIMITIVE_REQUIRED_FIELDS[primitive]
+    if unsupported:
+        raise ValueError(
+            f"Newsletter primitive {primitive!r} cannot satisfy requires "
+            f"{sorted(unsupported)!r}."
+        )
+
+
+def _text_control(html: str) -> TextControl:
+    return {"kind": "text", "html": html}
+
+
+def _button_control(label: str, url: str) -> ButtonControl:
+    return {"kind": "button", "label": label, "url": url}
+
+
+def _part(
+    section_factor: int,
+    controls: Sequence[PrimitiveControl],
+    *,
+    row: int = 0,
+) -> RenderPart:
+    return {
+        "section_factor": section_factor,
+        "row": row,
+        "controls": tuple(controls),
+    }
+
+
+def _resolved_text(text: str | None, resolved: ResolvedItem) -> str:
+    if text is None:
+        return ""
+    rendered = escape(text, quote=True)
+    for token, display_name in resolved.references.items():
+        rendered = rendered.replace(token, escape(display_name, quote=True))
+    return rendered
+
+
+def _evidence_label_value(label: object) -> str:
+    value = getattr(label, "value", label)
+    return str(value)
+
+
+def _item_for_part(issue: ResolvedIssue, item_id: str) -> ResolvedItem | None:
+    for resolved in issue.items:
+        if resolved.item.id == item_id:
+            return resolved
+    return None
+
+
+def _placed_items(
+    issue: ResolvedIssue,
+    section: SectionConfig,
+    placement: Placement,
+) -> tuple[ResolvedItem, ...]:
+    return tuple(
+        resolved
+        for resolved in issue.items
+        if resolved.placement.section_id == section.id
+        and resolved.placement.issue == placement.issue
+    )
+
+
+def _group(issue: ResolvedIssue, group_id: str) -> GroupConfig | None:
+    for group in issue.edition.groups:
+        if group.id == group_id:
+            return group
+    return None
+
+
+def _marker(issue: ResolvedIssue, item: StoryItem | PracticeItem | UpdateItem) -> str:
+    group = _group(issue, item.group)
+    label = group.label if group is not None else item.group
+    color = issue.edition.palette.groups.get(item.group, issue.edition.palette.accent)
+    return (
+        f'<p><span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
+        f"{escape(label, quote=True)}</p>"
+    )
+
+
+def _fact_by_id(item: StoryItem, fact_id: str) -> ItemFact | None:
+    for fact in item.facts:
+        if fact.id == fact_id:
+            return fact
+    return None
+
+
+def _headline_stat(issue: ResolvedIssue, fact: ItemFact) -> str:
+    label = issue.edition.evidence_labels.get(
+        _evidence_label_value(fact.label),
+        _evidence_label_value(fact.label),
+    )
+    date = f" {fact.label_date.isoformat()}" if fact.label_date is not None else ""
+    return (
+        f'<p><strong style="color:{escape(issue.edition.palette.accent, quote=True)};">'
+        f"{escape(fact.display, quote=True)}</strong><br>"
+        f"<span>{escape(fact.caption, quote=True)} · "
+        f"{escape(label, quote=True)}{escape(date, quote=True)}</span></p>"
+    )
+
+
+def _headline_facts(issue: ResolvedIssue, item: StoryItem) -> str:
+    return "".join(
+        _headline_stat(issue, fact)
+        for fact_id in item.headline
+        if (fact := _fact_by_id(item, fact_id)) is not None
+    )
+
+
+def _status(
+    issue: ResolvedIssue,
+    resolved: ResolvedItem,
+    item: StoryItem,
+) -> str:
+    status = item.status
+    if status is None:
+        return ""
+    background, foreground = issue.edition.palette.status_tones[status.tone]
+    owner_team = status.note
+    if not owner_team:
+        owner_team = resolved.owner.display_name
+        if item.team:
+            owner_team = f"{owner_team}, {item.team}"
+    return (
+        '<p><span style="'
+        f"background-color:{escape(background, quote=True)};"
+        f"color:{escape(foreground, quote=True)};"
+        'padding:2px 4px;"><strong>●&nbsp;'
+        f"{escape(status.text, quote=True)}</strong></span>&nbsp;&nbsp;"
+        f"<span>{_resolved_text(owner_team, resolved)}</span></p>"
+    )
+
+
+def _contact(issue: ResolvedIssue, resolved: ResolvedItem, item: StoryItem) -> str:
+    contact = item.contact
+    if contact is None:
+        return ""
+    if resolved.contact is None:
+        raise ValueError(f"Item {item.id!r} has an unresolved contact.")
+    label = contact.label or issue.edition.ui_labels["contact"]
+    return (
+        f"<p><strong>{escape(label, quote=True)}</strong> "
+        f"{escape(resolved.contact.display_name, quote=True)}</p>"
+    )
+
+
+def _cta_controls(action: ActionLink | None) -> tuple[ButtonControl, ...]:
+    if action is None:
+        return ()
+    return (_button_control(action.label, action.url),)
+
+
+def _requires_html(
+    issue: ResolvedIssue,
+    resolved: ResolvedItem,
+    item: StoryItem,
+    section: SectionConfig,
+) -> str:
+    rendered: list[str] = []
+    for field in section.requires:
+        label = issue.edition.ui_labels.get(field, field)
+        text = item.kind_fields.get(field, "")
+        rendered.append(
+            f"<p><strong>{escape(label, quote=True)}</strong> "
+            f"{_resolved_text(text, resolved)}</p>"
+        )
+    return "".join(rendered)
+
+
+def render_featured_single(
+    issue: ResolvedIssue,
+    section: SectionConfig,
+    placement: Placement,
+) -> RenderBlock:
+    placed = _placed_items(issue, section, placement)
+    if not placed:
+        if section.min_items:
+            raise ValueError(f"Section {section.id!r} requires a featured story.")
+        return RenderBlock(section.id, section.primitive, section.emphasis, ())
+    resolved = placed[0]
+    item = cast("StoryItem", resolved.item)
+    left = _marker(issue, item) + _headline_facts(issue, item) + _status(
+        issue, resolved, item
+    )
+    right = (
+        f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+        f"{_requires_html(issue, resolved, item, section)}"
+    )
+    return RenderBlock(
+        section.id,
+        section.primitive,
+        section.emphasis,
+        (
+            _part(4, (_text_control(left),)),
+            _part(8, (_text_control(right), *_cta_controls(item.cta))),
+        ),
+    )
+
+
+def render_grid_2(
+    issue: ResolvedIssue,
+    section: SectionConfig,
+    placement: Placement,
+) -> RenderBlock:
+    placed = _placed_items(issue, section, placement)
+    factor = 12 if len(placed) == 1 else 6
+    parts: list[Mapping[str, object]] = []
+    for index, resolved in enumerate(placed):
+        item = cast("StoryItem", resolved.item)
+        html = (
+            f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+            f"{_marker(issue, item)}"
+            f"{_headline_facts(issue, item)}"
+            f"<p>{_resolved_text(item.summary, resolved)}</p>"
+            f"{_status(issue, resolved, item)}"
+            f"{_contact(issue, resolved, item)}"
+        )
+        parts.append(
+            _part(
+                factor,
+                (_text_control(html), *_cta_controls(item.cta)),
+                row=index // 2 if factor == 6 else 0,
+            )
+        )
+    return RenderBlock(section.id, section.primitive, section.emphasis, tuple(parts))
+
+
+def render_steps(
+    issue: ResolvedIssue,
+    section: SectionConfig,
+    placement: Placement,
+) -> RenderBlock:
+    placed = _placed_items(issue, section, placement)
+    if not placed:
+        return RenderBlock(section.id, section.primitive, section.emphasis, ())
+    resolved = placed[0]
+    item = cast("PracticeItem", resolved.item)
+    steps = "".join(
+        f"<li>{_resolved_text(step, resolved)}</li>" for step in item.steps
+    )
+    main = (
+        f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+        f"{_marker(issue, item)}"
+        f"<p>{_resolved_text(item.summary, resolved)}</p>"
+        f"<ol>{steps}</ol>"
+    )
+    help_html = ""
+    help_controls: tuple[PrimitiveControl, ...] = ()
+    if item.help is not None:
+        if resolved.help_contact is None:
+            raise ValueError(f"Item {item.id!r} has an unresolved help contact.")
+        help_html = (
+            f"<p><strong>{escape(issue.edition.ui_labels['get_help'], quote=True)}</strong></p>"
+            f"<p>{_resolved_text(item.help.text, resolved)}</p>"
+            f"<p>{escape(issue.edition.ui_labels['contact_inline'], quote=True)} "
+            f"{escape(resolved.help_contact.display_name, quote=True)}</p>"
+        )
+        help_controls = (_text_control(help_html),)
+    return RenderBlock(
+        section.id,
+        section.primitive,
+        section.emphasis,
+        (
+            _part(8, (_text_control(main),)),
+            _part(
+                4,
+                (*help_controls, *_cta_controls(item.cta)),
+            ),
+        ),
+    )
+
+
+def render_rows(
+    issue: ResolvedIssue,
+    section: SectionConfig,
+    placement: Placement,
+) -> RenderBlock:
+    placed = _placed_items(issue, section, placement)
+    rows: list[str] = []
+    for resolved in placed:
+        item = cast("UpdateItem", resolved.item)
+        label = item.row_label or ""
+        link = ""
+        if item.cta is not None:
+            link = (
+                f' <a href="{escape(item.cta.url, quote=True)}" '
+                'style="text-decoration:none;">'
+                f"{escape(item.cta.label, quote=True)}</a>"
+            )
+        rows.append(
+            f"<p><strong>{escape(label, quote=True)}:</strong>&nbsp;"
+            f"{_resolved_text(item.summary, resolved)}{link}</p>"
+        )
+    for line in issue.edition.static_lines:
+        if line.section != section.id:
+            continue
+        link = ""
+        if line.url:
+            link = (
+                f' <a href="{escape(line.url, quote=True)}" '
+                'style="text-decoration:none;">'
+                f"{escape(line.label, quote=True)}</a>"
+            )
+        rows.append(
+            f"<p><strong>{escape(line.label, quote=True)}:</strong>&nbsp;"
+            f"{escape(line.text, quote=True)}{link}</p>"
+        )
+    return RenderBlock(
+        section.id,
+        section.primitive,
+        section.emphasis,
+        (_part(12, (_text_control("".join(rows)),)),)
+        if rows
+        else (),
+    )
+
+
+def render_about(
+    issue: ResolvedIssue,
+    section: SectionConfig,
+    placement: Placement,
+) -> RenderBlock:
+    parts: list[Mapping[str, object]] = [
+        _part(
+            12,
+            (
+                _text_control(
+                    f"<p>{escape(issue.edition.about_intro, quote=True)}</p>"
+                ),
+            ),
+        )
+    ]
+    for group_index, group in enumerate(issue.edition.groups):
+        color = issue.edition.palette.groups.get(
+            group.id, issue.edition.palette.accent
+        )
+        values: list[str] = [
+            (
+                f'<h3><span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
+                f"{escape(group.label, quote=True)}</h3>"
+            )
+        ]
+        for field in section.about_fields:
+            label = issue.edition.ui_labels.get(field, field)
+            if field == "members_label":
+                values.append(
+                    f"<p>{escape(group.members_label, quote=True)}</p>"
+                )
+                continue
+            elif field == "goal":
+                value = escape(group.public_goal, quote=True)
+            elif field == "people":
+                value = "; ".join(
+                    ", ".join(
+                        _person_name(issue, ref) for ref in nested_group
+                    )
+                    for nested_group in group.people
+                )
+            elif field == "latest":
+                item_id = issue.plan.about_latest.get(group.id)
+                resolved = _item_for_part(issue, item_id) if item_id else None
+                if resolved is None:
+                    continue
+                if hasattr(resolved.item, "title"):
+                    latest_item = cast("StoryItem | PracticeItem", resolved.item)
+                    latest_text = latest_item.title
+                else:
+                    latest_text = resolved.item.summary
+                value = escape(latest_text, quote=True)
+            elif field == "link":
+                if group.link is None:
+                    continue
+                values.append(
+                    "<p>"
+                    f'<a href="{escape(group.link.url, quote=True)}" '
+                    'style="text-decoration:none;">'
+                    f"{escape(group.link.label, quote=True)}</a></p>"
+                )
+                continue
+            else:
+                continue
+            values.append(
+                f"<p><strong>{escape(label, quote=True)}</strong><br>{value}</p>"
+            )
+        parts.append(
+            _part(
+                4,
+                (_text_control("".join(values)),),
+                row=1 + group_index // 3,
+            )
+        )
+    closing_row = 1 + (len(issue.edition.groups) + 2) // 3
+    parts.append(
+        _part(
+            12,
+            (
+                _text_control(
+                    "<p>"
+                    + _replace_edition_references(
+                        issue.edition.about_closing,
+                        issue.registry_slice,
+                    )
+                    + "</p>"
+                ),
+            ),
+            row=closing_row,
+        )
+    )
+    return RenderBlock(section.id, section.primitive, section.emphasis, tuple(parts))
+
+
+def _person_name(issue: ResolvedIssue, reference: str) -> str:
+    person = issue.registry_slice[reference]
+    return escape(person.display_name, quote=True)
+
+
+def _replace_edition_references(
+    text: str,
+    registry_slice: Mapping[str, ResolvedPerson],
+) -> str:
+    rendered = escape(text, quote=True)
+    for reference, person in registry_slice.items():
+        if not reference.startswith("person:"):
+            continue
+        rendered = rendered.replace(
+            "{{" + reference + "}}",
+            escape(person.display_name, quote=True),
+        )
+    return rendered
