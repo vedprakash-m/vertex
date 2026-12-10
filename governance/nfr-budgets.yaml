@@ -1,8 +1,11 @@
-# Public NFR / OpEx candidate template, not deployment authority or evidence.
+# Public NFR / OpEx candidate template, plus the explicitly ratified RELO
+# specification-size ceilings.
 #
 # No operational measurements, selected deployment values, or actual
-# ratifications belong here. Candidate values remain unset until an authorized
-# owner measures and ratifies them in a separate private registry.
+# deployment ratifications belong here. Candidate values remain unset until an
+# authorized owner measures and ratifies them in a separate private registry.
+# The two specification-size exceptions below are source-governance ceilings,
+# not operational measurements or deployment approval.
 #
 # The existing load_nfr_budgets(path) / ratified_budgets(path) APIs accept that
 # explicit private registry path. Their default is this public template; it
@@ -308,10 +311,10 @@ budgets:
     budget_class: periodic-governance-review
     direction: ceiling
     unit: lines
-    value: null
-    status: candidate
-    ratified_at: null
-    ratified_by: null
+    value: 5000
+    status: ratified
+    ratified_at: "2026-12-10"
+    ratified_by: "Accountable DRI; Q-12 / L-3-L-8 Captain ratification"
 
   - id: relo-spec-obligation-count-budget
     area: "Specification"
@@ -319,10 +322,10 @@ budgets:
     budget_class: periodic-governance-review
     direction: ceiling
     unit: obligation-IDs
-    value: null
-    status: candidate
-    ratified_at: null
-    ratified_by: null
+    value: 175
+    status: ratified
+    ratified_at: "2026-12-10"
+    ratified_by: "Accountable DRI; Q-12 / L-3-L-8 Captain ratification"
 
   - id: durability-profile
     area: "Reliability"

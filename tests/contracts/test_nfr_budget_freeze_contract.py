@@ -1,7 +1,8 @@
-"""Public budget templates and synthetic ratification-freeze contracts.
+"""Public budget templates, RELO size ceilings and synthetic freeze contracts.
 
-Deployment ratifications and their measurement baselines are private. The
-public registry is a candidate template, not deployment approval or evidence.
+Operational deployment ratifications and measurement baselines are private.
+The public registry also carries the explicitly ratified RELO specification
+size ceilings; they are not deployment approval or evidence.
 """
 from __future__ import annotations
 
@@ -72,13 +73,26 @@ def test_every_area_from_spec_table_is_present() -> None:
     assert expected <= areas
 
 
-def test_public_registry_contains_candidates_not_deployment_authority() -> None:
-    for budget in load_nfr_budgets():
-        assert budget.status == "candidate"
-        assert budget.value is None
-        assert budget.ratified_at is None
-        assert budget.ratified_by is None
-    assert ratified_budgets() == ()
+def test_public_registry_contains_only_ratified_spec_size_ceilings() -> None:
+    expected = {
+        "relo-spec-line-count-budget": 5000,
+        "relo-spec-obligation-count-budget": 175,
+    }
+    by_id = {budget.id: budget for budget in load_nfr_budgets()}
+
+    for budget in by_id.values():
+        if budget.id not in expected:
+            assert budget.status == "candidate"
+            assert budget.value is None
+            assert budget.ratified_at is None
+            assert budget.ratified_by is None
+
+    ratified = {budget.id: budget for budget in ratified_budgets()}
+    assert set(ratified) == set(expected)
+    for identifier, value in expected.items():
+        assert ratified[identifier].value == value
+        assert ratified[identifier].ratified_at == "2026-12-10"
+        assert ratified[identifier].ratified_by == "Accountable DRI; Q-12 / L-3-L-8 Captain ratification"
 
 
 def test_explicit_registry_preserves_ratification_without_using_public_template(
@@ -88,7 +102,10 @@ def test_explicit_registry_preserves_ratification_without_using_public_template(
     _write_synthetic_registry(path)
     assert len(load_nfr_budgets(path)) == 4
     _assert_frozen_registry(path)
-    assert ratified_budgets() == ()
+    assert {budget.id for budget in ratified_budgets()} == {
+        "relo-spec-line-count-budget",
+        "relo-spec-obligation-count-budget",
+    }
 
 
 @pytest.mark.parametrize(("ceiling", "floor"), [(10, 3), (9, 3), (10, 4)])
