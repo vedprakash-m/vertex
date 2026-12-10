@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from html import escape
 
 import pytest
 
@@ -186,6 +187,196 @@ def test_pages_api_button_and_wrapped_canvas_normalize() -> None:
     assert button.sections[0].web_parts[0].buttons == (
         ("Open guide", f"{SITE}/action"),
     )
+
+
+def test_n3_canvas_controls_preserve_text_links_styles_and_buttons() -> None:
+    projection = normalize_canvas_json(
+        {
+            "title": "Synthetic wins",
+            "description": "Synthetic description",
+            "canvas": [
+                {
+                    "controlType": 4,
+                    "innerHTML": (
+                        '<h2><strong>A useful</strong> result</h2>'
+                        '<p style="color: #123456; padding: 4px">'
+                        '<a href="/sites/wins/guide">Read guide</a></p>'
+                    ),
+                    "position": {
+                        "zoneIndex": 1,
+                        "sectionIndex": 1,
+                        "controlIndex": 1,
+                        "sectionFactor": 12,
+                    },
+                },
+                {
+                    "controlType": 3,
+                    "emphasis": {"zoneEmphasis": 2},
+                    "position": {
+                        "zoneIndex": 1,
+                        "sectionIndex": 1,
+                        "controlIndex": 2,
+                        "sectionFactor": 12,
+                    },
+                    "webPartData": {
+                        "title": "Button",
+                        "properties": {"alignment": "Left"},
+                        "serverProcessedContent": {
+                            "htmlStrings": {},
+                            "imageSources": {},
+                            "links": {"linkUrl": "/sites/wins/action"},
+                            "searchablePlainTexts": {"label": "Open guide"},
+                        },
+                    },
+                },
+            ],
+        },
+        SITE,
+    )
+
+    text, button = projection.sections[0].web_parts
+    assert text.heading_level == 2
+    assert text.bold is True
+    assert text.text == "A useful result"
+    assert text.links == (("Read guide", f"{SITE}/guide"),)
+    assert text.styles == (("color", "#123456"), ("padding", "4px"))
+    assert button.buttons == (("Open guide", f"{SITE}/action"),)
+    assert projection.sections[0].zone_emphasis == "2"
+
+
+def test_n3_title_web_part_supplies_title_topic_and_banner() -> None:
+    payload = {
+        "title": "List item title",
+        "description": "Synthetic description",
+        "canvas": [],
+        "title_web_part": {
+            "controlType": 3,
+            "webPartData": {
+                "title": "Title",
+                "properties": {
+                    "title": "Web part title",
+                    "topicHeader": "Edition 1",
+                    "imageSource": "/sites/wins/banner.png",
+                    "alternativeText": "Synthetic banner",
+                },
+            },
+        },
+    }
+    projection = normalize_canvas_json(payload, SITE)
+
+    assert projection.title == "Web part title"
+    assert projection.topic == "Edition 1"
+    assert projection.banner_url == f"{SITE}/banner.png"
+    assert projection.banner_alt == "Synthetic banner"
+
+    class Artifacts:
+        payload_json = json.dumps(payload).encode()
+
+    assert project_expected(Artifacts(), SITE) == projection
+
+
+def test_layout_title_control_supplies_title_metadata() -> None:
+    projection = normalize_canvas_json(
+        {
+            "title": "List item title",
+            "description": "Synthetic description",
+            "canvas": [
+                {
+                    "controlType": 4,
+                    "innerHTML": "<p>Synthetic content</p>",
+                    "position": {"zoneIndex": 1, "sectionIndex": 1},
+                }
+            ],
+            "layout": json.dumps([
+                {
+                    "controlType": 3,
+                    "webPartData": {
+                        "title": "Title",
+                        "properties": {
+                            "title": "Title web part",
+                            "topicHeader": "Edition 1",
+                            "imageSource": "/sites/wins/banner.png",
+                            "alternativeText": "Synthetic banner",
+                        },
+                    },
+                    "position": {"zoneIndex": 0, "sectionIndex": 0},
+                }
+            ]),
+        },
+        SITE,
+    )
+    assert projection.title == "Title web part"
+    assert projection.topic == "Edition 1"
+    assert projection.banner_url == f"{SITE}/banner.png"
+
+
+def test_sharepoint_server_html_preserves_controls_and_layout_metadata() -> None:
+    text_data = {
+        "controlType": 4,
+        "position": {
+            "zoneIndex": 1,
+            "sectionIndex": 1,
+            "controlIndex": 1,
+            "sectionFactor": 12,
+        },
+    }
+    button_data = {
+        "controlType": 3,
+        "emphasis": {"zoneEmphasis": 2},
+        "position": {
+            "zoneIndex": 1,
+            "sectionIndex": 1,
+            "controlIndex": 2,
+            "sectionFactor": 12,
+        },
+    }
+    title_data = {
+        "properties": {
+            "title": "Title web part",
+            "topicHeader": "Edition 1",
+            "alternativeText": "Synthetic banner",
+        },
+        "serverProcessedContent": {
+            "imageSources": {"imageSource": "/sites/wins/banner.png"},
+        },
+    }
+    canvas = (
+        '<div data-sp-canvascontrol="true" '
+        f'data-sp-controldata="{escape(json.dumps({"controlType": 3, "position": {"zoneIndex": 0, "sectionIndex": 0}}), quote=True)}">'
+        f'<div data-sp-webpartdata="{escape(json.dumps(title_data), quote=True)}"></div>'
+        "</div>"
+        f'<div data-sp-canvascontrol="true" '
+        f'data-sp-controldata="{escape(json.dumps(text_data), quote=True)}">'
+        '<div data-sp-rte="true"><h2><strong>A useful</strong> result</h2>'
+        '<a href="/sites/wins/guide">Read guide</a></div></div>'
+        f'<div data-sp-canvascontrol="true" '
+        f'data-sp-controldata="{escape(json.dumps(button_data), quote=True)}">'
+        '<a data-sp-prop-name="linkUrl" href="/sites/wins/action">'
+        '<span data-sp-prop-name="label">Open guide</span></a></div>'
+    )
+    layout = (
+        '<div data-sp-canvascontrol="true" '
+        f'data-sp-controldata="{escape(json.dumps(title_data), quote=True)}"></div>'
+    )
+
+    projection = normalize_canvas_json(
+        {
+            "title": "List item title",
+            "description": "Synthetic description",
+            "canvas": canvas,
+            "layout": layout,
+        },
+        SITE,
+    )
+
+    text, button = projection.sections[1].web_parts
+    assert text.text == "A useful result"
+    assert text.links == (("Read guide", f"{SITE}/guide"),)
+    assert button.buttons == (("Open guide", f"{SITE}/action"),)
+    assert projection.sections[1].zone_emphasis == "2"
+    assert projection.title == "Title web part"
+    assert projection.topic == "Edition 1"
+    assert projection.banner_url == f"{SITE}/banner.png"
 
 
 def test_layout_webparts_supply_topic_and_banner_metadata() -> None:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.derive_relo_progress import derive, main
+from scripts.derive_relo_progress import _prd_gate_drift, derive, main
 
 
 def _write_ledger(path: Path, cards: list[dict[str, object]]) -> None:
@@ -116,6 +116,12 @@ def test_main_emits_machine_readable_json(tmp_path: Path, capsys) -> None:
         "open_children",
         "rvx_gate_rows",
     }
+
+
+def test_repository_prd_gate_rows_match_deriver_contract() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+
+    assert _prd_gate_drift(repo_root) == []
 
 
 def test_rvx_gate_rows_are_separate_from_relo_parent_counts(tmp_path: Path) -> None:

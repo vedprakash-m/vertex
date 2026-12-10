@@ -48,6 +48,17 @@ def evaluate_mg1(context: GateContext) -> GateResult:
         if isinstance(getattr(person, "display_name", None), str)
         and person.display_name.strip()
     )
+    resolved_by_id = {resolved.item.id for resolved in context.issue.items}
+    for group_id, item_id in getattr(context.issue.plan, "about_latest", {}).items():
+        if group_id not in group_ids:
+            diagnostics.append(
+                f"about_latest: group {group_id!r} does not exist."
+            )
+        if item_id not in resolved_by_id:
+            diagnostics.append(
+                f"about_latest: group {group_id!r} references unknown "
+                f"item {item_id!r}."
+            )
 
     for span in _authored_spans(context):
         text_without_placeholders = _PLACEHOLDER_RE.sub("", span.text)
@@ -202,9 +213,34 @@ def evaluate_mg6(context: GateContext) -> GateResult:
     diagnostics: list[str] = []
     edition = context.issue.edition
     sections_by_id = {section.id: section for section in edition.sections}
+    group_ids = {str(group.id) for group in edition.groups}
     counts = {section.id: 0 for section in edition.sections}
     for resolved in context.issue.items:
         section_id = resolved.placement.section_id
+        if section_id.startswith("about:"):
+            group_id = section_id.removeprefix("about:")
+            if group_id not in group_ids:
+                diagnostics.append(
+                    f"{resolved.item.id}: About placement group "
+                    f"{group_id!r} does not exist."
+                )
+                continue
+            if context.issue.plan.about_latest.get(group_id) != resolved.item.id:
+                diagnostics.append(
+                    f"{resolved.item.id}: About placement does not match "
+                    f"plan.about_latest[{group_id!r}]."
+                )
+            if _item_kind(resolved.item) != "update":
+                diagnostics.append(
+                    f"{resolved.item.id}: About-only placements require an update item."
+                )
+            if resolved.item.group != group_id:
+                diagnostics.append(
+                    f"{resolved.item.id}: About placement group {group_id!r} "
+                    f"does not match item group {resolved.item.group!r}."
+                )
+            _check_workstream_groups(resolved, edition.groups, diagnostics)
+            continue
         if section_id not in sections_by_id:
             diagnostics.append(f"{resolved.item.id}: placement section {section_id!r} does not exist.")
             continue

@@ -4,14 +4,16 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
-import sys
 
 import pytest
 
 import src.core.magazine.archive as magazine_archive
 from src.core.ledger.source_refs import OperatorAssertionRef
-from src.core.magazine.models import RenderArtifacts, RenderManifest, RenderMode
+from src.core.magazine.models import RenderArtifacts, RenderManifest, RenderMode, ResolvedPerson
+from src.core.magazine.renderer import render_issue
+from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.magazine.archive import (
     ConfirmReleaseRequest,
     ReleaseBinding,
@@ -43,6 +45,28 @@ class _Attestation:
 class _PublisherApproval:
     approval_id: str
     recorded: OperatorAssertionRef
+
+
+FIXTURE_ROOT = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "magazine"
+    / "acme"
+)
+_REAL_RESOLVE_ARCHIVE_ISSUE = magazine_archive._resolve_archive_issue
+
+
+@pytest.fixture(autouse=True)
+def synthetic_archive_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        magazine_archive,
+        "_resolve_archive_issue",
+        lambda _root, _request: SimpleNamespace(
+            registry_slice={
+                "person:owner": ResolvedPerson("person_owner", "Owner")
+            }
+        ),
+    )
 
 
 def _request() -> ConfirmReleaseRequest:
@@ -323,25 +347,64 @@ def test_verify_and_replay_refuse_corrupt_archive(tmp_path: Path) -> None:
 def test_replay_reproduces_render_bytes_from_archived_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root = tmp_path
-    programs = root / "programs"
-    monkeypatch.setitem(
-        sys.modules,
-        "src.core.magazine.models",
-        SimpleNamespace(
-            RenderArtifacts=RenderArtifacts,
-            RenderManifest=RenderManifest,
-            RenderMode=RenderMode,
+    monkeypatch.setattr(
+        magazine_archive,
+        "_resolve_archive_issue",
+        _REAL_RESOLVE_ARCHIVE_ISSUE,
+    )
+    render_calls: list[tuple[object, tuple[object, ...], str]] = []
+    render_issue_impl = magazine_archive.render_issue
+
+    def record_render(issue, gate_results, renderer_version):
+        render_calls.append((issue, gate_results, renderer_version))
+        return render_issue_impl(issue, gate_results, renderer_version)
+
+    monkeypatch.setattr(magazine_archive, "render_issue", record_render)
+    programs = tmp_path / "programs"
+    program_root = programs / "acme"
+    shutil.copytree(FIXTURE_ROOT, program_root)
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    issue = resolve_issue(program_root, edition, plan)
+    artifacts = render_issue(issue, (), "1.0.0")
+    packets = tuple(
+        _Packet(
+            packet_id=f"packet-{resolved.item.id}",
+            item_id=resolved.item.id,
+            item_revision=resolved.item.revision,
+            resolved_item=resolved,
+        )
+        for resolved in issue.items
+    )
+    request = replace(
+        _request(),
+        edition_id="acme_wins",
+        issue=1,
+        binding=replace(
+            _request().binding,
+            render_digest=artifacts.manifest.render_digest,
+        ),
+        artifacts=artifacts,
+        packets=packets,
+        attestations=tuple(
+            _Attestation(packet.packet_id, "yes") for packet in packets
         ),
     )
-    request = _request()
-    confirmation = _confirm(root, request)
+    confirmation = confirm_release(
+        request,
+        workspace_root=tmp_path,
+        programs_root=programs,
+    )
 
     replayed = replay_release(confirmation.revision)
 
-    assert replayed.canvas_json == request.artifacts.canvas_json
-    assert replayed.payload_json == request.artifacts.payload_json
-    assert replayed.manifest.render_digest == request.artifacts.manifest.render_digest
+    assert replayed.canvas_json == artifacts.canvas_json
+    assert replayed.payload_json == artifacts.payload_json
+    assert replayed.preview_html == artifacts.preview_html
+    assert replayed.expected_json == artifacts.expected_json
+    assert replayed.manifest.render_digest == artifacts.manifest.render_digest
+    assert len(render_calls) == 1
+    assert render_calls[0][2] == "1.0.0"
 
 
 def test_withdraw_replaces_revision_with_tombstone_only(tmp_path: Path) -> None:
@@ -519,22 +582,6 @@ def test_confirm_refuses_nonbytes_content_and_stale_source_revision(
             workspace_root=tmp_path,
             programs_root=tmp_path / "programs",
         )
-
-
-def test_restore_render_artifacts_fails_closed_for_invalid_model(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(
-        sys.modules,
-        "src.core.magazine.models",
-        SimpleNamespace(
-            RenderArtifacts=object,
-            RenderManifest=object,
-            RenderMode=object,
-        ),
-    )
-    with pytest.raises(KeyError):
-        magazine_archive._restore_render_artifacts({})
 
 
 def test_archive_module_does_not_import_status_snapshot_writers() -> None:

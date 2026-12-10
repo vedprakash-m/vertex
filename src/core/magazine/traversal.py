@@ -211,11 +211,12 @@ def iter_text_spans(
             f"groups.{group.id}.public_goal",
             group.public_goal,
         )
-        yield _span(
-            TextOrigin.AUTHORED,
-            f"groups.{group.id}.link.label",
-            group.link.label,
-        )
+        if group.link is not None:
+            yield _span(
+                TextOrigin.AUTHORED,
+                f"groups.{group.id}.link.label",
+                group.link.label,
+            )
     for group_id, label in issue.plan.scope_labels.items():
         yield _span(TextOrigin.AUTHORED, f"scope_labels.{group_id}", label)
 

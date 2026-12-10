@@ -86,13 +86,14 @@ class StaticLine:
     section: str
     label: str
     text: str
-    url: str
+    url: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class ActionLink:
     label: str
     url: str
+    text_decoration: str | None = "none"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +104,7 @@ class GroupConfig:
     workstream_ids: tuple[str, ...]
     public_goal: str
     people: tuple[tuple[str, ...], ...]
-    link: ActionLink
+    link: ActionLink | None
     in_scope_bar: bool
 
 
@@ -112,6 +113,9 @@ class PaletteConfig:
     accent: str
     groups: Mapping[str, str]
     status_tones: Mapping[str, tuple[str, str]]
+    text_primary: str | None
+    text_secondary: str | None
+    surface: str | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterator, Mapping
 import yaml
+from src.core.exceptions import ConfigError
 from src.core.ledger.source_refs import (ADOWorkItemRef, KustoQueryRef,
     OperatorAssertionRef, source_ref_from_dict, source_ref_to_dict,
     validate_typed_source_ref)
@@ -102,7 +103,14 @@ def _link(payload: object, name: str) -> ActionLink:
     url = _str(raw.get("url"), f"{name}.url")
     if not url.startswith("https://"):
         raise ValueError(f"{name}.url must use https.")
-    return ActionLink(label=_str(raw.get("label"), f"{name}.label"), url=url)
+    decoration = raw.get("text_decoration", "none")
+    if decoration is not None and decoration != "none":
+        raise ValueError(f"{name}.text_decoration must be none or null.")
+    return ActionLink(
+        label=_str(raw.get("label"), f"{name}.label"),
+        url=url,
+        text_decoration=decoration,
+    )
 def _optional_link(payload: object, name: str) -> ActionLink | None: return None if payload is None else _link(payload, name)
 def _parse_section(raw_value: object, index: int) -> SectionConfig:
     raw = _mapping(raw_value, f"sections[{index}]")
@@ -152,7 +160,7 @@ def _group(value: object) -> GroupConfig:
         _str(raw.get("public_goal"), "group.public_goal"),
         tuple(_strings(group, "people group") for group in
               _list(raw.get("people"), "group.people")),
-        _link(raw.get("link"), "group.link"),
+        _optional_link(raw.get("link"), "group.link"),
         _bool(raw.get("in_scope_bar"), "group.in_scope_bar"),
     )
 def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
@@ -180,6 +188,15 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         accent=_str(palette_raw.get("accent"), "palette.accent"),
         groups=_string_map(palette_raw.get("groups"), "palette.groups"),
         status_tones=tones,
+        text_primary=_optional_str(
+            palette_raw.get("text_primary"), "palette.text_primary"
+        ),
+        text_secondary=_optional_str(
+            palette_raw.get("text_secondary"), "palette.text_secondary"
+        ),
+        surface=_optional_str(
+            palette_raw.get("surface"), "palette.surface"
+        ),
     )
     sections = tuple(
         _parse_section(section, index)
@@ -213,7 +230,7 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
             _str(line.get("section"), "static line section"),
             _str(line.get("label"), "static line label"),
             _str(line.get("text"), "static line text"),
-            _str(line.get("url"), "static line url"))
+            _optional_str(line.get("url"), "static line url"))
             for line in map(lambda value: _mapping(value, "static line"),
                             _list(raw.get("static_lines") or [], "static_lines"))),
         _str(raw.get("about_intro"), "about_intro"), groups,
@@ -448,7 +465,10 @@ def _resolve_person(ref: str, *, entities: tuple[CanonicalEntity, ...],
     display_name = display_names.get(entity.entity_id)
     if display_name is None:
         raise ValueError(f"Resolved person has no display name: {ref!r}.")
-    return ResolvedPerson(entity.entity_id, display_name)
+    rendered_name = re.sub(r"\s+\([^()]+\)\s*$", "", display_name).strip()
+    if not rendered_name:
+        raise ValueError(f"Resolved person has no renderable display name: {ref!r}.")
+    return ResolvedPerson(entity.entity_id, rendered_name)
 def _walk_strings(value: object) -> Iterator[str]:
     if isinstance(value, str): yield value
     elif is_dataclass(value):
@@ -537,17 +557,61 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
     for ref in group_refs | set(_person_refs(edition)):
         person = resolve(ref)
         registry[ref] = registry[person.entity_id] = person
-    resolved_items = [
-        replace(item, issue_references=dict(registry)) for item in resolved_items
-    ]
     placed_ids = {resolved.item.id for resolved in resolved_items}
     for group_id, latest_item in plan.about_latest.items():
         if group_id not in groups:
             raise ValueError(f"about_latest references unknown group {group_id!r}.")
         if latest_item not in placed_ids:
-            raise ValueError(f"about_latest references unplaced item {latest_item!r}.")
+            try:
+                item = load_item(program_root, latest_item)
+            except ConfigError as error:
+                raise ValueError(
+                    f"about_latest references unplaced item {latest_item!r}."
+                ) from error
+            if item.program_id != edition.program_id:
+                raise ValueError(
+                    f"Item {item.id} program_id does not match "
+                    f"{edition.program_id!r}."
+                )
+            if item.group != group_id:
+                raise ValueError(
+                    f"about_latest item {item.id!r} belongs to "
+                    f"{item.group!r}, not {group_id!r}."
+                )
+            if not isinstance(item, UpdateItem):
+                raise ValueError(
+                    f"about_latest-only item {item.id!r} must be an update."
+                )
+            owner = resolve(item.owner)
+            registry[item.owner] = registry[owner.entity_id] = owner
+            refs = _person_refs(item)
+            references = {
+                f"{{{{{ref}}}}}": resolve(ref).display_name for ref in refs
+            }
+            references[f"{{{{{item.owner}}}}}"] = owner.display_name
+            for ref in refs:
+                person = resolve(ref)
+                registry[ref] = registry[person.entity_id] = person
+            resolved_items.append(ResolvedItem(
+                item,
+                Placement(f"about:{group_id}", plan.issue),
+                owner,
+                None,
+                None,
+                references,
+            ))
+            placed_ids.add(item.id)
+    resolved_items = [
+        replace(item, issue_references=dict(registry)) for item in resolved_items
+    ]
     return ResolvedIssue(edition, plan, tuple(resolved_items), registry)
-def _link_payload(link: ActionLink | None) -> dict[str, Any] | None: return None if link is None else {"label": link.label, "url": link.url}
+def _link_payload(link: ActionLink | None) -> dict[str, Any] | None:
+    if link is None:
+        return None
+    payload: dict[str, Any] = {"label": link.label, "url": link.url}
+    if link.text_decoration != "none":
+        payload["text_decoration"] = link.text_decoration
+    return payload
 def _fact_payload(fact: ItemFact) -> dict[str, Any]:
     return {
         "id": fact.id, "display": fact.display,
