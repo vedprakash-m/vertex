@@ -272,6 +272,49 @@ def test_config_migrate_refuses_newer_minor_before_program_write(monkeypatch, tm
     assert edition_doc["schema_version"] == "2.1"
 
 
+def test_config_migrate_refuses_edition_with_mismatched_major_version(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_program(tmp_path)
+    _seed_edition_and_contracts(programs_root, edition_schema_version="1.0", readiness_schema_version="1.2")
+    monkeypatch.setattr("src.commands.config.PROGRAMS_ROOT", programs_root)
+
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "src.commands.config.run_onboard_migrate_v3",
+        lambda edition_name, reports_root=None: calls.append(edition_name),
+    )
+
+    result = runner.invoke(app, ["config", "migrate", "--edition", "acme_weekly"])
+
+    assert result.exit_code == 2
+    assert "does not match expected major 2.x" in result.stderr
+    assert calls == []
+    edition_doc = yaml.safe_load((programs_root.parent / "editions" / "acme_weekly.yaml").read_text(encoding="utf-8"))
+    assert edition_doc["schema_version"] == "1.0"
+
+
+def test_config_migrate_refuses_when_program_migration_leaves_edition_newer(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_program(tmp_path)
+    _seed_edition_and_contracts(programs_root, edition_schema_version="2.0", readiness_schema_version="1.0")
+    monkeypatch.setattr("src.commands.config.PROGRAMS_ROOT", programs_root)
+
+    calls: list[str] = []
+
+    def _migration_bumps_edition(edition_name: str, reports_root: Path | None = None) -> None:
+        calls.append(edition_name)
+        edition_path = programs_root.parent / "editions" / "acme_weekly.yaml"
+        edition_doc = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+        edition_doc["schema_version"] = "2.1"
+        edition_path.write_text(yaml.safe_dump(edition_doc, sort_keys=False), encoding="utf-8")
+
+    monkeypatch.setattr("src.commands.config.run_onboard_migrate_v3", _migration_bumps_edition)
+
+    result = runner.invoke(app, ["config", "migrate", "--edition", "acme_weekly"])
+
+    assert result.exit_code == 2
+    assert "newer than the supported baseline 2.0" in result.stderr
+    assert calls == ["acme_weekly"]
+
+
 def _seed_program(tmp_path: Path) -> Path:
     programs_root = tmp_path / "programs"
     program_dir = programs_root / "acme"

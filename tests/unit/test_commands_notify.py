@@ -5,12 +5,16 @@ import json
 import shutil
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from typer.testing import CliRunner
 import yaml
 
 from cli import app
-from src.core.models import NotificationRecord, RiskLevel, WorkItem
+from src.commands import notify as notify_module
+from src.core.exceptions import ConfigError
+from src.core.models import NotificationRecord, NotifyPreview, RiskLevel, WorkItem
 from src.core.notification_state_store import load_latest_notification_state
 from tests.support.report_test_setup import reset_overrides_to_seed_state, stage_v2_report_workspace
 
@@ -280,3 +284,95 @@ def _set_notify_webhook_url(programs_root: Path, *, webhook_url: str) -> None:
     assert isinstance(m365_block, dict)
     m365_block["teams_incoming_webhook_url"] = webhook_url
     program_path.write_text(yaml.safe_dump(program_document, sort_keys=False), encoding="utf-8")
+
+
+_GENERATED_AT = datetime(2026, 5, 1, 18, 0, tzinfo=timezone.utc)
+_PREVIEW = NotifyPreview(
+    to=("dri@example.com",),
+    cc=(),
+    subject="Weekly status",
+    html_body="<p>Status</p>",
+    md_body="Status",
+    attachments=(),
+)
+
+
+def _editorial_bundle_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _raise(*args: object, **kwargs: object) -> None:
+        raise ConfigError("editorial rules unreadable")
+
+    monkeypatch.setattr("src.commands.notify.load_bundle", _raise)
+
+
+def test_notify_eml_writer_fails_closed_without_editorial_bundle(monkeypatch, tmp_path: Path) -> None:
+    _editorial_bundle_unavailable(monkeypatch)
+
+    with pytest.raises(ConfigError, match="editorial rules are unavailable"):
+        notify_module.write_notify_preview_emls(
+            edition_name="acme_weekly",
+            issue_number=3,
+            previews=(_PREVIEW,),
+            programs_root=tmp_path / "programs",
+            generated_at=_GENERATED_AT,
+        )
+    assert list(tmp_path.rglob("*.eml")) == []
+
+
+def test_decision_ask_nudge_writer_fails_closed_without_editorial_bundle(monkeypatch, tmp_path: Path) -> None:
+    _editorial_bundle_unavailable(monkeypatch)
+    ask = SimpleNamespace(edition_id="acme_weekly", issue_number=3, id="ask-1")
+
+    with pytest.raises(ConfigError, match="editorial rules are unavailable"):
+        notify_module.write_decision_ask_nudge_emls(
+            ask=ask,
+            previews=(_PREVIEW,),
+            programs_root=tmp_path / "programs",
+            generated_at=_GENERATED_AT,
+        )
+    assert list(tmp_path.rglob("*.eml")) == []
+
+
+def test_adaptive_card_writers_fail_closed_without_editorial_bundle(monkeypatch, tmp_path: Path) -> None:
+    _editorial_bundle_unavailable(monkeypatch)
+    card_kwargs = {
+        "edition_name": "acme_weekly",
+        "issue_number": 3,
+        "dri_summaries": (),
+        "items": (),
+        "item_urls": {},
+        "programs_root": tmp_path / "programs",
+    }
+
+    with pytest.raises(ConfigError, match="editorial rules are unavailable"):
+        notify_module.write_notify_preview_adaptive_cards(**card_kwargs)
+    with pytest.raises(ConfigError, match="editorial rules are unavailable"):
+        notify_module.send_notify_preview_adaptive_cards(**card_kwargs, sender=lambda *args: None)
+    assert list(tmp_path.rglob("*.json")) == []
+
+
+def test_teams_card_sender_blocks_banned_terms_before_dispatch(monkeypatch) -> None:
+    dispatched: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "src.commands.notify.dispatch_teams_card_via_outbox", lambda payload: dispatched.append(payload),
+    )
+    sender = notify_module._build_notify_teams_sender("https://example.test/hook")
+
+    with pytest.raises(ConfigError, match="unlock"):
+        sender("dri@example.com", "We unlock the roadmap", {"title": "Status"})
+    assert dispatched == []
+
+
+def test_teams_card_sender_dispatches_clean_card_and_records_success(monkeypatch) -> None:
+    dispatched: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "src.commands.notify.dispatch_teams_card_via_outbox", lambda payload: dispatched.append(payload),
+    )
+    sender = notify_module._build_notify_teams_sender("https://example.test/hook")
+    payload = {"title": "Status"}
+
+    record = sender("dri@example.com", "Weekly status", payload)
+
+    assert dispatched == [payload]
+    assert record.channel == "teams"
+    assert record.success is True
+

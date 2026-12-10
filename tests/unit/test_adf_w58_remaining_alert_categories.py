@@ -207,3 +207,28 @@ def test_duplicate_state_path_alert_does_not_fire_when_unambiguous(tmp_path: Pat
     result = evaluate_state_authority_gate("samplealpha", programs_root=programs_root, db_root=db_root)
     assert result.passed is True
     assert read_alerts("samplealpha", programs_root=programs_root) == ()
+
+
+def test_source_health_alert_emission_continues_past_a_failed_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.commands import confirm as confirm_module
+    from src.commands.confirm_stages.facade_support import emit_source_health_alerts_best_effort
+    from src.core.quality_gates import QualityGateReport
+    from src.core.quality_gates.models import GateEvaluation
+
+    attempted: list[str] = []
+
+    def _alert_store_locked_for_first_gate(**kwargs: object) -> None:
+        attempted.append(str(kwargs["entity_id"]))
+        if kwargs["entity_id"] == "samplealpha_weekly:QG-SG-01":
+            raise OSError("alert store locked")
+
+    monkeypatch.setattr(confirm_module, "append_or_suppress_alert", _alert_store_locked_for_first_gate)
+    report = QualityGateReport(results=(
+        GateEvaluation(gate_id="QG-SG-01", passed=False, message="transcript unhealthy", exit_code=1),
+        GateEvaluation(gate_id="QG-SG-02", passed=False, message="deck unhealthy", exit_code=1),
+    ))
+
+    emit_source_health_alerts_best_effort(report, program_id="samplealpha", edition_name="samplealpha_weekly", programs_root=tmp_path)
+
+    assert attempted == ["samplealpha_weekly:QG-SG-01", "samplealpha_weekly:QG-SG-02"]
+
