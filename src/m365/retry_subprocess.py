@@ -95,7 +95,7 @@ def retry_subprocess_call(
                 if last_result is not None:
                     return last_result
                 raise subprocess.TimeoutExpired(args, max(0.0, deadline_timeout or 0.0))
-            attempt_kwargs = {**kwargs, "timeout": max(1.0, remaining)}
+            attempt_kwargs = {**kwargs, "timeout": remaining}
         try:
             result = runner(*args, **attempt_kwargs)
         except subprocess.TimeoutExpired as exc:

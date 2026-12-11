@@ -4,9 +4,11 @@ import json
 import subprocess
 import threading
 import time
+from datetime import timedelta
 
 import pytest
 
+from src.core.circuit_breaker import CircuitBreaker, CircuitBreakerState
 from src.m365.agency_bridge import (
     AgencyBridge,
     AgencyCapabilities,
@@ -322,9 +324,8 @@ def test_ask_workiq_provider_error_does_not_open_mcp_circuit() -> None:
         has_workiq_cli=True,
     )
     provider_error = {
-        "error": {
-            "message": "provider quota exhausted",
-        }
+        "isError": True,
+        "response": "provider quota exhausted",
     }
     bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
         lambda **kwargs: provider_error
@@ -344,9 +345,8 @@ def test_invoke_workiq_alias_classifies_provider_error() -> None:
     bridge = AgencyBridge()
     bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
         lambda **kwargs: {
-            "error": {
-                "message": "Provider denied request",
-            }
+            "isError": True,
+            "response": "Provider denied request",
         }
     )
 
@@ -359,7 +359,7 @@ def test_invoke_workiq_alias_classifies_provider_error() -> None:
     assert bridge.workiq_mcp_circuit_open() is False
 
 
-def test_invoke_stdio_preserves_jsonrpc_provider_error(
+def test_invoke_stdio_preserves_jsonrpc_transport_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _Pipe:
@@ -406,7 +406,7 @@ def test_invoke_stdio_preserves_jsonrpc_provider_error(
             {
                 "jsonrpc": "2.0",
                 "id": 2,
-                "error": {"message": "provider rejected request"},
+                "error": {"code": -32603, "message": "server unavailable"},
             }
         ],
     )
@@ -416,7 +416,35 @@ def test_invoke_stdio_preserves_jsonrpc_provider_error(
         tool="ask_work_iq",
         args={"question": "status"},
         timeout=5,
-    ) == {"error": {"message": "provider rejected request"}}
+    ) == {"error": {"code": -32603, "message": "server unavailable"}}
+
+
+def test_ask_workiq_jsonrpc_error_falls_back_to_cli_and_opens_circuit() -> None:
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge._invoke_stdio_mcp_tool = lambda **kwargs: {  # type: ignore[method-assign]
+        "error": {
+            "code": -32603,
+            "message": "server unavailable",
+        }
+    }
+    bridge.inspect_workiq = lambda *_args, **_kwargs: WorkIQCommandResult(  # type: ignore[method-assign]
+        executable="workiq",
+        returncode=0,
+        stdout='{"isError":false,"response":"CLI fallback"}',
+        stderr="",
+    )
+
+    assert bridge.ask_workiq("status") == {
+        "isError": False,
+        "response": "CLI fallback",
+    }
+    assert bridge.workiq_mcp_circuit_open() is True
+    assert bridge.workiq_provider_failure_terminal() is False
 
 
 def test_ask_workiq_mcp_is_error_payload_does_not_open_circuit() -> None:
@@ -530,6 +558,138 @@ def test_ask_workiq_records_cli_fallback_error(
     assert bridge.last_mcp_error() == "CLI timed out"
 
 
+def test_ask_workiq_treats_cli_is_error_as_terminal_provider_failure() -> None:
+    class _Breaker:
+        def __init__(self) -> None:
+            self.failures = 0
+            self.successes = 0
+
+        def should_allow_request(self, *, now=None):
+            del now
+            return True, False
+
+        def get_state(self):
+            raise AssertionError("breaker remains closed")
+
+        def record_success(self, *, is_probe=False, now=None):
+            del is_probe, now
+            self.successes += 1
+
+        def record_failure(self, *, error=None, is_probe=False, now=None):
+            del error, is_probe, now
+            self.failures += 1
+
+    breaker = _Breaker()
+    bridge = AgencyBridge(
+        clock=lambda: 100.0,
+        workiq_breaker=breaker,
+    )
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq_cli=True,
+    )
+    bridge.inspect_workiq = lambda *_args, **_kwargs: WorkIQCommandResult(  # type: ignore[method-assign]
+        executable="workiq",
+        returncode=0,
+        stdout='{"isError":true,"response":"provider quota exhausted"}',
+        stderr="",
+    )
+
+    assert bridge.ask_workiq("quota") is None
+    assert bridge.workiq_provider_failure_terminal() is True
+    assert bridge.last_mcp_error() == "WorkIQ CLI returned a provider error."
+    assert breaker.failures == 0
+
+
+@pytest.mark.parametrize("transport", ["mcp", "cli"])
+def test_ask_workiq_provider_error_resolves_half_open_breaker(
+    transport: str,
+) -> None:
+    class _Breaker:
+        def __init__(self) -> None:
+            self.successes: list[bool] = []
+
+        def should_allow_request(self, *, now=None):
+            del now
+            return True, True
+
+        def get_state(self):
+            raise AssertionError("probe is allowed")
+
+        def record_success(self, *, is_probe=False, now=None):
+            del now
+            self.successes.append(is_probe)
+
+        def record_failure(self, *, error=None, is_probe=False, now=None):
+            raise AssertionError(
+                f"provider response recorded as failure: {error=}, {is_probe=}, {now=}"
+            )
+
+    breaker = _Breaker()
+    bridge = AgencyBridge(clock=lambda: 100.0, workiq_breaker=breaker)
+    if transport == "mcp":
+        bridge._capabilities_cache = AgencyCapabilities(
+            available=True,
+            has_workiq=True,
+        )
+        bridge._invoke_stdio_mcp_tool = lambda **kwargs: {  # type: ignore[method-assign]
+            "isError": True,
+            "response": "Access denied. Delegated scope is required.",
+        }
+        allow_cli_fallback = False
+    else:
+        bridge._capabilities_cache = AgencyCapabilities(has_workiq_cli=True)
+        bridge.inspect_workiq = lambda *_args, **_kwargs: WorkIQCommandResult(  # type: ignore[method-assign]
+            executable="workiq",
+            returncode=0,
+            stdout='{"isError":true,"response":"provider quota exhausted"}',
+            stderr="",
+        )
+        allow_cli_fallback = True
+
+    assert bridge.ask_workiq(
+        "quota",
+        allow_cli_fallback=allow_cli_fallback,
+    ) is None
+    assert bridge.workiq_provider_failure_terminal() is True
+    assert breaker.successes == [True]
+
+
+def test_ask_workiq_open_breaker_skips_mcp_and_uses_cli(
+    tmp_path,
+) -> None:
+    breaker = CircuitBreaker(
+        state_path=tmp_path / "breaker.json",
+        failure_threshold=1,
+        recovery_timeout=timedelta(hours=4),
+    )
+    breaker.record_failure()
+    bridge = AgencyBridge(
+        clock=lambda: 100.0,
+        workiq_breaker=breaker,
+    )
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge._invoke_stdio_mcp_tool = lambda **kwargs: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("open breaker must skip MCP")
+    )
+    bridge.inspect_workiq = lambda *_args, **_kwargs: WorkIQCommandResult(  # type: ignore[method-assign]
+        executable="workiq",
+        returncode=0,
+        stdout='{"isError":false,"response":"CLI fallback"}',
+        stderr="",
+    )
+
+    assert bridge.ask_workiq("status") == {
+        "isError": False,
+        "response": "CLI fallback",
+    }
+    assert breaker.get_state().state == CircuitBreakerState.CLOSED
+
+
 def test_ask_workiq_surfaces_mcp_access_denied_without_cli_fallback() -> None:
     bridge = AgencyBridge(
         runner=lambda command, **kwargs: _completed_process(
@@ -538,7 +698,8 @@ def test_ask_workiq_surfaces_mcp_access_denied_without_cli_fallback() -> None:
     )
     bridge._capabilities_cache = AgencyCapabilities(available=True, has_workiq=True)
     bridge.invoke_mcp_tool = lambda server, tool, args, timeout_seconds=None: {  # type: ignore[method-assign]
-        "error": "Access denied. Delegated M365 scope is required."
+        "isError": True,
+        "response": "Access denied. Delegated M365 scope is required.",
     }
     bridge._resolve_workiq_executable = lambda: (_ for _ in ()).throw(  # type: ignore[method-assign]
         AssertionError("access denial must not fall through to an unrelated CLI attempt")
@@ -554,7 +715,10 @@ def test_ask_workiq_does_not_cli_fallback_after_mcp_access_denied() -> None:
     bridge = AgencyBridge()
     bridge._capabilities_cache = AgencyCapabilities(available=True, has_workiq=True)
     bridge.invoke_mcp_tool = lambda server, tool, args, timeout_seconds=None: (  # type: ignore[method-assign]
-        {"error": "Access denied. Delegated M365 scope is required."}
+        {
+            "isError": True,
+            "response": "Access denied. Delegated M365 scope is required.",
+        }
     )
     bridge._resolve_workiq_executable = lambda: (_ for _ in ()).throw(  # type: ignore[method-assign]
         AssertionError("terminal MCP access denial must not run unrelated CLI fallback")
@@ -613,6 +777,44 @@ def test_ask_workiq_accepts_timeout_override() -> None:
         "timeout": 17,
         "shell": False,
     }
+
+
+@pytest.mark.parametrize("transport", ["mcp", "cli"])
+def test_ask_workiq_preserves_fractional_transport_deadline(
+    transport: str,
+) -> None:
+    observed: list[float] = []
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    if transport == "mcp":
+        bridge._capabilities_cache = AgencyCapabilities(
+            available=True,
+            has_workiq=True,
+        )
+
+        def _invoke(
+            server, tool, args, timeout_seconds=None
+        ):
+            del server, tool, args
+            observed.append(float(timeout_seconds))
+            return {"response": "answer"}
+
+        bridge.invoke_mcp_tool = _invoke  # type: ignore[method-assign]
+    else:
+        bridge._capabilities_cache = AgencyCapabilities(has_workiq_cli=True)
+
+        def _inspect(*_args, **kwargs):
+            observed.append(float(kwargs["timeout_seconds"]))
+            return WorkIQCommandResult(
+                executable="workiq",
+                returncode=0,
+                stdout='{"isError":false,"response":"answer"}',
+                stderr="",
+            )
+
+        bridge.inspect_workiq = _inspect  # type: ignore[method-assign]
+
+    assert bridge.ask_workiq("status", timeout_seconds=0.25) is not None
+    assert observed == [0.25]
 
 
 def test_inspect_workiq_returns_raw_process_details() -> None:
@@ -1223,7 +1425,10 @@ def test_read_stream_bounded_handles_reader_error() -> None:
 def test_invoke_mcp_tool_classifies_workiq_provider_error() -> None:
     bridge = AgencyBridge()
     bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
-        lambda **kwargs: {"error": "Access denied. Delegated scope is required."}
+        lambda **kwargs: {
+            "isError": True,
+            "response": "Access denied. Delegated scope is required.",
+        }
     )
 
     result = bridge.invoke_mcp_tool(

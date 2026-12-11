@@ -174,7 +174,7 @@ def test_retries_share_one_subprocess_timeout_budget(
     )
 
     assert result.returncode == 0
-    assert attempt_timeouts == [2.0, 1.0]
+    assert attempt_timeouts == [2.0, 0.75]
 
 
 def test_retry_stops_when_subprocess_deadline_is_exhausted(
@@ -204,6 +204,19 @@ def test_retry_stops_when_subprocess_deadline_is_exhausted(
             sleep_func=lambda _: None,
             clock=lambda: clock,
         )
+
+
+def test_retry_preserves_fractional_subprocess_deadline() -> None:
+    runner = mock.Mock(return_value=_ok_result())
+
+    assert retry_subprocess_call(
+        runner,
+        [],
+        timeout=0.25,
+        clock=lambda: 100.0,
+    ).returncode == 0
+
+    assert runner.call_args.kwargs["timeout"] == 0.25
 
 
 def test_retry_returns_last_failure_when_backoff_exhausts_deadline(

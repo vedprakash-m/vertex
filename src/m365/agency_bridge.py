@@ -150,7 +150,7 @@ class AgencyBridge:
                 remaining = deadline - self._clock()
                 if remaining <= 0:
                     raise TimeoutError("Agency probe deadline exhausted.")
-                version_timeout = min(version_timeout, max(1.0, remaining))
+                version_timeout = min(version_timeout, remaining)
             result = self._run(
                 [self._executable, "--version"],
                 timeout=version_timeout,
@@ -164,7 +164,7 @@ class AgencyBridge:
                 remaining = deadline - self._clock()
                 if remaining <= 0:
                     raise TimeoutError("Agency probe deadline exhausted.")
-                inventory_timeout = min(inventory_timeout, max(1.0, remaining))
+                inventory_timeout = min(inventory_timeout, remaining)
             mcp_result = self._run(
                 [self._executable, "mcp", "list"],
                 timeout=inventory_timeout,
@@ -255,9 +255,12 @@ class AgencyBridge:
 
         self._last_mcp_error = None
         breaker_probe = False
+        breaker_request_allowed = True
         if self._workiq_breaker is not None:
-            allow_request, breaker_probe = self._workiq_breaker.should_allow_request()
-            if not allow_request:
+            breaker_request_allowed, breaker_probe = (
+                self._workiq_breaker.should_allow_request()
+            )
+            if not breaker_request_allowed:
                 snapshot = self._workiq_breaker.get_state()
                 opened_at = snapshot.last_opened_at.isoformat() if snapshot.last_opened_at is not None else "unknown"
                 self._last_mcp_error = (
@@ -265,7 +268,6 @@ class AgencyBridge:
                     f"last_opened_at={opened_at}; "
                     "retry after the recovery timeout or reset the breaker state."
                 )
-                return None
         timeout = self.WORKIQ_TIMEOUT if timeout_seconds is None or timeout_seconds <= 0 else timeout_seconds
         deadline = self._clock() + timeout
         # The MCP attempt gets its own short budget (capped at the caller's timeout, in
@@ -284,6 +286,7 @@ class AgencyBridge:
             capabilities.available
             and capabilities.has_workiq
             and not self._workiq_mcp_circuit_open
+            and breaker_request_allowed
         ):
             mcp_timeout_remaining = deadline - self._clock()
             if mcp_timeout_remaining <= 0:
@@ -295,24 +298,25 @@ class AgencyBridge:
                     {"question": question},
                     timeout_seconds=min(
                         self.MCP_ASK_WORKIQ_TIMEOUT,
-                        max(1.0, mcp_timeout_remaining),
+                        mcp_timeout_remaining,
                     ),
                 )
             if payload is not None:
                 provider_error = self._workiq_provider_error(payload)
                 if provider_error is not None:
                     self._last_mcp_error = provider_error
+                    self._last_mcp_failure_kind = "provider"
                     if self._workiq_breaker is not None:
-                        self._workiq_breaker.record_failure(
-                            error=provider_error, is_probe=breaker_probe
-                        )
+                        self._workiq_breaker.record_success(is_probe=breaker_probe)
                     return None
                 if self._workiq_breaker is not None:
                     self._workiq_breaker.record_success(is_probe=breaker_probe)
                 return payload
-            if self._last_mcp_error and "access denied" in self._last_mcp_error.casefold():
-                return None
             if self._last_mcp_failure_kind == "provider":
+                if self._workiq_breaker is not None:
+                    self._workiq_breaker.record_success(is_probe=breaker_probe)
+                return None
+            if self._last_mcp_error and "access denied" in self._last_mcp_error.casefold():
                 return None
 
         if allow_cli_fallback:
@@ -322,7 +326,7 @@ class AgencyBridge:
             else:
                 result = self.inspect_workiq(
                     question,
-                    timeout_seconds=max(1.0, remaining_seconds),
+                    timeout_seconds=remaining_seconds,
                 )
                 if result.error is not None:
                     self._last_mcp_error = result.error
@@ -351,7 +355,10 @@ class AgencyBridge:
                                 self._last_mcp_error = "WorkIQ CLI returned invalid JSON."
                         else:
                             if isinstance(decoded, dict) and decoded.get("isError") is True:
-                                self._last_mcp_error = "WorkIQ CLI returned a provider error."
+                                self._last_mcp_error = (
+                                    "WorkIQ CLI returned a provider error."
+                                )
+                                self._last_mcp_failure_kind = "provider"
                             elif (
                                 not isinstance(decoded, dict)
                                 or decoded.get("isError") is not False
@@ -363,13 +370,21 @@ class AgencyBridge:
                                 self._last_mcp_error = "WorkIQ CLI requires EULA acceptance (`workiq accept-eula`)."
                             else:
                                 self._last_mcp_error = None
-                                if self._workiq_breaker is not None:
+                                if self._workiq_breaker is not None and (
+                                    breaker_request_allowed or allow_cli_fallback
+                                ):
                                     self._workiq_breaker.record_success(is_probe=breaker_probe)
                                 return decoded
                     log.warning("WorkIQ query failed: %s", self._last_mcp_error)
 
         if self._workiq_breaker is not None:
-            self._workiq_breaker.record_failure(error=self._last_mcp_error, is_probe=breaker_probe)
+            if self._last_mcp_failure_kind == "provider":
+                self._workiq_breaker.record_success(is_probe=breaker_probe)
+            elif breaker_request_allowed:
+                self._workiq_breaker.record_failure(
+                    error=self._last_mcp_error,
+                    is_probe=breaker_probe,
+                )
         return None
 
     @staticmethod
@@ -381,13 +396,6 @@ class AgencyBridge:
             if isinstance(response, str) and response.strip():
                 return response.strip()
             return "WorkIQ provider returned an MCP error."
-        error = payload.get("error")
-        if isinstance(error, str) and error.strip():
-            return error.strip()
-        if isinstance(error, dict):
-            message = error.get("message")
-            if isinstance(message, str) and message.strip():
-                return message.strip()
         return None
 
     def inspect_workiq(self, question: str, *, timeout_seconds: float | None = None) -> WorkIQCommandResult:
@@ -460,6 +468,15 @@ class AgencyBridge:
                 self._last_mcp_error = provider_error
                 self._last_mcp_failure_kind = "provider"
                 return None
+            if canonical_server == "workiq" and self._workiq_transport_error(
+                result
+            ):
+                self._last_mcp_error = (
+                    "WorkIQ MCP transport returned a protocol error."
+                )
+                self._last_mcp_failure_kind = "transport"
+                self._open_workiq_mcp_circuit()
+                return None
             if result is None and canonical_server == "workiq":
                 self._last_mcp_failure_kind = "transport"
                 self._open_workiq_mcp_circuit()
@@ -473,6 +490,10 @@ class AgencyBridge:
                 self._open_workiq_mcp_circuit()
             log.warning("MCP tool %s/%s failed: %s", canonical_server, tool, exc)
             return None
+
+    @staticmethod
+    def _workiq_transport_error(payload: object) -> bool:
+        return isinstance(payload, dict) and payload.get("error") is not None
 
     def last_mcp_error(self) -> str | None:
         return self._last_mcp_error

@@ -186,6 +186,29 @@ def test_deadline_bound_bridge_rejects_subsecond_and_exhausted_calls() -> None:
     )
 
 
+def test_deadline_bound_bridge_preserves_float_subsecond_budget() -> None:
+    class _Bridge:
+        def ask_workiq(
+            self,
+            question: str,
+            *,
+            timeout_seconds: float | None = None,
+        ):
+            return question, timeout_seconds
+
+    bounded = DeadlineBoundWorkIQBridge(
+        _Bridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=1,
+            started_at=0.0,
+            clock=lambda: 0.5,
+        ),
+    )
+
+    assert bounded.ask_workiq("subsecond") == ("subsecond", 0.5)
+
+
 def test_deadline_bound_probe_ceils_subsecond_budget() -> None:
     observed_timeouts: list[int] = []
 

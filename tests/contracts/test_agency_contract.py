@@ -79,7 +79,9 @@ def test_invoke_contract_allows_discovered_icm_tool_payloads() -> None:
     assert result == {"items": [{"incidentId": "12345", "severity": 2, "status": "Active"}]}
 
 
-def test_ask_workiq_contract_records_breaker_failures_and_short_circuits_when_open(tmp_path) -> None:
+def test_ask_workiq_contract_opens_breaker_and_skips_mcp_while_cli_remains_available(
+    tmp_path,
+) -> None:
     def _runner(command, **kwargs):
         del kwargs
         if command == ["agency", "--version"]:
@@ -92,18 +94,33 @@ def test_ask_workiq_contract_records_breaker_failures_and_short_circuits_when_op
         recovery_timeout=timedelta(hours=4),
     )
     bridge = AgencyBridge(runner=_runner, workiq_breaker=breaker)
-    bridge._invoke_stdio_mcp_tool = lambda **kwargs: None  # type: ignore[method-assign]
-    bridge.inspect_workiq = lambda question, timeout_seconds=None: type(  # type: ignore[method-assign]
-        "_Result",
-        (),
-        {
-            "executable": "workiq.exe",
-            "returncode": 1,
-            "stdout": "",
-            "stderr": "transient failure",
-            "error": None,
-        },
-    )()
+    mcp_calls = 0
+    cli_calls = 0
+
+    def _invoke_mcp(**kwargs):
+        del kwargs
+        nonlocal mcp_calls
+        mcp_calls += 1
+        return None
+
+    def _inspect_cli(question, timeout_seconds=None):
+        del question, timeout_seconds
+        nonlocal cli_calls
+        cli_calls += 1
+        return type(
+            "_Result",
+            (),
+            {
+                "executable": "workiq.exe",
+                "returncode": 1,
+                "stdout": "",
+                "stderr": "transient failure",
+                "error": None,
+            },
+        )()
+
+    bridge._invoke_stdio_mcp_tool = _invoke_mcp  # type: ignore[method-assign]
+    bridge.inspect_workiq = _inspect_cli  # type: ignore[method-assign]
 
     assert bridge.ask_workiq("status?") is None
     assert bridge.ask_workiq("status? v2") is None
@@ -111,7 +128,9 @@ def test_ask_workiq_contract_records_breaker_failures_and_short_circuits_when_op
     assert breaker.get_state().state == CircuitBreakerState.OPEN
 
     assert bridge.ask_workiq("status? v4") is None
-    assert "circuit breaker is open" in (bridge.last_mcp_error() or "").lower()
+    assert mcp_calls == 1
+    assert cli_calls == 4
+    assert breaker.get_state().state == CircuitBreakerState.OPEN
 
 
 def test_ask_workiq_contract_closes_breaker_after_successful_probe(tmp_path) -> None:
@@ -177,7 +196,7 @@ def test_workiq_cli_contract_feeds_inner_response_to_real_mail_consumer() -> Non
     "stdout, expected",
     [
         ('{"isError":false,"response":"answer"}', CircuitBreakerState.CLOSED),
-        ('{"isError":true,"response":"provider failed"}', CircuitBreakerState.OPEN),
+        ('{"isError":true,"response":"provider failed"}', CircuitBreakerState.CLOSED),
         ('{"isError":false,"response":""}', CircuitBreakerState.OPEN),
         ("not JSON", CircuitBreakerState.OPEN),
     ],
@@ -197,5 +216,5 @@ def test_workiq_cli_contract_records_only_valid_envelopes_as_breaker_success(tmp
 
     result = bridge.ask_workiq("synthetic")
 
-    assert (result is not None) == (expected == CircuitBreakerState.CLOSED)
+    assert (result is not None) == (stdout == '{"isError":false,"response":"answer"}')
     assert breaker.get_state().state == expected

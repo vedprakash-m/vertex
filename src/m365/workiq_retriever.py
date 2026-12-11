@@ -155,7 +155,7 @@ class DeadlineBoundWorkIQBridge:
         cap: float,
         transport: Callable[..., Any],
     ) -> int | float:
-        timeout = min(float(cap), max(1.0, remaining))
+        timeout = min(float(cap), remaining)
         if cls._accepts_float_timeout(transport):
             return timeout
         return max(1, int(ceil(timeout)))
@@ -173,8 +173,8 @@ class DeadlineBoundWorkIQBridge:
             return None
         cap = (
             self.max_call_timeout_seconds
-            if requested is None
-            else max(1.0, requested)
+            if requested is None or requested <= 0
+            else requested
         )
         return self._bounded_timeout(remaining, float(cap), transport)
 
@@ -331,7 +331,7 @@ def retrieve_workiq_threads(
         if remaining is None:
             return _CALL_NOT_ATTEMPTED
         calls += 1
-        timeout_seconds = max(1, int(ceil(remaining)))
+        timeout_seconds = remaining
         try:
             return bridge.ask_workiq(
                 question, use_cache=False, timeout_seconds=timeout_seconds,
