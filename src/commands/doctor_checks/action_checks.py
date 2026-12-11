@@ -8,6 +8,7 @@ from src.commands.doctor_checks.models import DoctorCheck, DoctorReport
 from src.core.action_tracker import assess_action_staleness, get_actions_path
 from src.core.edition_resolver import resolve_edition
 from src.core.exceptions import ConfigError
+from src.core.models_v2 import ActionStatus
 from src.core.program_fact_store import load_program_facts, project_action_items, project_risk_entries
 from src.core.risk_register_engine import get_risk_register_path
 
@@ -47,7 +48,10 @@ def run_action_doctor(
     risk_ids = {risk.id for risk in project_risk_entries(load_program_facts(program_id, programs_root=programs_root, fact_types=("risk.entry",)))} if get_risk_register_path(program_id, programs_root=programs_root).exists() else set()
     problems: list[str] = []
     for action in actions:
-        if action.owner_alias not in owner_aliases:
+        if (
+            action.status not in {ActionStatus.DONE, ActionStatus.CANCELLED}
+            and action.owner_alias not in owner_aliases
+        ):
             problems.append(f"Unknown owner_alias '{action.owner_alias}' referenced by action '{action.id}'.")
         if action.workstream_id is not None and action.workstream_id not in workstream_ids:
             problems.append(f"Unknown workstream_id '{action.workstream_id}' referenced by action '{action.id}'.")
