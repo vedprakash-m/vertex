@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -1282,6 +1283,93 @@ def test_apply_discovery_result_rejects_invalid_ref_id_for_work_item(tmp_path) -
     )
     with pytest.raises(RegistryMetadataError, match="Invalid ref_id"):
         store.apply_discovery_result(result)
+
+
+def test_apply_discovery_result_accepts_base64_padded_meeting_series_id(
+    tmp_path: Path,
+) -> None:
+    store = ChannelRegistryStore(tmp_path / "channel_registry.sqlite3", "demo")
+    ref_id = "AQMkAD+/0123456789abcdefghijklmnopqrstuvwxyzAB=="
+    registration = replace(
+        _registration(ref_id),
+        channel="teams",
+        ref_kind="meeting_series",
+    )
+    discovered = DiscoveredRef(
+        registration=registration,
+        bindings=(),
+    )
+    result = replace(
+        _result(discovered),
+        channel="teams",
+    )
+
+    store.apply_discovery_result(result)
+
+    assert any(
+        registration.ref_id == ref_id
+        for registration in store.all_registrations(channel="teams")
+        if registration.ref_kind == "meeting_series"
+    )
+
+
+@pytest.mark.parametrize(
+    "ref_id",
+    (
+        "../escape",
+        "AQ==/../../escape",
+    ),
+)
+def test_meeting_series_ref_id_rejects_path_components(
+    tmp_path: Path,
+    ref_id: str,
+) -> None:
+    store = ChannelRegistryStore(tmp_path / "channel_registry.sqlite3", "demo")
+    result = replace(
+        _result(
+            DiscoveredRef(
+                registration=replace(
+                    _registration(ref_id),
+                    channel="teams",
+                    ref_kind="meeting_series",
+                ),
+                bindings=(),
+            )
+        ),
+        channel="teams",
+    )
+
+    with pytest.raises(RegistryMetadataError, match="Invalid ref_id"):
+        store.apply_discovery_result(result)
+
+
+def test_reassign_ref_id_validates_meeting_series_target(
+    tmp_path: Path,
+) -> None:
+    store = ChannelRegistryStore(tmp_path / "channel_registry.sqlite3", "demo")
+    result = replace(
+        _result(
+            DiscoveredRef(
+                registration=replace(
+                    _registration("series-abc"),
+                    channel="teams",
+                    ref_kind="meeting_series",
+                ),
+                bindings=(),
+            )
+        ),
+        channel="teams",
+    )
+    store.apply_discovery_result(result)
+
+    with pytest.raises(RegistryMetadataError, match="Invalid ref_id"):
+        store.reassign_ref_id(
+            "teams",
+            "series-abc",
+            "../escape",
+            "meeting_series",
+            pm_alias="operator",
+        )
 
 
 def test_apply_discovery_result_rejects_non_string_metadata_key(tmp_path) -> None:
