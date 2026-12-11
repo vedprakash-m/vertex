@@ -28,6 +28,19 @@ class _FakeBridge:
         return response
 
 
+def test_transcript_reader_stops_on_terminal_provider_failure() -> None:
+    bridge = _FakeBridge()
+    bridge.workiq_provider_failure_terminal = lambda: True  # type: ignore[attr-defined]
+    bridge.responses.append(
+        AssertionError("terminal provider failure must not retry transcript tools")
+    )
+
+    reader = TranscriptReader(bridge)
+
+    assert reader.get_transcript(meeting_id="meeting-1") is None
+    assert bridge.calls == []
+
+
 def test_transcript_reader_prefers_workiq_ask_json() -> None:
     bridge = _FakeBridge()
     bridge.workiq_responses.append(

@@ -36,6 +36,19 @@ class _FakeBridge:
         return response
 
 
+def test_graph_calendar_client_stops_on_terminal_provider_failure() -> None:
+    bridge = _FakeBridge()
+    bridge.workiq_provider_failure_terminal = lambda: True  # type: ignore[attr-defined]
+    bridge.responses.append(
+        AssertionError("terminal provider failure must not retry calendar tools")
+    )
+
+    client = GraphCalendarClient(bridge)
+
+    assert client.search_events(query="status", limit=5).records == ()
+    assert bridge.calls == []
+
+
 def test_graph_calendar_client_prefers_workiq_ask_json() -> None:
     bridge = _FakeBridge()
     bridge.workiq_responses.append(

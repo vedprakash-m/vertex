@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import operator
 import subprocess
 from queue import Empty
 
@@ -207,6 +208,68 @@ def test_deadline_bound_bridge_preserves_float_subsecond_budget() -> None:
     )
 
     assert bounded.ask_workiq("subsecond") == ("subsecond", 0.5)
+
+
+def test_deadline_bound_bridge_inspects_timeout_annotations() -> None:
+    def _no_timeout(question):
+        del question
+
+    def _float_timeout(question, *, timeout_seconds: "float | None" = None):
+        del question, timeout_seconds
+
+    assert DeadlineBoundWorkIQBridge._accepts_float_timeout(
+        _no_timeout
+    ) is False
+    assert DeadlineBoundWorkIQBridge._accepts_float_timeout(
+        _float_timeout
+    ) is True
+    assert DeadlineBoundWorkIQBridge._accepts_float_timeout(
+        operator.itemgetter(0)
+    ) is False
+
+
+def test_deadline_bound_probe_reports_exhausted_budget() -> None:
+    bounded = DeadlineBoundWorkIQBridge(
+        _RecordingWorkIQBridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=1,
+            started_at=0.0,
+            clock=lambda: 2.0,
+        ),
+    )
+
+    assert bounded.probe() == AgencyCapabilities()
+    assert bounded.last_mcp_error() == (
+        "WorkIQ phase deadline or call budget exhausted before transport."
+    )
+
+
+def test_deadline_bound_probe_tolerates_uninspectable_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Bridge:
+        def probe(self):
+            return AgencyCapabilities(available=True)
+
+    def _uninspectable(_transport):
+        raise ValueError("signature unavailable")
+
+    monkeypatch.setattr(
+        "src.m365.workiq_retriever.inspect.signature",
+        _uninspectable,
+    )
+    bounded = DeadlineBoundWorkIQBridge(
+        _Bridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=5,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+
+    assert bounded.probe().available is True
 
 
 def test_deadline_bound_probe_ceils_subsecond_budget() -> None:
