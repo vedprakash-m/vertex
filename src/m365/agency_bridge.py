@@ -104,15 +104,20 @@ class AgencyBridge:
         executable: str = "agency",
         runner: SubprocessRunner | None = None,
         workiq_breaker: CircuitBreakerLike | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._executable = executable
+        self._clock = clock or monotonic
         # WS-17: wrap the runner in a bounded-retry policy. The retry helper
         # is opt-out via ``runner=None`` + ``subprocess.run`` if a caller
         # passes a custom runner (test-injected runners bypass retry by
         # design — they assert call counts).
         if runner is None:
             from src.m365.retry_subprocess import build_subprocess_runner
-            self._runner: SubprocessRunner = build_subprocess_runner(subprocess.run)
+            self._runner: SubprocessRunner = build_subprocess_runner(
+                subprocess.run,
+                clock=self._clock,
+            )
         else:
             self._runner = runner
         self._capabilities_cache: AgencyCapabilities | None = None
@@ -125,20 +130,23 @@ class AgencyBridge:
         # those duplicate calls without changing results (M365 data is stable within a run).
         self._ask_cache: dict[str, dict[str, Any]] = {}
 
-    def probe(self, *, timeout_seconds: int | None = None) -> AgencyCapabilities:
+    def probe(self, *, timeout_seconds: float | None = None) -> AgencyCapabilities:
         """Check Agency CLI installation and available MCP servers."""
 
         has_workiq_cli = self._workiq_cli_available()
         caps = AgencyCapabilities(has_workiq_cli=has_workiq_cli)
         try:
             deadline = (
-                monotonic() + timeout_seconds
+                self._clock() + timeout_seconds
                 if timeout_seconds is not None
                 else None
             )
-            version_timeout = self.PROBE_TIMEOUT
+            version_timeout: float = self.PROBE_TIMEOUT
             if deadline is not None:
-                version_timeout = min(version_timeout, max(1, int(deadline - monotonic())))
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise TimeoutError("Agency probe deadline exhausted.")
+                version_timeout = min(version_timeout, max(1.0, remaining))
             result = self._run(
                 [self._executable, "--version"],
                 timeout=version_timeout,
@@ -147,12 +155,12 @@ class AgencyBridge:
                 return caps
             caps = AgencyCapabilities(available=True, has_workiq_cli=has_workiq_cli)
 
-            inventory_timeout = self.PROBE_TIMEOUT
+            inventory_timeout: float = self.PROBE_TIMEOUT
             if deadline is not None:
-                remaining = deadline - monotonic()
-                if remaining < 1:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
                     raise TimeoutError("Agency probe deadline exhausted.")
-                inventory_timeout = min(inventory_timeout, int(remaining))
+                inventory_timeout = min(inventory_timeout, max(1.0, remaining))
             mcp_result = self._run(
                 [self._executable, "mcp", "list"],
                 timeout=inventory_timeout,
@@ -198,7 +206,7 @@ class AgencyBridge:
         self,
         question: str,
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         allow_cli_fallback: bool = True,
         use_cache: bool = True,
     ) -> dict[str, Any] | None:
@@ -225,7 +233,7 @@ class AgencyBridge:
         self,
         question: str,
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         allow_cli_fallback: bool = True,
     ) -> dict[str, Any] | None:
         """Ask WorkIQ a question about M365 data (no caching).
@@ -253,22 +261,22 @@ class AgencyBridge:
                 )
                 return None
         timeout = self.WORKIQ_TIMEOUT if timeout_seconds is None or timeout_seconds <= 0 else timeout_seconds
-        deadline = monotonic() + timeout
+        deadline = self._clock() + timeout
         # The MCP attempt gets its own short budget (capped at the caller's timeout, in
         # case a caller passes something smaller), separate from `timeout`, which is
         # reserved for the CLI fallback below.
         payload: dict[str, Any] | None = None
         capabilities = self._capabilities_cache
         if capabilities is None:
-            probe_remaining = deadline - monotonic()
-            if probe_remaining < 1:
+            probe_remaining = deadline - self._clock()
+            if probe_remaining <= 0:
                 self._last_mcp_error = "WorkIQ deadline exhausted before capability probe."
                 capabilities = AgencyCapabilities()
             else:
-                capabilities = self.probe(timeout_seconds=int(probe_remaining))
+                capabilities = self.probe(timeout_seconds=probe_remaining)
         if capabilities.available and capabilities.has_workiq:
-            mcp_timeout_remaining = deadline - monotonic()
-            if mcp_timeout_remaining < 1:
+            mcp_timeout_remaining = deadline - self._clock()
+            if mcp_timeout_remaining <= 0:
                 self._last_mcp_error = "WorkIQ deadline exhausted before MCP call."
             else:
                 payload = self.invoke_mcp_tool(
@@ -277,7 +285,7 @@ class AgencyBridge:
                     {"question": question},
                     timeout_seconds=min(
                         self.MCP_ASK_WORKIQ_TIMEOUT,
-                        int(mcp_timeout_remaining),
+                        max(1.0, mcp_timeout_remaining),
                     ),
                 )
             if payload is not None:
@@ -296,13 +304,13 @@ class AgencyBridge:
                 return None
 
         if allow_cli_fallback:
-            remaining_seconds = deadline - monotonic()
-            if remaining_seconds < 1:
+            remaining_seconds = deadline - self._clock()
+            if remaining_seconds <= 0:
                 self._last_mcp_error = "WorkIQ deadline exhausted before CLI fallback."
             else:
                 result = self.inspect_workiq(
                     question,
-                    timeout_seconds=max(1, int(remaining_seconds)),
+                    timeout_seconds=max(1.0, remaining_seconds),
                 )
                 if result.error is not None:
                     self._last_mcp_error = result.error
@@ -365,7 +373,7 @@ class AgencyBridge:
                 return message.strip()
         return None
 
-    def inspect_workiq(self, question: str, *, timeout_seconds: int | None = None) -> WorkIQCommandResult:
+    def inspect_workiq(self, question: str, *, timeout_seconds: float | None = None) -> WorkIQCommandResult:
         """Run the local WorkIQ CLI and return raw process diagnostics."""
 
         executable: str | None = None
@@ -397,7 +405,7 @@ class AgencyBridge:
         tool: str,
         args: dict[str, Any],
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any] | None:
         """Invoke an allowlisted MCP tool through Agency CLI."""
 
@@ -529,7 +537,7 @@ class AgencyBridge:
             tool_names.append(text)
         return tuple(tool_names)
 
-    def _run(self, command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+    def _run(self, command: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
         return self._runner(
             command,
             capture_output=True,
@@ -576,14 +584,14 @@ class AgencyBridge:
         server: str,
         tool: str,
         args: dict[str, Any],
-        timeout: int,
+        timeout: float,
     ) -> dict[str, Any] | None:
         command = [self._executable, "mcp", server, "--transport", "stdio"]
         log_dir = Path(os.environ.get("AGENCY_LOG_DIR", Path.home() / ".agency" / "logs"))
         log_dir.mkdir(parents=True, exist_ok=True)
         environment = os.environ.copy()
         environment.setdefault("AGENCY_LOG_DIR", str(log_dir))
-        call_started_at = monotonic()
+        call_started_at = self._clock()
         deadline = call_started_at + timeout
         process = subprocess.Popen(
             command,
@@ -629,31 +637,31 @@ class AgencyBridge:
             if self._write_stream_bounded(
                 process.stdin,
                 payload,
-                timeout=max(0.0, deadline - monotonic()),
+                timeout=max(0.0, deadline - self._clock()),
             ):
                 messages = self._read_stdio_jsonrpc_messages(
                     process.stdout,
-                    timeout=max(0.0, deadline - monotonic() - 0.75),
+                    timeout=max(0.0, deadline - self._clock() - 0.75),
+                    clock=self._clock,
                 )
-            self._stop_process_bounded(process, deadline)
-            stderr_timeout = max(0.0, min(1.0, deadline - monotonic()))
+            self._stop_process_bounded(process, deadline, clock=self._clock)
             stderr = self._read_stream_bounded(
                 process.stderr,
-                timeout=stderr_timeout,
+                timeout=max(0.0, min(1.0, deadline - self._clock())),
             )
         finally:
-            self._stop_process_bounded(process, deadline)
+            self._stop_process_bounded(process, deadline, clock=self._clock)
             self._close_stream_bounded(
                 process.stdin,
-                timeout=max(0.0, min(0.05, deadline - monotonic())),
+                timeout=max(0.0, min(0.05, deadline - self._clock())),
             )
             self._close_stream_bounded(
                 process.stdout,
-                timeout=max(0.0, min(0.05, deadline - monotonic())),
+                timeout=max(0.0, min(0.05, deadline - self._clock())),
             )
             self._close_stream_bounded(
                 process.stderr,
-                timeout=max(0.0, min(0.05, deadline - monotonic())),
+                timeout=max(0.0, min(0.05, deadline - self._clock())),
             )
 
         if process.returncode not in (0, None):
@@ -693,7 +701,12 @@ class AgencyBridge:
             return False
 
     @staticmethod
-    def _stop_process_bounded(process: subprocess.Popen[bytes], deadline: float) -> None:
+    def _stop_process_bounded(
+        process: subprocess.Popen[bytes],
+        deadline: float,
+        *,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
         for action in ("wait", "terminate", "wait", "kill", "wait"):
             if action == "terminate":
                 process.terminate()
@@ -702,7 +715,7 @@ class AgencyBridge:
             else:
                 try:
                     process.wait(
-                        timeout=max(0.0, min(0.25, deadline - monotonic()))
+                        timeout=max(0.0, min(0.25, deadline - clock()))
                     )
                     return
                 except subprocess.TimeoutExpired:
@@ -745,7 +758,13 @@ class AgencyBridge:
         except Empty:
             return b""
 
-    def _read_stdio_jsonrpc_messages(self, stream: Any, *, timeout: float) -> list[dict[str, Any]]:
+    def _read_stdio_jsonrpc_messages(
+        self,
+        stream: Any,
+        *,
+        timeout: float,
+        clock: Callable[[], float] = monotonic,
+    ) -> list[dict[str, Any]]:
         queue: Queue[bytes | None] = Queue()
 
         def _reader() -> None:
@@ -759,10 +778,10 @@ class AgencyBridge:
         thread = threading.Thread(target=_reader, daemon=True)
         thread.start()
 
-        deadline = monotonic() + timeout
+        deadline = clock() + timeout
         payload_parts: list[bytes] = []
-        while monotonic() < deadline:
-            remaining = max(0.01, deadline - monotonic())
+        while clock() < deadline:
+            remaining = max(0.01, deadline - clock())
             try:
                 item = queue.get(timeout=remaining)
             except Empty:

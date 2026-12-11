@@ -54,6 +54,7 @@ def retry_subprocess_call(
     jitter_max: float = 0.3,
     retryable_exit_codes: Iterable[int] = (),
     sleep_func: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
     **kwargs: Any,
 ) -> subprocess.CompletedProcess[str]:
     """Invoke ``runner(*args, **kwargs)`` with bounded retry.
@@ -80,28 +81,30 @@ def retry_subprocess_call(
         else None
     )
     deadline = (
-        time.monotonic() + deadline_timeout
+        clock() + deadline_timeout
         if deadline_timeout is not None
         else None
     )
     for attempt in range(1, max_attempts + 1):
         attempt_kwargs = kwargs
         if deadline is not None:
-            remaining = deadline - time.monotonic()
+            remaining = deadline - clock()
             if remaining <= 0:
                 if last_exc is not None:
                     raise last_exc
                 if last_result is not None:
                     return last_result
                 raise subprocess.TimeoutExpired(args, max(0.0, deadline_timeout or 0.0))
-            attempt_kwargs = {**kwargs, "timeout": remaining}
+            attempt_kwargs = {**kwargs, "timeout": max(1.0, remaining)}
         try:
             result = runner(*args, **attempt_kwargs)
         except subprocess.TimeoutExpired as exc:
             last_exc = exc
             if attempt == max_attempts:
                 raise
-            if not _sleep_before_retry(deadline, delay, jitter_max, sleep_func):
+            if not _sleep_before_retry(
+                deadline, delay, jitter_max, sleep_func, clock
+            ):
                 raise
             delay = min(delay * 2, max_delay)
             continue
@@ -114,7 +117,9 @@ def retry_subprocess_call(
         last_result = result
         if attempt == max_attempts:
             return result  # final attempt; let the caller see the failure
-        if not _sleep_before_retry(deadline, delay, jitter_max, sleep_func):
+        if not _sleep_before_retry(
+            deadline, delay, jitter_max, sleep_func, clock
+        ):
             return result
         delay = min(delay * 2, max_delay)
     # Unreachable: the loop always returns or raises on the final attempt.
@@ -131,6 +136,7 @@ def build_subprocess_runner(
     max_delay: float = 8.0,
     jitter_max: float = 0.3,
     retryable_exit_codes: Iterable[int] = (),
+    clock: Callable[[], float] = time.monotonic,
 ) -> SubprocessRunner:
     """Wrap ``base_runner`` in a retry policy and return a closure with the
     same signature. The returned runner is drop-in for any
@@ -145,6 +151,7 @@ def build_subprocess_runner(
             max_delay=max_delay,
             jitter_max=jitter_max,
             retryable_exit_codes=retryable_exit_codes,
+            clock=clock,
             **kwargs,
         )
     return wrapped
@@ -155,10 +162,11 @@ def _sleep_before_retry(
     delay: float,
     jitter_max: float,
     sleep_func: Callable[[float], None],
+    clock: Callable[[], float],
 ) -> bool:
     retry_delay = delay + random.uniform(0.0, jitter_max)
     if deadline is not None:
-        remaining = deadline - time.monotonic()
+        remaining = deadline - clock()
         if remaining <= 0:
             return False
         retry_delay = min(retry_delay, remaining)

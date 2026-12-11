@@ -250,15 +250,13 @@ def test_ask_workiq_bounds_uncached_capability_probe(
     def _monotonic() -> float:
         return clock
 
-    bridge = AgencyBridge()
-
     def _probe(*, timeout_seconds: int | None = None) -> AgencyCapabilities:
         nonlocal clock
         assert timeout_seconds == 1
         clock = 101.1
         return AgencyCapabilities(available=True, has_workiq=True)
 
-    monkeypatch.setattr("src.m365.agency_bridge.monotonic", _monotonic)
+    bridge = AgencyBridge(clock=_monotonic)
     bridge.probe = _probe  # type: ignore[method-assign]
     bridge.invoke_mcp_tool = (  # type: ignore[method-assign]
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
@@ -343,7 +341,7 @@ def test_ask_workiq_invokes_direct_workiq_cli() -> None:
         captured["kwargs"] = kwargs
         return _completed_process(*command, stdout='{"isError":false,"response":"WorkIQ answer"}')
 
-    bridge = AgencyBridge(runner=_runner)
+    bridge = AgencyBridge(runner=_runner, clock=lambda: 100.0)
     bridge._resolve_workiq_executable = lambda: "workiq"  # type: ignore[method-assign]
 
     result = bridge.ask_workiq("find Acme Weekly threads")
@@ -368,7 +366,7 @@ def test_ask_workiq_accepts_timeout_override() -> None:
         captured["kwargs"] = kwargs
         return _completed_process(*command, stdout='{"isError":false,"response":"WorkIQ answer"}')
 
-    bridge = AgencyBridge(runner=_runner)
+    bridge = AgencyBridge(runner=_runner, clock=lambda: 100.0)
     bridge._resolve_workiq_executable = lambda: "workiq"  # type: ignore[method-assign]
 
     result = bridge.ask_workiq("find Acme Weekly threads", timeout_seconds=17)

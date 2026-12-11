@@ -166,8 +166,8 @@ def test_deadline_bound_bridge_rejects_subsecond_and_exhausted_calls() -> None:
             clock=lambda: 0.5,
         ),
     )
-    assert short.ask_workiq("too-late") is None
-    assert short.last_mcp_error() == "WorkIQ phase has less than one second before deadline."
+    assert short.ask_workiq("subsecond") == ("subsecond", 1)
+    assert short.last_mcp_error() is None
 
     exhausted = DeadlineBoundWorkIQBridge(
         _Bridge(),
@@ -183,6 +183,32 @@ def test_deadline_bound_bridge_rejects_subsecond_and_exhausted_calls() -> None:
     assert exhausted.last_mcp_error() == (
         "WorkIQ phase deadline or call budget exhausted before transport."
     )
+
+
+def test_deadline_bound_probe_ceils_subsecond_budget() -> None:
+    observed_timeouts: list[int] = []
+
+    class _ProbeBridge:
+        def probe(
+            self,
+            *,
+            timeout_seconds: int,
+        ) -> AgencyCapabilities:
+            observed_timeouts.append(timeout_seconds)
+            return AgencyCapabilities(available=True, has_workiq=True)
+
+    bounded = DeadlineBoundWorkIQBridge(
+        _ProbeBridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=1,
+            started_at=0.0,
+            clock=lambda: 0.5,
+        ),
+    )
+
+    assert bounded.probe().has_workiq is True
+    assert observed_timeouts == [1]
 
 
 def test_deadline_bound_probe_bounds_legacy_delegate() -> None:
@@ -366,6 +392,7 @@ def test_generic_workiq_mcp_plan_uses_deadline_bound_transport(
         items=(),
         workstreams=_workstreams(),
         bridge=lambda: bridge,
+        workiq_clock=lambda: 100.0,
     )
 
     assert timeouts == [5]

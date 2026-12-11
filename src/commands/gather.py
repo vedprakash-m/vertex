@@ -3775,11 +3775,13 @@ def _build_workiq_signals(
     plan_receipt_callback: Callable[[WorkIQPlanReceipt], None] | None = None,
     workiq_run_budget: WorkIQRunBudget | None = None,
     deadline_bridge_sink: list[DeadlineBoundWorkIQBridge] | None = None,
+    workiq_clock: Callable[[], float] | None = None,
 ) -> tuple[Signal, ...]:
     if program.m365 is None or not program.m365.enabled:
         raise typer.BadParameter(f"Program '{program_id}' is missing enabled m365 configuration.")
 
-    started_at = monotonic()
+    resolved_workiq_clock = workiq_clock or monotonic
+    started_at = resolved_workiq_clock()
     immediately_exhausted = (
         total_budget_seconds is not None
         and total_budget_seconds <= 0
@@ -3790,7 +3792,7 @@ def _build_workiq_signals(
         wall_clock_override=(
             None if immediately_exhausted else total_budget_seconds
         ),
-        clock=monotonic,
+        clock=resolved_workiq_clock,
     )
     raw_bridge_client = bridge() if callable(bridge) else bridge
     deadline_bridge = (

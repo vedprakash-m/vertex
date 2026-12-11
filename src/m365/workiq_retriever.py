@@ -131,35 +131,68 @@ class DeadlineBoundWorkIQBridge:
             or self.budget.remaining_seconds() <= 0
         )
 
-    def _reserve_timeout(self, requested: int | None) -> int | None:
+    @staticmethod
+    def _accepts_float_timeout(transport: Callable[..., Any]) -> bool:
+        try:
+            parameter = inspect.signature(transport).parameters.get(
+                "timeout_seconds"
+            )
+        except (TypeError, ValueError):
+            return False
+        if parameter is None:
+            return False
+        annotation = parameter.annotation
+        if annotation is float:
+            return True
+        if isinstance(annotation, str):
+            return "float" in annotation
+        return False
+
+    @classmethod
+    def _bounded_timeout(
+        cls,
+        remaining: float,
+        cap: float,
+        transport: Callable[..., Any],
+    ) -> int | float:
+        timeout = min(float(cap), max(1.0, remaining))
+        if cls._accepts_float_timeout(transport):
+            return timeout
+        return max(1, int(ceil(timeout)))
+
+    def _reserve_timeout(
+        self,
+        requested: float | None,
+        transport: Callable[..., Any],
+    ) -> int | float | None:
         remaining = self.budget.reserve_call()
         if remaining is None:
             self.deadline_error = (
                 "WorkIQ phase deadline or call budget exhausted before transport."
             )
             return None
-        if remaining < 1:
-            self.deadline_error = (
-                "WorkIQ phase has less than one second before deadline."
-            )
-            return None
-        cap = self.max_call_timeout_seconds if requested is None else requested
-        return min(int(cap), int(remaining))
+        cap = (
+            self.max_call_timeout_seconds
+            if requested is None
+            else max(1.0, requested)
+        )
+        return self._bounded_timeout(remaining, float(cap), transport)
 
     def probe(self) -> Any:
         remaining = self.budget.remaining_seconds()
-        if remaining < 1:
+        if remaining <= 0:
             self.deadline_error = (
-                "WorkIQ phase has less than one second before deadline."
+                "WorkIQ phase deadline or call budget exhausted before transport."
             )
             from src.m365.agency_bridge import AgencyCapabilities
 
             return AgencyCapabilities()
-        timeout = min(
-            self.max_call_timeout_seconds,
-            int(remaining),
-        )
         probe = self.delegate.probe
+        timeout = self._bounded_timeout(
+            remaining,
+            self.max_call_timeout_seconds,
+            probe,
+        )
         try:
             parameters = tuple(inspect.signature(probe).parameters.values())
         except (TypeError, ValueError):
@@ -206,10 +239,13 @@ class DeadlineBoundWorkIQBridge:
         self,
         question: str,
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         **kwargs: Any,
     ) -> Any:
-        timeout = self._reserve_timeout(timeout_seconds)
+        timeout = self._reserve_timeout(
+            timeout_seconds,
+            self.delegate.ask_workiq,
+        )
         if timeout is None:
             return None
         try:
@@ -230,9 +266,12 @@ class DeadlineBoundWorkIQBridge:
         tool: str,
         args: dict[str, Any],
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
     ) -> Any:
-        timeout = self._reserve_timeout(timeout_seconds)
+        timeout = self._reserve_timeout(
+            timeout_seconds,
+            self.delegate.invoke_mcp_tool,
+        )
         if timeout is None:
             return None
         return self.delegate.invoke_mcp_tool(
