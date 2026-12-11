@@ -104,19 +104,28 @@ class AgencyBridge:
         executable: str = "agency",
         runner: SubprocessRunner | None = None,
         workiq_breaker: CircuitBreakerLike | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._executable = executable
+        self._clock = clock or monotonic
         # WS-17: wrap the runner in a bounded-retry policy. The retry helper
         # is opt-out via ``runner=None`` + ``subprocess.run`` if a caller
         # passes a custom runner (test-injected runners bypass retry by
         # design — they assert call counts).
         if runner is None:
             from src.m365.retry_subprocess import build_subprocess_runner
-            self._runner: SubprocessRunner = build_subprocess_runner(subprocess.run)
+            self._runner: SubprocessRunner = build_subprocess_runner(
+                subprocess.run,
+                clock=self._clock,
+            )
         else:
             self._runner = runner
         self._capabilities_cache: AgencyCapabilities | None = None
         self._last_mcp_error: str | None = None
+        self._last_mcp_failure_kind: str | None = None
+        self._workiq_mcp_circuit_open = False
+        self._workiq_mcp_circuit_notice: str | None = None
+        self._workiq_last_transport_receipt: str | None = None
         self._workiq_breaker = workiq_breaker
         # In-run memoization of successful WorkIQ answers. Discovery re-issues identical
         # questions within a single gather (seeded resolution runs before AND after the
@@ -125,20 +134,23 @@ class AgencyBridge:
         # those duplicate calls without changing results (M365 data is stable within a run).
         self._ask_cache: dict[str, dict[str, Any]] = {}
 
-    def probe(self, *, timeout_seconds: int | None = None) -> AgencyCapabilities:
+    def probe(self, *, timeout_seconds: float | None = None) -> AgencyCapabilities:
         """Check Agency CLI installation and available MCP servers."""
 
         has_workiq_cli = self._workiq_cli_available()
         caps = AgencyCapabilities(has_workiq_cli=has_workiq_cli)
         try:
             deadline = (
-                monotonic() + timeout_seconds
+                self._clock() + timeout_seconds
                 if timeout_seconds is not None
                 else None
             )
-            version_timeout = self.PROBE_TIMEOUT
+            version_timeout: float = self.PROBE_TIMEOUT
             if deadline is not None:
-                version_timeout = min(version_timeout, max(1, int(deadline - monotonic())))
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise TimeoutError("Agency probe deadline exhausted.")
+                version_timeout = min(version_timeout, remaining)
             result = self._run(
                 [self._executable, "--version"],
                 timeout=version_timeout,
@@ -147,12 +159,12 @@ class AgencyBridge:
                 return caps
             caps = AgencyCapabilities(available=True, has_workiq_cli=has_workiq_cli)
 
-            inventory_timeout = self.PROBE_TIMEOUT
+            inventory_timeout: float = self.PROBE_TIMEOUT
             if deadline is not None:
-                remaining = deadline - monotonic()
-                if remaining < 1:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
                     raise TimeoutError("Agency probe deadline exhausted.")
-                inventory_timeout = min(inventory_timeout, int(remaining))
+                inventory_timeout = min(inventory_timeout, remaining)
             mcp_result = self._run(
                 [self._executable, "mcp", "list"],
                 timeout=inventory_timeout,
@@ -198,7 +210,7 @@ class AgencyBridge:
         self,
         question: str,
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         allow_cli_fallback: bool = True,
         use_cache: bool = True,
     ) -> dict[str, Any] | None:
@@ -210,6 +222,8 @@ class AgencyBridge:
         (``None``) is retried rather than stuck.
         """
 
+        self._last_mcp_error = None
+        self._last_mcp_failure_kind = None
         if use_cache:
             cached = self._ask_cache.get(question)
             if cached is not None:
@@ -225,7 +239,7 @@ class AgencyBridge:
         self,
         question: str,
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
         allow_cli_fallback: bool = True,
     ) -> dict[str, Any] | None:
         """Ask WorkIQ a question about M365 data (no caching).
@@ -241,9 +255,12 @@ class AgencyBridge:
 
         self._last_mcp_error = None
         breaker_probe = False
+        breaker_request_allowed = True
         if self._workiq_breaker is not None:
-            allow_request, breaker_probe = self._workiq_breaker.should_allow_request()
-            if not allow_request:
+            breaker_request_allowed, breaker_probe = (
+                self._workiq_breaker.should_allow_request()
+            )
+            if not breaker_request_allowed:
                 snapshot = self._workiq_breaker.get_state()
                 opened_at = snapshot.last_opened_at.isoformat() if snapshot.last_opened_at is not None else "unknown"
                 self._last_mcp_error = (
@@ -251,24 +268,28 @@ class AgencyBridge:
                     f"last_opened_at={opened_at}; "
                     "retry after the recovery timeout or reset the breaker state."
                 )
-                return None
         timeout = self.WORKIQ_TIMEOUT if timeout_seconds is None or timeout_seconds <= 0 else timeout_seconds
-        deadline = monotonic() + timeout
+        deadline = self._clock() + timeout
         # The MCP attempt gets its own short budget (capped at the caller's timeout, in
         # case a caller passes something smaller), separate from `timeout`, which is
         # reserved for the CLI fallback below.
         payload: dict[str, Any] | None = None
         capabilities = self._capabilities_cache
         if capabilities is None:
-            probe_remaining = deadline - monotonic()
-            if probe_remaining < 1:
+            probe_remaining = deadline - self._clock()
+            if probe_remaining <= 0:
                 self._last_mcp_error = "WorkIQ deadline exhausted before capability probe."
                 capabilities = AgencyCapabilities()
             else:
-                capabilities = self.probe(timeout_seconds=int(probe_remaining))
-        if capabilities.available and capabilities.has_workiq:
-            mcp_timeout_remaining = deadline - monotonic()
-            if mcp_timeout_remaining < 1:
+                capabilities = self.probe(timeout_seconds=probe_remaining)
+        if (
+            capabilities.available
+            and capabilities.has_workiq
+            and not self._workiq_mcp_circuit_open
+            and breaker_request_allowed
+        ):
+            mcp_timeout_remaining = deadline - self._clock()
+            if mcp_timeout_remaining <= 0:
                 self._last_mcp_error = "WorkIQ deadline exhausted before MCP call."
             else:
                 payload = self.invoke_mcp_tool(
@@ -277,32 +298,35 @@ class AgencyBridge:
                     {"question": question},
                     timeout_seconds=min(
                         self.MCP_ASK_WORKIQ_TIMEOUT,
-                        int(mcp_timeout_remaining),
+                        mcp_timeout_remaining,
                     ),
                 )
             if payload is not None:
                 provider_error = self._workiq_provider_error(payload)
                 if provider_error is not None:
                     self._last_mcp_error = provider_error
+                    self._last_mcp_failure_kind = "provider"
                     if self._workiq_breaker is not None:
-                        self._workiq_breaker.record_failure(
-                            error=provider_error, is_probe=breaker_probe
-                        )
+                        self._workiq_breaker.record_success(is_probe=breaker_probe)
                     return None
                 if self._workiq_breaker is not None:
                     self._workiq_breaker.record_success(is_probe=breaker_probe)
                 return payload
+            if self._last_mcp_failure_kind == "provider":
+                if self._workiq_breaker is not None:
+                    self._workiq_breaker.record_success(is_probe=breaker_probe)
+                return None
             if self._last_mcp_error and "access denied" in self._last_mcp_error.casefold():
                 return None
 
         if allow_cli_fallback:
-            remaining_seconds = deadline - monotonic()
-            if remaining_seconds < 1:
+            remaining_seconds = deadline - self._clock()
+            if remaining_seconds <= 0:
                 self._last_mcp_error = "WorkIQ deadline exhausted before CLI fallback."
             else:
                 result = self.inspect_workiq(
                     question,
-                    timeout_seconds=max(1, int(remaining_seconds)),
+                    timeout_seconds=remaining_seconds,
                 )
                 if result.error is not None:
                     self._last_mcp_error = result.error
@@ -331,7 +355,10 @@ class AgencyBridge:
                                 self._last_mcp_error = "WorkIQ CLI returned invalid JSON."
                         else:
                             if isinstance(decoded, dict) and decoded.get("isError") is True:
-                                self._last_mcp_error = "WorkIQ CLI returned a provider error."
+                                self._last_mcp_error = (
+                                    "WorkIQ CLI returned a provider error."
+                                )
+                                self._last_mcp_failure_kind = "provider"
                             elif (
                                 not isinstance(decoded, dict)
                                 or decoded.get("isError") is not False
@@ -343,35 +370,51 @@ class AgencyBridge:
                                 self._last_mcp_error = "WorkIQ CLI requires EULA acceptance (`workiq accept-eula`)."
                             else:
                                 self._last_mcp_error = None
-                                if self._workiq_breaker is not None:
+                                if self._workiq_breaker is not None and (
+                                    breaker_request_allowed or allow_cli_fallback
+                                ):
                                     self._workiq_breaker.record_success(is_probe=breaker_probe)
                                 return decoded
                     log.warning("WorkIQ query failed: %s", self._last_mcp_error)
 
         if self._workiq_breaker is not None:
-            self._workiq_breaker.record_failure(error=self._last_mcp_error, is_probe=breaker_probe)
+            if self._last_mcp_failure_kind == "provider":
+                self._workiq_breaker.record_success(is_probe=breaker_probe)
+            elif breaker_request_allowed:
+                self._workiq_breaker.record_failure(
+                    error=self._last_mcp_error,
+                    is_probe=breaker_probe,
+                )
         return None
 
     @staticmethod
     def _workiq_provider_error(payload: object) -> str | None:
         if not isinstance(payload, dict):
             return None
-        error = payload.get("error")
-        if isinstance(error, str) and error.strip():
-            return error.strip()
-        if isinstance(error, dict):
-            message = error.get("message")
-            if isinstance(message, str) and message.strip():
-                return message.strip()
+        if payload.get("isError") is True:
+            response = payload.get("response")
+            if isinstance(response, str) and response.strip():
+                return response.strip()
+            return "WorkIQ provider returned an MCP error."
         return None
 
-    def inspect_workiq(self, question: str, *, timeout_seconds: int | None = None) -> WorkIQCommandResult:
+    def inspect_workiq(self, question: str, *, timeout_seconds: float | None = None) -> WorkIQCommandResult:
         """Run the local WorkIQ CLI and return raw process diagnostics."""
 
         executable: str | None = None
         try:
             executable = self._resolve_workiq_executable()
             resolved_timeout = self.WORKIQ_TIMEOUT if timeout_seconds is None or timeout_seconds <= 0 else timeout_seconds
+            if self._workiq_mcp_circuit_open:
+                if self._workiq_mcp_circuit_notice is not None:
+                    self._workiq_last_transport_receipt = (
+                        "ask_workiq:mcp_circuit_open_cli_fallback"
+                    )
+                    self._workiq_mcp_circuit_notice = None
+                elif self._workiq_last_transport_receipt is None:
+                    self._workiq_last_transport_receipt = (
+                        "ask_workiq:cli_only_mcp_circuit_open"
+                    )
             result = self._run(
                 [executable, "ask", "--question", question, "--json", "--no-streaming"],
                 timeout=resolved_timeout,
@@ -397,7 +440,7 @@ class AgencyBridge:
         tool: str,
         args: dict[str, Any],
         *,
-        timeout_seconds: int | None = None,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any] | None:
         """Invoke an allowlisted MCP tool through Agency CLI."""
 
@@ -405,6 +448,13 @@ class AgencyBridge:
         if not self._is_allowed_tool(canonical_server, tool):
             raise ValueError(f"MCP tool not in allowlist for server {canonical_server!r}: {tool!r}")
         self._last_mcp_error = None
+        self._last_mcp_failure_kind = None
+        if canonical_server == "workiq" and self._workiq_mcp_circuit_open:
+            self._last_mcp_error = (
+                "WorkIQ MCP circuit is open; transport must use CLI fallback."
+            )
+            self._last_mcp_failure_kind = "circuit_open"
+            return None
         timeout = self.TIMEOUT if timeout_seconds is None or timeout_seconds <= 0 else timeout_seconds
         try:
             result = self._invoke_stdio_mcp_tool(
@@ -414,17 +464,61 @@ class AgencyBridge:
                 timeout=timeout,
             )
             provider_error = self._workiq_provider_error(result)
-            if server == "workiq" and provider_error is not None:
+            if canonical_server == "workiq" and provider_error is not None:
                 self._last_mcp_error = provider_error
+                self._last_mcp_failure_kind = "provider"
                 return None
+            if canonical_server == "workiq" and self._workiq_transport_error(
+                result
+            ):
+                self._last_mcp_error = (
+                    "WorkIQ MCP transport returned a protocol error."
+                )
+                self._last_mcp_failure_kind = "transport"
+                self._open_workiq_mcp_circuit()
+                return None
+            if result is None and canonical_server == "workiq":
+                self._last_mcp_failure_kind = "transport"
+                self._open_workiq_mcp_circuit()
             return result
         except Exception as exc:
             self._last_mcp_error = str(exc)
+            self._last_mcp_failure_kind = (
+                "transport" if canonical_server == "workiq" else None
+            )
+            if canonical_server == "workiq":
+                self._open_workiq_mcp_circuit()
             log.warning("MCP tool %s/%s failed: %s", canonical_server, tool, exc)
             return None
 
+    @staticmethod
+    def _workiq_transport_error(payload: object) -> bool:
+        return isinstance(payload, dict) and payload.get("error") is not None
+
     def last_mcp_error(self) -> str | None:
         return self._last_mcp_error
+
+    def consume_workiq_transport_receipt(self) -> str | None:
+        receipt = self._workiq_last_transport_receipt
+        self._workiq_last_transport_receipt = None
+        return receipt
+
+    def begin_workiq_transport_scope(self) -> None:
+        self._workiq_last_transport_receipt = None
+
+    def workiq_mcp_circuit_open(self) -> bool:
+        return self._workiq_mcp_circuit_open
+
+    def workiq_provider_failure_terminal(self) -> bool:
+        return self._last_mcp_failure_kind == "provider"
+
+    def _open_workiq_mcp_circuit(self) -> None:
+        if self._workiq_mcp_circuit_open:
+            return
+        self._workiq_mcp_circuit_open = True
+        self._workiq_mcp_circuit_notice = (
+            "mcp_circuit_open_cli_fallback"
+        )
 
     def workiq_cli_available(self) -> bool:
         return self._workiq_cli_available()
@@ -529,7 +623,7 @@ class AgencyBridge:
             tool_names.append(text)
         return tuple(tool_names)
 
-    def _run(self, command: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+    def _run(self, command: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
         return self._runner(
             command,
             capture_output=True,
@@ -576,14 +670,14 @@ class AgencyBridge:
         server: str,
         tool: str,
         args: dict[str, Any],
-        timeout: int,
+        timeout: float,
     ) -> dict[str, Any] | None:
         command = [self._executable, "mcp", server, "--transport", "stdio"]
         log_dir = Path(os.environ.get("AGENCY_LOG_DIR", Path.home() / ".agency" / "logs"))
         log_dir.mkdir(parents=True, exist_ok=True)
         environment = os.environ.copy()
         environment.setdefault("AGENCY_LOG_DIR", str(log_dir))
-        call_started_at = monotonic()
+        call_started_at = self._clock()
         deadline = call_started_at + timeout
         process = subprocess.Popen(
             command,
@@ -629,31 +723,31 @@ class AgencyBridge:
             if self._write_stream_bounded(
                 process.stdin,
                 payload,
-                timeout=max(0.0, deadline - monotonic()),
+                timeout=max(0.0, deadline - self._clock()),
             ):
                 messages = self._read_stdio_jsonrpc_messages(
                     process.stdout,
-                    timeout=max(0.0, deadline - monotonic() - 0.75),
+                    timeout=max(0.0, deadline - self._clock() - 0.75),
+                    clock=self._clock,
                 )
-            self._stop_process_bounded(process, deadline)
-            stderr_timeout = max(0.0, min(1.0, deadline - monotonic()))
+            self._stop_process_bounded(process, deadline, clock=self._clock)
             stderr = self._read_stream_bounded(
                 process.stderr,
-                timeout=stderr_timeout,
+                timeout=max(0.0, min(1.0, deadline - self._clock())),
             )
         finally:
-            self._stop_process_bounded(process, deadline)
+            self._stop_process_bounded(process, deadline, clock=self._clock)
             self._close_stream_bounded(
                 process.stdin,
-                timeout=max(0.0, min(0.05, deadline - monotonic())),
+                timeout=max(0.0, min(0.05, deadline - self._clock())),
             )
             self._close_stream_bounded(
                 process.stdout,
-                timeout=max(0.0, min(0.05, deadline - monotonic())),
+                timeout=max(0.0, min(0.05, deadline - self._clock())),
             )
             self._close_stream_bounded(
                 process.stderr,
-                timeout=max(0.0, min(0.05, deadline - monotonic())),
+                timeout=max(0.0, min(0.05, deadline - self._clock())),
             )
 
         if process.returncode not in (0, None):
@@ -671,6 +765,18 @@ class AgencyBridge:
             None,
         )
         if call_response is None:
+            error_response = next(
+                (
+                    message
+                    for message in messages
+                    if message.get("jsonrpc") == "2.0"
+                    and message.get("id") == 2
+                    and isinstance(message.get("error"), dict)
+                ),
+                None,
+            )
+            if error_response is not None:
+                return {"error": error_response["error"]}
             return None
         return self._coerce_mcp_tool_result(call_response["result"])
 
@@ -693,7 +799,12 @@ class AgencyBridge:
             return False
 
     @staticmethod
-    def _stop_process_bounded(process: subprocess.Popen[bytes], deadline: float) -> None:
+    def _stop_process_bounded(
+        process: subprocess.Popen[bytes],
+        deadline: float,
+        *,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
         for action in ("wait", "terminate", "wait", "kill", "wait"):
             if action == "terminate":
                 process.terminate()
@@ -702,7 +813,7 @@ class AgencyBridge:
             else:
                 try:
                     process.wait(
-                        timeout=max(0.0, min(0.25, deadline - monotonic()))
+                        timeout=max(0.0, min(0.25, deadline - clock()))
                     )
                     return
                 except subprocess.TimeoutExpired:
@@ -745,7 +856,13 @@ class AgencyBridge:
         except Empty:
             return b""
 
-    def _read_stdio_jsonrpc_messages(self, stream: Any, *, timeout: float) -> list[dict[str, Any]]:
+    def _read_stdio_jsonrpc_messages(
+        self,
+        stream: Any,
+        *,
+        timeout: float,
+        clock: Callable[[], float] = monotonic,
+    ) -> list[dict[str, Any]]:
         queue: Queue[bytes | None] = Queue()
 
         def _reader() -> None:
@@ -759,10 +876,10 @@ class AgencyBridge:
         thread = threading.Thread(target=_reader, daemon=True)
         thread.start()
 
-        deadline = monotonic() + timeout
+        deadline = clock() + timeout
         payload_parts: list[bytes] = []
-        while monotonic() < deadline:
-            remaining = max(0.01, deadline - monotonic())
+        while clock() < deadline:
+            remaining = max(0.01, deadline - clock())
             try:
                 item = queue.get(timeout=remaining)
             except Empty:
@@ -828,7 +945,10 @@ class AgencyBridge:
     def _coerce_mcp_tool_result(self, result: dict[str, Any]) -> dict[str, Any] | None:
         structured_content = result.get("structuredContent")
         if isinstance(structured_content, dict):
-            return structured_content
+            payload = dict(structured_content)
+            if result.get("isError") is True:
+                payload["isError"] = True
+            return payload
 
         content = result.get("content")
         if not isinstance(content, list):
@@ -847,8 +967,12 @@ class AgencyBridge:
             return result
         parsed = self._load_json_value(joined_text)
         if isinstance(parsed, dict):
-            return parsed
-        return {"response": joined_text}
+            payload = parsed
+        else:
+            payload = {"response": joined_text}
+        if result.get("isError") is True:
+            payload["isError"] = True
+        return payload
 
     def _load_json_value(self, payload: str) -> Any | None:
         if not payload:

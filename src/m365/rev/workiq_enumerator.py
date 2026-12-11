@@ -19,7 +19,6 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from math import ceil
 from pathlib import Path
 from typing import Any
 
@@ -487,7 +486,7 @@ class WorkIQEnumerator:
         *,
         cursor: str | None = None,
     ) -> Sequence[Mapping[str, Any]] | WorkIQQueryPage | WorkIQPage:
-        timeout_seconds: int | None = None
+        timeout_seconds: float | None = None
         if self._run_budget is not None:
             remaining = self._run_budget.reserve_call()
             if remaining is None:
@@ -497,7 +496,7 @@ class WorkIQEnumerator:
                     else "budget_stop:workiq_wall_clock"
                 )
                 raise _WorkIQBudgetExhausted(reason)
-            timeout_seconds = max(1, int(ceil(remaining)))
+            timeout_seconds = remaining
         try:
             signature = inspect.signature(self._query)
         except (TypeError, ValueError):

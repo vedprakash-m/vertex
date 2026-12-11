@@ -1389,6 +1389,13 @@ def _gather_program_impl(
                     workiq_phase_budget,
                     max_call_timeout_seconds=AgencyBridge.WORKIQ_TIMEOUT,
                 )
+            begin_transport_scope = getattr(
+                workiq_deadline_bridge,
+                "begin_workiq_transport_scope",
+                None,
+            )
+            if callable(begin_transport_scope):
+                begin_transport_scope()
             _extraction_started_at = perf_counter()
             extraction_plan_index = (
                 max(
@@ -1436,6 +1443,20 @@ def _gather_program_impl(
                     started_at=extraction_started_receipt.started_at,
                     finished_at=datetime.now(timezone.utc),
                 )
+                transport_receipt = getattr(
+                    workiq_deadline_bridge,
+                    "consume_workiq_transport_receipt",
+                    None,
+                )
+                if extraction_transport_attempted and callable(transport_receipt):
+                    observed_transport = transport_receipt()
+                else:
+                    observed_transport = None
+                if observed_transport is not None:
+                    extraction_finished_receipt = replace(
+                        extraction_finished_receipt,
+                        transport=observed_transport,
+                    )
                 workiq_plan_receipts.append(extraction_finished_receipt)
                 echo_console_safe(
                     f"[workiq] plan {extraction_finished_receipt.plan_index + 1} "
@@ -1457,6 +1478,20 @@ def _gather_program_impl(
                 started_at=extraction_started_receipt.started_at,
                 finished_at=datetime.now(timezone.utc),
             )
+            transport_receipt = getattr(
+                workiq_deadline_bridge,
+                "consume_workiq_transport_receipt",
+                None,
+            )
+            if extraction_transport_attempted and callable(transport_receipt):
+                observed_transport = transport_receipt()
+            else:
+                observed_transport = None
+            if observed_transport is not None:
+                extraction_finished_receipt = replace(
+                    extraction_finished_receipt,
+                    transport=observed_transport,
+                )
             workiq_plan_receipts.append(extraction_finished_receipt)
             echo_console_safe(
                 f"[workiq] plan {extraction_finished_receipt.plan_index + 1} "
@@ -3775,11 +3810,13 @@ def _build_workiq_signals(
     plan_receipt_callback: Callable[[WorkIQPlanReceipt], None] | None = None,
     workiq_run_budget: WorkIQRunBudget | None = None,
     deadline_bridge_sink: list[DeadlineBoundWorkIQBridge] | None = None,
+    workiq_clock: Callable[[], float] | None = None,
 ) -> tuple[Signal, ...]:
     if program.m365 is None or not program.m365.enabled:
         raise typer.BadParameter(f"Program '{program_id}' is missing enabled m365 configuration.")
 
-    started_at = monotonic()
+    resolved_workiq_clock = workiq_clock or monotonic
+    started_at = resolved_workiq_clock()
     immediately_exhausted = (
         total_budget_seconds is not None
         and total_budget_seconds <= 0
@@ -3790,7 +3827,7 @@ def _build_workiq_signals(
         wall_clock_override=(
             None if immediately_exhausted else total_budget_seconds
         ),
-        clock=monotonic,
+        clock=resolved_workiq_clock,
     )
     raw_bridge_client = bridge() if callable(bridge) else bridge
     deadline_bridge = (
@@ -3894,6 +3931,14 @@ def _build_workiq_signals(
         effective_timeout = timeout_seconds or AgencyBridge.WORKIQ_TIMEOUT
         payload: Any = None
         receipt_error: str | None = None
+        plan_exception: Exception | None = None
+        begin_transport_scope = getattr(
+            bridge_client,
+            "begin_workiq_transport_scope",
+            None,
+        )
+        if callable(begin_transport_scope):
+            begin_transport_scope()
         try:
             if immediately_exhausted:
                 receipt_error = (
@@ -3981,10 +4026,45 @@ def _build_workiq_signals(
                         tool_args,
                         timeout_seconds=effective_timeout,
                     )
+            if (
+                payload is None
+                and plan.mcp_tool is not None
+                and callable(
+                    getattr(bridge_client, "workiq_mcp_circuit_open", None)
+                )
+                and bridge_client.workiq_mcp_circuit_open()
+            ):
+                payload = bridge_client.ask_workiq(
+                    plan.question or "",
+                    timeout_seconds=effective_timeout,
+                    use_cache=not plan.bypass_ask_cache,
+                )
             if payload is None and receipt_error is None:
                 receipt_error = bridge_client.last_mcp_error() or "No WorkIQ payload returned."
         except Exception as error:
-            receipt_error = str(error)
+            plan_exception = error
+            circuit_open = (
+                callable(getattr(bridge_client, "workiq_mcp_circuit_open", None))
+                and bridge_client.workiq_mcp_circuit_open()
+            )
+            if plan.mcp_tool is not None and circuit_open:
+                try:
+                    payload = bridge_client.ask_workiq(
+                        plan.question or "",
+                        timeout_seconds=effective_timeout,
+                        use_cache=not plan.bypass_ask_cache,
+                    )
+                except Exception:
+                    payload = None
+            if payload is not None:
+                receipt_error = None
+            else:
+                receipt_error = str(error)
+        if (
+            payload is None
+            and receipt_error is not None
+            and plan_exception is not None
+        ):
             finished_receipt = WorkIQPlanReceipt(
                 plan_index=plan_index,
                 query_name=plan.query_name,
@@ -3995,11 +4075,25 @@ def _build_workiq_signals(
                 started_at=plan_started_at,
                 finished_at=datetime.now(timezone.utc),
             )
+            transport_receipt = getattr(
+                bridge_client,
+                "consume_workiq_transport_receipt",
+                None,
+            )
+            observed_transport = (
+                transport_receipt() if callable(transport_receipt) else None
+            )
+            if observed_transport is not None:
+                finished_receipt = replace(
+                    finished_receipt,
+                    transport=observed_transport,
+                )
             if plan_receipt_sink is not None:
                 plan_receipt_sink.append(finished_receipt)
             if plan_receipt_callback is not None:
                 plan_receipt_callback(finished_receipt)
-            raise
+            if plan_exception is not None:
+                raise plan_exception
         finished_receipt = WorkIQPlanReceipt(
             plan_index=plan_index,
             query_name=plan.query_name,
@@ -4010,6 +4104,19 @@ def _build_workiq_signals(
             started_at=plan_started_at,
             finished_at=datetime.now(timezone.utc),
         )
+        transport_receipt = getattr(
+            bridge_client,
+            "consume_workiq_transport_receipt",
+            None,
+        )
+        observed_transport = (
+            transport_receipt() if callable(transport_receipt) else None
+        )
+        if observed_transport is not None:
+            finished_receipt = replace(
+                finished_receipt,
+                transport=observed_transport,
+            )
         if plan_receipt_sink is not None:
             plan_receipt_sink.append(finished_receipt)
         if plan_receipt_callback is not None:

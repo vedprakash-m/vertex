@@ -10,6 +10,7 @@ class _FakeBridge:
         self.workiq_questions: list[str] = []
         self.tool_responses: list[dict[str, object] | Exception | None] = []
         self.workiq_responses: list[dict[str, object] | Exception | None] = []
+        self.provider_failure_terminal = False
 
     def invoke_mcp_tool(self, server: str, tool: str, args: dict[str, object], *, timeout_seconds: int | None = None):
         del timeout_seconds
@@ -29,6 +30,9 @@ class _FakeBridge:
         if isinstance(response, Exception):
             raise response
         return response
+
+    def workiq_provider_failure_terminal(self) -> bool:
+        return self.provider_failure_terminal
 
 
 def test_graph_mail_client_search_emails_prefers_workiq_ask_json() -> None:
@@ -75,6 +79,18 @@ def test_graph_mail_client_search_emails_falls_back_to_legacy_tool_when_ask_retu
     assert len(bridge.workiq_questions) == 1
     assert bridge.tool_calls == [("workiq", "search_emails", {"query": "newsletter", "limit": 25})]
     assert page.records[0].source_id == "mail-legacy"
+
+
+def test_graph_mail_client_stops_after_terminal_provider_failure() -> None:
+    bridge = _FakeBridge()
+    bridge.workiq_responses.append(None)
+    bridge.provider_failure_terminal = True
+    bridge.tool_responses.append({"emails": [{"id": "must-not-run"}]})
+
+    page = GraphMailClient(bridge).search_emails(query="newsletter")
+
+    assert bridge.tool_calls == []
+    assert page.records == ()
 
 
 def test_graph_mail_client_search_threads_uses_workiq() -> None:

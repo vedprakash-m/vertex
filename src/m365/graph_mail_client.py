@@ -83,6 +83,13 @@ class GraphMailClient:
                 _ask
             )
             payload = coerce_workiq_json_payload(payload, root_key="emails")
+        terminal_provider_failure = getattr(
+            self._bridge,
+            "workiq_provider_failure_terminal",
+            None,
+        )
+        if callable(terminal_provider_failure) and terminal_provider_failure():
+            return self._build_page(None, source="workiq")
         if payload is None:
             args: dict[str, Any] = {"query": query, "limit": limit}
             if cursor is not None:

@@ -15581,6 +15581,9 @@ def test_gather_program_workiq_extraction_shares_phase_deadline(
         def last_mcp_error(self) -> str | None:
             return self.error
 
+        def consume_workiq_transport_receipt(self) -> str:
+            return "ask_workiq:cli_only_mcp_circuit_open"
+
     bridge = Bridge()
     deadline_bridges: list[DeadlineBoundWorkIQBridge] = []
 
@@ -15673,6 +15676,12 @@ def test_gather_program_workiq_extraction_shares_phase_deadline(
             1,
             1,
         ]
+        expected_transport = (
+            "ask_workiq:cli_only_mcp_circuit_open"
+            if extraction_calls_transport
+            else "ask_workiq"
+        )
+        assert outcome.plan_receipts[-1].transport == expected_transport
         if not extraction_calls_transport:
             assert outcome.plan_receipts[-1].error is None
     assert len(deadline_bridges) == 1

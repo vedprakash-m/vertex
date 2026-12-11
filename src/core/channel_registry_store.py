@@ -63,7 +63,11 @@ _LIVE_BINDING_STATUSES = (
 _REFID_VALIDATORS: dict[str, re.Pattern[str]] = {
     "work_item": re.compile(r"^\d{1,10}$"),
     "thread": re.compile(r"^[a-zA-Z0-9_\-:@.]{1,512}$"),
-    "meeting_series": re.compile(r"^[a-zA-Z0-9_\-:@.]{1,512}$"),
+    "meeting_series": re.compile(
+        r"^(?:[a-zA-Z0-9_\-:@.]{1,512}|"
+        r"(?=.{4,512}$)(?:[a-zA-Z0-9+/]{4})*"
+        r"(?:[a-zA-Z0-9+/]{2}==|[a-zA-Z0-9+/]{3}=))$"
+    ),
     "kusto_query": re.compile(r"^[a-zA-Z0-9_\-]{1,256}$"),
     "kusto_table": re.compile(r"^[a-zA-Z0-9_.]{1,256}$"),
     "incident": re.compile(r"^\d{1,12}$"),
@@ -831,6 +835,7 @@ class ChannelRegistryStore:
 
         Returns the number of binding rows migrated (plus 1 for the registration row).
         """
+        _validate_ref_id(ref_kind, new_ref_id)
         if old_ref_id == new_ref_id:
             return 0
         provider_clause = ""

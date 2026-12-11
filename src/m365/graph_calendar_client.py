@@ -97,6 +97,13 @@ class GraphCalendarClient:
             payload = coerce_workiq_json_payload(payload, root_key="events")
             if payload is not None:
                 return payload
+        terminal_provider_failure = getattr(
+            self._bridge,
+            "workiq_provider_failure_terminal",
+            None,
+        )
+        if callable(terminal_provider_failure) and terminal_provider_failure():
+            return None
         for tool_name in self._preferred_calendar_tools():
             payload = self._retry(
                 lambda tool_name=tool_name: self._bridge.invoke_mcp_tool(  # type: ignore[misc]
