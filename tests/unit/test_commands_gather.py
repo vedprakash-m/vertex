@@ -10287,7 +10287,7 @@ def test_build_workiq_signals_honors_timeout_and_total_budget(monkeypatch) -> No
             }
 
     bridge = _BudgetAwareBridge()
-    monotonic_values = iter((0.0, 0.0, 6.0))
+    monotonic_values = iter((0.0, 0.0, 0.0, 6.0, 6.0))
     monkeypatch.setattr(gather, "monotonic", lambda: next(monotonic_values))
 
     signals = gather._build_workiq_signals(
@@ -15415,6 +15415,7 @@ def test_gather_program_degrades_gracefully_when_workiq_fails(monkeypatch, tmp_p
     assert gather_state.integration_errors == 1
     assert len(gather_state.integration_error_details) == 1
     assert gather_state.integration_error_details[0].source == "workiq"
+    assert gather._semantic_gather_exit_code(artifacts) != 0
 
 
 def test_gather_program_reports_skipped_workiq_plans_as_optional_degradation(
@@ -15478,6 +15479,12 @@ def test_gather_program_reports_skipped_workiq_plans_as_optional_degradation(
     assert gather._semantic_gather_exit_code(artifacts) == 2
     outcome = next(outcome for outcome in artifacts.channel_outcomes if outcome.channel == "workiq")
     assert outcome.degraded is True and outcome.degrade_reason == error.message
+    assert [receipt.status for receipt in outcome.plan_receipts] == [
+        "started",
+        "finished",
+        "started",
+        "error",
+    ]
     state = load_gather_state("fixture", programs_root=programs_root)
     assert state is not None
     assert state.channels["workiq"]["last_error"] == error.message
@@ -15493,6 +15500,185 @@ def test_gather_program_reports_skipped_workiq_plans_as_optional_degradation(
     assert result.exit_code == 2, result.output
     assert error.message in result.output
     assert "private-lane" not in result.output and "Private query" not in result.output
+
+
+@pytest.mark.parametrize(
+    "extraction_fails,extraction_calls_transport",
+    [(False, True), (True, True), (False, False)],
+)
+def test_gather_program_workiq_extraction_shares_phase_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    extraction_fails: bool,
+    extraction_calls_transport: bool,
+) -> None:
+    from src.commands.gather_pipeline import evidence_extraction_stage
+    from src.commands.gather_workiq_helpers import WorkIQQueryPlan
+    from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge
+
+    programs_root = tmp_path / "programs"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "vertex-db"))
+    program = Program(
+        schema_version="2.0",
+        id="fixture",
+        name="Fixture",
+        ado=ADOConfig(
+            organization="fixture",
+            project="fixture",
+            area_paths=(),
+            work_item_types=("Feature",),
+            excluded_states=(),
+            date_window_days=14,
+            api_timeout_seconds=30,
+        ),
+        m365=M365Config(
+            enabled=True,
+            prefer_agency=True,
+            workiq_queries={"feedback_search": "Synthetic query"},
+            retrieval=WorkIQRetrievalConfig(max_wall_clock_seconds=120),
+        ),
+    )
+    monkeypatch.setattr(
+        gather,
+        "_load_program_context",
+        lambda *_args, **_kwargs: (program, ()),
+    )
+    monkeypatch.setattr(
+        gather,
+        "_load_freshness_thresholds",
+        lambda *_args, **_kwargs: (14, 30),
+    )
+    plan = WorkIQQueryPlan(
+        query_name="feedback_search",
+        question="Synthetic query",
+    )
+    monkeypatch.setattr(
+        gather,
+        "_build_workiq_query_plans",
+        lambda **_kwargs: (plan,),
+    )
+
+    class Bridge:
+        def __init__(self) -> None:
+            self.timeouts: list[int | None] = []
+            self.error: str | None = "stale plan transport error"
+
+        def probe(self):
+            return SimpleNamespace(available=True, has_workiq=True)
+
+        def ask_workiq(
+            self,
+            question: str,
+            *,
+            timeout_seconds: int | None = None,
+            **kwargs: object,
+        ):
+            del question, kwargs
+            self.timeouts.append(timeout_seconds)
+            self.error = None
+            return {"emails": []}
+
+        def last_mcp_error(self) -> str | None:
+            return self.error
+
+    bridge = Bridge()
+    deadline_bridges: list[DeadlineBoundWorkIQBridge] = []
+
+    def _build(**kwargs):
+        bounded = DeadlineBoundWorkIQBridge(
+            bridge,
+            kwargs["workiq_run_budget"],
+            max_call_timeout_seconds=120,
+        )
+        kwargs["deadline_bridge_sink"].append(bounded)
+        started_at = datetime.now(timezone.utc)
+        kwargs["plan_receipt_sink"].extend((
+            gather.WorkIQPlanReceipt(
+                plan_index=0,
+                query_name="feedback_search",
+                transport="ask_workiq",
+                status="started",
+                elapsed_seconds=0.0,
+                started_at=started_at,
+            ),
+            gather.WorkIQPlanReceipt(
+                plan_index=0,
+                query_name="feedback_search",
+                transport="ask_workiq",
+                status="finished",
+                elapsed_seconds=0.1,
+                started_at=started_at,
+                finished_at=started_at,
+            ),
+        ))
+        deadline_bridges.append(bounded)
+        return ()
+
+    monkeypatch.setattr(gather, "_build_workiq_signals", _build)
+    monkeypatch.setattr(
+        gather,
+        "_resolve_workiq_signals",
+        lambda **kwargs: kwargs["live_fetch_fn"](),
+    )
+
+    def _extract(**kwargs):
+        if extraction_calls_transport:
+            kwargs["ask_ai_fn"]("probe")
+            assert 1 <= int(bridge.timeouts[-1]) <= 120
+        if extraction_fails:
+            raise RuntimeError("extract failed")
+        return ()
+
+    monkeypatch.setattr(
+        evidence_extraction_stage,
+        "run_evidence_extraction_stage",
+        _extract,
+    )
+    invocation = dict(
+        program_id="fixture",
+        as_of=datetime(2026, 10, 24, 12, 0, tzinfo=timezone.utc),
+        programs_root=programs_root,
+        loader=lambda *_args, **_kwargs: ((), 0),
+        freshness_loader=lambda *_args, **_kwargs: ((), 0),
+        include_workiq=True,
+        extract_evidence=True,
+        bridge_factory=lambda: bridge,
+    )
+
+    if extraction_fails:
+        with pytest.raises(RuntimeError, match="extract failed"):
+            gather.gather_program(**invocation)
+    else:
+        artifacts = gather.gather_program(**invocation)
+        outcome = next(
+            outcome
+            for outcome in artifacts.channel_outcomes
+            if outcome.channel == "workiq"
+        )
+        assert [receipt.query_name for receipt in outcome.plan_receipts] == [
+            "feedback_search",
+            "feedback_search",
+            "evidence_extract",
+            "evidence_extract",
+        ]
+        assert [receipt.status for receipt in outcome.plan_receipts] == [
+            "started",
+            "finished",
+            "started",
+            "finished",
+        ]
+        assert [receipt.plan_index for receipt in outcome.plan_receipts] == [
+            0,
+            0,
+            1,
+            1,
+        ]
+        if not extraction_calls_transport:
+            assert outcome.plan_receipts[-1].error is None
+    assert len(deadline_bridges) == 1
+    assert bool(bridge.timeouts) is extraction_calls_transport
+    if extraction_calls_transport:
+        assert 1 <= int(bridge.timeouts[-1]) <= 120
 
 
 def test_gather_program_persists_workiq_discovery_runtime_failures(monkeypatch, tmp_path: Path) -> None:

@@ -165,6 +165,20 @@ def is_mismatched_oracle_result(oracle_result: str | None) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkIQPlanReceipt:
+    """One bounded WorkIQ plan lifecycle receipt."""
+
+    plan_index: int
+    query_name: str
+    transport: str
+    status: str
+    elapsed_seconds: float
+    error: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelOutcomeEntry:
     """One ``channel_outcomes[]`` row, mirroring ``BudgetedCallOutcome``."""
 
@@ -180,6 +194,7 @@ class ChannelOutcomeEntry:
     quarantine_status: str = "none"
     checkpoint_status: str = "unknown"
     checkpoint_reseed_reasons: tuple[tuple[int, str], ...] = ()
+    plan_receipts: tuple[WorkIQPlanReceipt, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,6 +306,7 @@ def _channel_outcome_hash_json(entry: ChannelOutcomeEntry) -> dict[str, Any]:
         ("quarantine_status", "none"),
         ("checkpoint_status", "unknown"),
         ("checkpoint_reseed_reasons", ()),
+        ("plan_receipts", ()),
     ):
         if payload[key] == _to_jsonable(default):
             payload.pop(key)
@@ -602,6 +618,19 @@ def _manifest_from_payload(payload: dict[str, Any]) -> GatherRunManifest:
                 for work_item_id, reason in row.get(
                     "checkpoint_reseed_reasons", ()
                 )
+            ),
+            plan_receipts=tuple(
+                WorkIQPlanReceipt(
+                plan_index=int(receipt["plan_index"]),
+                query_name=str(receipt["query_name"]),
+                transport=str(receipt["transport"]),
+                status=str(receipt["status"]),
+                elapsed_seconds=float(receipt["elapsed_seconds"]),
+                error=receipt.get("error"),
+                started_at=_parse_datetime(receipt.get("started_at")),
+                finished_at=_parse_datetime(receipt.get("finished_at")),
+                )
+                for receipt in row.get("plan_receipts", ())
             ),
         )
         for row in payload.get("channel_outcomes", [])

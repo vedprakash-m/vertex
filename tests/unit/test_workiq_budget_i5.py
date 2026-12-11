@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from queue import Empty
 
 import pytest
 
@@ -19,7 +20,11 @@ from src.core.rev.result import Incomplete
 from src.m365.agency_bridge import AgencyCapabilities
 from src.m365.rev.workiq_enumerator import WorkIQContext, WorkIQEnumerator, WorkIQPage
 from src.m365.workiq_ask_support import DiscoveryRequest
-from src.m365.workiq_retriever import WorkIQRunBudget, retrieve_workiq_threads
+from src.m365.workiq_retriever import (
+    DeadlineBoundWorkIQBridge,
+    WorkIQRunBudget,
+    retrieve_workiq_threads,
+)
 
 
 class _RecordingWorkIQBridge:
@@ -97,6 +102,8 @@ def _workstreams() -> tuple[Workstream, ...]:
 def test_legacy_gather_enforces_max_calls_per_cycle_budget() -> None:
     bridge = _RecordingWorkIQBridge()
     errors: list[object] = []
+    receipts: list[object] = []
+    callback_receipts: list[object] = []
     program = _program_with_budget(max_calls_per_cycle=1, max_wall_clock_seconds=600)
 
     signals = gather._build_workiq_signals(
@@ -107,11 +114,261 @@ def test_legacy_gather_enforces_max_calls_per_cycle_budget() -> None:
         workstreams=_workstreams(),
         bridge=lambda: bridge,
         integration_error_sink=errors,
+        plan_receipt_sink=receipts,
+        plan_receipt_callback=callback_receipts.append,
     )
 
     assert len(bridge.questions) == 1
     assert any((signal.metadata or {}).get("workiq_plan_budget_exhausted") is True for signal in signals)
     assert any(getattr(err, "source", None) == "workiq" and getattr(err, "stage", None) == "budget" for err in errors)
+    assert any(getattr(receipt, "status", None) == "started" for receipt in receipts)
+    assert any(getattr(receipt, "status", None) == "finished" for receipt in receipts)
+    assert any(getattr(receipt, "status", None) == "error" for receipt in receipts)
+    assert callback_receipts == receipts
+
+
+def test_workiq_plan_exception_records_error_receipt_and_surfaces() -> None:
+    bridge = _RecordingWorkIQBridge()
+    bridge.ask_workiq = lambda *_args, **_kwargs: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        RuntimeError("provider exploded")
+    )
+    receipts: list[object] = []
+
+    with pytest.raises(RuntimeError, match="provider exploded"):
+        gather._build_workiq_signals(
+            program=_program_with_budget(
+                max_calls_per_cycle=1,
+                max_wall_clock_seconds=600,
+            ),
+            program_id="acme",
+            as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
+            items=(),
+            workstreams=_workstreams(),
+            bridge=lambda: bridge,
+            plan_receipt_sink=receipts,
+        )
+
+    assert [receipt.status for receipt in receipts] == ["started", "error"]
+    assert receipts[-1].error == "provider exploded"
+
+
+def test_deadline_bound_bridge_rejects_subsecond_and_exhausted_calls() -> None:
+    class _Bridge:
+        def ask_workiq(self, question: str, *, timeout_seconds: int | None = None):
+            return question, timeout_seconds
+
+    short = DeadlineBoundWorkIQBridge(
+        _Bridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=1,
+            started_at=0.0,
+            clock=lambda: 0.5,
+        ),
+    )
+    assert short.ask_workiq("too-late") is None
+    assert short.last_mcp_error() == "WorkIQ phase has less than one second before deadline."
+
+    exhausted = DeadlineBoundWorkIQBridge(
+        _Bridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=5,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+    assert exhausted.ask_workiq("first") == ("first", 5)
+    assert exhausted.ask_workiq("second") is None
+    assert exhausted.last_mcp_error() == (
+        "WorkIQ phase deadline or call budget exhausted before transport."
+    )
+
+
+def test_deadline_bound_probe_bounds_legacy_delegate() -> None:
+    class _LegacyProbeBridge:
+        def __init__(self) -> None:
+            self.probes = 0
+
+        def probe(self) -> AgencyCapabilities:
+            self.probes += 1
+            return AgencyCapabilities(available=True, has_workiq=True)
+
+    delegate = _LegacyProbeBridge()
+    bounded = DeadlineBoundWorkIQBridge(
+        delegate,
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=30,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+
+    assert bounded.probe() == AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+    )
+    assert delegate.probes == 1
+    assert bounded.last_mcp_error() is None
+
+
+def test_deadline_bound_probe_records_keyword_transport_failure() -> None:
+    class _ProbeBridge:
+        def probe(
+            self,
+            *,
+            timeout_seconds: int | None = None,
+        ) -> AgencyCapabilities:
+            assert timeout_seconds == 5
+            raise TypeError("transport rejected bounded call")
+
+    bounded = DeadlineBoundWorkIQBridge(
+        _ProbeBridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=5,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+
+    assert bounded.probe() == AgencyCapabilities()
+    assert bounded.last_mcp_error() == (
+        "WorkIQ capability probe failed while enforcing its deadline."
+    )
+
+
+def test_deadline_bound_probe_propagates_legacy_failure() -> None:
+    class _ProbeBridge:
+        def probe(self) -> AgencyCapabilities:
+            raise RuntimeError("legacy probe failed")
+
+    bounded = DeadlineBoundWorkIQBridge(
+        _ProbeBridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=5,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="legacy probe failed"):
+        bounded.probe()
+
+
+def test_deadline_bound_probe_fails_closed_when_legacy_call_times_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _TimedOutQueue:
+        def put(self, value: object) -> None:
+            del value
+
+        def get(self, *, timeout: float) -> object:
+            del timeout
+            raise Empty
+
+    class _ProbeBridge:
+        def probe(self) -> AgencyCapabilities:
+            return AgencyCapabilities(available=True, has_workiq=True)
+
+    monkeypatch.setattr(
+        "src.m365.workiq_retriever.Queue",
+        _TimedOutQueue,
+    )
+    bounded = DeadlineBoundWorkIQBridge(
+        _ProbeBridge(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=5,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+
+    assert bounded.probe() == AgencyCapabilities()
+    assert bounded.last_mcp_error() == (
+        "WorkIQ capability probe exceeded the phase deadline."
+    )
+
+
+def test_zero_budget_builds_skipped_receipts_without_probing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.commands.gather_workiq_helpers import WorkIQQueryPlan
+
+    monkeypatch.setattr(
+        gather,
+        "_build_workiq_query_plans",
+        lambda **_: (WorkIQQueryPlan(
+            query_name="feedback_search",
+            question="Synthetic query",
+        ),),
+    )
+
+    class _Bridge:
+        def probe(self) -> AgencyCapabilities:
+            raise AssertionError("zero budget must not probe transport")
+
+    receipts: list[object] = []
+    signals = gather._build_workiq_signals(
+        program=_program_with_budget(
+            max_calls_per_cycle=1,
+            max_wall_clock_seconds=30,
+        ),
+        program_id="acme",
+        as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
+        items=(),
+        workstreams=_workstreams(),
+        bridge=lambda: _Bridge(),
+        total_budget_seconds=0,
+        plan_receipt_sink=receipts,
+    )
+
+    assert [receipt.status for receipt in receipts] == ["started", "error"]
+    assert receipts[-1].error == (
+        "WorkIQ phase deadline or call budget exhausted before transport."
+    )
+    assert any(
+        (signal.metadata or {}).get("workiq_plan_budget_exhausted") is True
+        for signal in signals
+    )
+
+
+def test_generic_workiq_mcp_plan_uses_deadline_bound_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.commands.gather_workiq_helpers import WorkIQQueryPlan
+
+    plan = WorkIQQueryPlan(
+        query_name="feedback_search:generic",
+        question="Synthetic query",
+        mcp_tool="get_workiq_records",
+        tool_args={"query": "synthetic"},
+    )
+    monkeypatch.setattr(gather, "_build_workiq_query_plans", lambda **_: (plan,))
+    timeouts: list[int | None] = []
+    bridge = _RecordingWorkIQBridge()
+    bridge.invoke_mcp_tool = (  # type: ignore[method-assign]
+        lambda _server, _tool, _args, *, timeout_seconds=None: (
+            timeouts.append(timeout_seconds) or {"results": []}
+        )
+    )
+
+    gather._build_workiq_signals(
+        program=_program_with_budget(
+            max_calls_per_cycle=1,
+            max_wall_clock_seconds=5,
+        ),
+        program_id="acme",
+        as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
+        items=(),
+        workstreams=_workstreams(),
+        bridge=lambda: bridge,
+    )
+
+    assert timeouts == [5]
 
 
 def test_legacy_gather_enforces_program_retrieval_wall_clock_without_explicit_override(
@@ -121,7 +378,7 @@ def test_legacy_gather_enforces_program_retrieval_wall_clock_without_explicit_ov
     errors: list[object] = []
     program = _program_with_budget(max_calls_per_cycle=10, max_wall_clock_seconds=5)
 
-    clock = iter((0.0, 0.0, 6.0, 6.0, 6.0))
+    clock = iter((0.0, 0.0, 0.0, 6.0, 6.0, 6.0))
     tick = lambda: next(clock, 6.0)
     monkeypatch.setattr(gather, "monotonic", tick)
     monkeypatch.setattr("src.m365.workiq_retriever.monotonic", tick)
@@ -145,6 +402,65 @@ def test_workiq_run_budget_contract_bounds_rev_and_per_thread_paths(tmp_path) ->
         WorkIQRunBudget(max_calls=0, max_wall_clock_seconds=30)
     with pytest.raises(ValueError, match="budget"):
         WorkIQRunBudget(max_calls=1, max_wall_clock_seconds=0)
+
+    budget = WorkIQRunBudget(
+        max_calls=1,
+        max_wall_clock_seconds=5,
+        started_at=0.0,
+        clock=lambda: 0.0,
+    )
+    calls: list[int | None] = []
+
+    class _McpBridge:
+        def invoke_mcp_tool(
+            self,
+            server: str,
+            tool: str,
+            args: dict[str, object],
+            *,
+            timeout_seconds: int | None = None,
+        ) -> dict[str, object]:
+            calls.append(timeout_seconds)
+            return {"items": []}
+
+    bounded = DeadlineBoundWorkIQBridge(_McpBridge(), budget)
+
+    assert bounded.invoke_mcp_tool(
+        "workiq",
+        "search_emails",
+        {},
+        timeout_seconds=30,
+    ) == {"items": []}
+    assert calls == [5]
+    assert bounded.invoke_mcp_tool(
+        "workiq",
+        "search_emails",
+        {},
+        timeout_seconds=30,
+    ) is None
+    assert bounded.last_mcp_error() == (
+        "WorkIQ phase deadline or call budget exhausted before transport."
+    )
+
+    legacy = DeadlineBoundWorkIQBridge(
+        type(
+            "LegacyBridge",
+            (),
+            {
+                "ask_workiq": lambda self, question, timeout_seconds=None: (
+                    question,
+                    timeout_seconds,
+                )
+            },
+        )(),
+        WorkIQRunBudget(
+            max_calls=1,
+            max_wall_clock_seconds=5,
+            started_at=0.0,
+            clock=lambda: 0.0,
+        ),
+    )
+    assert legacy.ask_workiq("legacy", timeout_seconds=3) == ("legacy", 3)
 
     budget = WorkIQRunBudget(max_calls=1, max_wall_clock_seconds=30)
     calls: list[str | None] = []

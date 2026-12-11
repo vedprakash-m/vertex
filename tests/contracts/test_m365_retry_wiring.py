@@ -135,6 +135,118 @@ def test_returns_final_failure_when_max_attempts_reached_on_retryable_exit() -> 
     assert sleep.call_count == 2
 
 
+def test_retries_share_one_subprocess_timeout_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = 100.0
+    attempt_timeouts: list[float] = []
+    timeout_calls = 0
+
+    def _monotonic() -> float:
+        return clock
+
+    def _sleep(delay: float) -> None:
+        nonlocal clock
+        clock += delay
+
+    def _runner(*args: object, **kwargs: float) -> subprocess.CompletedProcess[str]:
+        del args
+        nonlocal clock, timeout_calls
+        attempt_timeouts.append(kwargs["timeout"])
+        timeout_calls += 1
+        if timeout_calls == 1:
+            clock += 0.75
+            raise subprocess.TimeoutExpired("workiq", kwargs["timeout"])
+        return _ok_result()
+
+    monkeypatch.setattr("src.m365.retry_subprocess.time.monotonic", _monotonic)
+
+    result = retry_subprocess_call(
+        _runner,
+        [],
+        timeout=2,
+        max_attempts=3,
+        base_delay=0.5,
+        jitter_max=0.0,
+        sleep_func=_sleep,
+    )
+
+    assert result.returncode == 0
+    assert attempt_timeouts == pytest.approx([2.0, 0.75])
+
+
+def test_retry_stops_when_subprocess_deadline_is_exhausted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = 100.0
+
+    def _runner(*args: object, **kwargs: float) -> subprocess.CompletedProcess[str]:
+        del args, kwargs
+        nonlocal clock
+        clock = 101.0
+        raise subprocess.TimeoutExpired("workiq", 1)
+
+    monkeypatch.setattr(
+        "src.m365.retry_subprocess.time.monotonic",
+        lambda: clock,
+    )
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        retry_subprocess_call(
+            _runner,
+            [],
+            timeout=1,
+            max_attempts=3,
+            base_delay=0.5,
+            jitter_max=0.0,
+            sleep_func=lambda _: None,
+        )
+
+
+def test_retry_returns_last_failure_when_backoff_exhausts_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = 100.0
+    failure = subprocess.CompletedProcess(args=[], returncode=75, stdout="", stderr="")
+
+    def _sleep(_: float) -> None:
+        nonlocal clock
+        clock = 101.0
+
+    monkeypatch.setattr(
+        "src.m365.retry_subprocess.time.monotonic",
+        lambda: clock,
+    )
+
+    result = retry_subprocess_call(
+        mock.Mock(return_value=failure),
+        [],
+        timeout=1,
+        max_attempts=3,
+        base_delay=0.5,
+        jitter_max=0.0,
+        sleep_func=_sleep,
+    )
+
+    assert result is failure
+
+
+def test_retry_rejects_an_already_exhausted_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter((100.0, 101.0))
+    monkeypatch.setattr(
+        "src.m365.retry_subprocess.time.monotonic",
+        lambda: next(clock),
+    )
+    runner = mock.Mock()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        retry_subprocess_call(runner, [], timeout=1)
+
+    runner.assert_not_called()
+
+
 def test_default_retryable_exit_codes_include_75_and_143() -> None:
     """The platform defaults (1, 2, 75, 143) must apply when the caller
     passes an empty retryable set — protects against operators that
@@ -160,7 +272,7 @@ def test_sleep_uses_exponential_curve() -> None:
     )
     sleep = mock.Mock()
     retry_subprocess_call(
-        runner, [], timeout=1, max_attempts=3,
+        runner, [], timeout=20, max_attempts=3,
         base_delay=1.0, max_delay=10.0, jitter_max=0.0, sleep_func=sleep,
     )
     # 1.0s then 2.0s (base * 2)
@@ -180,7 +292,7 @@ def test_sleep_respects_max_delay() -> None:
     )
     sleep = mock.Mock()
     retry_subprocess_call(
-        runner, [], timeout=1, max_attempts=4,
+        runner, [], timeout=20, max_attempts=4,
         base_delay=1.0, max_delay=2.0, jitter_max=0.0, sleep_func=sleep,
     )
     # 1.0, 2.0 (cap), 2.0 (cap)
