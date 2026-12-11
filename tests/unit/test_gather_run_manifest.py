@@ -17,6 +17,7 @@ from src.core.gather_run_manifest import (
     GatherRunStatus,
     QueryResultEntry,
     RequiredScopeStatus,
+    WorkIQPlanReceipt,
     commit_staging_run,
     compute_manifest_hash,
     create_legacy_cutoff_manifest,
@@ -570,6 +571,41 @@ class TestStagingCreationAndCommit:
         assert resolved.channel_outcomes[0].checkpoint_reseed_reasons == (
             (42, "anti_entropy_expired"),
         )
+
+    def test_workiq_plan_receipts_survive_manifest_commit(
+        self, tmp_path: Path
+    ) -> None:
+        receipt = WorkIQPlanReceipt(
+            plan_index=0,
+            query_name="feedback_search",
+            transport="ask_workiq",
+            status="error",
+            elapsed_seconds=120.0,
+            error="deadline exhausted",
+            started_at=_now(),
+            finished_at=_now(),
+        )
+        manifest = _make_manifest(
+            channel_outcomes=(
+                ChannelOutcomeEntry(
+                    channel="workiq",
+                    degraded=True,
+                    degrade_reason="deadline exhausted",
+                    elapsed_seconds=120.0,
+                    plan_receipts=(receipt,),
+                ),
+            )
+        )
+        create_staging_manifest(manifest, programs_root=tmp_path)
+
+        committed = commit_staging_run(
+            manifest, finished_at=_now(), programs_root=tmp_path
+        )
+        resolved = resolve_latest_committed_manifest("demo", programs_root=tmp_path)
+
+        assert resolved is not None
+        assert resolved == committed
+        assert resolved.channel_outcomes[0].plan_receipts == (receipt,)
 
     def test_resolve_latest_committed_manifest_falls_back_when_pointer_corrupt(self, tmp_path: Path) -> None:
         manifest = _make_manifest()

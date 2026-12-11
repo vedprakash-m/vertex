@@ -221,6 +221,7 @@ from src.core.gather_run_manifest import (
     GatherRunStatus,
     QueryResultEntry,
     RequiredScopeStatus,
+    WorkIQPlanReceipt,
     commit_staging_run,
     create_staging_manifest,
     fail_staging_run,
@@ -350,7 +351,7 @@ from src.m365.registry_id_discovery import (
 from src.m365.teams_reader import TeamsReader
 from src.m365.transcript_reader import TranscriptReader
 from src.m365.workiq_ask_support import validate_structured_discovery_payload_with_diagnostics
-from src.m365.workiq_retriever import WorkIQRunBudget
+from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge, WorkIQRunBudget
 
 
 class _GatherActorKwargs(TypedDict, total=False):
@@ -1100,6 +1101,7 @@ def _gather_program_impl(
     query_states: dict[str, dict[str, Any]] = {}
     ado_discovery_results: list[Any] = []
     channel_outcomes: list[ChannelOutcomeEntry] = []
+    workiq_plan_receipts: list[WorkIQPlanReceipt] = []
     workiq_signals: tuple[Signal, ...] = ()
     kusto_signals: tuple[Signal, ...] = ()
     kusto_kpi_signals: tuple[Signal, ...] = ()
@@ -1146,6 +1148,7 @@ def _gather_program_impl(
         *,
         error_start_index: int,
         ado_call_count: int = 0,
+        plan_receipts: tuple[WorkIQPlanReceipt, ...] = (),
     ) -> None:
         """Append one bounded manifest outcome for a direct source phase.
 
@@ -1167,6 +1170,7 @@ def _gather_program_impl(
                 degrade_reason=new_errors[0] if new_errors else None,
                 elapsed_seconds=perf_counter() - started_at,
                 ado_call_count=ado_call_count,
+                plan_receipts=plan_receipts,
             )
         )
 
@@ -1302,15 +1306,19 @@ def _gather_program_impl(
     if include_workiq:
         workiq_started_at = perf_counter()
         workiq_error_start = len(integration_error_details)
-        # Bound query-plan scheduling by the program's configured retrieval
-        # budget. A call may overrun its timeout, and seeded resolution and
-        # discovery passes below run outside this check. This is not a
-        # whole-phase deadline. Fall back to WorkIQRetrievalConfig's default
-        # (600s) when the program has no explicit m365.retrieval.
+        # One phase deadline is shared by query plans, Graph calls, seeded
+        # resolution, discovery and optional evidence extraction.
         workiq_retrieval = program.m365.retrieval if program.m365 is not None else None
         workiq_total_budget_seconds = (
             workiq_retrieval.max_wall_clock_seconds if workiq_retrieval is not None else 600
         )
+        workiq_phase_budget = WorkIQRunBudget.from_retrieval_config(
+            workiq_retrieval,
+            started_at=monotonic(),
+            wall_clock_override=workiq_total_budget_seconds,
+            clock=monotonic,
+        )
+        deadline_bridge_sink: list[DeadlineBoundWorkIQBridge] = []
         try:
             # Per-program match aliases (sourced from workstreams.yaml) canonicalize
             # program-specific abbreviations during discovery matching; core stays generic.
@@ -1338,6 +1346,13 @@ def _gather_program_impl(
                         # timeout (leaving nothing for the remaining plans).
                         timeout_seconds=AgencyBridge.WORKIQ_TIMEOUT,
                         total_budget_seconds=workiq_total_budget_seconds,
+                        workiq_run_budget=workiq_phase_budget,
+                        deadline_bridge_sink=deadline_bridge_sink,
+                        plan_receipt_sink=workiq_plan_receipts,
+                        plan_receipt_callback=lambda receipt: echo_console_safe(
+                            f"[workiq] plan {receipt.plan_index + 1} "
+                            f"{receipt.status}: {receipt.query_name}"
+                        ),
                     ),
                 )
         except (AuthError, QueryError, TimeoutError, typer.BadParameter) as exc:
@@ -1361,16 +1376,98 @@ def _gather_program_impl(
             )
         if extract_evidence and resolved_programs_root is not None:
             from src.commands.gather_pipeline.evidence_extraction_stage import run_evidence_extraction_stage
-            from src.m365.agency_bridge import AgencyBridge as _AgencyBridge
-            _extraction_bridge = (bridge_factory or _AgencyBridge)()
+            if deadline_bridge_sink:
+                workiq_deadline_bridge = deadline_bridge_sink[-1]
+            else:
+                raw_workiq_bridge = (
+                    bridge_factory()
+                    if callable(bridge_factory)
+                    else bridge_factory or AgencyBridge()
+                )
+                workiq_deadline_bridge = DeadlineBoundWorkIQBridge(
+                    raw_workiq_bridge,
+                    workiq_phase_budget,
+                    max_call_timeout_seconds=AgencyBridge.WORKIQ_TIMEOUT,
+                )
             _extraction_started_at = perf_counter()
-            extraction_results = run_evidence_extraction_stage(
-                workiq_signals=workiq_signals,
-                program_id=program_id,
-                programs_root=resolved_programs_root,
-                ask_ai_fn=lambda prompt: _extraction_bridge.ask_workiq(prompt),  # type: ignore[arg-type, return-value]
-                as_of=current_time,
+            extraction_plan_index = (
+                max(
+                    (receipt.plan_index for receipt in workiq_plan_receipts),
+                    default=-1,
+                )
+                + 1
             )
+            extraction_started_receipt = WorkIQPlanReceipt(
+                plan_index=extraction_plan_index,
+                query_name="evidence_extract",
+                transport="ask_workiq",
+                status="started",
+                elapsed_seconds=0.0,
+                started_at=datetime.now(timezone.utc),
+            )
+            workiq_plan_receipts.append(extraction_started_receipt)
+            echo_console_safe(
+                f"[workiq] plan {extraction_started_receipt.plan_index + 1} "
+                "started: evidence_extract"
+            )
+            extraction_transport_attempted = False
+
+            def _ask_workiq_for_extraction(prompt: str) -> Any:
+                nonlocal extraction_transport_attempted
+                extraction_transport_attempted = True
+                return workiq_deadline_bridge.ask_workiq(prompt)
+
+            try:
+                extraction_results = run_evidence_extraction_stage(
+                    workiq_signals=workiq_signals,
+                    program_id=program_id,
+                    programs_root=resolved_programs_root,
+                    ask_ai_fn=_ask_workiq_for_extraction,
+                    as_of=current_time,
+                )
+            except Exception as error:
+                extraction_finished_receipt = WorkIQPlanReceipt(
+                    plan_index=extraction_started_receipt.plan_index,
+                    query_name="evidence_extract",
+                    transport="ask_workiq",
+                    status="error",
+                    elapsed_seconds=perf_counter() - _extraction_started_at,
+                    error=str(error),
+                    started_at=extraction_started_receipt.started_at,
+                    finished_at=datetime.now(timezone.utc),
+                )
+                workiq_plan_receipts.append(extraction_finished_receipt)
+                echo_console_safe(
+                    f"[workiq] plan {extraction_finished_receipt.plan_index + 1} "
+                    "error: evidence_extract"
+                )
+                raise
+            extraction_error = (
+                workiq_deadline_bridge.last_mcp_error()
+                if extraction_transport_attempted
+                else None
+            )
+            extraction_finished_receipt = WorkIQPlanReceipt(
+                plan_index=extraction_started_receipt.plan_index,
+                query_name="evidence_extract",
+                transport="ask_workiq",
+                status="finished" if extraction_error is None else "error",
+                elapsed_seconds=perf_counter() - _extraction_started_at,
+                error=extraction_error,
+                started_at=extraction_started_receipt.started_at,
+                finished_at=datetime.now(timezone.utc),
+            )
+            workiq_plan_receipts.append(extraction_finished_receipt)
+            echo_console_safe(
+                f"[workiq] plan {extraction_finished_receipt.plan_index + 1} "
+                f"{extraction_finished_receipt.status}: evidence_extract"
+            )
+            if extraction_error is not None:
+                integration_error_details.append(_build_integration_error(
+                    source="workiq",
+                    stage="evidence_extract",
+                    error=extraction_error,
+                ))
             _complete_progress_step("evidence_extract", _extraction_started_at, f"lanes={len(extraction_results)}")
         candidate_signals = (
             *candidate_signals,
@@ -1380,6 +1477,7 @@ def _gather_program_impl(
             "workiq",
             workiq_started_at,
             error_start_index=workiq_error_start,
+            plan_receipts=tuple(workiq_plan_receipts),
         )
         _complete_progress_step("workiq", workiq_started_at, f"signals={len(workiq_signals)}")
     if _uil_teams_enabled():
@@ -3666,21 +3764,48 @@ def _build_workiq_signals(
     as_of: datetime,
     items: tuple[WorkItem, ...],
     workstreams: tuple[Workstream, ...],
-    bridge: type[AgencyBridge] | AgencyBridge | Callable[[], AgencyBridge],
+    bridge: type[AgencyBridge] | AgencyBridge | DeadlineBoundWorkIQBridge | Callable[[], AgencyBridge],
     m365_topic_router: IM365TopicRouter | None = None,
     use_structured_runner: bool = False,
     programs_root: Path | None = None,
     timeout_seconds: int | None = None,
     total_budget_seconds: int | None = None,
     integration_error_sink: list[IntegrationError] | None = None,
+    plan_receipt_sink: list[WorkIQPlanReceipt] | None = None,
+    plan_receipt_callback: Callable[[WorkIQPlanReceipt], None] | None = None,
+    workiq_run_budget: WorkIQRunBudget | None = None,
+    deadline_bridge_sink: list[DeadlineBoundWorkIQBridge] | None = None,
 ) -> tuple[Signal, ...]:
     if program.m365 is None or not program.m365.enabled:
         raise typer.BadParameter(f"Program '{program_id}' is missing enabled m365 configuration.")
 
-    bridge_client = bridge() if callable(bridge) else bridge
-    capabilities = bridge_client.probe()
-    if not capabilities.available or not capabilities.has_workiq:
-        raise typer.BadParameter("WorkIQ access is unavailable. Enable Agency CLI WorkIQ support or omit --workiq.")
+    started_at = monotonic()
+    immediately_exhausted = (
+        total_budget_seconds is not None
+        and total_budget_seconds <= 0
+    )
+    initial_workiq_run_budget = workiq_run_budget or WorkIQRunBudget.from_retrieval_config(
+        program.m365.retrieval,
+        started_at=started_at,
+        wall_clock_override=(
+            None if immediately_exhausted else total_budget_seconds
+        ),
+        clock=monotonic,
+    )
+    raw_bridge_client = bridge() if callable(bridge) else bridge
+    deadline_bridge = (
+        raw_bridge_client
+        if isinstance(raw_bridge_client, DeadlineBoundWorkIQBridge)
+        else DeadlineBoundWorkIQBridge(
+            raw_bridge_client,
+            initial_workiq_run_budget,
+            max_call_timeout_seconds=timeout_seconds or AgencyBridge.WORKIQ_TIMEOUT,
+        )
+    )
+    if immediately_exhausted:
+        deadline_bridge.deadline_error = (
+            "WorkIQ phase deadline or call budget exhausted before transport."
+        )
 
     signals: list[Signal] = []
     items_by_id = {item.id: item for item in items}
@@ -3725,19 +3850,13 @@ def _build_workiq_signals(
     )
     if not query_plans:
         raise typer.BadParameter(f"Program '{program_id}' is missing workiq query configuration.")
-    started_at = monotonic()
-    immediately_exhausted = (
-        total_budget_seconds is not None
-        and total_budget_seconds <= 0
-    )
-    workiq_run_budget = WorkIQRunBudget.from_retrieval_config(
-        program.m365.retrieval,
-        started_at=started_at,
-        wall_clock_override=(
-            None if immediately_exhausted else total_budget_seconds
-        ),
-        clock=monotonic,
-    )
+    if not immediately_exhausted:
+        capabilities = deadline_bridge.probe()
+        if not capabilities.available or not capabilities.has_workiq:
+            raise typer.BadParameter("WorkIQ access is unavailable. Enable Agency CLI WorkIQ support or omit --workiq.")
+    if deadline_bridge_sink is not None:
+        deadline_bridge_sink.append(deadline_bridge)
+    bridge_client: Any = deadline_bridge
     tracked_workstream_ids_by_m365_id = _tracked_workstream_ids_by_m365_id(
         registry_artifacts,
         feedback_events=feedback_events if programs_root is not None else (),
@@ -3747,97 +3866,154 @@ def _build_workiq_signals(
     rejected_identity_count = 0
     rejected_invalid_record_count = 0
     unusable_response_count = 0
-    for plan in query_plans:
-        allow_unknown_source_time = False
-        effective_timeout = timeout_seconds
-        remaining_budget = (
-            None
-            if immediately_exhausted
-            else workiq_run_budget.reserve_call()
+    budget_signal_added = False
+    if immediately_exhausted:
+        signals.append(_build_workiq_plan_budget_signal(
+            program_id=program_id,
+            as_of=as_of,
+            integration_error_sink=integration_error_sink,
+        ))
+        budget_signal_added = True
+    for plan_index, plan in enumerate(query_plans):
+        plan_started_perf = perf_counter()
+        plan_started_at = datetime.now(timezone.utc)
+        transport = plan.mcp_tool or "ask_workiq"
+        started_receipt = WorkIQPlanReceipt(
+            plan_index=plan_index,
+            query_name=plan.query_name,
+            transport=transport,
+            status="started",
+            elapsed_seconds=0.0,
+            started_at=plan_started_at,
         )
-        if remaining_budget is None:
-            signals.append(_build_workiq_plan_budget_signal(
-                program_id=program_id, as_of=as_of, integration_error_sink=integration_error_sink))
-            break
-        budget_capped_timeout = max(1, int(remaining_budget))
-        effective_timeout = budget_capped_timeout if effective_timeout is None else min(effective_timeout, budget_capped_timeout)
-        if plan.mcp_tool is None:
-            try:
+        if plan_receipt_sink is not None:
+            plan_receipt_sink.append(started_receipt)
+        if plan_receipt_callback is not None:
+            plan_receipt_callback(started_receipt)
+        allow_unknown_source_time = False
+        effective_timeout = timeout_seconds or AgencyBridge.WORKIQ_TIMEOUT
+        payload: Any = None
+        receipt_error: str | None = None
+        try:
+            if immediately_exhausted:
+                receipt_error = (
+                    bridge_client.last_mcp_error()
+                    or "WorkIQ phase deadline or call budget exhausted."
+                )
+            elif plan.mcp_tool is None:
                 payload = bridge_client.ask_workiq(
                     plan.question or "",
                     timeout_seconds=effective_timeout,
                     use_cache=not plan.bypass_ask_cache,
                 )
-            except TypeError:
-                try:
-                    payload = bridge_client.ask_workiq(plan.question or "", timeout_seconds=effective_timeout)
-                except TypeError:
-                    payload = bridge_client.ask_workiq(plan.question or "")
-            if plan.structured_window_start is not None and plan.structured_window_end is not None:
-                validation = validate_structured_discovery_payload_with_diagnostics(
-                    payload,
-                    window_start=plan.structured_window_start,
-                    window_end=plan.structured_window_end,
-                    limit=plan.structured_result_limit or 8,
+                if (
+                    bridge_client.deadline_error is None
+                    and plan.structured_window_start is not None
+                    and plan.structured_window_end is not None
+                ):
+                    validation = validate_structured_discovery_payload_with_diagnostics(
+                        payload,
+                        window_start=plan.structured_window_start,
+                        window_end=plan.structured_window_end,
+                        limit=plan.structured_result_limit or 8,
+                    )
+                    payload = validation.payload
+                    rejected_source_time_count += validation.rejected_source_time_count
+                    rejected_identity_count += validation.rejected_identity_count
+                    rejected_invalid_record_count += validation.rejected_invalid_record_count
+                    unusable_response_count += int(not validation.response_usable)
+                    allow_unknown_source_time = validation.retained_unknown_source_time_count > 0
+            elif plan.query_name.startswith("meeting_series:") or plan.mcp_tool == "calendar_gather":
+                calendar_client = create_graph_calendar_client(bridge_client)
+                page = calendar_client.search_events(
+                    query=plan.question or "",
+                    limit=int((plan.tool_args or {}).get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
+                    timeout_seconds=effective_timeout,
                 )
-                payload = validation.payload
-                rejected_source_time_count += validation.rejected_source_time_count
-                rejected_identity_count += validation.rejected_identity_count
-                rejected_invalid_record_count += validation.rejected_invalid_record_count
-                unusable_response_count += int(not validation.response_usable)
-                allow_unknown_source_time = validation.retained_unknown_source_time_count > 0
-        elif plan.query_name.startswith("meeting_series:") or plan.mcp_tool == "calendar_gather":
-            calendar_client = create_graph_calendar_client(bridge_client)
-            page = calendar_client.search_events(
-                query=plan.question or "",
-                limit=int((plan.tool_args or {}).get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
-            )
-            transcript_reader = TranscriptReader(bridge_client) if plan.include_transcripts else None
-            allowed_ids = {normalize_thread_id(thread_id) for thread_id in plan.allowed_thread_ids if normalize_thread_id(thread_id)}
-            meetings_payload: list[dict[str, Any]] = []
-            for record in page.records:
-                record_meeting_id = normalize_thread_id(record.meeting_id or record.source_id or record.web_url)
-                if allowed_ids and record_meeting_id not in allowed_ids:
-                    continue
-                transcript = (
-                    transcript_reader.get_transcript(meeting_id=record.meeting_id)
-                    if transcript_reader is not None and record.meeting_id
-                    else None
-                )
-                meetings_payload.append(
-                    {
-                        "eventId": record.source_id,
-                        "meetingId": transcript.meeting_id if transcript and transcript.meeting_id else record.meeting_id,
-                        "subject": transcript.title if transcript and transcript.title else record.subject,
-                        "summary": transcript.content if transcript and transcript.content else None,
-                        "webUrl": transcript.web_url if transcript and transcript.web_url else record.web_url,
-                        "startDateTime": transcript.captured_at if transcript and transcript.captured_at else record.start_at,
-                        "endDateTime": record.end_at,
-                    }
-                )
-            payload = {
-                "meetings": meetings_payload
-            }
-        else:
-            tool_args = dict(plan.tool_args or {})
-            if plan.mcp_tool == "search_emails":
-                mail_client = create_graph_mail_client(bridge_client)
-                mail_page = mail_client.search_emails(
-                    query=plan.question or str(tool_args.get("query") or ""),
-                    limit=int(tool_args.get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
-                )
-                payload = {"emails": [_mail_record_payload(record) for record in mail_page.records]}
-            elif plan.mcp_tool == "teams_chat":
-                teams_reader = TeamsReader(bridge_client)
-                teams_page = teams_reader.search_messages(
-                    channel=str(tool_args.get("channel") or "all"),
-                    query=plan.question or str(tool_args.get("query") or ""),
-                    since=_optional_string(tool_args.get("since")),
-                    limit=int(tool_args.get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
-                )
-                payload = {"messages": [_teams_record_payload(record) for record in teams_page.records]}
+                transcript_reader = TranscriptReader(bridge_client) if plan.include_transcripts else None
+                allowed_ids = {normalize_thread_id(thread_id) for thread_id in plan.allowed_thread_ids if normalize_thread_id(thread_id)}
+                meetings_payload: list[dict[str, Any]] = []
+                for record in page.records:
+                    record_meeting_id = normalize_thread_id(record.meeting_id or record.source_id or record.web_url)
+                    if allowed_ids and record_meeting_id not in allowed_ids:
+                        continue
+                    transcript = (
+                        transcript_reader.get_transcript(meeting_id=record.meeting_id)
+                        if transcript_reader is not None and record.meeting_id
+                        else None
+                    )
+                    meetings_payload.append(
+                        {
+                            "eventId": record.source_id,
+                            "meetingId": transcript.meeting_id if transcript and transcript.meeting_id else record.meeting_id,
+                            "subject": transcript.title if transcript and transcript.title else record.subject,
+                            "summary": transcript.content if transcript and transcript.content else None,
+                            "webUrl": transcript.web_url if transcript and transcript.web_url else record.web_url,
+                            "startDateTime": transcript.captured_at if transcript and transcript.captured_at else record.start_at,
+                            "endDateTime": record.end_at,
+                        }
+                    )
+                payload = {"meetings": meetings_payload}
             else:
-                payload = bridge_client.invoke_mcp_tool("workiq", plan.mcp_tool, tool_args)
+                tool_args = dict(plan.tool_args or {})
+                if plan.mcp_tool == "search_emails":
+                    mail_client = create_graph_mail_client(bridge_client)
+                    mail_page = mail_client.search_emails(
+                        query=plan.question or str(tool_args.get("query") or ""),
+                        limit=int(tool_args.get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
+                        timeout_seconds=effective_timeout,
+                    )
+                    payload = {"emails": [_mail_record_payload(record) for record in mail_page.records]}
+                elif plan.mcp_tool == "teams_chat":
+                    teams_reader = TeamsReader(bridge_client)
+                    teams_page = teams_reader.search_messages(
+                        channel=str(tool_args.get("channel") or "all"),
+                        query=plan.question or str(tool_args.get("query") or ""),
+                        since=_optional_string(tool_args.get("since")),
+                        limit=int(tool_args.get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
+                        timeout_seconds=effective_timeout,
+                    )
+                    payload = {"messages": [_teams_record_payload(record) for record in teams_page.records]}
+                else:
+                    payload = bridge_client.invoke_mcp_tool(
+                        "workiq",
+                        plan.mcp_tool,
+                        tool_args,
+                        timeout_seconds=effective_timeout,
+                    )
+            if payload is None and receipt_error is None:
+                receipt_error = bridge_client.last_mcp_error() or "No WorkIQ payload returned."
+        except Exception as error:
+            receipt_error = str(error)
+            finished_receipt = WorkIQPlanReceipt(
+                plan_index=plan_index,
+                query_name=plan.query_name,
+                transport=transport,
+                status="error",
+                elapsed_seconds=perf_counter() - plan_started_perf,
+                error=receipt_error,
+                started_at=plan_started_at,
+                finished_at=datetime.now(timezone.utc),
+            )
+            if plan_receipt_sink is not None:
+                plan_receipt_sink.append(finished_receipt)
+            if plan_receipt_callback is not None:
+                plan_receipt_callback(finished_receipt)
+            raise
+        finished_receipt = WorkIQPlanReceipt(
+            plan_index=plan_index,
+            query_name=plan.query_name,
+            transport=transport,
+            status="finished" if receipt_error is None else "error",
+            elapsed_seconds=perf_counter() - plan_started_perf,
+            error=receipt_error,
+            started_at=plan_started_at,
+            finished_at=datetime.now(timezone.utc),
+        )
+        if plan_receipt_sink is not None:
+            plan_receipt_sink.append(finished_receipt)
+        if plan_receipt_callback is not None:
+            plan_receipt_callback(finished_receipt)
         signals.extend(
             _signals_from_workiq_payload(
                 payload=payload,
@@ -3859,21 +4035,61 @@ def _build_workiq_signals(
                 allow_unknown_source_time=allow_unknown_source_time,
             )
         )
+        if bridge_client.exhausted:
+            if (
+                not budget_signal_added
+                and (
+                    bridge_client.deadline_error is not None
+                    or plan_index + 1 < len(query_plans)
+                )
+            ):
+                signals.append(_build_workiq_plan_budget_signal(
+                    program_id=program_id,
+                    as_of=as_of,
+                    integration_error_sink=integration_error_sink,
+                ))
+                budget_signal_added = True
+            if plan_index + 1 < len(query_plans):
+                skipped_at = datetime.now(timezone.utc)
+                skipped_error = (
+                    bridge_client.last_mcp_error()
+                    or "WorkIQ phase deadline or call budget exhausted."
+                )
+                for skipped_index, skipped_plan in enumerate(
+                    query_plans[plan_index + 1:],
+                    start=plan_index + 1,
+                ):
+                    for status in ("started", "error"):
+                        skipped_receipt = WorkIQPlanReceipt(
+                            plan_index=skipped_index,
+                            query_name=skipped_plan.query_name,
+                            transport=skipped_plan.mcp_tool or "ask_workiq",
+                            status=status,
+                            elapsed_seconds=0.0,
+                            error=skipped_error if status == "error" else None,
+                            started_at=skipped_at,
+                            finished_at=skipped_at if status == "error" else None,
+                        )
+                        if plan_receipt_sink is not None:
+                            plan_receipt_sink.append(skipped_receipt)
+                        if plan_receipt_callback is not None:
+                            plan_receipt_callback(skipped_receipt)
+                break
     for count, reason, invalid_record in (
         (rejected_source_time_count, "missing or invalid source time", False),
         (rejected_identity_count, "missing or invalid source identity", False),
         (rejected_invalid_record_count, "malformed or unsafe content", True),
     ):
         if count:
-            error = f"WorkIQ structured discovery: {count} inspected record occurrence(s) quarantined for {reason}."
+            quarantine_error = f"WorkIQ structured discovery: {count} inspected record occurrence(s) quarantined for {reason}."
             signals.append(_build_workiq_quarantine_signal(
-                program_id=program_id, error=error, count=count, as_of=as_of,
+                program_id=program_id, error=quarantine_error, count=count, as_of=as_of,
                 integration_error_sink=integration_error_sink, invalid_structured_record=invalid_record,
             ))
     if unusable_response_count:
-        error = f"WorkIQ structured discovery: {unusable_response_count} attempted plan(s) returned unavailable or invalid responses."
+        discovery_error = f"WorkIQ structured discovery: {unusable_response_count} attempted plan(s) returned unavailable or invalid responses."
         signals.append(_build_workiq_discovery_failure_signal(
-            program_id=program_id, error=error, as_of=as_of, integration_error_sink=integration_error_sink,
+            program_id=program_id, error=discovery_error, as_of=as_of, integration_error_sink=integration_error_sink,
         ))
     deduped_signals = _dedupe_workiq_signals(tuple(signals))
     if programs_root is not None:

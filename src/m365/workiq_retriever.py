@@ -1,11 +1,14 @@
 """Zone-C WorkIQ per-thread retrieval; orchestration and persistence stay outside."""
 from __future__ import annotations
 
+import inspect
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import ceil
 from pathlib import Path
+from queue import Empty, Queue
+import threading
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -110,6 +113,143 @@ class WorkIQRunBudget:
             return None
         self.calls_made += 1
         return remaining
+
+
+@dataclass(slots=True)
+class DeadlineBoundWorkIQBridge:
+    """Delegate every WorkIQ transport through one run-wide budget."""
+
+    delegate: Any
+    budget: WorkIQRunBudget
+    max_call_timeout_seconds: int = 120
+    deadline_error: str | None = None
+
+    @property
+    def exhausted(self) -> bool:
+        return (
+            self.deadline_error is not None
+            or self.budget.remaining_seconds() <= 0
+        )
+
+    def _reserve_timeout(self, requested: int | None) -> int | None:
+        remaining = self.budget.reserve_call()
+        if remaining is None:
+            self.deadline_error = (
+                "WorkIQ phase deadline or call budget exhausted before transport."
+            )
+            return None
+        if remaining < 1:
+            self.deadline_error = (
+                "WorkIQ phase has less than one second before deadline."
+            )
+            return None
+        cap = self.max_call_timeout_seconds if requested is None else requested
+        return min(int(cap), int(remaining))
+
+    def probe(self) -> Any:
+        remaining = self.budget.remaining_seconds()
+        if remaining < 1:
+            self.deadline_error = (
+                "WorkIQ phase has less than one second before deadline."
+            )
+            from src.m365.agency_bridge import AgencyCapabilities
+
+            return AgencyCapabilities()
+        timeout = min(
+            self.max_call_timeout_seconds,
+            int(remaining),
+        )
+        probe = self.delegate.probe
+        try:
+            parameters = tuple(inspect.signature(probe).parameters.values())
+        except (TypeError, ValueError):
+            parameters = ()
+        accepts_timeout = any(
+            parameter.name == "timeout_seconds"
+            or parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters
+        )
+        if accepts_timeout:
+            try:
+                return probe(timeout_seconds=timeout)
+            except TypeError:
+                self.deadline_error = (
+                    "WorkIQ capability probe failed while enforcing its deadline."
+                )
+                from src.m365.agency_bridge import AgencyCapabilities
+
+                return AgencyCapabilities()
+
+        outcome: Queue[tuple[bool, Any]] = Queue()
+
+        def _run_legacy_probe() -> None:
+            try:
+                outcome.put((True, probe()))
+            except Exception as exc:
+                outcome.put((False, exc))
+
+        threading.Thread(target=_run_legacy_probe, daemon=True).start()
+        try:
+            succeeded, value = outcome.get(timeout=max(0.0, remaining))
+        except Empty:
+            self.deadline_error = (
+                "WorkIQ capability probe exceeded the phase deadline."
+            )
+            from src.m365.agency_bridge import AgencyCapabilities
+
+            return AgencyCapabilities()
+        if not succeeded:
+            raise value
+        return value
+
+    def ask_workiq(
+        self,
+        question: str,
+        *,
+        timeout_seconds: int | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        timeout = self._reserve_timeout(timeout_seconds)
+        if timeout is None:
+            return None
+        try:
+            return self.delegate.ask_workiq(
+                question,
+                timeout_seconds=timeout,
+                **kwargs,
+            )
+        except TypeError:
+            return self.delegate.ask_workiq(
+                question,
+                timeout_seconds=timeout,
+            )
+
+    def invoke_mcp_tool(
+        self,
+        server: str,
+        tool: str,
+        args: dict[str, Any],
+        *,
+        timeout_seconds: int | None = None,
+    ) -> Any:
+        timeout = self._reserve_timeout(timeout_seconds)
+        if timeout is None:
+            return None
+        return self.delegate.invoke_mcp_tool(
+            server,
+            tool,
+            args,
+            timeout_seconds=timeout,
+        )
+
+    def last_mcp_error(self) -> str | None:
+        if self.deadline_error is not None:
+            return self.deadline_error
+        getter = getattr(self.delegate, "last_mcp_error", None)
+        return getter() if callable(getter) else None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.delegate, name)
 
 
 def retrieve_workiq_threads(

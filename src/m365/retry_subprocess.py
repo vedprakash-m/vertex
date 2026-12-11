@@ -72,14 +72,37 @@ def retry_subprocess_call(
     combined_codes: set[int] = set(_DEFAULT_RETRYABLE_EXIT_CODES) | set(retryable_exit_codes)
     delay = base_delay
     last_exc: BaseException | None = None
+    last_result: subprocess.CompletedProcess[str] | None = None
+    requested_timeout = kwargs.get("timeout")
+    deadline_timeout = (
+        float(requested_timeout)
+        if isinstance(requested_timeout, (int, float)) and requested_timeout > 0
+        else None
+    )
+    deadline = (
+        time.monotonic() + deadline_timeout
+        if deadline_timeout is not None
+        else None
+    )
     for attempt in range(1, max_attempts + 1):
+        attempt_kwargs = kwargs
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                if last_exc is not None:
+                    raise last_exc
+                if last_result is not None:
+                    return last_result
+                raise subprocess.TimeoutExpired(args, max(0.0, deadline_timeout or 0.0))
+            attempt_kwargs = {**kwargs, "timeout": remaining}
         try:
-            result = runner(*args, **kwargs)
+            result = runner(*args, **attempt_kwargs)
         except subprocess.TimeoutExpired as exc:
             last_exc = exc
             if attempt == max_attempts:
                 raise
-            _sleep_with_jitter(delay, jitter_max, sleep_func)
+            if not _sleep_before_retry(deadline, delay, jitter_max, sleep_func):
+                raise
             delay = min(delay * 2, max_delay)
             continue
         except (FileNotFoundError, PermissionError):
@@ -88,9 +111,11 @@ def retry_subprocess_call(
         # Result returned; check the exit code.
         if result.returncode == 0 or result.returncode not in combined_codes:
             return result
+        last_result = result
         if attempt == max_attempts:
             return result  # final attempt; let the caller see the failure
-        _sleep_with_jitter(delay, jitter_max, sleep_func)
+        if not _sleep_before_retry(deadline, delay, jitter_max, sleep_func):
+            return result
         delay = min(delay * 2, max_delay)
     # Unreachable: the loop always returns or raises on the final attempt.
     if last_exc is not None:  # pragma: no cover - defensive
@@ -125,5 +150,17 @@ def build_subprocess_runner(
     return wrapped
 
 
-def _sleep_with_jitter(delay: float, jitter_max: float, sleep_func: Callable[[float], None]) -> None:
-    sleep_func(delay + random.uniform(0.0, jitter_max))
+def _sleep_before_retry(
+    deadline: float | None,
+    delay: float,
+    jitter_max: float,
+    sleep_func: Callable[[float], None],
+) -> bool:
+    retry_delay = delay + random.uniform(0.0, jitter_max)
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        retry_delay = min(retry_delay, remaining)
+    sleep_func(retry_delay)
+    return True

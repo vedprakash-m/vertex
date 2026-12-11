@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
+import time
 
 import pytest
 
-from src.m365.agency_bridge import AgencyBridge, AgencyCapabilities
+from src.m365.agency_bridge import (
+    AgencyBridge,
+    AgencyCapabilities,
+    WorkIQCommandResult,
+)
 
 
 def _completed_process(
@@ -185,6 +191,112 @@ def test_ask_workiq_prefers_mcp_tool_when_available() -> None:
     result = bridge.ask_workiq("find Acme Weekly threads")
 
     assert result == {"response": '{"emails":[{"id":"mail-1"}]}'}
+
+
+def test_ask_workiq_mcp_fallback_stays_inside_one_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+    clock = iter((100.0, 117.0, 117.0))
+    monkeypatch.setattr("src.m365.agency_bridge.monotonic", lambda: next(clock))
+
+    def _runner(command, **kwargs):
+        captured["timeout"] = kwargs["timeout"]
+        return _completed_process(
+            *command,
+            stdout='{"isError":false,"response":"CLI fallback"}',
+        )
+
+    bridge = AgencyBridge(runner=_runner)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge.invoke_mcp_tool = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+    bridge._resolve_workiq_executable = lambda: "workiq"  # type: ignore[method-assign]
+
+    result = bridge.ask_workiq("status?", timeout_seconds=20)
+
+    assert result == {"isError": False, "response": "CLI fallback"}
+    assert captured["timeout"] == 3
+
+
+def test_ask_workiq_skips_cli_after_deadline_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter((100.0, 121.0, 121.0))
+    monkeypatch.setattr("src.m365.agency_bridge.monotonic", lambda: next(clock))
+    bridge = AgencyBridge()
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge.invoke_mcp_tool = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+    bridge.inspect_workiq = lambda *_args, **_kwargs: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        AssertionError("expired deadline must not start CLI")
+    )
+
+    assert bridge.ask_workiq("status?", timeout_seconds=20) is None
+    assert bridge.last_mcp_error() == "WorkIQ deadline exhausted before CLI fallback."
+
+
+def test_ask_workiq_bounds_uncached_capability_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = 100.0
+
+    def _monotonic() -> float:
+        return clock
+
+    bridge = AgencyBridge()
+
+    def _probe(*, timeout_seconds: int | None = None) -> AgencyCapabilities:
+        nonlocal clock
+        assert timeout_seconds == 1
+        clock = 101.1
+        return AgencyCapabilities(available=True, has_workiq=True)
+
+    monkeypatch.setattr("src.m365.agency_bridge.monotonic", _monotonic)
+    bridge.probe = _probe  # type: ignore[method-assign]
+    bridge.invoke_mcp_tool = (  # type: ignore[method-assign]
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("expired deadline must not start MCP")
+        )
+    )
+    bridge.inspect_workiq = (  # type: ignore[method-assign]
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("expired deadline must not start CLI")
+        )
+    )
+
+    assert bridge.ask_workiq("status?", timeout_seconds=1) is None
+    assert bridge.last_mcp_error() == "WorkIQ deadline exhausted before CLI fallback."
+
+
+def test_ask_workiq_records_cli_fallback_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter((100.0, 101.0, 101.0))
+    monkeypatch.setattr("src.m365.agency_bridge.monotonic", lambda: next(clock))
+    bridge = AgencyBridge()
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge.invoke_mcp_tool = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+    bridge.inspect_workiq = lambda *_args, **_kwargs: WorkIQCommandResult(  # type: ignore[method-assign]
+        executable="workiq",
+        returncode=None,
+        stdout="",
+        stderr="",
+        error="CLI timed out",
+    )
+
+    assert bridge.ask_workiq("status?", timeout_seconds=20) is None
+    assert bridge.last_mcp_error() == "CLI timed out"
 
 
 def test_ask_workiq_surfaces_mcp_access_denied_without_cli_fallback() -> None:
@@ -556,6 +668,307 @@ def test_invoke_mcp_tool_records_last_error_on_failure_and_clears_on_success() -
 
     assert succeeded == {"items": []}
     assert bridge.last_mcp_error() is None
+
+
+def test_invoke_stdio_mcp_tool_does_not_block_on_held_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+
+    class _Stdin:
+        def write(self, payload: bytes) -> None:
+            del payload
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _Stdout:
+        def readline(self) -> bytes:
+            return b""
+
+    class _HeldStderr:
+        def read(self) -> bytes:
+            release.wait(5)
+            return b""
+
+    class _Process:
+        stdin = _Stdin()
+        stdout = _Stdout()
+        stderr = _HeldStderr()
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def wait(self, timeout: float) -> int:
+            del timeout
+            return 1
+
+        def terminate(self) -> None:
+            pass
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "src.m365.agency_bridge.subprocess.Popen",
+        lambda *args, **kwargs: _Process(),
+    )
+    bridge = AgencyBridge()
+    monkeypatch.setattr(
+        bridge,
+        "_read_stdio_jsonrpc_messages",
+        lambda *args, **kwargs: (),
+    )
+    started_at = time.monotonic()
+    try:
+        result = bridge._invoke_stdio_mcp_tool(
+            server="workiq",
+            tool="ask_work_iq",
+            args={"question": "OK?"},
+            timeout=1,
+        )
+        elapsed = time.monotonic() - started_at
+    finally:
+        release.set()
+
+    assert result is None
+    assert elapsed < 1.5
+
+
+def test_invoke_stdio_mcp_tool_kills_after_wait_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    killed = False
+
+    class _Pipe:
+        def read(self) -> bytes:
+            return b""
+
+        def readline(self) -> bytes:
+            return b""
+
+        def write(self, payload: bytes) -> None:
+            del payload
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _Process:
+        stdin = _Pipe()
+        stdout = _Pipe()
+        stderr = _Pipe()
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def wait(self, timeout: float) -> int:
+            if killed:
+                return 1
+            raise subprocess.TimeoutExpired("agency", timeout)
+
+        def terminate(self) -> None:
+            pass
+
+        def kill(self) -> None:
+            nonlocal killed
+            killed = True
+
+    monkeypatch.setattr(
+        "src.m365.agency_bridge.subprocess.Popen",
+        lambda *args, **kwargs: _Process(),
+    )
+    bridge = AgencyBridge()
+    monkeypatch.setattr(
+        bridge,
+        "_read_stdio_jsonrpc_messages",
+        lambda *args, **kwargs: (),
+    )
+
+    assert bridge._invoke_stdio_mcp_tool(
+        server="workiq",
+        tool="ask_work_iq",
+        args={"question": "OK?"},
+        timeout=2,
+    ) is None
+    assert killed is True
+
+
+def test_invoke_stdio_mcp_tool_reserves_cleanup_inside_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waits: list[float] = []
+    read_timeouts: list[float] = []
+
+    class _Pipe:
+        def read(self) -> bytes:
+            return b""
+
+        def readline(self) -> bytes:
+            return b""
+
+        def write(self, payload: bytes) -> None:
+            del payload
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _Process:
+        stdin = _Pipe()
+        stdout = _Pipe()
+        stderr = _Pipe()
+        returncode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            del args
+
+        def wait(self, timeout: float) -> int:
+            waits.append(timeout)
+            raise subprocess.TimeoutExpired("agency", timeout)
+
+        def terminate(self) -> None:
+            pass
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "src.m365.agency_bridge.subprocess.Popen",
+        lambda *args, **kwargs: _Process(),
+    )
+    bridge = AgencyBridge()
+
+    def _read_messages(*args: object, **kwargs: object) -> tuple[()]:
+        read_timeouts.append(float(kwargs["timeout"]))
+        time.sleep(read_timeouts[-1])
+        return ()
+
+    monkeypatch.setattr(bridge, "_read_stdio_jsonrpc_messages", _read_messages)
+
+    started_at = time.monotonic()
+    result = bridge._invoke_stdio_mcp_tool(
+        server="workiq",
+        tool="ask_work_iq",
+        args={"question": "OK?"},
+        timeout=1,
+    )
+
+    assert result is None
+    assert read_timeouts and read_timeouts[0] <= 0.3
+    assert waits and all(wait <= 0.25 for wait in waits)
+    assert time.monotonic() - started_at < 1.25
+
+
+def test_invoke_stdio_mcp_tool_bounds_blocked_request_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+
+    class _Pipe:
+        def read(self) -> bytes:
+            return b""
+
+        def readline(self) -> bytes:
+            return b""
+
+        def close(self) -> None:
+            pass
+
+    class _Stdin(_Pipe):
+        def write(self, payload: bytes) -> None:
+            del payload
+            release.wait(5)
+
+        def flush(self) -> None:
+            pass
+
+    class _Process:
+        stdin = _Stdin()
+        stdout = _Pipe()
+        stderr = _Pipe()
+        returncode = 1
+
+        def wait(self, timeout: float) -> int:
+            del timeout
+            return 1
+
+        def terminate(self) -> None:
+            pass
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "src.m365.agency_bridge.subprocess.Popen",
+        lambda *args, **kwargs: _Process(),
+    )
+    bridge = AgencyBridge()
+    started_at = time.monotonic()
+    try:
+        result = bridge._invoke_stdio_mcp_tool(
+            server="workiq",
+            tool="ask_work_iq",
+            args={"question": "OK?"},
+            timeout=1,
+        )
+        elapsed = time.monotonic() - started_at
+    finally:
+        release.set()
+
+    assert result is None
+    assert elapsed < 1.25
+
+
+def test_bounded_stream_helpers_suppress_expected_pipe_failures() -> None:
+    class _BrokenWriter:
+        def write(self, payload: bytes) -> None:
+            del payload
+            raise OSError("pipe closed")
+
+        def flush(self) -> None:
+            pass
+
+    class _BrokenCloser:
+        def close(self) -> None:
+            raise OSError("pipe closed")
+
+    assert AgencyBridge._write_stream_bounded(
+        _BrokenWriter(),
+        b"request",
+        timeout=0.1,
+    ) is False
+    assert AgencyBridge._close_stream_bounded(None, timeout=0.1) is None
+    assert AgencyBridge._close_stream_bounded(
+        _BrokenCloser(),
+        timeout=0.1,
+    ) is None
+
+
+def test_read_stream_bounded_handles_reader_error() -> None:
+    class _BrokenStream:
+        def read(self) -> bytes:
+            raise OSError("pipe closed")
+
+    assert AgencyBridge._read_stream_bounded(_BrokenStream(), timeout=0.1) == b""
 
 
 def test_invoke_mcp_tool_classifies_workiq_provider_error() -> None:
