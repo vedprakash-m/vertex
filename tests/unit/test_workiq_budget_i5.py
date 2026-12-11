@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import subprocess
 from queue import Empty
 
 import pytest
@@ -211,6 +212,32 @@ def test_deadline_bound_probe_ceils_subsecond_budget() -> None:
     assert observed_timeouts == [1]
 
 
+def test_deadline_bound_bridge_does_not_reserve_for_open_mcp_circuit() -> None:
+    class _Bridge:
+        def workiq_mcp_circuit_open(self) -> bool:
+            return True
+
+        def invoke_mcp_tool(self, *args: object, **kwargs: object) -> None:
+            del args, kwargs
+            raise AssertionError("open circuit must not invoke MCP transport")
+
+    budget = WorkIQRunBudget(
+        max_calls=1,
+        max_wall_clock_seconds=30,
+        started_at=0.0,
+        clock=lambda: 0.0,
+    )
+    bounded = DeadlineBoundWorkIQBridge(_Bridge(), budget)
+
+    assert bounded.invoke_mcp_tool(
+        "workiq",
+        "search_emails",
+        {"query": "status"},
+        timeout_seconds=5,
+    ) is None
+    assert budget.calls_made == 0
+
+
 def test_deadline_bound_probe_bounds_legacy_delegate() -> None:
     class _LegacyProbeBridge:
         def __init__(self) -> None:
@@ -396,6 +423,96 @@ def test_generic_workiq_mcp_plan_uses_deadline_bound_transport(
     )
 
     assert timeouts == [5]
+
+
+def test_gather_receipts_record_phase_mcp_circuit_trip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.commands.gather_workiq_helpers import WorkIQQueryPlan
+    from src.m365.agency_bridge import AgencyBridge, WorkIQCommandResult
+
+    monkeypatch.setattr(
+        gather,
+        "_build_workiq_query_plans",
+        lambda **_: (
+            WorkIQQueryPlan(
+                query_name="feedback_search:first",
+                question="first",
+                mcp_tool="search_emails",
+                tool_args={"query": "first"},
+            ),
+            WorkIQQueryPlan(
+                query_name="feedback_search:second",
+                question="second",
+            ),
+        ),
+    )
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge.probe = lambda *, timeout_seconds=None: bridge._capabilities_cache  # type: ignore[method-assign, return-value]
+    mcp_calls: list[str] = []
+    cli_calls: list[str] = []
+
+    def _mcp(
+        *,
+        server: str,
+        tool: str,
+        args: dict[str, object],
+        timeout: float,
+    ) -> None:
+        del server, tool, timeout
+        mcp_calls.append(str(args.get("query") or args.get("question")))
+        bridge._last_mcp_error = "MCP channel closed"
+        return None
+
+    def _run(
+        command: list[str],
+        *,
+        timeout: float,
+    ) -> subprocess.CompletedProcess[str]:
+        del timeout
+        cli_calls.append(command[3])
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            stdout='{"isError":false,"response":"{\\"emails\\":[]}"}',
+            stderr="",
+        )
+
+    bridge._invoke_stdio_mcp_tool = _mcp  # type: ignore[method-assign]
+    bridge._resolve_workiq_executable = lambda: "workiq"  # type: ignore[method-assign]
+    bridge._run = _run  # type: ignore[method-assign]
+    receipts: list[object] = []
+
+    gather._build_workiq_signals(
+        program=_program_with_budget(
+            max_calls_per_cycle=2,
+            max_wall_clock_seconds=30,
+        ),
+        program_id="acme",
+        as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
+        items=(),
+        workstreams=_workstreams(),
+        bridge=lambda: bridge,
+        plan_receipt_sink=receipts,
+        workiq_clock=lambda: 100.0,
+    )
+
+    assert len(mcp_calls) == 1
+    assert len(cli_calls) == 2
+    assert cli_calls[-1] == "second"
+    assert [
+        receipt.transport
+        for receipt in receipts
+        if receipt.status in {"finished", "error"}
+    ] == [
+        "ask_workiq:mcp_circuit_open_cli_fallback",
+        "ask_workiq:cli_only_mcp_circuit_open",
+    ]
 
 
 def test_legacy_gather_enforces_program_retrieval_wall_clock_without_explicit_override(

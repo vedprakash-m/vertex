@@ -268,6 +268,21 @@ class DeadlineBoundWorkIQBridge:
         *,
         timeout_seconds: float | None = None,
     ) -> Any:
+        circuit_open = getattr(
+            self.delegate,
+            "workiq_mcp_circuit_open",
+            None,
+        )
+        if (
+            server.strip().lower() in {
+                "workiq",
+                "msft-workiq",
+                "artha-work-msft",
+            }
+            and callable(circuit_open)
+            and circuit_open()
+        ):
+            return None
         timeout = self._reserve_timeout(
             timeout_seconds,
             self.delegate.invoke_mcp_tool,

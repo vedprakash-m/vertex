@@ -42,6 +42,13 @@ class TranscriptReader:
         if callable(ask_workiq):
             payload = self._retry(lambda: ask_workiq(build_transcript_question(meeting_id=meeting_id)))
             payload = coerce_workiq_json_payload(payload)
+        terminal_provider_failure = getattr(
+            self._bridge,
+            "workiq_provider_failure_terminal",
+            None,
+        )
+        if callable(terminal_provider_failure) and terminal_provider_failure():
+            return None
         if payload is None:
             payload = self._retry(
                 lambda: self._bridge.invoke_mcp_tool("workiq", "get_transcript", {"meeting_id": meeting_id})

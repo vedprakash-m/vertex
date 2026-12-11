@@ -222,6 +222,239 @@ def test_ask_workiq_mcp_fallback_stays_inside_one_deadline(
     assert captured["timeout"] == 3
 
 
+def test_ask_workiq_opens_phase_mcp_circuit_after_first_failure() -> None:
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    mcp_questions: list[str] = []
+    cli_questions: list[str] = []
+
+    def _invoke(*, server: str, tool: str, args: dict[str, object], timeout: float) -> None:
+        del server, tool, timeout
+        mcp_questions.append(str(args["question"]))
+        bridge._last_mcp_error = "MCP transport closed"
+        return None
+
+    def _run(
+        command: list[str],
+        *,
+        timeout: float,
+    ) -> subprocess.CompletedProcess[str]:
+        del timeout
+        cli_questions.append(command[3])
+        return _completed_process(
+            *command,
+            stdout=json.dumps({
+                "isError": False,
+                "response": f"CLI {command[3]}",
+            }),
+        )
+
+    bridge._invoke_stdio_mcp_tool = _invoke  # type: ignore[method-assign]
+    bridge._resolve_workiq_executable = lambda: "workiq"  # type: ignore[method-assign]
+    bridge._run = _run  # type: ignore[method-assign]
+
+    first = bridge.ask_workiq("one", timeout_seconds=30)
+    first_transport = bridge.consume_workiq_transport_receipt()
+    second = bridge.ask_workiq("two", timeout_seconds=30)
+    second_transport = bridge.consume_workiq_transport_receipt()
+
+    assert first == {"isError": False, "response": "CLI one"}
+    assert second == {"isError": False, "response": "CLI two"}
+    assert mcp_questions == ["one"]
+    assert cli_questions == ["one", "two"]
+    assert first_transport == (
+        "ask_workiq:mcp_circuit_open_cli_fallback"
+    )
+    assert second_transport == (
+        "ask_workiq:cli_only_mcp_circuit_open"
+    )
+
+    bridge._ask_cache["cached"] = {"response": "cached result"}
+    assert bridge.ask_workiq("cached") == {"response": "cached result"}
+    assert bridge.consume_workiq_transport_receipt() is None
+
+
+def test_open_mcp_circuit_records_no_cli_receipt_when_fallback_disabled() -> None:
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
+        lambda **kwargs: None
+    )
+    bridge.inspect_workiq = (  # type: ignore[method-assign]
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("CLI fallback is disabled")
+        )
+    )
+
+    assert bridge.ask_workiq(
+        "no fallback",
+        timeout_seconds=30,
+        allow_cli_fallback=False,
+    ) is None
+    assert bridge.workiq_mcp_circuit_open() is True
+    assert bridge.consume_workiq_transport_receipt() is None
+
+
+def test_workiq_transport_scope_clears_prior_plan_receipt() -> None:
+    bridge = AgencyBridge()
+    bridge._workiq_last_transport_receipt = (
+        "ask_workiq:cli_only_mcp_circuit_open"
+    )
+
+    bridge.begin_workiq_transport_scope()
+
+    assert bridge.consume_workiq_transport_receipt() is None
+
+
+def test_ask_workiq_provider_error_does_not_open_mcp_circuit() -> None:
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    provider_error = {
+        "error": {
+            "message": "provider quota exhausted",
+        }
+    }
+    bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
+        lambda **kwargs: provider_error
+    )
+    bridge.inspect_workiq = (  # type: ignore[method-assign]
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("provider failure is terminal for MCP")
+        )
+    )
+
+    assert bridge.ask_workiq("provider failure", timeout_seconds=30) is None
+    assert bridge.workiq_mcp_circuit_open() is False
+    assert bridge.last_mcp_error() == "provider quota exhausted"
+
+
+def test_invoke_workiq_alias_classifies_provider_error() -> None:
+    bridge = AgencyBridge()
+    bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
+        lambda **kwargs: {
+            "error": {
+                "message": "Provider denied request",
+            }
+        }
+    )
+
+    assert bridge.invoke_mcp_tool(
+        server="msft-workiq",
+        tool="search_emails",
+        args={"query": "acme"},
+    ) is None
+    assert bridge.workiq_provider_failure_terminal() is True
+    assert bridge.workiq_mcp_circuit_open() is False
+
+
+def test_invoke_stdio_preserves_jsonrpc_provider_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Pipe:
+        def write(self, payload: bytes) -> None:
+            del payload
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b""
+
+        def readline(self) -> bytes:
+            return b""
+
+    class _Process:
+        stdin = _Pipe()
+        stdout = _Pipe()
+        stderr = _Pipe()
+        returncode = 0
+
+        def wait(self, timeout: float) -> int:
+            del timeout
+            return 0
+
+        def terminate(self) -> None:
+            pass
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "src.m365.agency_bridge.subprocess.Popen",
+        lambda *args, **kwargs: _Process(),
+    )
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    monkeypatch.setattr(
+        bridge,
+        "_read_stdio_jsonrpc_messages",
+        lambda *args, **kwargs: [
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "error": {"message": "provider rejected request"},
+            }
+        ],
+    )
+
+    assert bridge._invoke_stdio_mcp_tool(
+        server="workiq",
+        tool="ask_work_iq",
+        args={"question": "status"},
+        timeout=5,
+    ) == {"error": {"message": "provider rejected request"}}
+
+
+def test_ask_workiq_mcp_is_error_payload_does_not_open_circuit() -> None:
+    bridge = AgencyBridge(clock=lambda: 100.0)
+    bridge._capabilities_cache = AgencyCapabilities(
+        available=True,
+        has_workiq=True,
+        has_workiq_cli=True,
+    )
+    bridge._invoke_stdio_mcp_tool = (  # type: ignore[method-assign]
+        lambda **kwargs: {
+            "isError": True,
+            "response": "MCP provider rejected request",
+        }
+    )
+    bridge.inspect_workiq = (  # type: ignore[method-assign]
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("provider failure is terminal for MCP")
+        )
+    )
+
+    assert bridge.ask_workiq("provider failure", timeout_seconds=30) is None
+    assert bridge.workiq_mcp_circuit_open() is False
+    assert bridge.last_mcp_error() == "MCP provider rejected request"
+
+
+def test_ask_workiq_cache_hit_clears_stale_provider_failure() -> None:
+    bridge = AgencyBridge()
+    cached = {"response": '{"emails":[{"id":"cached"}]}'}
+    bridge._ask_cache["cached question"] = cached
+    bridge._last_mcp_error = "prior provider failure"
+    bridge._last_mcp_failure_kind = "provider"
+
+    assert bridge.ask_workiq("cached question") == cached
+    assert bridge.last_mcp_error() is None
+    assert bridge.workiq_provider_failure_terminal() is False
+
+
 def test_ask_workiq_skips_cli_after_deadline_expires(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -555,6 +788,24 @@ def test_coerce_mcp_tool_result_falls_back_to_text_blocks() -> None:
     assert result == {"response": "WorkIQ summary line 1\nWorkIQ summary line 2"}
 
 
+def test_coerce_mcp_tool_result_preserves_provider_error_marker() -> None:
+    bridge = AgencyBridge()
+
+    result = bridge._coerce_mcp_tool_result(
+        {
+            "isError": True,
+            "content": [
+                {"type": "text", "text": "Provider quota exhausted"},
+            ],
+        }
+    )
+
+    assert result == {
+        "response": "Provider quota exhausted",
+        "isError": True,
+    }
+
+
 def test_decode_mcp_messages_parses_json_lines() -> None:
     bridge = AgencyBridge(runner=lambda command, **kwargs: _completed_process(*command, stdout='{}'))
     payload = bridge._encode_stdio_jsonrpc_messages(
@@ -655,14 +906,14 @@ def test_invoke_mcp_tool_records_last_error_on_failure_and_clears_on_success() -
         lambda **kwargs: (_ for _ in ()).throw(RuntimeError("workiq timed out"))
     )
 
-    failed = bridge.invoke_mcp_tool(server="workiq", tool="search_emails", args={"query": "acme"})
+    failed = bridge.invoke_mcp_tool(server="ado", tool="query_wiql", args={"query": "acme"})
 
     assert failed is None
     assert bridge.last_mcp_error() == "workiq timed out"
 
     bridge._invoke_stdio_mcp_tool = lambda **kwargs: {"items": []}  # type: ignore[method-assign]
 
-    succeeded = bridge.invoke_mcp_tool(server="workiq", tool="search_emails", args={"query": "acme"})
+    succeeded = bridge.invoke_mcp_tool(server="ado", tool="query_wiql", args={"query": "acme"})
 
     assert succeeded == {"items": []}
     assert bridge.last_mcp_error() is None
