@@ -65,8 +65,8 @@ _REFID_VALIDATORS: dict[str, re.Pattern[str]] = {
     "thread": re.compile(r"^[a-zA-Z0-9_\-:@.]{1,512}$"),
     "meeting_series": re.compile(
         r"^(?:[a-zA-Z0-9_\-:@.]{1,512}|"
-        r"(?=.{4,512}$)(?:[a-zA-Z0-9+/]{4})*"
-        r"(?:[a-zA-Z0-9+/]{2}==|[a-zA-Z0-9+/]{3}=))$"
+        r"(?=.{4,512}$)(?:[a-zA-Z0-9+/_-]{4})*"
+        r"(?:[a-zA-Z0-9+/_-]{2}==|[a-zA-Z0-9+/_-]{3}=))$"
     ),
     "kusto_query": re.compile(r"^[a-zA-Z0-9_\-]{1,256}$"),
     "kusto_table": re.compile(r"^[a-zA-Z0-9_.]{1,256}$"),

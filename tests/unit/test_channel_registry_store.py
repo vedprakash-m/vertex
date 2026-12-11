@@ -1285,11 +1285,18 @@ def test_apply_discovery_result_rejects_invalid_ref_id_for_work_item(tmp_path) -
         store.apply_discovery_result(result)
 
 
+@pytest.mark.parametrize(
+    "ref_id",
+    (
+        "AQMkAD+/0123456789abcdefghijklmnopqrstuvwxyzAB==",
+        "ABC_-ABCAA==",
+    ),
+)
 def test_apply_discovery_result_accepts_base64_padded_meeting_series_id(
     tmp_path: Path,
+    ref_id: str,
 ) -> None:
     store = ChannelRegistryStore(tmp_path / "channel_registry.sqlite3", "demo")
-    ref_id = "AQMkAD+/0123456789abcdefghijklmnopqrstuvwxyzAB=="
     registration = replace(
         _registration(ref_id),
         channel="teams",
