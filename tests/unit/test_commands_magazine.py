@@ -15,7 +15,12 @@ import hashlib
 from src.commands import magazine
 from src.commands.magazine import app
 from src.commands.doctor import run_doctor
-from src.core.magazine.archive import ArchiveWithdrawal
+from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.packets import (
+    Attestation,
+    append_attestation,
+    packet_by_id,
+)
 from src.core.operator_identity import OperatorIdentity
 from src.core.magazine.store import load_item
 from src.core.magazine.digest import render_digest
@@ -104,20 +109,17 @@ def test_approve_routes_stage_to_core_flow(
     monkeypatch,
     stage: str,
 ) -> None:
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    monkeypatch.setattr(
-        magazine, "_resolve_program_root", lambda program: tmp_path / program
-    )
     captured = {}
 
-    def flow(program_root: Path, **kwargs):
-        captured["program_root"] = program_root
+    def flow(program, edition, issue, *args, **kwargs):
+        captured["program"] = program
+        captured["edition"] = edition
+        captured["issue"] = issue
+        captured["args"] = args
         captured.update(kwargs)
         return {"stage": stage}
 
-    monkeypatch.setattr(
-        magazine, "_approve_save" if stage == "save" else "_approve_release", flow
-    )
+    monkeypatch.setattr(magazine.magazine_lifecycle, "approve_command", flow)
     result = runner.invoke(
         app,
         [
@@ -134,27 +136,26 @@ def test_approve_routes_stage_to_core_flow(
     )
 
     assert result.exit_code == 0, result.output
-    assert captured["program_root"] == tmp_path / "acme"
-    assert captured["program_id"] == "acme"
-    assert captured["edition_id"] == "acme_wins"
+    assert captured["program"] == "acme"
+    assert captured["edition"] == "acme_wins"
     assert captured["issue"] == 1
+    assert captured["args"] == (stage, False, None)
+    assert captured["programs_root"] is magazine.PROGRAMS_ROOT
     assert captured["is_tty"] is magazine._process_is_tty
     assert captured["prompt"] is magazine.typer.prompt
 
 
 def test_send_routes_to_core_flow(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    monkeypatch.setattr(
-        magazine, "_resolve_program_root", lambda program: tmp_path / program
-    )
     captured = {}
 
-    def flow(program_root: Path, **kwargs):
-        captured["program_root"] = program_root
+    def flow(program, edition, issue, **kwargs):
+        captured["program"] = program
+        captured["edition"] = edition
+        captured["issue"] = issue
         captured.update(kwargs)
         return {"outcome": "sent"}
 
-    monkeypatch.setattr(magazine, "_send_flow", flow)
+    monkeypatch.setattr(magazine.magazine_lifecycle, "send_command", flow)
     result = runner.invoke(
         app,
         [
@@ -169,8 +170,10 @@ def test_send_routes_to_core_flow(tmp_path: Path, monkeypatch) -> None:
     )
 
     assert result.exit_code == 0, result.output
-    assert captured["program_root"] == tmp_path / "acme"
+    assert captured["program"] == "acme"
+    assert captured["edition"] == "acme_wins"
     assert captured["issue"] == 1
+    assert captured["programs_root"] is magazine.PROGRAMS_ROOT
     assert captured["is_tty"] is magazine._process_is_tty
     assert captured["prompt"] is magazine.typer.prompt
 
@@ -780,64 +783,14 @@ def test_magazine_edition_resolves_one_program(tmp_path: Path) -> None:
         )
 
 
-def test_ado_revision_verification_is_exact_and_bounded(
-    tmp_path: Path, monkeypatch
-) -> None:
-    program_root = _program_root(tmp_path, monkeypatch)
-    from src.core.magazine.store import load_item
-
-    calls: list[dict] = []
-
-    class FakeClient:
-        def __init__(self, **kwargs):
-            calls.append({"init": kwargs})
-
-        def list_work_item_revisions(self, work_item_id, **kwargs):
-            calls.append({"id": work_item_id, **kwargs})
-            return [{"id": 1, "rev": 1}]
-
-    item = load_item(program_root, "itm-local")
-    packet = SimpleNamespace(resolved_item=SimpleNamespace(item=item))
-    monkeypatch.setattr(magazine, "ADOClient", FakeClient)
-
-    magazine._verify_ado_revisions((packet,))
-
-    assert calls[-1] == {
-        "id": 1,
-        "start_after_revision": 0,
-        "page_size": 1,
-        "max_pages": 1,
-    }
-
-    class WrongClient(FakeClient):
-        def list_work_item_revisions(self, work_item_id, **kwargs):
-            return [{"id": work_item_id, "rev": 2}]
-
-    monkeypatch.setattr(magazine, "ADOClient", WrongClient)
-    with pytest.raises(ValueError, match="resolve exactly"):
-        magazine._verify_ado_revisions((packet,))
-
-
-def test_release_helpers_and_ado_refs_fail_closed(
-    tmp_path: Path, monkeypatch
+def test_release_helpers_fail_closed(
+    tmp_path: Path,
 ) -> None:
     release = SimpleNamespace(path=tmp_path / "release", arev=1)
     release.path.mkdir()
     (release.path / "manifest.json").write_text("{", encoding="utf-8")
     with pytest.raises(Exception):
         magazine._release_manifest(release)
-
-    program_root = _program_root(tmp_path, monkeypatch)
-    item = load_item(program_root, "itm-local")
-    source = item.facts[0].sources[0]
-    broken_source = replace(source, revision=None)
-    broken_fact = replace(item.facts[0], sources=(broken_source,))
-    broken_item = replace(item, facts=(broken_fact,))
-    broken_packet = SimpleNamespace(
-        resolved_item=SimpleNamespace(item=broken_item)
-    )
-    with pytest.raises(ValueError, match="missing a revision"):
-        magazine._verify_ado_revisions((broken_packet,))
 
 
 def test_readback_and_render_helpers_fail_closed(tmp_path: Path) -> None:
@@ -973,30 +926,20 @@ def test_item_new_and_edit_validate_existing_state(tmp_path: Path, monkeypatch) 
 def test_withdraw_requires_tty_and_typed_issue(
     tmp_path: Path, monkeypatch
 ) -> None:
-    _program_root(tmp_path, monkeypatch)
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    prompted: list[str] = []
-
-    def issue_prompt(message: str) -> str:
-        prompted.append(message)
-        return "1"
-
-    monkeypatch.setattr(magazine.typer, "prompt", issue_prompt)
-    monkeypatch.setattr(
-        magazine,
-        "capture_operator_identity",
-        lambda *args, **kwargs: OperatorIdentity(
-            "magazine", "operator", "host", "session"
-        ),
-    )
     captured = {}
 
-    def withdraw(request, **kwargs):
-        captured["request"] = request
-        captured["kwargs"] = kwargs
-        return ArchiveWithdrawal(1, tmp_path / "tombstone.json", "a" * 64)
+    def withdraw(program, edition, issue, arev, reason, **kwargs):
+        captured.update(
+            program=program,
+            edition=edition,
+            issue=issue,
+            arev=arev,
+            reason=reason,
+            kwargs=kwargs,
+        )
+        return {"arev": arev, "state": "withdrawn"}
 
-    monkeypatch.setattr(magazine, "withdraw_release", withdraw)
+    monkeypatch.setattr(magazine.magazine_lifecycle, "withdraw_command", withdraw)
 
     result = runner.invoke(
         app,
@@ -1016,26 +959,24 @@ def test_withdraw_requires_tty_and_typed_issue(
     )
 
     assert result.exit_code == 0, result.output
-    assert prompted
-    assert captured["request"].issue == 1
-    assert captured["request"].arev == 1
-    assert captured["request"].reason == "Privacy correction"
-    assert captured["request"].recorded.principal == "operator"
+    assert captured["program"] == "acme"
+    assert captured["edition"] == "acme_wins"
+    assert captured["issue"] == 1
+    assert captured["arev"] == 1
+    assert captured["reason"] == "Privacy correction"
+    assert captured["kwargs"]["programs_root"] is magazine.PROGRAMS_ROOT
+    assert captured["kwargs"]["is_tty"] is magazine._process_is_tty
+    assert captured["kwargs"]["prompt"] is magazine.typer.prompt
 
 
-def test_withdraw_rejects_wrong_typed_issue_before_effect(
-    tmp_path: Path, monkeypatch
-) -> None:
-    _program_root(tmp_path, monkeypatch)
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    monkeypatch.setattr(magazine.typer, "prompt", lambda message: "2")
-    called = False
-
-    def withdraw(*args, **kwargs):
-        nonlocal called
-        called = True
-
-    monkeypatch.setattr(magazine, "withdraw_release", withdraw)
+def test_withdraw_routes_handler_errors(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        magazine.magazine_lifecycle,
+        "withdraw_command",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            ValueError("NOTHING TO WITHDRAW")
+        ),
+    )
     result = runner.invoke(
         app,
         [
@@ -1054,7 +995,8 @@ def test_withdraw_rejects_wrong_typed_issue_before_effect(
     )
 
     assert result.exit_code != 0
-    assert called is False
+    assert isinstance(result.exception, ValueError)
+    assert "NOTHING TO WITHDRAW" in str(result.exception)
 
 
 @pytest.mark.parametrize(
@@ -1110,41 +1052,17 @@ def test_record_requires_issue_and_readback(tmp_path: Path, monkeypatch) -> None
     assert "readback" in missing_readback.output.lower()
 
 
-def test_attest_validation_failures_are_explicit(tmp_path: Path, monkeypatch) -> None:
-    _program_root(tmp_path, monkeypatch)
-    base = [
-        "attest",
-        "--program",
-        "acme",
-        "--edition",
-        "acme_wins",
-        "--packet",
-        "pkt-missing",
-        "--note",
-        "Owner replied.",
-    ]
-    bad_verdict = runner.invoke(app, [*base, "--verdict", "maybe"])
-    blank_note = runner.invoke(
+def test_attest_is_removed_with_exact_exit_text() -> None:
+    result = runner.invoke(
         app,
-        [
-            "attest",
-            "--program",
-            "acme",
-            "--edition",
-            "acme_wins",
-            "--packet",
-            "pkt-missing",
-            "--verdict",
-            "yes",
-            "--note",
-            " ",
-        ],
+        ["attest", "--program", "acme", "--edition", "acme_wins"],
     )
-    missing_packet = runner.invoke(app, [*base, "--verdict", "yes"])
 
-    assert "yes, no, or edit" in bad_verdict.output
-    assert "--note is required" in blank_note.output
-    assert "missing or ambiguous" in missing_packet.output
+    assert result.exit_code == 2
+    assert (
+        "REMOVED: replies are recorded with replies add and confirmed in "
+        "approve --stage save"
+    ) in result.output
 
 
 def test_record_modes_reject_missing_prerequisites(tmp_path: Path, monkeypatch) -> None:
@@ -1178,36 +1096,14 @@ def test_record_modes_reject_missing_prerequisites(tmp_path: Path, monkeypatch) 
     assert "No confirmed release" in publish.output
 
 
-def test_confirm_rejects_unlisted_audience_and_unapproved_prompts(
-    tmp_path: Path, monkeypatch
-) -> None:
-    _program_root(tmp_path, monkeypatch)
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    base = [
-        "confirm",
-        "--program",
-        "acme",
-        "--edition",
-        "acme_wins",
-        "--issue",
-        "1",
-    ]
-    audience = runner.invoke(app, [*base, "--audience", "missing"])
-    assert "must be one of" in audience.output
+def test_confirm_is_removed_with_exact_exit_text() -> None:
+    result = runner.invoke(
+        app,
+        ["confirm", "--program", "acme", "--edition", "acme_wins"],
+    )
 
-    monkeypatch.setattr(magazine.typer, "prompt", lambda message: "2")
-    typed = runner.invoke(app, [*base, "--audience", "engineering"])
-    assert "did not match" in typed.output
-
-    responses = iter(["1", "no"])
-    monkeypatch.setattr(magazine.typer, "prompt", lambda message: next(responses))
-    access = runner.invoke(app, [*base, "--audience", "engineering"])
-    assert "Page access was not approved" in access.output
-
-    responses = iter(["1", "yes", "no"])
-    monkeypatch.setattr(magazine.typer, "prompt", lambda message: next(responses))
-    recipients = runner.invoke(app, [*base, "--audience", "engineering"])
-    assert "Recipient list was not approved" in recipients.output
+    assert result.exit_code == 2
+    assert "REMOVED: use approve --stage release" in result.output
 
 
 def _packet_records(program_root: Path) -> list[dict]:
@@ -1227,7 +1123,43 @@ def _packet_records(program_root: Path) -> list[dict]:
     ]
 
 
-def test_packets_and_attest_produce_current_owner_approval(
+def _seed_attestations(
+    program_root: Path,
+    *,
+    packets: list[dict] | None = None,
+) -> None:
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    selected = _packet_records(program_root) if packets is None else packets
+    packets_path = issue_root / "packets.jsonl"
+    attestations_path = issue_root / "attestations.jsonl"
+    for payload in selected:
+        packet = packet_by_id(packets_path, payload["packet_id"])
+        assert packet is not None
+        append_attestation(
+            attestations_path,
+            Attestation(
+                packet_id=packet.packet_id,
+                item_id=packet.item_id,
+                digest=packet.digest,
+                attester_entity_id=packet.owner_entity_id,
+                verdict="yes",
+                recorded=OperatorAssertionRef(
+                    asserted_by="owner",
+                    asserted_at=datetime(2026, 11, 17, tzinfo=timezone.utc),
+                    principal="owner",
+                ),
+            ),
+        )
+
+
+def test_packets_and_direct_attestation_produce_current_owner_approval(
     tmp_path: Path, monkeypatch
 ) -> None:
     program_root = _program_root(tmp_path, monkeypatch)
@@ -1260,23 +1192,7 @@ def test_packets_and_attest_produce_current_owner_approval(
     packets = _packet_records(program_root)
     assert len(packets) == 4
 
-    result = runner.invoke(
-        app,
-        [
-            "attest",
-            "--program",
-            "acme",
-            "--edition",
-            "acme_wins",
-            "--packet",
-            packets[0]["packet_id"],
-            "--verdict",
-            "yes",
-            "--note",
-            "Owner replied in the review.",
-        ],
-    )
-    assert result.exit_code == 0, result.output
+    _seed_attestations(program_root, packets=packets[:1])
     attestations = (
         program_root
         / "magazine"
@@ -1313,21 +1229,7 @@ def test_render_check_passes_only_after_all_current_attestations(
     assert blocked.exit_code != 0
     assert "MG-2" in blocked.output
 
-    for packet in _packet_records(program_root):
-        result = runner.invoke(
-            app,
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Owner replied yes.",
-            ],
-        )
-        assert result.exit_code == 0, result.output
+    _seed_attestations(program_root)
 
     passed = runner.invoke(app, ["render", *base, "--issue", "1", "--check"])
     assert passed.exit_code == 0, passed.output
@@ -1392,21 +1294,7 @@ def test_about_only_item_packets_attests_and_renders_with_gates(
     assert blocked.exit_code != 0
     assert "MG-2" in blocked.output
 
-    for packet in packets:
-        attested = runner.invoke(
-            app,
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Owner replied yes.",
-            ],
-        )
-        assert attested.exit_code == 0, attested.output
+    _seed_attestations(program_root, packets=packets)
 
     rendered = runner.invoke(
         app, ["render", *base, "--issue", "1"]
@@ -1425,30 +1313,23 @@ def test_about_only_item_packets_attests_and_renders_with_gates(
     assert (render_root / "rev_1" / "gates.json").exists()
 
 
-def test_attest_rejects_superseded_packet(tmp_path: Path, monkeypatch) -> None:
-    _program_root(tmp_path, monkeypatch)
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    base = ["--program", "acme", "--edition", "acme_wins"]
-    assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-    old_packet = _packet_records(tmp_path / "programs" / "acme")[0]
-    assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-
+def test_attest_remains_removed_for_superseded_packet() -> None:
     result = runner.invoke(
         app,
         [
             "attest",
-            *base,
-            "--packet",
-            old_packet["packet_id"],
-            "--verdict",
-            "yes",
-            "--note",
-            "Owner replied.",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
         ],
     )
 
-    assert result.exit_code != 0
-    assert "stale" in result.output.lower()
+    assert result.exit_code == 2
+    assert (
+        "REMOVED: replies are recorded with replies add and confirmed in "
+        "approve --stage save"
+    ) in result.output
 
 
 def test_render_writes_one_immutable_revision_and_reuses_exact_retry(
@@ -1470,21 +1351,7 @@ def test_render_writes_one_immutable_revision_and_reuses_exact_retry(
     )
     base = ["--program", "acme", "--edition", "acme_wins"]
     assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-    for packet in _packet_records(program_root):
-        result = runner.invoke(
-            app,
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Owner approved.",
-            ],
-        )
-        assert result.exit_code == 0, result.output
+    _seed_attestations(program_root)
 
     first = runner.invoke(app, ["render", *base, "--issue", "1"])
     second = runner.invoke(app, ["render", *base, "--issue", "1"])
@@ -1539,20 +1406,7 @@ def test_render_loader_rejects_tampered_bytes(tmp_path: Path, monkeypatch) -> No
     )
     base = ["--program", "acme", "--edition", "acme_wins"]
     assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-    for packet in _packet_records(program_root):
-        assert runner.invoke(
-            app,
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Owner approved.",
-            ],
-        ).exit_code == 0
+    _seed_attestations(program_root)
     assert runner.invoke(app, ["render", *base, "--issue", "1"]).exit_code == 0
     issue_root = (
         program_root
@@ -1656,20 +1510,7 @@ def test_record_pin_and_draft_bind_exact_page_and_render(
     monkeypatch.setattr(magazine.typer, "prompt", prompt)
     base = ["--program", "acme", "--edition", "acme_wins"]
     assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-    for packet in _packet_records(program_root):
-        assert runner.invoke(
-            app,
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Owner approved.",
-            ],
-        ).exit_code == 0
+    _seed_attestations(program_root)
     assert runner.invoke(app, ["render", *base, "--issue", "1"]).exit_code == 0
 
     revision = (
@@ -1799,6 +1640,8 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
     program_root = _program_root(tmp_path, monkeypatch)
 
     def prompt(message: str) -> str:
+        if "Type audience ID" in message:
+            return "engineering"
         if "Type packet ID" in message:
             return message.rsplit(" ", 1)[-1]
         if "Type issue number" in message:
@@ -1814,23 +1657,9 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
             "magazine", "operator", "host", "session"
         ),
     )
-    monkeypatch.setattr(magazine, "_verify_ado_revisions", lambda packets: None)
     base = ["--program", "acme", "--edition", "acme_wins"]
     assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-    for packet in _packet_records(program_root):
-        assert runner.invoke(
-            app,
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Owner approved.",
-            ],
-        ).exit_code == 0
+    _seed_attestations(program_root)
     assert runner.invoke(app, ["render", *base, "--issue", "1"]).exit_code == 0
     revision = (
         program_root
@@ -1906,32 +1735,56 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
         app,
         ["record", *base, "--issue", "1", "--draft", "--readback", str(draft)],
     ).exit_code == 0
+    from src.core.magazine import approval as approval_core
 
-    first = runner.invoke(
-        app,
-        [
-            "confirm",
-            *base,
-            "--issue",
-            "1",
-            "--audience",
-            "engineering",
-        ],
+    def release_readiness(journal, **kwargs):
+        draft_receipt = next(
+            row
+            for row in reversed(journal)
+            if getattr(row, "mode", None) == "draft"
+        )
+        return SimpleNamespace(
+            latest_draft=draft_receipt,
+            ready_to_publish=True,
+        )
+
+    monkeypatch.setattr(approval_core, "readiness", release_readiness)
+    monkeypatch.setattr(
+        approval_core, "_require_screenshots", lambda *args, **kwargs: None
     )
-    second = runner.invoke(
-        app,
-        [
-            "confirm",
-            *base,
-            "--issue",
-            "1",
-            "--audience",
-            "engineering",
-        ],
+    monkeypatch.setattr(
+        approval_core,
+        "_verify_ado_revisions",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        approval_core,
+        "_render",
+        lambda *_args, **_kwargs: (
+            (),
+            magazine._load_latest_render(revision.parent.parent),
+        ),
     )
 
-    assert first.exit_code == 0, first.output
-    assert second.exit_code == 0, second.output
+    first = magazine._approve_release(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=prompt,
+    )
+    second = magazine._approve_release(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=prompt,
+    )
+
+    assert first["created"] is True
+    assert second["created"] is False
     archive = (
         program_root
         / "magazine"
@@ -1947,12 +1800,9 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
     )
     assert published.exit_code == 0, published.output
     monkeypatch.setattr(
-        magazine,
-        "_send_flow",
+        magazine.magazine_lifecycle,
+        "send_command",
         lambda *args, **kwargs: {"outcome": "sent"},
-    )
-    monkeypatch.setattr(
-        magazine, "_resolve_program_root", lambda program: program_root
     )
     sent = runner.invoke(app, ["send", *base, "--issue", "1"])
     assert sent.exit_code == 0, sent.output
@@ -2085,27 +1935,20 @@ def test_render_staging_cleanup(
     assert not list((tmp_path / "render").glob(".staging-*"))
 
 
-def test_attest_rejects_wrong_typed_packet_id(tmp_path: Path, monkeypatch) -> None:
-    program_root = _program_root(tmp_path, monkeypatch)
-    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
-    monkeypatch.setattr(magazine.typer, "prompt", lambda message: "wrong")
-    base = ["--program", "acme", "--edition", "acme_wins"]
-    assert runner.invoke(app, ["packets", *base, "--issue", "1"]).exit_code == 0
-    packet = _packet_records(program_root)[0]
-
+def test_attest_removed_text_does_not_depend_on_packet_id() -> None:
     result = runner.invoke(
         app,
         [
             "attest",
-            *base,
-            "--packet",
-            packet["packet_id"],
-            "--verdict",
-            "yes",
-            "--note",
-            "Owner approved.",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
         ],
     )
 
-    assert result.exit_code != 0
-    assert "Typed packet ID" in result.output
+    assert result.exit_code == 2
+    assert (
+        "REMOVED: replies are recorded with replies add and confirmed in "
+        "approve --stage save"
+    ) in result.output

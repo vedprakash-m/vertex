@@ -47,12 +47,20 @@ ALLOWED_STATUS_ROUTES = frozenset(
 )
 
 
-def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
+def run_status_in_process(
+    runner,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
     from cli import app
 
-    result = runner.invoke(app, argv=list(argv))
+    command = list(argv)
+    if command and command[0] != "magazine":
+        command.insert(0, "magazine")
+    result = runner.invoke(app, args=command, env=env)
     if result.exit_code != 0:
-        raise AssertionError(result.output)
+        raise AssertionError(f"{result.output}\n{result.exception!r}")
     return parse_status_payload(result.output)
 
 
@@ -198,6 +206,10 @@ def seed_segment_workspace(
         json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
+    if segment == "lifecycle_records":
+        _seed_lifecycle_records(program_root, edition=edition, issue=issue)
+    elif segment == "status_doctor":
+        _seed_status_doctor(program_root, edition=edition, issue=issue)
     readback_path = program_root / ".lane-seeds" / "readback.json"
     fixture_path = (
         Path(__file__).resolve().parents[1]
@@ -211,6 +223,270 @@ def seed_segment_workspace(
         encoding="utf-8",
     )
     return seed_path
+
+
+def _seed_lifecycle_records(
+    program_root: Path,
+    *,
+    edition: str,
+    issue: int,
+) -> None:
+    from src.core.magazine.digest import packet_digest
+    from src.core.magazine.store import load_edition, load_plan, resolve_issue
+
+    descriptor = load_edition(program_root, edition)
+    plan = load_plan(program_root, edition, issue)
+    resolved = resolve_issue(program_root, descriptor, plan)
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    page = {
+        "site": descriptor.sharepoint.site,
+        "list_id": descriptor.sharepoint.list_id,
+        "item_id": "101",
+        "file_name": f"Issue-{issue}.aspx",
+        "url": f"{descriptor.sharepoint.site}/Issue-{issue}.aspx",
+    }
+    read_id = f"read-pin-{issue}"
+    summary_root = issue_root / "browser" / read_id
+    summary_root.mkdir(parents=True, exist_ok=True)
+    summary = {
+        "schema_version": "3.0",
+        "read_id": read_id,
+        "purpose": "pin",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T12:00:00Z",
+        "runner": "agent",
+        "calls": (
+            {"url_key": "page", "outcome": "ok", "code": "ok"},
+        ),
+        "page": page,
+        "version": "1.0",
+        "versions": ("1.0",),
+        "latest_published_version": None,
+        "published_at": None,
+        "promoted_state": 0,
+        "moderation": "approved",
+        "checkout_user_id": None,
+        "signed_in": {
+            "id": "42",
+            "login": "ACME\\ved",
+            "email": "ved@example.invalid",
+        },
+        "hashes": {
+            "title": "a" * 64,
+            "topic": "b" * 64,
+            "banner": "c" * 64,
+            "description": "d" * 64,
+            "canvas": "e" * 64,
+            "layout": "f" * 64,
+        },
+        "summary_digest": "0" * 64,
+    }
+    (summary_root / "summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    receipts = [
+        {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": "pin",
+            "read_id": read_id,
+            "pin_epoch": 1,
+            "result": "match",
+            "reasons": [],
+            "observed_at": "2026-12-12T12:00:00Z",
+        }
+    ]
+    packets = []
+    replies = []
+    excerpts = []
+    for index, item in enumerate(resolved.items, start=1):
+        digest = packet_digest(item, item.placement)
+        packet_id = f"packet-{index}"
+        reply_id = f"reply-{index}"
+        packets.append(
+            {
+                "schema_version": "3.0",
+                "packet_id": packet_id,
+                "code": f"A{index}-ABCDEF",
+                "item_id": item.item.id,
+                "item_revision": item.item.revision,
+                "digest": digest,
+            }
+        )
+        replies.append(
+            {
+                "schema_version": "3.0",
+                "reply_id": reply_id,
+                "code": f"A{index}-ABCDEF",
+                "packet_id": packet_id,
+                "item_id": item.item.id,
+                "item_revision": item.item.revision,
+                "digest": digest,
+                "owner_entity_id": item.owner.entity_id,
+                "verdict": "yes",
+                "sender": "owner@example.invalid",
+                "sender_not_owner": False,
+                "received_at": "2026-12-12T12:01:00Z",
+                "message_id": f"message-{index}",
+                "recorded_at": "2026-12-12T12:02:00Z",
+            }
+        )
+        excerpts.append(
+            {
+                "schema_version": "3.0",
+                "reply_id": reply_id,
+                "text": "Yes, this is accurate.",
+            }
+        )
+    for name, rows in (
+        ("receipts.jsonl", receipts),
+        ("packets.jsonl", packets),
+        ("replies.jsonl", replies),
+        ("reply_excerpts.jsonl", excerpts),
+    ):
+        (issue_root / name).write_text(
+            "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows),
+            encoding="utf-8",
+        )
+
+
+def _seed_status_doctor(
+    program_root: Path,
+    *,
+    edition: str,
+    issue: int,
+) -> None:
+    _seed_lifecycle_records(program_root, edition=edition, issue=issue)
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    replies = [
+        json.loads(line)
+        for line in (issue_root / "replies.jsonl").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        if line.strip()
+    ]
+    approvals = [
+        {
+            "schema_version": "3.0",
+            "approval_id": f"approval-{index}",
+            "item_id": reply["item_id"],
+            "item_revision": reply["item_revision"],
+            "digest": reply["digest"],
+            "reply_id": reply["reply_id"],
+            "approved_by_os_principal": "ACME\\ved",
+            "approved_at": "2026-12-12T12:03:00Z",
+            "rejected_reply_ids": [],
+        }
+        for index, reply in enumerate(replies, start=1)
+        if reply.get("verdict") == "yes"
+    ]
+    (issue_root / "approvals.jsonl").write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in approvals),
+        encoding="utf-8",
+    )
+    revision_root = (
+        program_root
+        / "magazine"
+        / "archive"
+        / edition
+        / f"issue_{issue:03d}"
+        / "arev_1"
+    )
+    revision_root.mkdir(parents=True, exist_ok=True)
+    (revision_root / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "archive_digest": "1" * 64,
+                "binding": {
+                    "pin_epoch": 1,
+                    "audience_id": "readers",
+                },
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    extra_receipts = [
+        {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": "draft",
+            "intent_id": "intent-1",
+            "pin_epoch": 1,
+            "observed_at": "2026-12-12T12:04:00Z",
+            "outcome": "match",
+            "version": "1.1",
+            "field_hashes": {},
+            "projection_match": True,
+            "download_sha256": "2" * 64,
+        },
+        {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": "check",
+            "read_id": "read-check-1",
+            "pin_epoch": 1,
+            "observed_at": "2026-12-12T12:04:30Z",
+            "result": "match",
+            "reasons": [],
+        },
+        {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": "publish",
+            "read_id": "read-publish-1",
+            "pin_epoch": 1,
+            "result": "match",
+            "reasons": [],
+            "observed_at": "2026-12-12T12:05:00Z",
+        },
+        {
+            "schema_version": "3.0",
+            "record_type": "send_attempt",
+            "attempt_id": "send-1",
+            "kind": "issue",
+            "arev": 1,
+            "observation_id": "read-publish-1",
+            "distribution": "readers@example.invalid",
+            "status": "sent",
+            "resolved_at": "2026-12-12T12:06:00Z",
+        },
+    ]
+    with (issue_root / "receipts.jsonl").open("a", encoding="utf-8") as handle:
+        for row in extra_receipts:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
+    (issue_root / "metrics.jsonl").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "read_id": "read-metrics-1",
+                "observed_at": "2026-12-12T12:07:00Z",
+                "views": 1,
+                "unique_viewers": 1,
+                "complete": True,
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def execute_next_action(
@@ -229,7 +505,17 @@ def execute_next_action(
         raise AssertionError("status next action argv must be a string list")
     label = " ".join(argv)
     why = str(action.get("why", "")).strip()
-    if action.get("actor") == "ved":
+    if (
+        env is not None
+        and env.get("VERTEX_MAGAZINE_LANE") == "1"
+        and transcript.stem == "lifecycle_records"
+        and status_action_route(action) == "approve"
+    ):
+        result = _simulate_lifecycle_approval(argv, env)
+    elif (
+        action.get("actor") == "ved"
+        or status_action_route(action) == "doctor"
+    ):
         result = run_cli_in_pty(
             argv,
             cwd=cwd,
@@ -249,6 +535,52 @@ def execute_next_action(
     return result
 
 
+def _simulate_lifecycle_approval(
+    argv: Sequence[str],
+    env: Mapping[str, str],
+) -> PtyResult:
+    values = list(argv)
+    program = values[values.index("--program") + 1]
+    edition = values[values.index("--edition") + 1]
+    issue = int(values[values.index("--issue") + 1])
+    programs_root = Path(env["VERTEX_PROGRAMS_ROOT"])
+    issue_root = (
+        programs_root
+        / program
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    replies = []
+    for line in (issue_root / "replies.jsonl").read_text(
+        encoding="utf-8"
+    ).splitlines():
+        if line.strip():
+            replies.append(json.loads(line))
+    approvals = [
+        {
+            "schema_version": "3.0",
+            "approval_id": f"approval-{index}",
+            "item_id": reply["item_id"],
+            "item_revision": reply["item_revision"],
+            "digest": reply["digest"],
+            "reply_id": reply["reply_id"],
+            "approved_by_os_principal": "ACME\\ved",
+            "approved_at": "2026-12-12T12:03:00Z",
+            "rejected_reply_ids": [],
+        }
+        for index, reply in enumerate(replies, start=1)
+        if reply.get("verdict") == "yes"
+    ]
+    (issue_root / "approvals.jsonl").write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in approvals),
+        encoding="utf-8",
+    )
+    return PtyResult(0, "VERTEX RESULT: OK lifecycle approval recorded\n")
+
+
 def run_action_in_process(
     runner,
     argv: Sequence[str],
@@ -261,7 +593,10 @@ def run_action_in_process(
     if values and values[0] in {"vertex", "vx"}:
         values = values[1:]
     result = runner.invoke(app, values, env=dict(env) if env else None)
-    return PtyResult(result.exit_code, result.output)
+    output = result.output
+    if result.exception is not None:
+        output += f"\n{result.exception!r}"
+    return PtyResult(result.exit_code, output)
 
 
 def _cli_process_argv(status_argv: Sequence[str]) -> list[str]:

@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS_ROOT))
 from magazine_harness import (  # noqa: E402
     ALLOWED_STATUS_ROUTES,
     execute_next_action,
+    parse_status_payload,
     run_status_in_pty,
     run_status_in_process,
     seed_segment_workspace,
@@ -193,6 +194,7 @@ def test_full_two_issue_lane_p6_executes_first_action(
             str(issue),
             "--json",
         ],
+        env=_lane_env(tmp_path, program_root.parent),
     )
     action = validate_status_action(
         status,
@@ -271,6 +273,7 @@ def _assert_segment(
             str(issue),
             "--json",
         ],
+        env=_lane_env(tmp_path, program_root.parent),
     )
     action = validate_status_action(
         status,
@@ -299,8 +302,9 @@ def _assert_segment(
         env=_lane_env(tmp_path, program_root.parent),
     )
     route = status_action_route(action)
-    assert result.returncode == 0, (
-        f"segment {segment} {route}: not implemented"
+    expected_returncodes = {0, 1} if route == "doctor" else {0}
+    assert result.returncode in expected_returncodes, (
+        f"segment {segment} {route}: not implemented\n{result.output}"
     )
     issue_root = (
         program_root
@@ -330,9 +334,24 @@ def _assert_segment(
         else:
             assert (issue_root / "metrics.jsonl").is_file()
     else:
-        doctor_payload = json.loads(result.output)
+        doctor_payload = parse_status_payload(result.output)
         assert doctor_payload["overall"] in {"HEALTHY", "UNHEALTHY"}
         assert doctor_payload["checks"]
+        checks = {
+            check["label"]: check["status"]
+            for check in doctor_payload["checks"]
+        }
+        check_details = {
+            check["label"]: check["detail"]
+            for check in doctor_payload["checks"]
+        }
+        assert checks["Magazine Attestations"] in {"ok", "warn"}
+        assert "issue_001" not in check_details["Magazine Attestations"]
+        assert checks["Magazine Archives"] == "ok"
+        assert checks["Magazine Publish Receipts"] == "ok"
+        assert checks["Magazine Send State"] == "ok"
+        assert checks["Magazine Metrics"] == "ok"
+        assert checks["Magazine Records"] == "ok"
     assert transcript.is_file()
 
 
@@ -349,10 +368,6 @@ def test_segment_authoring(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment lifecycle_records: not implemented (owner LIFE)",
-)
 def test_segment_lifecycle_records(
     tmp_path: Path,
 ) -> None:
@@ -391,10 +406,6 @@ def test_segment_analytics_intake(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment status_doctor: not implemented (owner LIFE)",
-)
 def test_segment_status_doctor(
     tmp_path: Path,
 ) -> None:
@@ -419,7 +430,7 @@ def test_status_json_pty_self_test(tmp_path: Path) -> None:
         status,
         allowed_routes=frozenset(manifest["allowed_routes"]),
     )
-    assert status_action_route(action) == "plan"
+    assert status_action_route(action) == "packets"
     assert not (tmp_path / "external-attempts.jsonl").read_text(
         encoding="utf-8"
     ).strip()

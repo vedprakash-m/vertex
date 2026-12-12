@@ -9,15 +9,13 @@ import os
 import shutil
 import sys
 from collections.abc import Callable, Mapping
-from typing import Any, Literal, cast
+from typing import Any, Literal
 from uuid import uuid4
 
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.ledger.source_refs import OperatorAssertionRef
-from src.core.ado_client import ADOClient
-from src.core.ledger.source_refs import ADOWorkItemRef
 from src.core.config_loader import load_program_editorial_rules
 from src.core.magazine.digest import packet_digest, render_digest
 from src.core.magazine.feedback import (
@@ -27,11 +25,7 @@ from src.core.magazine.feedback import (
     load_feedback,
     render_feedback,
 )
-from src.core.magazine.archive import WithdrawReleaseRequest, withdraw_release
 from src.core.magazine.archive import (
-    ConfirmReleaseRequest,
-    ReleaseBinding,
-    confirm_release,
     load_release,
     replay_release,
     verify_release,
@@ -65,11 +59,9 @@ from src.core.magazine.normalize import (
 from src.core.magazine.packets import (
     Attestation,
     Packet,
-    append_attestation,
     append_packet,
     current_attestation,
     latest_packet,
-    packet_by_id,
 )
 from src.core.magazine.receipts import (
     load_metric_observations,
@@ -601,43 +593,6 @@ def _release_manifest(release) -> dict:
     return payload
 
 
-def _verify_ado_revisions(packets: tuple[Packet, ...]) -> None:
-    revisions: dict[tuple[str, str, int, int], ADOWorkItemRef] = {}
-    for packet in packets:
-        item = packet.resolved_item.item
-        facts = getattr(item, "facts", ())
-        for fact in facts:
-            for source in fact.sources:
-                if isinstance(source, ADOWorkItemRef):
-                    if source.revision is None:
-                        raise ValueError("ADO fact is missing a revision.")
-                    revisions[
-                        (
-                            source.org,
-                            source.project,
-                            source.work_item_id,
-                            source.revision,
-                        )
-                    ] = source
-    for (org, project, work_item_id, revision) in revisions:
-        client = ADOClient(organization=org, project=project)
-        rows = client.list_work_item_revisions(
-            work_item_id,
-            start_after_revision=revision - 1,
-            page_size=1,
-            max_pages=1,
-        )
-        if (
-            len(rows) != 1
-            or rows[0].get("id") != work_item_id
-            or rows[0].get("rev") != revision
-        ):
-            raise ValueError(
-                f"ADO work item {work_item_id} revision {revision} "
-                "did not resolve exactly."
-            )
-
-
 def _load_latest_render(issue_root: Path) -> RenderArtifacts:
     revisions = sorted(
         (
@@ -924,84 +879,8 @@ def packets_command(
 def attest_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    packet: str = typer.Option(..., "--packet", help="Packet id."),
-    verdict: str = typer.Option(..., "--verdict", help="yes, no, or edit."),
-    note: str = typer.Option(..., "--note", help="How and when the owner replied."),
 ) -> None:
-    if verdict not in {"yes", "no", "edit"}:
-        raise typer.BadParameter("--verdict must be yes, no, or edit.")
-    if not note.strip():
-        raise typer.BadParameter("--note is required.")
-    program = program.strip()
-    edition = edition.strip()
-    edition_root, _ = _issue_paths(_resolve_program_root(program), edition, 1)
-    matches: list[tuple[Path, Packet]] = []
-    for packets_path in sorted((edition_root / "issues").glob("issue_*/packets.jsonl")):
-        found = packet_by_id(packets_path, packet)
-        if found is not None:
-            matches.append((packets_path, found))
-    if len(matches) != 1:
-        raise typer.BadParameter(
-            f"Packet {packet!r} is missing or ambiguous."
-        )
-    packets_path, packet_record = matches[0]
-    _descriptor, _plan, resolved = _resolved_issue(
-        program, edition, packet_record.issue
-    )
-    resolved_item = next(
-        (
-            item
-            for item in resolved.items
-            if item.item.id == packet_record.item_id
-        ),
-        None,
-    )
-    if resolved_item is None:
-        raise typer.BadParameter("Packet item is not placed in this issue.")
-    current = latest_packet(
-        packets_path,
-        program_id=program,
-        edition_id=edition,
-        issue=packet_record.issue,
-        item_id=packet_record.item_id,
-    )
-    if (
-        current is None
-        or current.packet_id != packet_record.packet_id
-        or current.digest
-        != packet_digest(resolved_item, resolved_item.placement)
-        or current.owner_entity_id != resolved_item.owner.entity_id
-    ):
-        raise typer.BadParameter("Packet is stale; issue owner packets again.")
-
-    _require_interactive("attest")
-    typed_packet = typer.prompt(
-        f"Type packet ID to attest: {current.packet_id}"
-    ).strip()
-    if typed_packet != current.packet_id:
-        raise typer.BadParameter("Typed packet ID did not match --packet.")
-    recorded = _operator_assertion("attest", note.strip())
-    issue_root = packets_path.parent
-    lease = acquire_lease(
-        program,
-        f"magazine-attest-{uuid4()}",
-        programs_root=PROGRAMS_ROOT,
-    )
-    try:
-        append_attestation(
-            issue_root / "attestations.jsonl",
-            Attestation(
-                packet_id=current.packet_id,
-                item_id=current.item_id,
-                digest=current.digest,
-                attester_entity_id=current.owner_entity_id,
-                verdict=cast(Literal["yes", "no", "edit"], verdict),
-                recorded=recorded,
-            ),
-        )
-    finally:
-        release_lease(lease, programs_root=PROGRAMS_ROOT)
-    typer.echo(f"{current.packet_id} {verdict}")
+    magazine_lifecycle.attest_command(program.strip(), edition.strip())
 
 
 @app.command("lint")
@@ -1255,40 +1134,25 @@ def approve_command(
     stage: Literal["save", "release"] | None = typer.Option(
         None, "--stage", help="Approval stage."
     ),
-    abandon_save: bool = typer.Option(False, "--abandon-save"),
-    reason: str | None = typer.Option(None, "--reason"),
+    abandon_save: bool = typer.Option(
+        False,
+        "--abandon-save",
+        help="Close the current open save intent as abandoned.",
+    ),
+    reason: str | None = typer.Option(
+        None,
+        "--reason",
+        help="Reason for --abandon-save.",
+    ),
 ) -> None:
-    if abandon_save:
-        magazine_authoring.approve_command(
-            program,
-            edition,
-            issue,
-            stage,
-            abandon_save=True,
-            reason=reason,
-        )
-        return
-    if _lane_routing_enabled():
-        magazine_lifecycle.approve_command(
-            program,
-            edition,
-            issue,
-            stage,
-            abandon_save=False,
-            reason=reason,
-        )
-        return
-    if stage is None:
-        raise typer.BadParameter("--stage is required unless --abandon-save is selected.")
-    _require_interactive(f"approve {stage}")
-    program = program.strip()
-    edition = edition.strip()
-    flow = _approve_save if stage == "save" else _approve_release
-    result = flow(
-        _resolve_program_root(program),
-        program_id=program,
-        edition_id=edition,
-        issue=issue,
+    result = magazine_lifecycle.approve_command(
+        program.strip(),
+        edition.strip(),
+        issue,
+        stage,
+        abandon_save,
+        reason,
+        programs_root=PROGRAMS_ROOT,
         is_tty=_process_is_tty,
         prompt=typer.prompt,
     )
@@ -1301,15 +1165,11 @@ def send_command(
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
 ) -> None:
-    if _lane_routing_enabled():
-        magazine_lifecycle.send_command(program, edition, issue)
-        return
-    _require_interactive("send")
-    result = _send_flow(
-        _resolve_program_root(program.strip()),
-        program_id=program.strip(),
-        edition_id=edition.strip(),
-        issue=issue,
+    result = magazine_lifecycle.send_command(
+        program.strip(),
+        edition.strip(),
+        issue,
+        programs_root=PROGRAMS_ROOT,
         is_tty=_process_is_tty,
         prompt=typer.prompt,
     )
@@ -1603,107 +1463,8 @@ def record_command(
 def confirm_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    issue: int = typer.Option(..., "--issue", min=1),
-    audience: str = typer.Option(..., "--audience", help="Configured audience id."),
 ) -> None:
-    _require_interactive("confirm")
-    program = program.strip()
-    edition = edition.strip()
-    descriptor = load_edition(_resolve_program_root(program), edition)
-    audience_ids = {item.id for item in descriptor.audiences}
-    if audience not in audience_ids:
-        raise typer.BadParameter(
-            f"--audience must be one of: {', '.join(sorted(audience_ids))}."
-        )
-    typed_issue = typer.prompt(f"Type issue number {issue} to confirm").strip()
-    if typed_issue != str(issue):
-        raise typer.BadParameter("Typed issue number did not match --issue.")
-    if typer.prompt(
-        f"Page access matches audience {audience}? Type yes"
-    ).strip() != "yes":
-        raise typer.BadParameter("Page access was not approved.")
-    if typer.prompt(
-        f"Recipient list matches audience {audience}? Type yes"
-    ).strip() != "yes":
-        raise typer.BadParameter("Recipient list was not approved.")
-
-    _descriptor, _plan, resolved = _resolved_issue(program, edition, issue)
-    results, rendered = _gate_results(program, edition, resolved)
-    failures = tuple(result for result in results if not result.passed)
-    if failures:
-        raise typer.BadParameter(
-            "Gates failed: "
-            + "; ".join(result.gate_id for result in failures)
-        )
-    artifacts = _load_latest_render(
-        _issue_paths(_resolve_program_root(program), edition, issue)[1]
-    )
-    if rendered is None or (
-        artifacts.manifest.render_digest != rendered.manifest.render_digest
-    ):
-        raise typer.BadParameter("Render artifacts are stale; render again.")
-    _edition_root, issue_root = _issue_paths(
-        _resolve_program_root(program), edition, issue
-    )
-    receipts = load_receipts(issue_root / "receipts.jsonl")
-    draft = latest_receipt(receipts, "draft")
-    if (
-        draft is None
-        or draft.result != "match"
-        or draft.render_digest != artifacts.manifest.render_digest
-        or draft.page_version is None
-    ):
-        raise typer.BadParameter(
-            "Current render has no successful draft receipt."
-        )
-    packets, attestations = _packet_state(program, edition, resolved)
-    _verify_ado_revisions(packets)
-    recorded = _operator_assertion(
-        "confirm",
-        f"Publisher approved issue {issue}, audience {audience}, access and recipients.",
-    )
-    principal = recorded.principal or recorded.asserted_by
-    approval_id = "apv-" + hashlib.sha256(
-        "|".join(
-            (
-                principal,
-                artifacts.manifest.render_digest,
-                draft.observation_id,
-                audience,
-                draft.page.site,
-                draft.page.list_id,
-                draft.page.item_id,
-                draft.page.file_name,
-            )
-        ).encode("utf-8")
-    ).hexdigest()
-    previous = _latest_release(program, edition, issue)
-    confirmation = confirm_release(
-        ConfirmReleaseRequest(
-            program_id=program,
-            edition_id=edition,
-            issue=issue,
-            binding=ReleaseBinding(
-                render_digest=artifacts.manifest.render_digest,
-                page_pin=PagePin(draft.page),
-                draft_observation_id=draft.observation_id,
-                page_version=draft.page_version,
-                audience_id=audience,
-                approval_id=approval_id,
-            ),
-            artifacts=artifacts,
-            packets=packets,
-            attestations=attestations,
-            publisher_approval=recorded,
-            correction_of=previous.arev if previous is not None else None,
-        ),
-        workspace_root=PROGRAMS_ROOT.parent,
-        programs_root=PROGRAMS_ROOT,
-    )
-    typer.echo(
-        f"arev_{confirmation.revision.arev} "
-        f"{'created' if confirmation.created else 'reused'}"
-    )
+    magazine_lifecycle.confirm_command(program.strip(), edition.strip(), 0)
 
 
 @app.command("withdraw")
@@ -1714,37 +1475,14 @@ def withdraw_command(
     arev: int = typer.Option(..., "--arev", min=1),
     reason: str = typer.Option(..., "--reason", help="Privacy withdrawal reason."),
 ) -> None:
-    if _lane_routing_enabled():
-        magazine_lifecycle.withdraw_command(
-            program,
-            edition,
-            issue,
-            arev,
-            reason,
-        )
-        return
-    if not reason.strip():
-        raise typer.BadParameter("--reason is required.")
-    _require_interactive("withdraw")
-    program_root = _resolve_program_root(program.strip())
-    load_edition(program_root, edition.strip())
-    typed_issue = typer.prompt(f"Type issue number {issue} to withdraw").strip()
-    if typed_issue != str(issue):
-        raise typer.BadParameter("Typed issue number did not match --issue.")
-    recorded = _operator_assertion(
-        "withdraw",
-        f"Withdraw newsletter {edition} issue {issue} arev {arev}.",
-    )
-    result = withdraw_release(
-        WithdrawReleaseRequest(
-            program_id=program.strip(),
-            edition_id=edition.strip(),
-            issue=issue,
-            arev=arev,
-            reason=reason.strip(),
-            recorded=recorded,
-        ),
-        workspace_root=PROGRAMS_ROOT.parent,
+    result = magazine_lifecycle.withdraw_command(
+        program.strip(),
+        edition.strip(),
+        issue,
+        arev,
+        reason.strip(),
         programs_root=PROGRAMS_ROOT,
+        is_tty=_process_is_tty,
+        prompt=typer.prompt,
     )
-    typer.echo(str(result.tombstone_path))
+    typer.echo(json.dumps(dict(result), default=str, sort_keys=True))
