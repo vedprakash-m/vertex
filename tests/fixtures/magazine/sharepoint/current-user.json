@@ -1,0 +1,7 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic current-user shape expected by identity confirmation.",
+  "Id": 101,
+  "Title": "person_a",
+  "LoginName": "i:0#.f|membership|account_a"
+}
