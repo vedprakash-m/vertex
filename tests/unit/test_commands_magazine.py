@@ -623,6 +623,7 @@ def test_status_routes_derived_action_without_writes(
             "issue": 1,
             "intake": False,
             "json_output": True,
+            "programs_root": magazine.PROGRAMS_ROOT,
         }
     ]
 

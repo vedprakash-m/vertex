@@ -1071,6 +1071,7 @@ def status_command(
         issue=issue,
         intake=intake,
         json_output=json_output,
+        programs_root=PROGRAMS_ROOT,
     )
 
 
