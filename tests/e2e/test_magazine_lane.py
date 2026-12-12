@@ -406,10 +406,6 @@ def test_segment_analytics_intake(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment status_doctor: owner LIFE P5",
-)
 def test_segment_status_doctor(
     tmp_path: Path,
 ) -> None:

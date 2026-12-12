@@ -107,7 +107,12 @@ def resolve_issue_root(
     )
 
 
-def resolve_ingress_file(source: Path, *, maximum_bytes: int) -> Path:
+def resolve_ingress_file(
+    source: Path,
+    *,
+    maximum_bytes: int,
+    allowed_root: Path | None = None,
+) -> Path:
     """Validate one operator-selected ingress file and return its resolved path."""
     if (
         isinstance(maximum_bytes, bool)
@@ -115,7 +120,15 @@ def resolve_ingress_file(source: Path, *, maximum_bytes: int) -> Path:
         or maximum_bytes < 1
     ):
         raise ValueError("maximum_bytes must be a positive integer.")
-    resolved = source.resolve()
+    if allowed_root is not None:
+        resolved_root = allowed_root.resolve()
+        resolved = source.resolve()
+        if not resolved.is_relative_to(resolved_root):
+            raise ValueError(
+                f"Ingress path escapes the resolved root {resolved_root}."
+            )
+    else:
+        resolved = source.resolve()
     if not resolved.is_file():
         raise ValueError("Ingress path must name an existing file.")
     if resolved.stat().st_size > maximum_bytes:

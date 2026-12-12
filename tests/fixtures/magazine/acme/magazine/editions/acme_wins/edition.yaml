@@ -7,7 +7,7 @@ sharepoint:
 audiences:
   - id: engineering
     description: "Example engineering audience"
-    distribution_list: "example-audience"
+    distribution_list: "audience@example.invalid"
 page:
   title: "Acme Productivity Wins"
   topic: "Edition {issue}, {month} {year}"
@@ -125,8 +125,9 @@ typography:
   pill: "fontSizeSmall"
 packet_email:
   subject: "Review requested: {edition_title} issue {issue}"
-  introduction: "Please review the item text below."
+  intro: "Please review the item text below."
+  instructions: "Reply with the packet code and your decision."
   closing: "Reply with the code and your decision."
 style_literals: ["\u2014", "\u0053ponsors:", "Acme Signature"]
-identifier_formats: [workstream_id, version, pr_number, ado_id, t_plus]
+identifier_formats: [ado_id, sev_range, time_range, sku_tier]
 adoption_row_labels: ["Reused"]

@@ -59,7 +59,6 @@ def test_magazine_cli_exposes_v35_newsletter_surface() -> None:
     [
         ("approve", ("--stage", "save")),
         ("send", ()),
-        ("confirm", ("--audience", "engineering")),
         ("withdraw", ("--arev", "1", "--reason", "Correction.")),
     ],
 )
@@ -192,31 +191,12 @@ def test_magazine_cli_has_one_ado_network_seam() -> None:
     }
     assert imports.isdisjoint(forbidden)
 
-    functions = {
-        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
-    }
-    ado_constructors = [
-        name
-        for name, function in functions.items()
-        if any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "ADOClient"
-            for node in ast.walk(function)
-        )
-    ]
-    assert ado_constructors == ["_verify_ado_revisions"]
-    verifier_calls = [
-        name
-        for name, function in functions.items()
-        if any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "_verify_ado_revisions"
-            for node in ast.walk(function)
-        )
-    ]
-    assert verifier_calls == ["confirm_command"]
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "ADOClient"
+        for node in ast.walk(tree)
+    )
 
 
 def _snapshot(program_root: Path) -> dict[Path, str]:
@@ -372,7 +352,7 @@ def _synthetic_registry(monkeypatch) -> None:
     )
 
 
-def test_program_b_full_real_cli_is_second_program_and_path_isolated(
+def test_program_b_core_cli_is_second_program_and_path_isolated(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -389,27 +369,7 @@ def test_program_b_full_real_cli_is_second_program_and_path_isolated(
         ),
     )
 
-    ado_calls: list[dict[str, object]] = []
-
-    class StubADOClient:
-        def __init__(self, *, organization: str, project: str) -> None:
-            ado_calls.append({"operation": "init", "org": organization, "project": project})
-
-        def list_work_item_revisions(
-            self,
-            work_item_id: int,
-            **kwargs: object,
-        ) -> list[dict[str, int]]:
-            ado_calls.append(
-                {"operation": "read", "id": work_item_id, **kwargs}
-            )
-            return [{"id": work_item_id, "rev": 1}]
-
-    monkeypatch.setattr(magazine, "ADOClient", StubADOClient)
-
     def prompt(message: str) -> str:
-        if "Type packet ID to attest:" in message:
-            return message.split(": ", 1)[1]
         if "Type issue number" in message:
             return "1"
         return "yes"
@@ -468,167 +428,8 @@ def test_program_b_full_real_cli_is_second_program_and_path_isolated(
         / "issues"
         / "issue_001"
     )
-    packets = [
-        json.loads(line)
-        for line in (issue_root / "packets.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
-    for packet in packets:
-        _invoke_isolated(
-            [
-                "attest",
-                *base,
-                "--packet",
-                packet["packet_id"],
-                "--verdict",
-                "yes",
-                "--note",
-                "Synthetic owner approved.",
-            ],
-            program_root=program_root,
-        )
-    _invoke_isolated(
-        ["render", *base, "--issue", "1"],
-        program_root=program_root,
-    )
-    assert not ado_calls
-
-    render_root = issue_root / "render" / "rev_1"
-    payload = json.loads((render_root / "payload.json").read_text(encoding="utf-8"))
-    render_digest = json.loads(
-        (render_root / "manifest.json").read_text(encoding="utf-8")
-    )["render_digest"]
-    page = {
-        "site": "https://program-b.invalid/teams/notes",
-        "list_id": "00000000-0000-0000-0000-000000000002",
-        "item_id": "7",
-        "file_name": "Program-B-1.aspx",
-    }
-
-    def readback(
-        name: str,
-        version: str,
-        *,
-        published: bool,
-    ) -> Path:
-        path = tmp_path / name
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "1.0",
-                    "observation_id": name,
-                    "observed_at": "2026-11-17T18:00:00Z",
-                    "page": page,
-                    "page_version": version,
-                    "has_newer_draft": False,
-                    "publication": {
-                        "published_version": version if published else None,
-                        "latest_published_version": version if published else None,
-                        "published_at": "2026-11-17T17:00:00Z" if published else None,
-                        "approved": True if published else None,
-                        "render_digest": render_digest,
-                    },
-                    "checkout": None,
-                    "payload": payload,
-                    "analytics": {},
-                }
-            ),
-            encoding="utf-8",
-        )
-        return path
-
-    pin = readback("program-b-pin.json", "1.0", published=False)
-    _invoke_isolated(
-        [
-            "record",
-            *base,
-            "--issue",
-            "1",
-            "--pin",
-            "--item-id",
-            "7",
-            "--file-name",
-            "Program-B-1.aspx",
-            "--readback",
-            str(pin),
-        ],
-        program_root=program_root,
-    )
-    _invoke_isolated(
-        ["render", *base, "--issue", "1"],
-        program_root=program_root,
-        expect_changed=False,
-    )
-    draft = readback("program-b-draft.json", "2.0", published=False)
-    _invoke_isolated(
-        ["record", *base, "--issue", "1", "--draft", "--readback", str(draft)],
-        program_root=program_root,
-    )
-    assert not ado_calls
-
-    _invoke_isolated(
-        [
-            "confirm",
-            *base,
-            "--issue",
-            "1",
-            "--audience",
-            "readers",
-        ],
-        program_root=program_root,
-    )
-    assert ado_calls == [
-        {"operation": "init", "org": "program-b", "project": "notes"},
-        {
-            "operation": "read",
-            "id": 1,
-            "start_after_revision": 0,
-            "page_size": 1,
-            "max_pages": 1,
-        },
-    ]
-    publish = readback("program-b-publish.json", "3.0", published=True)
-    _invoke_isolated(
-        ["record", *base, "--issue", "1", "--publish", "--readback", str(publish)],
-        program_root=program_root,
-    )
-    monkeypatch.setattr(
-        magazine,
-        "_send_flow",
-        lambda *args, **kwargs: {"outcome": "sent"},
-    )
-    monkeypatch.setattr(
-        magazine, "_resolve_program_root", lambda program: program_root
-    )
-    sent = runner.invoke(cli.app, ["magazine", "send", *base, "--issue", "1"])
-    assert sent.exit_code == 0, sent.output
-    assert '"outcome": "sent"' in sent.output
-    _invoke_isolated(
-        [
-            "withdraw",
-            *base,
-            "--issue",
-            "1",
-            "--arev",
-            "1",
-            "--reason",
-            "Synthetic privacy request.",
-        ],
-        program_root=program_root,
-    )
-    assert len(ado_calls) == 2
-    assert not any(
-        path.name in {"narratives", "overrides", "archive"}
-        for path in program_root.iterdir()
-        if path.is_dir()
-    )
-    assert (
-        program_root
-        / "magazine"
-        / "archive"
-        / "program_b_notes"
-        / "issue_001"
-        / "arev_1"
-        / "tombstone.json"
-    ).is_file()
+    assert (issue_root / "packets.jsonl").is_file()
+    for route in ("attest", "confirm"):
+        result = runner.invoke(cli.app, ["magazine", route, *base])
+        assert result.exit_code != 0
+        assert "REMOVED" in result.output

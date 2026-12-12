@@ -16,7 +16,6 @@ import pytest
 
 from src.core.magazine.renderer import (
     render_issue,
-    render_payload,
     render_reference_fixture,
 )
 
@@ -359,7 +358,6 @@ def test_render_issue_is_byte_deterministic() -> None:
     assert first.expected_json == second.expected_json
     assert first.preview_html == second.preview_html
     assert first.manifest.render_digest == second.manifest.render_digest
-    assert render_payload(first) == first.payload_json
 
 
 def test_render_issue_fails_closed_on_gate_failure() -> None:

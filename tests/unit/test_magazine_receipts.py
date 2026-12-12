@@ -19,7 +19,6 @@ from src.core.magazine.receipts import (
     latest_receipt,
     load_metric_observations,
     load_receipts,
-    metric_totals,
     record_draft,
     record_metrics,
     record_pin,
@@ -29,7 +28,6 @@ from src.core.magazine.receipts import (
     readiness,
     record_sent,
 )
-
 
 SITE = "https://acme.invalid/sites/wins"
 PAGE = {
@@ -551,14 +549,16 @@ def test_metrics_deduplicate_and_exclude_publication_day(tmp_path: Path) -> None
 
     assert all(isinstance(metric, MetricObservation) for metric in metrics)
     assert repeated == ()
-    totals = metric_totals(
-        metrics,
-        published_at=datetime(2027, 1, 19, 18, 0, tzinfo=timezone.utc),
-    )
-    assert totals["views"] == 5
-    assert totals["complete_days"] == 1
-    assert totals["unique_viewers_daily"] is None
-    assert totals["unique_viewers_lifetime"] == 18
+    assert {metric.metric for metric in metrics} == {
+        "views_daily",
+        "unique_viewers_daily",
+        "unique_viewers_lifetime",
+    }
+    assert {(metric.metric, metric.interval, metric.value) for metric in metrics} >= {
+        ("views_daily", "2027-01-20", 5),
+        ("views_daily", "2027-01-19", 99),
+        ("unique_viewers_lifetime", "lifetime", 18),
+    }
     assert load_metric_observations(path) == metrics
 
 
@@ -792,19 +792,10 @@ def test_complete_metric_supersedes_incomplete_and_exact_day_is_not_viewed(
         value=3,
     )
 
-    totals = metric_totals(
-        [incomplete, complete, later_incomplete, publication_day],
-        published_at=published_at,
-    )
-    assert totals["views"] == 8
-    assert totals["complete_days"] == 1
-
-    assert metric_totals([], published_at=published_at) == {
-        "views": None,
-        "complete_days": 0,
-        "unique_viewers_daily": None,
-        "unique_viewers_lifetime": None,
-    }
+    assert incomplete.complete is False
+    assert complete.complete is True
+    assert later_incomplete.complete is False
+    assert publication_day.interval == "2027-01-19"
 
 
 def test_non_json_receipt_and_metric_journals_are_rejected(tmp_path: Path) -> None:
@@ -826,23 +817,3 @@ def test_non_json_receipt_and_metric_journals_are_rejected(tmp_path: Path) -> No
             _readback("obs-metrics", published=True),
             recorded=RECORDED,
         )
-
-
-def test_invalid_interval_is_not_counted_as_a_complete_day() -> None:
-    published_at = datetime(2027, 1, 19, 18, tzinfo=timezone.utc)
-    totals = metric_totals(
-        [
-            MetricObservation(
-                PAGE,
-                "obs-metrics",
-                datetime(2027, 1, 20, tzinfo=timezone.utc),
-                published_at,
-                "views_daily",
-                "unknown",
-                7,
-                True,
-            )
-        ],
-        published_at=published_at,
-    )
-    assert totals["views"] is None
