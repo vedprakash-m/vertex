@@ -15,7 +15,11 @@ import yaml
 from typer.testing import CliRunner
 
 import cli
-from src.commands import magazine, magazine_lifecycle
+from src.commands import (
+    magazine,
+    magazine_authoring,
+    magazine_lifecycle,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_ROOT = REPO_ROOT / "tests" / "scripts"
@@ -349,6 +353,22 @@ def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
     }
 
 
+def _patch_programs_root(
+    monkeypatch: pytest.MonkeyPatch,
+    programs_root: Path,
+) -> None:
+    for module in (
+        magazine,
+        magazine_authoring,
+        magazine_lifecycle,
+    ):
+        monkeypatch.setattr(
+            module,
+            "PROGRAMS_ROOT",
+            programs_root,
+        )
+
+
 @pytest.mark.xfail(
     strict=True,
     reason="P6 stops at the first unimplemented golden-path row; failure names the owner",
@@ -362,7 +382,7 @@ def test_full_two_issue_lane_p6(
     edition = str(manifest["edition"])
     issues = [int(value) for value in manifest["issues"]]
     program_root = _stage_program(tmp_path, issues)
-    monkeypatch.setattr(magazine, "PROGRAMS_ROOT", program_root.parent)
+    _patch_programs_root(monkeypatch, program_root.parent)
     _install_ain_status_seam(
         monkeypatch,
         manifest=manifest,
@@ -723,18 +743,18 @@ def test_p6_cannot_pass_without_all_rows_for_both_issues() -> None:
 
 def _assert_segment(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     segment: str,
     segment_step: str | None = None,
-    monkeypatch: pytest.MonkeyPatch | None = None,
 ) -> None:
     manifest = _manifest()
     issue = 1
     program = str(manifest["program"])
     edition = str(manifest["edition"])
     program_root = _stage_program(tmp_path, [issue, 2])
+    _patch_programs_root(monkeypatch, program_root.parent)
     if segment == "analytics_intake":
-        assert monkeypatch is not None
         _install_ain_status_seam(
             monkeypatch,
             manifest=manifest,
@@ -863,9 +883,11 @@ def _assert_segment(
 )
 def test_segment_authoring(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="authoring",
     )
 
@@ -876,9 +898,11 @@ def test_segment_authoring(
 )
 def test_segment_lifecycle_records(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="lifecycle_records",
     )
 
@@ -889,9 +913,11 @@ def test_segment_lifecycle_records(
 )
 def test_segment_reads_writes(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="reads_writes",
     )
 
@@ -902,8 +928,8 @@ def test_segment_analytics_intake(
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="analytics_intake",
-        monkeypatch=monkeypatch,
     )
 
 
@@ -913,9 +939,11 @@ def test_segment_analytics_intake(
 )
 def test_segment_status_doctor(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="status_doctor",
     )
 
