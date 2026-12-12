@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence, Set as AbstractSet
+from collections.abc import Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import os
@@ -116,6 +116,40 @@ def rewrite_engagement(path: Path, rows: Sequence[EngagementRow]) -> Path:
     finally:
         temporary.unlink(missing_ok=True)
     return path
+
+
+def record_metric_summary(
+    issue_root: Path,
+    summary: Mapping[str, object],
+    *,
+    release: Mapping[str, object] | None,
+    plan: Mapping[str, object],
+) -> tuple[dict[str, object], ...]:
+    """Validate and append schema 3.0 metric rows for one pinned metrics read."""
+    raise NotImplementedError("AIN P4 implementation pending.")
+
+
+def resolve_metric_anchor(
+    issue_root: Path,
+    *,
+    plan: Mapping[str, object],
+    release: Mapping[str, object] | None,
+    pin: Mapping[str, object],
+) -> datetime:
+    """Resolve and retain the verified publish anchor for a Vertex or manual issue."""
+    raise NotImplementedError("AIN P4 implementation pending.")
+
+
+def build_engagement_issue_row(
+    issue_root: Path,
+    *,
+    release: Mapping[str, object] | None,
+    plan: Mapping[str, object],
+    sent: bool,
+    withdrawn: bool,
+) -> Mapping[str, object]:
+    """Build one immutable engagement row from release-bound or manual evidence."""
+    raise NotImplementedError("AIN P4 implementation pending.")
 
 
 def _latest_complete_observations(
