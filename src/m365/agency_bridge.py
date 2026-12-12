@@ -165,10 +165,24 @@ class AgencyBridge:
                 if remaining <= 0:
                     raise TimeoutError("Agency probe deadline exhausted.")
                 inventory_timeout = min(inventory_timeout, remaining)
-            mcp_result = self._run(
-                [self._executable, "mcp", "list"],
-                timeout=inventory_timeout,
-            )
+            try:
+                mcp_result = self._run(
+                    [self._executable, "mcp", "list"],
+                    timeout=inventory_timeout,
+                )
+            except (TimeoutError, subprocess.TimeoutExpired) as exc:
+                log.warning(
+                    "Agency MCP inventory timed out; deferring WorkIQ availability to the exact route: %s",
+                    exc,
+                )
+                caps = AgencyCapabilities(
+                    available=True,
+                    has_workiq=True,
+                    has_workiq_cli=has_workiq_cli,
+                    tier="msft",
+                )
+                self._capabilities_cache = caps
+                return caps
             if mcp_result.returncode != 0:
                 self._capabilities_cache = caps
                 return caps
