@@ -3823,7 +3823,10 @@ def _reconcile_workiq_quarantine_errors(
             reconciled.append(detail)
             continue
         reason = _workiq_quarantine_reason(detail.message)
-        aggregate_error = aggregate_errors.get(reason) if reason is not None else None
+        if reason is None:
+            reconciled.append(detail)
+            continue
+        aggregate_error = aggregate_errors.get(reason)
         if aggregate_error is None:
             reconciled.append(detail)
             continue
