@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+import json
+import os
+import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from html import escape
-import json
-import os
 from pathlib import Path
-import re
 from typing import Any, Literal, Mapping, Sequence
 from uuid import uuid4
 
 import portalocker
 
+from src.core.ban_list_validator import find_ban_list_violations
+from src.core.config_loader import EditorialRules
 from src.core.eml_writer import build_eml_bytes, write_eml_atomic
 from src.core.jsonl_utils import read_jsonl_records
 from src.core.knowledge_store import get_shared_knowledge_root
@@ -27,10 +29,14 @@ from src.core.magazine.models import (
     ResolvedItem,
     validate_placement_section_id,
 )
+from src.core.magazine.replies import current_replies, load_replies
 from src.core.magazine.store import resolved_item_from_payload, resolved_item_to_payload
-from src.core.people_directory_schema import ContactKind, ContactStatus, load_people_directory
+from src.core.people_directory_schema import (
+    ContactKind,
+    ContactStatus,
+    load_people_directory,
+)
 from src.core.people_namespace_bridge import reject_header_injection_risk
-
 
 _SCHEMA_VERSION = "1.0"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -40,6 +46,7 @@ _PACKET_EMAIL_KEYS = frozenset(
         "from_display_name",
         "from_email",
         "intro",
+        "introduction",
         "instructions",
         "closing",
     }
@@ -145,6 +152,10 @@ def generate_packets(
     resolved_items: tuple[ResolvedItem, ...],
     packet_email: Mapping[str, str],
     now: datetime | None = None,
+    reminders: bool = False,
+    evidence_labels: Mapping[str, str] | None = None,
+    editorial_rules: EditorialRules | None = None,
+    edition_title: str | None = None,
 ) -> tuple[Packet, ...]:
     """Issue changed-only owner EML packets and return the resulting packets."""
     _require_identity(program_id, edition_id, issue)
@@ -154,17 +165,24 @@ def generate_packets(
     if now.tzinfo is None:
         raise ValueError("now must include a timezone.")
 
-    for resolved in resolved_items:
+    packetable_items = tuple(
+        resolved
+        for resolved in resolved_items
+        if str(resolved.item.sensitivity).casefold() != "restricted"
+    )
+    for resolved in packetable_items:
         if resolved.item.program_id != program_id:
             raise ValueError(
                 f"Item {resolved.item.id} belongs to another program."
             )
-        if resolved.item.sensitivity == "restricted":
-            raise ValueError(f"restricted item {resolved.item.id} cannot be packeted.")
         if resolved.item.revision <= 0:
             raise ValueError(f"Item {resolved.item.id} has an invalid revision.")
     owner_emails = _owner_emails(program_root)
-    email_config = _packet_email_config(packet_email, issue)
+    email_config = _packet_email_config(
+        packet_email,
+        issue,
+        edition_title or edition_id,
+    )
 
     issue_root = (
         program_root
@@ -175,10 +193,9 @@ def generate_packets(
         / f"issue_{issue:03d}"
     )
     packets_path = issue_root / "packets.jsonl"
-    attestations_path = issue_root / "attestations.jsonl"
     existing = _load_packets(packets_path)
     owner_aliases = _owner_aliases(
-        (*resolved_items, *(record.resolved_item for record in existing))
+        (*packetable_items, *(record.resolved_item for record in existing))
     )
     used_codes = {
         packet.reply_code
@@ -196,11 +213,15 @@ def generate_packets(
 
     generated: list[Packet] = []
     changed_owners: set[str] = set()
-    resolved_by_item = {resolved.item.id: resolved for resolved in resolved_items}
-    for index, resolved in enumerate(resolved_items, start=1):
-        digest = packet_digest(resolved, resolved.placement)
+    resolved_by_item = {
+        resolved.item.id: resolved for resolved in packetable_items
+    }
+    for index, resolved in enumerate(packetable_items, start=1):
+        digest = packet_digest(
+            resolved, resolved.placement, evidence_labels=evidence_labels
+        )
         current = current_by_item.get(resolved.item.id)
-        if (
+        if reminders or (
             current is not None
             and current.digest == digest
             and current.item_revision == resolved.item.revision
@@ -229,28 +250,41 @@ def generate_packets(
         used_codes.add(reply_code)
         changed_owners.add(packet.owner_entity_id)
 
-    if not generated:
+    if not reminders and not generated:
         return ()
 
+    answered_packet_ids = {
+        reply.packet_id
+        for reply in current_replies(
+            load_replies(issue_root / "replies.jsonl")
+        )
+    }
     packets_dir = issue_root / "packets"
     packets_for_email: dict[str, list[Packet]] = defaultdict(list)
-    for resolved in resolved_items:
+    for resolved in packetable_items:
         packet = current_by_item[resolved.item.id]
         if packet.owner_entity_id != resolved.owner.entity_id:
             raise ValueError(
                 f"Packet owner no longer matches item {resolved.item.id}."
             )
-        if (
+        if reminders and packet.packet_id not in answered_packet_ids:
+            packets_for_email[packet.owner_entity_id].append(packet)
+        elif not reminders and (
             packet.owner_entity_id in changed_owners
             and (
                 packet in generated
-                or current_attestation(attestations_path, packet) is None
+                or packet.packet_id not in answered_packet_ids
             )
         ):
             packets_for_email[packet.owner_entity_id].append(packet)
 
     rendered_emails: list[tuple[Path, bytes]] = []
-    for owner_entity_id in sorted(changed_owners):
+    email_owners = (
+        set(packet.owner_entity_id for packets in packets_for_email.values() for packet in packets)
+        if reminders
+        else changed_owners
+    )
+    for owner_entity_id in sorted(email_owners):
         owner_packets = tuple(packets_for_email[owner_entity_id])
         if not owner_packets:
             continue
@@ -267,6 +301,17 @@ def generate_packets(
             instructions=email_config["instructions"],
             closing=email_config["closing"],
         )
+        if editorial_rules is not None:
+            violations = find_ban_list_violations(
+                {"magazine_packet": plain_body},
+                editorial_rules,
+            )
+            if violations:
+                violation = violations[0]
+                raise ValueError(
+                    "PACKETS BLOCKED: packet email contains banned "
+                    f"{violation.phrase!r}."
+                )
         eml_bytes = build_eml_bytes(
             to=(recipient,),
             cc=(),
@@ -291,10 +336,22 @@ def generate_packets(
     }
     for path, eml_bytes in rendered_emails:
         write_eml_atomic(path, eml_bytes=eml_bytes)
-    for owner in changed_owners - written_owners:
-        (packets_dir / f"{owner_aliases[owner]}.eml").unlink(missing_ok=True)
+    if reminders:
+        written_paths = {path for path, _payload in rendered_emails}
+        for existing_path in packets_dir.glob("*.eml"):
+            if existing_path not in written_paths:
+                existing_path.unlink()
+    else:
+        for owner in changed_owners - written_owners:
+            (packets_dir / f"{owner_aliases[owner]}.eml").unlink(missing_ok=True)
     for packet in generated:
         append_packet(packets_path, packet)
+    if reminders:
+        return tuple(
+            packet
+            for packets in packets_for_email.values()
+            for packet in packets
+        )
     return tuple(generated)
 
 
@@ -623,6 +680,7 @@ def _owner_emails(program_root: Path) -> dict[str, str]:
 def _packet_email_config(
     packet_email: Mapping[str, str],
     issue: int,
+    edition_id: str,
 ) -> dict[str, str | None]:
     unknown = set(packet_email) - _PACKET_EMAIL_KEYS
     if unknown:
@@ -641,7 +699,10 @@ def _packet_email_config(
             raise ValueError(f"packet_email.{key} must be non-empty text.")
         return raw.strip()
 
-    subject = str(value("subject")).format(issue=issue)
+    subject = str(value("subject")).format(
+        edition_title=edition_id,
+        issue=issue,
+    )
     from_email = value("from_email", optional=True)
     if from_email:
         reject_header_injection_risk(from_email, field_name="from_email")
@@ -649,8 +710,11 @@ def _packet_email_config(
         "subject": subject,
         "from_display_name": value("from_display_name", optional=True),
         "from_email": from_email,
-        "intro": str(value("intro")),
-        "instructions": str(value("instructions")),
+        "intro": str(
+            value("intro", optional=True)
+            or value("introduction")
+        ),
+        "instructions": value("instructions", optional=True),
         "closing": str(value("closing")),
     }
 

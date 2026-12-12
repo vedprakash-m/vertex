@@ -1,15 +1,22 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from hashlib import sha256
 import json
 import os
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from src.core.config_loader import load_program_editorial_rules
-from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.ado_client import ADOClient
+from src.core.knowledge_store import get_shared_knowledge_root
+from src.core.ledger.source_refs import ADOWorkItemRef, OperatorAssertionRef
+from src.core.magazine.approvals import (
+    OwnerApproval,
+    append_owner_approval,
+    load_owner_approvals,
+)
 from src.core.magazine.archive import (
     ConfirmReleaseRequest,
     ReleaseBinding,
@@ -40,7 +47,6 @@ from src.core.magazine.packets import (
     Attestation,
     Packet,
     _owner_emails,
-    append_attestation,
     current_attestation,
     latest_packet,
     packet_by_id,
@@ -50,23 +56,28 @@ from src.core.magazine.receipts import (
     Receipt,
     ReceiptRecordType,
     SaveIntent,
+    ObservationOutcome,
+    close_intent,
     latest_receipt,
     load_receipts,
     readiness,
     record_intent,
     record_sent,
 )
+from src.core.magazine.renderer import render_issue
 from src.core.magazine.replies import (
     ReplyRecord,
-    delete_reply_excerpts,
+    current_replies,
+    excerpt_by_reply_id,
     load_replies,
     load_reply_excerpts,
 )
-from src.core.magazine.renderer import render_issue
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
+from src.core.people_directory_schema import load_people_directory
 from src.core.people_namespace_bridge import normalize_email_for_lookup
 from src.core.workspace_lease import acquire_lease, release_lease
+from src.core.yaml_utils import load_yaml_mapping
 
 
 def approve_save(
@@ -81,53 +92,78 @@ def approve_save(
     """Run the human-only save approval flow and issue the approved save bundle."""
     _require_tty(is_tty, "approve save")
     program_root = _program_root(program_root, program_id, edition_id, issue)
+    edition = load_edition(program_root, edition_id)
+    resolved = resolve_issue(
+        program_root, edition, load_plan(program_root, edition_id, issue)
+    )
+    issue_root = _issue_root(program_root, edition_id, issue)
+    paths = _approval_paths(issue_root)
+    snapshots = _snapshot(
+        _input_paths(program_root, edition_id, issue_root, resolved)
+    )
+    replies = current_replies(load_replies(paths["replies"]))
+    admitted = _admit_replies(
+        replies, program_root, program_id, edition_id, issue, resolved, paths["packets"]
+    )
+    for item_id, reason in _dropped_items(issue_root / "plan.yaml").items():
+        print(f"Dropped: {item_id} | {reason}")
+    excerpts = excerpt_by_reply_id(load_reply_excerpts(paths["excerpts"]))
+    for index, (reply, packet) in enumerate(admitted, 1):
+        text = excerpts.get(reply.reply_id)
+        if text is None:
+            raise ValueError(f"Reply excerpt is missing for {reply.code!r}.")
+        flag = " [sender not owner]" if reply.sender_not_owner else ""
+        print(
+            f"{index}. {packet.item_id} | {reply.verdict} | "
+            f"{packet.owner_entity_id} | {reply.sender}{flag} | "
+            f"{reply.received_at.isoformat()} | {text}"
+        )
+    rejected = _parse_rejected_rows(
+        str(
+            prompt(
+                "Reject reply row numbers (comma-separated, or type none), "
+                "then confirm the remaining rows"
+            )
+        ),
+        len(admitted),
+    )
+    if str(prompt("Is this you? Type yes")).strip() != "yes":
+        raise ValueError("Pinned user confirmation did not match.")
+    if str(prompt(f"Type issue number {issue} to approve save")).strip() != str(issue):
+        raise ValueError("Typed issue number did not approve save.")
+    answer = str(
+        prompt(f"Type the exact draft visibility approval: {DRAFT_VISIBILITY_ANSWER}")
+    ).strip()
+    if answer != DRAFT_VISIBILITY_ANSWER:
+        raise ValueError("Draft visibility answer did not match.")
+
     lease = acquire_lease(
         program_id, f"magazine-save-{uuid4()}", programs_root=program_root.parent
     )
     try:
-        edition = load_edition(program_root, edition_id)
-        resolved = resolve_issue(
-            program_root, edition, load_plan(program_root, edition_id, issue)
-        )
-        issue_root = _issue_root(program_root, edition_id, issue)
-        paths = _approval_paths(issue_root)
-        snapshots = _snapshot(_input_paths(program_root, edition_id, issue_root, resolved))
-        batch = _latest_batch(load_replies(paths["replies"]))
-        admitted = _admit_batch(
-            batch, program_root, program_id, edition_id, issue, resolved, paths["packets"]
-        )
-        excerpts = load_reply_excerpts(paths["excerpts"])
-        for reply, packet in admitted:
-            text = excerpts.get(reply.code)
-            if text is None:
-                raise ValueError(f"Reply excerpt is missing for {reply.code!r}.")
-            if reply.path == "operator_confirmation" and str(
-                prompt(
-                    f"Confirm path-2 reply {reply.code} for "
-                    f"{packet.item_id}: {text}. Type yes"
-                )
-            ).strip() != "yes":
-                raise ValueError(f"Path-2 reply {reply.code!r} was not confirmed.")
-        if str(
-            prompt(
-                f"Type issue number {issue} to approve save batch {batch[0].batch_id}"
-            )
-        ).strip() != str(issue):
-            raise ValueError("Typed issue number did not approve the save batch.")
-        answer = str(
-            prompt(f"Type the exact draft visibility approval: {DRAFT_VISIBILITY_ANSWER}")
-        ).strip()
-        if answer != DRAFT_VISIBILITY_ANSWER:
-            raise ValueError("Draft visibility answer did not match.")
         _require_unchanged(snapshots)
-
         recorded = _operator_assertion(
             "approve-save",
-            f"Approved {edition_id} issue {issue} batch {batch[0].batch_id}.",
+            f"Approved {edition_id} issue {issue} owner replies.",
         )
-        _record_attestations(paths["attestations"], admitted, recorded)
+        rejected_reply_ids = tuple(
+            admitted[index - 1][0].reply_id for index in sorted(rejected)
+        )
+        proposed = _owner_approvals(
+            admitted,
+            rejected_rows=rejected,
+            rejected_reply_ids=rejected_reply_ids,
+            recorded=recorded,
+        )
         gate_results, artifacts = _render(
-            program_root, program_id, edition_id, issue, resolved
+            program_root,
+            program_id,
+            edition_id,
+            issue,
+            resolved,
+            stage="approve",
+            replies=replies,
+            approvals=proposed,
         )
         journal = load_receipts(paths["receipts"], include_intents=True)
         observations = tuple(row for row in journal if isinstance(row, Receipt))
@@ -145,7 +181,6 @@ def approve_save(
         if approval is None:
             approval = DraftVisibilityApproval(
                 approval_id="save-" + _hash(
-                    batch[0].batch_id,
                     recorded.principal or recorded.asserted_by,
                     expected.page_version,
                     artifacts.manifest.render_digest,
@@ -161,7 +196,6 @@ def approve_save(
                 recorded_at=datetime.now(timezone.utc),
                 recorded=recorded,
             )
-            append_approval(paths["approvals"], approval)
         intent = _new_save_intent(
             approval=approval,
             artifacts=artifacts,
@@ -181,21 +215,100 @@ def approve_save(
             intent=intent,
             approval=approval,
         )
+        append_approval(paths["approvals"], approval)
+        for owner_approval in proposed:
+            append_owner_approval(paths["approvals"], owner_approval)
         _record_save_intent(issue_root=issue_root, intent=intent)
         bundle_path = issue_root / "render" / "bundle" / "save.js"
         _write(bundle_path, script)
-        delete_reply_excerpts(paths["excerpts"])
         return {
-            "batch_id": batch[0].batch_id,
             "bundle_path": str(bundle_path),
             "render_digest": artifacts.manifest.render_digest,
             "approval_id": approval.approval_id,
             "page_version": expected.page_version,
-            "packet_ids": tuple(packet.packet_id for _, packet in admitted),
+            "approval_ids": tuple(value.approval_id for value in proposed),
+            "rejected_reply_ids": rejected_reply_ids,
             "artifacts": artifacts,
         }
     finally:
         release_lease(lease, programs_root=program_root.parent, require_unchanged=True)
+
+
+def abandon_save(
+    program_root: Path,
+    *,
+    program_id: str,
+    edition_id: str,
+    issue: int,
+    reason: str,
+    is_tty: Callable[[], bool],
+    prompt: Callable[[str], str],
+) -> Mapping[str, Any]:
+    """Close one open save intent after Ved chooses to abandon it."""
+    _require_tty(is_tty, "approve abandon-save")
+    if not reason.strip():
+        raise ValueError("ABANDON SAVE REJECTED: a reason is required.")
+    program_root = _program_root(program_root, program_id, edition_id, issue)
+    issue_root = _issue_root(program_root, edition_id, issue)
+    receipts_path = issue_root / "receipts.jsonl"
+    state = readiness(
+        load_receipts(receipts_path, include_intents=True),
+        now=datetime.now(timezone.utc),
+    )
+    if len(state.open_intents) != 1:
+        raise ValueError("NO OPEN SAVE: approve --abandon-save requires one open intent.")
+    intent = state.open_intents[0]
+    _require_exact(
+        prompt,
+        f"Type issue number {issue} to abandon open save {intent.intent_id}",
+        str(issue),
+    )
+    lease = acquire_lease(
+        program_id,
+        f"magazine-abandon-save-{uuid4()}",
+        programs_root=program_root.parent,
+    )
+    try:
+        current = readiness(
+            load_receipts(receipts_path, include_intents=True),
+            now=datetime.now(timezone.utc),
+        )
+        if len(current.open_intents) != 1 or current.open_intents[0] != intent:
+            raise ValueError("Open save changed during the prompt; rerun approve.")
+        recorded = _operator_assertion(
+            "abandon-save",
+            f"Abandoned {edition_id} issue {issue} intent {intent.intent_id}: "
+            f"{reason.strip()}",
+        )
+        receipt = close_intent(
+            receipts_path,
+            intent_id=intent.intent_id,
+            observation_id="abandon-" + uuid4().hex,
+            outcome=ObservationOutcome.ABANDONED,
+            observed_at=recorded.asserted_at,
+            page=intent.page,
+            page_version=intent.expected_version,
+            payload_fingerprint=intent.payload_fingerprint,
+            layout_fingerprint=intent.layout_fingerprint,
+            render_digest=intent.render_digest,
+            recorded=recorded,
+        )
+        script = issue_root / "render" / "bundle" / "save.js"
+        script.unlink(missing_ok=True)
+        return {
+            "intent_id": intent.intent_id,
+            "observation_id": receipt.observation_id,
+            "result": receipt.result,
+            "reason": reason.strip(),
+            "script_removed": not script.exists(),
+            "instruction": "re-pin before saving again",
+        }
+    finally:
+        release_lease(
+            lease,
+            programs_root=program_root.parent,
+            require_unchanged=True,
+        )
 
 
 def approve_release(
@@ -237,6 +350,7 @@ def approve_release(
             "yes",
         )
         _require_unchanged(snapshots)
+        _verify_ado_revisions(program_root, resolved)
         gate_results, artifacts = _render(
             program_root, program_id, edition_id, issue, resolved
         )
@@ -435,9 +549,8 @@ def _issue_root(root: Path, edition: str, issue: int) -> Path:
 def _approval_paths(root: Path) -> dict[str, Path]:
     return {
         "packets": root / "packets.jsonl",
-        "attestations": root / "attestations.jsonl",
-        "replies": root / "replies.yaml",
-        "excerpts": root / "reply_excerpts.yaml",
+        "replies": root / "replies.jsonl",
+        "excerpts": root / "reply_excerpts.jsonl",
         "receipts": root / "receipts.jsonl",
         "approvals": root / "approvals.jsonl",
     }
@@ -454,10 +567,10 @@ def _input_paths(
         issue_root / "plan.yaml",
         program_root / "people_directory.yaml",
         issue_root / "packets.jsonl",
-        issue_root / "attestations.jsonl",
-        issue_root / "replies.yaml",
-        issue_root / "reply_excerpts.yaml",
+        issue_root / "replies.jsonl",
+        issue_root / "reply_excerpts.jsonl",
         issue_root / "receipts.jsonl",
+        issue_root / "approvals.jsonl",
     ]
     paths.extend(
         program_root / "magazine" / "items" / f"{item.item.id}.yaml"
@@ -498,18 +611,8 @@ def _operator_assertion(action: str, context: str) -> OperatorAssertionRef:
     )
 
 
-def _latest_batch(replies: tuple[ReplyRecord, ...]) -> tuple[ReplyRecord, ...]:
-    if not replies:
-        raise ValueError("No owner reply batch exists.")
-    batch_id = replies[-1].batch_id
-    batch = tuple(reply for reply in replies if reply.batch_id == batch_id)
-    if any(reply.batch_id == batch_id for reply in replies[: -len(batch)]):
-        raise ValueError(f"Reply batch {batch_id!r} is not append-contiguous.")
-    return batch
-
-
-def _admit_batch(
-    batch: tuple[ReplyRecord, ...],
+def _admit_replies(
+    replies: tuple[ReplyRecord, ...],
     program_root: Path,
     program_id: str,
     edition_id: str,
@@ -520,11 +623,13 @@ def _admit_batch(
     items = {item.item.id: item for item in resolved.items}
     emails = _owner_emails(program_root)
     admitted = []
-    for reply in batch:
+    for reply in replies:
         packet = packet_by_id(packet_path, reply.packet_id)
         if packet is None:
             raise ValueError(f"Reply packet {reply.packet_id!r} does not exist.")
         item = items.get(packet.item_id)
+        if item is None:
+            continue
         current = latest_packet(
             packet_path,
             program_id=program_id,
@@ -533,58 +638,93 @@ def _admit_batch(
             item_id=packet.item_id,
         )
         if (
-            item is None
-            or current != packet
+            current != packet
             or packet.reply_code != reply.code
-            or packet.digest != packet_digest(item, item.placement)
+            or packet.digest
+            != packet_digest(
+                item,
+                item.placement,
+                evidence_labels=resolved.edition.evidence_labels,
+            )
+            or reply.item_id != packet.item_id
+            or reply.item_revision != packet.item_revision
+            or reply.digest != packet.digest
             or packet.owner_entity_id != item.owner.entity_id
             or reply.owner_entity_id != packet.owner_entity_id
         ):
             raise ValueError(f"Reply {reply.code!r} is stale, mismatched, or conflicting.")
-        if reply.path == "original":
-            expected = emails.get(packet.owner_entity_id)
-            if expected is None or normalize_email_for_lookup(
-                reply.sender
-            ) != normalize_email_for_lookup(expected):
-                raise ValueError(
-                    f"Reply {reply.code!r} sender is not the registered owner."
-                )
+        expected = emails.get(packet.owner_entity_id)
+        sender_matches = (
+            expected is not None
+            and normalize_email_for_lookup(reply.sender)
+            == normalize_email_for_lookup(expected)
+        )
+        if sender_matches is reply.sender_not_owner:
+            raise ValueError(
+                f"Reply {reply.code!r} sender flag does not match the registered owner."
+            )
         admitted.append((reply, packet))
     return tuple(admitted)
 
 
-def _record_attestations(
-    path: Path,
+def _parse_rejected_rows(value: str, count: int) -> frozenset[int]:
+    text = value.strip()
+    if text.casefold() == "none":
+        return frozenset()
+    values: set[int] = set()
+    for token in text.split(","):
+        try:
+            row = int(token.strip())
+        except ValueError as error:
+            raise ValueError("Rejected reply rows must be comma-separated numbers or none.") from error
+        if row < 1 or row > count:
+            raise ValueError(f"Rejected reply row {row} is out of range.")
+        values.add(row)
+    return frozenset(values)
+
+
+def _dropped_items(path: Path) -> dict[str, str]:
+    raw = load_yaml_mapping(path).get("dropped_items") or {}
+    if not isinstance(raw, dict):
+        raise ValueError("plan dropped_items must be a mapping.")
+    return {
+        str(item_id): str(reason)
+        for item_id, reason in raw.items()
+        if str(item_id).strip() and str(reason).strip()
+    }
+
+
+def _owner_approvals(
     admitted: tuple[tuple[ReplyRecord, Packet], ...],
-    operator: OperatorAssertionRef,
-) -> None:
-    for reply, packet in admitted:
-        existing = current_attestation(path, packet)
-        if existing is not None and existing.verdict == reply.verdict:
-            continue
-        append_attestation(
-            path,
-            Attestation(
-                packet.packet_id,
+    *,
+    rejected_rows: frozenset[int],
+    rejected_reply_ids: tuple[str, ...],
+    recorded: OperatorAssertionRef,
+) -> tuple[OwnerApproval, ...]:
+    principal = recorded.principal
+    if not principal:
+        raise ValueError("Owner approval requires an OS principal.")
+    return tuple(
+        OwnerApproval(
+            approval_id="apv-"
+            + _hash(
+                reply.reply_id,
                 packet.item_id,
+                packet.item_revision,
                 packet.digest,
-                packet.owner_entity_id,
-                reply.verdict,
-                OperatorAssertionRef(
-                    asserted_by=operator.asserted_by,
-                    asserted_at=operator.asserted_at,
-                    context=(
-                        f"Admitted {reply.path} reply {reply.code} from "
-                        f"{packet.owner_entity_id} at {reply.message_reference}; "
-                        "confirmed by "
-                        f"{operator.principal or operator.asserted_by}."
-                    ),
-                    principal=operator.principal,
-                    machine=operator.machine,
-                    session=operator.session,
-                ),
+                principal,
             ),
+            item_id=packet.item_id,
+            item_revision=packet.item_revision,
+            digest=packet.digest,
+            reply_id=reply.reply_id,
+            approved_by_os_principal=principal,
+            approved_at=recorded.asserted_at,
+            rejected_reply_ids=rejected_reply_ids,
         )
+        for row, (reply, packet) in enumerate(admitted, 1)
+        if row not in rejected_rows and reply.verdict == "yes"
+    )
 
 
 def _render(
@@ -593,18 +733,37 @@ def _render(
     edition_id: str,
     issue: int,
     resolved: ResolvedIssue,
+    *,
+    stage: str = "render",
+    replies: tuple[ReplyRecord, ...] | None = None,
+    approvals: tuple[OwnerApproval, ...] | None = None,
 ) -> tuple[tuple[Any, ...], RenderArtifacts]:
-    packets, attestations = _packet_state(
+    packets = _packets(
         program_root, program_id, edition_id, issue, resolved
+    )
+    issue_root = _issue_root(program_root, edition_id, issue)
+    replies = (
+        current_replies(load_replies(issue_root / "replies.jsonl"))
+        if replies is None
+        else replies
+    )
+    approvals = (
+        load_owner_approvals(issue_root / "approvals.jsonl")
+        if approvals is None
+        else approvals
     )
     context = GateContext(
         issue=resolved,
         packets=packets,
-        attestations=attestations,
+        attestations=(),
+        replies=replies,
+        approvals=approvals,
         editorial_rules=load_program_editorial_rules(
             program_id, programs_root=program_root.parent
         ),
-        stage="render",
+        stage=stage,  # type: ignore[arg-type]
+        registry_names=_registry_names(program_root),
+        ado_binding=_ado_binding(program_root),
     )
     hard = tuple(
         evaluator(context)
@@ -625,10 +784,14 @@ def _render(
         GateContext(
             issue=resolved,
             packets=packets,
-            attestations=attestations,
+            attestations=(),
+            replies=replies,
+            approvals=approvals,
             editorial_rules=context.editorial_rules,
-            stage="render",
+            stage=stage,  # type: ignore[arg-type]
             rendered_text=artifacts.preview_html,
+            registry_names=_registry_names(program_root),
+            ado_binding=_ado_binding(program_root),
         )
     )
     failed = tuple(result for result in final if not result.passed)
@@ -637,16 +800,15 @@ def _render(
     return final, artifacts
 
 
-def _packet_state(
+def _packets(
     root: Path,
     program: str,
     edition: str,
     issue: int,
     resolved: ResolvedIssue,
-) -> tuple[tuple[Packet, ...], tuple[Attestation, ...]]:
+) -> tuple[Packet, ...]:
     packets_path = _issue_root(root, edition, issue) / "packets.jsonl"
-    attestation_path = _issue_root(root, edition, issue) / "attestations.jsonl"
-    packets = tuple(
+    return tuple(
         packet
         for item in resolved.items
         if (
@@ -660,10 +822,130 @@ def _packet_state(
         )
         is not None
     )
+
+
+def _registry_names(program_root: Path) -> tuple[str, ...]:
+    path = program_root / "people_directory.yaml"
+    if not path.is_file():
+        path = (
+            get_shared_knowledge_root(program_root.parent)
+            / "people_directory.yaml"
+        )
+    directory = load_people_directory(path)
+    if directory is None:
+        return ()
+    return tuple(
+        person.display_name
+        for person in directory.people
+        if person.display_name
+    )
+
+
+def _ado_binding(program_root: Path) -> tuple[str, str] | None:
+    path = program_root / "program.yaml"
+    if not path.is_file():
+        return None
+    raw = load_yaml_mapping(path)
+    ado = raw.get("ado")
+    if not isinstance(ado, Mapping):
+        return None
+    organization = ado.get("organization") or ado.get("org")
+    project = ado.get("project")
+    if (
+        isinstance(organization, str)
+        and organization.strip()
+        and isinstance(project, str)
+        and project.strip()
+    ):
+        return organization, project
+    return None
+
+
+def _verify_ado_revisions(
+    program_root: Path,
+    resolved: ResolvedIssue,
+) -> None:
+    references = tuple(
+        source
+        for item in resolved.items
+        for fact in getattr(item.item, "facts", ())
+        for source in fact.sources
+        if isinstance(source, ADOWorkItemRef)
+    )
+    if not references:
+        return
+    binding = _ado_binding(program_root)
+    if binding is None:
+        raise ValueError(
+            "ADO RELEASE BLOCKED: the program has no ADO binding."
+        )
+    expected: dict[int, int] = {}
+    for reference in references:
+        if (
+            reference.org.casefold(),
+            reference.project.casefold(),
+        ) != tuple(value.casefold() for value in binding):
+            raise ValueError(
+                "ADO RELEASE BLOCKED: source "
+                f"{reference.work_item_id} is outside the program binding."
+            )
+        if reference.revision is None or reference.revision <= 0:
+            raise ValueError(
+                "ADO RELEASE BLOCKED: source "
+                f"{reference.work_item_id} has no revision."
+            )
+        previous = expected.get(reference.work_item_id)
+        if previous is not None and previous != reference.revision:
+            raise ValueError(
+                "ADO RELEASE BLOCKED: source "
+                f"{reference.work_item_id} has conflicting revisions."
+            )
+        expected[reference.work_item_id] = reference.revision
+    client = ADOClient(binding[0], binding[1], show_progress=False)
+    rows = client.get_work_items(sorted(expected), fields=("System.Rev",))
+    actual: dict[int, int] = {}
+    for row in rows:
+        item_id = row.get("id")
+        fields = row.get("fields")
+        revision = row.get("rev")
+        if isinstance(fields, Mapping) and revision is None:
+            revision = fields.get("System.Rev")
+        if isinstance(item_id, int) and isinstance(revision, int):
+            actual[item_id] = revision
+    missing = sorted(set(expected) - set(actual))
+    changed = sorted(
+        item_id
+        for item_id, revision in expected.items()
+        if item_id in actual and actual[item_id] != revision
+    )
+    if missing:
+        raise ValueError(
+            "ADO RELEASE BLOCKED: source work item(s) not found: "
+            + ", ".join(str(item_id) for item_id in missing)
+        )
+    if changed:
+        raise ValueError(
+            "ADO RELEASE BLOCKED: source revision changed for: "
+            + ", ".join(str(item_id) for item_id in changed)
+        )
+
+
+def _packet_state(
+    root: Path,
+    program: str,
+    edition: str,
+    issue: int,
+    resolved: ResolvedIssue,
+) -> tuple[tuple[Packet, ...], tuple[Attestation, ...]]:
+    packets = _packets(root, program, edition, issue, resolved)
+    attestations_path = _issue_root(root, edition, issue) / "attestations.jsonl"
     attestations = tuple(
         attestation
         for packet in packets
-        if (attestation := current_attestation(attestation_path, packet)) is not None
+        if (
+            attestation := current_attestation(attestations_path, packet)
+        )
+        is not None
     )
     return packets, attestations
 
