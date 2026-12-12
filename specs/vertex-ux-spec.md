@@ -711,6 +711,7 @@ This surface is configuration-driven and separate from the Outlook email archety
 - Render the optional scope bar from groups where `in_scope_bar` is true. Counts and empty-group wording are generated from issue placement and configured labels.
 - Render configured sections in order, each with its declared emphasis and primitive.
 - About is always rendered: intro, group cards, closing and footer. Group field labels and optional links come from configuration. A configured `about_latest` update can be About-only; it appears in that group card without adding a regular section or scope-bar count.
+- Story, practice and update prose supports source-bound fact placeholders. Every rendered fact adds the configured evidence label and optional abbreviated date; an unknown fact ID blocks rendering. Edition static lines and footer copy support resolved person placeholders.
 - Optional empty sections are omitted completely. A required empty section is a release-blocking MG-6 error.
 
 **Primitive layout and field order:**

@@ -264,6 +264,7 @@ class PracticeItem:
     help: HelpConfig | None
     cta: ActionLink | None
     sensitivity: str
+    facts: tuple[ItemFact, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
