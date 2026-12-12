@@ -14,7 +14,9 @@ from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.lint import run_lint
 from src.core.magazine.models import PageIdentity
-from src.core.magazine.packets import Packet, Attestation, append_attestation, append_packet
+from src.core.magazine.approvals import OwnerApproval, append_owner_approval
+from src.core.magazine.packets import Packet, append_packet
+from src.core.magazine.replies import ReplyRecord, append_reply
 from src.core.magazine.receipts import IntentOperation, SaveIntent, record_intent
 from src.core.magazine.status import (
     IssueStatus,
@@ -67,29 +69,57 @@ def _populate_packets(program_root: Path) -> None:
             item_id=resolved.item.id,
             item_revision=resolved.item.revision,
             owner_entity_id=resolved.owner.entity_id,
-            digest=packet_digest(resolved, resolved.placement),
+            digest=packet_digest(
+                resolved,
+                resolved.placement,
+                evidence_labels=edition.evidence_labels,
+            ),
             resolved_item=resolved,
             created_at=datetime(2026, 11, 1, 10, index, tzinfo=timezone.utc),
+            reply_code=(
+                f"{chr(65 + index)}{index + 1}-"
+                f"{packet_digest(resolved, resolved.placement, evidence_labels=edition.evidence_labels)[:6]}"
+            ),
         )
         append_packet(issue_root / "packets.jsonl", packet)
-        append_attestation(
-            issue_root / "attestations.jsonl",
-            Attestation(
-                packet_id=packet.packet_id,
+        reply = ReplyRecord(
+            reply_id=f"reply-{index}",
+            code=packet.reply_code,
+            packet_id=packet.packet_id,
+            item_id=packet.item_id,
+            item_revision=packet.item_revision,
+            digest=packet.digest,
+            owner_entity_id=packet.owner_entity_id,
+            verdict="yes",
+            sender=f"{packet.owner_entity_id}@example.test",
+            sender_not_owner=False,
+            received_at=datetime(
+                2026, 11, 1, 11, index, tzinfo=timezone.utc
+            ),
+            message_id=f"message-{index}",
+            recorded_at=datetime(
+                2026, 11, 1, 11, 1, index, tzinfo=timezone.utc
+            ),
+        )
+        append_reply(issue_root / "replies.jsonl", reply)
+        append_owner_approval(
+            issue_root / "approvals.jsonl",
+            OwnerApproval(
+                approval_id=f"approval-{index}",
                 item_id=packet.item_id,
+                item_revision=packet.item_revision,
                 digest=packet.digest,
-                attester_entity_id=packet.owner_entity_id,
-                verdict="yes",
-                recorded=OperatorAssertionRef(
-                    asserted_by=packet.owner_entity_id,
-                    asserted_at=datetime(2026, 11, 1, 11, tzinfo=timezone.utc),
-                    context="Owner approved.",
+                reply_id=reply.reply_id,
+                approved_by_os_principal=r"EXAMPLE\operator",
+                approved_at=datetime(
+                    2026, 11, 1, 12, tzinfo=timezone.utc
                 ),
+                rejected_reply_ids=(),
             ),
         )
 
 
-def test_lint_marks_attestation_pending_and_never_invents_sources(
+def test_lint_marks_owner_reply_pending_and_never_invents_sources(
     tmp_path: Path,
 ) -> None:
     program_root = _program_root(tmp_path)
@@ -122,6 +152,52 @@ def test_lint_marks_attestation_pending_and_never_invents_sources(
     assert serialized["schema_version"] == "1.0"
     assert "3 workflows" in str(serialized["proposals"])
     assert "sources" not in str(serialized["proposals"])
+    fact_proposals = [
+        proposal
+        for proposal in serialized["proposals"]
+        if "sourced fact" in proposal["reason"]
+    ]
+    assert fact_proposals[0]["proposal_id"] == "itm-featured-f1"
+    assert "{{fact:itm-featured-f1}}" in fact_proposals[0]["replacement"]
+    repeated = run_lint(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        editorial_rules=_editorial_rules(),
+        registry_names=(),
+    )
+    assert repeated.proposals == report.proposals
+
+
+def test_lint_does_not_propose_exempt_identifier_digits(
+    tmp_path: Path,
+) -> None:
+    program_root = _program_root(tmp_path)
+    item_path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    item_path.write_text(
+        item_path.read_text(encoding="utf-8").replace(
+            "A review workflow now produces a useful starting point.",
+            "ADO 123 delayed 5 workflows.",
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_lint(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        editorial_rules=_editorial_rules(),
+        registry_names=(),
+    )
+
+    replacements = [
+        proposal.replacement
+        for proposal in report.proposals
+        if "sourced fact" in proposal.reason
+    ]
+    assert replacements
+    assert all("ADO 123" in replacement for replacement in replacements)
+    assert any("{{fact:itm-featured-f1}}" in replacement for replacement in replacements)
 
 
 def test_next_action_follows_publish_and_send_sequence() -> None:
@@ -186,7 +262,7 @@ def test_issue_status_reports_real_state_without_intake_rows(tmp_path: Path) -> 
     steps = {row.step for row in status.trail}
     assert "setup" in steps
     assert "packet" in steps
-    assert "attestation" in steps
+    assert "approval" in steps
     assert "pin" in steps
     assert "release" in steps
     assert all(not row.step.startswith("intake") for row in status.trail)
@@ -287,9 +363,9 @@ def _satisfied_status() -> IssueStatus:
         (
             lambda rows: [
                 *rows,
-                StatusTrail("itm-a", "attestation", "blocked", "Blocked."),
+                StatusTrail("itm-a", "reply", "missing", "Blocked."),
             ],
-            "attest",
+            "replies",
         ),
         (lambda rows: [*rows[:2], replace(rows[2], state="missing"), *rows[3:]], "render"),
         (lambda rows: [*rows[:3], replace(rows[3], state="missing"), *rows[4:]], "record"),
@@ -424,4 +500,8 @@ def test_issue_status_derives_receipts_intents_screens_and_metrics(
     assert states[(None, "pre_publish_check")] == "matched"
     assert states[(None, "send")] == "unknown"
     assert states[(None, "metrics")] == "recorded"
-    assert any(state == "yes" for (item_id, step), state in states.items() if step == "attestation")
+    assert any(
+        state == "yes"
+        for (item_id, step), state in states.items()
+        if step == "approval"
+    )

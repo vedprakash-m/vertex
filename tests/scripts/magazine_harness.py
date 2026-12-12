@@ -50,9 +50,12 @@ ALLOWED_STATUS_ROUTES = frozenset(
 def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
     from cli import app
 
-    result = runner.invoke(app, argv=list(argv))
+    values = list(argv)
+    if values and values[0] != "magazine":
+        values.insert(0, "magazine")
+    result = runner.invoke(app, values)
     if result.exit_code != 0:
-        raise AssertionError(result.output)
+        raise AssertionError(f"{result.output}\n{result.exception!r}")
     return parse_status_payload(result.output)
 
 
@@ -238,7 +241,12 @@ def execute_next_action(
     else:
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
-        result = run_action_in_process(runner, argv, env=env)
+        result = run_action_in_process(
+            runner,
+            argv,
+            cwd=cwd,
+            env=env,
+        )
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -253,8 +261,25 @@ def run_action_in_process(
     runner,
     argv: Sequence[str],
     *,
+    cwd: Path,
     env: Mapping[str, str] | None = None,
 ) -> PtyResult:
+    if env:
+        process_env = os.environ.copy()
+        process_env.update(env)
+        completed = subprocess.run(
+            _cli_process_argv(argv),
+            cwd=cwd,
+            env=process_env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        return PtyResult(
+            completed.returncode,
+            completed.stdout + completed.stderr,
+        )
     from cli import app
 
     values = list(argv)

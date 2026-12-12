@@ -433,7 +433,7 @@ def _contact(issue: ResolvedIssue, resolved: ResolvedItem, item: StoryItem) -> s
     )
     close_color = "</span>" if primary is not None else ""
     return (
-        f"<p>{open_color}<strong>{escape(label, quote=True)}</strong> "
+        f"<p>{open_color}<strong>{_resolved_text(issue, label, resolved)}</strong> "
         f"{escape(resolved.contact.display_name, quote=True)}."
         f"{close_color}</p>"
     )
@@ -635,7 +635,7 @@ def render_rows(
                 ),
             )
         rows.append(
-            f"<strong>{escape(label, quote=True)}</strong>"
+            f"<strong>{_resolved_text(issue, label, resolved)}</strong>"
             f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">:</span>&nbsp;'
             f"{_resolved_update_text(issue, resolved, item)}{link}"
         )

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 from typing import Any
+
 import yaml
 
+from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.archive import load_release, verify_release
 from src.core.magazine.digest import packet_digest
+from src.core.magazine.packets import latest_packet
 from src.core.magazine.paths import resolve_issue_root
-from src.core.magazine.packets import current_attestation, latest_packet
 from src.core.magazine.receipts import (
     ObservationMode,
     Readiness,
@@ -19,6 +21,7 @@ from src.core.magazine.receipts import (
     load_receipts,
     readiness,
 )
+from src.core.magazine.replies import current_replies, load_replies
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 
@@ -77,7 +80,13 @@ def issue_status(
         for path in (issue_root / "render").glob("rev_*")
         if path.is_dir()
     )
-    render_state = "rendered" if render_rows else "missing"
+    preview = issue_root / "render" / "preview.html"
+    render_state = "rendered" if render_rows or preview.is_file() else "missing"
+    replies = {
+        reply.code: reply
+        for reply in current_replies(load_replies(issue_root / "replies.jsonl"))
+    }
+    approvals = load_owner_approvals(issue_root / "approvals.jsonl")
     trail: list[StatusTrail] = [
         StatusTrail(None, "setup", "ready", "Edition, plan and references resolve."),
         _lint_trail(issue_root),
@@ -97,13 +106,18 @@ def issue_status(
             trail.extend((
                 StatusTrail(item_id, "packet", "missing", "Current packet is missing."),
                 StatusTrail(item_id, "reply", "missing", "No owner reply is recorded."),
-                StatusTrail(item_id, "attestation", "missing", "Owner attestation is missing."),
+                StatusTrail(item_id, "approval", "missing", "Owner approval is missing."),
             ))
             continue
         packet_current = (
             packet.item_revision == item.item.revision
             and packet.owner_entity_id == item.owner.entity_id
-            and packet.digest == packet_digest(item, item.placement)
+            and packet.digest
+            == packet_digest(
+                item,
+                item.placement,
+                evidence_labels=edition.evidence_labels,
+            )
         )
         trail.append(StatusTrail(
             item_id,
@@ -111,18 +125,39 @@ def issue_status(
             "current" if packet_current else "stale",
             "Current owner packet is available." if packet_current else "Packet must be re-issued.",
         ))
-        attestation = current_attestation(issue_root / "attestations.jsonl", packet)
+        reply = replies.get(packet.reply_code)
         trail.append(StatusTrail(
             item_id,
             "reply",
-            "recorded" if attestation is not None else "missing",
-            "An admitted reply is represented by an attestation." if attestation is not None else "No owner reply is recorded.",
+            reply.verdict if reply is not None else "missing",
+            (
+                f"{reply.code}: {reply.verdict}; "
+                f"sender {'flagged' if reply.sender_not_owner else 'registered'}."
+                if reply is not None
+                else "No owner reply is recorded."
+            ),
         ))
+        approval = next(
+            (
+                row
+                for row in approvals
+                if row.item_id == item_id
+                and row.item_revision == item.item.revision
+                and row.digest == packet.digest
+                and reply is not None
+                and row.reply_id == reply.reply_id
+            ),
+            None,
+        )
         trail.append(StatusTrail(
             item_id,
-            "attestation",
-            "yes" if attestation is not None and attestation.verdict == "yes" else "blocked",
-            "Owner approved the current digest." if attestation is not None and attestation.verdict == "yes" else "Current yes attestation is required.",
+            "approval",
+            "yes" if approval is not None else "blocked",
+            (
+                f"Ved confirmed reply {reply.code}."
+                if approval is not None and reply is not None
+                else "Confirmed current yes reply is required."
+            ),
         ))
 
     trail.extend((
@@ -183,23 +218,35 @@ def next_action(status: IssueStatus) -> NextAction:
             command=command("packets"),
             reason="Issue current packets for items with missing or stale digests.",
         )
-    blocked_attestations = [
+    blocked_replies = [
         row
         for row in status.trail
         if row.item_id is not None
-        and row.step == "attestation"
+        and row.step == "reply"
+        and row.state not in {"yes"}
+    ]
+    if blocked_replies:
+        return NextAction(
+            command=command("replies add", "--code <code> --verdict yes|no|edit"),
+            reason="Record the owner's current decision for every packet code.",
+        )
+    blocked_approvals = [
+        row
+        for row in status.trail
+        if row.item_id is not None
+        and row.step == "approval"
         and row.state != "yes"
     ]
-    if blocked_attestations:
+    if blocked_approvals:
         return NextAction(
-            command=command("attest", "--packet <packet-id> --verdict yes|no|edit"),
-            reason="Record the owner's decision for every current packet.",
+            command=command("approve", "--stage save"),
+            reason="Ved must confirm each current yes reply.",
         )
     render = latest("render")
     if render is None or render.state != "rendered":
         return NextAction(
             command=command("render", "--preview"),
-            reason="Create the authoring preview after lint and attestations are current.",
+            reason="Create the authoring preview after replies and approvals are current.",
         )
     pin = latest("pin")
     if pin is None or pin.state not in {"current", "matched"}:

@@ -224,7 +224,11 @@ def _fixture_context(*, rendered_text: str = "A useful change") -> GateContext:
             item_id=resolved.item.id,
             item_revision=resolved.item.revision,
             owner_entity_id=resolved.owner.entity_id,
-            digest=packet_digest(resolved, resolved.placement),
+            digest=packet_digest(
+                resolved,
+                resolved.placement,
+                evidence_labels=issue.edition.evidence_labels,
+            ),
             resolved_item=resolved,
             created_at=datetime(2026, 11, 1, 10, index, tzinfo=UTC),
         )
@@ -241,7 +245,7 @@ def _fixture_context(*, rendered_text: str = "A useful change") -> GateContext:
 
 def test_all_gate_identifiers_are_registered_and_non_forceable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
-    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement, **_: "a" * 64)
     monkeypatch.setattr(gates, "_find_qg4_violations", lambda context: ())
     packet = _packet()
     results = evaluate_all(
@@ -294,7 +298,7 @@ def test_preview_mode_marks_mg2_pending_without_weakening_release(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
-    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement, **_: "a" * 64)
     monkeypatch.setattr(gates, "_find_qg4_violations", lambda context: ())
     context = _context()
 
@@ -450,7 +454,7 @@ def test_mg1_covers_unresolved_and_source_failures(monkeypatch: pytest.MonkeyPat
 
 
 def test_mg2_accepts_only_latest_current_yes_attestation(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement, **_: "a" * 64)
     current = _packet()
     stale = _packet(packet_id="packet-stale", digest="b" * 64)
     yes = _attestation(current)
@@ -471,7 +475,7 @@ def test_mg2_accepts_only_latest_current_yes_attestation(monkeypatch: pytest.Mon
 
 
 def test_mg2_diagnoses_each_currentness_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement, **_: "a" * 64)
     current = _packet()
     assert not evaluate_mg2(_context()).passed
     assert not evaluate_mg2(_context(packets=(replace(current, item_revision=2),))).passed
@@ -705,7 +709,7 @@ def test_mg6_accepts_about_only_update_placement(
     assert result.passed
 
 
-def test_mg2_requires_attestation_for_about_only_item() -> None:
+def test_mg2_requires_reply_for_about_only_item() -> None:
     program_root = FIXTURE_ROOT / "acme"
     edition = load_edition(program_root, "acme_wins")
     plan = load_plan(program_root, "acme_wins", 1)
@@ -730,7 +734,11 @@ def test_mg2_requires_attestation_for_about_only_item() -> None:
         item_id=about_item.item.id,
         item_revision=about_item.item.revision,
         owner_entity_id=about_item.owner.entity_id,
-        digest=packet_digest(about_item, about_item.placement),
+        digest=packet_digest(
+            about_item,
+            about_item.placement,
+            evidence_labels=edition.evidence_labels,
+        ),
         resolved_item=about_item,
         created_at=datetime(2026, 12, 10, tzinfo=UTC),
     )
@@ -741,6 +749,6 @@ def test_mg2_requires_attestation_for_about_only_item() -> None:
 
     assert not result.passed
     assert any(
-        "no attestation" in diagnostic
+        "no owner reply" in diagnostic
         for diagnostic in result.diagnostics
     )

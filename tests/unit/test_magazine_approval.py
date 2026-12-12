@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 import src.core.magazine.approval as approval
 from src.core.ledger.source_refs import OperatorAssertionRef
@@ -16,8 +17,6 @@ from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
 from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
 from src.core.magazine.packets import (
-    append_attestation,
-    current_attestation,
     generate_packets,
     latest_packet,
 )
@@ -30,12 +29,14 @@ from src.core.magazine.receipts import (
     record_publish,
 )
 from src.core.magazine.replies import (
+    ReplyExcerpt,
     ReplyRecord,
-    append_replies,
+    append_reply,
+    append_reply_excerpt,
     load_reply_excerpts,
-    write_reply_excerpts,
     load_replies,
 )
+from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 
@@ -144,37 +145,46 @@ def _prepare_save(program_root: Path) -> tuple[tuple[object, ...], object]:
         resolved_items=resolved.items,
         packet_email=_packet_email(),
         now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+        evidence_labels=edition.evidence_labels,
     )
     replies = []
-    excerpts = {}
     for index, packet in enumerate(packets):
-        path = "operator_confirmation" if index == 0 else "original"
+        sender_not_owner = index == 0
         sender = (
             "forwarded@example.test"
-            if path == "operator_confirmation"
-            else (
-                "person-a@example.test"
-                if packet.owner_entity_id == "person_a"
-                else "person-b@example.test"
-            )
+            if sender_not_owner
+            else "person-a@example.test"
+            if packet.owner_entity_id == "person_a"
+            else "person-b@example.test"
         )
         replies.append(
             ReplyRecord(
-                batch_id="batch-1",
+                reply_id=f"rpl-{index + 1}",
                 code=packet.reply_code,
                 packet_id=packet.packet_id,
+                item_id=packet.item_id,
+                item_revision=packet.item_revision,
+                digest=packet.digest,
                 owner_entity_id=packet.owner_entity_id,
                 verdict="yes",
                 sender=sender,
-                received_on=date(2026, 11, 2),
-                message_reference=f"message-{index}",
-                path=path,
+                sender_not_owner=sender_not_owner,
+                received_at=datetime(
+                    2026, 11, 2, 12, index, tzinfo=timezone.utc
+                ),
+                message_id=f"message-{index}",
+                recorded_at=datetime(
+                    2026, 11, 2, 12, 1, index, tzinfo=timezone.utc
+                ),
             )
         )
-        excerpts[packet.reply_code] = f"Yes for {packet.item_id}."
     issue_root = _issue_root(program_root)
-    append_replies(issue_root / "replies.yaml", tuple(replies))
-    write_reply_excerpts(issue_root / "reply_excerpts.yaml", excerpts)
+    for reply in replies:
+        append_reply(issue_root / "replies.jsonl", reply)
+        append_reply_excerpt(
+            issue_root / "reply_excerpts.jsonl",
+            ReplyExcerpt(reply.reply_id, f"Yes for {reply.item_id}."),
+        )
     record_pin(
         issue_root / "receipts.jsonl",
         _observation(
@@ -188,7 +198,9 @@ def _prepare_save(program_root: Path) -> tuple[tuple[object, ...], object]:
 
 
 def _save_prompt(question: str) -> str:
-    if "Confirm path-2 reply" in question:
+    if "Reject reply row numbers" in question:
+        return "none"
+    if "Is this you" in question:
         return "yes"
     if "Type issue number" in question:
         return "1"
@@ -361,7 +373,7 @@ def test_approve_save_rejects_non_tty_without_prompting(
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
 
 
-def test_approve_save_admits_rows_records_intent_and_removes_excerpts(
+def test_approve_save_admits_rows_records_intent_and_preserves_excerpts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -372,21 +384,27 @@ def test_approve_save_admits_rows_records_intent_and_removes_excerpts(
 
     assert Path(str(result["bundle_path"])).is_file()
     assert len(intents) == 1
-    assert not (_issue_root(program_root) / "reply_excerpts.yaml").exists()
-    assert load_reply_excerpts(
-        _issue_root(program_root) / "reply_excerpts.yaml"
-    ) == {}
+    excerpts = load_reply_excerpts(
+        _issue_root(program_root) / "reply_excerpts.jsonl"
+    )
+    assert len(excerpts) == len(packets)
+    approvals = load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    )
+    assert len(approvals) == len(packets)
     for packet in packets:
-        attestation = current_attestation(
-            _issue_root(program_root) / "attestations.jsonl", packet
+        owner_approval = next(
+            value for value in approvals if value.item_id == packet.item_id
         )
-        assert attestation is not None
-        assert attestation.attester_entity_id == packet.owner_entity_id
-        assert attestation.recorded.asserted_by == _RECORDED.asserted_by
-        assert attestation.recorded.asserted_at == _RECORDED.asserted_at
+        assert owner_approval.digest == packet.digest
+        assert owner_approval.item_revision == packet.item_revision
+        assert (
+            owner_approval.approved_by_os_principal
+            == _RECORDED.principal
+        )
 
 
-def test_approve_save_detects_batch_change_during_prompt(
+def test_approve_save_detects_reply_change_during_prompt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -401,11 +419,11 @@ def test_approve_save_detects_batch_change_during_prompt(
         nonlocal changed
         if "Type issue number" in question and not changed:
             changed = True
-            (_issue_root(program_root) / "replies.yaml").write_text(
-                (_issue_root(program_root) / "replies.yaml").read_text(
+            (_issue_root(program_root) / "replies.jsonl").write_text(
+                (_issue_root(program_root) / "replies.jsonl").read_text(
                     encoding="utf-8"
                 )
-                + "\n# changed during prompt\n",
+                + "\n",
                 encoding="utf-8",
             )
             return "1"
@@ -422,6 +440,59 @@ def test_approve_save_detects_batch_change_during_prompt(
         )
 
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
+
+
+def test_approve_save_rejected_reply_blocks_save_without_item_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    def prompt(question: str) -> str:
+        if "Reject reply row numbers" in question:
+            return "1"
+        return _save_prompt(question)
+
+    with pytest.raises(ValueError, match="MG-2"):
+        approval.approve_save(
+            program_root,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            is_tty=lambda: True,
+            prompt=prompt,
+        )
+
+    assert load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    ) == ()
+    assert not (_issue_root(program_root) / "render" / "bundle").exists()
+
+
+def test_approve_save_shows_dropped_items_and_ignores_their_replies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    plan_path = _issue_root(program_root) / "plan.yaml"
+    plan_payload = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+    plan_payload["slots"]["local"] = []
+    plan_payload["dropped_items"] = {
+        "itm-local": "The source was withdrawn."
+    }
+    plan_path.write_text(
+        yaml.safe_dump(plan_payload, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    result, _intents = _approve_save(program_root, monkeypatch)
+
+    assert "Dropped: itm-local | The source was withdrawn." in capsys.readouterr().out
+    assert len(result["approval_ids"]) == 3
 
 
 def test_approve_save_does_not_record_intent_before_bundle_validation(
@@ -456,9 +527,12 @@ def test_approve_save_does_not_record_intent_before_bundle_validation(
 
     assert recorded == []
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
+    assert load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    ) == ()
 
 
-def test_approve_save_detects_attestation_change_during_prompt(
+def test_approve_save_detects_approval_change_during_prompt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -473,7 +547,7 @@ def test_approve_save_detects_attestation_change_during_prompt(
         nonlocal changed
         if "Type issue number" in question and not changed:
             changed = True
-            (_issue_root(program_root) / "attestations.jsonl").write_text(
+            (_issue_root(program_root) / "approvals.jsonl").write_text(
                 "{}\n", encoding="utf-8"
             )
             return "1"
@@ -494,8 +568,8 @@ def test_approve_save_detects_attestation_change_during_prompt(
     ("failure", "expected"),
     (
         ("excerpt", "excerpt"),
-        ("path2", "not confirmed"),
-        ("issue", "approve the save batch"),
+        ("identity", "Pinned user"),
+        ("issue", "approve save"),
         ("visibility", "did not match"),
         ("pin", "pin or draft"),
     ),
@@ -512,13 +586,15 @@ def test_approve_save_rejects_incomplete_confirmations_and_pin(
     monkeypatch.setattr(approval, "_record_save_intent", lambda **_: None)
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
     if failure == "excerpt":
-        (_issue_root(program_root) / "reply_excerpts.yaml").unlink()
+        (_issue_root(program_root) / "reply_excerpts.jsonl").unlink()
     if failure == "pin":
         (_issue_root(program_root) / "receipts.jsonl").unlink()
 
     def prompt(question: str) -> str:
-        if "Confirm path-2 reply" in question:
-            return "no" if failure == "path2" else "yes"
+        if "Reject reply row numbers" in question:
+            return "none"
+        if "Is this you" in question:
+            return "no" if failure == "identity" else "yes"
         if "Type issue number" in question:
             return "2" if failure == "issue" else "1"
         return "no" if failure == "visibility" else DRAFT_VISIBILITY_ANSWER
@@ -805,22 +881,16 @@ def test_send_flow_rejects_negative_active_minutes(
         )
 
 
-def test_approval_admission_rejects_missing_packet_stale_batch_and_sender(
+def test_approval_admission_rejects_missing_packet_and_sender_flag(
     tmp_path: Path,
 ) -> None:
     program_root = _copy_program(tmp_path)
     packets, resolved = _prepare_save(program_root)
     issue_root = _issue_root(program_root)
-    batch = tuple(
-        reply
-        for reply in load_replies(issue_root / "replies.yaml")
-        if reply.batch_id == "batch-1"
-    )
-    with pytest.raises(ValueError, match="No owner reply"):
-        approval._latest_batch(())
+    replies = load_replies(issue_root / "replies.jsonl")
     with pytest.raises(ValueError, match="does not exist"):
-        approval._admit_batch(
-            (replace(batch[0], packet_id="missing"), *batch[1:]),
+        approval._admit_replies(
+            (replace(replies[0], packet_id="missing"), *replies[1:]),
             program_root,
             "acme",
             "acme_wins",
@@ -828,9 +898,9 @@ def test_approval_admission_rejects_missing_packet_stale_batch_and_sender(
             resolved,
             issue_root / "packets.jsonl",
         )
-    original = next(reply for reply in batch if reply.path == "original")
-    with pytest.raises(ValueError, match="registered owner"):
-        approval._admit_batch(
+    original = next(reply for reply in replies if not reply.sender_not_owner)
+    with pytest.raises(ValueError, match="sender flag"):
+        approval._admit_replies(
             (replace(original, sender="wrong@example.test"),),
             program_root,
             "acme",
@@ -983,9 +1053,7 @@ def test_approval_helpers_fail_closed_on_state_errors(
     program_root = _copy_program(tmp_path)
     packets, resolved = _prepare_save(program_root)
     issue_root = _issue_root(program_root)
-    batch = load_replies(issue_root / "replies.yaml")
-    with pytest.raises(ValueError, match="append-contiguous"):
-        approval._latest_batch((batch[0], replace(batch[1], batch_id="other"), batch[0]))
+    replies = load_replies(issue_root / "replies.jsonl")
     stale = replace(
         resolved,
         items=(
@@ -997,8 +1065,8 @@ def test_approval_helpers_fail_closed_on_state_errors(
         ),
     )
     with pytest.raises(ValueError, match="stale"):
-        approval._admit_batch(
-            batch[:1],
+        approval._admit_replies(
+            replies[:1],
             program_root,
             "acme",
             "acme_wins",
