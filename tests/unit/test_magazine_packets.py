@@ -649,3 +649,171 @@ def test_generate_packets_rejects_file_alias_collisions(
             packet_email=_packet_email(),
             now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
         )
+
+
+@pytest.mark.parametrize(
+    ("program_id", "edition_id", "issue"),
+    (
+        ("../acme", "acme_wins", 1),
+        ("acme", "../acme_wins", 1),
+        ("acme", "acme_wins", 0),
+    ),
+)
+def test_generate_packets_rejects_invalid_issue_identity(
+    tmp_path: Path,
+    program_id: str,
+    edition_id: str,
+    issue: int,
+) -> None:
+    program_root, resolved = _program_with_emails(tmp_path)
+
+    with pytest.raises(ValueError):
+        generate_packets(
+            program_root,
+            program_id=program_id,
+            edition_id=edition_id,
+            issue=issue,
+            resolved_items=resolved.items,
+            packet_email=_packet_email(),
+            now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+        )
+
+
+def test_generate_packets_rejects_empty_wrong_program_and_bad_revision(
+    tmp_path: Path,
+) -> None:
+    program_root, resolved = _program_with_emails(tmp_path)
+    wrong_program = replace(
+        resolved.items[0],
+        item=replace(resolved.items[0].item, program_id="other"),
+    )
+    bad_revision = replace(
+        resolved.items[0],
+        item=replace(resolved.items[0].item, revision=0),
+    )
+
+    for items, message in (
+        ((), "No items"),
+        ((wrong_program, *resolved.items[1:]), "another program"),
+        ((bad_revision, *resolved.items[1:]), "invalid revision"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            generate_packets(
+                program_root,
+                program_id="acme",
+                edition_id="acme_wins",
+                issue=1,
+                resolved_items=items,
+                packet_email=_packet_email(),
+                now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+            )
+
+
+def test_generate_packets_refuses_missing_owner_email(
+    tmp_path: Path,
+) -> None:
+    program_root, resolved = _program_with_emails(tmp_path)
+    (program_root / "people_directory.yaml").write_text(
+        "schema_version: '1.0'\n"
+        "people:\n"
+        "  - entity_id: person_a\n"
+        "    display_name: Person A\n"
+        "    aliases: [person_a]\n"
+        "  - entity_id: person_b\n"
+        "    display_name: Person B\n"
+        "    aliases: [person_b]\n"
+        "    email: person-b@example.test\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="registered delivery email"):
+        generate_packets(
+            program_root,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            resolved_items=resolved.items,
+            packet_email=_packet_email(),
+            now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+        )
+
+
+def test_generate_packets_noops_when_all_packets_are_current(
+    tmp_path: Path,
+) -> None:
+    program_root, resolved = _program_with_emails(tmp_path)
+    generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=resolved.items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+    )
+
+    assert generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=resolved.items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+    ) == ()
+
+
+def test_packet_rejects_invalid_reply_code() -> None:
+    with pytest.raises(ValueError, match="reply_code"):
+        replace(_packet(), reply_code="not-a-code")
+
+
+def test_generate_packets_removes_email_when_owner_has_no_remaining_items(
+    tmp_path: Path,
+) -> None:
+    program_root, resolved = _program_with_emails(tmp_path)
+    generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=resolved.items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+    )
+    person_b = next(
+        item.owner
+        for item in resolved.items
+        if item.owner.entity_id == "person_b"
+    )
+    changed_items = tuple(
+        replace(
+            item,
+            item=replace(item.item, owner="person:person_b"),
+            owner=person_b,
+        )
+        if item.owner.entity_id == "person_a"
+        else item
+        for item in resolved.items
+    )
+
+    generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=changed_items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+    )
+
+    assert not (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "packets"
+        / "person_a.eml"
+    ).exists()

@@ -18,6 +18,7 @@ from src.core.privacy_matrix import (
 from src.core.privacy_purge import (
     PurgeRecord,
     PurgeReport,
+    _latest_sent_at,
     _parse_iso,
     _row_contains_pii,
     _row_timestamp,
@@ -266,6 +267,28 @@ def test_magazine_purge_honors_selected_retention_rules(
     assert packet.exists()
     assert not excerpt.exists()
     assert report.total_rows_purged == 1
+
+
+def test_latest_magazine_send_ignores_non_send_and_malformed_rows(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing.jsonl"
+    assert _latest_sent_at(missing) is None
+    receipts = tmp_path / "receipts.jsonl"
+    receipts.write_text(
+        "\n"
+        "not-json\n"
+        '{"mode":"send","result":"failed","observed_at":"2026-01-01T00:00:00Z"}\n'
+        '{"mode":"pin","result":"match","observed_at":"2026-01-02T00:00:00Z"}\n'
+        '{"mode":"send","result":"sent","observed_at":"invalid"}\n'
+        '{"mode":"send","result":"sent","observed_at":"2026-01-03T00:00:00Z"}\n'
+        '{"mode":"send","result":"unknown","observed_at":"2026-01-04T00:00:00Z"}\n',
+        encoding="utf-8",
+    )
+
+    assert _latest_sent_at(receipts) == datetime(
+        2026, 1, 3, tzinfo=timezone.utc
+    )
 
 
 def test_gather_run_purge_preserves_latest_pointer_and_removes_expired_run(tmp_path: Path) -> None:
