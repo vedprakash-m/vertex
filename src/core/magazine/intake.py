@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from src.core.jsonl_utils import append_jsonl_lines, read_jsonl_records
+from src.core.yaml_utils import load_yaml_mapping
 
 _DECISIONS = {"Accepted", "Needs info", "Declined"}
 _MAX_INDEX_ROWS = 500
@@ -97,7 +98,7 @@ def build_intake_vetting_proposals(
         fingerprint = _text(revision.get("content_sha256"), "content_sha256")
         decision_path = item_dir / "decision.yaml"
         decision = (
-            _load_yaml_mapping(decision_path)
+            load_yaml_mapping(decision_path)
             if decision_path.exists()
             else None
         )
@@ -175,7 +176,7 @@ def decide_intake_rows(
             raise ValueError("Declined intake decisions require a contributor-safe note.")
         decision_path = intake_root / item_id / "decision.yaml"
         previous = (
-            _load_yaml_mapping(decision_path)
+            load_yaml_mapping(decision_path)
             if decision_path.exists()
             else None
         )
@@ -305,7 +306,7 @@ def import_intake_status_result(
         decision_path = intake_root / item_id / "decision.yaml"
         if not decision_path.exists():
             raise ValueError(f"Item {item_id} has no intake decision to close.")
-        decision = _load_yaml_mapping(decision_path)
+        decision = load_yaml_mapping(decision_path)
         recorded_at = _wire_datetime(
             row.get("recorded_at", raw.get("recorded_at")),
             "recorded_at",
@@ -391,7 +392,7 @@ def intake_item_binding_state(
             continue
         decision_path = intake_root / item_id / "decision.yaml"
         decision = (
-            _load_yaml_mapping(decision_path)
+            load_yaml_mapping(decision_path)
             if decision_path.exists()
             else None
         )
@@ -663,7 +664,7 @@ def _latest_revision(item_dir: Path) -> Mapping[str, object] | None:
     if not item_dir.exists():
         return None
     candidates = [
-        _load_yaml_mapping(path)
+        load_yaml_mapping(path)
         for path in sorted(item_dir.glob("*.yaml"))
         if path.name != "decision.yaml"
     ]
@@ -675,11 +676,6 @@ def _latest_revision(item_dir: Path) -> Mapping[str, object] | None:
         ),
         default=None,
     )
-
-
-def _load_yaml_mapping(path: Path) -> Mapping[str, object]:
-    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return _mapping(payload, str(path))
 
 
 def _load_json_mapping(path: Path) -> Mapping[str, object]:
