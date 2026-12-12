@@ -432,4 +432,3 @@ def test_read_script_uses_expanded_checkout_identity_and_drive_analytics() -> No
     assert "CheckoutUser/Id,CheckoutUser/Title" in source
     assert "/driveItem/analytics/allTime" in source
     assert "getActivitiesByInterval" in source
-
