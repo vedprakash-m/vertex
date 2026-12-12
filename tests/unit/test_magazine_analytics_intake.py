@@ -1172,7 +1172,10 @@ def test_intake_command_imports_read_and_status_result(
         for row in receipts
         if row.get("operation") == "intake_status"
     )
-    result_path = tmp_path / "status.json"
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    monkeypatch.setenv("VERTEX_MAGAZINE_DOWNLOADS_DIR", str(downloads))
+    result_path = downloads / "vertex-intake-status-1.json"
     result_path.write_text(
         json.dumps({
             "schema_version": "3.0",
@@ -1192,8 +1195,8 @@ def test_intake_command_imports_read_and_status_result(
         "acme_wins",
         status_result=True,
         intent_id="status-1",
-        file=result_path,
     )
+    assert not result_path.exists()
     with pytest.raises(typer.BadParameter, match="--intent"):
         magazine_intake.intake_import(
             "acme",
@@ -1231,6 +1234,14 @@ def test_intake_command_proposes_and_generates_human_status_script(
     scripts = tuple((intake_root / "scripts").glob("intake-status-*.js"))
     assert len(scripts) == 1
     assert "__VERTEX_INTAKE_STATUS_PLAN__" not in scripts[0].read_text()
+    intent = next(
+        json.loads(line)
+        for line in (intake_root / "receipts.jsonl").read_text().splitlines()
+        if json.loads(line).get("operation") == "intake_status"
+    )
+    assert datetime.fromisoformat(intent["expires_at"]) > datetime.fromisoformat(
+        intent["issued_at"]
+    )
     with pytest.raises(typer.BadParameter, match="interactive"):
         monkeypatch.setattr(magazine_intake, "_process_is_tty", lambda: False)
         magazine_intake.intake_vet("acme", "acme_wins", propose=False)
@@ -1241,7 +1252,7 @@ def test_intake_command_refuses_invalid_inputs_and_missing_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     intake_root, _list_id = _program_context(tmp_path, monkeypatch)
-    with pytest.raises(typer.BadParameter, match="--file"):
+    with pytest.raises(typer.BadParameter, match="No issued"):
         magazine_intake.intake_import(
             "acme",
             "acme_wins",

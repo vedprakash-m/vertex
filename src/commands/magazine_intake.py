@@ -12,7 +12,7 @@ import typer
 import yaml
 
 from src.core.journal import PROGRAMS_ROOT
-from src.core.jsonl_utils import append_jsonl_lines
+from src.core.jsonl_utils import append_jsonl_lines, read_jsonl_records
 from src.core.magazine.intake import (
     build_intake_vetting_proposals,
     decide_intake_rows,
@@ -24,6 +24,7 @@ from src.core.magazine.paths import (
     resolve_magazine_path,
 )
 from src.core.operator_identity import capture_operator_identity
+from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
 
@@ -39,28 +40,50 @@ def intake_import(
     """Handle `magazine intake import` for read or Ved-run status-result input."""
     program = _identifier(program, "program")
     edition = _identifier(edition, "edition")
-    edition_root, intake_root, _config = _intake_context(program, edition)
+    _edition_root, intake_root, _config = _intake_context(program, edition)
     if status_result:
         if read_id is not None or intent_id is None:
             raise typer.BadParameter(
                 "Status-result import requires --intent and cannot use --read."
             )
+        fallback = file is None
         if file is None:
-            raise typer.BadParameter("Status-result import requires --file.")
-        source = resolve_ingress_file(file, maximum_bytes=64 * 1024)
+            source = _find_status_download(intake_root, intent_id)
+        else:
+            source = resolve_ingress_file(file, maximum_bytes=64 * 1024)
         result = _load_json_object(source)
         if result.get("intent_id") != intent_id:
             raise typer.BadParameter("Status result intent does not match --intent.")
-        closed = import_intake_status_result(intake_root, result)
+        lease = acquire_lease(
+            program,
+            f"magazine-intake-{uuid4()}",
+            programs_root=PROGRAMS_ROOT,
+        )
+        try:
+            closed = import_intake_status_result(intake_root, result)
+        finally:
+            release_lease(lease, programs_root=PROGRAMS_ROOT)
+        if fallback:
+            source.unlink()
         typer.echo(f"intake status closed={len(closed)} intent={intent_id}")
         return
     if read_id is None:
         raise typer.BadParameter("Intake import requires --read or --status-result.")
-    _ = edition_root
     summary_path = intake_root / "reads" / read_id / "summary.json"
     if not summary_path.is_file():
         raise typer.BadParameter(f"Intake read summary {read_id!r} was not ingested.")
-    result = import_intake_read(intake_root, _load_json_object(summary_path))
+    lease = acquire_lease(
+        program,
+        f"magazine-intake-{uuid4()}",
+        programs_root=PROGRAMS_ROOT,
+    )
+    try:
+        result = import_intake_read(
+            intake_root,
+            _load_json_object(summary_path),
+        )
+    finally:
+        release_lease(lease, programs_root=PROGRAMS_ROOT)
     typer.echo(
         "intake read "
         f"id={read_id} changed={len(_sequence(result.get('changed_ids')))} "
@@ -78,66 +101,80 @@ def intake_vet(
     program = _identifier(program, "program")
     edition = _identifier(edition, "edition")
     _, intake_root, config = _intake_context(program, edition)
-    proposals = build_intake_vetting_proposals(intake_root)
-    if propose:
-        target = resolve_magazine_path(
-            PROGRAMS_ROOT,
-            program,
-            "intake",
-            str(UUID(_text(config.get("list_id"), "intake.list_id"))),
-            "proposals.yaml",
-        )
-        _write_yaml_atomic(target, {
-            "schema_version": "3.0",
-            "proposals": list(proposals),
-        })
-        typer.echo(f"intake proposals {len(proposals)} {target}")
-        return
-    if not _process_is_tty():
+    if not propose and not _process_is_tty():
         raise typer.BadParameter("Intake decisions require an interactive terminal.")
-    decisions: list[Mapping[str, object]] = []
-    identity = capture_operator_identity(
-        "magazine-intake-vet",
-        require_os_principal=True,
+    lease = acquire_lease(
+        program,
+        f"magazine-intake-{uuid4()}",
+        programs_root=PROGRAMS_ROOT,
     )
-    signed_in = _signed_in_login(intake_root)
-    typer.echo(f"Intake login: {signed_in}")
-    if not typer.confirm("Is this you?", default=False):
-        raise typer.Abort()
-    for proposal in proposals:
-        typer.echo(json.dumps(proposal["content"], ensure_ascii=False, indent=2))
-        typer.echo(
-            f"Proposal: {proposal['proposed_decision']} "
-            f"({proposal['proposed_note']})"
+    try:
+        proposals = build_intake_vetting_proposals(intake_root)
+        if propose:
+            target = resolve_magazine_path(
+                PROGRAMS_ROOT,
+                program,
+                "intake",
+                str(UUID(_text(config.get("list_id"), "intake.list_id"))),
+                "proposals.yaml",
+            )
+            _write_yaml_atomic(target, {
+                "schema_version": "3.0",
+                "proposals": list(proposals),
+            })
+            typer.echo(f"intake proposals {len(proposals)} {target}")
+            return
+        decisions: list[Mapping[str, object]] = []
+        identity = capture_operator_identity(
+            "magazine-intake-vet",
+            require_os_principal=True,
         )
-        decision = typer.prompt(
-            "Decision (Accepted / Needs info / Declined)"
+        signed_in = _signed_in_login(intake_root)
+        typer.echo(f"Intake login: {signed_in}")
+        if not typer.confirm("Is this you?", default=False):
+            raise typer.Abort()
+        for proposal in proposals:
+            typer.echo(json.dumps(
+                proposal["content"],
+                ensure_ascii=False,
+                indent=2,
+            ))
+            typer.echo(
+                f"Proposal: {proposal['proposed_decision']} "
+                f"({proposal['proposed_note']})"
+            )
+            decisions.append({
+                "id": proposal["id"],
+                "decision": typer.prompt(
+                    "Decision (Accepted / Needs info / Declined)"
+                ),
+                "reasoning": typer.prompt(
+                    "Private reasoning (optional)",
+                    default="",
+                ),
+                "note": typer.prompt(
+                    "Contributor-safe note",
+                    default=str(proposal.get("proposed_note", "")),
+                ),
+            })
+        rows = decide_intake_rows(
+            intake_root,
+            tuple(decisions),
+            login={"login": signed_in, "principal": identity.principal},
+            decided_at=datetime.now(UTC),
         )
-        decisions.append({
-            "id": proposal["id"],
-            "decision": decision,
-            "reasoning": typer.prompt("Private reasoning (optional)", default=""),
-            "note": typer.prompt(
-                "Contributor-safe note",
-                default=str(proposal.get("proposed_note", "")),
-            ),
-        })
-    rows = decide_intake_rows(
-        intake_root,
-        tuple(decisions),
-        login={"login": signed_in, "principal": identity.principal},
-        decided_at=datetime.now(UTC),
-    )
-    intent_id = uuid4().hex
-    script = write_intake_status_script(
-        intake_root,
-        config=config,
-        rows=rows,
-        intent_id=intent_id,
-        login=signed_in,
-        os_principal=_text(identity.principal, "os_principal"),
-    )
-    typer.echo(f"intake status script {script}")
+        intent_id = uuid4().hex
+        script = write_intake_status_script(
+            intake_root,
+            config=config,
+            rows=rows,
+            intent_id=intent_id,
+            login=signed_in,
+            os_principal=_text(identity.principal, "os_principal"),
+        )
+        typer.echo(f"intake status script {script}")
+    finally:
+        release_lease(lease, programs_root=PROGRAMS_ROOT)
 
 
 def write_intake_status_script(
@@ -150,6 +187,8 @@ def write_intake_status_script(
     os_principal: str,
 ) -> Path:
     """Generate the human-run status script without executing provider writes."""
+    issued_at = datetime.now(UTC)
+    expires_at = issued_at + timedelta(hours=4)
     list_id = str(UUID(_text(config.get("list_id"), "intake.list_id")))
     site = _text(config.get("site"), "intake.site").rstrip("/")
     columns = _mapping(config.get("columns"), "intake.columns")
@@ -158,6 +197,8 @@ def write_intake_status_script(
         "site": site,
         "list_id": list_id,
         "login": _text(login, "login"),
+        "issued_at": issued_at.isoformat(),
+        "expires_at": expires_at.isoformat(),
         "columns": {
             "status": _text(columns.get("status"), "intake.columns.status"),
             "status_note": _text(
@@ -177,7 +218,6 @@ def write_intake_status_script(
         ).encode("utf-8")
     ).hexdigest()
     plan["payload_fingerprint"] = payload_fingerprint
-    issued_at = datetime.now(UTC)
     target = intake_root / "scripts" / f"intake-status-{intent_id}.js"
     template = (
         Path(__file__).resolve().parents[2] / "templates" / "intake_status.js"
@@ -216,9 +256,7 @@ def write_intake_status_script(
                     "payload_fingerprint": payload_fingerprint,
                     "rows": list(rows),
                     "issued_at": issued_at.isoformat(),
-                    "expires_at": (
-                        issued_at + timedelta(hours=4)
-                    ).isoformat(),
+                    "expires_at": expires_at.isoformat(),
                     "outcome": "open",
                     "reason": None,
                 },
@@ -261,6 +299,44 @@ def _signed_in_login(intake_root: Path) -> str:
     return _text(signed_in.get("login"), "index.signed_in.login")
 
 
+def _find_status_download(intake_root: Path, intent_id: str) -> Path:
+    identifier = _artifact_id(intent_id)
+    receipts_path = intake_root / "receipts.jsonl"
+    issued_at: datetime | None = None
+    for row in read_jsonl_records(receipts_path, repair_corruption=False):
+        if (
+            row.get("record_type") == "intent"
+            and row.get("operation") == "intake_status"
+            and row.get("intent_id") == identifier
+        ):
+            issued_at = datetime.fromisoformat(
+                _text(row.get("issued_at"), "intent.issued_at")
+            )
+    if issued_at is None:
+        raise typer.BadParameter(
+            f"No issued intake-status intent {identifier!r} exists."
+        )
+    configured = (
+        os.environ.get("VERTEX_MAGAZINE_DOWNLOADS_DIR")
+        or os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+    )
+    downloads_dir = Path(configured) if configured else Path.home() / "Downloads"
+    if not downloads_dir.exists():
+        raise typer.BadParameter(f"Downloads directory {downloads_dir} is missing.")
+    threshold = issued_at.timestamp() - 1
+    candidates = [
+        path
+        for path in downloads_dir.glob(f"vertex-intake-{identifier}*.json")
+        if path.is_file() and path.stat().st_mtime >= threshold
+    ]
+    if not candidates:
+        raise typer.BadParameter(
+            f"No vertex-intake-{identifier} download was found."
+        )
+    newest = max(candidates, key=lambda path: (path.stat().st_mtime, path.name))
+    return resolve_ingress_file(newest, maximum_bytes=64 * 1024)
+
+
 def _identifier(value: str, field: str) -> str:
     normalized = value.strip()
     if (
@@ -270,6 +346,16 @@ def _identifier(value: str, field: str) -> str:
         or "\\" in normalized
     ):
         raise typer.BadParameter(f"{field} has invalid format.")
+    return normalized
+
+
+def _artifact_id(value: str) -> str:
+    normalized = _text(value, "intent_id")
+    if not all(
+        char.isascii() and (char.isalnum() or char in "._-")
+        for char in normalized
+    ):
+        raise typer.BadParameter("intent_id has invalid format.")
     return normalized
 
 

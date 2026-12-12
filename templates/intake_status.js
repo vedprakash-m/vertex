@@ -1,11 +1,11 @@
 /* Vertex-generated human-run intake status program. */
 const PLAN = __VERTEX_INTAKE_STATUS_PLAN__;
 
-function requestBody(row) {
+function requestBody(row, plan = PLAN) {
   const body = {};
-  body[PLAN.columns.status] = row.decision;
-  body[PLAN.columns.status_note] = row.status_note || "";
-  body[PLAN.columns.issue] = row.issue || "";
+  body[plan.columns.status] = row.decision;
+  body[plan.columns.status_note] = row.status_note || "";
+  body[plan.columns.issue] = row.issue || "";
   return body;
 }
 
@@ -16,7 +16,29 @@ function loginMatches(actual, expected) {
     || normalizedActual.endsWith(`|membership|${normalizedExpected}`);
 }
 
+function normalizedGuid(value) {
+  return String(value || "").replaceAll("{", "").replaceAll("}", "")
+    .replaceAll("-", "").toLowerCase();
+}
+
+function assertPreWriteGuards(plan) {
+  const expectedOrigin = new URL(plan.site).origin;
+  if (typeof window === "undefined"
+      || window.location.origin !== expectedOrigin) {
+    throw new Error("VERTEX RESULT: FAILED ORIGIN_MISMATCH");
+  }
+  const pageListId = globalThis._spPageContextInfo?.pageListId;
+  if (!pageListId
+      || normalizedGuid(pageListId) !== normalizedGuid(plan.list_id)) {
+    throw new Error("VERTEX RESULT: FAILED LIST_MISMATCH");
+  }
+  if (Date.now() >= Date.parse(plan.expires_at)) {
+    throw new Error("VERTEX RESULT: FAILED EXPIRED");
+  }
+}
+
 async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
+  assertPreWriteGuards(plan);
   const loginResponse = await fetchImpl(
     `${plan.site}/_api/web/currentuser?$select=Id,LoginName,Email`,
     {headers: {"Accept": "application/json;odata=verbose"}},
@@ -54,13 +76,38 @@ async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
         "X-HTTP-Method": "MERGE",
         "X-RequestDigest": requestDigest,
       },
-      body: JSON.stringify(requestBody(row)),
+      body: JSON.stringify(requestBody(row, plan)),
     });
+    let code = response.status;
+    let outcome = "pending";
+    if (response.status >= 200 && response.status < 300) {
+      const fields = [
+        plan.columns.status,
+        plan.columns.status_note,
+        plan.columns.issue,
+      ];
+      const readback = await fetchImpl(
+        `${url}?$select=${fields.map(encodeURIComponent).join(",")}`,
+        {method: "GET", headers: {"Accept": "application/json;odata=verbose"}},
+      );
+      code = readback.status;
+      if (readback.status >= 200 && readback.status < 300) {
+        const payload = (await readback.json()).d || {};
+        const expected = requestBody(row, plan);
+        const matches = fields.every(
+          (field) => String(payload[field] ?? "") === String(expected[field] ?? ""),
+        );
+        outcome = matches ? "closed" : "pending";
+        if (!matches) {
+          code = 409;
+        }
+      }
+    }
     rows.push({
       id: String(row.id),
       etag: row.etag,
-      outcome: response.status >= 200 && response.status < 300 ? "closed" : "pending",
-      code: response.status,
+      outcome,
+      code,
     });
   }
   const result = {
@@ -74,7 +121,7 @@ async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
     const blob = new Blob([JSON.stringify(result)], {type: "application/json"});
     const anchor = document.createElement("a");
     anchor.href = URL.createObjectURL(blob);
-    anchor.download = `vertex-intake-status-result-${plan.intent_id}.json`;
+    anchor.download = `vertex-intake-${plan.intent_id}.json`;
     anchor.click();
     URL.revokeObjectURL(anchor.href);
   }
@@ -82,7 +129,7 @@ async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = {loginMatches, requestBody, runPlan};
+  module.exports = {assertPreWriteGuards, loginMatches, requestBody, runPlan};
 } else {
   runPlan().catch((error) => {
     console.error(error);
