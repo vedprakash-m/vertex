@@ -130,7 +130,6 @@ const plan = {
   issued_at: "2026-12-12T20:00:00Z",
   expires_at: "2099-12-12T20:10:00Z",
   runner: "agent",
-  interval: purpose === "metrics" ? "t30" : null,
   urls: [],
   target: {
     site,
@@ -235,7 +234,6 @@ process.stdout.write(JSON.stringify(summary));
         ),
         },
         root_relative=("issues", "issue_001", "browser", "read-capture"),
-        interval="t30" if purpose == "metrics" else None,
     )
     loaded = load_read_summary(plan, summary_payload)
     assert loaded.summary_digest == summary_payload["summary_digest"]

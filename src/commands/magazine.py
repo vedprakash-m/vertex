@@ -1176,7 +1176,6 @@ def read_command(
     purpose: str = typer.Option(..., "--purpose"),
     page_url: str | None = typer.Option(None, "--page-url"),
     items: str | None = typer.Option(None, "--items"),
-    interval: str | None = typer.Option(None, "--interval"),
 ) -> None:
     magazine_reads.read_command(
         program,
@@ -1185,7 +1184,6 @@ def read_command(
         purpose,
         page_url,
         items,
-        interval,
     )
 
 

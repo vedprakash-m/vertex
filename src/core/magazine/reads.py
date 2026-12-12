@@ -31,7 +31,6 @@ ReadPurpose = Literal[
     "intake-content",
 ]
 ReadRunner = Literal["agent", "console"]
-ReadInterval = Literal["t7", "t30"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +43,6 @@ class ReadRequest:
     purpose: ReadPurpose
     page_url: str | None = None
     item_ids: tuple[str, ...] = ()
-    interval: ReadInterval | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +61,6 @@ class ReadPlan:
     issue: int | None
     target: Mapping[str, object]
     root_relative: tuple[str, ...]
-    interval: ReadInterval | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,11 +95,6 @@ def resolve_read_plan(
         raise ValueError("read purpose is invalid")
     if now.tzinfo is None:
         raise ValueError("read plan time must include a UTC offset")
-    if request.purpose == "metrics":
-        if request.interval not in {"t7", "t30"}:
-            raise ValueError("metrics reads require interval t7 or t30")
-    elif request.interval is not None:
-        raise ValueError("read interval is valid only for metrics")
     issue_is_required = request.purpose not in {"intake-index", "intake-content"}
     if issue_is_required and request.issue is None:
         raise ValueError("issue is required for page reads")
@@ -202,10 +194,8 @@ def resolve_read_plan(
                 target["page_url"] = page_url
             urls = _page_urls(site, list_id, item_id)
             if request.purpose == "metrics":
-                interval_days = 7 if request.interval == "t7" else 30
-                anchor = (now.date() - timedelta(days=interval_days)).isoformat()
+                anchor = (now.date() - timedelta(days=30)).isoformat()
                 today = now.date().isoformat()
-                target["interval"] = request.interval
                 urls = (
                     (
                         "analytics-lifetime",
@@ -245,7 +235,6 @@ def resolve_read_plan(
         issue=request.issue,
         target=target,
         root_relative=root_relative,
-        interval=request.interval,
     )
 
 
@@ -277,8 +266,6 @@ def write_read_program(
         ],
         "target": dict(plan.target),
     }
-    if plan.interval is not None:
-        plan_payload["interval"] = plan.interval
     plan_bytes = _canonical_json(plan_payload) + b"\n"
     if len(plan_bytes) > 64 * 1024:
         raise ValueError("read plan exceeds the 64 KB source budget")
@@ -367,11 +354,6 @@ def load_read_plan(path: Path) -> ReadPlan:
         or pin_epoch < (0 if purpose.startswith("intake-") else 1)
     ):
         raise ValueError("read plan pin_epoch is invalid")
-    interval = payload.get("interval", target.get("interval"))
-    if interval is not None and interval not in {"t7", "t30"}:
-        raise ValueError("read plan interval is invalid")
-    if purpose == "metrics" and interval is None:
-        raise ValueError("metrics read plan interval is missing")
     return ReadPlan(
         read_id=str(payload["read_id"]),
         purpose=cast(ReadPurpose, purpose),
@@ -385,7 +367,6 @@ def load_read_plan(path: Path) -> ReadPlan:
         issue=issue,
         target=dict(target),
         root_relative=root_relative,
-        interval=cast(ReadInterval | None, interval),
     )
 
 
@@ -682,7 +663,6 @@ def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
                 "views": lifetime["views"],
                 "unique_viewers": lifetime["unique_viewers"],
                 "complete": lifetime["complete"],
-                "interval": summary.fields.get("interval"),
             })
     if isinstance(daily, list):
         for row in daily:
@@ -696,7 +676,6 @@ def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
                 "views": row["views"],
                 "unique_viewers": row["unique_viewers"],
                 "complete": row["complete"],
-                "interval": summary.fields.get("interval"),
             })
     if not records:
         raise ValueError("Read summary contains no valid metric rows")
@@ -981,8 +960,6 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
             or isinstance(summary.fields.get("daily"), list)
         ):
             raise ValueError("Metrics read summary daily rows are invalid")
-        if summary.fields.get("interval") not in {"t7", "t30"}:
-            raise ValueError("Metrics read summary interval is invalid")
         return
     if summary.purpose == "intake-index":
         for key in ("list_id", "complete", "count", "signed_in", "rows"):
