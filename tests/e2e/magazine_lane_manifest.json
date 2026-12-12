@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "program": "program_b",
+  "edition": "program_b_notes",
+  "issues": [
+    1,
+    2
+  ],
+  "allowed_actors": [
+    "agent",
+    "ved"
+  ],
+  "allowed_routes": [
+    "approve",
+    "feedback",
+    "intake",
+    "item",
+    "lint",
+    "packets",
+    "plan",
+    "qa",
+    "read",
+    "record",
+    "render",
+    "replies",
+    "send",
+    "status",
+    "withdraw"
+  ],
+  "placeholder": "P0.5 PLACEHOLDER",
+  "mail": {
+    "allowed_senders": [
+      "ved"
+    ]
+  }
+}
