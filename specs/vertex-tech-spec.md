@@ -8,6 +8,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-12 - Backfill v35 newsletter intent/observation receipts, pin epochs, containment, authoring preview, owner-email records, analytics and retention; cite ADR-0025 and retain a marked NE CLI follow-up.
 - Last updated: 2026-12-10 - Backfill the editorial-newsletter kernel from ADR-0022 to ADR-0024: magazine models, stores, gates, SharePoint rendering, readback receipts, operator bundles, release archive, CLI routes and disjoint write ownership.
 - Last updated: 2026-12-08 — Complete RELO-W1.2 context overflow and telemetry: preserve merged provenance on deduplicated spans, safely compress repeated required text, split overflowing batches by stable item ID, emit the `context_required_overflow` terminal reason when required evidence still cannot fit, and persist compiler measurements. Tier-decision sink failures now append durable degraded-health records, raise run alerts and disqualify surviving same-window efficiency ratios (§12.1b, §12.2a).
 - Last updated: 2026-11-30 — Backfilled durable contracts from the retired RELO and launch specifications (ADR-0021): §1.5 planes; §2.12 run-evidence, verdict, actuation and governed-learning models; §3.4b, §5.4—§5.7 source truth; §4.7—§4.11, §6.8—§6.15 program truth, knowledge and feedback; §9.17.1 effectively-once actuation; §9.18—§9.21; §10.8 program-home ownership; §11.7 scheduled runtime; §12.1c structured feature runner; §15.4; §16.6 measurement; §17.4 deletion ratchets. Unimplemented items are tagged with their open ledger card.
@@ -217,7 +218,7 @@
 | Protection tiers | `protection/supersession.py`, `protection/field_lock_store.py` |
 | Knowledge plane | `src/core/knowledge/predicate_registry.py` (closed claim-predicate vocabulary); claim store integrated with `src/core/knowledge_claim_store.py` |
 | Rendering | `html_renderer.py`, `deck_renderer.py`, `reviewer_renderer.py`, `teams_renderer.py`, `eml_writer.py`, `jinja_filters.py`, `chart_cache_store.py`, `chart_renderer_registry.py`, `theme_context.py`, `charts/` (package: `declarative.py`, `deployment_velocity.py`, `chart_config_schema.py`) |
-| Editorial newsletter | `magazine/` (`models.py`, `store.py`, `traversal.py`, `digest.py`, `packets.py`, `gates.py`, `primitives.py`, `renderer.py`, `normalize.py`, `receipts.py`, `feedback.py`, `bundle.py`, `archive.py`) |
+| Editorial newsletter | `magazine/` (`models.py`, `store.py`, `paths.py`, `traversal.py`, `digest.py`, `packets.py`, `replies.py`, `gates.py`, `lint.py`, `primitives.py`, `renderer.py`, `normalize.py`, `receipts.py`, `status.py`, `feedback.py`, `bundle.py`, `metrics.py`, `archive.py`) |
 | Attribution | `attribution_engine.py`, `lineage.py` |
 | Workflow | `triage.py`, `publish_diff.py`, `owner_pack.py`, `catchup_runner.py`, `catchup_scan.py`, `signal_review.py`, `action_mapper.py` |
 | Feedback | `feedback/_advisory_yaml.py`, `feedback/catchup_classifier.py`, `feedback/salience_modeler.py`, `feedback/calibration_router.py`, `feedback/edit_weight_updater.py`, `feedback/signal_approval_learner.py`, `feedback/anomaly_kinds.py` |
@@ -1324,11 +1325,23 @@ An exemption is a durable, versioned record, not a boolean flag: exemption ID, e
 
 The magazine model is a frozen, slotted, schema-versioned record family. Core enums are `EvidenceLabel` (`measured`, `reported`, `estimated`), `TextOrigin` (`authored`, `fact`, `reference`, `generated`) and `RenderMode` (`issue`, `reference_comparison`). Reference-comparison artifacts can be normalized and inspected but cannot become a release.
 
-`EditionConfig` contains the site/list, audiences, page metadata, intro, sections, static lines, About groups, labels, evidence-label wording, palette, editorial literals, identifier-format selection and adoption labels. Group links and static-line URLs are nullable. `ActionLink.text_decoration` accepts `none` or null. `PaletteConfig` additionally accepts nullable `text_primary`, `text_secondary` and `surface`; current secondary-text and surface rendering falls back to the established gray status pair when absent. `StoryItem`, `PracticeItem` and `UpdateItem` are the only item kinds; `StoryItem` and `UpdateItem` may carry `facts: tuple[ItemFact, ...]`, and update `summary` placeholders use `{{fact:<id>}}` for the row primitive's inline evidence render. `IssuePlan` binds issue, target date and section slots plus `about_latest`. `ResolvedItem` adds the placement, resolved owner/contact/help person and reference-token map to one item; `ResolvedIssue` contains the resolved items and registry slice.
+`EditionConfig` contains the site/list, audiences, page metadata, intro, sections, static lines, About groups, labels, evidence-label wording, palette, typography, packet-email fields, editorial literals, identifier-format selection and adoption labels. `PageConfig` includes a `DescriptionPolicy` (`custom` or `generated`), a per-edition `file_name` template and a bounded title web part template. `TitleWebPartTemplate` permits only title, topic, banner URL and banner alt substitutions. Group links and static-line URLs are nullable. `ActionLink.text_decoration` accepts `none` or null. `PaletteConfig` additionally accepts nullable `text_primary`, `text_secondary` and `surface`; current secondary-text and surface rendering falls back to the established gray status pair when absent. `StoryItem`, `PracticeItem` and `UpdateItem` are the only item kinds; `StoryItem` and `UpdateItem` may carry `facts: tuple[ItemFact, ...]`, and update `summary` placeholders use `{{fact:<id>}}` for the row primitive's inline evidence render. `IssuePlan` binds issue, target date and section slots plus `about_latest`. `ResolvedItem` adds the placement, resolved owner/contact/help person and reference-token map to one item; `ResolvedIssue` contains the resolved items and registry slice.
 
 Person resolution strips one trailing parenthesized display-name qualifier for rendering while retaining the canonical registry entity. Fact dates remain ISO `date` values in models and payloads but render as abbreviated month and day. An `about_latest` update item may have no regular section slot: resolution adds it with `Placement("about:<group>", issue)`. The item must belong to that configured group, be an update and remain subject to the same packet and attestation contracts. Unknown item IDs preserve the established unplaced-item `ValueError`; they are not surfaced as an unrelated configuration read failure.
 
-`PageIdentity`, `PagePin`, `RenderManifest` and `RenderArtifacts` bind provider target and deterministic output. `GateResult(gate_id, passed, diagnostics)` is the shared N1/N2 renderer contract. Every persisted record carries `schema_version`; readers reject unknown major versions. IDs and paths are validated before I/O and remain below the selected `programs/<program>/magazine/` root.
+`PageIdentity`, `PagePin`, `RenderManifest` and `RenderArtifacts` bind provider target and deterministic output. `GateResult(gate_id, passed, diagnostics)` is the shared renderer contract. Every persisted record carries `schema_version`; readers reject unknown major versions. IDs and paths are validated before I/O and remain below the selected `programs/<program>/magazine/` root.
+
+### 2.13a Editorial-newsletter paths, authoring and receipt state
+
+`magazine/paths.py` resolves program, magazine, edition and issue roots after links and junctions, rejects traversal and Windows-reserved identifiers, and confines targets below the selected magazine root. `resolve_ingress_file()` validates an existing regular file, a caller-supplied maximum byte count and malformed or non-object JSON before an operator-selected readback is copied or parsed. No state or lease is opened before containment succeeds.
+
+`run_lint()` executes authoring gates in preview mode, where MG-2 is reported as pending but every other gate remains enforced. It writes `issues/issue_NNN/lint/proposals.yaml` with bounded paths, offsets and context for number-to-fact, registry-name-to-placeholder and typed evidence-label fixes. Proposals never invent a source or locator. Preview rendering is non-issuing: it writes no save script, intent or external receipt. `issue_status()` and `next_action()` derive the per-item and issue trail from files and receipts, including lint, packets, replies or attestations, render, pin epoch, open intents, draft, screenshots, release, pre-publish check, publish, send and metrics. Intake rows are absent until intake is enabled separately.
+
+ADR-0025 owns the v2 `receipts.jsonl` contract. Rows are append-only `intent` or `observation` records. A `SaveIntent` binds operation, human principal, exact page identity, positive pin epoch, expected version, raw-layout fingerprint, payload fingerprint, render digest, 24-hour expiry and approval identity. An observation carries mode, outcome, provider time, page/version, pin epoch, optional intent binding, fingerprints and release references. Legacy rows without `record_type` are observations in epoch 0. A matching pin starts a new epoch; only matching pin and draft observations advance the expected version; stale epochs and `fail` or `no_change` cannot authorize a save. `load_receipts()`, `latest_observation()` and `readiness()` own compatibility, epoch selection and open-intent reconciliation. Status and doctor consume that state and do not reinterpret it.
+
+Owner packets are `.eml` files with revision, placement and reply-code bindings. `replies.yaml` keeps admitted reply metadata, while transient `reply_excerpts.yaml` is deleted after save-stage approval or aged out by privacy rules. Doctor reports open or expired intents, stale replies/attestations, incomplete setup and retention candidates. Excerpts older than 14 days and packets, browser outputs or screenshots older than 90 days are reported for purge; 90-day cleanup is also based on send time, or creation time for an unsent issue.
+
+Read-only SharePoint analytics use the drive-item `analytics/allTime` and `getActivitiesByInterval` routes. Provider action counts and actor counts map to complete daily view/unique rows and a lifetime unique value. Publication day is excluded from view sums, daily uniques are never summed, incomplete windows remain unknown, and the first verified publication time is the anchor retained across corrections. Analytics observations may be taken while a newer draft exists because metrics do not compare page content.
 
 
 ## §3 ADO Client
@@ -5017,7 +5030,7 @@ Each failed remediation gate must name a read-only verification command and an e
 - Analytics polling through watch or catchup loads saved WIQL queries from the selected program workspace, retaining its existing shared-knowledge and program-local precedence. The default workspace remains unchanged; previously retained signals are not rewritten (RELO-W2.4i).
 ### 11.6a Editorial-newsletter commands (`src/commands/magazine.py`)
 
-The Typer group requires explicit `--program` and `--edition` on every mutating path. Public routes are:
+The Typer group requires explicit `--program` and `--edition` on every mutating path. The generated command reference remains authoritative for routes that are currently executable. Public routes currently merged are:
 
 | Route | Purpose |
 |---|---|
@@ -5034,6 +5047,8 @@ The Typer group requires explicit `--program` and `--edition` on every mutating 
 Magazine commands validate program/workspace identity before any effect and skip unrelated root startup maintenance and catch-up. Only `confirm` may make a provider read to resolve cited ADO revisions. `render` may issue `save.js`, but no command executes provider JavaScript; `record` derives state only from the supplied observation. Attestation, draft-visibility approval, confirm and withdraw require an interactive typed step and captured operator identity. Feedback `record` requires `--date`, `--from`, `--request`, `--disposition` and `--note`; it accepts enum values or their normalized names and returns `recorded` for a new row and `duplicate` for an exact repeat. `feedback list` is read-only. `vertex doctor --edition <magazine-edition> --magazine` resolves exactly one magazine program without requiring a status edition and reports references, attestations, archive integrity, publish/send/metrics state and edition-ID isolation independently. CLI option and exit details remain owned by the generated command reference; this section defines route intent only.
 
 The feedback and magazine-doctor routes above are approved N6 implementation contracts. A spec-only N7 backfill does not make them available in its own generated command reference.
+
+<!-- TODO(NE): After the CLI lane merges, update this route table and the generated reference for approve, send, lint, status, record --check and render --preview; remove record --sent only when the command is actually replaced. -->
 
 ### 11.7 Scheduled Runtime and Runtime Alerts
 
@@ -6626,14 +6641,14 @@ must be interpreted at the selected command boundary.
 
 | Gate | Evaluator contract |
 |---|---|
-| MG-1 | Reject invalid records, IDs, kinds, major versions, unresolved person/workstream/group/audience references, missing fact sources/locators, malformed CTAs, non-HTTPS authored links and registry display names copied into authored prose. |
+| MG-1 | Reject invalid records, IDs, kinds, major versions, unresolved person/workstream/group/audience references, missing fact sources/locators, malformed CTAs, non-HTTPS authored links, registry display names copied into authored prose and ADO citations outside the program binding. Static-line URLs are optional; present URLs must be HTTPS. |
 | MG-2 | Reject a section-placed or `about:<group>`-placed item without a current `yes` attestation for this issue and exact packet digest. |
 | MG-3 | Reject `[TBD]`, `TBD`, `TODO` and missing headline facts. |
 | MG-4 | Scan authored spans only for unsupported digit-bearing values and typed evidence-label prose; fact displays and fixed identifier/status-date formats are excluded. |
 | MG-5 | Reject `restricted` items. |
 | MG-6 | Enforce section min/max, `requires`, headline limits, primitive/kind compatibility, single group membership, configured style literals and SharePoint renderer safety. An `about:<group>` placement must match `plan.about_latest`, name an existing group, contain an update item and match that item's group. It does not increment any section count. |
 
-No MG evaluator is forceable or configuration-disableable. Edition load runs MG-6; render runs all six; confirm reruns MG-1 and MG-2 and also consumes the render manifest. QG-4 runs separately over the complete rendered text through the existing ban-list validator.
+No MG evaluator is forceable or configuration-disableable. Edition load runs MG-6; release render runs all six; confirm reruns MG-1 and MG-2 and also consumes the render manifest. `evaluate_for_mode(..., mode='preview')` reports MG-2 as pending instead of blocking authoring preview, while MG-1 and MG-3 through MG-6 remain hard. QG-4 runs over the complete rendered preview text through the existing ban-list validator. Preview issuance of a save script or intent is never permitted.
 
 ### 14.2 Ban-List Validator (`src/core/ban_list_validator.py`)
 
