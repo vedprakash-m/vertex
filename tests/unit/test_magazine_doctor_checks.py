@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -681,3 +682,161 @@ def test_edition_id_collision_is_reported(
     collision = _report_check(report, "Magazine Edition IDs")
     assert collision.status == "fail"
     assert "acme_wins" in collision.detail
+
+
+def test_intent_check_reports_open_and_expired_operations(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    issue_root = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    (issue_root / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "schema_version": "2.0",
+                "record_type": "intent",
+                "intent_id": "intent-save-1",
+                "operation": "save",
+                "expires_at": (NOW - timedelta(hours=1)).isoformat(),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    check = _report_check(report, "Magazine Intents")
+    assert check.status == "fail"
+    assert "intent-save-1" in check.detail
+    assert "expired" in check.detail.casefold()
+
+
+def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    issue_root = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    excerpts = issue_root / "reply_excerpts.yaml"
+    packet = issue_root / "packets" / "owner.eml"
+    browser = issue_root / "browser" / "draft.json"
+    packet.parent.mkdir()
+    browser.parent.mkdir()
+    for path in (excerpts, packet, browser):
+        path.write_text("old\n", encoding="utf-8")
+    excerpt_time = (NOW - timedelta(days=15)).timestamp()
+    artifact_time = (NOW - timedelta(days=91)).timestamp()
+    os.utime(excerpts, (excerpt_time, excerpt_time))
+    os.utime(packet, (artifact_time, artifact_time))
+    os.utime(browser, (artifact_time, artifact_time))
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    check = _report_check(report, "Magazine Retention")
+    assert check.status == "warn"
+    assert "reply_excerpts.yaml" in check.detail
+    assert "owner.eml" in check.detail
+    assert "draft.json" in check.detail
+
+
+def test_intent_check_handles_open_closed_and_malformed_rows(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    issue_root = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    receipts = issue_root / "receipts.jsonl"
+    receipts.write_text(
+        json.dumps(
+            {
+                "record_type": "intent",
+                "intent_id": "intent-open",
+                "expires_at": (NOW + timedelta(hours=1)).isoformat(),
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    open_report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(open_report, "Magazine Intents").status == "warn"
+
+    with receipts.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "record_type": "observation",
+                    "intent_id": "intent-open",
+                    "outcome": "closed",
+                }
+            )
+            + "\n"
+        )
+    closed_report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(closed_report, "Magazine Intents").status == "ok"
+
+    receipts.write_text("[]\n", encoding="utf-8")
+    malformed_report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert _report_check(malformed_report, "Magazine Intents").status == "fail"
+
+
+def test_setup_and_retention_checks_report_clean_fixture(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+
+    assert _report_check(report, "Magazine Setup").status == "ok"
+    assert _report_check(report, "Magazine Retention").status == "ok"

@@ -290,6 +290,90 @@ def test_qg4_requires_full_rendered_text() -> None:
     assert "rendered text" in result.diagnostics[0]
 
 
+def test_preview_mode_marks_mg2_pending_without_weakening_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+    monkeypatch.setattr(gates, "packet_digest", lambda resolved, placement: "a" * 64)
+    monkeypatch.setattr(gates, "_find_qg4_violations", lambda context: ())
+    context = _context()
+
+    preview = gates.evaluate_for_mode(context, "preview")
+    release = gates.evaluate_for_mode(context, "release")
+
+    assert next(result for result in preview if result.gate_id == "MG-2").passed
+    assert any(
+        "pending" in diagnostic.casefold()
+        for diagnostic in next(
+            result for result in preview if result.gate_id == "MG-2"
+        ).diagnostics
+    )
+    assert not next(result for result in release if result.gate_id == "MG-2").passed
+
+
+def test_mg1_accepts_static_line_without_url_and_checks_all_registry_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issue = _issue()
+    issue.edition.static_lines = (
+        SimpleNamespace(
+            section="featured",
+            label="Share a win",
+            text="Send a note.",
+            url=None,
+        ),
+    )
+    monkeypatch.setattr(
+        gates,
+        "iter_text_spans",
+        lambda *_: iter((_span("External Person drafted this."),)),
+    )
+    context = replace(
+        _context(issue=issue),
+        registry_names=("External Person",),
+    )
+
+    result = evaluate_mg1(context)
+
+    assert any("registry display name" in diagnostic for diagnostic in result.diagnostics)
+    assert not any("static_lines" in diagnostic for diagnostic in result.diagnostics)
+
+
+def test_mg1_rejects_ado_source_outside_program_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _item(
+        facts=(
+            _fact(
+                label=SimpleNamespace(value="measured"),
+                sources=(
+                    ADOWorkItemRef(
+                        org="outside",
+                        project="elsewhere",
+                        work_item_id=17,
+                        revision=2,
+                    ),
+                ),
+            ),
+        ),
+    )
+    issue = _issue(resolved_items=(_resolved_item(item=item),))
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *_: iter(()))
+    result = evaluate_mg1(
+        replace(
+            _context(issue=issue),
+            ado_binding=("acme", "engineering"),
+        )
+    )
+
+    assert not result.passed
+    assert any(
+        "ADO source does not match the program binding"
+        in diagnostic
+        for diagnostic in result.diagnostics
+    )
+
+
 def test_synthetic_fixture_passes_all_gates() -> None:
     results = evaluate_all(_fixture_context())
     assert all(result.passed for result in results), results
