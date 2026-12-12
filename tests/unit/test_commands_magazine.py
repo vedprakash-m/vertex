@@ -237,19 +237,11 @@ def test_human_flow_wrapper_returns_core_result(
 def test_core_adapter_helpers_preserve_exact_contracts(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from src.core.magazine import lint, paths, receipts, status
+    from src.core.magazine import lint, paths, receipts
 
     lint_report = object()
-    issue_status = object()
-    next_action = object()
     receipt = object()
     monkeypatch.setattr(lint, "run_lint", lambda **kwargs: lint_report)
-    monkeypatch.setattr(
-        status, "issue_status", lambda **kwargs: issue_status
-    )
-    monkeypatch.setattr(
-        status, "next_action", lambda value: next_action
-    )
     monkeypatch.setattr(
         paths, "resolve_program_root", lambda root, value: root / value
     )
@@ -264,11 +256,6 @@ def test_core_adapter_helpers_preserve_exact_contracts(
         editorial_rules=object(),
         registry_names=(),
     ) is lint_report
-    assert magazine._issue_status(
-        program_root=tmp_path,
-        edition_id="acme_wins",
-        issue=1,
-    ) == (issue_status, next_action)
     monkeypatch.setattr(magazine, "PROGRAMS_ROOT", tmp_path)
     assert magazine._resolve_program_root("acme") == tmp_path / "acme"
     assert magazine._record_check(
@@ -607,23 +594,11 @@ def test_lint_reports_proposals_and_failing_gates(
 def test_status_routes_derived_action_without_writes(
     tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(magazine, "_resolve_program_root", lambda program: tmp_path)
-    status = SimpleNamespace(
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        trail=(
-            SimpleNamespace(
-                item_id="itm-local",
-                step="packet",
-                state="missing",
-                detail="No packet.",
-            ),
-        ),
-    )
-    action = SimpleNamespace(command="vertex magazine packets", reason="Packets are missing.")
+    calls: list[dict[str, object]] = []
     monkeypatch.setattr(
-        magazine, "_issue_status", lambda **kwargs: (status, action)
+        magazine.magazine_lifecycle,
+        "status_command",
+        lambda **kwargs: calls.append(kwargs),
     )
 
     result = runner.invoke(
@@ -636,12 +611,20 @@ def test_status_routes_derived_action_without_writes(
             "acme_wins",
             "--issue",
             "1",
+            "--json",
         ],
     )
 
     assert result.exit_code == 0, result.output
-    assert "packet [itm-local]: missing - No packet." in result.output
-    assert "Next: vertex magazine packets - Packets are missing." in result.output
+    assert calls == [
+        {
+            "program": "acme",
+            "edition": "acme_wins",
+            "issue": 1,
+            "intake": False,
+            "json_output": True,
+        }
+    ]
 
 
 def test_feedback_record_and_list_are_idempotent(

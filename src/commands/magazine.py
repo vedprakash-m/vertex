@@ -92,12 +92,34 @@ from src.core.operator_identity import capture_operator_identity
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
+from src.commands import (
+    magazine_authoring,
+    magazine_intake,
+    magazine_lifecycle,
+    magazine_reads,
+)
+from src.core.magazine import intake, lifecycle, reads, trend
+from src.core.magazine import status as magazine_status
+
 
 app = typer.Typer(help="Create and verify SharePoint newsletter issues.")
 item_app = typer.Typer(help="Create or revise an editorial item.")
 feedback_app = typer.Typer(help="Record and list newsletter feedback.")
+plan_app = typer.Typer(help="Create and revise magazine issue plans.")
 app.add_typer(item_app, name="item")
 app.add_typer(feedback_app, name="feedback")
+app.add_typer(plan_app, name="plan")
+_MAGAZINE_LANE_MODULES = (
+    magazine_authoring,
+    magazine_intake,
+    magazine_lifecycle,
+    magazine_reads,
+    intake,
+    lifecycle,
+    magazine_status,
+    reads,
+    trend,
+)
 
 
 def _process_is_tty() -> bool:
@@ -140,22 +162,6 @@ def _run_lint(
         editorial_rules=editorial_rules,
         registry_names=registry_names,
     )
-
-
-def _issue_status(
-    *,
-    program_root: Path,
-    edition_id: str,
-    issue: int,
-):
-    from src.core.magazine.status import issue_status, next_action
-
-    status = issue_status(
-        program_root=program_root,
-        edition_id=edition_id,
-        issue=issue,
-    )
-    return status, next_action(status)
 
 
 def _resolve_program_root(program_id: str) -> Path:
@@ -1003,20 +1009,46 @@ def lint_command(
 def status_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    issue: int = typer.Option(..., "--issue", min=1),
+    issue: int | None = typer.Option(None, "--issue", min=1),
+    intake: bool = typer.Option(
+        False,
+        "--intake",
+        help="Inspect the edition intake position.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Emit the lifecycle next action as JSON.",
+    ),
 ) -> None:
-    status, action = _issue_status(
-        program_root=_resolve_program_root(program.strip()),
-        edition_id=edition.strip(),
+    magazine_lifecycle.status_command(
+        program=program.strip(),
+        edition=edition.strip(),
         issue=issue,
+        intake=intake,
+        json_output=json_output,
     )
-    typer.echo(
-        f"{status.program_id}/{status.edition_id} issue {status.issue}"
+
+
+@plan_app.command("new")
+def plan_new_command(
+    program: str = typer.Option(..., "--program", help="Program id."),
+    edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
+    issue: int = typer.Option(..., "--issue", min=1),
+    issue_date: str = typer.Option(
+        ..., "--issue-date", help="Target publication date."
+    ),
+    publication: str = typer.Option("vertex", "--publication"),
+    intake: str = typer.Option("none", "--intake"),
+) -> None:
+    magazine_authoring.plan_new_command(
+        program,
+        edition,
+        issue,
+        date.fromisoformat(issue_date),
+        publication,
+        intake,
     )
-    for row in status.trail:
-        item = f" [{row.item_id}]" if row.item_id is not None else ""
-        typer.echo(f"{row.step}{item}: {row.state} - {row.detail}")
-    typer.echo(f"Next: {action.command} - {action.reason}")
 
 
 @app.command("approve")
