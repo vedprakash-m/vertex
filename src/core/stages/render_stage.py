@@ -9,6 +9,12 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from src.core.claim_tracker import load_open_claims, load_open_decision_asks
+from src.core.authored_ado_citations import (
+    augment_workstream_ado_citations,
+    build_authored_ado_citations,
+    collect_pinned_work_item_ids,
+    merge_citations,
+)
 from src.core.issue_projection import IssueProjection, build_issue_projection
 from src.core.archive_store import read_vitality_history
 from src.core.attribution_engine import build_inline_citations
@@ -287,6 +293,19 @@ class RenderStage:
                     else {}
                 ),
             )
+        pinned_item_ids = collect_pinned_work_item_ids(
+            gather_run_manifest=ctx.gather_run_manifest,
+            fact_snapshot=ctx.fact_snapshot,
+        )
+        pinned_items = {item.id: item for item in ctx.items if item.id in pinned_item_ids}
+        if pinned_items:
+            workstream_data = augment_workstream_ado_citations(
+                workstream_data,
+                ctx.render_workstream_blurbs,
+                organization=ctx.bundle.config.ado.organization,
+                project=ctx.bundle.config.ado.project,
+                pinned_items=pinned_items,
+            )
         narrative_warning_workstream_data = workstream_data
         if not support.is_continuity_layout(ctx.bundle) and ctx.bundle.chapter_contract is not None:
             narrative_warning_workstream_data = _build_dashboard_chapter_warning_workstreams(
@@ -537,6 +556,22 @@ class RenderStage:
             citation_items,
             ctx.evidence_by_item,
             ado_base_url=support.ado_item_base_url(ctx.bundle),
+        )
+        authored_exec_summary_citations = (
+            build_authored_ado_citations(
+                ctx.render_exec_summary_text,
+                organization=ctx.bundle.config.ado.organization,
+                project=ctx.bundle.config.ado.project,
+                pinned_items=pinned_items,
+                limit=5,
+            )
+            if pinned_items
+            else ()
+        )
+        exec_summary_citations = merge_citations(
+            authored_exec_summary_citations,
+            exec_summary_citations,
+            limit=5,
         )
 
         if ctx.offline_source_label is not None:
