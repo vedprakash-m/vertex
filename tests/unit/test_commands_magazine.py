@@ -203,6 +203,105 @@ def test_human_flow_wrapper_fails_closed_without_core_result(
         )
 
 
+@pytest.mark.parametrize(
+    ("wrapper", "core_name"),
+    [
+        (magazine._approve_save, "approve_save"),
+        (magazine._approve_release, "approve_release"),
+        (magazine._send_flow, "send_flow"),
+    ],
+)
+def test_human_flow_wrapper_returns_core_result(
+    tmp_path: Path,
+    monkeypatch,
+    wrapper,
+    core_name: str,
+) -> None:
+    from src.core.magazine import approval
+
+    expected = {"result": core_name}
+    monkeypatch.setattr(
+        approval, core_name, lambda *args, **kwargs: expected
+    )
+
+    assert wrapper(
+        tmp_path,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=lambda message: "yes",
+    ) is expected
+
+
+def test_core_adapter_helpers_preserve_exact_contracts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from src.core.magazine import lint, paths, receipts, status
+
+    lint_report = object()
+    issue_status = object()
+    next_action = object()
+    receipt = object()
+    monkeypatch.setattr(lint, "run_lint", lambda **kwargs: lint_report)
+    monkeypatch.setattr(
+        status, "issue_status", lambda **kwargs: issue_status
+    )
+    monkeypatch.setattr(
+        status, "next_action", lambda value: next_action
+    )
+    monkeypatch.setattr(
+        paths, "resolve_program_root", lambda root, value: root / value
+    )
+    monkeypatch.setattr(
+        receipts, "record_check", lambda *args, **kwargs: receipt
+    )
+
+    assert magazine._run_lint(
+        program_root=tmp_path,
+        edition_id="acme_wins",
+        issue=1,
+        editorial_rules=object(),
+        registry_names=(),
+    ) is lint_report
+    assert magazine._issue_status(
+        program_root=tmp_path,
+        edition_id="acme_wins",
+        issue=1,
+    ) == (issue_status, next_action)
+    monkeypatch.setattr(magazine, "PROGRAMS_ROOT", tmp_path)
+    assert magazine._resolve_program_root("acme") == tmp_path / "acme"
+    assert magazine._record_check(
+        tmp_path / "receipts.jsonl",
+        {},
+        expected_page=object(),
+        expected_projection=object(),
+        render_digest="a" * 64,
+        recorded=object(),
+    ) is receipt
+
+
+def test_registry_names_and_ado_binding_are_explicit(tmp_path: Path) -> None:
+    issue = SimpleNamespace(
+        registry_slice={
+            "one": SimpleNamespace(display_name="Person B"),
+            "two": SimpleNamespace(display_name="Person A"),
+            "duplicate": SimpleNamespace(display_name="Person B"),
+            "empty": SimpleNamespace(display_name=""),
+        }
+    )
+
+    assert magazine._registry_names(issue) == ("Person A", "Person B")
+    assert magazine._program_ado_binding(tmp_path) is None
+    (tmp_path / "program.yaml").write_text("ado: invalid\n", encoding="utf-8")
+    assert magazine._program_ado_binding(tmp_path) is None
+    (tmp_path / "program.yaml").write_text(
+        "ado:\n  organization: org\n  project: project\n",
+        encoding="utf-8",
+    )
+    assert magazine._program_ado_binding(tmp_path) == ("org", "project")
+
+
 def test_render_preview_writes_only_styled_preview(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -267,6 +366,26 @@ def test_render_preview_writes_only_styled_preview(
             b"<html>preview</html>",
         )
     ]
+
+
+def test_render_rejects_check_and_preview_together() -> None:
+    result = runner.invoke(
+        app,
+        [
+            "render",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--check",
+            "--preview",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "mutually exclusive" in result.output
 
 
 def test_render_preview_delays_qg4_until_html_exists(monkeypatch) -> None:
@@ -429,6 +548,60 @@ def test_lint_routes_offline_state_to_core(
     assert captured["program_root"] == tmp_path
     assert captured["registry_names"] == ("Person A", "Person B")
     assert captured["editorial_rules"] == "rules"
+
+
+def test_lint_reports_proposals_and_failing_gates(
+    tmp_path: Path, monkeypatch
+) -> None:
+    resolved = SimpleNamespace(registry_slice={})
+    monkeypatch.setattr(magazine, "_resolve_program_root", lambda program: tmp_path)
+    monkeypatch.setattr(
+        magazine, "_resolved_issue", lambda *args: (None, None, resolved)
+    )
+    monkeypatch.setattr(
+        magazine, "load_program_editorial_rules", lambda *args, **kwargs: "rules"
+    )
+    monkeypatch.setattr(magazine, "acquire_lease", lambda *args, **kwargs: "lease")
+    monkeypatch.setattr(magazine, "release_lease", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        magazine,
+        "_run_lint",
+        lambda **kwargs: SimpleNamespace(
+            gate_results=(
+                SimpleNamespace(
+                    gate_id="MG-1",
+                    passed=False,
+                    diagnostics=("Use a source.",),
+                ),
+            ),
+            proposals=(
+                SimpleNamespace(
+                    path="items.itm.featured.summary",
+                    reason="Add evidence.",
+                    original="Claim",
+                    replacement="Sourced claim",
+                ),
+            ),
+            proposals_path=tmp_path / "proposals.yaml",
+        ),
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "lint",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "items.itm.featured.summary: Add evidence." in result.output
+    assert "MG-1: Use a source." in result.output
 
 
 def test_status_routes_derived_action_without_writes(
