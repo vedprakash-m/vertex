@@ -416,7 +416,7 @@ class AgencyBridge:
                         "ask_workiq:cli_only_mcp_circuit_open"
                     )
             result = self._run(
-                [executable, "ask", "--question", question, "--json", "--no-streaming"],
+                self._workiq_cli_command(executable, question),
                 timeout=resolved_timeout,
             )
             return WorkIQCommandResult(
@@ -644,6 +644,32 @@ class AgencyBridge:
         if candidates:
             return str(candidates[0])
         raise FileNotFoundError("Unable to locate workiq.exe")
+
+    def _workiq_cli_command(self, executable: str, question: str) -> list[str]:
+        prefix = [executable]
+        if os.name == "nt" and Path(executable).suffix.casefold() in {".bat", ".cmd"}:
+            wrapper_dir = Path(executable).resolve().parent
+            entrypoint = (
+                wrapper_dir
+                / "node_modules"
+                / "@microsoft"
+                / "workiq"
+                / "bin"
+                / "workiq.js"
+            )
+            if entrypoint.is_file():
+                local_node = wrapper_dir / "node.exe"
+                node = str(local_node) if local_node.is_file() else shutil.which("node")
+                if node:
+                    prefix = [str(node), str(entrypoint)]
+        return [
+            *prefix,
+            "ask",
+            "--question",
+            question,
+            "--json",
+            "--no-streaming",
+        ]
 
     def _workiq_cli_available(self) -> bool:
         try:
