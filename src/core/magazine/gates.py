@@ -32,10 +32,17 @@ class GateContext:
     editorial_rules: EditorialRules
     stage: GateStage
     rendered_text: str | None = None
+    registry_names: tuple[str, ...] = ()
+    ado_binding: tuple[str, str] | None = None
 
     def __post_init__(self) -> None:
         if self.stage not in {"load", "render", "confirm"}:
             raise ValueError("stage must be load, render or confirm.")
+        if self.ado_binding is not None and (
+            len(self.ado_binding) != 2
+            or not all(isinstance(value, str) and value.strip() for value in self.ado_binding)
+        ):
+            raise ValueError("ado_binding must contain organization and project.")
 
 
 def evaluate_mg1(context: GateContext) -> GateResult:
@@ -43,12 +50,19 @@ def evaluate_mg1(context: GateContext) -> GateResult:
         return _pass("MG-1", "MG-1 applies at render and confirm.")
     diagnostics: list[str] = []
     group_ids = {str(group.id) for group in context.issue.edition.groups}
-    display_names = tuple(
-        _strip_name_qualifier(person.display_name)
-        for person in context.issue.registry_slice.values()
-        if isinstance(getattr(person, "display_name", None), str)
-        and person.display_name.strip()
-    )
+    display_names = tuple(dict.fromkeys((
+        *(
+            _strip_name_qualifier(person.display_name)
+            for person in context.issue.registry_slice.values()
+            if isinstance(getattr(person, "display_name", None), str)
+            and person.display_name.strip()
+        ),
+        *(
+            _strip_name_qualifier(name)
+            for name in context.registry_names
+            if isinstance(name, str) and name.strip()
+        ),
+    )))
     resolved_by_id = {resolved.item.id for resolved in context.issue.items}
     for group_id, item_id in getattr(context.issue.plan, "about_latest", {}).items():
         if group_id not in group_ids:
@@ -92,6 +106,18 @@ def evaluate_mg1(context: GateContext) -> GateResult:
                     or source.revision <= 0
                 ):
                     diagnostics.append(f"{item.id}.{fact.id}: ADO source revision is required.")
+                if (
+                    isinstance(source, ADOWorkItemRef)
+                    and context.ado_binding is not None
+                    and (
+                        source.org.casefold(),
+                        source.project.casefold(),
+                    )
+                    != tuple(value.casefold() for value in context.ado_binding)
+                ):
+                    diagnostics.append(
+                        f"{item.id}.{fact.id}: ADO source does not match the program binding."
+                    )
             source_types = tuple(type(source) for source in fact.sources)
             label = _enum_value(fact.label)
             if label == "measured" and source_types and not any(
@@ -109,7 +135,12 @@ def evaluate_mg1(context: GateContext) -> GateResult:
                 _check_url(fact.cite_url, f"{item.id}.{fact.id}.cite_url", diagnostics)
 
     for static_line in context.issue.edition.static_lines:
-        _check_authored_link(static_line, f"static_lines.{static_line.section}", diagnostics)
+        if static_line.url is not None:
+            _check_url(
+                static_line.url,
+                f"static_lines.{static_line.section}.url",
+                diagnostics,
+            )
     for group in context.issue.edition.groups:
         _check_authored_link(group.link, f"groups.{group.id}.link", diagnostics)
     banner = getattr(getattr(context.issue.edition, "page", None), "banner", None)
@@ -316,6 +347,28 @@ def evaluate_for_mode(
     mode: GateMode = "release",
 ) -> tuple[GateResult, ...]:
     """Evaluate gates for release or authoring preview."""
+    if mode not in {"release", "preview"}:
+        raise ValueError("mode must be release or preview.")
+    results = evaluate_all(context)
+    if mode == "release":
+        return results
+    pending = []
+    for result in results:
+        if result.gate_id != "MG-2":
+            pending.append(result)
+            continue
+        diagnostics = (
+            *result.diagnostics,
+            "MG-2 is pending in preview mode; current owner attestations are required before approval.",
+        )
+        pending.append(
+            GateResult(
+                gate_id="MG-2",
+                passed=True,
+                diagnostics=tuple(dict.fromkeys(diagnostics)),
+            )
+        )
+    return tuple(pending)
 
 
 def _evaluate_qg4(context: GateContext) -> GateResult:
