@@ -5904,6 +5904,10 @@ Create and verify SharePoint newsletter issues.
 |---|---|
 | `packets` |  |
 | `attest` |  |
+| `lint` |  |
+| `status` |  |
+| `approve` |  |
+| `send` |  |
 | `render` |  |
 | `record` |  |
 | `confirm` |  |
@@ -5937,6 +5941,55 @@ Create and verify SharePoint newsletter issues.
 | --verdict TEXT | text | Yes |  | yes, no, or edit. |
 | --note TEXT | text | Yes |  | How and when the owner replied. |
 
+#### `vertex magazine lint`
+
+**Usage:** `vertex magazine lint [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+
+#### `vertex magazine status`
+
+**Usage:** `vertex magazine status [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+
+#### `vertex magazine approve`
+
+**Usage:** `vertex magazine approve [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --stage [save\|release] | choice | Yes |  | Approval stage. |
+
+#### `vertex magazine send`
+
+**Usage:** `vertex magazine send [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+
 #### `vertex magazine render`
 
 **Usage:** `vertex magazine render [OPTIONS]`
@@ -5949,6 +6002,7 @@ Create and verify SharePoint newsletter issues.
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --check | boolean | No | False | Evaluate without writing. |
+| --preview | boolean | No | False | Write a styled preview without issuing scripts or intents. |
 
 #### `vertex magazine record`
 
@@ -5962,14 +6016,13 @@ Create and verify SharePoint newsletter issues.
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --pin | boolean | No | False |  |
 | --draft | boolean | No | False |  |
+| --check | boolean | No | False |  |
 | --publish | boolean | No | False |  |
-| --sent TEXT | text | No |  |  |
 | --metrics | boolean | No | False |  |
 | --issue INTEGER RANGE | integer range | No |  |  |
 | --item-id TEXT | text | No |  |  |
 | --file-name TEXT | text | No |  |  |
 | --readback FILE | file | No |  |  |
-| --active-minutes INTEGER RANGE | integer range | No |  |  |
 
 #### `vertex magazine confirm`
 

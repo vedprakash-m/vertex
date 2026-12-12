@@ -1787,30 +1787,6 @@ _R1_ZERO_IMPORTER_SRC_BASELINE = frozenset(
         "src/m365/local_kb_reader.py",
         "src/m365/teams_webhook_client.py",
     }
-    # C-11: N1 reserves the full magazine kernel for its owning lanes; these
-    # temporary entries are removed when NE wires the magazine CLI.
-    | frozenset(
-        {
-            "src/core/magazine/__init__.py",
-            "src/core/magazine/models.py",
-            "src/core/magazine/store.py",
-            "src/core/magazine/traversal.py",
-            "src/core/magazine/digest.py",
-            "src/core/magazine/packets.py",
-            "src/core/magazine/gates.py",
-            "src/core/magazine/lint.py",
-            "src/core/magazine/paths.py",
-            "src/core/magazine/primitives.py",
-            "src/core/magazine/renderer.py",
-            "src/core/magazine/normalize.py",
-            "src/core/magazine/receipts.py",
-            "src/core/magazine/bundle.py",
-            "src/core/magazine/archive.py",
-            "src/core/magazine/status.py",
-            "src/core/magazine/approval.py",
-            "src/core/magazine/replies.py",
-        }
-    )
 )
 
 
