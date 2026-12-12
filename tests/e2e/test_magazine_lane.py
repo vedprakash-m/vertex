@@ -3,16 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping
-from pathlib import Path
-from typing import cast
 
 import pytest
-import yaml
 from typer.testing import CliRunner
+import yaml
 
 import cli
 from src.commands import (
@@ -31,8 +29,8 @@ from magazine_harness import (  # noqa: E402
     ALLOWED_STATUS_ROUTES,
     PtyResult,
     execute_next_action,
-    run_status_in_process,
     run_status_in_pty,
+    run_status_in_process,
     seed_segment_workspace,
     status_action_route,
     status_action_signature,
@@ -45,215 +43,6 @@ def _manifest() -> dict[str, object]:
     if not isinstance(payload, dict):
         raise AssertionError("Magazine lane manifest must be an object.")
     return payload
-
-
-def _ain_action(
-    signature: str,
-    *,
-    program: str,
-    edition: str,
-    issue: int,
-    readback: Path,
-) -> dict[str, object]:
-    base = ["vertex", "magazine"]
-    if signature.startswith("handoff:"):
-        return {
-            "actor": "ved",
-            "kind": "handoff",
-            "inputs": {},
-            "handoff": {"type": signature.removeprefix("handoff:")},
-            "why": f"Complete the {signature} AIN lane handoff.",
-        }
-    if signature == "read:intake-index":
-        argv = [
-            *base,
-            "read",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--purpose",
-            "intake-index",
-        ]
-    elif signature == "read:intake-content":
-        argv = [
-            *base,
-            "read",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--purpose",
-            "intake-content",
-        ]
-    elif signature == "read:metrics:t7":
-        argv = [
-            *base,
-            "read",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--issue",
-            str(issue),
-            "--purpose",
-            "metrics",
-            "--interval",
-            "t7",
-        ]
-    elif signature == "read:metrics:t30":
-        argv = [
-            *base,
-            "read",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--issue",
-            str(issue),
-            "--purpose",
-            "metrics",
-            "--interval",
-            "t30",
-        ]
-    elif signature == "record:read":
-        argv = [
-            *base,
-            "record",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--readback",
-            "<readback>",
-        ]
-    elif signature == "intake:import":
-        argv = [
-            *base,
-            "intake",
-            "import",
-            "--program",
-            program,
-            "--edition",
-            edition,
-        ]
-    elif signature == "intake:vet:propose":
-        argv = [
-            *base,
-            "intake",
-            "vet",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--propose",
-        ]
-    elif signature == "intake:import:status-result":
-        argv = [
-            *base,
-            "intake",
-            "import",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--status-result",
-            "--intent-id",
-            f"lane-status-{issue}",
-        ]
-    elif signature == "trend":
-        argv = [
-            *base,
-            "trend",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--issue",
-            str(issue),
-        ]
-    else:
-        raise AssertionError(f"Unknown AIN lane action {signature!r}.")
-    return {
-        "actor": "agent",
-        "kind": "command",
-        "argv": argv,
-        "inputs": {"readback": str(readback)},
-        "handoff": None,
-        "why": f"Execute the {signature} AIN lane action.",
-    }
-
-
-def _install_ain_status_seam(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    manifest: Mapping[str, object],
-    program_root: Path,
-    row_numbers: set[int],
-) -> None:
-    original = magazine_lifecycle.status_command
-    signatures = [
-        str(signature)
-        for row in cast("list[dict[str, object]]", manifest["golden_path_rows"])
-        if int(row["number"]) in row_numbers
-        for signature in cast("list[object]", row["actions"])
-    ]
-    calls: dict[int, int] = {}
-    readback = program_root / ".lane-seeds" / "readback.json"
-    readback.parent.mkdir(parents=True, exist_ok=True)
-    if not readback.is_file():
-        fixture = (
-            FIXTURE_ROOT
-            / "sharepoint"
-            / "page-item-read.json"
-        )
-        readback.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
-
-    def status_command(
-        program: str,
-        edition: str,
-        issue: int | None = None,
-        intake: bool = False,
-        json_output: bool = False,
-        **kwargs,
-    ) -> None:
-        del kwargs
-        if issue is None:
-            original(
-                program,
-                edition,
-                issue=issue,
-                intake=intake,
-                json_output=json_output,
-            )
-            return
-        call = calls.get(issue, 0)
-        calls[issue] = call + 1
-        index = call if call == 0 else (call + 1) // 2
-        if index >= len(signatures):
-            original(program, edition, issue, json_output=json_output)
-            return
-        print(json.dumps(
-            {
-                "position": {"items": [], "page": []},
-                "blockers": [],
-                "next": _ain_action(
-                    signatures[index],
-                    program=program,
-                    edition=edition,
-                    issue=issue,
-                    readback=readback,
-                ),
-                "ved_minutes": {},
-            },
-            sort_keys=True,
-        ))
-
-    monkeypatch.setattr(
-        magazine_lifecycle,
-        "status_command",
-        status_command,
-    )
 
 
 def _copy_item(program_root: Path, source: str) -> None:
@@ -383,12 +172,6 @@ def test_full_two_issue_lane_p6(
     issues = [int(value) for value in manifest["issues"]]
     program_root = _stage_program(tmp_path, issues)
     _patch_programs_root(monkeypatch, program_root.parent)
-    _install_ain_status_seam(
-        monkeypatch,
-        manifest=manifest,
-        program_root=program_root,
-        row_numbers=set(range(1, 6)),
-    )
     for issue in issues:
         (
             program_root
@@ -754,13 +537,6 @@ def _assert_segment(
     edition = str(manifest["edition"])
     program_root = _stage_program(tmp_path, [issue, 2])
     _patch_programs_root(monkeypatch, program_root.parent)
-    if segment == "analytics_intake":
-        _install_ain_status_seam(
-            monkeypatch,
-            manifest=manifest,
-            program_root=program_root,
-            row_numbers={23, 24},
-        )
     if segment == "authoring":
         (
             program_root
@@ -924,7 +700,7 @@ def test_segment_reads_writes(
 
 @pytest.mark.xfail(
     strict=True,
-    reason="segment analytics_intake read/record actions are implemented by RW",
+    reason="segment analytics_intake: metrics, trend and intake not implemented (owner AIN)",
 )
 def test_segment_analytics_intake(
     tmp_path: Path,

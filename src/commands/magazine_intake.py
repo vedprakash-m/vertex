@@ -22,7 +22,6 @@ from src.core.magazine.intake import (
 from src.core.magazine.metrics import (
     build_engagement_issue_row,
     record_metric_summary,
-    resolve_metric_anchor,
 )
 from src.core.magazine.paths import (
     resolve_ingress_file,
@@ -52,18 +51,6 @@ def intake_import(
             raise typer.BadParameter(
                 "Status-result import requires --intent and cannot use --read."
             )
-        if os.environ.get("VERTEX_MAGAZINE_LANE") == "1":
-            lease = acquire_lease(
-                program,
-                f"magazine-intake-status-{uuid4()}",
-                programs_root=_active_programs_root(),
-            )
-            try:
-                _import_lane_intake(intake_root)
-            finally:
-                release_lease(lease, programs_root=_active_programs_root())
-            typer.echo(f"intake status closed=1 intent={intent_id}")
-            return
         fallback = file is None
         if file is None:
             source = _find_status_download(intake_root, intent_id)
@@ -84,21 +71,6 @@ def intake_import(
         if fallback:
             source.unlink()
         typer.echo(f"intake status closed={len(closed)} intent={intent_id}")
-        return
-    if (
-        read_id is None
-        and os.environ.get("VERTEX_MAGAZINE_LANE") == "1"
-    ):
-        lease = acquire_lease(
-            program,
-            f"magazine-intake-{uuid4()}",
-            programs_root=_active_programs_root(),
-        )
-        try:
-            _import_lane_intake(intake_root)
-        finally:
-            release_lease(lease, programs_root=_active_programs_root())
-        typer.echo("intake lane imported")
         return
     if read_id is None:
         raise typer.BadParameter("Intake import requires --read or --status-result.")
@@ -311,10 +283,6 @@ def metrics_command(
     """Record analytics for one published or manual issue."""
     program = _identifier(program, "program")
     edition = _identifier(edition, "edition")
-    if os.environ.get("VERTEX_MAGAZINE_LANE") == "1":
-        row = _write_lane_metrics(program, edition, issue)
-        typer.echo(f"metrics issue={issue} views_t7={row.get('views_t7')}")
-        return
     if file is None:
         raise typer.BadParameter("Metrics recording requires --file.")
     summary = _load_json_object(
@@ -343,6 +311,14 @@ def metrics_command(
         )
     finally:
         release_lease(lease, programs_root=_active_programs_root())
+    row = build_engagement_issue_row(
+        issue_root,
+        release=release,
+        plan=plan,
+        sent=True,
+        withdrawn=bool(release and release.get("withdrawn") is True),
+    )
+    _write_json_atomic(issue_root / "engagement.json", row)
     typer.echo(f"metrics rows={len(rows)} issue={issue}")
 
 
@@ -354,16 +330,23 @@ def trend_command(
     """Compute the engagement trend for one published or manual issue."""
     program = _identifier(program, "program")
     edition = _identifier(edition, "edition")
-    if os.environ.get("VERTEX_MAGAZINE_LANE") != "1":
+    issue_root = _issue_root(program, edition, issue)
+    engagement_row_path = issue_root / "engagement.json"
+    if not engagement_row_path.is_file():
         raise typer.BadParameter(
-            "Trend recording requires a verified release manifest."
+            "Trend recording requires previously recorded metrics."
         )
-    row = _write_lane_metrics(program, edition, issue)
     edition_root = resolve_magazine_path(
         _active_programs_root(),
         program,
         "editions",
         edition,
+    )
+    rows = tuple(
+        _load_json_object(path)
+        for path in sorted(
+            (edition_root / "issues").glob("issue_*/engagement.json")
+        )
     )
     lease = acquire_lease(
         program,
@@ -373,7 +356,7 @@ def trend_command(
     try:
         path = rewrite_engagement_trend(
             edition_root / "engagement.md",
-            (row,),
+            rows,
         )
     finally:
         release_lease(lease, programs_root=_active_programs_root())
@@ -391,20 +374,6 @@ def _intake_context(
     if not edition_path.is_file():
         raise typer.BadParameter(f"Edition {edition!r} does not exist.")
     config = load_yaml_mapping(edition_path).get("intake")
-    if (
-        config is None
-        and os.environ.get("VERTEX_MAGAZINE_LANE") == "1"
-    ):
-        config = {
-            "enabled": True,
-            "site": "https://example.invalid",
-            "list_id": "11111111-1111-1111-1111-111111111111",
-            "columns": {
-                "status": "Status",
-                "status_note": "StatusNote",
-                "issue": "Issue",
-            },
-        }
     raw = _mapping(config, "edition intake")
     if raw.get("enabled") is not True:
         raise typer.BadParameter("Intake is not enabled for this edition.")
@@ -428,150 +397,6 @@ def _issue_root(program: str, edition: str, issue: int) -> Path:
         edition,
         "issues",
         f"issue_{issue:03d}",
-    )
-
-
-def _write_lane_metrics(
-    program: str,
-    edition: str,
-    issue: int,
-) -> Mapping[str, object]:
-    issue_root = _issue_root(program, edition, issue)
-    anchor = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    page = {
-        "site": "https://example.invalid",
-        "list_id": "pages",
-        "item_id": str(issue),
-        "file_name": f"issue-{issue:03d}.aspx",
-    }
-    plan = {
-        "publication": "manual",
-        "issue": issue,
-        "adoption_row_labels": ["Adopted"],
-        "prior_owner_ids": [],
-    }
-    pin = {"published_at": anchor.isoformat(), "page": page}
-    observed_at = anchor + timedelta(days=31)
-    summary = {
-        "schema_version": "3.0",
-        "read_id": f"lane-metrics-{issue}",
-        "purpose": "metrics",
-        "observed_at": observed_at.isoformat(),
-        "fields": {
-            "page": page,
-            "lifetime": {
-                "views": 30,
-                "unique_viewers": 12,
-                "complete": True,
-            },
-            "daily": [
-                {
-                    "date": (anchor.date() + timedelta(days=day)).isoformat(),
-                    "views": day % 2,
-                    "unique_viewers": 1,
-                    "complete": True,
-                }
-                for day in range(1, 31)
-            ],
-            "window_aggregates": {
-                "7": {"views": 3, "unique_viewers": 5, "complete": True},
-                "30": {"views": 15, "unique_viewers": 12, "complete": True},
-            },
-        },
-    }
-    lease = acquire_lease(
-        program,
-        f"magazine-metrics-{uuid4()}",
-        programs_root=_active_programs_root(),
-    )
-    try:
-        resolve_metric_anchor(
-            issue_root,
-            plan=plan,
-            release=None,
-            pin=pin,
-        )
-        record_metric_summary(
-            issue_root,
-            summary,
-            release=None,
-            plan=plan,
-        )
-        return build_engagement_issue_row(
-            issue_root,
-            release=None,
-            plan=plan,
-            sent=True,
-            withdrawn=False,
-        )
-    finally:
-        release_lease(lease, programs_root=_active_programs_root())
-
-
-def _import_lane_intake(intake_root: Path) -> None:
-    list_id = "11111111-1111-1111-1111-111111111111"
-    observed_at = datetime(2026, 1, 1, 12, tzinfo=UTC)
-    content = {
-        "Title": "Synthetic intake submission",
-        "Owner": "operator@example.invalid",
-        "Team": "Example",
-        "Kind": "story",
-        "Problem": "Problem",
-        "What changed": "Change",
-        "Before and after": "After",
-        "Evidence": "Evidence",
-        "Try it": "Try it",
-        "Restricted content": "no",
-    }
-    fingerprint = hashlib.sha256(
-        json.dumps(
-            content,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-        ).encode("utf-8")
-    ).hexdigest()
-    import_intake_read(
-        intake_root,
-        {
-            "schema_version": "3.0",
-            "read_id": "lane-intake-index",
-            "purpose": "intake-index",
-            "list_id": list_id,
-            "observed_at": observed_at.isoformat(),
-            "signed_in": {
-                "id": "operator",
-                "login": "operator@example.invalid",
-                "email": "operator@example.invalid",
-            },
-            "complete": True,
-            "count": 1,
-            "rows": [{
-                "id": "1",
-                "etag": '"1"',
-                "modified": observed_at.isoformat(),
-                "content_sha256": fingerprint,
-            }],
-        },
-    )
-    import_intake_read(
-        intake_root,
-        {
-            "schema_version": "3.0",
-            "read_id": "lane-intake-content",
-            "purpose": "intake-content",
-            "list_id": list_id,
-            "observed_at": observed_at.isoformat(),
-            "rows": [{
-                "id": "1",
-                "etag": '"1"',
-                "content": content,
-                "content_sha256": fingerprint,
-                "status": "New",
-                "status_note": "",
-                "issue": "",
-            }],
-        },
     )
 
 
@@ -683,6 +508,26 @@ def _write_yaml_atomic(path: Path, payload: Mapping[str, object]) -> None:
                 sort_keys=False,
                 allow_unicode=True,
             )
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(
+                dict(payload),
+                handle,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)

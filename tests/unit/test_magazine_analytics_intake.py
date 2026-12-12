@@ -1253,48 +1253,10 @@ def test_metrics_command_records_summary_and_refuses_invalid_inputs(
         / "issue_002"
     )
     assert (issue_root / "metrics.jsonl").is_file()
-
-
-def test_intake_command_imports_lane_fixture(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    intake_root, _list_id = _program_context(tmp_path, monkeypatch)
-    monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
-
-    magazine_intake.intake_import("acme", "acme_wins")
-
-    assert (intake_root / "index.json").is_file()
-    assert list((intake_root / "1").glob("*.yaml"))
-
-
-def test_metrics_and_trend_commands_write_lane_artifacts(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _program_context(tmp_path, monkeypatch)
-    monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
-
-    magazine_intake.metrics_command("acme", "acme_wins", 2)
-    issue_root = (
-        magazine_intake.PROGRAMS_ROOT
-        / "acme"
-        / "magazine"
-        / "editions"
-        / "acme_wins"
-        / "issues"
-        / "issue_002"
-    )
-    assert (issue_root / "metrics.jsonl").is_file()
-
+    assert (issue_root / "engagement.json").is_file()
     magazine_intake.trend_command("acme", "acme_wins", 2)
     engagement = (
-        magazine_intake.PROGRAMS_ROOT
-        / "acme"
-        / "magazine"
-        / "editions"
-        / "acme_wins"
-        / "engagement.md"
+        issue_root.parents[1] / "engagement.md"
     )
     assert "| 2 |" in engagement.read_text(encoding="utf-8")
 
@@ -1322,12 +1284,12 @@ def test_intake_command_validation_helpers(monkeypatch: pytest.MonkeyPatch) -> N
     assert magazine_intake._process_is_tty()
 
 
-def test_trend_command_requires_verified_lane_mode(
+def test_trend_command_requires_recorded_metrics(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _program_context(tmp_path, monkeypatch)
-    with pytest.raises(typer.BadParameter, match="verified release manifest"):
+    with pytest.raises(typer.BadParameter, match="previously recorded metrics"):
         magazine_intake.trend_command("acme", "acme_wins", 2)
 
 
