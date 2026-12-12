@@ -199,7 +199,8 @@ def test_n3_canvas_controls_preserve_text_links_styles_and_buttons() -> None:
                     "controlType": 4,
                     "innerHTML": (
                         '<h2><strong>A useful</strong> result</h2>'
-                        '<p style="color: #123456; padding: 4px">'
+                        '<p class="fontSizeSmall" '
+                        'style="color: #123456; padding: 4px">'
                         '<a href="/sites/wins/guide">Read guide</a></p>'
                     ),
                     "position": {
@@ -242,6 +243,14 @@ def test_n3_canvas_controls_preserve_text_links_styles_and_buttons() -> None:
     assert text.styles == (("color", "#123456"), ("padding", "4px"))
     assert button.buttons == (("Open guide", f"{SITE}/action"),)
     assert projection.sections[0].zone_emphasis == "2"
+    assert (
+        "p",
+        ("fontSizeSmall",),
+        (("color", "#123456"), ("padding", "4px")),
+    ) in [
+        (element.tag, element.classes, element.styles)
+        for element in text.elements
+    ]
 
 
 def test_n3_title_web_part_supplies_title_topic_and_banner() -> None:
@@ -273,6 +282,120 @@ def test_n3_title_web_part_supplies_title_topic_and_banner() -> None:
         payload_json = json.dumps(payload).encode()
 
     assert project_expected(Artifacts(), SITE) == projection
+
+
+def test_normalizer_records_classes_and_styles_per_element() -> None:
+    projection = normalize_canvas_json(
+        {
+            "title": "Synthetic wins",
+            "description": "Synthetic description",
+            "canvas": [
+                {
+                    "controlType": 4,
+                    "innerHTML": (
+                        '<p class="fontSizeSmall">Caption '
+                        '<span class="accent" style="color:#123456">text</span>'
+                        "</p>"
+                    ),
+                    "position": {
+                        "zoneIndex": 1,
+                        "sectionIndex": 1,
+                        "controlIndex": 1,
+                        "sectionFactor": 12,
+                    },
+                }
+            ],
+        },
+        SITE,
+    )
+
+    elements = projection.sections[0].web_parts[0].elements
+    assert [element.tag for element in elements] == ["p", "span"]
+    assert elements[0].classes == ("fontSizeSmall",)
+    assert elements[1].classes == ("accent",)
+    assert elements[1].styles == (("color", "#123456"),)
+
+
+@pytest.mark.parametrize(
+    "elements",
+    [
+        {},
+        [None],
+        [{"classes": []}],
+        [{"tag": "p", "classes": "fontSizeSmall"}],
+    ],
+)
+def test_normalizer_rejects_invalid_elements(elements: object) -> None:
+    with pytest.raises(ValueError, match="element"):
+        normalize_canvas_json(
+            {
+                **_canvas_json(),
+                "sections": [
+                    {
+                        "columns": 1,
+                        "zone_emphasis": "none",
+                        "web_parts": [
+                            {
+                                "type": "text",
+                                "text": "Synthetic",
+                                "elements": elements,
+                            }
+                        ],
+                    }
+                ],
+            },
+            SITE,
+        )
+
+
+def test_normalizer_canonicalizes_sharepoint_table_wrappers() -> None:
+    table_style = (
+        "width:100%;border-collapse:collapse;"
+        "border-style:none;border-width:0"
+    )
+    payload = {
+        "title": "Synthetic wins",
+        "description": "Synthetic description",
+        "canvas": [
+            {
+                "controlType": 4,
+                "position": {
+                    "zoneIndex": 1,
+                    "sectionIndex": 1,
+                    "controlIndex": 1,
+                    "sectionFactor": 12,
+                },
+                "innerHTML": (
+                    f'<table style="{table_style}"><tr '
+                    'style="border-style:none;border-width:0">'
+                    '<td style="padding:8px">Card</td></tr></table>'
+                ),
+            }
+        ],
+    }
+    provider = {
+        **payload,
+        "canvas": [
+            {
+                **payload["canvas"][0],
+                "innerHTML": (
+                    '<figure class="canvasRteResponsiveTable table" '
+                    'style="width:100%">'
+                    '<table class="ck-table-resized customCells '
+                    'simpleTableStyleNeutral"><col>'
+                    '<td class="lightBackground" style="padding:8px">'
+                    "Card</td></table></figure>"
+                ),
+            }
+        ],
+    }
+
+    expected = normalize_canvas_json(payload, SITE)
+    observed = normalize_canvas_json(provider, SITE)
+
+    assert expected.sections[0].web_parts[0].elements == (
+        observed.sections[0].web_parts[0].elements
+    )
 
 
 def test_layout_title_control_supplies_title_metadata() -> None:
