@@ -47,20 +47,17 @@ ALLOWED_STATUS_ROUTES = frozenset(
 )
 
 
-def run_status_in_process(
-    runner,
-    argv: Sequence[str],
-    *,
-    env: Mapping[str, str] | None = None,
-) -> dict[str, object]:
+def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
     from cli import app
 
     values = list(argv)
     if values and values[0] != "magazine":
         values.insert(0, "magazine")
-    result = runner.invoke(app, args=values, env=dict(env) if env else None)
+    result = runner.invoke(app, values)
     if result.exit_code != 0:
-        raise AssertionError(f"{result.output}\n{result.exception!r}")
+        raise AssertionError(
+            result.output or repr(result.exception)
+        )
     return parse_status_payload(result.output)
 
 

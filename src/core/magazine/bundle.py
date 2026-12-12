@@ -105,8 +105,6 @@ def issue_save_bundle(
     blocked = {
         "intent_id": "",
         "operation": "blocked",
-        "login": "",
-        "os_principal": "",
         "principal": "",
         "created_at": "",
         "expires_at": "",
@@ -164,17 +162,12 @@ def issue_save_script(
     serialized = {
         "intent_id": intent.intent_id,
         "operation": intent.operation.value,
-        "login": getattr(intent, "login", intent.principal),
-        "os_principal": getattr(intent, "os_principal", intent.principal),
         "principal": intent.principal,
         "created_at": intent.created_at.isoformat(),
         "expires_at": intent.expires_at.isoformat(),
         "pin_epoch": intent.pin_epoch,
         "expected_version": intent.expected_version,
         "layout_fingerprint": intent.layout_fingerprint,
-        "layout_hash": intent.layout_fingerprint,
-        "field_hashes": getattr(intent, "field_hashes", {}),
-        "pinned_user_id": getattr(intent, "pinned_user_id", None),
         "payload_fingerprint": intent.payload_fingerprint,
         "render_digest": intent.render_digest,
     }

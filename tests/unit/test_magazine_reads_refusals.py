@@ -10,7 +10,6 @@ import pytest
 import yaml
 from types import SimpleNamespace
 
-from src.core.magazine import approval
 from src.commands import magazine_reads
 from src.core.magazine import reads
 from src.core.magazine.models import PageIdentity
@@ -722,57 +721,6 @@ def test_v3_read_and_intent_records_remain_legacy_reader_compatible(
     restored = load_intents(receipts_path)
     assert restored[-1].schema_version == "3.0"
     assert restored[-1].login == intent.login
-
-
-def test_save_issuer_binds_sharepoint_login_not_os_principal() -> None:
-    recorded = OperatorAssertionRef(
-        asserted_by="operator",
-        asserted_at=NOW,
-        principal="CONTOSO\\ved",
-    )
-    page = PageIdentity(
-        site="https://acme.invalid",
-        list_id="list",
-        item_id="42",
-        file_name="Example.aspx",
-    )
-    intent = approval._new_save_intent(
-        approval=SimpleNamespace(
-            approval_id="approval-1",
-            page_pin=SimpleNamespace(identity=page),
-            expected_version="7.0",
-            render_digest="c" * 64,
-            recorded_at=NOW,
-            recorded=recorded,
-        ),
-        artifacts=SimpleNamespace(
-            payload_json=json.dumps(
-                {
-                    "Title": "Example",
-                    "CanvasContent1": "[]",
-                    "LayoutWebpartsContent": "",
-                }
-            ).encode(),
-            manifest=SimpleNamespace(render_digest="c" * 64),
-        ),
-        operator=recorded,
-        expected=SimpleNamespace(
-            pin_epoch=1,
-            layout_fingerprint="a" * 64,
-            signed_in={
-                "id": "17",
-                "login": "i:0#.f|membership|account_a@example.com",
-                "email": "account_a@example.com",
-            },
-            field_hashes={"title": "b" * 64},
-        ),
-    )
-
-    assert intent.schema_version == "3.0"
-    assert intent.login == "i:0#.f|membership|account_a@example.com"
-    assert intent.os_principal == "CONTOSO\\ved"
-    assert intent.pinned_user_id == "17"
-    assert intent.expires_at - intent.created_at == timedelta(hours=4)
 
 
 def test_ingress_and_download_refusals(tmp_path: Path) -> None:

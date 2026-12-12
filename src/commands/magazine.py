@@ -542,6 +542,27 @@ def _persist_render(
     return final
 
 
+def _write_read_script(edition_root: Path) -> Path:
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "core"
+        / "magazine"
+        / "templates"
+        / "read.js"
+    )
+    target = edition_root / "read.js"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file() and target.read_bytes() == source.read_bytes():
+        return target
+    temp_path = target.with_suffix(".tmp")
+    try:
+        _write_bytes(temp_path, source.read_bytes())
+        os.replace(temp_path, target)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return target
+
+
 def _latest_release(
     program: str,
     edition: str,
@@ -1358,20 +1379,17 @@ def render_command(
     )
     try:
         revision_path = _persist_render(issue_root, artifacts, results)
+        read_path = _write_read_script(edition_root)
     finally:
         release_lease(lease, programs_root=PROGRAMS_ROOT)
     typer.echo(str(revision_path))
+    typer.echo(str(read_path))
 
 
 @app.command("record")
 def record_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    read_id: str | None = typer.Option(None, "--read"),
-    intent_id: str | None = typer.Option(None, "--intent"),
-    file: Path | None = typer.Option(
-        None, "--file", exists=True, file_okay=True, dir_okay=False, readable=True
-    ),
     pin: bool = typer.Option(False, "--pin"),
     draft: bool = typer.Option(False, "--draft"),
     check: bool = typer.Option(False, "--check"),
@@ -1384,18 +1402,6 @@ def record_command(
         None, "--readback", exists=True, file_okay=True, dir_okay=False, readable=True
     ),
 ) -> None:
-    if read_id is not None:
-        if intent_id is not None or draft or pin or check or publish or metrics:
-            raise typer.BadParameter("--read is mutually exclusive with draft modes.")
-        magazine_reads.record_read_command(program, edition, read_id, file)
-        return
-    if draft and intent_id is not None:
-        if issue is None:
-            raise typer.BadParameter("--issue is required with --draft.")
-        if read_id is not None or pin or check or publish or metrics:
-            raise typer.BadParameter("--draft must be the only record mode.")
-        magazine_reads.record_draft_command(program, edition, issue, intent_id, file)
-        return
     if _lane_routing_enabled():
         if metrics:
             if issue is None:

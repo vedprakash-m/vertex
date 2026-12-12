@@ -368,22 +368,12 @@ def test_read_and_record_commands_persist_pin_summary(
     source = tmp_path / "vertex-read.json"
     source.write_text(json.dumps(payload), encoding="utf-8")
 
-    recorded = runner.invoke(
-        magazine.app,
-        [
-            "record",
-            "--program",
-            "acme",
-            "--edition",
-            "acme_wins",
-            "--read",
-            read_id,
-            "--file",
-            str(source),
-        ],
+    magazine_reads.record_read_command(
+        "acme",
+        "acme_wins",
+        read_id,
+        source,
     )
-
-    assert recorded.exit_code == 0, recorded.output
     summary_path = plan_path.parent / "summary.json"
     assert summary_path.read_bytes() == source.read_bytes()
     receipts = [

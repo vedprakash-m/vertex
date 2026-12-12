@@ -316,6 +316,11 @@ def test_render_preview_writes_only_styled_preview(
         "_persist_render",
         lambda *args, **kwargs: pytest.fail("preview persisted render revision"),
     )
+    monkeypatch.setattr(
+        magazine,
+        "_write_read_script",
+        lambda *args, **kwargs: pytest.fail("preview issued read script"),
+    )
     monkeypatch.setattr(magazine, "PROGRAMS_ROOT", tmp_path)
 
     result = runner.invoke(
@@ -1506,13 +1511,13 @@ def test_render_writes_one_immutable_revision_and_reuses_exact_retry(
         "payload.json",
         "preview.html",
     } <= {path.name for path in revision.iterdir()}
-    assert not (
+    assert (
         program_root
         / "magazine"
         / "editions"
         / "acme_wins"
         / "read.js"
-    ).exists()
+    ).is_file()
     manifest = json.loads((revision / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["rev"] == 1
     assert len(manifest["render_digest"]) == 64

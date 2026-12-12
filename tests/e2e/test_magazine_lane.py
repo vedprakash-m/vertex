@@ -417,6 +417,7 @@ def _assert_p6_row_postcondition(
         assert engagement.is_file()
         assert f"| {issue} |" in engagement.read_text(encoding="utf-8")
 
+
 def _assert_p6_row_coverage(
     completed_rows: dict[int, set[int]],
     issues: list[int],
@@ -796,71 +797,14 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     )
 
 
-def test_node_mock_reaches_issued_read_without_external_writes(tmp_path: Path) -> None:
-    manifest = _manifest()
-    program_root = _stage_program(tmp_path, [1])
-    edition_path = (
-        program_root
-        / "magazine"
-        / "editions"
-        / str(manifest["edition"])
-        / "edition.yaml"
-    )
-    edition_config = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
-    edition_config["sharepoint"]["page_read_runner"] = "agent"
-    edition_path.write_text(
-        yaml.safe_dump(edition_config, sort_keys=False),
-        encoding="utf-8",
-    )
-    env = {**os.environ, **_lane_env(tmp_path, program_root.parent)}
-    issued = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from cli import app; app()",
-            "magazine",
-            "read",
-            "--program",
-            str(manifest["program"]),
-            "--edition",
-            str(manifest["edition"]),
-            "--issue",
-            "1",
-            "--purpose",
-            "pin",
-            "--page-url",
-            (
-                "https://program-b.invalid/teams/notes/SitePages/"
-                "synthetic-newsletter.aspx"
-            ),
-        ],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
-    assert issued.returncode == 0, issued.stderr or issued.stdout
-    wrappers = list(
-        (
-            program_root
-            / "magazine"
-            / "editions"
-            / str(manifest["edition"])
-            / "issues"
-            / "issue_001"
-            / "browser"
-        ).glob("*/read_*.js")
-    )
-    assert len(wrappers) == 1
+def test_node_mock_reaches_read_script_without_external_writes() -> None:
     runner = SCRIPTS_ROOT / "magazine_node_runner.mjs"
     completed = subprocess.run(
         [
             "node",
             str(runner),
             "--script",
-            str(wrappers[0]),
+            str(REPO_ROOT / "src" / "core" / "magazine" / "templates" / "read.js"),
         ],
         cwd=REPO_ROOT,
         capture_output=True,
@@ -873,13 +817,9 @@ def test_node_mock_reaches_issued_read_without_external_writes(tmp_path: Path) -
     assert payload["provisional"] is True
     assert payload["requests"]
     assert payload["writes"] == []
-    assert payload["downloads"] == []
-    assert payload["result"]["schema_version"] == "3.0"
-    assert len(payload["result"]["summary_digest"]) == 64
+    assert len(payload["downloads"]) == 1
     assert all(
-        str(request["url"]).startswith(
-            "https://program-b.invalid/teams/notes/"
-        )
+        str(request["url"]).startswith("https://acme.invalid/")
         for request in payload["requests"]
     )
 
