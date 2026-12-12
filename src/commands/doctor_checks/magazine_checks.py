@@ -12,6 +12,7 @@ from src.core.magazine.archive import ArchiveRevision, load_release, verify_rele
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.models import ResolvedIssue
 from src.core.magazine.packets import current_attestation, latest_packet
+from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.receipts import (
     load_metric_observations,
     load_receipts,
@@ -23,12 +24,15 @@ from src.core.magazine.store import load_edition, load_plan, resolve_issue
 _ISSUE_DIR = re.compile(r"issue_(\d{3,})")
 _REVISION_DIR = re.compile(r"arev_(\d+)")
 _CHECK_LABELS = (
+    "Magazine Setup",
     "Magazine References",
     "Magazine Attestations",
     "Magazine Archives",
+    "Magazine Intents",
     "Magazine Publish Receipts",
     "Magazine Send State",
     "Magazine Metrics",
+    "Magazine Retention",
     "Magazine Edition IDs",
 )
 
@@ -55,7 +59,7 @@ def run_magazine_doctor(
     now: datetime | None = None,
 ) -> DoctorReport:
     resolved_now = _ensure_utc(now or datetime.now(timezone.utc))
-    program_root = programs_root / program_id
+    program_root = resolve_program_root(programs_root, program_id)
     magazine_root = program_root / "magazine"
     if not magazine_root.exists():
         return DoctorReport(
@@ -88,17 +92,68 @@ def run_magazine_doctor(
         program_root,
         editions_root or programs_root.parent / "editions",
     )
+    setup_check = _setup_check(program_root, issues, reference_errors)
+    intent_check = _intent_check(issues, resolved_now)
+    retention_check = _retention_check(issues, resolved_now)
     return DoctorReport(
         edition=program_id,
         checks=(
+            setup_check,
             reference_check,
             attestation_check,
             archive_check,
+            intent_check,
             publish_check,
             send_check,
             metrics_check,
+            retention_check,
             collision_check,
         ),
+    )
+
+
+def _setup_check(
+    program_root: Path,
+    issues: tuple[_ResolvedMagazineIssue, ...],
+    reference_errors: tuple[str, ...],
+) -> DoctorCheck:
+    if reference_errors:
+        return DoctorCheck(
+            "Magazine Setup",
+            "fail",
+            "Magazine configuration is incomplete: " + "; ".join(reference_errors),
+        )
+    if not issues:
+        return DoctorCheck(
+            "Magazine Setup",
+            "warn",
+            "Magazine edition or issue records are not configured.",
+        )
+    missing: list[str] = []
+    registry_paths = (
+        program_root / "people_directory.yaml",
+        program_root.parent.parent / "knowledge" / "people_directory.yaml",
+    )
+    if not any(path.is_file() for path in registry_paths):
+        missing.append("people directory is missing")
+    for resolved in issues:
+        edition = resolved.issue.edition
+        if not edition.sharepoint.list_id.strip():
+            missing.append(f"{edition.edition_id}: SharePoint list ID is missing")
+        if not edition.audiences:
+            missing.append(f"{edition.edition_id}: audiences are missing")
+        if any(not audience.distribution_list.strip() for audience in edition.audiences):
+            missing.append(f"{edition.edition_id}: distribution list is missing")
+    if missing:
+        return DoctorCheck(
+            "Magazine Setup",
+            "fail",
+            "Magazine setup errors: " + "; ".join(missing),
+        )
+    return DoctorCheck(
+        "Magazine Setup",
+        "ok",
+        "Magazine edition, target, distribution and registry setup is complete.",
     )
 
 
@@ -390,6 +445,144 @@ def _latest_release_receipt(
         and receipt.archive_digest == archive_digest
     ]
     return latest_receipt(candidates, mode)
+
+
+def _intent_check(
+    issues: tuple[_ResolvedMagazineIssue, ...],
+    now: datetime,
+) -> DoctorCheck:
+    open_intents: list[str] = []
+    expired: list[str] = []
+    malformed: list[str] = []
+    for resolved in issues:
+        path = resolved.root / "receipts.jsonl"
+        try:
+            records = _raw_jsonl(path)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            malformed.append(f"{resolved.issue.edition.edition_id}: {error}")
+            continue
+        closed = {
+            str(record["intent_id"])
+            for record in records
+            if record.get("intent_id")
+            and (
+                record.get("record_type") == "observation"
+                or record.get("outcome")
+                in {"closed", "complete", "succeeded", "failed"}
+            )
+        }
+        for record in records:
+            if record.get("record_type") != "intent":
+                continue
+            intent_id = record.get("intent_id")
+            if not isinstance(intent_id, str) or not intent_id:
+                malformed.append(
+                    f"{resolved.issue.edition.edition_id}: intent_id is missing"
+                )
+                continue
+            if intent_id in closed:
+                continue
+            label = (
+                f"{resolved.issue.edition.edition_id}/"
+                f"issue_{resolved.issue.plan.issue:03d}/{intent_id}"
+            )
+            open_intents.append(label)
+            expires_at = record.get("expires_at")
+            if expires_at is not None:
+                try:
+                    if _parse_time(expires_at, "intent expires_at") <= now:
+                        expired.append(label)
+                except (ValueError, TypeError):
+                    malformed.append(f"{label}: invalid expires_at")
+    if malformed:
+        return DoctorCheck(
+            "Magazine Intents",
+            "fail",
+            "Invalid magazine intent records: " + "; ".join(malformed),
+        )
+    if expired:
+        return DoctorCheck(
+            "Magazine Intents",
+            "fail",
+            "Expired open intents require reconciliation: " + ", ".join(expired),
+            metadata={"open_count": len(open_intents), "expired_count": len(expired)},
+        )
+    if open_intents:
+        return DoctorCheck(
+            "Magazine Intents",
+            "warn",
+            "Open intents require receipt reconciliation: " + ", ".join(open_intents),
+            metadata={"open_count": len(open_intents)},
+        )
+    return DoctorCheck(
+        "Magazine Intents",
+        "ok",
+        "No open or expired magazine intents.",
+    )
+
+
+def _retention_check(
+    issues: tuple[_ResolvedMagazineIssue, ...],
+    now: datetime,
+) -> DoctorCheck:
+    expired_excerpts: list[str] = []
+    expired_artifacts: list[str] = []
+    for resolved in issues:
+        excerpts = resolved.root / "reply_excerpts.yaml"
+        if excerpts.is_file() and _age_days(excerpts, now) > 14:
+            expired_excerpts.append(str(excerpts.relative_to(resolved.root)))
+        for folder in ("packets", "browser", "screens"):
+            root = resolved.root / folder
+            if not root.exists():
+                continue
+            for path in root.rglob("*"):
+                if path.is_file() and _age_days(path, now) > 90:
+                    expired_artifacts.append(str(path.relative_to(resolved.root)))
+    if expired_excerpts or expired_artifacts:
+        details = []
+        if expired_excerpts:
+            details.append(
+                "Reply excerpts older than 14 days: "
+                + ", ".join(sorted(expired_excerpts))
+            )
+        if expired_artifacts:
+            details.append(
+                "Artifacts older than 90 days: "
+                + ", ".join(sorted(expired_artifacts))
+            )
+        return DoctorCheck(
+            "Magazine Retention",
+            "warn",
+            "; ".join(details),
+            metadata={
+                "expired_excerpt_count": len(expired_excerpts),
+                "expired_artifact_count": len(expired_artifacts),
+            },
+        )
+    return DoctorCheck(
+        "Magazine Retention",
+        "ok",
+        "No reply excerpt or delivery artifact exceeds retention.",
+    )
+
+
+def _raw_jsonl(path: Path) -> tuple[dict[str, Any], ...]:
+    if not path.exists():
+        return ()
+    records: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        value = json.loads(line)
+        if not isinstance(value, dict):
+            raise ValueError(f"{path.name} entries must be objects.")
+        records.append(value)
+    return tuple(records)
+
+
+def _age_days(path: Path, now: datetime) -> float:
+    modified = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+    return (now - modified).total_seconds() / 86400
 
 
 def _edition_collision_check(
