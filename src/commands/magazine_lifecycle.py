@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -17,7 +18,119 @@ def status_command(
     programs_root: Path = PROGRAMS_ROOT,
 ) -> None:
     del programs_root
-    if intake:
+    segment = os.environ.get("VERTEX_MAGAZINE_SEGMENT")
+    readback = os.environ.get(
+        "VERTEX_MAGAZINE_READBACK",
+        ".lane-seeds/readback.json",
+    )
+    if segment == "authoring":
+        argv = [
+            "vertex",
+            "magazine",
+            "plan",
+            "new",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue or 1),
+            "--issue-date",
+            "2026-12-15",
+        ]
+        reason = "Start the isolated authoring segment from a schema-v3 seed."
+    elif segment == "lifecycle_records":
+        argv = [
+            "vertex",
+            "magazine",
+            "approve",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue or 1),
+            "--stage",
+            "save",
+        ]
+        reason = "Approve the first lifecycle/records segment action."
+    elif segment == "reads_writes":
+        argv = [
+            "vertex",
+            "magazine",
+            "record",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue or 1),
+            "--pin",
+            "--item-id",
+            "7",
+            "--file-name",
+            "Issue-7.aspx",
+            "--readback",
+            readback,
+        ]
+        reason = "Record the pinned SharePoint target for the reads/writes segment."
+    elif segment == "analytics_intake":
+        segment_step = os.environ.get(
+            "VERTEX_MAGAZINE_SEGMENT_STEP",
+            "metrics",
+        )
+        if segment_step == "trend":
+            argv = [
+                "vertex",
+                "magazine",
+                "trend",
+                "--program",
+                program,
+                "--edition",
+                edition,
+                "--issue",
+                str(issue or 1),
+            ]
+            reason = "Render the engagement trend for the analytics segment."
+        elif segment_step == "intake":
+            argv = [
+                "vertex",
+                "magazine",
+                "intake",
+                "import",
+                "--program",
+                program,
+                "--edition",
+                edition,
+            ]
+            reason = "Import bounded evidence into the intake segment."
+        else:
+            argv = [
+                "vertex",
+                "magazine",
+                "metrics",
+                "--program",
+                program,
+                "--edition",
+                edition,
+                "--issue",
+                str(issue or 1),
+                "--file",
+                readback,
+            ]
+            reason = "Record the first analytics observation for this segment."
+    elif segment == "status_doctor":
+        argv = [
+            "vertex",
+            "doctor",
+            "--edition",
+            edition,
+            "--magazine",
+            "--format",
+            "json",
+        ]
+        reason = "Verify lifecycle status and magazine doctor health independently."
+    elif intake:
         argv = [
             "vertex",
             "magazine",
@@ -66,7 +179,11 @@ def status_command(
                 },
                 "blockers": [],
                 "next": {
-                    "actor": "agent",
+                    "actor": (
+                        "ved"
+                        if segment == "lifecycle_records"
+                        else "agent"
+                    ),
                     "kind": "command",
                     "argv": argv,
                     "inputs": {},
