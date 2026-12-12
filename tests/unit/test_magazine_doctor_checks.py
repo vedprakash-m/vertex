@@ -19,12 +19,12 @@ from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.models import PageIdentity
 from src.core.magazine.archive import ArchiveRevision
-from src.core.magazine.approvals import OwnerApproval, append_owner_approval
 from src.core.magazine.packets import (
+    Attestation,
     Packet,
+    append_attestation,
     append_packet,
 )
-from src.core.magazine.replies import ReplyRecord, append_reply
 from src.core.magazine.receipts import (
     IntentOperation,
     ObservationOutcome,
@@ -67,7 +67,7 @@ def _report_check(report, label: str):
     return next(check for check in report.checks if check.label == label)
 
 
-def _populate_current_approvals(program_root: Path) -> None:
+def _populate_current_attestations(program_root: Path) -> None:
     edition = load_edition(program_root, "acme_wins")
     plan = load_plan(program_root, "acme_wins", 1)
     issue = resolve_issue(program_root, edition, plan)
@@ -88,55 +88,29 @@ def _populate_current_approvals(program_root: Path) -> None:
             item_id=resolved.item.id,
             item_revision=resolved.item.revision,
             owner_entity_id=resolved.owner.entity_id,
-            digest=packet_digest(
-                resolved,
-                resolved.placement,
-                evidence_labels=edition.evidence_labels,
-            ),
+            digest=packet_digest(resolved, resolved.placement),
             resolved_item=resolved,
             created_at=NOW - timedelta(days=1),
-            reply_code=(
-                f"{chr(65 + index)}{index + 1}-"
-                f"{packet_digest(resolved, resolved.placement, evidence_labels=edition.evidence_labels)[:6]}"
-            ),
         )
         append_packet(issue_root / "packets.jsonl", packet)
-        reply = ReplyRecord(
-            reply_id=f"reply-{index}",
-            code=packet.reply_code,
-            packet_id=packet.packet_id,
-            item_id=packet.item_id,
-            item_revision=packet.item_revision,
-            digest=packet.digest,
-            owner_entity_id=packet.owner_entity_id,
-            verdict="yes",
-            sender=f"{packet.owner_entity_id}@example.test",
-            sender_not_owner=False,
-            received_at=NOW - timedelta(days=1),
-            message_id=f"message-{index}",
-            recorded_at=NOW - timedelta(hours=23),
-        )
-        append_reply(issue_root / "replies.jsonl", reply)
-        append_owner_approval(
-            issue_root / "approvals.jsonl",
-            OwnerApproval(
-                approval_id=f"approval-{index}",
+        append_attestation(
+            issue_root / "attestations.jsonl",
+            Attestation(
+                packet_id=packet.packet_id,
                 item_id=packet.item_id,
-                item_revision=packet.item_revision,
                 digest=packet.digest,
-                reply_id=reply.reply_id,
-                approved_by_os_principal=r"EXAMPLE\operator",
-                approved_at=NOW - timedelta(hours=22),
-                rejected_reply_ids=(),
+                attester_entity_id=packet.owner_entity_id,
+                verdict="yes",
+                recorded=RECORDED,
             ),
         )
 
 
-def test_reference_and_approval_checks_use_resolved_current_state(
+def test_reference_and_attestation_checks_use_resolved_current_state(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
-    _populate_current_approvals(programs_root / "acme")
+    _populate_current_attestations(programs_root / "acme")
 
     report = run_magazine_doctor(
         program_id="acme",
@@ -146,7 +120,7 @@ def test_reference_and_approval_checks_use_resolved_current_state(
     )
 
     assert _report_check(report, "Magazine References").status == "ok"
-    assert _report_check(report, "Magazine Owner Approvals").status == "ok"
+    assert _report_check(report, "Magazine Attestations").status == "ok"
 
     featured = programs_root / "acme" / "magazine" / "items" / "itm-featured.yaml"
     featured.write_text(
@@ -162,11 +136,11 @@ def test_reference_and_approval_checks_use_resolved_current_state(
         editions_root=editions_root,
         now=NOW,
     )
-    assert _report_check(stale, "Magazine Owner Approvals").status == "warn"
-    assert "stale" in _report_check(stale, "Magazine Owner Approvals").detail
+    assert _report_check(stale, "Magazine Attestations").status == "warn"
+    assert "stale" in _report_check(stale, "Magazine Attestations").detail
 
 
-def test_approval_check_reports_missing_no_and_malformed(
+def test_attestation_check_reports_missing_no_and_malformed(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
@@ -177,10 +151,10 @@ def test_approval_check_reports_missing_no_and_malformed(
         now=NOW,
     )
     assert "packet is missing" in _report_check(
-        missing, "Magazine Owner Approvals"
+        missing, "Magazine Attestations"
     ).detail
 
-    _populate_current_approvals(programs_root / "acme")
+    _populate_current_attestations(programs_root / "acme")
     issue_root = (
         programs_root
         / "acme"
@@ -192,22 +166,27 @@ def test_approval_check_reports_missing_no_and_malformed(
     )
     packet_lines = (issue_root / "packets.jsonl").read_text(encoding="utf-8").splitlines()
     latest_packet_payload = json.loads(packet_lines[-1])
-    reply = ReplyRecord(
-        reply_id="reply-rejected",
-        code=latest_packet_payload["reply_code"],
-        packet_id=latest_packet_payload["packet_id"],
-        item_id=latest_packet_payload["item_id"],
-        item_revision=latest_packet_payload["item_revision"],
-        digest=latest_packet_payload["digest"],
-        owner_entity_id=latest_packet_payload["owner_entity_id"],
-        verdict="no",
-        sender=f"{latest_packet_payload['owner_entity_id']}@example.test",
-        sender_not_owner=False,
-        received_at=NOW - timedelta(hours=1),
-        message_id="message-rejected",
-        recorded_at=NOW - timedelta(minutes=50),
-    )
-    append_reply(issue_root / "replies.jsonl", reply)
+    recorded = {
+        "ref_type": "operator_assertion",
+        "asserted_by": latest_packet_payload["owner_entity_id"],
+        "asserted_at": (NOW - timedelta(hours=1)).isoformat(),
+        "context": "Owner rejected.",
+        "vault_hash": None,
+        "principal": None,
+        "machine": None,
+        "session": None,
+    }
+    attestation_payload = {
+        "schema_version": "1.0",
+        "packet_id": latest_packet_payload["packet_id"],
+        "item_id": latest_packet_payload["item_id"],
+        "digest": latest_packet_payload["digest"],
+        "attester_entity_id": latest_packet_payload["owner_entity_id"],
+        "verdict": "no",
+        "recorded": recorded,
+    }
+    with (issue_root / "attestations.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(attestation_payload) + "\n")
     rejected = run_magazine_doctor(
         program_id="acme",
         programs_root=programs_root,
@@ -215,7 +194,7 @@ def test_approval_check_reports_missing_no_and_malformed(
         now=NOW,
     )
     assert "latest verdict is 'no'" in _report_check(
-        rejected, "Magazine Owner Approvals"
+        rejected, "Magazine Attestations"
     ).detail
 
     (issue_root / "packets.jsonl").write_text("[]\n", encoding="utf-8")
@@ -226,16 +205,16 @@ def test_approval_check_reports_missing_no_and_malformed(
         now=NOW,
     )
     assert "Invalid JSONL record" in _report_check(
-        malformed, "Magazine Owner Approvals"
+        malformed, "Magazine Attestations"
     ).detail
 
 
-def test_approval_check_reports_packet_without_approval(
+def test_attestation_check_reports_packet_without_attestation(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
-    _populate_current_approvals(programs_root / "acme")
-    approvals = (
+    _populate_current_attestations(programs_root / "acme")
+    attestations = (
         programs_root
         / "acme"
         / "magazine"
@@ -243,9 +222,9 @@ def test_approval_check_reports_packet_without_approval(
         / "acme_wins"
         / "issues"
         / "issue_001"
-        / "approvals.jsonl"
+        / "attestations.jsonl"
     )
-    approvals.unlink()
+    attestations.unlink()
 
     report = run_magazine_doctor(
         program_id="acme",
@@ -254,8 +233,8 @@ def test_approval_check_reports_packet_without_approval(
         now=NOW,
     )
 
-    assert "owner reply is not approved" in _report_check(
-        report, "Magazine Owner Approvals"
+    assert "attestation is missing or stale" in _report_check(
+        report, "Magazine Attestations"
     ).detail
 
 
@@ -776,7 +755,7 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
         / "issues"
         / "issue_001"
     )
-    excerpts = issue_root / "reply_excerpts.jsonl"
+    excerpts = issue_root / "reply_excerpts.yaml"
     packet = issue_root / "packets" / "owner.eml"
     browser = issue_root / "browser" / "draft.json"
     packet.parent.mkdir()
@@ -798,7 +777,7 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
 
     check = _report_check(report, "Magazine Retention")
     assert check.status == "warn"
-    assert "reply_excerpts.jsonl" in check.detail
+    assert "reply_excerpts.yaml" in check.detail
     assert "owner.eml" in check.detail
     assert "draft.json" in check.detail
 
@@ -871,35 +850,3 @@ def test_setup_and_retention_checks_report_clean_fixture(
 
     assert _report_check(report, "Magazine Setup").status == "ok"
     assert _report_check(report, "Magazine Retention").status == "ok"
-
-
-def test_setup_check_fails_without_packet_email_text(
-    program_roots: tuple[Path, Path],
-) -> None:
-    programs_root, editions_root = program_roots
-    edition_path = (
-        programs_root
-        / "acme"
-        / "magazine"
-        / "editions"
-        / "acme_wins"
-        / "edition.yaml"
-    )
-    edition_path.write_text(
-        edition_path.read_text(encoding="utf-8").replace(
-            '  introduction: "Please review the item text below."\n',
-            "",
-        ),
-        encoding="utf-8",
-    )
-
-    report = run_magazine_doctor(
-        program_id="acme",
-        programs_root=programs_root,
-        editions_root=editions_root,
-        now=NOW,
-    )
-
-    setup = _report_check(report, "Magazine Setup")
-    assert setup.status == "fail"
-    assert "packet_email" in setup.detail

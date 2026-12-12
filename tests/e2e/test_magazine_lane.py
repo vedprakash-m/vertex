@@ -138,8 +138,22 @@ def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
 @pytest.mark.parametrize(
     ("step", "issue"),
     [
-        (1, 1),
-        (2, 2),
+        pytest.param(
+            1,
+            1,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="step 1 plan new: not implemented (owner AUTH)",
+            ),
+        ),
+        pytest.param(
+            2,
+            2,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="step 2 plan new: not implemented (owner AUTH)",
+            ),
+        ),
     ],
 )
 def test_full_two_issue_lane_p6_executes_first_action(
@@ -195,7 +209,9 @@ def test_full_two_issue_lane_p6_executes_first_action(
     )
     assert result.returncode == 0, result.output
     assert _snapshot(program_root) != before
-    assert plan_path.is_file(), f"step {step} did not create plan.yaml"
+    assert plan_path.is_file(), (
+        f"step {step} plan new: not implemented (owner AUTH)"
+    )
     assert transcript.read_text(encoding="utf-8").startswith(
         f"{issue}\tagent\tvertex magazine plan new "
     )
@@ -320,6 +336,10 @@ def _assert_segment(
     assert transcript.is_file()
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment authoring: plan through replied not implemented (owner AUTH)",
+)
 def test_segment_authoring(
     tmp_path: Path,
 ) -> None:

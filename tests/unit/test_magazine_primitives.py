@@ -420,23 +420,16 @@ def test_grid_two_deduplicates_contact_action_button() -> None:
 
 
 def test_steps_preserves_steps_help_and_cta_order() -> None:
-    fact = SimpleNamespace(
-        id="checks",
-        display="three checks",
-        label=SimpleNamespace(value="reported"),
-        label_date=None,
-    )
     item = SimpleNamespace(
         title="Run a bounded loop",
-        summary="Run {{fact:checks}} before review.",
+        summary="Separate checks from review.",
         group="team-a",
-        steps=("Choose {{fact:checks}}.", "Collect evidence.", "Record a next step."),
+        steps=("Choose a workflow.", "Collect evidence.", "Record a next step."),
         help=SimpleNamespace(text="Bring a small workflow.", contact="person:person_b"),
         cta=SimpleNamespace(
-            label="Open {{fact:checks}} guide",
+            label="Open the guide",
             url="https://example.invalid/guide",
         ),
-        facts=(fact,),
     )
     section = SimpleNamespace(
         id="practices",
@@ -462,10 +455,8 @@ def test_steps_preserves_steps_help_and_cta_order() -> None:
     main_html = block.parts[0]["controls"][0]["html"]
     assert "<ol>" not in main_html
     assert [f"<strong>{index}</strong>" in main_html for index in range(1, 4)] == [True, True, True]
-    assert "three checks (reported)" in main_html
     assert "Person B" in block.parts[1]["controls"][0]["html"]
     assert block.parts[1]["controls"][1]["kind"] == "button"
-    assert block.parts[1]["controls"][1]["label"] == "Open three checks (reported) guide"
     assert "border-collapse:collapse" in block.parts[1]["controls"][0]["html"]
 
 

@@ -8,6 +8,8 @@ import pytest
 import yaml
 
 import src.commands.magazine_authoring as authoring
+from src.core.config_loader import EditorialRules, VerbositySettings
+from src.core.magazine.lint import run_lint
 from src.core.magazine.store import item_to_payload, load_item, load_plan
 
 
@@ -22,6 +24,17 @@ def _program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copytree(FIXTURE_ROOT, root)
     monkeypatch.setattr(authoring, "PROGRAMS_ROOT", programs)
     return root
+
+
+def _editorial_rules() -> EditorialRules:
+    return EditorialRules(
+        schema_version="1.0",
+        stale_warn_days=14,
+        stale_block_days=30,
+        banned_phrases=(),
+        banned_openings=(),
+        verbosity=VerbositySettings(None, None, None, None, None),
+    )
 
 
 def test_plan_new_place_and_drop_persist_valid_plan(
@@ -123,3 +136,78 @@ def test_render_writes_preview_only_even_with_pending_owner_gate(
     )
     assert len(meta["render_digest"]) == 64
     assert not (render_root / "bundle").exists()
+
+
+def test_lint_fact_proposals_are_stable_and_preserve_source_fidelity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    item_path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    item_path.write_text(
+        item_path.read_text(encoding="utf-8").replace(
+            "A review workflow now produces a useful starting point.",
+            "A review workflow now produces a useful starting point for 3 workflows.",
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_lint(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        editorial_rules=_editorial_rules(),
+        registry_names=(),
+    )
+    serialized = yaml.safe_load(report.proposals_path.read_text(encoding="utf-8"))
+    fact_proposals = [
+        proposal
+        for proposal in serialized["proposals"]
+        if "sourced fact" in proposal["reason"]
+    ]
+
+    assert fact_proposals[0]["proposal_id"] == "itm-featured-f1"
+    assert "{{fact:itm-featured-f1}}" in fact_proposals[0]["replacement"]
+    assert fact_proposals[0]["replacement"].endswith(
+        "{{fact:itm-featured-f1}} workflows."
+    )
+    repeated = run_lint(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        editorial_rules=_editorial_rules(),
+        registry_names=(),
+    )
+    assert repeated.proposals == report.proposals
+
+
+def test_lint_does_not_propose_exempt_identifier_digits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    item_path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    item_path.write_text(
+        item_path.read_text(encoding="utf-8").replace(
+            "A review workflow now produces a useful starting point.",
+            "ADO 123 delayed 5 workflows.",
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_lint(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        editorial_rules=_editorial_rules(),
+        registry_names=(),
+    )
+
+    replacements = [
+        proposal.replacement
+        for proposal in report.proposals
+        if "sourced fact" in proposal.reason
+    ]
+    assert replacements
+    assert all("ADO 123" in replacement for replacement in replacements)
+    assert any("{{fact:itm-featured-f1}}" in replacement for replacement in replacements)
