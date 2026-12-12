@@ -106,9 +106,13 @@ app = typer.Typer(help="Create and verify SharePoint newsletter issues.")
 item_app = typer.Typer(help="Create or revise an editorial item.")
 feedback_app = typer.Typer(help="Record and list newsletter feedback.")
 plan_app = typer.Typer(help="Create and revise magazine issue plans.")
+intake_app = typer.Typer(help="Import and vet bounded newsletter intake.")
+replies_app = typer.Typer(help="Record owner replies and excerpts.")
 app.add_typer(item_app, name="item")
 app.add_typer(feedback_app, name="feedback")
 app.add_typer(plan_app, name="plan")
+app.add_typer(intake_app, name="intake")
+app.add_typer(replies_app, name="replies")
 _MAGAZINE_LANE_MODULES = (
     magazine_authoring,
     magazine_intake,
@@ -120,6 +124,10 @@ _MAGAZINE_LANE_MODULES = (
     reads,
     trend,
 )
+
+
+def _lane_routing_enabled() -> bool:
+    return os.environ.get("VERTEX_MAGAZINE_LANE") == "1"
 
 
 def _process_is_tty() -> bool:
@@ -733,6 +741,20 @@ def item_new_command(
         ..., "--file", exists=True, file_okay=True, dir_okay=False, readable=True
     ),
 ) -> None:
+    if _lane_routing_enabled():
+        payload = load_yaml_mapping(input_file)
+        magazine_authoring.item_new_command(
+            program,
+            edition,
+            str(payload["kind"]),
+            str(payload["id"]),
+            from_intake=(
+                str(payload["from_intake"])
+                if payload.get("from_intake") is not None
+                else None
+            ),
+        )
+        return
     _write_item(
         program=program,
         edition=edition,
@@ -751,6 +773,22 @@ def item_edit_command(
         ..., "--file", exists=True, file_okay=True, dir_okay=False, readable=True
     ),
 ) -> None:
+    if _lane_routing_enabled():
+        payload = load_yaml_mapping(input_file)
+        try:
+            expected_revision = int(payload["revision"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise typer.BadParameter(
+                "--file must contain an integer revision."
+            ) from error
+        magazine_authoring.item_edit_command(
+            program,
+            edition,
+            item_id,
+            input_file,
+            expected_revision,
+        )
+        return
     _write_item(
         program=program,
         edition=edition,
@@ -845,6 +883,9 @@ def packets_command(
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
 ) -> None:
+    if _lane_routing_enabled():
+        magazine_authoring.packets_command(program, edition, issue)
+        return
     program = program.strip()
     edition = edition.strip()
     _descriptor, _plan, resolved = _resolved_issue(program, edition, issue)
@@ -969,6 +1010,9 @@ def lint_command(
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
 ) -> None:
+    if _lane_routing_enabled():
+        magazine_authoring.lint_command(program, edition, issue)
+        return
     program = program.strip()
     edition = edition.strip()
     program_root = _resolve_program_root(program)
@@ -1051,15 +1095,181 @@ def plan_new_command(
     )
 
 
+@plan_app.command("place")
+def plan_place_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+    item: str = typer.Option(..., "--item"),
+    section: str = typer.Option(..., "--section"),
+    position: int | None = typer.Option(None, "--position", min=0),
+) -> None:
+    magazine_authoring.plan_place_command(
+        program,
+        edition,
+        issue,
+        item,
+        section,
+        position,
+    )
+
+
+@plan_app.command("drop")
+def plan_drop_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+    item: str = typer.Option(..., "--item"),
+    reason: str = typer.Option(..., "--reason"),
+) -> None:
+    magazine_authoring.plan_drop_command(
+        program,
+        edition,
+        issue,
+        item,
+        reason,
+    )
+
+
+@intake_app.command("import")
+def intake_import_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    read_id: str | None = typer.Option(None, "--read-id"),
+    status_result: bool = typer.Option(False, "--status-result"),
+    intent_id: str | None = typer.Option(None, "--intent-id"),
+    file: Path | None = typer.Option(
+        None, "--file", exists=True, file_okay=True, dir_okay=False, readable=True
+    ),
+) -> None:
+    magazine_intake.intake_import(
+        program,
+        edition,
+        read_id=read_id,
+        status_result=status_result,
+        intent_id=intent_id,
+        file=file,
+    )
+
+
+@intake_app.command("vet")
+def intake_vet_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    propose: bool = typer.Option(False, "--propose"),
+) -> None:
+    magazine_intake.intake_vet(program, edition, propose=propose)
+
+
+@replies_app.command("add")
+def replies_add_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+    code: str = typer.Option(..., "--code"),
+    verdict: str = typer.Option(..., "--verdict"),
+    sender: str = typer.Option(..., "--sender"),
+    received: str = typer.Option(..., "--received"),
+    excerpt_file: Path = typer.Option(
+        ..., "--excerpt-file", exists=True, file_okay=True, dir_okay=False, readable=True
+    ),
+    message_id: str | None = typer.Option(None, "--message-id"),
+) -> None:
+    magazine_authoring.replies_add_command(
+        program,
+        edition,
+        issue,
+        code,
+        verdict,
+        sender,
+        received,
+        excerpt_file,
+        message_id,
+    )
+
+
+@app.command("read")
+def read_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int | None = typer.Option(None, "--issue", min=1),
+    purpose: str = typer.Option(..., "--purpose"),
+    page_url: str | None = typer.Option(None, "--page-url"),
+    items: str | None = typer.Option(None, "--items"),
+) -> None:
+    magazine_reads.read_command(
+        program,
+        edition,
+        issue,
+        purpose,
+        page_url,
+        items,
+    )
+
+
+@app.command("metrics")
+def metrics_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+    file: Path | None = typer.Option(
+        None, "--file", exists=True, file_okay=True, dir_okay=False, readable=True
+    ),
+) -> None:
+    magazine_intake.metrics_command(program, edition, issue, file)
+
+
+@app.command("trend")
+def trend_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+) -> None:
+    magazine_intake.trend_command(program, edition, issue)
+
+
+@app.command("qa")
+def qa_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+    result: str = typer.Option(..., "--result"),
+    code: str = typer.Option(..., "--code"),
+    note: str = typer.Option(..., "--note"),
+) -> None:
+    magazine_authoring.qa_command(
+        program,
+        edition,
+        issue,
+        result,
+        code,
+        note,
+    )
+
+
 @app.command("approve")
 def approve_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
-    stage: Literal["save", "release"] = typer.Option(
-        ..., "--stage", help="Approval stage."
+    stage: Literal["save", "release"] | None = typer.Option(
+        None, "--stage", help="Approval stage."
     ),
+    abandon_save: bool = typer.Option(False, "--abandon-save"),
+    reason: str | None = typer.Option(None, "--reason"),
 ) -> None:
+    if _lane_routing_enabled() or abandon_save:
+        magazine_lifecycle.approve_command(
+            program,
+            edition,
+            issue,
+            stage,
+            abandon_save,
+            reason,
+        )
+        return
+    if stage is None:
+        raise typer.BadParameter("--stage is required unless --abandon-save is selected.")
     _require_interactive(f"approve {stage}")
     program = program.strip()
     edition = edition.strip()
@@ -1081,6 +1291,9 @@ def send_command(
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
 ) -> None:
+    if _lane_routing_enabled():
+        magazine_lifecycle.send_command(program, edition, issue)
+        return
     _require_interactive("send")
     result = _send_flow(
         _resolve_program_root(program.strip()),
@@ -1105,6 +1318,9 @@ def render_command(
         help="Write a styled preview without issuing scripts or intents.",
     ),
 ) -> None:
+    if _lane_routing_enabled():
+        magazine_authoring.render_command(program, edition, issue, check)
+        return
     if check and preview:
         raise typer.BadParameter("--check and --preview are mutually exclusive.")
     program = program.strip()
@@ -1175,6 +1391,30 @@ def record_command(
         None, "--readback", exists=True, file_okay=True, dir_okay=False, readable=True
     ),
 ) -> None:
+    if _lane_routing_enabled():
+        if metrics:
+            if issue is None:
+                raise typer.BadParameter("--issue is required.")
+            magazine_intake.metrics_command(program, edition, issue, readback)
+            return
+        if draft:
+            if issue is None:
+                raise typer.BadParameter("--issue is required.")
+            magazine_reads.record_draft_command(
+                program,
+                edition,
+                issue,
+                "P0.5",
+                readback,
+            )
+            return
+        magazine_reads.record_read_command(
+            program,
+            edition,
+            "P0.5",
+            readback,
+        )
+        return
     modes = (pin, draft, check, publish, metrics)
     if sum(1 for selected in modes if selected) != 1:
         raise typer.BadParameter("Select exactly one record mode.")
@@ -1464,6 +1704,15 @@ def withdraw_command(
     arev: int = typer.Option(..., "--arev", min=1),
     reason: str = typer.Option(..., "--reason", help="Privacy withdrawal reason."),
 ) -> None:
+    if _lane_routing_enabled():
+        magazine_lifecycle.withdraw_command(
+            program,
+            edition,
+            issue,
+            arev,
+            reason,
+        )
+        return
     if not reason.strip():
         raise typer.BadParameter("--reason is required.")
     _require_interactive("withdraw")

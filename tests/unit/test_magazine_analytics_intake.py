@@ -1206,6 +1206,63 @@ def test_intake_command_imports_read_and_status_result(
         )
 
 
+def test_metrics_command_records_summary_and_refuses_invalid_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _program_context(tmp_path, monkeypatch)
+    with pytest.raises(typer.BadParameter, match="requires --file"):
+        magazine_intake.metrics_command("acme", "acme_wins", 2)
+
+    invalid_path = tmp_path / "invalid-metrics.json"
+    invalid_path.write_text(json.dumps(_summary()), encoding="utf-8")
+    with pytest.raises(typer.BadParameter, match="plan and release"):
+        magazine_intake.metrics_command(
+            "acme",
+            "acme_wins",
+            2,
+            file=invalid_path,
+        )
+
+    summary_path = tmp_path / "metrics.json"
+    summary_path.write_text(
+        json.dumps({
+            **_summary(),
+            "plan": _plan(),
+            "release": _release(),
+        }),
+        encoding="utf-8",
+    )
+    magazine_intake.metrics_command(
+        "acme",
+        "acme_wins",
+        2,
+        file=summary_path,
+    )
+
+    assert capsys.readouterr().out == "metrics rows=9 issue=2\n"
+    issue_root = (
+        magazine_intake.PROGRAMS_ROOT
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_002"
+    )
+    assert (issue_root / "metrics.jsonl").is_file()
+
+
+def test_trend_command_requires_verified_lane_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _program_context(tmp_path, monkeypatch)
+    with pytest.raises(typer.BadParameter, match="verified release manifest"):
+        magazine_intake.trend_command("acme", "acme_wins", 2)
+
+
 def test_intake_command_proposes_and_generates_human_status_script(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

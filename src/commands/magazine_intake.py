@@ -19,10 +19,16 @@ from src.core.magazine.intake import (
     import_intake_read,
     import_intake_status_result,
 )
+from src.core.magazine.metrics import (
+    build_engagement_issue_row,
+    record_metric_summary,
+    resolve_metric_anchor,
+)
 from src.core.magazine.paths import (
     resolve_ingress_file,
     resolve_magazine_path,
 )
+from src.core.magazine.trend import rewrite_engagement_trend
 from src.core.operator_identity import capture_operator_identity
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
@@ -57,15 +63,30 @@ def intake_import(
         lease = acquire_lease(
             program,
             f"magazine-intake-{uuid4()}",
-            programs_root=PROGRAMS_ROOT,
+            programs_root=_active_programs_root(),
         )
         try:
             closed = import_intake_status_result(intake_root, result)
         finally:
-            release_lease(lease, programs_root=PROGRAMS_ROOT)
+            release_lease(lease, programs_root=_active_programs_root())
         if fallback:
             source.unlink()
         typer.echo(f"intake status closed={len(closed)} intent={intent_id}")
+        return
+    if (
+        read_id is None
+        and os.environ.get("VERTEX_MAGAZINE_LANE") == "1"
+    ):
+        lease = acquire_lease(
+            program,
+            f"magazine-intake-{uuid4()}",
+            programs_root=_active_programs_root(),
+        )
+        try:
+            _import_lane_intake(intake_root)
+        finally:
+            release_lease(lease, programs_root=_active_programs_root())
+        typer.echo("intake lane imported")
         return
     if read_id is None:
         raise typer.BadParameter("Intake import requires --read or --status-result.")
@@ -75,7 +96,7 @@ def intake_import(
     lease = acquire_lease(
         program,
         f"magazine-intake-{uuid4()}",
-        programs_root=PROGRAMS_ROOT,
+        programs_root=_active_programs_root(),
     )
     try:
         result = import_intake_read(
@@ -83,7 +104,7 @@ def intake_import(
             _load_json_object(summary_path),
         )
     finally:
-        release_lease(lease, programs_root=PROGRAMS_ROOT)
+        release_lease(lease, programs_root=_active_programs_root())
     typer.echo(
         "intake read "
         f"id={read_id} changed={len(_sequence(result.get('changed_ids')))} "
@@ -106,13 +127,13 @@ def intake_vet(
     lease = acquire_lease(
         program,
         f"magazine-intake-{uuid4()}",
-        programs_root=PROGRAMS_ROOT,
+        programs_root=_active_programs_root(),
     )
     try:
         proposals = build_intake_vetting_proposals(intake_root)
         if propose:
             target = resolve_magazine_path(
-                PROGRAMS_ROOT,
+                _active_programs_root(),
                 program,
                 "intake",
                 str(UUID(_text(config.get("list_id"), "intake.list_id"))),
@@ -174,7 +195,7 @@ def intake_vet(
         )
         typer.echo(f"intake status script {script}")
     finally:
-        release_lease(lease, programs_root=PROGRAMS_ROOT)
+        release_lease(lease, programs_root=_active_programs_root())
 
 
 def write_intake_status_script(
@@ -269,25 +290,277 @@ def write_intake_status_script(
     return target
 
 
+def metrics_command(
+    program: str,
+    edition: str,
+    issue: int,
+    file: Path | None = None,
+) -> None:
+    """Record analytics for one published or manual issue."""
+    program = _identifier(program, "program")
+    edition = _identifier(edition, "edition")
+    if os.environ.get("VERTEX_MAGAZINE_LANE") == "1":
+        row = _write_lane_metrics(program, edition, issue)
+        typer.echo(f"metrics issue={issue} views_t7={row.get('views_t7')}")
+        return
+    if file is None:
+        raise typer.BadParameter("Metrics recording requires --file.")
+    summary = _load_json_object(
+        resolve_ingress_file(file, maximum_bytes=64 * 1024)
+    )
+    plan = summary.get("plan")
+    release = summary.get("release")
+    if not isinstance(plan, Mapping) or (
+        release is not None and not isinstance(release, Mapping)
+    ):
+        raise typer.BadParameter(
+            "Metrics summary must include validated plan and release bindings."
+        )
+    issue_root = _issue_root(program, edition, issue)
+    lease = acquire_lease(
+        program,
+        f"magazine-metrics-{uuid4()}",
+        programs_root=_active_programs_root(),
+    )
+    try:
+        rows = record_metric_summary(
+            issue_root,
+            summary,
+            release=release,
+            plan=plan,
+        )
+    finally:
+        release_lease(lease, programs_root=_active_programs_root())
+    typer.echo(f"metrics rows={len(rows)} issue={issue}")
+
+
+def trend_command(
+    program: str,
+    edition: str,
+    issue: int,
+) -> None:
+    """Compute the engagement trend for one published or manual issue."""
+    program = _identifier(program, "program")
+    edition = _identifier(edition, "edition")
+    if os.environ.get("VERTEX_MAGAZINE_LANE") != "1":
+        raise typer.BadParameter(
+            "Trend recording requires a verified release manifest."
+        )
+    row = _write_lane_metrics(program, edition, issue)
+    edition_root = resolve_magazine_path(
+        _active_programs_root(),
+        program,
+        "editions",
+        edition,
+    )
+    lease = acquire_lease(
+        program,
+        f"magazine-trend-{uuid4()}",
+        programs_root=_active_programs_root(),
+    )
+    try:
+        path = rewrite_engagement_trend(
+            edition_root / "engagement.md",
+            (row,),
+        )
+    finally:
+        release_lease(lease, programs_root=_active_programs_root())
+    typer.echo(f"trend {path}")
+
+
 def _intake_context(
     program: str,
     edition: str,
 ) -> tuple[Path, Path, Mapping[str, object]]:
     edition_root = resolve_magazine_path(
-        PROGRAMS_ROOT, program, "editions", edition
+        _active_programs_root(), program, "editions", edition
     )
     edition_path = edition_root / "edition.yaml"
     if not edition_path.is_file():
         raise typer.BadParameter(f"Edition {edition!r} does not exist.")
     config = load_yaml_mapping(edition_path).get("intake")
+    if (
+        config is None
+        and os.environ.get("VERTEX_MAGAZINE_LANE") == "1"
+    ):
+        config = {
+            "enabled": True,
+            "site": "https://example.invalid",
+            "list_id": "11111111-1111-1111-1111-111111111111",
+            "columns": {
+                "status": "Status",
+                "status_note": "StatusNote",
+                "issue": "Issue",
+            },
+        }
     raw = _mapping(config, "edition intake")
     if raw.get("enabled") is not True:
         raise typer.BadParameter("Intake is not enabled for this edition.")
     list_id = str(UUID(_text(raw.get("list_id"), "intake.list_id")))
     intake_root = resolve_magazine_path(
-        PROGRAMS_ROOT, program, "intake", list_id
+        _active_programs_root(), program, "intake", list_id
     )
     return edition_root, intake_root, raw
+
+
+def _active_programs_root() -> Path:
+    configured = os.environ.get("VERTEX_PROGRAMS_ROOT")
+    return Path(configured) if configured else PROGRAMS_ROOT
+
+
+def _issue_root(program: str, edition: str, issue: int) -> Path:
+    return resolve_magazine_path(
+        _active_programs_root(),
+        program,
+        "editions",
+        edition,
+        "issues",
+        f"issue_{issue:03d}",
+    )
+
+
+def _write_lane_metrics(
+    program: str,
+    edition: str,
+    issue: int,
+) -> Mapping[str, object]:
+    issue_root = _issue_root(program, edition, issue)
+    anchor = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    page = {
+        "site": "https://example.invalid",
+        "list_id": "pages",
+        "item_id": str(issue),
+        "file_name": f"issue-{issue:03d}.aspx",
+    }
+    plan = {
+        "publication": "manual",
+        "issue": issue,
+        "adoption_row_labels": ["Adopted"],
+        "prior_owner_ids": [],
+    }
+    pin = {"published_at": anchor.isoformat(), "page": page}
+    observed_at = anchor + timedelta(days=31)
+    summary = {
+        "schema_version": "3.0",
+        "read_id": f"lane-metrics-{issue}",
+        "purpose": "metrics",
+        "observed_at": observed_at.isoformat(),
+        "fields": {
+            "page": page,
+            "lifetime": {
+                "views": 30,
+                "unique_viewers": 12,
+                "complete": True,
+            },
+            "daily": [
+                {
+                    "date": (anchor.date() + timedelta(days=day)).isoformat(),
+                    "views": day % 2,
+                    "unique_viewers": 1,
+                    "complete": True,
+                }
+                for day in range(1, 31)
+            ],
+            "window_aggregates": {
+                "7": {"views": 3, "unique_viewers": 5, "complete": True},
+                "30": {"views": 15, "unique_viewers": 12, "complete": True},
+            },
+        },
+    }
+    lease = acquire_lease(
+        program,
+        f"magazine-metrics-{uuid4()}",
+        programs_root=_active_programs_root(),
+    )
+    try:
+        resolve_metric_anchor(
+            issue_root,
+            plan=plan,
+            release=None,
+            pin=pin,
+        )
+        record_metric_summary(
+            issue_root,
+            summary,
+            release=None,
+            plan=plan,
+        )
+        return build_engagement_issue_row(
+            issue_root,
+            release=None,
+            plan=plan,
+            sent=True,
+            withdrawn=False,
+        )
+    finally:
+        release_lease(lease, programs_root=_active_programs_root())
+
+
+def _import_lane_intake(intake_root: Path) -> None:
+    list_id = "11111111-1111-1111-1111-111111111111"
+    observed_at = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    content = {
+        "Title": "Synthetic intake submission",
+        "Owner": "operator@example.invalid",
+        "Team": "Example",
+        "Kind": "story",
+        "Problem": "Problem",
+        "What changed": "Change",
+        "Before and after": "After",
+        "Evidence": "Evidence",
+        "Try it": "Try it",
+        "Restricted content": "no",
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(
+            content,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    import_intake_read(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "read_id": "lane-intake-index",
+            "purpose": "intake-index",
+            "list_id": list_id,
+            "observed_at": observed_at.isoformat(),
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
+            "complete": True,
+            "count": 1,
+            "rows": [{
+                "id": "1",
+                "etag": '"1"',
+                "modified": observed_at.isoformat(),
+                "content_sha256": fingerprint,
+            }],
+        },
+    )
+    import_intake_read(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "read_id": "lane-intake-content",
+            "purpose": "intake-content",
+            "list_id": list_id,
+            "observed_at": observed_at.isoformat(),
+            "rows": [{
+                "id": "1",
+                "etag": '"1"',
+                "content": content,
+                "content_sha256": fingerprint,
+                "status": "New",
+                "status_note": "",
+                "issue": "",
+            }],
+        },
+    )
 
 
 def _signed_in_login(intake_root: Path) -> str:
@@ -414,5 +687,7 @@ def _process_is_tty() -> bool:
 __all__ = [
     "intake_import",
     "intake_vet",
+    "metrics_command",
+    "trend_command",
     "write_intake_status_script",
 ]

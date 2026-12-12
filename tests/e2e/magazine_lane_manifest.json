@@ -12,10 +12,12 @@
   ],
   "allowed_routes": [
     "approve",
+    "doctor",
     "feedback",
     "intake",
     "item",
     "lint",
+    "metrics",
     "packets",
     "plan",
     "qa",
@@ -25,9 +27,32 @@
     "replies",
     "send",
     "status",
+    "trend",
     "withdraw"
   ],
   "placeholder": "P0.5 PLACEHOLDER",
+  "segments": {
+    "authoring": {
+      "owner": "AUTH",
+      "seed": "v3_issue_records"
+    },
+    "lifecycle_records": {
+      "owner": "LIFE",
+      "seed": "v3_issue_records"
+    },
+    "reads_writes": {
+      "owner": "RW",
+      "seed": "v3_issue_records"
+    },
+    "analytics_intake": {
+      "owner": "AIN",
+      "seed": "v3_issue_and_edition_records"
+    },
+    "status_doctor": {
+      "owner": "LIFE",
+      "seed": "v3_issue_and_edition_records"
+    }
+  },
   "mail": {
     "allowed_senders": [
       "ved"
