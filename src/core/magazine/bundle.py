@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import portalocker
 
 from src.core.archive_store import _to_jsonable
 from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_from_dict
+from src.core.magazine.receipts import SaveIntent
 
 if TYPE_CHECKING:
     from src.core.magazine.models import PagePin, RenderArtifacts
@@ -99,6 +101,31 @@ def issue_save_bundle(
     render_digest: str,
     approval: DraftVisibilityApproval,
 ) -> bytes:
+    _validate_save_approval(artifacts, pin, expected_version, render_digest, approval)
+    blocked = {
+        "intent_id": "",
+        "operation": "blocked",
+        "principal": "",
+        "created_at": "",
+        "expires_at": "",
+        "pin_epoch": 0,
+        "expected_version": expected_version,
+        "layout_fingerprint": "",
+        "payload_fingerprint": "",
+        "render_digest": render_digest,
+    }
+    return _render_save_bundle(
+        pin, expected_version, render_digest, _payload(artifacts), blocked
+    )
+
+
+def _validate_save_approval(
+    artifacts: RenderArtifacts,
+    pin: PagePin,
+    expected_version: str,
+    render_digest: str,
+    approval: DraftVisibilityApproval,
+) -> None:
     if approval.page_pin != pin:
         raise ValueError("approval.page_pin does not match the requested page pin")
     if approval.expected_version != expected_version:
@@ -111,7 +138,51 @@ def issue_save_bundle(
     if mode == "reference_comparison":
         raise ValueError("reference_comparison artifacts cannot issue a save bundle")
 
-    payload = _payload(artifacts)
+
+def issue_save_script(
+    artifacts: RenderArtifacts,
+    pin: PagePin,
+    expected_version: str,
+    render_digest: str,
+    intent: SaveIntent,
+    approval: DraftVisibilityApproval,
+) -> bytes:
+    _validate_save_approval(artifacts, pin, expected_version, render_digest, approval)
+    if intent.page != pin.identity:
+        raise ValueError("intent page does not match the requested page pin")
+    if intent.expected_version != expected_version:
+        raise ValueError("intent expected_version does not match the requested version")
+    if intent.render_digest != render_digest:
+        raise ValueError("intent render_digest does not match the requested render")
+    if not intent.principal.strip():
+        raise ValueError("intent principal is required")
+    payload = _sharepoint_payload(_payload(artifacts))
+    if _sha256(_compact_json(payload).encode("utf-8")) != intent.payload_fingerprint:
+        raise ValueError("intent payload_fingerprint does not match the requested payload")
+    serialized = {
+        "intent_id": intent.intent_id,
+        "operation": intent.operation.value,
+        "principal": intent.principal,
+        "created_at": intent.created_at.isoformat(),
+        "expires_at": intent.expires_at.isoformat(),
+        "pin_epoch": intent.pin_epoch,
+        "expected_version": intent.expected_version,
+        "layout_fingerprint": intent.layout_fingerprint,
+        "payload_fingerprint": intent.payload_fingerprint,
+        "render_digest": intent.render_digest,
+    }
+    return _render_save_bundle(
+        pin, expected_version, render_digest, payload, serialized
+    )
+
+
+def _render_save_bundle(
+    pin: PagePin,
+    expected_version: str,
+    render_digest: str,
+    payload: Mapping[str, Any],
+    intent: Mapping[str, object],
+) -> bytes:
     template = (
         Path(__file__).with_name("templates") / "save.js"
     ).read_text(encoding="utf-8")
@@ -120,6 +191,7 @@ def issue_save_bundle(
         "__VERTEX_EXPECTED_VERSION__": _compact_json(expected_version),
         "__VERTEX_RENDER_DIGEST__": _compact_json(render_digest),
         "__VERTEX_PAYLOAD__": _compact_json(payload),
+        "__VERTEX_INTENT__": _compact_json(intent),
     }
     for marker, value in replacements.items():
         if marker not in template:
@@ -178,8 +250,40 @@ def _render_mode(artifacts: object) -> str | None:
     return None
 
 
+def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if all(
+        key in payload
+        for key in ("Title", "CanvasContent1", "LayoutWebpartsContent")
+    ):
+        return dict(payload)
+    canvas = payload.get("canvas")
+    if canvas is None:
+        raise ValueError("render payload does not contain a canvas")
+    canvas_value = (
+        canvas if isinstance(canvas, str)
+        else _compact_json(canvas)
+    )
+    banner = payload.get("banner")
+    banner_url = banner.get("url") if isinstance(banner, Mapping) else None
+    result: dict[str, Any] = {
+        "Title": payload.get("title", ""),
+        "TopicHeader": payload.get("topic", ""),
+        "BannerImageUrl": banner_url or "",
+        "CanvasContent1": canvas_value,
+        "LayoutWebpartsContent": payload.get("layout", ""),
+    }
+    description = payload.get("description")
+    if isinstance(description, str):
+        result["Description"] = description
+    return result
+
+
 def _compact_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
 
 
 def _canonical_json(value: Any) -> bytes:

@@ -222,4 +222,3 @@ separate decisions.
 - ADR-0024: SharePoint Drafts Through an Operator-Run Bundle
 - Approved `fix-ai-news-newsletter.md` v4 with Owner v5 amendments
 - `specs/vertex-prd.md` RVX-FR-10
-

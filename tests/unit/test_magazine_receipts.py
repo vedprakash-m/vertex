@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 from dataclasses import replace
@@ -9,9 +10,12 @@ import pytest
 
 from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.models import PageIdentity, PagePin
-from src.core.magazine.normalize import normalize_canvas_json
+from src.core.magazine.normalize import normalize_canvas_json, normalize_observation
 from src.core.magazine.receipts import (
     MetricObservation,
+    IntentOperation,
+    ObservationOutcome,
+    SaveIntent,
     latest_receipt,
     load_metric_observations,
     load_receipts,
@@ -20,6 +24,9 @@ from src.core.magazine.receipts import (
     record_metrics,
     record_pin,
     record_publish,
+    record_check,
+    record_intent,
+    readiness,
     record_sent,
 )
 
@@ -121,8 +128,103 @@ def test_pin_refuses_another_page_and_duplicate_observation_is_a_noop(
     assert duplicate.page == identity
     assert duplicate.page_version == "2.0"
     assert len(_load(path)) == 1
-    assert _load(path)[0]["result"] == "match"
+    assert _load(path)[0]["outcome"] == "match"
     assert load_receipts(path) == (first,)
+
+
+def test_pin_preserves_raw_layout_fingerprint(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    readback = _readback("obs-layout")
+    payload = readback["payload"]
+    assert isinstance(payload, dict)
+    payload["layout"] = "<div>pinned layout</div>"
+
+    pin = record_pin(path, readback, expected_page=PAGE, recorded=RECORDED)
+
+    assert pin.layout_fingerprint == hashlib.sha256(
+        b"<div>pinned layout</div>"
+    ).hexdigest()
+
+
+def test_pin_accepts_normalized_observation_without_raw_layout(
+    tmp_path: Path,
+) -> None:
+    observation = normalize_observation(_readback("obs-normalized"))
+    pin = record_pin(
+        tmp_path / "receipts.jsonl",
+        observation,
+        expected_page=PAGE,
+        recorded=RECORDED,
+    )
+    assert pin.layout_fingerprint is None
+
+
+def test_draft_readback_closes_matching_save_intent(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    readback = _readback("obs-pin")
+    payload = readback["payload"]
+    assert isinstance(payload, dict)
+    payload["layout"] = "<div>pinned layout</div>"
+    pin = record_pin(path, readback, expected_page=PAGE, recorded=RECORDED)
+    assert pin.layout_fingerprint is not None
+    intent = SaveIntent(
+        schema_version="2.0",
+        intent_id="intent-save",
+        operation=IntentOperation.SAVE,
+        principal=str(RECORDED.principal),
+        created_at=RECORDED.asserted_at,
+        expires_at=RECORDED.asserted_at + timedelta(hours=24),
+        page=pin.page,
+        pin_epoch=pin.pin_epoch,
+        expected_version=pin.page_version or "2.0",
+        layout_fingerprint=pin.layout_fingerprint,
+        payload_fingerprint="f" * 64,
+        render_digest="e" * 64,
+        recorded=RECORDED,
+    )
+    record_intent(path, intent)
+    draft_readback = _readback(
+        "obs-draft-intent",
+        version="2.1",
+        render_digest="e" * 64,
+    )
+    draft_payload = draft_readback["payload"]
+    assert isinstance(draft_payload, dict)
+    draft_payload["layout"] = "<div>pinned layout</div>"
+    draft_readback.update({
+        "intent_id": intent.intent_id,
+        "payload_fingerprint": intent.payload_fingerprint,
+        "layout_fingerprint": intent.layout_fingerprint,
+        "outcome": ObservationOutcome.MATCH.value,
+    })
+
+    draft = record_draft(
+        path,
+        draft_readback,
+        expected_page=pin.page,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        render_digest=intent.render_digest,
+        recorded=RECORDED,
+    )
+
+    assert draft.intent_id == intent.intent_id
+    assert readiness(
+        load_receipts(path, include_intents=True), now=RECORDED.asserted_at
+    ).open_intents == ()
+
+
+def test_draft_readback_rejects_non_string_intent_id(tmp_path: Path) -> None:
+    readback = _readback("obs-invalid-intent", render_digest="render-a")
+    readback["intent_id"] = 42
+    with pytest.raises(ValueError, match="intent_id"):
+        record_draft(
+            tmp_path / "receipts.jsonl",
+            readback,
+            expected_page=PAGE,
+            expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+            render_digest="render-a",
+            recorded=RECORDED,
+        )
 
 
 def test_load_receipts_returns_empty_for_absent_and_empty_files(tmp_path: Path) -> None:
@@ -197,6 +299,116 @@ def test_draft_failure_then_match_uses_latest_observation_order(
     assert matched.result == "match"
     assert matched.page_version == "2.0"
     assert latest_receipt([matched, failed, later_failure], "draft") == later_failure
+
+
+def test_draft_readback_at_expected_version_is_no_change(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    record_pin(path, _readback("obs-pin"), expected_page=PAGE, recorded=RECORDED)
+    draft = record_draft(
+        path,
+        _readback("obs-no-change", render_digest="render-a"),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    assert draft.result == "no_change"
+    assert latest_receipt(load_receipts(path), "draft") == draft
+
+
+def test_check_matches_projection_without_advancing_expected_version(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipts.jsonl"
+    pin = record_pin(
+        path, _readback("obs-pin"), expected_page=PAGE, recorded=RECORDED
+    )
+    check = record_check(
+        path,
+        _readback("obs-check", version="2.1"),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    assert check.mode == "check"
+    assert check.result == "match"
+    assert check.pin_epoch == pin.pin_epoch
+    assert latest_receipt(load_receipts(path), "pin") == pin
+
+
+def test_publish_does_not_require_save_script_digest(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    published = record_publish(
+        path,
+        _readback("obs-publish", published=True),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        archive_digest="archive-a",
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    assert published.result == "match"
+
+
+def test_readiness_requires_new_pin_after_publish_and_fresh_post_publish_check(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipts.jsonl"
+    record_pin(path, _readback("obs-pin"), expected_page=PAGE, recorded=RECORDED)
+    record_draft(
+        path,
+        _readback(
+            "obs-draft",
+            observed_at="2027-01-19T18:31:00Z",
+            version="2.1",
+            render_digest="render-a",
+        ),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    record_check(
+        path,
+        _readback("obs-precheck", observed_at="2027-01-19T18:32:00Z"),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    assert readiness(load_receipts(path), now=RECORDED.asserted_at).ready_to_publish
+    record_publish(
+        path,
+        _readback(
+            "obs-publish",
+            observed_at="2027-01-19T18:33:00Z",
+            version="3.0",
+            published=True,
+        ),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        archive_digest="archive-a",
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    after_publish = readiness(load_receipts(path), now=RECORDED.asserted_at)
+    assert after_publish.ready_for_save is False
+    assert after_publish.ready_to_send is False
+    record_check(
+        path,
+        _readback(
+            "obs-postcheck",
+            observed_at="2027-01-19T18:34:00Z",
+            version="3.0",
+            published=True,
+        ),
+        expected_page=PAGE,
+        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
+        render_digest="render-a",
+        recorded=RECORDED,
+    )
+    assert readiness(load_receipts(path), now=RECORDED.asserted_at).ready_to_send
 
 
 @pytest.mark.parametrize(
@@ -350,6 +562,57 @@ def test_metrics_deduplicate_and_exclude_publication_day(tmp_path: Path) -> None
     assert load_metric_observations(path) == metrics
 
 
+def test_metric_observation_id_rejects_conflicting_rows(tmp_path: Path) -> None:
+    path = tmp_path / "metrics.jsonl"
+    first = _readback(
+        "obs-metric-conflict",
+        published=True,
+        analytics={
+            "views_daily": {
+                "interval": "2027-01-20",
+                "value": 5,
+                "complete": True,
+            },
+        },
+    )
+    record_metrics(path, first, recorded=RECORDED)
+    changed = _readback(
+        "obs-metric-conflict",
+        published=True,
+        analytics={
+            "views_daily": {
+                "interval": "2027-01-20",
+                "value": 6,
+                "complete": True,
+            },
+        },
+    )
+    with pytest.raises(ValueError, match="already bound"):
+        record_metrics(path, changed, recorded=RECORDED)
+
+
+def test_metrics_accept_verified_publication_while_newer_draft_exists(
+    tmp_path: Path,
+) -> None:
+    metrics = record_metrics(
+        tmp_path / "metrics.jsonl",
+        _readback(
+            "obs-newer-draft",
+            published=True,
+            newer_draft=True,
+            analytics={
+                "unique_viewers_lifetime": {
+                    "interval": "lifetime",
+                    "value": 9,
+                    "complete": True,
+                },
+            },
+        ),
+        recorded=RECORDED,
+    )
+    assert metrics[0].value == 9
+
+
 def test_load_metric_observations_handles_empty_and_corrupt_files(
     tmp_path: Path,
 ) -> None:
@@ -365,7 +628,7 @@ def test_load_metric_observations_handles_empty_and_corrupt_files(
 @pytest.mark.parametrize(
     "record",
     [
-        {"schema_version": "2.0"},
+        {"schema_version": "3.0"},
         {"mode": "other"},
         {"result": "other"},
         {"page": []},
@@ -387,7 +650,7 @@ def test_malformed_receipt_history_is_rejected(
         record_pin(path, _readback("obs-next"), expected_page=PAGE, recorded=RECORDED)
 
 
-def test_duplicate_draft_observation_does_not_change_state(tmp_path: Path) -> None:
+def test_duplicate_draft_observation_rejects_changed_content(tmp_path: Path) -> None:
     path = tmp_path / "receipts.jsonl"
     draft = record_draft(
         path,
@@ -397,19 +660,20 @@ def test_duplicate_draft_observation_does_not_change_state(tmp_path: Path) -> No
         render_digest="render-a",
         recorded=RECORDED,
     )
-    assert record_draft(
-        path,
-        _readback(
-            "obs-draft",
-            observed_at="2027-01-20T00:00:00Z",
-            payload={**EXPECTED_PAYLOAD, "title": "Later changed"},
+    with pytest.raises(ValueError, match="already bound"):
+        record_draft(
+            path,
+            _readback(
+                "obs-draft",
+                observed_at="2027-01-20T00:00:00Z",
+                payload={**EXPECTED_PAYLOAD, "title": "Later changed"},
+                render_digest="render-a",
+            ),
+            expected_page=PAGE,
+            expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
             render_digest="render-a",
-        ),
-        expected_page=PAGE,
-        expected_projection=normalize_canvas_json(EXPECTED_PAYLOAD, SITE),
-        render_digest="render-a",
-        recorded=RECORDED,
-    ) == draft
+            recorded=RECORDED,
+        )
     assert len(path.read_text(encoding="utf-8").splitlines()) == 1
 
 
