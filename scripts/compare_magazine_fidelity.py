@@ -158,15 +158,20 @@ def _comparison(
     observed: object,
 ) -> FidelityComparison:
     result = compare_projection(expected, observed)  # type: ignore[arg-type]
-    expected, unexpected = [], []
+    expected_differences: list[str] = []
+    unexpected_differences: list[str] = []
     for difference in result.differences:
         target = (
-            expected
+            expected_differences
             if _is_expected_difference(name, difference)
-            else unexpected
+            else unexpected_differences
         )
         target.append(difference)
-    return FidelityComparison(name, tuple(expected), tuple(unexpected))
+    return FidelityComparison(
+        name,
+        tuple(expected_differences),
+        tuple(unexpected_differences),
+    )
 
 
 def _is_expected_difference(name: str, difference: str) -> bool:
@@ -264,8 +269,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         oracle_path=args.oracle,
         baseline_path=args.baseline,
     )
-    rendered = json.dumps(report_payload(report), ensure_ascii=False, indent=2)
-    print(rendered)
+    payload = report_payload(report)
+    rendered = json.dumps(payload, ensure_ascii=False, indent=2)
+    print(json.dumps(payload, ensure_ascii=True, indent=2))
     if args.output is not None:
         args.output.write_text(rendered + "\n", encoding="utf-8")
     return 0 if report.matches else 1
