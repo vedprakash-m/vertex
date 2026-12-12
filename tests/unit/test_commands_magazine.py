@@ -17,7 +17,6 @@ from src.commands.magazine import app
 from src.commands.doctor import run_doctor
 from src.core.magazine.archive import ArchiveWithdrawal
 from src.core.operator_identity import OperatorIdentity
-from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
 from src.core.magazine.store import load_item
 from src.core.magazine.digest import render_digest
 from src.core.magazine.models import (
@@ -39,7 +38,7 @@ def _program_root(tmp_path: Path, monkeypatch) -> Path:
     return program_root
 
 
-def test_magazine_help_lists_all_seven_workflow_commands() -> None:
+def test_magazine_help_lists_all_workflow_commands() -> None:
     result = runner.invoke(app, ["--help"])
 
     assert result.exit_code == 0
@@ -47,6 +46,10 @@ def test_magazine_help_lists_all_seven_workflow_commands() -> None:
         "item",
         "packets",
         "attest",
+        "approve",
+        "send",
+        "lint",
+        "status",
         "render",
         "record",
         "confirm",
@@ -93,6 +96,379 @@ def test_magazine_feedback_help_lists_record_and_list() -> None:
     assert result.exit_code == 0
     assert "record" in result.stdout
     assert "list" in result.stdout
+
+
+@pytest.mark.parametrize("stage", ["save", "release"])
+def test_approve_routes_stage_to_core_flow(
+    tmp_path: Path,
+    monkeypatch,
+    stage: str,
+) -> None:
+    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
+    monkeypatch.setattr(
+        magazine, "_resolve_program_root", lambda program: tmp_path / program
+    )
+    captured = {}
+
+    def flow(program_root: Path, **kwargs):
+        captured["program_root"] = program_root
+        captured.update(kwargs)
+        return {"stage": stage}
+
+    monkeypatch.setattr(
+        magazine, "_approve_save" if stage == "save" else "_approve_release", flow
+    )
+    result = runner.invoke(
+        app,
+        [
+            "approve",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--stage",
+            stage,
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["program_root"] == tmp_path / "acme"
+    assert captured["program_id"] == "acme"
+    assert captured["edition_id"] == "acme_wins"
+    assert captured["issue"] == 1
+    assert captured["is_tty"] is magazine._process_is_tty
+    assert captured["prompt"] is magazine.typer.prompt
+
+
+def test_send_routes_to_core_flow(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
+    monkeypatch.setattr(
+        magazine, "_resolve_program_root", lambda program: tmp_path / program
+    )
+    captured = {}
+
+    def flow(program_root: Path, **kwargs):
+        captured["program_root"] = program_root
+        captured.update(kwargs)
+        return {"outcome": "sent"}
+
+    monkeypatch.setattr(magazine, "_send_flow", flow)
+    result = runner.invoke(
+        app,
+        [
+            "send",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["program_root"] == tmp_path / "acme"
+    assert captured["issue"] == 1
+    assert captured["is_tty"] is magazine._process_is_tty
+    assert captured["prompt"] is magazine.typer.prompt
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "core_name"),
+    [
+        (magazine._approve_save, "approve_save"),
+        (magazine._approve_release, "approve_release"),
+        (magazine._send_flow, "send_flow"),
+    ],
+)
+def test_human_flow_wrapper_fails_closed_without_core_result(
+    tmp_path: Path,
+    monkeypatch,
+    wrapper,
+    core_name: str,
+) -> None:
+    from src.core.magazine import approval
+
+    monkeypatch.setattr(approval, core_name, lambda *args, **kwargs: None)
+    with pytest.raises(RuntimeError, match="unavailable until ND is merged"):
+        wrapper(
+            tmp_path,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            is_tty=lambda: True,
+            prompt=lambda message: "yes",
+        )
+
+
+def test_render_preview_writes_only_styled_preview(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        magazine, "_resolved_issue", lambda *args: (None, None, object())
+    )
+    artifacts = SimpleNamespace(preview_html="<html>preview</html>")
+    modes = []
+
+    def gate_results(*args, mode):
+        modes.append(mode)
+        return (), artifacts
+
+    monkeypatch.setattr(magazine, "_gate_results", gate_results)
+    writes = []
+    monkeypatch.setattr(
+        magazine,
+        "_write_bytes",
+        lambda path, payload: writes.append((path, payload)),
+    )
+    monkeypatch.setattr(magazine, "acquire_lease", lambda *args, **kwargs: "lease")
+    monkeypatch.setattr(magazine, "release_lease", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        magazine,
+        "_persist_render",
+        lambda *args, **kwargs: pytest.fail("preview persisted render revision"),
+    )
+    monkeypatch.setattr(
+        magazine,
+        "_write_read_script",
+        lambda *args, **kwargs: pytest.fail("preview issued read script"),
+    )
+    monkeypatch.setattr(magazine, "PROGRAMS_ROOT", tmp_path)
+
+    result = runner.invoke(
+        app,
+        [
+            "render",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--preview",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert modes == ["preview"]
+    assert writes == [
+        (
+            tmp_path
+            / "acme"
+            / "magazine"
+            / "editions"
+            / "acme_wins"
+            / "issues"
+            / "issue_001"
+            / "render"
+            / "preview.html",
+            b"<html>preview</html>",
+        )
+    ]
+
+
+def test_render_preview_delays_qg4_until_html_exists(monkeypatch) -> None:
+    from src.core.magazine import gates
+
+    resolved = SimpleNamespace(registry_slice={})
+    monkeypatch.setattr(
+        magazine, "_packet_state", lambda *args: ((), ())
+    )
+    monkeypatch.setattr(
+        magazine, "load_program_editorial_rules", lambda *args, **kwargs: object()
+    )
+    artifacts = SimpleNamespace(preview_html="<html>preview</html>")
+    monkeypatch.setattr(
+        magazine, "render_issue", lambda *args, **kwargs: artifacts
+    )
+    calls = []
+
+    def evaluate(context, mode):
+        calls.append(context.rendered_text)
+        results = (
+            SimpleNamespace(gate_id="MG-2", passed=True, diagnostics=("pending",)),
+        )
+        if context.rendered_text is None:
+            results += (
+                SimpleNamespace(
+                    gate_id="QG-4",
+                    passed=False,
+                    diagnostics=("rendered text required",),
+                ),
+            )
+        else:
+            results += (
+                SimpleNamespace(gate_id="QG-4", passed=True, diagnostics=()),
+            )
+        return results
+
+    monkeypatch.setattr(gates, "evaluate_for_mode", evaluate, raising=False)
+    final_results, rendered = magazine._gate_results(
+        "acme", "acme_wins", resolved, mode="preview"
+    )
+
+    assert calls == [None, "<html>preview</html>"]
+    assert rendered is artifacts
+    assert [result.gate_id for result in final_results] == ["MG-2", "QG-4"]
+
+
+def test_record_check_routes_release_projection_to_receipts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _program_root(tmp_path, monkeypatch)
+    readback = tmp_path / "check.json"
+    readback.write_text("{}", encoding="utf-8")
+    release = SimpleNamespace(archive_digest="a" * 64)
+    monkeypatch.setattr(magazine, "_latest_release", lambda *args: release)
+    monkeypatch.setattr(
+        magazine,
+        "_release_manifest",
+        lambda release: {
+            "binding": {
+                "page_pin": {
+                    "identity": {
+                        "site": "https://acme.invalid/teams/example",
+                        "list_id": "00000000-0000-0000-0000-000000000001",
+                        "item_id": "42",
+                        "file_name": "Issue-1.aspx",
+                    }
+                }
+            }
+        },
+    )
+    artifacts = SimpleNamespace(manifest=SimpleNamespace(render_digest="b" * 64))
+    monkeypatch.setattr(magazine, "replay_release", lambda release: artifacts)
+    expected_projection = object()
+    monkeypatch.setattr(
+        magazine, "project_expected", lambda *args: expected_projection
+    )
+    recorded = object()
+    monkeypatch.setattr(
+        magazine, "_operator_assertion", lambda *args: recorded
+    )
+    monkeypatch.setattr(magazine, "acquire_lease", lambda *args, **kwargs: "lease")
+    monkeypatch.setattr(magazine, "release_lease", lambda *args, **kwargs: None)
+    captured = {}
+
+    def record_check(path, observation, **kwargs):
+        captured["path"] = path
+        captured["observation"] = observation
+        captured.update(kwargs)
+        return SimpleNamespace(mode="check", result="match")
+
+    monkeypatch.setattr(magazine, "_record_check", record_check)
+    result = runner.invoke(
+        app,
+        [
+            "record",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--check",
+            "--readback",
+            str(readback),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["observation"] == {}
+    assert captured["expected_projection"] is expected_projection
+    assert captured["render_digest"] == "b" * 64
+    assert captured["recorded"] is recorded
+
+
+def test_lint_routes_offline_state_to_core(
+    tmp_path: Path, monkeypatch
+) -> None:
+    resolved = SimpleNamespace(
+        registry_slice={
+            "person:person_b": SimpleNamespace(display_name="Person B"),
+            "person:person_a": SimpleNamespace(display_name="Person A"),
+        }
+    )
+    monkeypatch.setattr(magazine, "_resolve_program_root", lambda program: tmp_path)
+    monkeypatch.setattr(
+        magazine, "_resolved_issue", lambda *args: (None, None, resolved)
+    )
+    monkeypatch.setattr(
+        magazine, "load_program_editorial_rules", lambda *args, **kwargs: "rules"
+    )
+    monkeypatch.setattr(magazine, "acquire_lease", lambda *args, **kwargs: "lease")
+    monkeypatch.setattr(magazine, "release_lease", lambda *args, **kwargs: None)
+    captured = {}
+    report = SimpleNamespace(
+        gate_results=(SimpleNamespace(gate_id="MG-2", passed=True, diagnostics=("pending",)),),
+        proposals=(),
+        proposals_path=tmp_path / "proposals.yaml",
+    )
+
+    def run_lint(**kwargs):
+        captured.update(kwargs)
+        return report
+
+    monkeypatch.setattr(magazine, "_run_lint", run_lint)
+    result = runner.invoke(
+        app,
+        [
+            "lint",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["program_root"] == tmp_path
+    assert captured["registry_names"] == ("Person A", "Person B")
+    assert captured["editorial_rules"] == "rules"
+
+
+def test_status_routes_derived_action_without_writes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(magazine, "_resolve_program_root", lambda program: tmp_path)
+    status = SimpleNamespace(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        trail=(
+            SimpleNamespace(
+                item_id="itm-local",
+                step="packet",
+                state="missing",
+                detail="No packet.",
+            ),
+        ),
+    )
+    action = SimpleNamespace(command="vertex magazine packets", reason="Packets are missing.")
+    monkeypatch.setattr(
+        magazine, "_issue_status", lambda **kwargs: (status, action)
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "status",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "packet [itm-local]: missing - No packet." in result.output
+    assert "Next: vertex magazine packets - Packets are missing." in result.output
 
 
 def test_feedback_record_and_list_are_idempotent(
@@ -203,7 +579,15 @@ def test_feedback_rejects_bad_date_and_disposition(tmp_path: Path, monkeypatch) 
 
 
 def test_magazine_help_has_no_approval_bypass_flags() -> None:
-    for command in ("attest", "confirm", "withdraw", "render", "record"):
+    for command in (
+        "attest",
+        "approve",
+        "send",
+        "confirm",
+        "withdraw",
+        "render",
+        "record",
+    ):
         result = runner.invoke(app, [command, "--help"])
         assert result.exit_code == 0
         assert "--yes" not in result.stdout
@@ -211,12 +595,10 @@ def test_magazine_help_has_no_approval_bypass_flags() -> None:
         assert "--no-prompt" not in result.stdout
 
 
-def test_interactive_and_unavailable_helpers_fail_closed(monkeypatch) -> None:
+def test_interactive_helper_fails_closed(monkeypatch) -> None:
     monkeypatch.setattr(magazine.sys, "stdin", SimpleNamespace(isatty=lambda: False))
     with pytest.raises(Exception, match="interactive terminal"):
         magazine._require_interactive("attest")
-    with pytest.raises(Exception):
-        magazine._unavailable("record")
 
 
 def test_magazine_edition_resolves_one_program(tmp_path: Path) -> None:
@@ -524,8 +906,8 @@ def test_withdraw_rejects_wrong_typed_issue_before_effect(
     [
         [],
         ["--pin", "--draft"],
-        ["--draft", "--publish"],
-        ["--metrics", "--sent", "sent"],
+        ["--draft", "--check"],
+        ["--publish", "--metrics"],
     ],
 )
 def test_record_requires_exactly_one_mode(extra: list[str]) -> None:
@@ -635,11 +1017,9 @@ def test_record_modes_reject_missing_prerequisites(tmp_path: Path, monkeypatch) 
     publish = runner.invoke(
         app, [*common, "--publish", "--readback", str(readback)]
     )
-    sent = runner.invoke(app, [*common, "--sent", "sent"])
     assert "requires --item-id" in pin.output
     assert "No matching pin" in draft.output
     assert "No confirmed release" in publish.output
-    assert "requires --active-minutes" in sent.output
 
 
 def test_confirm_rejects_unlisted_audience_and_unapproved_prompts(
@@ -1115,8 +1495,6 @@ def test_record_pin_and_draft_bind_exact_page_and_render(
         ),
     )
     def prompt(message: str) -> str:
-        if "visible only" in message:
-            return DRAFT_VISIBILITY_ANSWER
         return message.rsplit(" ", 1)[-1]
 
     monkeypatch.setattr(magazine.typer, "prompt", prompt)
@@ -1215,8 +1593,8 @@ def test_record_pin_and_draft_bind_exact_page_and_render(
         / "issues"
         / "issue_001"
     )
-    assert (issue_root / "render" / "bundle" / "save.js").is_file()
-    assert (issue_root / "approvals.jsonl").is_file()
+    assert not (issue_root / "render" / "bundle" / "save.js").exists()
+    assert not (issue_root / "approvals.jsonl").exists()
 
     draft = write_readback(
         "draft.json",
@@ -1269,8 +1647,6 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
             return message.rsplit(" ", 1)[-1]
         if "Type issue number" in message:
             return "1"
-        if "visible only" in message:
-            return DRAFT_VISIBILITY_ANSWER
         return "yes"
 
     monkeypatch.setattr(magazine, "_require_interactive", lambda action: None)
@@ -1414,19 +1790,15 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
         ["record", *base, "--issue", "1", "--publish", "--readback", str(publish)],
     )
     assert published.exit_code == 0, published.output
-    sent = runner.invoke(
-        app,
-        [
-            "record",
-            *base,
-            "--issue",
-            "1",
-            "--sent",
-            "sent",
-            "--active-minutes",
-            "5",
-        ],
+    monkeypatch.setattr(
+        magazine,
+        "_send_flow",
+        lambda *args, **kwargs: {"outcome": "sent"},
     )
+    monkeypatch.setattr(
+        magazine, "_resolve_program_root", lambda program: program_root
+    )
+    sent = runner.invoke(app, ["send", *base, "--issue", "1"])
     assert sent.exit_code == 0, sent.output
     receipt_modes = [
         json.loads(line)["mode"]
@@ -1440,7 +1812,7 @@ def test_confirm_archives_current_draft_and_exact_retry_is_noop(
             / "receipts.jsonl"
         ).read_text(encoding="utf-8").splitlines()
     ]
-    assert receipt_modes[-2:] == ["publish", "send"]
+    assert receipt_modes[-1] == "publish"
     metrics = readback(
         "confirm-metrics.json",
         "3.0",
@@ -1515,7 +1887,7 @@ def test_packet_state_empty_and_edit_missing_target(
     assert "does not exist" in result.output
 
 
-def test_render_staging_cleanup_and_bundle_preconditions(
+def test_render_staging_cleanup(
     tmp_path: Path, monkeypatch
 ) -> None:
     manifest = RenderManifest(
@@ -1555,19 +1927,6 @@ def test_render_staging_cleanup_and_bundle_preconditions(
     with pytest.raises(RuntimeError, match="write failed"):
         magazine._persist_render(tmp_path, artifacts, ())
     assert not list((tmp_path / "render").glob(".staging-*"))
-
-    monkeypatch.setattr(magazine, "load_receipts", lambda path: ())
-    assert magazine._maybe_issue_save_bundle(tmp_path, artifacts) is None
-    no_version = SimpleNamespace(
-        mode="pin",
-        result="match",
-        page=None,
-        page_version=None,
-        observed_at=datetime.now(timezone.utc),
-    )
-    monkeypatch.setattr(magazine, "load_receipts", lambda path: (no_version,))
-    with pytest.raises(ValueError, match="page version"):
-        magazine._maybe_issue_save_bundle(tmp_path, artifacts)
 
 
 def test_attest_rejects_wrong_typed_packet_id(tmp_path: Path, monkeypatch) -> None:

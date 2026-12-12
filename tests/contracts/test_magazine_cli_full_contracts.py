@@ -6,13 +6,15 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 
 from typer.testing import CliRunner
+import pytest
 import yaml
 
 import cli
 from src.commands import magazine
-from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
 from src.core.magazine import store
 from src.core.operator_identity import OperatorIdentity
 from src.core.people_entity_schema import AliasStatus, CanonicalEntity, EntityAlias
@@ -22,6 +24,143 @@ FIXTURE_ROOT = (
     Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 )
 runner = CliRunner()
+
+
+def test_magazine_cli_exposes_v35_newsletter_surface() -> None:
+    help_result = runner.invoke(magazine.app, ["--help"])
+
+    assert help_result.exit_code == 0, help_result.output
+    assert {"approve", "send", "lint", "status"} <= {
+        command
+        for command in ("approve", "send", "lint", "status")
+        if command in help_result.output
+    }
+
+    option_contracts = {
+        "approve": {"--issue", "--stage", "save", "release"},
+        "send": {"--issue"},
+        "lint": {"--issue"},
+        "status": {"--issue"},
+        "render": {"--issue", "--preview", "--check"},
+        "record": {"--issue", "--check", "--readback"},
+    }
+    for command, expected in option_contracts.items():
+        result = runner.invoke(magazine.app, [command, "--help"])
+        assert result.exit_code == 0, result.output
+        assert all(token in result.output for token in expected)
+
+    record_help = runner.invoke(magazine.app, ["record", "--help"])
+    assert record_help.exit_code == 0, record_help.output
+    assert "--sent" not in record_help.output
+
+
+@pytest.mark.parametrize(
+    ("command", "extra"),
+    [
+        ("approve", ("--stage", "save")),
+        ("send", ()),
+        ("confirm", ("--audience", "engineering")),
+        ("withdraw", ("--arev", "1", "--reason", "Correction.")),
+    ],
+)
+def test_magazine_human_only_commands_refuse_non_tty(
+    monkeypatch,
+    command: str,
+    extra: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(magazine.sys, "stdin", type("Stdin", (), {"isatty": lambda self: False})())
+    result = runner.invoke(
+        magazine.app,
+        [
+            command,
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            *(("--issue", "1") if command != "attest" else ()),
+            *extra,
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "interactive terminal" in result.output
+
+
+@pytest.mark.parametrize(
+    ("mode", "command", "extra"),
+    [
+        ("piped-stdin", "approve", ("--stage", "save")),
+        ("redirected-stdout", "send", ()),
+    ],
+)
+def test_real_magazine_cli_refuses_non_process_tty(
+    tmp_path: Path,
+    mode: str,
+    command: str,
+    extra: tuple[str, ...],
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    args = [
+        sys.executable,
+        "-c",
+        "from cli import app; app()",
+        "magazine",
+        command,
+        "--program",
+        "acme",
+        "--edition",
+        "acme_wins",
+        "--issue",
+        "1",
+        *extra,
+    ]
+    if mode == "piped-stdin":
+        completed = subprocess.run(
+            args,
+            cwd=repo_root,
+            input="",
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        output = completed.stdout
+    else:
+        output_path = tmp_path / "redirected-output.txt"
+        with output_path.open("w", encoding="utf-8") as redirected:
+            completed = subprocess.run(
+                args,
+                cwd=repo_root,
+                stdin=subprocess.DEVNULL,
+                stdout=redirected,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+        output = output_path.read_text(encoding="utf-8")
+
+    assert completed.returncode != 0
+    assert "interactive terminal" in output
+
+
+def test_record_sent_route_is_removed() -> None:
+    result = runner.invoke(
+        magazine.app,
+        [
+            "record",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--sent",
+            "sent",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "No such option: --sent" in result.output
 
 
 def test_magazine_cli_has_one_ado_network_seam() -> None:
@@ -262,8 +401,6 @@ def test_program_b_full_real_cli_is_second_program_and_path_isolated(
     def prompt(message: str) -> str:
         if "Type packet ID to attest:" in message:
             return message.split(": ", 1)[1]
-        if "Type the exact draft visibility approval:" in message:
-            return DRAFT_VISIBILITY_ANSWER
         if "Type issue number" in message:
             return "1"
         return "yes"
@@ -446,19 +583,17 @@ def test_program_b_full_real_cli_is_second_program_and_path_isolated(
         ["record", *base, "--issue", "1", "--publish", "--readback", str(publish)],
         program_root=program_root,
     )
-    _invoke_isolated(
-        [
-            "record",
-            *base,
-            "--issue",
-            "1",
-            "--sent",
-            "sent",
-            "--active-minutes",
-            "15",
-        ],
-        program_root=program_root,
+    monkeypatch.setattr(
+        magazine,
+        "_send_flow",
+        lambda *args, **kwargs: {"outcome": "sent"},
     )
+    monkeypatch.setattr(
+        magazine, "_resolve_program_root", lambda program: program_root
+    )
+    sent = runner.invoke(cli.app, ["magazine", "send", *base, "--issue", "1"])
+    assert sent.exit_code == 0, sent.output
+    assert '"outcome": "sent"' in sent.output
     _invoke_isolated(
         [
             "withdraw",

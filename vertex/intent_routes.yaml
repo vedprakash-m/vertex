@@ -1330,6 +1330,13 @@ commands:
         - --format
   magazine:
     subcommands:
+      approve:
+        flags: []
+        value_options:
+        - --edition
+        - --issue
+        - --program
+        - --stage
       attest:
         flags: []
         value_options:
@@ -1345,6 +1352,12 @@ commands:
         - --edition
         - --issue
         - --program
+      lint:
+        flags: []
+        value_options:
+        - --edition
+        - --issue
+        - --program
       packets:
         flags: []
         value_options:
@@ -1353,22 +1366,34 @@ commands:
         - --program
       record:
         flags:
+        - --check
         - --draft
         - --metrics
         - --pin
         - --publish
         value_options:
-        - --active-minutes
         - --edition
         - --file-name
         - --issue
         - --item-id
         - --program
         - --readback
-        - --sent
       render:
         flags:
         - --check
+        - --preview
+        value_options:
+        - --edition
+        - --issue
+        - --program
+      send:
+        flags: []
+        value_options:
+        - --edition
+        - --issue
+        - --program
+      status:
+        flags: []
         value_options:
         - --edition
         - --issue
