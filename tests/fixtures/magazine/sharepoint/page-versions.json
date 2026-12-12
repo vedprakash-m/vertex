@@ -1,0 +1,18 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic shape derived from the POC version comparison and the read template's value wrapper.",
+  "value": [
+    {
+      "VersionLabel": "1.0",
+      "Created": "2025-12-01T09:00:00Z"
+    },
+    {
+      "VersionLabel": "2.0",
+      "Created": "2026-01-01T12:00:00Z"
+    },
+    {
+      "VersionLabel": "2.1",
+      "Created": "2026-01-02T12:00:00Z"
+    }
+  ]
+}
