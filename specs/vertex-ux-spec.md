@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-12 - Add configured SharePoint typography, styled authoring preview and screenshot review for the human-run newsletter lane.
 - Last updated: 2026-12-10 - Add the SharePoint editorial-newsletter exception and deterministic UX contract: configured accent/group/status palette, five layout primitives, SharePoint-safe controls, readback normalization and WCAG rules.
 - Last updated: 2026-11-30 — Backfilled from the retired RELO specification (ADR-0021): §12.13 exception inbox signal set and WCAG 2.2 AA criteria; §12.14 operator readiness and remediation messaging.
 - Last updated: 2026-11-21 — Readiness, doctor and gather output distinguishes unknown, partial, quarantined, checkpoint-incomplete, cancelled and revoked evidence without treating it as full coverage.
@@ -731,6 +732,10 @@ This surface is configuration-driven and separate from the Outlook email archety
 - Stable control IDs preserve deterministic bytes for identical inputs and renderer version.
 
 **Palette:** The configured palette has one accent, per-group markers and three status tones (`green`, `blue`, `gray`), plus optional primary text, secondary text and card/scope-bar surface colors. Primary text retains the current provider/default body-ink path. Missing secondary text and surface values fall back to the gray status foreground/background pair. No red, orange or amber is permitted. Every configured text/background pair meets at least 4.5:1 contrast. Status color is an editorial state tone in this separate surface, not a status-edition risk value.
+
+**Typography:** `TypographyConfig` is configuration, not a kernel literal. It supplies the font stack plus `large`, `featured_stat`, `grid_stat`, `caption`, `marker` and `pill` SharePoint classes. The established font stack is `Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif`. Reader-visible classes and palette values remain edition data.
+
+**Preview and screenshot review:** Authoring preview renders the same SharePoint composition with MG-2 pending, so it is reviewable before owner attestations are complete. It writes no save script, intent or send-ready artifact. After a verified draft save, screenshots are reviewed at desktop 1280 px and mobile 390 px and named by item ID, observed page version and render digest; they must preserve section order, labels, heading hierarchy, controls and overflow behavior. Live SharePoint qualification remains separate.
 
 **Visual review:** Desktop and 390 px behavior must preserve section order, labels, button access, heading hierarchy and no mobile overflow. Provider-specific normalization ignores generated IDs but compares title, topic, description, banner, section order, layout factors, emphasis, web-part order, headings, visible text, links and allowed styles.
 
