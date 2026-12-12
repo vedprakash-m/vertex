@@ -136,7 +136,7 @@ from src.commands.gather_pipeline.workiq_planning_stage import (
 )
 from src.commands.gather_pipeline.uil_binding_stage import resolve_uil_channel_binding_for_gather as _resolve_uil_channel_binding_for_gather_impl
 from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals as _resolve_workiq_signals
-from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
+from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_quarantine_reason as _workiq_quarantine_reason, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
 from src.ai.m365_topic_router import M365TopicRouter, resolve_m365_topic_router as _resolve_m365_topic_router
 from src.commands.console_output import echo_console_safe
 from src.core.ado_enrichment import ADO_ANALYTICS_HISTORY_FIELDS, ADO_CHILD_BATCH_FIELDS, ADO_RISK_ASSESSMENT_COMMENT_FIELD, ADO_RISK_ASSESSMENT_FIELD, build_analytics_history, build_child_work_items, build_significant_findings, extract_child_ids_by_parent, infer_ado_risk_level, normalize_risk_assessment, serialize_trajectory_points
@@ -3792,6 +3792,51 @@ def _build_icm_query_signals(
     )
 
 
+def _reconcile_workiq_quarantine_errors(
+    *,
+    signals: tuple[Signal, ...],
+    integration_error_sink: list[IntegrationError] | None,
+) -> None:
+    if integration_error_sink is None:
+        return
+    aggregate_errors: dict[str, str] = {}
+    for signal in signals:
+        metadata = signal.metadata or {}
+        if (
+            isinstance(metadata, dict)
+            and metadata.get("quarantined") is True
+            and isinstance(metadata.get("error"), str)
+        ):
+            reason = _workiq_quarantine_reason(metadata["error"])
+            if reason is not None:
+                aggregate_errors[reason] = metadata["error"]
+    if not aggregate_errors:
+        return
+
+    emitted: set[str] = set()
+    reconciled: list[IntegrationError] = []
+    for detail in integration_error_sink:
+        if (
+            detail.source.strip().lower() != "workiq"
+            or detail.stage.strip().lower() != "quarantine"
+        ):
+            reconciled.append(detail)
+            continue
+        reason = _workiq_quarantine_reason(detail.message)
+        if reason is None:
+            reconciled.append(detail)
+            continue
+        aggregate_error = aggregate_errors.get(reason)
+        if aggregate_error is None:
+            reconciled.append(detail)
+            continue
+        if reason in emitted:
+            continue
+        reconciled.append(replace(detail, message=aggregate_error))
+        emitted.add(reason)
+    integration_error_sink[:] = reconciled
+
+
 def _build_workiq_signals(
     *,
     program: Program,
@@ -4199,6 +4244,10 @@ def _build_workiq_signals(
             program_id=program_id, error=discovery_error, as_of=as_of, integration_error_sink=integration_error_sink,
         ))
     deduped_signals = _dedupe_workiq_signals(tuple(signals))
+    _reconcile_workiq_quarantine_errors(
+        signals=deduped_signals,
+        integration_error_sink=integration_error_sink,
+    )
     if programs_root is not None:
         for seeded_resolution_error in _run_seeded_source_resolution_pass(
             program=program,
@@ -5100,7 +5149,7 @@ def _signals_from_workiq_payload(
             )
     for reason, count in quarantined.items():
         display_reason = "missing or invalid timezone-qualified source time" if reason == "timezone-qualified source time" else reason
-        error = f"WorkIQ query: inspected record occurrence(s) quarantined for {display_reason}."
+        error = f"WorkIQ query: {count} inspected record occurrence(s) quarantined for {display_reason}."
         signals.append(_build_workiq_quarantine_signal(
             program_id=program_id, error=error, count=count, as_of=as_of,
             integration_error_sink=integration_error_sink,

@@ -186,6 +186,32 @@ def test_build_transcript_question_includes_meeting_id() -> None:
     assert "transcript" in q.lower()
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        build_mail_search_question(query="budget review", limit=10),
+        build_calendar_search_question(query="quarterly planning", limit=10),
+        build_teams_search_question(
+            channel="all", query="deployment", since="2026-06-01", limit=10
+        ),
+        build_structured_discovery_question(
+            DiscoveryRequest(
+                lane_name="Acme Ramp",
+                terms=("launch readiness",),
+                window_start=date(2026, 6, 6),
+                window_end=date(2026, 6, 20),
+            )
+        ),
+    ],
+)
+def test_workiq_discovery_questions_require_offset_qualified_source_times(
+    question: str,
+) -> None:
+    assert "ISO 8601" in question
+    assert "explicit UTC offset or Z" in question
+    assert "Never assume a timezone" in question
+
+
 def test_build_structured_discovery_question_is_deterministic_and_windowed() -> None:
     request = DiscoveryRequest(
         lane_name="Acme Ramp",
