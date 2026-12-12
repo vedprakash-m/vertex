@@ -8,11 +8,10 @@ import re
 from typing import Any
 
 from src.commands.doctor_checks.models import DoctorCheck, DoctorReport
-from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.archive import ArchiveRevision, load_release, verify_release
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.models import ResolvedIssue
-from src.core.magazine.packets import latest_packet
+from src.core.magazine.packets import current_attestation, latest_packet
 from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.receipts import (
     ObservationMode,
@@ -21,7 +20,6 @@ from src.core.magazine.receipts import (
     load_receipts,
     readiness,
 )
-from src.core.magazine.replies import current_replies, load_replies
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 
@@ -30,7 +28,7 @@ _REVISION_DIR = re.compile(r"arev_(\d+)")
 _CHECK_LABELS = (
     "Magazine Setup",
     "Magazine References",
-    "Magazine Owner Approvals",
+    "Magazine Attestations",
     "Magazine Archives",
     "Magazine Intents",
     "Magazine Publish Receipts",
@@ -85,7 +83,7 @@ def run_magazine_doctor(
         ),
         metadata={"resolved_issue_count": len(issues)},
     )
-    approval_check = _approval_check(issues)
+    attestation_check = _attestation_check(issues)
     archive_check, releases = _archive_check(program_root)
     publish_check, send_check, metrics_check = _delivery_checks(
         issues,
@@ -104,7 +102,7 @@ def run_magazine_doctor(
         checks=(
             setup_check,
             reference_check,
-            approval_check,
+            attestation_check,
             archive_check,
             intent_check,
             publish_check,
@@ -146,22 +144,6 @@ def _setup_check(
             missing.append(f"{edition.edition_id}: SharePoint list ID is missing")
         if not edition.audiences:
             missing.append(f"{edition.edition_id}: audiences are missing")
-        email = edition.packet_email
-        required = {
-            "subject": "subject",
-            "introduction": "intro or introduction",
-            "closing": "closing",
-        }
-        for key, label in required.items():
-            present = (
-                bool(email.get(key))
-                or (
-                    key == "introduction"
-                    and bool(email.get("intro"))
-                )
-            )
-            if not present:
-                missing.append(f"{edition.edition_id}: packet_email.{label} is missing")
         if any(not audience.distribution_list.strip() for audience in edition.audiences):
             missing.append(f"{edition.edition_id}: distribution list is missing")
     if missing:
@@ -216,24 +198,14 @@ def _resolve_issues(
     return tuple(resolved), tuple(errors)
 
 
-def _approval_check(
+def _attestation_check(
     issues: tuple[_ResolvedMagazineIssue, ...],
 ) -> DoctorCheck:
     stale: list[str] = []
     for resolved_issue in issues:
         packets_path = resolved_issue.root / "packets.jsonl"
-        replies = {
-            reply.code: reply
-            for reply in current_replies(
-                load_replies(resolved_issue.root / "replies.jsonl")
-            )
-        }
-        approvals = load_owner_approvals(
-            resolved_issue.root / "approvals.jsonl"
-        )
+        attestations_path = resolved_issue.root / "attestations.jsonl"
         for resolved in resolved_issue.issue.items:
-            if str(resolved.item.sensitivity).casefold() == "restricted":
-                continue
             identity = (
                 f"{resolved_issue.issue.edition.edition_id}/"
                 f"issue_{resolved_issue.issue.plan.issue:03d}/{resolved.item.id}"
@@ -252,49 +224,30 @@ def _approval_check(
                 if (
                     packet.item_revision != resolved.item.revision
                     or packet.owner_entity_id != resolved.owner.entity_id
-                    or packet.digest
-                    != packet_digest(
-                        resolved,
-                        resolved.placement,
-                        evidence_labels=resolved_issue.issue.edition.evidence_labels,
-                    )
+                    or packet.digest != packet_digest(resolved, resolved.placement)
                 ):
                     stale.append(f"{identity}: packet is stale")
                     continue
-                reply = replies.get(packet.reply_code)
-                if reply is None:
-                    stale.append(f"{identity}: owner reply is missing or stale")
-                elif reply.verdict != "yes":
+                attestation = current_attestation(attestations_path, packet)
+                if attestation is None:
+                    stale.append(f"{identity}: attestation is missing or stale")
+                elif attestation.verdict != "yes":
                     stale.append(
-                        f"{identity}: latest verdict is {reply.verdict!r}"
+                        f"{identity}: latest verdict is {attestation.verdict!r}"
                     )
-                    continue
-                approval = next(
-                    (
-                        row
-                        for row in approvals
-                        if row.item_id == resolved.item.id
-                        and row.item_revision == resolved.item.revision
-                        and row.digest == packet.digest
-                        and row.reply_id == reply.reply_id
-                    ),
-                    None,
-                )
-                if approval is None:
-                    stale.append(f"{identity}: owner reply is not approved")
             except (OSError, ValueError, TypeError) as error:
                 stale.append(f"{identity}: {error}")
     if stale:
         return DoctorCheck(
-            "Magazine Owner Approvals",
+            "Magazine Attestations",
             "warn",
-            "Stale owner approval state: " + "; ".join(stale),
+            "Stale attestation state: " + "; ".join(stale),
             metadata={"stale_count": len(stale)},
         )
     return DoctorCheck(
-        "Magazine Owner Approvals",
+        "Magazine Attestations",
         "ok",
-        "Every placed item has a current approved yes reply.",
+        "Every placed item has a current yes attestation.",
     )
 
 
@@ -555,10 +508,9 @@ def _retention_check(
     expired_excerpts: list[str] = []
     expired_artifacts: list[str] = []
     for resolved in issues:
-        for name in ("reply_excerpts.jsonl", "reply_excerpts.yaml"):
-            excerpts = resolved.root / name
-            if excerpts.is_file() and _age_days(excerpts, now) > 14:
-                expired_excerpts.append(str(excerpts.relative_to(resolved.root)))
+        excerpts = resolved.root / "reply_excerpts.yaml"
+        if excerpts.is_file() and _age_days(excerpts, now) > 14:
+            expired_excerpts.append(str(excerpts.relative_to(resolved.root)))
         for folder in ("packets", "browser", "screens"):
             root = resolved.root / folder
             if not root.exists():
