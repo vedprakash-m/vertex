@@ -25,3 +25,22 @@ def intake_vet(
 ) -> None:
     """Handle agent proposals or Ved's TTY-only intake decisions."""
     raise NotImplementedError("AIN P4 implementation pending.")
+
+
+def metrics_command(
+    program: str,
+    edition: str,
+    issue: int,
+    file: Path | None = None,
+) -> None:
+    """Record analytics for one published issue."""
+    raise NotImplementedError("AIN P4 implementation pending.")
+
+
+def trend_command(
+    program: str,
+    edition: str,
+    issue: int,
+) -> None:
+    """Compute the engagement trend for one published issue."""
+    raise NotImplementedError("AIN P4 implementation pending.")
