@@ -254,6 +254,11 @@ def test_featured_single_preserves_primitive_field_order() -> None:
         "label": "Read the note",
         "url": "https://example.invalid/note",
     }
+    assert 'class="fontSizeXxLargePlus"' in left
+    assert 'class="fontSizeSmall"' in left
+    assert "color:#42464D" in left
+    assert "color:#2457A6" in right
+    assert "color:#5F6368" in right
 
 
 def test_grid_two_renders_one_item_full_width() -> None:
@@ -281,6 +286,10 @@ def test_grid_two_renders_one_item_full_width() -> None:
     assert "A compact summary." in html
     assert "Person B" in html
     assert len(block.parts[0]["controls"]) == 2
+    assert 'class="fontSizeXLargePlus"' in html
+    assert 'class="fontSizeSmall"' in html
+    assert "color:#2457A6" in html
+    assert "color:#42464D" in html
 
 
 def test_grid_two_deduplicates_contact_action_button() -> None:
@@ -361,6 +370,7 @@ def test_steps_preserves_steps_help_and_cta_order() -> None:
     assert [f"<strong>{index}</strong>" in main_html for index in range(1, 4)] == [True, True, True]
     assert "Person B" in block.parts[1]["controls"][0]["html"]
     assert block.parts[1]["controls"][1]["kind"] == "button"
+    assert "border-collapse:collapse" in block.parts[1]["controls"][0]["html"]
 
 
 def test_rows_include_update_and_static_lines() -> None:
@@ -394,6 +404,11 @@ def test_rows_include_update_and_static_lines() -> None:
     assert html.index("Reused") < html.index("Share a win")
     assert 'href="https://example.invalid/adoption"' in html
     assert 'href="https://example.invalid/share"' in html
+    assert "<p><strong>Reused</strong>" in html
+    assert "<br><strong>Share a win</strong>" in html
+    assert "color:#2457A6" in html
+    assert "text-decoration:none" in html
+    assert "&nbsp;›" in html
 
 
 def test_rows_render_operator_only_update_fact_inline() -> None:

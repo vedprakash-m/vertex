@@ -157,6 +157,7 @@ class TypographyConfig:
     font_family: str = (
         "Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif"
     )
+    large: str = "fontSizeLarge"
     featured_stat: str = "fontSizeXxLargePlus"
     grid_stat: str = "fontSizeXLargePlus"
     caption: str = "fontSizeSmall"

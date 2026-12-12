@@ -239,7 +239,13 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
     try:
         description_policy = DescriptionPolicy(
             _str(
-                page.get("description_policy", DescriptionPolicy.CUSTOM.value),
+                page.get(
+                    "description_policy",
+                    raw.get(
+                        "description_policy",
+                        DescriptionPolicy.CUSTOM.value,
+                    ),
+                ),
                 "page.description_policy",
             )
         )
