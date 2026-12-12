@@ -20,6 +20,7 @@ import portalocker
 import requests
 
 from src.core.exceptions import CredentialExpired, MutationOutcomeUnknown, QueryError, StateError
+from src.core.jsonl_utils import append_jsonl_line, read_jsonl_records
 
 
 JsonValue = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
@@ -498,27 +499,17 @@ def _append_record(
 
 
 def _write_record(audit_path: Path, record: dict[str, Any]) -> None:
-    with audit_path.open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(
-                record,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=True,
-            )
-            + "\n"
+    append_jsonl_line(
+        audit_path,
+        json.dumps(
+            record,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
         )
-        handle.flush()
-        os.fsync(handle.fileno())
+        + "\n",
+    )
 
 
 def _read_audit_records(audit_path: Path) -> list[dict[str, Any]]:
-    if not audit_path.exists():
-        return []
-    records: list[dict[str, Any]] = []
-    with audit_path.open("r", encoding="utf-8") as handle:
-        for line in handle:
-            value = json.loads(line)
-            if isinstance(value, dict):
-                records.append(value)
-    return records
+    return list(read_jsonl_records(audit_path, repair_corruption=False))
