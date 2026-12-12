@@ -1362,6 +1362,10 @@ Read-only SharePoint analytics use the drive-item `analytics/allTime` and `getAc
 
 ### 3.1 Authentication (`src/core/ado_client.py`)
 
+`ADOClient` is a read-only capability client. It has no public saved-query
+mutation method or mutation session. Runtime dispatch permits GET plus the
+enumerated WIQL and work-items-batch POST shapes only.
+
 **Auth waterfall** (first success wins):
 
 1. When `VERTEX_ADO_AUTH_MODE=pat`, use `ADO_PAT` (or the configured PAT
@@ -1377,6 +1381,16 @@ Read-only SharePoint analytics use the drive-item `analytics/allTime` and `getAc
 value fails before credential selection.
 
 The `auth_method` attribute records which method succeeded.
+
+ADO task creation is an exception path owned by
+`src/core/ado_write_gateway.py`. The gateway never reuses the read client's AAD
+token or PAT. At the exact-send boundary the Owner enters a one-use write PAT
+through a hidden TTY prompt; the credential is not read from environment,
+file, keyring or command arguments. The request is canonicalized, displayed,
+bound to an eight-character SHA-256 approval prefix, consumed before one
+non-retrying provider request, and audited under the private
+`vertex-db/security/` root. This is a Vertex-code capability boundary, not a
+claim that the Owner's Azure CLI identity is read-only outside Vertex.
 
 ### 3.2 Constructor
 
@@ -1466,7 +1480,7 @@ Each subresource (item, revisions, comments, relations, attachment metadata) kee
 ### 3.5 Retry & Circuit Breaker
 
 - **Read retries:** `urllib3.util.retry.Retry(total=5, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET", "POST"), respect_retry_after_header=True)`. The read session retries safe GET and read-only WIQL/batch POST requests and honors `Retry-After`; no explicit jitter is configured.
-- **Mutation retries:** the mutation session uses `max_retries=0`. On a 429, `ADOWriter` honors `Retry-After` once as a delay, then fails closed without retrying the write.
+- **Mutation retries:** the write gateway sends one request with no retry. Its single-use approval is consumed and audited before provider I/O; ambiguous responses remain for explicit reconciliation.
 - **Per-call timeout:** Configurable (default 30s)
 - **Circuit breaker** (`src/core/circuit_breaker.py`): file-backed state (`CLOSED` → `OPEN` → `HALF_OPEN`). Opens after `failure_threshold` consecutive failures; recovers after `recovery_timeout`.
 

@@ -91,7 +91,7 @@ def test_actual_probe_failed_targets_are_not_success(
 
     def execute(_self, cluster, database, kql, **kwargs):
         calls.append((cluster, database))
-        assert kql == ".show version"
+        assert kql == "print 1"
         assert kwargs == {"timeout": 30, "max_retries": 1}
         if cluster != _GOOD:
             raise error_type(_PRIVATE)

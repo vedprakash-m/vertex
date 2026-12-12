@@ -3,14 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import re
 import sqlite3
-import time
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,7 +40,8 @@ from src.core.operation_capabilities import (
 )
 from src.core.ado_client import ADOClient
 from src.core.ado_proposal import ADOUpdateEntry, ADOUpdateProposal, open_locked_proposal_manifest, read_proposal_manifest_from_handle, write_proposal_manifest_to_handle
-from src.core.exceptions import AuthError, ConfigError, CredentialExpired, MutationOutcomeUnknown, QueryError, QueryTimeoutError, StateError
+from src.core.ado_write_gateway import AdoWriteOperation, AdoWriteRefused, dispatch_ado_write
+from src.core.exceptions import AuthError, ConfigError, MutationOutcomeUnknown, QueryError, StateError
 from src.core.integration_types import PaginationOutcome
 from src.core.journal import PROGRAMS_ROOT
 from src.core.models import Confidence
@@ -372,20 +370,6 @@ class ADOWriter:
             # persisted (attempted_at set). A never-attempted entry has
             # nothing to reconcile against, so skip the extra WIQL round trip.
             if entry.attempted_at is not None or entry.outbox_id is not None:
-                if (
-                    not self._is_synthetic_provider()
-                    and os.environ.get("VERTEX_ADO_LIVE_CREATE_INTENT")
-                    != operation_intent_id
-                ):
-                    return replace(
-                        entry,
-                        entry_status="failed",
-                        operation_intent_id=operation_intent_id,
-                        status_reason=(
-                            "Live provider reconciliation is disabled because the exact "
-                            "operation intent was not authorized."
-                        ),
-                    )
                 if entry.outbox_id is not None and entry.outbox_id != admitted_outbox_id:
                     return replace(
                         entry, entry_status="failed",
@@ -933,68 +917,28 @@ class ADOWriter:
         if not duplicate:
             existing_signals.append(signal)
 
-    def _request_json(
+    def _dispatch_write_operation(
         self,
         method: str,
-        url: str,
+        url_path: str,
         *,
-        json_body: Any | None = None,
-        content_type: str = "application/json",
+        json_body: Any,
+        content_type: str,
     ) -> dict[str, Any]:
-        headers = dict(self._client._headers())
-        headers["Content-Type"] = content_type
-        # ADF-W1.1: mutations use the non-retrying session (INV-ADF-9). A lost
-        # response after a committed write must never be silently retried by
-        # the transport layer.
-        response = self._client._mutation_session.request(
-            method,
-            url,
-            headers=headers,
-            timeout=self._client.timeout,
-            json=json_body,
-            allow_redirects=False,
-        )
-        if response.status_code == 401:
-            www_auth = response.headers.get("WWW-Authenticate", "")
-            raise CredentialExpired(
-                f"ADO write returned 401 Unauthorized — PAT or AAD token may have expired. "
-                f"Run 'vertex admin auth setup' to refresh credentials. "
-                f"({www_auth[:200]})",
-                auth_method=self._client.auth_method or "unknown",
-                connector="ADO",
-            )
-        if response.status_code == 429:
-            # ADF-W1.1: honor Retry-After once as rate-limit courtesy, then
-            # fail closed -- no automatic retry loop for a mutation.
-            _sleep_once_for_retry_after(response.headers.get("Retry-After"))
-            raise QueryError(
-                f"ADO write rate-limited (429); no automatic retry for mutations: {response.text[:500]}"
-            )
-        if response.status_code == 408 or not 200 <= response.status_code < 500:
-            raise MutationOutcomeUnknown(
-                f"ADO write outcome unknown after HTTP {response.status_code}; reconciliation required, no automatic retry"
-            )
-        if 300 <= response.status_code < 400:
-            raise MutationOutcomeUnknown(
-                f"ADO write redirect not followed (HTTP {response.status_code}); reconciliation required, no automatic retry"
-            )
-        if response.status_code >= 400:
-            raise QueryError(
-                f"ADO write failed with status {response.status_code}: {response.text[:500]}"
-            )
-        if not getattr(response, "text", ""):
-            return {}
-        try:
-            body = response.json()
-        except ValueError as error:
-            raise MutationOutcomeUnknown(
-                "ADO write response is not valid JSON; reconciliation required, no automatic retry"
-            ) from error
-        if not isinstance(body, dict):
-            raise MutationOutcomeUnknown(
-                "ADO write response is not an object; reconciliation required, no automatic retry"
-            )
-        return body
+        return dispatch_ado_write(
+            AdoWriteOperation(
+                org=self._client.organization,
+                project=self._client.project,
+                resource_type="work_item",
+                resource_id=None,
+                method=method,
+                url_path=url_path,
+                content_type=content_type,
+                old_values=None,
+                new_values=_field_values_from_patch(json_body),
+                request_body=json_body,
+            ),
+        ).response
 
     def _dispatch_create_task_outbox_entry(self, outbox_entry: Any) -> DispatchResult:
         """ADF-W1.3: the ``dispatch_fn`` handed to ``dispatch_leased_create_task``.
@@ -1018,18 +962,6 @@ class ADOWriter:
             return DispatchResult(
                 succeeded=False,
                 failure_reason="outbox payload operation is not qualified for provider dispatch",
-            )
-        if (
-            not self._is_synthetic_provider()
-            and os.environ.get("VERTEX_ADO_LIVE_CREATE_INTENT")
-            != fields.get("operation_intent_id")
-        ):
-            return DispatchResult(
-                succeeded=False,
-                failure_reason=(
-                    "Live ADO provider dispatch is disabled because the exact "
-                    "operation intent was not authorized."
-                ),
             )
         approved_marker = fields.get("approved_remote_marker")
         if approved_marker is not None and (
@@ -1062,13 +994,18 @@ class ADOWriter:
             )
         dispatched_at = datetime.now(timezone.utc)
         try:
-            response = self._request_json(
+            response = self._dispatch_write_operation(
                 "POST",
-                f"{self._client._rest_base_url}workitems/$Task?api-version=7.1",
+                "workitems/$Task?api-version=7.1",
                 json_body=patch,
                 content_type="application/json-patch+json",
             )
-        except (MutationOutcomeUnknown, QueryTimeoutError):
+        except AdoWriteRefused as error:
+            return DispatchResult(
+                succeeded=False,
+                failure_reason=f"ADO write approval refused: {error}",
+            )
+        except MutationOutcomeUnknown:
             return DispatchResult(
                 succeeded=False, uncertain=True,
                 failure_reason="ADO task creation response is inconclusive; reconciliation required, no automatic retry",
@@ -1721,40 +1658,19 @@ def _escape_wiql_literal(value: str) -> str:
     return value.replace("'", "''")
 
 
-_MAX_RETRY_AFTER_SLEEP_SECONDS = 60.0
-
-
-def _sleep_once_for_retry_after(header_value: str | None) -> float:
-    """ADF-W1.1: sleep once for a 429 ``Retry-After`` header, then return.
-
-    This is rate-limit courtesy, not a retry: the caller always raises after
-    this returns. Accepts either the delta-seconds or HTTP-date form (RFC
-    9110 10.2.3). Returns the number of seconds actually slept (0 if the
-    header is absent or unparseable), so tests can assert on it without
-    depending on wall-clock sleep.
-    """
-    seconds = _parse_retry_after_seconds(header_value)
-    if seconds > 0:
-        time.sleep(min(seconds, _MAX_RETRY_AFTER_SLEEP_SECONDS))
-    return seconds
-
-
-def _parse_retry_after_seconds(header_value: str | None) -> float:
-    if not header_value:
-        return 0.0
-    stripped = header_value.strip()
-    try:
-        return max(0.0, float(stripped))
-    except ValueError:
-        pass
-    try:
-        target = parsedate_to_datetime(stripped)
-    except (TypeError, ValueError):
-        return 0.0
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    delta = (target - datetime.now(timezone.utc)).total_seconds()
-    return max(0.0, delta)
+def _field_values_from_patch(
+    patch: list[dict[str, Any]],
+) -> tuple[tuple[str, Any], ...]:
+    values: list[tuple[str, Any]] = []
+    for entry in patch:
+        path = entry.get("path")
+        if (
+            entry.get("op") == "add"
+            and isinstance(path, str)
+            and path.startswith("/fields/")
+        ):
+            values.append((path.removeprefix("/fields/"), entry.get("value")))
+    return tuple(values)
 
 
 def _derive_proposal_status(entries: tuple[ADOUpdateEntry, ...], *, expired: bool) -> str:

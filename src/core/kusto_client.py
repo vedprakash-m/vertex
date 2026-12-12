@@ -75,6 +75,9 @@ class KustoClient:
     ) -> tuple[list[dict[str, Any]], tuple[KustoColumn, ...]]:
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 1:
             raise QueryError("Kusto max_retries must be a positive integer number of attempts.")
+        first_token = kql.lstrip().split(maxsplit=1)[0] if kql.strip() else ""
+        if first_token.startswith("."):
+            raise QueryError("Kusto management commands are not allowed by the read-only client.")
         client = self._get_or_create_client(cluster)
         request_properties = self._build_request_properties(timeout, no_safety=no_safety)
         if result_limits is not None:
@@ -273,7 +276,7 @@ def build_live_kusto_query_probe(
                 continue
             seen_targets.add(target)
             try:
-                client.execute(target[0], target[1], ".show version", timeout=30, max_retries=1)
+                client.execute(target[0], target[1], "print 1", timeout=30, max_retries=1)
             except (AuthError, QueryError):
                 failed_targets.add(target)
                 if log_failures:

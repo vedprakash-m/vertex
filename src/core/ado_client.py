@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Callable
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -76,11 +76,6 @@ class ADOClient:
         self._cached_access_token: str | None = None
         self._cached_access_token_expires_on = 0.0
         self._session = self._build_session()
-        # ADF-W1.1: a separate, non-retrying session for mutations. Retrying a
-        # POST/PATCH whose response was lost (timeout, connection reset) can
-        # duplicate or double-apply a write; reads keep automatic retry via
-        # ``_session``, mutations never do (INV-ADF-9).
-        self._mutation_session = self._build_mutation_session()
         self._odata_base_url = (
             f"https://analytics.dev.azure.com/{organization}/{project}/_odata/v4.0-preview/"
         )
@@ -112,7 +107,6 @@ class ADOClient:
             clone._cached_access_token = self._cached_access_token
             clone._cached_access_token_expires_on = self._cached_access_token_expires_on
         clone._session = clone._build_session()
-        clone._mutation_session = clone._build_mutation_session()
         clone._odata_base_url = self._odata_base_url
         clone._rest_base_url = self._rest_base_url
         return clone
@@ -460,37 +454,6 @@ class ADOClient:
         url = f"{self._rest_base_url}queries/{encoded_query}?$expand=wiql&api-version=7.1"
         return self._request_json("GET", url)
 
-    def create_saved_query(
-        self,
-        parent_query_path: str,
-        *,
-        name: str,
-        wiql: str | None = None,
-        is_folder: bool = False,
-        validate_wiql_only: bool = False,
-    ) -> dict[str, Any]:
-        encoded_parent = quote(parent_query_path, safe="/")
-        url = f"{self._rest_base_url}queries/{encoded_parent}?api-version=7.1"
-        if validate_wiql_only:
-            url = f"{url}&validateWiqlOnly=true"
-
-        payload: dict[str, Any] = {
-            "name": name,
-            "isFolder": is_folder,
-        }
-        if wiql is not None:
-            payload["wiql"] = wiql
-
-        if validate_wiql_only:
-            response = self._request_with_progress("POST", url, json=payload)
-            if response.status_code >= 400:
-                raise QueryError(
-                    f"ADO request failed with status {response.status_code}: {response.text[:500]}"
-                )
-            return {}
-
-        return self._request_json("POST", url, json=payload)
-
     def count_work_items(self, filter_expression: str) -> int:
         """Return the item count for a filter without fetching any rows."""
         params = {
@@ -796,21 +759,6 @@ class ADOClient:
         session.mount("http://", adapter)
         return session
 
-    def _build_mutation_session(self) -> requests.Session:
-        """ADF-W1.1 (INV-ADF-9): mutation session with no automatic retry.
-
-        A lost response after a committed server-side write must never be
-        silently retried by the transport layer -- that is exactly how a
-        duplicate work item gets created. Rate-limit courtesy (429) is
-        handled once, explicitly, by the caller (``ADOWriter._request_json``)
-        rather than via a transparent retry loop here.
-        """
-        session = requests.Session()
-        adapter = HTTPAdapter(max_retries=0)
-        session.mount("https://", adapter)
-        session.mount("http://", adapter)
-        return session
-
     def _init_auth(self) -> None:
         requested_mode = os.environ.get(_AUTH_MODE_ENV, "").strip().lower()
         if requested_mode and requested_mode not in _STRICT_AUTH_MODES:
@@ -930,6 +878,7 @@ class ADOClient:
         return response
 
     def _request_with_progress(self, method: str, url: str, **kwargs: Any):
+        self._require_read_request(method, url)
         if not self.show_progress:
             return self._session.request(
                 method,
@@ -988,6 +937,23 @@ class ADOClient:
                 raise QueryError(str(error)) from error
             raise error
         return response_holder["response"]
+
+    def _require_read_request(self, method: str, url: str) -> None:
+        normalized_method = method.upper()
+        if normalized_method == "GET":
+            return
+        parsed = urlsplit(url)
+        path = parsed.path.lower().rstrip("/")
+        if normalized_method == "POST" and (
+            path.endswith("/_apis/wit/workitemsbatch")
+            or path.endswith("/_apis/wit/wiql")
+            or (
+                "/_apis/wit/queries/" in path
+                and parse_qs(parsed.query).get("validateWiqlOnly") == ["true"]
+            )
+        ):
+            return
+        raise QueryError("ADOClient is read-only; mutation requests are refused.")
 
     def _write_progress(self, message: str) -> None:
         self.progress_stream.write(message)

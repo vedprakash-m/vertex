@@ -97,19 +97,17 @@ class _FakeJsonResponse:
         return self._payload
 
 
-def test_tsa_g39_read_and_mutation_retry_policies_match_runtime() -> None:
+def test_tsa_g39_read_retry_policy_matches_runtime() -> None:
     client = object.__new__(ADOClient)
 
     read_retry = client._build_session().adapters["https://"].max_retries
-    mutation_retry = client._build_mutation_session().adapters["https://"].max_retries
-
     assert read_retry.total == 5
     assert read_retry.backoff_factor == 0.5
     assert getattr(read_retry, "backoff_jitter", 0.0) == 0.0
     assert set(read_retry.status_forcelist) == {429, 500, 502, 503, 504}
     assert set(read_retry.allowed_methods) == {"GET", "POST"}
     assert read_retry.respect_retry_after_header is True
-    assert mutation_retry.total == 0
+    assert not hasattr(client, "_build_mutation_session")
 
 
 def test_ado_client_surfaces_admin_auth_setup_when_no_credentials(monkeypatch) -> None:
@@ -708,40 +706,8 @@ def test_get_saved_query_quotes_folder_path() -> None:
     assert client.recorded_kwargs == {}
 
 
-def test_create_saved_query_uses_parent_path_endpoint() -> None:
-    client = RecordingRestADOClient(payload={"id": "query-1"})
-
-    payload = client.create_saved_query(
-        "Shared Queries/Vertex/Acme",
-        name="acme.scenarios_stg_signoff",
-        wiql="Select [System.Id] From WorkItems",
-    )
-
-    assert payload == {"id": "query-1"}
-    assert client.recorded_method == "POST"
-    assert client.recorded_url == "https://dev.azure.com/your-org/One/_apis/wit/queries/Shared%20Queries/Vertex/Acme?api-version=7.1"
-    assert client.recorded_kwargs == {
-        "json": {
-            "name": "acme.scenarios_stg_signoff",
-            "isFolder": False,
-            "wiql": "Select [System.Id] From WorkItems",
-        }
-    }
-
-
-def test_create_saved_query_can_validate_wiql_only() -> None:
-    client = RecordingRestADOClient(payload={"id": "query-1"})
-
-    result = client.create_saved_query(
-        "Shared Queries/Vertex/Acme",
-        name="acme.scenarios_stg_signoff",
-        wiql="Select [System.Id] From WorkItems",
-        validate_wiql_only=True,
-    )
-
-    assert result == {}
-    assert client.recorded_method == "POST"
-    assert client.recorded_url == "https://dev.azure.com/your-org/One/_apis/wit/queries/Shared%20Queries/Vertex/Acme?api-version=7.1&validateWiqlOnly=true"
+def test_saved_query_mutation_api_is_absent() -> None:
+    assert not hasattr(ADOClient, "create_saved_query")
 
 
 def test_execute_wiql_uses_wiql_endpoint() -> None:

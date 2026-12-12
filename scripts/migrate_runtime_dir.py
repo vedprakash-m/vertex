@@ -30,6 +30,8 @@ Flags:
     --force           --rollback: bypass ONLY the 30-day age check (never the mtime/hash guard).
     --cleanup-legacy  Delete legacy root runtime files that still match the manifest and whose canonical
                       counterpart exists (after 2 clean DC-02 runs). Runtime-legacy cleanup only.
+    --registry-dispositions <path>
+                      Reconcile an existing channel registry with an approved keyed row manifest.
 
 Safety:
     * The runtime manifest is written to the program **root** at
@@ -158,6 +160,366 @@ def _table_content_hash(rows: list[tuple[object, ...]]) -> str:
         ensure_ascii=False,
     ).encode("utf-8")
     return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
+def _row_content_hash(row: tuple[object, ...]) -> str:
+    payload = json.dumps(list(row), separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _read_json_file(path: Path, label: str) -> dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise RuntimeError(f"{label} is missing: {path}") from error
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"cannot read {label} {path}: {error}") from error
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"{label} must contain a JSON object: {path}")
+    return payload
+
+
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _registry_reconciliation_report(
+    legacy_path: Path,
+    canonical_path: Path,
+    manifest_path: Path,
+    program_id: str,
+    *,
+    validate_file_hashes: bool = True,
+    validate_canonical_rows: bool = True,
+) -> dict[str, object]:
+    manifest = _read_json_file(manifest_path, "registry disposition manifest")
+    if manifest.get("schema_version") != "1.0":
+        raise RuntimeError(
+            f"unsupported registry disposition manifest schema: {manifest.get('schema_version')!r}"
+        )
+    if manifest.get("program_id") != program_id:
+        raise RuntimeError(
+            f"registry disposition manifest program_id {manifest.get('program_id')!r} "
+            f"does not match {program_id!r}"
+        )
+    captured_at = manifest.get("captured_at_utc")
+    if not isinstance(captured_at, str):
+        raise RuntimeError("registry disposition manifest requires captured_at_utc")
+    try:
+        datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise RuntimeError("registry disposition captured_at_utc is invalid") from error
+    if not isinstance(manifest.get("decision"), str) or not manifest["decision"].strip():
+        raise RuntimeError("registry disposition manifest requires a decision")
+    if not isinstance(manifest.get("requires_owner_approval"), bool):
+        raise RuntimeError(
+            "registry disposition manifest requires requires_owner_approval"
+        )
+    entries = manifest.get("rows")
+    if not isinstance(entries, list):
+        raise RuntimeError("registry disposition manifest 'rows' must be a list")
+
+    if validate_file_hashes:
+        capture_path = manifest_path.parent / "capture-manifest.json"
+        capture = _read_json_file(capture_path, "registry capture manifest")
+        capture_files = capture.get("files")
+        if not isinstance(capture_files, dict):
+            raise RuntimeError("registry capture manifest 'files' must be an object")
+        expected_files = (
+            ("legacy_channel_registry.sqlite3", legacy_path),
+            ("canonical_channel_registry.sqlite3", canonical_path),
+        )
+        for label, path in expected_files:
+            record = capture_files.get(label)
+            if not isinstance(record, dict) or not _is_sha256(record.get("sha256")):
+                raise RuntimeError(f"registry capture manifest is missing {label}.sha256")
+            observed = _sha256_file(path)
+            if observed != record["sha256"]:
+                raise RuntimeError(
+                    f"{label} hash changed: expected {record['sha256']}, observed {observed}"
+                )
+
+    dispositions: dict[tuple[str, tuple[tuple[str, object], ...]], dict] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise RuntimeError("registry disposition rows must be objects")
+        table_name = entry.get("table")
+        primary_key = entry.get("primary_key")
+        if (
+            not isinstance(table_name, str)
+            or not table_name
+            or not isinstance(primary_key, dict)
+            or not primary_key
+        ):
+            raise RuntimeError("registry disposition requires table and primary_key")
+        manifest_key = (table_name, tuple(sorted(primary_key.items())))
+        if manifest_key in dispositions:
+            raise RuntimeError(f"duplicate registry disposition for {table_name} {primary_key}")
+        kind = entry.get("kind")
+        if kind not in {"obsolete", "preserve"}:
+            raise RuntimeError(f"unknown registry disposition kind {kind!r}")
+        if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+            raise RuntimeError(f"registry disposition for {table_name} requires a reason")
+        if not _is_sha256(entry.get("legacy_row_sha256")):
+            raise RuntimeError(f"registry disposition for {table_name} requires legacy_row_sha256")
+        canonical_hash = entry.get("canonical_row_sha256")
+        if (
+            "canonical_row_sha256" not in entry
+            or (canonical_hash is not None and not _is_sha256(canonical_hash))
+        ):
+            raise RuntimeError(
+                f"registry disposition for {table_name} requires canonical_row_sha256"
+            )
+        if not isinstance(entry.get("evidence"), dict):
+            raise RuntimeError(
+                f"registry disposition for {table_name} requires evidence"
+            )
+        dispositions[manifest_key] = entry
+
+    legacy_connection = sqlite3.connect(str(legacy_path), timeout=3.0)
+    canonical_connection = sqlite3.connect(str(canonical_path), timeout=3.0)
+    legacy_connection.row_factory = sqlite3.Row
+    canonical_connection.row_factory = sqlite3.Row
+    preserve_rows: list[dict[str, object]] = []
+    legacy_rows = 0
+    exact_rows = 0
+    obsolete_rows = 0
+    seen: set[tuple[str, tuple[tuple[str, object], ...]]] = set()
+    try:
+        canonical_tables = set(_sqlite_tables(canonical_path))
+        for table_name in _sqlite_tables(legacy_path):
+            if table_name not in canonical_tables:
+                raise RuntimeError(
+                    f"canonical SQLite database is missing table {table_name!r}"
+                )
+            legacy_info = _sqlite_table_info(legacy_connection, table_name)
+            canonical_info = _sqlite_table_info(canonical_connection, table_name)
+            legacy_columns = tuple(str(row["name"]) for row in legacy_info)
+            canonical_columns = {str(row["name"]) for row in canonical_info}
+            missing = tuple(column for column in legacy_columns if column not in canonical_columns)
+            if missing:
+                raise RuntimeError(
+                    f"canonical SQLite table {table_name!r} is missing columns: "
+                    + ", ".join(missing)
+                )
+            primary_key_columns = tuple(
+                str(row["name"])
+                for row in sorted(
+                    (item for item in legacy_info if int(item["pk"]) > 0),
+                    key=lambda item: int(item["pk"]),
+                )
+            )
+            rows = _table_rows(legacy_connection, table_name, legacy_columns)
+            if rows and not primary_key_columns:
+                raise RuntimeError(
+                    f"legacy SQLite table {table_name!r} has rows but no primary key"
+                )
+            legacy_rows += len(rows)
+            canonical_rows = _table_rows(canonical_connection, table_name, legacy_columns)
+            canonical_by_key = {
+                tuple(row[legacy_columns.index(column)] for column in primary_key_columns): row
+                for row in canonical_rows
+            }
+            for row in rows:
+                key_values = tuple(
+                    row[legacy_columns.index(column)] for column in primary_key_columns
+                )
+                lookup_key = (
+                    table_name,
+                    tuple(sorted(zip(primary_key_columns, key_values))),
+                )
+                canonical_row = canonical_by_key.get(key_values)
+                if canonical_row == row:
+                    exact_rows += 1
+                    if lookup_key in dispositions:
+                        if validate_canonical_rows:
+                            raise RuntimeError(
+                                f"unexpected registry disposition for exact row {table_name} "
+                                f"{dict(zip(primary_key_columns, key_values))}"
+                            )
+                    else:
+                        continue
+                entry = dispositions.get(lookup_key)
+                if entry is None:
+                    raise RuntimeError(
+                        f"missing registry disposition for {table_name} "
+                        f"{dict(zip(primary_key_columns, key_values))}"
+                    )
+                seen.add(lookup_key)
+                if entry["legacy_row_sha256"] != _row_content_hash(row):
+                    raise RuntimeError(
+                        f"legacy row hash changed for {table_name} "
+                        f"{dict(zip(primary_key_columns, key_values))}"
+                    )
+                if validate_canonical_rows:
+                    canonical_hash = (
+                        _row_content_hash(canonical_row)
+                        if canonical_row is not None
+                        else None
+                    )
+                    if entry["canonical_row_sha256"] != canonical_hash:
+                        raise RuntimeError(
+                            f"canonical row hash changed for {table_name} "
+                            f"{dict(zip(primary_key_columns, key_values))}"
+                        )
+                    if entry["kind"] == "preserve" and canonical_row is not None:
+                        raise RuntimeError(
+                            f"preserve disposition cannot replace an existing canonical "
+                            f"row for {table_name} {dict(zip(primary_key_columns, key_values))}"
+                        )
+                elif entry["kind"] == "preserve" and canonical_row != row:
+                    raise RuntimeError(
+                        f"preserved canonical row changed for {table_name} "
+                        f"{dict(zip(primary_key_columns, key_values))}"
+                    )
+                if entry["kind"] == "obsolete":
+                    obsolete_rows += 1
+                else:
+                    preserve_rows.append(
+                        {
+                            "table": table_name,
+                            "primary_key": dict(zip(primary_key_columns, key_values)),
+                            "columns": legacy_columns,
+                            "row": row,
+                            "values": dict(zip(legacy_columns, row)),
+                            "evidence": entry.get("evidence"),
+                        }
+                    )
+        unexpected = set(dispositions) - seen
+        if unexpected:
+            table_name, key_items = next(iter(unexpected))
+            raise RuntimeError(
+                f"unexpected registry disposition for {table_name} {dict(key_items)}"
+            )
+    finally:
+        legacy_connection.close()
+        canonical_connection.close()
+
+    expected_summary = {
+        "legacy_rows": legacy_rows,
+        "exact_preserved": exact_rows,
+        "non_exact_dispositions": len(entries),
+        "rows_to_insert_via_store_api": len(preserve_rows),
+        "rows_marked_obsolete": obsolete_rows,
+    }
+    summary = manifest.get("summary")
+    if not isinstance(summary, dict):
+        raise RuntimeError("registry disposition manifest 'summary' must be an object")
+    for summary_key, expected in expected_summary.items():
+        if summary_key == "exact_preserved" and not validate_canonical_rows:
+            continue
+        if summary.get(summary_key) != expected:
+            raise RuntimeError(
+                f"registry disposition summary {summary_key} is "
+                f"{summary.get(summary_key)!r}; "
+                f"expected {expected}"
+            )
+    return {
+        "path": str(manifest_path.resolve()),
+        "sha256": _sha256_file(manifest_path),
+        "legacy_rows": legacy_rows,
+        "exact": exact_rows,
+        "obsolete": obsolete_rows,
+        "preserve": len(preserve_rows),
+        "preserve_rows": preserve_rows,
+    }
+
+
+def _apply_preserved_registry_rows(
+    canonical_path: Path,
+    program_id: str,
+    preserve_rows: list[dict[str, object]],
+) -> None:
+    from src.core.source_candidate_store import (
+        SourceCandidateStore,
+        _attempt_from_row,
+        _candidate_from_row,
+        _intent_from_row,
+    )
+
+    store = SourceCandidateStore(canonical_path, program_id, ensure_schema=False)
+    table_order = {
+        "source_intents": 0,
+        "source_candidates": 1,
+        "candidate_intent_matches": 2,
+        "discovery_attempts": 3,
+    }
+    for item in sorted(
+        preserve_rows,
+        key=lambda value: table_order.get(str(value["table"]), len(table_order)),
+    ):
+        table = str(item["table"])
+        values = item["values"]
+        if not isinstance(values, dict):
+            raise RuntimeError(f"invalid preserved registry row payload for {table}")
+        if table == "source_intents":
+            store.upsert_intent(_intent_from_row(values))  # type: ignore[arg-type]
+        elif table == "source_candidates":
+            evidence = item.get("evidence")
+            if not isinstance(evidence, dict) or evidence.get("pii_prescrubbed") is not True:
+                raise RuntimeError(
+                    "preserved source_candidates row requires evidence.pii_prescrubbed=true"
+                )
+            store.upsert_candidate(
+                _candidate_from_row(values),  # type: ignore[arg-type]
+                pii_prescrubbed=True,
+            )
+        elif table == "candidate_intent_matches":
+            store.link_candidate_to_intent(
+                str(values["candidate_id"]),
+                str(values["intent_id"]),
+                float(values["match_confidence"]),
+            )
+        elif table == "discovery_attempts":
+            store.record_attempt(_attempt_from_row(values))  # type: ignore[arg-type]
+        else:
+            raise RuntimeError(
+                f"preserved registry table {table!r} has no approved owning-store replay"
+            )
+
+
+def _verify_preserved_registry_rows(
+    canonical_path: Path,
+    preserve_rows: list[dict[str, object]],
+) -> None:
+    connection = sqlite3.connect(str(canonical_path), timeout=3.0)
+    try:
+        for item in preserve_rows:
+            table = str(item["table"])
+            primary_key = item["primary_key"]
+            values = item["values"]
+            if not isinstance(primary_key, dict) or not isinstance(values, dict):
+                raise RuntimeError(f"invalid preserved registry row for {table}")
+            columns = ", ".join(_quote_identifier(column) for column in values)
+            predicate = " AND ".join(
+                f"{_quote_identifier(column)} IS ?" for column in primary_key
+            )
+            row = connection.execute(
+                f"SELECT {columns} FROM {_quote_identifier(table)} WHERE {predicate}",
+                tuple(primary_key.values()),
+            ).fetchone()
+            if row is None or tuple(row) != tuple(values.values()):
+                raise RuntimeError(f"owning store did not preserve exact row for {table}")
+    finally:
+        connection.close()
+
+
+def _validate_preserved_registry_replay(
+    canonical_path: Path,
+    program_id: str,
+    preserve_rows: list[dict[str, object]],
+) -> None:
+    if not preserve_rows:
+        return
+    with tempfile.TemporaryDirectory(prefix="vertex-registry-preserve-") as temp_root:
+        candidate_path = Path(temp_root) / "channel_registry.sqlite3"
+        _sqlite_backup(canonical_path, candidate_path)
+        _apply_preserved_registry_rows(candidate_path, program_id, preserve_rows)
+        _verify_preserved_registry_rows(candidate_path, preserve_rows)
 
 
 def _remove_sqlite_sidecars(path: Path) -> None:
@@ -504,7 +866,12 @@ def _plan(programs_root: Path, program_id: str | None) -> list[Path]:
     return targets
 
 
-def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> list[str]:
+def _migrate_program(
+    program_dir: Path,
+    programs_root: Path,
+    execute: bool,
+    registry_dispositions: Path | None = None,
+) -> list[str]:
     """Move legacy runtime files for one program into runtime/. Returns log lines."""
     log: list[str] = []
     pid = program_dir.name
@@ -512,22 +879,86 @@ def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> l
     if not files:
         log.append(f"  {pid}: nothing to move (already canonical or absent)")
         return log
+    if registry_dispositions is not None and not any(
+        name == "channel_registry" for name, _ in files
+    ):
+        log.append(f"  {pid}: ABORT registry dispositions require legacy channel registry")
+        return log
 
     runtime_dir = get_runtime_dir(pid, programs_root=programs_root)
+    disposition_reports: dict[str, dict[str, object]] = {}
+    for name, legacy in files:
+        dest = runtime_dir / RUNTIME_ARTIFACTS_BY_NAME[name].filename
+        if not dest.exists():
+            if name == "channel_registry" and registry_dispositions is not None:
+                log.append(
+                    f"  {pid}: ABORT registry dispositions require an existing "
+                    "canonical channel registry"
+                )
+                return log
+            continue
+        try:
+            if name == "vertex_analytics":
+                _validate_analytics_merge(legacy, dest)
+            elif name == "channel_registry":
+                if registry_dispositions is None:
+                    _sqlite_superset_report(legacy, dest)
+                else:
+                    report = _registry_reconciliation_report(
+                        legacy,
+                        dest,
+                        registry_dispositions,
+                        pid,
+                    )
+                    disposition_reports[name] = report
+                    preserve_rows = report["preserve_rows"]
+                    if not isinstance(preserve_rows, list):
+                        raise RuntimeError("invalid preserve row report")
+                    _validate_preserved_registry_replay(dest, pid, preserve_rows)
+                    log.append(
+                        f"  {pid}: disposition preflight exact={report['exact']} "
+                        f"obsolete={report['obsolete']} preserve={report['preserve']}"
+                    )
+        except (OSError, RuntimeError, sqlite3.Error, ValueError) as error:
+            log.append(f"  {pid}: ABORT cannot validate runtime/{dest.name}: {error}")
+            return log
+
     # Pre-flight SQLite safety for DB artifacts still at root.
     sqlite_ok = True
-    for name, legacy in files:
-        art = RUNTIME_ARTIFACTS_BY_NAME[name]
-        if name in SQLITE_ARTIFACT_NAMES:
-            ok, reason = _checkpoint_sqlite(legacy)
-            if not ok:
-                log.append(f"  {pid}: ABORT sqlite checkpoint failed for {legacy.name}: {reason}")
-                sqlite_ok = False
-            if _is_locked_by_sqlite(legacy):
-                log.append(f"  {pid}: ABORT {legacy.name} appears locked (active writer?)")
-                sqlite_ok = False
+    if execute:
+        for name, legacy in files:
+            if name in SQLITE_ARTIFACT_NAMES:
+                ok, reason = _checkpoint_sqlite(legacy)
+                if not ok:
+                    log.append(
+                        f"  {pid}: ABORT sqlite checkpoint failed for "
+                        f"{legacy.name}: {reason}"
+                    )
+                    sqlite_ok = False
+                if _is_locked_by_sqlite(legacy):
+                    log.append(f"  {pid}: ABORT {legacy.name} appears locked (active writer?)")
+                    sqlite_ok = False
     if not sqlite_ok:
         return log
+    if execute and registry_dispositions is not None:
+        legacy_channel = next(
+            (legacy for name, legacy in files if name == "channel_registry"),
+            None,
+        )
+        if legacy_channel is not None:
+            canonical_channel = runtime_dir / "channel_registry.sqlite3"
+            try:
+                disposition_reports["channel_registry"] = _registry_reconciliation_report(
+                    legacy_channel,
+                    canonical_channel,
+                    registry_dispositions,
+                    pid,
+                )
+            except (OSError, RuntimeError, sqlite3.Error, ValueError) as error:
+                log.append(
+                    f"  {pid}: ABORT registry evidence changed during checkpoint: {error}"
+                )
+                return log
 
     # Build/extend the root manifest. Preserve first_migrated_at on re-runs.
     existing = _read_manifest(program_dir) or {}
@@ -553,6 +984,33 @@ def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> l
             try:
                 if name == "vertex_analytics":
                     _validate_analytics_merge(legacy, dest)
+                elif name == "channel_registry" and registry_dispositions is not None:
+                    report = disposition_reports[name]
+                    preserve_rows = report["preserve_rows"]
+                    if not isinstance(preserve_rows, list):
+                        raise RuntimeError("invalid preserve row report")
+                    if preserve_rows:
+                        backup = dest.with_name(dest.name + ".pre_preserve.sqlite3")
+                        _sqlite_backup(dest, backup)
+                        try:
+                            _apply_preserved_registry_rows(dest, pid, preserve_rows)
+                            _verify_preserved_registry_rows(dest, preserve_rows)
+                        except (
+                            KeyError,
+                            OSError,
+                            RuntimeError,
+                            sqlite3.Error,
+                            TypeError,
+                            ValueError,
+                        ):
+                            _remove_sqlite_sidecars(dest)
+                            _sqlite_backup(backup, dest)
+                            raise
+                        files_record[name] = {
+                            "preserve_backup_rel": str(backup.relative_to(program_dir)),
+                            "preserve_backup_sha256": _sha256_file(backup),
+                            "canonical_after_preserve": _file_record(dest),
+                        }
                 else:
                     _sqlite_superset_report(legacy, dest)
             except (OSError, RuntimeError, sqlite3.Error) as error:
@@ -561,6 +1019,7 @@ def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> l
         # Record the LEGACY mtime+hash observed before/while moving (R-8: stamp
         # at move time so a verify/execute race is detected on the next run).
         files_record[name] = {
+            **files_record.get(name, {}),
             "legacy_rel": str(legacy.relative_to(programs_root)),
             "canonical_rel": str(dest.relative_to(programs_root)),
             "legacy_before_move": _file_record(legacy),
@@ -581,9 +1040,20 @@ def _migrate_program(program_dir: Path, programs_root: Path, execute: bool) -> l
                 }
                 log.append(f"  {pid}: merged {art.filename} into existing runtime copy")
             else:
-                files_record[name]["sqlite_superset"] = _sqlite_superset_report(legacy, dest)
+                if name == "channel_registry" and registry_dispositions is not None:
+                    report = disposition_reports[name]
+                    files_record[name]["registry_dispositions"] = {
+                        key: report[key]
+                        for key in ("path", "sha256", "exact", "obsolete", "preserve")
+                    }
+                else:
+                    files_record[name]["sqlite_superset"] = _sqlite_superset_report(
+                        legacy, dest
+                    )
                 files_record[name]["migration_collision"] = True
-                log.append(f"  {pid}: verified runtime/{art.filename} supersedes legacy SQLite")
+                log.append(
+                    f"  {pid}: verified runtime/{art.filename} supersedes legacy SQLite"
+                )
         elif name in SQLITE_ARTIFACT_NAMES:
             _move_db_with_sidecars(legacy, dest)
         else:
@@ -672,6 +1142,20 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
 
     for name, rec in files.items():
         merge = rec.get("analytics_merge")
+        preserve_backup_rel = rec.get("preserve_backup_rel")
+        if name == "channel_registry" and isinstance(preserve_backup_rel, str):
+            backup = program_dir / preserve_backup_rel
+            if not backup.exists():
+                log.append(
+                    f"  {pid}: ABORT channel registry pre-preserve backup missing: {backup}"
+                )
+                return log
+            if _sha256_file(backup) != rec.get("preserve_backup_sha256"):
+                log.append(
+                    f"  {pid}: ABORT channel registry pre-preserve backup hash changed: "
+                    f"{backup}"
+                )
+                return log
         if name == "vertex_analytics" and isinstance(merge, dict):
             backup = program_dir / str(merge["backup_rel"])
             if not backup.exists():
@@ -713,8 +1197,21 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
             log.append(f"  {pid}: restored pre-cleanup SQLite copies for {art.filename}")
             continue
         if rec.get("migration_collision"):
+            preserve_backup_rel = rec.get("preserve_backup_rel")
+            if isinstance(preserve_backup_rel, str):
+                backup = program_dir / preserve_backup_rel
+                _remove_sqlite_sidecars(canonical)
+                backup.replace(canonical)
+                log.append(
+                    f"  {pid}: restored pre-preserve canonical channel registry "
+                    "while retaining legacy"
+                )
+            else:
+                log.append(
+                    f"  {pid}: retained pre-existing canonical and legacy copies "
+                    f"for {art.filename}"
+                )
             moved_back += 1
-            log.append(f"  {pid}: retained pre-existing canonical and legacy copies for {art.filename}")
             continue
         if not canonical.exists():
             continue
@@ -741,7 +1238,12 @@ def _rollback_program(program_dir: Path, programs_root: Path, force: bool, execu
     return log
 
 
-def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: bool) -> list[str]:
+def _cleanup_legacy_program(
+    program_dir: Path,
+    programs_root: Path,
+    execute: bool,
+    registry_dispositions: Path | None = None,
+) -> list[str]:
     log: list[str] = []
     pid = program_dir.name
     manifest = _read_manifest(program_dir)
@@ -781,7 +1283,55 @@ def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: boo
             skipped += 1
             continue
         merge_report: dict[str, dict[str, object]] | None = None
-        if name == "vertex_analytics":
+        if name == "channel_registry":
+            disposition_record = rec.get("registry_dispositions")
+            if isinstance(disposition_record, dict):
+                manifest_path = registry_dispositions or Path(
+                    str(disposition_record.get("path") or "")
+                )
+                try:
+                    recorded_hash = str(disposition_record["sha256"])
+                    observed_hash = _sha256_file(manifest_path)
+                    if observed_hash != recorded_hash:
+                        raise RuntimeError(
+                            "registry disposition manifest hash changed since migration"
+                        )
+                    report = _registry_reconciliation_report(
+                        legacy,
+                        canonical,
+                        manifest_path,
+                        pid,
+                        validate_file_hashes=False,
+                        validate_canonical_rows=False,
+                    )
+                    for key in ("obsolete", "preserve"):
+                        if report[key] != disposition_record.get(key):
+                            raise RuntimeError(
+                                f"registry disposition {key} count changed during cleanup"
+                            )
+                except (KeyError, OSError, RuntimeError, sqlite3.Error, ValueError) as error:
+                    log.append(
+                        f"  {pid}: ABORT registry disposition cleanup validation "
+                        f"for {art.filename}: {error}"
+                    )
+                    return log
+                rec["registry_dispositions_cleanup"] = {
+                    "path": str(manifest_path.resolve()),
+                    "sha256": observed_hash,
+                    "validated_at": _now_iso(),
+                }
+                manifest_changed = True
+            else:
+                try:
+                    sqlite_report = _sqlite_superset_report(legacy, canonical)
+                except (OSError, RuntimeError, sqlite3.Error) as error:
+                    log.append(
+                        f"  {pid}: ABORT SQLite superset check for {art.filename}: {error}"
+                    )
+                    return log
+                rec["sqlite_superset"] = sqlite_report
+                manifest_changed = True
+        elif name == "vertex_analytics":
             try:
                 merge_report = (
                     _validate_analytics_merge(legacy, canonical)
@@ -850,7 +1400,7 @@ def _cleanup_legacy_program(program_dir: Path, programs_root: Path, execute: boo
         else:
             deleted += 1
             log.append(f"  {pid}: (dry-run) would delete stale legacy {art.filename}")
-    if manifest_changed:
+    if manifest_changed and execute:
         _write_manifest(program_dir, manifest)
     remaining_legacy = any(
         (program_dir / RUNTIME_ARTIFACTS_BY_NAME[name].filename).exists()
@@ -874,6 +1424,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="--rollback: bypass ONLY the 30-day age check.")
     parser.add_argument("--cleanup-legacy", action="store_true", help="Delete stale legacy runtime files (after 2 clean DC-02 runs).")
     parser.add_argument(
+        "--registry-dispositions",
+        help=(
+            "Approved channel-registry row disposition manifest. "
+            "Requires sibling capture-manifest.json."
+        ),
+    )
+    parser.add_argument(
         "--programs-root",
         default=os.environ.get("VERTEX_PROGRAMS_ROOT", str(REPO_ROOT / "programs")),
         help="Programs root (default: $VERTEX_PROGRAMS_ROOT or <repo>/programs).",
@@ -884,6 +1441,8 @@ def main(argv: list[str] | None = None) -> int:
     if not programs_root.exists():
         print(f"programs_root does not exist: {programs_root}", file=sys.stderr)
         return 2
+    if args.registry_dispositions and args.all:
+        parser.error("--registry-dispositions requires --program, not --all")
 
     if args.verify:
         return _verify(programs_root, args.program)
@@ -908,7 +1467,16 @@ def main(argv: list[str] | None = None) -> int:
         for program_dir in targets:
             if not program_dir.exists():
                 continue
-            for line in _cleanup_legacy_program(program_dir, programs_root, execute):
+            for line in _cleanup_legacy_program(
+                program_dir,
+                programs_root,
+                execute,
+                (
+                    Path(args.registry_dispositions)
+                    if args.registry_dispositions
+                    else None
+                ),
+            ):
                 print(line)
                 if "ABORT" in line:
                     rc = 1
@@ -925,7 +1493,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[migrate] {'EXECUTE' if execute else 'DRY-RUN'} for {len(targets)} program(s):")
     rc = 0
     for program_dir in targets:
-        for line in _migrate_program(program_dir, programs_root, execute):
+        for line in _migrate_program(
+            program_dir,
+            programs_root,
+            execute,
+            (
+                Path(args.registry_dispositions)
+                if args.registry_dispositions
+                else None
+            ),
+        ):
             print(line)
             if "ABORT" in line:
                 rc = 1
