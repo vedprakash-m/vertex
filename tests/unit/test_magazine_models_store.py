@@ -102,6 +102,8 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
         ({"description_policy": "generated-later"}, "description_policy"),
         ({"file_name": "../Issue-{issue}.aspx"}, "file_name"),
         ({"file_name": "Issue-{unknown}.aspx"}, "file_name"),
+        ({"file_name": "Issue-{issue.aspx"}, "file_name"),
+        ({"file_name": "Issue-{issue}.html"}, "file_name"),
         ({"title_web_part": {"title": "{title}", "unknown": "x"}}, "unknown field"),
     ],
 )

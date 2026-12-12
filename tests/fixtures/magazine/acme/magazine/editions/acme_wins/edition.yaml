@@ -117,6 +117,7 @@ palette:
     gray: ["#F2F3F5", "#42464D"]
 typography:
   font_family: "Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif"
+  large: "fontSizeLarge"
   featured_stat: "fontSizeXxLargePlus"
   grid_stat: "fontSizeXLargePlus"
   caption: "fontSizeSmall"

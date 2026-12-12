@@ -72,6 +72,42 @@ def _topic_text(issue: ResolvedIssue) -> str:
     return topic
 
 
+def _title_values(issue: ResolvedIssue) -> dict[str, str]:
+    values = {
+        "title": issue.edition.page.title,
+        "topic": _topic_text(issue),
+        "banner_url": issue.edition.page.banner.url,
+        "banner_alt": issue.edition.page.banner.alt,
+    }
+    template = getattr(issue.edition.page, "title_web_part", None)
+    if template is None:
+        return values
+    return {
+        "title": str(getattr(template, "title", "{title}")).format(**values),
+        "topic": str(getattr(template, "topic", "{topic}")).format(**values),
+        "banner_url": str(
+            getattr(template, "banner_url", "{banner_url}")
+        ).format(**values),
+        "banner_alt": str(
+            getattr(template, "banner_alt", "{banner_alt}")
+        ).format(**values),
+    }
+
+
+def _description_value(issue: ResolvedIssue) -> str | None:
+    policy = getattr(
+        issue.edition.page,
+        "description_policy",
+        "custom",
+    )
+    value = getattr(policy, "value", policy)
+    if value == "custom":
+        return issue.edition.page.description
+    if value == "generated":
+        return None
+    raise ValueError(f"Unknown page description policy: {value!r}.")
+
+
 def _stable_id(*parts: object) -> str:
     key = "|".join(str(part) for part in parts)
     return str(uuid.uuid5(_CONTROL_NAMESPACE, key))
@@ -217,6 +253,11 @@ def _validate_palette(issue: ResolvedIssue) -> None:
         palette.accent,
         *palette.groups.values(),
         *(color for pair in palette.status_tones.values() for color in pair),
+        *(color for color in (
+            getattr(palette, "text_primary", None),
+            getattr(palette, "text_secondary", None),
+            getattr(palette, "surface", None),
+        ) if color is not None),
     }
     for color in palette_values:
         if _is_warm_color(color):
@@ -229,7 +270,23 @@ def _validate_palette(issue: ResolvedIssue) -> None:
                 f"Newsletter palette foreground/background contrast is below 4.5:1 "
                 f"for {foreground!r} on {background!r}."
             )
-    surface = palette.status_tones["gray"][0]
+    surface = (
+        getattr(palette, "surface", None)
+        or palette.status_tones["gray"][0]
+    )
+    primary = getattr(palette, "text_primary", None)
+    secondary = (
+        getattr(palette, "text_secondary", None)
+        or palette.status_tones["gray"][1]
+    )
+    if primary is not None and _contrast_ratio(surface, primary) < 4.5:
+        raise ValueError(
+            "Newsletter primary text contrast is below 4.5:1."
+        )
+    if _contrast_ratio(surface, secondary) < 4.5:
+        raise ValueError(
+            "Newsletter secondary text contrast is below 4.5:1."
+        )
     for color in (palette.accent, *palette.groups.values()):
         if _contrast_ratio(surface, color) < 4.5:
             raise ValueError(
@@ -277,26 +334,60 @@ def _scope_bar_html(issue: ResolvedIssue) -> str:
             group.id, issue.edition.palette.accent
         )
         surface = getattr(issue.edition.palette, "surface", None) or issue.edition.palette.status_tones["gray"][0]
-        ink = (
+        ink = getattr(issue.edition.palette, "text_primary", None)
+        secondary = (
             getattr(issue.edition.palette, "text_secondary", None)
             or issue.edition.palette.status_tones["gray"][1]
         )
+        ink_style = (
+            f'color:{escape(ink, quote=True)};'
+            if ink is not None
+            else ""
+        )
         groups.append(
             f'<span style="background-color:{escape(surface, quote=True)};'
-            f'color:{escape(ink, quote=True)};'
+            f'{ink_style}'
             f'white-space:nowrap;">'
             f'<span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
-            f"<strong>{escape(group.label, quote=True)}</strong>&nbsp;· "
-            f"{detail.replace(' ', '&nbsp;')}</span>"
+            f"<strong>{escape(group.label, quote=True)}</strong>&nbsp;"
+            f'<span style="color:{escape(secondary, quote=True)};">· '
+            f"{detail.replace(' ', '&nbsp;')}</span></span>"
         )
     return "<p>" + "&nbsp; ".join(groups) + "</p>"
 
 
 def _intro_html(issue: ResolvedIssue) -> str:
-    intro = "".join(
-        f"<p>{escape(text, quote=True)}</p>"
-        for text in issue.edition.intro
+    typography = getattr(issue.edition, "typography", None)
+    large = escape(getattr(typography, "large", "fontSizeLarge"), quote=True)
+    small = escape(getattr(typography, "caption", "fontSizeSmall"), quote=True)
+    primary = getattr(issue.edition.palette, "text_primary", None)
+    secondary = (
+        getattr(issue.edition.palette, "text_secondary", None)
+        or issue.edition.palette.status_tones["gray"][1]
     )
+    if issue.edition.intro:
+        primary_style = (
+            f'style="color:{escape(primary, quote=True)};"'
+            if primary is not None
+            else ""
+        )
+        rendered = [
+            f'<span class="{large}">'
+            f"<span {primary_style}>"
+            f"{escape(issue.edition.intro[0], quote=True)}</span></span>"
+        ]
+        for text in issue.edition.intro[1:]:
+            rendered.extend(
+                (
+                    "<br>",
+                    f'<span class="{small}">'
+                    f'<span style="color:{escape(secondary, quote=True)};">'
+                    f"{escape(text, quote=True)}</span></span>",
+                )
+            )
+        intro = "<p>" + "".join(rendered) + "</p>"
+    else:
+        intro = ""
     scope = _scope_bar_html(issue) if issue.edition.scope_bar else ""
     return intro + scope
 
@@ -308,8 +399,8 @@ def _section_header_html(issue: ResolvedIssue, section: SectionConfig) -> str:
     )
     return (
         f"<h2>{escape(section.title, quote=True)}</h2>"
-        f'<p style="color:{escape(secondary, quote=True)};">'
-        f"{escape(section.subtitle, quote=True)}</p>"
+        f'<p><span style="color:{escape(secondary, quote=True)};">'
+        f"{escape(section.subtitle, quote=True)}</span></p>"
     )
 
 
@@ -318,6 +409,8 @@ def _footer_html(issue: ResolvedIssue) -> str:
         getattr(issue.edition.palette, "text_secondary", None)
         or issue.edition.palette.status_tones["gray"][1]
     )
+    typography = getattr(issue.edition, "typography", None)
+    small = escape(getattr(typography, "caption", "fontSizeSmall"), quote=True)
     result: list[str] = []
     for text in issue.edition.footer:
         rendered = escape(text, quote=True)
@@ -327,8 +420,9 @@ def _footer_html(issue: ResolvedIssue) -> str:
                 f"<strong>{escape(label, quote=True)}</strong>",
             )
         result.append(
-            f'<p><span style="color:{escape(secondary, quote=True)};">'
-            f"{rendered}</span></p>"
+            f'<p><span class="{small}">'
+            f'<span style="color:{escape(secondary, quote=True)};">'
+            f"{rendered}</span></span></p>"
         )
     return "".join(result)
 
@@ -482,6 +576,7 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
 
 def _title_web_part(issue: ResolvedIssue, stable_seed: str) -> dict[str, object]:
     instance_id = _stable_id(stable_seed, "title-web-part")
+    values = _title_values(issue)
     return {
         "controlType": 3,
         "id": instance_id,
@@ -498,21 +593,21 @@ def _title_web_part(issue: ResolvedIssue, stable_seed: str) -> dict[str, object]
             "id": _TITLE_WEB_PART_ID,
             "instanceId": instance_id,
             "properties": {
-                "alternativeText": issue.edition.page.banner.alt,
+                "alternativeText": values["banner_alt"],
                 "headingLevel": 1,
                 "htmlTitle": (
                     '<h1 class="headingSpacingAbove headingSpacingBelow">'
-                    f"{escape(issue.edition.page.title, quote=True)}</h1>"
+                    f"{escape(values['title'], quote=True)}</h1>"
                 ),
-                "imageSource": issue.edition.page.banner.url,
+                "imageSource": values["banner_url"],
                 "showTopicHeader": True,
-                "title": issue.edition.page.title,
-                "topicHeader": _topic_text(issue),
+                "title": values["title"],
+                "topicHeader": values["topic"],
             },
             "serverProcessedContent": {
                 "htmlStrings": {},
                 "imageSources": {
-                    "imageSource": issue.edition.page.banner.url,
+                    "imageSource": values["banner_url"],
                 },
                 "links": {},
                 "searchablePlainTexts": {},
@@ -529,38 +624,140 @@ def _expected_projection(
     issue: ResolvedIssue,
     canvas: list[dict[str, object]],
 ) -> dict[str, object]:
+    title_values = _title_values(issue)
     return {
         "banner": {
-            "alt": issue.edition.page.banner.alt,
-            "url": issue.edition.page.banner.url,
+            "alt": title_values["banner_alt"],
+            "url": title_values["banner_url"],
         },
         "canvas": canvas,
-        "description": issue.edition.page.description,
-        "title": issue.edition.page.title,
-        "topic": _topic_text(issue),
+        "description": _description_value(issue) or "",
+        "title": title_values["title"],
+        "topic": title_values["topic"],
     }
 
 
 def _preview_html(canvas: Iterable[dict[str, object]], issue: ResolvedIssue) -> str:
-    body: list[str] = []
+    grouped: dict[int, list[dict[str, object]]] = defaultdict(list)
     for control in canvas:
-        if control["controlType"] == 4:
-            body.append(str(control["innerHTML"]))
-        elif control["controlType"] == 3:
-            web_data = cast(dict[str, Any], control["webPartData"])
-            processed = cast(dict[str, Any], web_data["serverProcessedContent"])
-            if control.get("webPartId") == _TITLE_WEB_PART_ID:
-                continue
-            label = escape(
-                str(processed["searchablePlainTexts"]["label"]),
-                quote=True,
+        if control.get("webPartId") == _TITLE_WEB_PART_ID:
+            continue
+        position = cast(dict[str, object], control["position"])
+        grouped[cast(int, position["zoneIndex"])].append(control)
+    values = _title_values(issue)
+    palette = issue.edition.palette
+    typography = getattr(issue.edition, "typography", None)
+    font_family = escape(
+        getattr(
+            typography,
+            "font_family",
+            "Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif",
+        ),
+        quote=True,
+    )
+    surface = getattr(palette, "surface", None) or palette.status_tones["gray"][0]
+    primary = getattr(palette, "text_primary", None)
+    secondary = (
+        getattr(palette, "text_secondary", None)
+        or palette.status_tones["gray"][1]
+    )
+    zones: list[str] = []
+    for zone_index in sorted(grouped):
+        controls = grouped[zone_index]
+        emphasis = any(
+            cast(dict[str, object], control.get("emphasis", {})).get(
+                "zoneEmphasis"
             )
-            url = escape(str(processed["links"]["linkUrl"]), quote=True)
-            body.append(f'<p><a href="{url}">{label}</a></p>')
+            == 2
+            for control in controls
+        )
+        columns: dict[int, list[dict[str, object]]] = defaultdict(list)
+        factors: dict[int, int] = {}
+        for control in controls:
+            position = cast(dict[str, object], control["position"])
+            section_index = cast(int, position["sectionIndex"])
+            columns[section_index].append(control)
+            factors[section_index] = cast(int, position["sectionFactor"])
+        rendered_columns: list[str] = []
+        for section_index in sorted(columns):
+            content: list[str] = []
+            for control in sorted(
+                columns[section_index],
+                key=lambda item: cast(
+                    int,
+                    cast(dict[str, object], item["position"])["controlIndex"],
+                ),
+            ):
+                if control["controlType"] == 4:
+                    content.append(str(control["innerHTML"]))
+                    continue
+                web_data = cast(dict[str, Any], control["webPartData"])
+                processed = cast(dict[str, Any], web_data["serverProcessedContent"])
+                label = escape(
+                    str(processed["searchablePlainTexts"]["label"]),
+                    quote=True,
+                )
+                url = escape(str(processed["links"]["linkUrl"]), quote=True)
+                content.append(f'<a class="button" href="{url}">{label}</a>')
+            rendered_columns.append(
+                f'<div class="column column-{factors[section_index]}">'
+                + "".join(content)
+                + "</div>"
+            )
+        class_name = "zone soft" if emphasis else "zone"
+        zones.append(
+            f'<section class="{class_name}" data-zone-index="{zone_index}">'
+            '<div class="grid">'
+            + "".join(rendered_columns)
+            + "</div></section>"
+        )
+    accent = escape(palette.accent, quote=True)
+    primary_css = f"color: {primary};" if primary is not None else ""
+    style = f"""<style>
+:root {{ {primary_css} background: #fff; font-family: {font_family}; }}
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; background: #fff; }}
+main {{ max-width: 1120px; margin: 0 auto; overflow-wrap: anywhere; }}
+.masthead img {{ display: block; width: 100%; max-height: 320px; object-fit: cover; }}
+.title {{ padding: 28px 32px 20px; }}
+.title p {{ color: {secondary}; margin: 4px 0; }}
+.zone {{ padding: 24px 32px; }}
+.zone.soft {{ background: {surface}; }}
+.grid {{ display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; }}
+.column {{ min-width: 0; grid-column: span 12; }}
+.column-4 {{ grid-column: span 4; }} .column-6 {{ grid-column: span 6; }}
+.column-8 {{ grid-column: span 8; }}
+.button {{ display: inline-block; margin-top: 8px; padding: 8px 14px;
+  color: #fff; background: {accent}; text-decoration: none; border-radius: 2px; }}
+h1 {{ {primary_css} font-size: 2.25rem; margin: 0; }}
+h2 {{ {primary_css} font-size: 1.7rem; margin: 0 0 8px; }}
+h3 {{ {primary_css} margin-top: 0; }}
+p {{ line-height: 1.45; }} a {{ color: {accent}; }}
+table {{ max-width: 100%; }} td {{ overflow-wrap: anywhere; }}
+.fontSizeSmall {{ font-size: .82rem; }}
+.fontSizeLarge {{ font-size: 1.15rem; }}
+.fontSizeXLargePlus {{ font-size: 1.6rem; font-weight: 600; }}
+.fontSizeXxLargePlus {{ font-size: 2rem; font-weight: 600; }}
+@media (max-width: 720px) {{
+  .title, .zone {{ padding-left: 18px; padding-right: 18px; }}
+  .grid {{ grid-template-columns: 1fr; gap: 12px; }}
+  .column-4, .column-6, .column-8 {{ grid-column: span 1; }}
+}}
+</style>"""
     return (
         "<!doctype html>\n<html><head><meta charset=\"utf-8\">"
-        f"<title>{escape(issue.edition.page.title, quote=True)}</title></head>"
-        "<body>" + "".join(body) + "</body></html>\n"
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>{escape(values['title'], quote=True)}</title>{style}</head>"
+        "<body><main>"
+        '<header class="masthead">'
+        f'<img src="{escape(values["banner_url"], quote=True)}" '
+        f'alt="{escape(values["banner_alt"], quote=True)}">'
+        '<div class="title">'
+        f"<h1>{escape(values['title'], quote=True)}</h1>"
+        f"<p>{escape(values['topic'], quote=True)}</p>"
+        "</div></header>"
+        + "".join(zones)
+        + "</main></body></html>\n"
     )
 
 
@@ -581,15 +778,17 @@ def _artifact_values(
     canvas_json = _canonical_json(canvas)
     payload = {
         "schema_version": _SCHEMA_VERSION,
-        "title": issue.edition.page.title,
-        "topic": _topic_text(issue),
-        "description": issue.edition.page.description,
+        "title": _title_values(issue)["title"],
+        "topic": _title_values(issue)["topic"],
         "banner": {
-            "url": issue.edition.page.banner.url,
-            "alt": issue.edition.page.banner.alt,
+            "url": _title_values(issue)["banner_url"],
+            "alt": _title_values(issue)["banner_alt"],
         },
         "canvas": canvas,
     }
+    description = _description_value(issue)
+    if description is not None:
+        payload["description"] = description
     payload_json = _canonical_json(payload)
     expected_json = _canonical_json(
         _expected_projection(issue=issue, canvas=canvas)

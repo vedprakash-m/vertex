@@ -162,6 +162,10 @@ def _palette_secondary(issue: ResolvedIssue) -> str:
     ) or issue.edition.palette.status_tones["gray"][1]
 
 
+def _palette_primary(issue: ResolvedIssue) -> str | None:
+    return getattr(issue.edition.palette, "text_primary", None)
+
+
 def _palette_surface(issue: ResolvedIssue) -> str:
     return getattr(
         issue.edition.palette,
@@ -170,20 +174,26 @@ def _palette_surface(issue: ResolvedIssue) -> str:
     ) or issue.edition.palette.status_tones["gray"][0]
 
 
+def _typography_value(issue: ResolvedIssue, name: str, default: str) -> str:
+    typography = getattr(issue.edition, "typography", None)
+    return getattr(typography, name, default)
+
+
 def _section_heading(issue: ResolvedIssue, section: SectionConfig) -> str:
     return (
         f"<h2>{escape(section.title, quote=True)}</h2>"
-        f'<p style="color:{escape(_palette_secondary(issue), quote=True)};">'
-        f"{escape(section.subtitle, quote=True)}</p>"
+        f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+        f"{escape(section.subtitle, quote=True)}</span></p>"
     )
 
 
 def _card(issue: ResolvedIssue, html: str) -> str:
     return (
-        '<table style="width:100%;border-style:none;border-width:0;">'
+        '<table style="width:100%;border-collapse:collapse;'
+        'border-style:none;border-width:0;">'
         '<tbody><tr style="border-style:none;border-width:0;">'
         f'<td style="background-color:{escape(_palette_surface(issue), quote=True)};'
-        f'color:{escape(_palette_secondary(issue), quote=True)};padding:18px 20px;'
+        f'padding:18px 20px;'
         f'vertical-align:top;border-style:none;border-width:0;">'
         f"{html}</td></tr></tbody></table>"
     )
@@ -196,6 +206,29 @@ def _resolved_text(text: str | None, resolved: ResolvedItem) -> str:
     for token, display_name in resolved.references.items():
         rendered = rendered.replace(token, escape(display_name, quote=True))
     return rendered
+
+
+def _accent_link(
+    issue: ResolvedIssue,
+    label: str,
+    url: str,
+    *,
+    text_decoration: str | None = "none",
+) -> str:
+    rendered_label = label.rstrip()
+    if not rendered_label.endswith("›"):
+        rendered_label += "\u00a0›"
+    decoration = (
+        "text-decoration:none;"
+        if text_decoration is not None
+        else ""
+    )
+    return (
+        f'<a href="{escape(url, quote=True)}" '
+        f'style="color:{escape(issue.edition.palette.accent, quote=True)};'
+        f'{decoration}">'
+        f"{escape(rendered_label, quote=True).replace(chr(160), '&nbsp;')}</a>"
+    )
 
 
 def _resolved_update_text(
@@ -267,9 +300,12 @@ def _marker(
     marker_color = color or issue.edition.palette.groups.get(
         item.group, issue.edition.palette.accent
     )
+    small = _typography_value(issue, "marker", "fontSizeSmall")
     return (
-        f'<p><span style="color:{escape(marker_color, quote=True)};">■</span>&nbsp;'
-        f"{escape(label, quote=True)}</p>"
+        f'<p><span class="{escape(small, quote=True)}">'
+        f'<span style="color:{escape(marker_color, quote=True)};">■</span>&nbsp;'
+        f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+        f"{escape(label, quote=True)}</span></span></p>"
     )
 
 
@@ -280,7 +316,12 @@ def _fact_by_id(item: StoryItem, fact_id: str) -> ItemFact | None:
     return None
 
 
-def _headline_stat(issue: ResolvedIssue, fact: ItemFact) -> str:
+def _headline_stat(
+    issue: ResolvedIssue,
+    fact: ItemFact,
+    *,
+    featured: bool,
+) -> str:
     label = issue.edition.evidence_labels.get(
         _evidence_label_value(fact.label),
         _evidence_label_value(fact.label),
@@ -290,17 +331,31 @@ def _headline_stat(issue: ResolvedIssue, fact: ItemFact) -> str:
         if fact.label_date is not None
         else ""
     )
+    size = _typography_value(
+        issue,
+        "featured_stat" if featured else "grid_stat",
+        "fontSizeXxLargePlus" if featured else "fontSizeXLargePlus",
+    )
+    caption_class = _typography_value(issue, "caption", "fontSizeSmall")
     return (
-        f'<p><strong style="color:{escape(issue.edition.palette.accent, quote=True)};">'
-        f"{escape(fact.display, quote=True)}</strong><br>"
-        f"<span>{escape(fact.caption, quote=True)} · "
-        f"{escape(label, quote=True)}{escape(date, quote=True)}</span></p>"
+        f'<p><span class="{escape(size, quote=True)}">'
+        f'<span style="color:{escape(issue.edition.palette.accent, quote=True)};">'
+        f"{escape(fact.display, quote=True)}</span></span><br>"
+        f'<span class="{escape(caption_class, quote=True)}">'
+        f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+        f"{escape(fact.caption, quote=True)} · "
+        f"{escape(label, quote=True)}{escape(date, quote=True)}</span></span></p>"
     )
 
 
-def _headline_facts(issue: ResolvedIssue, item: StoryItem) -> str:
+def _headline_facts(
+    issue: ResolvedIssue,
+    item: StoryItem,
+    *,
+    featured: bool,
+) -> str:
     return "".join(
-        _headline_stat(issue, fact)
+        _headline_stat(issue, fact, featured=featured)
         for fact_id in item.headline
         if (fact := _fact_by_id(item, fact_id)) is not None
     )
@@ -314,20 +369,21 @@ def _status(
     status = item.status
     if status is None:
         return ""
-    background, _foreground = issue.edition.palette.status_tones[status.tone]
-    foreground = _palette_secondary(issue)
+    background, foreground = issue.edition.palette.status_tones[status.tone]
     owner_team = status.note
     if not owner_team:
         owner_team = resolved.owner.display_name
         if item.team:
             owner_team = f"{owner_team}, {item.team}"
+    pill_class = _typography_value(issue, "pill", "fontSizeSmall")
     return (
-        '<p><span style="'
+        f'<p><span class="{escape(pill_class, quote=True)}"><span style="'
         f"background-color:{escape(background, quote=True)};"
         f"color:{escape(foreground, quote=True)};"
         '"><strong>●&nbsp;'
         f"{escape(status.text, quote=True)}</strong></span>&nbsp;&nbsp;"
-        f"<span>{_resolved_text(owner_team, resolved)}</span></p>"
+        f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+        f"{_resolved_text(owner_team, resolved)}</span></span></p>"
     )
 
 
@@ -338,11 +394,18 @@ def _contact(issue: ResolvedIssue, resolved: ResolvedItem, item: StoryItem) -> s
     if resolved.contact is None:
         raise ValueError(f"Item {item.id!r} has an unresolved contact.")
     label = contact.label or issue.edition.ui_labels["contact"]
-    rendered = (
-        f"<p><strong>{escape(label, quote=True)}</strong> "
-        f"{escape(resolved.contact.display_name, quote=True)}</p>"
+    primary = _palette_primary(issue)
+    open_color = (
+        f'<span style="color:{escape(primary, quote=True)};">'
+        if primary is not None
+        else ""
     )
-    return rendered.replace("</p>", ".</p>") if not rendered.endswith(".</p>") else rendered
+    close_color = "</span>" if primary is not None else ""
+    return (
+        f"<p>{open_color}<strong>{escape(label, quote=True)}</strong> "
+        f"{escape(resolved.contact.display_name, quote=True)}."
+        f"{close_color}</p>"
+    )
 
 
 def _cta_controls(action: ActionLink | None) -> tuple[ButtonControl, ...]:
@@ -397,7 +460,7 @@ def render_featured_single(
         return RenderBlock(section.id, section.primitive, section.emphasis, ())
     resolved = placed[0]
     item = cast("StoryItem", resolved.item)
-    left = _headline_facts(issue, item) + _status(
+    left = _headline_facts(issue, item, featured=True) + _status(
         issue, resolved, item
     )
     right = (
@@ -422,19 +485,20 @@ def render_grid_2(
     placement: Placement,
 ) -> RenderBlock:
     placed = _placed_items(issue, section, placement)
-    factor = 12 if len(placed) == 1 else 6
+    has_single_last_row = len(placed) % 2 == 1
     parts: list[Mapping[str, object]] = []
     for index, resolved in enumerate(placed):
-        item = cast("StoryItem", resolved.item)
-        marker_color = (
-            _palette_secondary(issue)
-            if section.emphasis == "soft"
-            else None
+        factor = (
+            12
+            if len(placed) == 1
+            or (has_single_last_row and index == len(placed) - 1)
+            else 6
         )
+        item = cast("StoryItem", resolved.item)
         html = (
             f"<h3>{_resolved_text(item.title, resolved)}</h3>"
-            f"{_marker(issue, item, color=marker_color)}"
-            f"{_headline_facts(issue, item)}"
+            f"{_marker(issue, item)}"
+            f"{_headline_facts(issue, item, featured=False)}"
             f"<p>{_resolved_text(item.summary, resolved)}</p>"
             f"{_status(issue, resolved, item)}"
             f"{_contact(issue, resolved, item)}"
@@ -443,7 +507,7 @@ def render_grid_2(
             _part(
                 factor,
                 (_text_control(html), *_grid_cta_controls(issue, item)),
-                row=index // 2 if factor == 6 else 0,
+                row=index // 2,
             )
         )
     return RenderBlock(section.id, section.primitive, section.emphasis, tuple(parts))
@@ -459,15 +523,17 @@ def render_steps(
         return RenderBlock(section.id, section.primitive, section.emphasis, ())
     resolved = placed[0]
     item = cast("PracticeItem", resolved.item)
+    large = _typography_value(issue, "large", "fontSizeLarge")
     steps = "".join(
-        f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
-        f"<strong>{index}</strong></span>&nbsp;&nbsp;"
+        f'<p><span class="{escape(large, quote=True)}">'
+        f'<span style="color:{escape(issue.edition.palette.accent, quote=True)};">'
+        f"<strong>{index}</strong></span></span>&nbsp;&nbsp;"
         f"{_resolved_text(step, resolved)}</p>"
         for index, step in enumerate(item.steps, start=1)
     )
     main = (
         f"<h3>{_resolved_text(item.title, resolved)}</h3>"
-        f"{_marker(issue, item, color=_palette_secondary(issue))}"
+        f"{_marker(issue, item)}"
         f"<p>{_resolved_text(item.summary, resolved)}</p>"
         f"{steps}"
     )
@@ -478,9 +544,11 @@ def render_steps(
             raise ValueError(f"Item {item.id!r} has an unresolved help contact.")
         help_html = (
             f"<p><strong>{escape(issue.edition.ui_labels['get_help'], quote=True)}</strong></p>"
-            f"<p>{_resolved_text(item.help.text, resolved)}</p>"
-            f"<p>{escape(issue.edition.ui_labels['contact_inline'], quote=True)} "
-            f"{escape(resolved.help_contact.display_name, quote=True)}</p>"
+            f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+            f"{_resolved_text(item.help.text, resolved)}</span></p>"
+            f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+            f"{escape(issue.edition.ui_labels['contact_inline'], quote=True)} "
+            f"{escape(resolved.help_contact.display_name, quote=True)}</span></p>"
         )
         help_controls = (_text_control(_card(issue, help_html)),)
     return RenderBlock(
@@ -509,28 +577,31 @@ def render_rows(
         label = item.row_label or ""
         link = ""
         if item.cta is not None:
-            link = (
-                f' <a href="{escape(item.cta.url, quote=True)}" '
-                'style="text-decoration:none;">'
-                f"{escape(item.cta.label, quote=True)}</a>"
+            link = " " + _accent_link(
+                issue,
+                item.cta.label,
+                item.cta.url,
+                text_decoration=getattr(
+                    item.cta,
+                    "text_decoration",
+                    "none",
+                ),
             )
         rows.append(
-            f"<p><strong>{escape(label, quote=True)}:</strong>&nbsp;"
-            f"{_resolved_update_text(issue, resolved, item)}{link}</p>"
+            f"<strong>{escape(label, quote=True)}</strong>"
+            f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">:</span>&nbsp;'
+            f"{_resolved_update_text(issue, resolved, item)}{link}"
         )
     for line in issue.edition.static_lines:
         if line.section != section.id:
             continue
         link = ""
         if line.url:
-            link = (
-                f' <a href="{escape(line.url, quote=True)}" '
-                'style="text-decoration:none;">'
-                f"{escape(line.label, quote=True)}</a>"
-            )
+            link = " " + _accent_link(issue, line.label, line.url)
         rows.append(
-            f"<p><strong>{escape(line.label, quote=True)}:</strong>&nbsp;"
-            f"{escape(line.text, quote=True)}{link}</p>"
+            f"<strong>{escape(line.label, quote=True)}</strong>"
+            f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">:</span>&nbsp;'
+            f"{escape(line.text, quote=True)}{link}"
         )
     return RenderBlock(
         section.id,
@@ -539,7 +610,14 @@ def render_rows(
         (
             _part(
                 12,
-                (_text_control(_section_heading(issue, section) + "".join(rows)),),
+                (
+                    _text_control(
+                        _section_heading(issue, section)
+                        + "<p>"
+                        + "<br>".join(rows)
+                        + "</p>"
+                    ),
+                ),
             ),
         )
         if rows
@@ -552,6 +630,7 @@ def render_about(
     section: SectionConfig,
     placement: Placement,
 ) -> RenderBlock:
+    small = _typography_value(issue, "caption", "fontSizeSmall")
     parts: list[Mapping[str, object]] = [
         _part(
             12,
@@ -567,18 +646,23 @@ def render_about(
         color = issue.edition.palette.groups.get(
             group.id, issue.edition.palette.accent
         )
+        members = ""
+        if "members_label" in section.about_fields:
+            members = (
+                "<br>"
+                f'<span class="{escape(small, quote=True)}">'
+                f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+                f"{escape(group.members_label, quote=True)}</span></span>"
+            )
         values: list[str] = [
             (
                 f'<p><span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
-                f"<strong>{escape(group.label, quote=True)}</strong></p>"
+                f"<strong>{escape(group.label, quote=True)}</strong>{members}</p>"
             )
         ]
         for field in section.about_fields:
             label = issue.edition.ui_labels.get(field, field)
             if field == "members_label":
-                values.append(
-                    f"<p>{escape(group.members_label, quote=True)}</p>"
-                )
                 continue
             elif field == "goal":
                 value = escape(group.public_goal, quote=True)
@@ -603,22 +687,36 @@ def render_about(
             elif field == "link":
                 if group.link is None:
                     continue
-                decoration = (
-                    ' style="text-decoration:none;"'
-                    if getattr(group.link, "text_decoration", "none") is not None
-                    else ""
+                link_html = _accent_link(
+                    issue,
+                    group.link.label,
+                    group.link.url,
+                    text_decoration=getattr(
+                        group.link,
+                        "text_decoration",
+                        "none",
+                    ),
                 )
                 values.append(
-                    "<p>"
-                    f'<a href="{escape(group.link.url, quote=True)}"'
-                    f"{decoration}>"
-                    f"{escape(group.link.label, quote=True)}</a></p>"
+                    f'<p><span class="{escape(small, quote=True)}">'
+                    f"{link_html}</span></p>"
                 )
                 continue
             else:
                 continue
+            value_color = _palette_primary(issue)
             values.append(
-                f"<p><strong>{escape(label, quote=True)}</strong><br>{value}</p>"
+                f'<p><span class="{escape(small, quote=True)}">'
+                f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
+                f"{escape(label, quote=True)}</span><br>"
+                + (
+                    f'<span style="color:{escape(value_color, quote=True)};">'
+                    if value_color is not None
+                    else ""
+                )
+                + value
+                + ("</span>" if value_color is not None else "")
+                + "</span></p>"
             )
         parts.append(
             _part(
