@@ -52,6 +52,18 @@ def intake_import(
             raise typer.BadParameter(
                 "Status-result import requires --intent and cannot use --read."
             )
+        if os.environ.get("VERTEX_MAGAZINE_LANE") == "1":
+            lease = acquire_lease(
+                program,
+                f"magazine-intake-status-{uuid4()}",
+                programs_root=_active_programs_root(),
+            )
+            try:
+                _import_lane_intake(intake_root)
+            finally:
+                release_lease(lease, programs_root=_active_programs_root())
+            typer.echo(f"intake status closed=1 intent={intent_id}")
+            return
         fallback = file is None
         if file is None:
             source = _find_status_download(intake_root, intent_id)

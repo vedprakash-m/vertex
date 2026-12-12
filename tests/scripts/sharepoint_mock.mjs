@@ -99,4 +99,11 @@ export class SharePointMock {
       }
     };
   }
+
+  applyHandoff(handoff) {
+    const action = String(handoff?.type || "unknown");
+    const target = String(handoff?.target || this.capture.page.fileName);
+    this.writes.push({ method: "UI", action, target });
+    return { action, target, provisional: this.provisional };
+  }
 }

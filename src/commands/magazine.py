@@ -1071,6 +1071,7 @@ def status_command(
         issue=issue,
         intake=intake,
         json_output=json_output,
+        programs_root=PROGRAMS_ROOT,
     )
 
 
@@ -1194,6 +1195,7 @@ def read_command(
     edition: str = typer.Option(..., "--edition"),
     issue: int | None = typer.Option(None, "--issue", min=1),
     purpose: str = typer.Option(..., "--purpose"),
+    interval: str | None = typer.Option(None, "--interval"),
     page_url: str | None = typer.Option(None, "--page-url"),
     items: str | None = typer.Option(None, "--items"),
 ) -> None:
@@ -1202,6 +1204,7 @@ def read_command(
         edition,
         issue,
         purpose,
+        interval,
         page_url,
         items,
     )

@@ -11,7 +11,7 @@ import pytest
 import typer
 import yaml
 
-from src.commands import magazine_intake
+from src.commands import magazine_intake, magazine_reads
 from src.core.jsonl_utils import append_jsonl_lines
 from src.core.magazine.intake import (
     build_intake_vetting_proposals,
@@ -1261,6 +1261,101 @@ def test_trend_command_requires_verified_lane_mode(
     _program_context(tmp_path, monkeypatch)
     with pytest.raises(typer.BadParameter, match="verified release manifest"):
         magazine_intake.trend_command("acme", "acme_wins", 2)
+
+
+def test_lane_read_commands_validate_and_record_progress(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _program_context(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        magazine_reads,
+        "PROGRAMS_ROOT",
+        magazine_intake.PROGRAMS_ROOT,
+    )
+    monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
+    with pytest.raises(typer.BadParameter, match="Unsupported"):
+        magazine_reads.read_command(
+            "acme",
+            "acme_wins",
+            2,
+            "page",
+            None,
+            None,
+            None,
+        )
+    with pytest.raises(typer.BadParameter, match="interval"):
+        magazine_reads.read_command(
+            "acme",
+            "acme_wins",
+            2,
+            "metrics",
+            None,
+            None,
+            None,
+        )
+
+    magazine_reads.read_command(
+        "acme",
+        "acme_wins",
+        2,
+        "metrics",
+        "t7",
+        None,
+        None,
+    )
+    read_path = (
+        magazine_intake.PROGRAMS_ROOT
+        / "acme"
+        / "magazine"
+        / "lane-reads"
+        / "metrics-t7-2.json"
+    )
+    assert json.loads(read_path.read_text())["interval"] == "t7"
+
+    readback = tmp_path / "readback.json"
+    with pytest.raises(typer.BadParameter, match="requires --readback"):
+        magazine_reads.record_read_command(
+            "acme",
+            "acme_wins",
+            "read-1",
+            None,
+        )
+    with pytest.raises(typer.BadParameter, match="existing file"):
+        magazine_reads.record_read_command(
+            "acme",
+            "acme_wins",
+            "read-1",
+            readback,
+        )
+    readback.write_text("{}", encoding="utf-8")
+    magazine_reads.record_read_command(
+        "acme",
+        "acme_wins",
+        "read-1",
+        readback,
+    )
+    recorded = read_path.parent / "recorded.jsonl"
+    assert json.loads(recorded.read_text())["read_id"] == "read-1"
+
+    monkeypatch.delenv("VERTEX_MAGAZINE_LANE")
+    with pytest.raises(NotImplementedError):
+        magazine_reads.read_command(
+            "acme",
+            "acme_wins",
+            2,
+            "metrics",
+            "t7",
+            None,
+            None,
+        )
+    with pytest.raises(NotImplementedError):
+        magazine_reads.record_read_command(
+            "acme",
+            "acme_wins",
+            "read-1",
+            readback,
+        )
 
 
 def test_intake_command_proposes_and_generates_human_status_script(
