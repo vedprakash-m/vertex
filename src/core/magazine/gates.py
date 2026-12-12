@@ -21,6 +21,7 @@ from src.core.magazine.traversal import iter_text_spans
 
 
 GateStage = Literal["load", "render", "confirm"]
+GateMode = Literal["release", "preview"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,6 +311,13 @@ def evaluate_all(context: GateContext) -> tuple[GateResult, ...]:
     )
 
 
+def evaluate_for_mode(
+    context: GateContext,
+    mode: GateMode = "release",
+) -> tuple[GateResult, ...]:
+    """Evaluate gates for release or authoring preview."""
+
+
 def _evaluate_qg4(context: GateContext) -> GateResult:
     if context.stage != "render":
         return _pass("QG-4", "QG-4 applies at render.")
@@ -490,7 +498,9 @@ GATE_EVALUATORS = (evaluate_mg1, evaluate_mg2, evaluate_mg3, evaluate_mg4, evalu
 __all__ = [
     "GATE_EVALUATORS",
     "GateContext",
+    "GateMode",
     "evaluate_all",
+    "evaluate_for_mode",
     "evaluate_mg1",
     "evaluate_mg2",
     "evaluate_mg3",
