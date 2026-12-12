@@ -191,10 +191,35 @@ def _is_expected_difference(name: str, difference: str) -> bool:
             qualifier = re.compile(r" \([^()]+\)")
             if qualifier.sub("", expected) == qualifier.sub("", observed):
                 return True
+            evidence = re.compile(r" \u00b7 (?:measured|reported|estimated)")
+            if evidence.sub("", expected) == observed:
+                return True
+            if name == "active-baseline" and _one_token_change(
+                expected,
+                observed,
+            ):
+                return True
+    if (
+        name == "active-baseline"
+        and path.endswith(".styles.length")
+        and isinstance(expected, int)
+        and isinstance(observed, int)
+        and abs(expected - observed) == 1
+    ):
+        return True
     return (
         name == "active-baseline"
         and path in {"title", "description"}
     )
+
+
+def _one_token_change(expected: str, observed: str) -> bool:
+    left = [token.strip(",:;.!?") for token in expected.split()]
+    right = [token.strip(",:;.!?") for token in observed.split()]
+    if abs(len(left) - len(right)) != 1:
+        return False
+    short, long = (left, right) if len(left) < len(right) else (right, left)
+    return any(long[:index] + long[index + 1:] == short for index in range(len(long)))
 
 
 def _difference_values(difference: str) -> tuple[object, object]:

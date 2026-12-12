@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import datetime, timezone
 import json
 from typing import Any
@@ -159,6 +159,7 @@ def _elements(value: object) -> tuple[ElementProjection, ...]:
 
 def _html_elements(fragment: BeautifulSoup) -> tuple[ElementProjection, ...]:
     result: list[ElementProjection] = []
+    provider_table = bool(fragment.select(".canvasRteResponsiveTable"))
     for node in fragment.find_all(True):
         if not isinstance(node, Tag):
             continue
@@ -176,7 +177,11 @@ def _html_elements(fragment: BeautifulSoup) -> tuple[ElementProjection, ...]:
             if isinstance(style, str)
             else ()
         )
-        if class_names or styles:
+        if (
+            class_names
+            or styles
+            or (provider_table and node.name == "a")
+        ):
             result.append(ElementProjection(
                 str(node.name),
                 tuple(sorted(class_names)),
@@ -246,6 +251,23 @@ def _canonicalize_sharepoint_table_elements(
             ))
             continue
         result.append(element)
+    if result:
+        for index, element in enumerate(result):
+            if element.tag != "a":
+                continue
+            styles = dict(element.styles)
+            styles.setdefault("text-decoration", "none")
+            result[index] = replace(element, styles=tuple(sorted(styles.items())))
+        for index in range(len(result) - 1):
+            if (
+                result[index].tag == "a"
+                and result[index + 1].tag == "span"
+                and result[index + 1].classes
+            ):
+                result[index], result[index + 1] = (
+                    result[index + 1],
+                    result[index],
+                )
     return tuple(result)
 
 
@@ -403,6 +425,11 @@ def _html_styles(fragment: BeautifulSoup) -> tuple[tuple[str, str], ...]:
         and all(name != "border-collapse" for name, _ in styles)
     ):
         styles.append(("border-collapse", "collapse"))
+    if (
+        fragment.select(".canvasRteResponsiveTable a[style]")
+        and all(name != "text-decoration" for name, _ in styles)
+    ):
+        styles.append(("text-decoration", "none"))
     return tuple(sorted(set(styles)))
 
 

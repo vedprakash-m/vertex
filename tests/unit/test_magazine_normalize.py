@@ -368,7 +368,12 @@ def test_normalizer_canonicalizes_sharepoint_table_wrappers() -> None:
                 "innerHTML": (
                     f'<table style="{table_style}"><tr '
                     'style="border-style:none;border-width:0">'
-                    '<td style="padding:8px">Card</td></tr></table>'
+                    '<td style="padding:8px">Card'
+                    '<span class="fontSizeSmall">'
+                    '<a href="/sites/wins/guide" '
+                    'style="color:#123456;text-decoration:none">Guide</a>'
+                    "</span>"
+                    "</td></tr></table>"
                 ),
             }
         ],
@@ -384,7 +389,10 @@ def test_normalizer_canonicalizes_sharepoint_table_wrappers() -> None:
                     '<table class="ck-table-resized customCells '
                     'simpleTableStyleNeutral"><col>'
                     '<td class="lightBackground" style="padding:8px">'
-                    "Card</td></table></figure>"
+                    'Card<a href="/sites/wins/guide" '
+                    'style="color:#123456">'
+                    '<span class="fontSizeSmall">Guide</span></a>'
+                    "</td></table></figure>"
                 ),
             }
         ],
