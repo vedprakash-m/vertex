@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,14 @@ from src.core.magazine.archive import load_release, verify_release
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.paths import resolve_issue_root
 from src.core.magazine.packets import current_attestation, latest_packet
+from src.core.magazine.receipts import (
+    ObservationMode,
+    Readiness,
+    Receipt,
+    latest_observation,
+    load_receipts,
+    readiness,
+)
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 
@@ -52,7 +61,17 @@ def issue_status(
         edition_id,
         issue,
     )
-    receipt_rows = _jsonl(issue_root / "receipts.jsonl")
+    receipt_rows = load_receipts(
+        issue_root / "receipts.jsonl",
+        include_intents=True,
+    )
+    observations = tuple(
+        row for row in receipt_rows if isinstance(row, Receipt)
+    )
+    receipt_state = readiness(
+        receipt_rows,
+        now=datetime.now(timezone.utc),
+    )
     render_rows = tuple(
         path
         for path in (issue_root / "render").glob("rev_*")
@@ -106,19 +125,18 @@ def issue_status(
             "Owner approved the current digest." if attestation is not None and attestation.verdict == "yes" else "Current yes attestation is required.",
         ))
 
-    latest = {
-        mode: _latest_raw_receipt(receipt_rows, mode)
-        for mode in ("pin", "draft", "check", "publish", "send")
-    }
     trail.extend((
-        _receipt_trail("pin", latest["pin"]),
-        _intent_trail(receipt_rows),
-        _receipt_trail("draft", latest["draft"]),
+        _receipt_trail("pin", receipt_state.latest_pin),
+        _intent_trail(receipt_state),
+        _receipt_trail("draft", receipt_state.latest_draft),
         _screens_trail(issue_root),
         _release_trail(program_root, edition_id, issue),
-        _receipt_trail("pre_publish_check", latest["check"]),
-        _receipt_trail("publish", latest["publish"]),
-        _receipt_trail("send", latest["send"]),
+        _receipt_trail("pre_publish_check", receipt_state.latest_check),
+        _receipt_trail("publish", receipt_state.latest_publish),
+        _receipt_trail(
+            "send",
+            latest_observation(observations, ObservationMode.SEND),
+        ),
         _metrics_trail(issue_root),
     ))
     return IssueStatus(edition.program_id, edition_id, issue, tuple(trail))
@@ -272,30 +290,11 @@ def _lint_trail(issue_root: Path) -> StatusTrail:
     )
 
 
-def _latest_raw_receipt(
-    rows: tuple[dict[str, Any], ...],
-    mode: str,
-) -> dict[str, Any] | None:
-    candidates = [
-        (index, row)
-        for index, row in enumerate(rows)
-        if row.get("record_type", "observation") == "observation"
-        and row.get("mode") == mode
-    ]
-    if not candidates:
-        return None
-    def key(value: tuple[int, dict[str, Any]]) -> tuple[str, int]:
-        index, row = value
-        observed = row.get("observed_at")
-        return str(observed or ""), index
-    return max(candidates, key=key)[1]
-
-
-def _receipt_trail(step: str, row: dict[str, Any] | None) -> StatusTrail:
+def _receipt_trail(step: str, row: Receipt | None) -> StatusTrail:
     actual_step = "pre_publish_check" if step == "pre_publish_check" else step
     if row is None:
         return StatusTrail(None, actual_step, "missing", f"No {actual_step} receipt is recorded.")
-    result = str(row.get("result") or row.get("outcome") or "unknown")
+    result = row.result
     if result == "match":
         state = "matched"
     elif result in {"sent", "failed", "unknown"}:
@@ -305,29 +304,14 @@ def _receipt_trail(step: str, row: dict[str, Any] | None) -> StatusTrail:
     return StatusTrail(None, actual_step, state, f"Latest {actual_step} result is {result}.")
 
 
-def _intent_trail(rows: tuple[dict[str, Any], ...]) -> StatusTrail:
-    closed = {
-        row.get("intent_id")
-        for row in rows
-        if row.get("intent_id")
-        and (
-            row.get("record_type") == "observation"
-            or row.get("outcome") in {"closed", "complete", "succeeded", "failed"}
-        )
-    }
-    intents = [
-        row
-        for row in rows
-        if row.get("record_type") == "intent"
-        and row.get("intent_id") not in closed
-        and row.get("outcome") not in {"closed", "complete", "succeeded", "failed"}
-    ]
-    if intents:
+def _intent_trail(state: Readiness) -> StatusTrail:
+    if state.open_intents:
         return StatusTrail(
             None,
             "open_intent",
             "blocked",
-            f"{len(intents)} open intent(s) require reconciliation.",
+            "; ".join(state.blocked_by)
+            or f"{len(state.open_intents)} open intent(s) require reconciliation.",
         )
     return StatusTrail(None, "open_intent", "none", "No open intents.")
 
