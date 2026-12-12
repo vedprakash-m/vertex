@@ -49,6 +49,16 @@ _RECORDED = OperatorAssertionRef(
     machine="example-host",
     session="session-1",
 )
+_VERIFY_ADO_REVISIONS = approval._verify_ado_revisions
+
+
+@pytest.fixture(autouse=True)
+def _avoid_external_ado_release_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        approval,
+        "_verify_ado_revisions",
+        lambda *_args, **_kwargs: None,
+    )
 
 
 def _copy_program(tmp_path: Path) -> Path:
@@ -471,6 +481,58 @@ def test_approve_save_rejected_reply_blocks_save_without_item_approval(
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
 
 
+def test_abandon_save_closes_open_intent_and_removes_script(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    script = (
+        _issue_root(program_root)
+        / "render"
+        / "bundle"
+        / "save.js"
+    )
+    script.parent.mkdir(parents=True)
+    script.write_text("save script", encoding="utf-8")
+    intent = SimpleNamespace(
+        intent_id="intent-open",
+        page=_page(),
+        expected_version="3.0",
+        payload_fingerprint="a" * 64,
+        layout_fingerprint="b" * 64,
+        render_digest="c" * 64,
+    )
+    state = SimpleNamespace(open_intents=(intent,))
+    monkeypatch.setattr(approval, "load_receipts", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(approval, "readiness", lambda *_args, **_kwargs: state)
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_args: _RECORDED)
+    closed: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        approval,
+        "close_intent",
+        lambda _path, **kwargs: closed.append(kwargs)
+        or SimpleNamespace(
+            observation_id=kwargs["observation_id"],
+            result=kwargs["outcome"].value,
+        ),
+    )
+
+    result = approval.abandon_save(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        reason="Download was lost.",
+        is_tty=lambda: True,
+        prompt=lambda _question: "1",
+    )
+
+    assert result["intent_id"] == "intent-open"
+    assert result["result"] == "abandoned"
+    assert closed[0]["intent_id"] == "intent-open"
+    assert not script.exists()
+
+
 def test_approve_save_shows_dropped_items_and_ignores_their_replies(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -656,6 +718,53 @@ def test_approve_release_creates_bound_revision(
     manifest = approval._release_manifest(release)
     assert manifest["binding"]["draft_observation_id"] == "draft-1"
     assert manifest["binding"]["audience_id"] == "engineering"
+
+
+def test_release_ado_verification_refuses_changed_revision_and_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    (program_root / "program.yaml").write_text(
+        "ado:\n  organization: acme\n  project: example\n",
+        encoding="utf-8",
+    )
+    _prepare_save(program_root)
+    edition = load_edition(program_root, "acme_wins")
+    resolved = resolve_issue(
+        program_root,
+        edition,
+        load_plan(program_root, "acme_wins", 1),
+    )
+
+    current_revision = 1
+
+    class Client:
+        def __init__(self, organization: str, project: str, **_kwargs) -> None:
+            assert (organization, project) == ("acme", "example")
+
+        def get_work_items(
+            self,
+            work_item_ids: list[int],
+            *,
+            fields: tuple[str, ...],
+        ):
+            assert work_item_ids == [1]
+            assert fields == ("System.Rev",)
+            return [{"id": 1, "rev": current_revision}]
+
+    monkeypatch.setattr(approval, "ADOClient", Client)
+    _VERIFY_ADO_REVISIONS(program_root, resolved)
+    current_revision = 2
+    with pytest.raises(ValueError, match="revision changed"):
+        _VERIFY_ADO_REVISIONS(program_root, resolved)
+
+    (program_root / "program.yaml").write_text(
+        "ado:\n  organization: other\n  project: example\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="outside the program binding"):
+        _VERIFY_ADO_REVISIONS(program_root, resolved)
 
 
 def test_approve_release_detects_source_change_during_prompt(

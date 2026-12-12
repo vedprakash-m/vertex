@@ -9,8 +9,9 @@ from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from src.core.config_loader import load_program_editorial_rules
+from src.core.ado_client import ADOClient
 from src.core.knowledge_store import get_shared_knowledge_root
-from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.ledger.source_refs import ADOWorkItemRef, OperatorAssertionRef
 from src.core.magazine.approvals import (
     OwnerApproval,
     append_owner_approval,
@@ -55,6 +56,8 @@ from src.core.magazine.receipts import (
     Receipt,
     ReceiptRecordType,
     SaveIntent,
+    ObservationOutcome,
+    close_intent,
     latest_receipt,
     load_receipts,
     readiness,
@@ -231,6 +234,83 @@ def approve_save(
         release_lease(lease, programs_root=program_root.parent, require_unchanged=True)
 
 
+def abandon_save(
+    program_root: Path,
+    *,
+    program_id: str,
+    edition_id: str,
+    issue: int,
+    reason: str,
+    is_tty: Callable[[], bool],
+    prompt: Callable[[str], str],
+) -> Mapping[str, Any]:
+    """Close one open save intent after Ved chooses to abandon it."""
+    _require_tty(is_tty, "approve abandon-save")
+    if not reason.strip():
+        raise ValueError("ABANDON SAVE REJECTED: a reason is required.")
+    program_root = _program_root(program_root, program_id, edition_id, issue)
+    issue_root = _issue_root(program_root, edition_id, issue)
+    receipts_path = issue_root / "receipts.jsonl"
+    state = readiness(
+        load_receipts(receipts_path, include_intents=True),
+        now=datetime.now(timezone.utc),
+    )
+    if len(state.open_intents) != 1:
+        raise ValueError("NO OPEN SAVE: approve --abandon-save requires one open intent.")
+    intent = state.open_intents[0]
+    _require_exact(
+        prompt,
+        f"Type issue number {issue} to abandon open save {intent.intent_id}",
+        str(issue),
+    )
+    lease = acquire_lease(
+        program_id,
+        f"magazine-abandon-save-{uuid4()}",
+        programs_root=program_root.parent,
+    )
+    try:
+        current = readiness(
+            load_receipts(receipts_path, include_intents=True),
+            now=datetime.now(timezone.utc),
+        )
+        if len(current.open_intents) != 1 or current.open_intents[0] != intent:
+            raise ValueError("Open save changed during the prompt; rerun approve.")
+        recorded = _operator_assertion(
+            "abandon-save",
+            f"Abandoned {edition_id} issue {issue} intent {intent.intent_id}: "
+            f"{reason.strip()}",
+        )
+        receipt = close_intent(
+            receipts_path,
+            intent_id=intent.intent_id,
+            observation_id="abandon-" + uuid4().hex,
+            outcome=ObservationOutcome.ABANDONED,
+            observed_at=recorded.asserted_at,
+            page=intent.page,
+            page_version=intent.expected_version,
+            payload_fingerprint=intent.payload_fingerprint,
+            layout_fingerprint=intent.layout_fingerprint,
+            render_digest=intent.render_digest,
+            recorded=recorded,
+        )
+        script = issue_root / "render" / "bundle" / "save.js"
+        script.unlink(missing_ok=True)
+        return {
+            "intent_id": intent.intent_id,
+            "observation_id": receipt.observation_id,
+            "result": receipt.result,
+            "reason": reason.strip(),
+            "script_removed": not script.exists(),
+            "instruction": "re-pin before saving again",
+        }
+    finally:
+        release_lease(
+            lease,
+            programs_root=program_root.parent,
+            require_unchanged=True,
+        )
+
+
 def approve_release(
     program_root: Path,
     *,
@@ -270,6 +350,7 @@ def approve_release(
             "yes",
         )
         _require_unchanged(snapshots)
+        _verify_ado_revisions(program_root, resolved)
         gate_results, artifacts = _render(
             program_root, program_id, edition_id, issue, resolved
         )
@@ -778,6 +859,75 @@ def _ado_binding(program_root: Path) -> tuple[str, str] | None:
     ):
         return organization, project
     return None
+
+
+def _verify_ado_revisions(
+    program_root: Path,
+    resolved: ResolvedIssue,
+) -> None:
+    references = tuple(
+        source
+        for item in resolved.items
+        for fact in getattr(item.item, "facts", ())
+        for source in fact.sources
+        if isinstance(source, ADOWorkItemRef)
+    )
+    if not references:
+        return
+    binding = _ado_binding(program_root)
+    if binding is None:
+        raise ValueError(
+            "ADO RELEASE BLOCKED: the program has no ADO binding."
+        )
+    expected: dict[int, int] = {}
+    for reference in references:
+        if (
+            reference.org.casefold(),
+            reference.project.casefold(),
+        ) != tuple(value.casefold() for value in binding):
+            raise ValueError(
+                "ADO RELEASE BLOCKED: source "
+                f"{reference.work_item_id} is outside the program binding."
+            )
+        if reference.revision is None or reference.revision <= 0:
+            raise ValueError(
+                "ADO RELEASE BLOCKED: source "
+                f"{reference.work_item_id} has no revision."
+            )
+        previous = expected.get(reference.work_item_id)
+        if previous is not None and previous != reference.revision:
+            raise ValueError(
+                "ADO RELEASE BLOCKED: source "
+                f"{reference.work_item_id} has conflicting revisions."
+            )
+        expected[reference.work_item_id] = reference.revision
+    client = ADOClient(binding[0], binding[1], show_progress=False)
+    rows = client.get_work_items(sorted(expected), fields=("System.Rev",))
+    actual: dict[int, int] = {}
+    for row in rows:
+        item_id = row.get("id")
+        fields = row.get("fields")
+        revision = row.get("rev")
+        if isinstance(fields, Mapping) and revision is None:
+            revision = fields.get("System.Rev")
+        if isinstance(item_id, int) and isinstance(revision, int):
+            actual[item_id] = revision
+    missing = sorted(set(expected) - set(actual))
+    changed = sorted(
+        item_id
+        for item_id, revision in expected.items()
+        if item_id in actual and actual[item_id] != revision
+    )
+    if missing:
+        raise ValueError(
+            "ADO RELEASE BLOCKED: source work item(s) not found: "
+            + ", ".join(str(item_id) for item_id in missing)
+        )
+    if changed:
+        raise ValueError(
+            "ADO RELEASE BLOCKED: source revision changed for: "
+            + ", ".join(str(item_id) for item_id in changed)
+        )
 
 
 def _packet_state(

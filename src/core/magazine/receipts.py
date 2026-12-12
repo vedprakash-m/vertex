@@ -65,6 +65,7 @@ class ObservationOutcome(str, Enum):
     MATCH = "match"
     FAIL = "fail"
     NO_CHANGE = "no_change"
+    ABANDONED = "abandoned"
     SENT = "sent"
     FAILED = "failed"
     UNKNOWN = "unknown"
@@ -222,7 +223,7 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         payload.get("page"), payload.get("recorded"),
     )
     if mode not in {"pin", "draft", "check", "publish", "send", "metrics"} or result not in {
-        "match", "fail", "no_change", "sent", "failed", "unknown",
+        "match", "fail", "no_change", "abandoned", "sent", "failed", "unknown",
     }:
         raise ValueError("Invalid receipt mode or result.")
     if not isinstance(page, Mapping) or not all(

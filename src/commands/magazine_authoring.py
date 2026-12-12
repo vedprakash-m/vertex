@@ -14,7 +14,7 @@ import yaml
 from src.core.config_loader import load_program_editorial_rules
 from src.core.journal import PROGRAMS_ROOT
 from src.core.knowledge_store import get_shared_knowledge_root
-from src.core.magazine.approval import approve_release, approve_save
+from src.core.magazine.approval import abandon_save, approve_release, approve_save
 from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.gates import GateContext, evaluate_for_mode
@@ -573,11 +573,23 @@ def approve_command(
     reason: str | None = None,
 ) -> None:
     """Run a TTY-only save, release, or abandon-save approval flow."""
+    program_root = resolve_program_root(PROGRAMS_ROOT, program)
     if abandon_save:
-        raise NotImplementedError("Approve abandon-save is not implemented.")
+        if reason is None or not reason.strip():
+            raise ValueError("--reason is required with --abandon-save.")
+        result = abandon_save(
+            program_root,
+            program_id=program,
+            edition_id=edition,
+            issue=issue,
+            reason=reason,
+            is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty(),
+            prompt=typer.prompt,
+        )
+        print(json.dumps(dict(result), default=str, sort_keys=True))
+        return
     if stage not in {"save", "release"}:
         raise ValueError("stage must be save or release.")
-    program_root = resolve_program_root(PROGRAMS_ROOT, program)
     flow = approve_save if stage == "save" else approve_release
     result = flow(
         program_root,
