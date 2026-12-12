@@ -60,6 +60,10 @@ def lint_command(program: str, edition: str, issue: int) -> None:
     """Print authoring findings for the issue without failing on findings."""
 
 
+def qa_command(program: str, edition: str, issue: int) -> None:
+    """Run the pre-publish QA slice for one issue."""
+
+
 def render_command(
     program: str,
     edition: str,
