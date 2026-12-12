@@ -71,6 +71,64 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert edition.palette.text_primary == "#1D1D1F"
     assert edition.palette.text_secondary == "#5F6368"
     assert edition.palette.surface == "#F5F6F8"
+    assert edition.page.description_policy.value == "custom"
+    assert edition.page.file_name == "Acme-Productivity-Wins-{issue:03d}.aspx"
+    assert edition.page.title_web_part.banner_url == "{banner_url}"
+    assert edition.typography.featured_stat == "fontSizeXxLargePlus"
+    assert edition.packet_email["subject"].startswith("Review requested:")
+
+
+def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for key in ("description_policy", "file_name", "title_web_part"):
+        payload["page"].pop(key)
+    payload.pop("typography")
+    payload.pop("packet_email")
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    edition = load_edition(program_root, "acme_wins")
+
+    assert edition.page.description_policy.value == "custom"
+    assert edition.page.file_name == "issue-{issue:03d}.aspx"
+    assert edition.page.title_web_part.title == "{title}"
+    assert edition.typography.grid_stat == "fontSizeXLargePlus"
+    assert edition.packet_email == {}
+
+
+@pytest.mark.parametrize(
+    ("page_update", "message"),
+    [
+        ({"description_policy": "generated-later"}, "description_policy"),
+        ({"file_name": "../Issue-{issue}.aspx"}, "file_name"),
+        ({"file_name": "Issue-{unknown}.aspx"}, "file_name"),
+        ({"title_web_part": {"title": "{title}", "unknown": "x"}}, "unknown field"),
+    ],
+)
+def test_load_edition_rejects_invalid_new_page_fields(
+    program_root: Path,
+    page_update: dict[str, object],
+    message: str,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["page"].update(page_update)
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message):
+        load_edition(program_root, "acme_wins")
+
+
+def test_load_edition_rejects_empty_packet_email_template(
+    program_root: Path,
+) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["packet_email"]["subject"] = ""
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="packet_email"):
+        load_edition(program_root, "acme_wins")
 
 
 def test_second_program_configuration_loads_without_code_changes() -> None:
