@@ -46,6 +46,21 @@ def test_returns_immediately_on_success() -> None:
     assert not sleep.called
 
 
+def test_first_attempt_preserves_requested_timeout() -> None:
+    runner = mock.Mock(return_value=_ok_result())
+    ticks = iter((100.0, 100.000001))
+
+    retry_subprocess_call(
+        runner,
+        [],
+        timeout=1,
+        sleep_func=mock.Mock(),
+        clock=lambda: next(ticks),
+    )
+
+    assert runner.call_args.kwargs["timeout"] == 1
+
+
 def test_retries_on_timeout_then_succeeds() -> None:
     runner = mock.Mock(
         side_effect=[

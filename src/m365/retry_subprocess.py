@@ -87,7 +87,7 @@ def retry_subprocess_call(
     )
     for attempt in range(1, max_attempts + 1):
         attempt_kwargs = kwargs
-        if deadline is not None:
+        if deadline is not None and attempt > 1:
             remaining = deadline - clock()
             if remaining <= 0:
                 if last_exc is not None:
