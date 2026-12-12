@@ -1781,7 +1781,7 @@ Ranking: severity 0 (needs input, dispatch, blocked draft) before 1 (action, gap
 
 **Per-item fields:** Each row shows kind, subject, reason, evidence, fingerprint, authority source and status, observed diff/preview, expected effect, mutation scope and a fingerprint-bound revalidation command. Each item must also show consequence, confidence, safe options with expected effect, authority required, and expiry/escalation (open: RELO-W4.12).
 
-**Mutation boundary:** Local HTML is read-only and has no controls. Approval, override, reconcile or apply happens only through the authenticated CLI/TUI with revalidated hashes and confirmation.
+**Mutation boundary:** Local HTML is read-only and has no controls. Approval, override, reconcile or apply happens only through the authenticated CLI/TUI with revalidated hashes and confirmation. ADO provider writes additionally require an interactive TTY, an exact eight-character operation-hash challenge and a one-use hidden-prompt write PAT. Redirected input/output, stored approval and environment/file credentials are refused.
 
 **Accessibility (WCAG 2.2 AA target, §15.1):** keyboard-only operation; visible focus; semantic landmarks, headings and tables; skip link; screen-reader names and state announcements; non-color-only status and diff cues; sufficient contrast; zoom/reflow; equivalent plain-text CLI output. Automated accessibility and golden-structure tests cover the HTML; changed critical remediation flows also require manual keyboard and screen-reader checks. Human WCAG audit and measured operator proficiency remain unqualified (open: RELO-W4.12).
 

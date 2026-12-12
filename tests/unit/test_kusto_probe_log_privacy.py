@@ -43,7 +43,7 @@ def _patch_client(monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]) 
         calls.append((cluster, database, kql))
         if cluster in {_CLUSTER, _OTHER_CLUSTER}:
             raise error_type(_PRIVATE)
-        return [] if kql == ".show version" else [{"Value": 1}]
+        return [] if kql == "print 1" else [{"Value": 1}]
 
     def execute_typed(_self, query, **_kwargs):
         rows = execute(_self, query.cluster, query.database, query.kql, **_kwargs)
@@ -72,9 +72,9 @@ def test_actual_probe_failure_warning_is_static(
         failed = build_live_kusto_query_probe(log_failures=log_failures)((bad, bad, other_bad, good))
     assert failed == frozenset({(_CLUSTER, _DATABASE), (_OTHER_CLUSTER, _OTHER_DATABASE)})
     assert calls == [
-        (_CLUSTER, _DATABASE, ".show version"),
-        (_OTHER_CLUSTER, _OTHER_DATABASE, ".show version"),
-        (_GOOD_CLUSTER, "HealthyDb", ".show version"),
+        (_CLUSTER, _DATABASE, "print 1"),
+        (_OTHER_CLUSTER, _OTHER_DATABASE, "print 1"),
+        (_GOOD_CLUSTER, "HealthyDb", "print 1"),
     ]
     records = [record for record in caplog.records if record.name == "src.core.kusto_client"]
     assert len(records) == 2 * int(log_failures)
@@ -142,8 +142,8 @@ def test_actual_gather_retains_probe_failure_without_logging_private_data(
             include_kusto=True,
         )
     assert calls == [
-        (_CLUSTER, _DATABASE, ".show version"),
-        (_GOOD_CLUSTER, "HealthyDb", ".show version"),
+        (_CLUSTER, _DATABASE, "print 1"),
+        (_GOOD_CLUSTER, "HealthyDb", "print 1"),
         (_GOOD_CLUSTER, "HealthyDb", "Synthetic | take 1"),
     ]
     assert results == [([], [{"Value": 1}])]

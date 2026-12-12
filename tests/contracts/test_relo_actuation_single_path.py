@@ -79,4 +79,5 @@ def test_ado_writer_has_only_the_create_provider_primitive() -> None:
     assert "_dispatch_mutation_via_outbox" not in source
     assert "_dispatch_ado_mutation" not in source
     assert "_ROUTE_ADO_MUTATIONS_VIA_OUTBOX" not in source
-    assert source.count("self._request_json(") == 1
+    assert source.count("self._dispatch_write_operation(") == 1
+    assert "_mutation_session" not in source

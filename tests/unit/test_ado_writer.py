@@ -20,10 +20,11 @@ from src.core.actuation_outbox import (
     outbox_db_path,
 )
 from src.core.ado_client import ADOClient
+from src.core.ado_write_gateway import AdoWriteRefused
 from src.core.actuation_approval_store import _APPROVAL_SCHEMA_SQL
 from src.core._db import open_program_db_with_retry
 from src.core.ado_proposal import ADOUpdateEntry, ADOUpdateProposal, ProposalManifestLockedError, proposal_from_document, read_proposal_manifest, write_proposal_manifest
-from src.core.exceptions import AuthError, CredentialExpired, QueryError, QueryTimeoutError
+from src.core.exceptions import AuthError, CredentialExpired, MutationOutcomeUnknown, QueryError, QueryTimeoutError
 from src.core.integration_types import PaginationOutcome
 from src.core.journal import load_latest_review_decisions, read_signals
 from src.core.models_v2 import ADOConfig, Program
@@ -37,8 +38,18 @@ from src.m365.ado_writer import (
     ADOWriter,
     _build_create_task_relations_patch,
     _create_remote_tags,
+    _field_values_from_patch,
 )
 from tests.support.actuation_reconciliation import synthetic_completed_reconciliation
+
+
+def test_field_diff_excludes_nonfield_relations() -> None:
+    assert _field_values_from_patch(
+        [
+            {"op": "add", "path": "/fields/System.Title", "value": "Synthetic"},
+            {"op": "add", "path": "/relations/-", "value": {"rel": "parent"}},
+        ]
+    ) == (("System.Title", "Synthetic"),)
 
 
 def _apply_ado_proposal_with_fake_client(
@@ -141,7 +152,7 @@ def test_create_callback_invalid_acknowledgement_is_uncertain(tmp_path, monkeypa
         calls.append((args, kwargs))
         return response
 
-    monkeypatch.setattr(writer, "_request_json", respond)
+    monkeypatch.setattr(writer, "_dispatch_write_operation", respond)
     result = writer._dispatch_create_task_outbox_entry(SimpleNamespace(
         payload_json=json.dumps(_qualified_create_payload()),
         outbox_id="fixture-outbox",
@@ -162,7 +173,7 @@ def test_create_callback_hashes_actual_success_response(tmp_path, monkeypatch) -
         _rest_base_url="https://example.invalid/",
         _vertex_synthetic_provider=True,
     ), programs_root=tmp_path)
-    monkeypatch.setattr(writer, "_request_json", lambda *args, **kwargs: response)
+    monkeypatch.setattr(writer, "_dispatch_write_operation", lambda *args, **kwargs: response)
     result = writer._dispatch_create_task_outbox_entry(SimpleNamespace(
         payload_json=json.dumps(_qualified_create_payload()),
         outbox_id="fixture-outbox",
@@ -219,7 +230,13 @@ def test_live_create_dispatch_requires_exact_one_shot_intent(
         ),
         programs_root=tmp_path,
     )
-    monkeypatch.delenv("VERTEX_ADO_LIVE_CREATE_INTENT", raising=False)
+    monkeypatch.setattr(
+        writer,
+        "_dispatch_write_operation",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AdoWriteRefused("interactive approval refused")
+        ),
+    )
 
     result = writer._dispatch_create_task_outbox_entry(
         SimpleNamespace(
@@ -230,7 +247,7 @@ def test_live_create_dispatch_requires_exact_one_shot_intent(
     )
 
     assert result.succeeded is False
-    assert "intent was not authorized" in (result.failure_reason or "")
+    assert "approval refused" in (result.failure_reason or "")
 
 
 def test_live_create_dispatch_readbacks_exact_parent_and_fields(
@@ -277,7 +294,7 @@ def test_live_create_dispatch_readbacks_exact_parent_and_fields(
         captured.update(kwargs)
         return {"id": 42, "rev": 1, "fields": {"System.Title": "Synthetic"}}
 
-    monkeypatch.setattr(writer, "_request_json", request)
+    monkeypatch.setattr(writer, "_dispatch_write_operation", request)
     monkeypatch.setenv("VERTEX_ADO_LIVE_CREATE_INTENT", "intent-1")
 
     result = writer._dispatch_create_task_outbox_entry(
@@ -306,9 +323,9 @@ def test_create_callback_query_timeout_is_uncertain_not_definite_failure(tmp_pat
 
     def timeout(*args, **kwargs):
         calls.append(args)
-        raise QueryTimeoutError("private-timeout-detail")
+        raise MutationOutcomeUnknown("private-timeout-detail")
 
-    monkeypatch.setattr(writer, "_request_json", timeout)
+    monkeypatch.setattr(writer, "_dispatch_write_operation", timeout)
     result = writer._dispatch_create_task_outbox_entry(SimpleNamespace(
         payload_json=json.dumps(_qualified_create_payload()),
         outbox_id="fixture-outbox",
@@ -345,7 +362,7 @@ def test_create_callback_refuses_unbound_authorization_before_post(
     )
     monkeypatch.setattr(
         writer,
-        "_request_json",
+        "_dispatch_write_operation",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("provider must not be reached")
         ),
@@ -365,7 +382,7 @@ def test_create_callback_refuses_unbound_authorization_before_post(
     assert "authorized effect" in (result.failure_reason or "").lower()
 
 
-def test_create_callback_refuses_real_provider_dispatch(
+def test_create_callback_refuses_gateway_decline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     writer = ADOWriter(
@@ -378,9 +395,9 @@ def test_create_callback_refuses_real_provider_dispatch(
     )
     monkeypatch.setattr(
         writer,
-        "_request_json",
+        "_dispatch_write_operation",
         lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("provider must not be reached")
+            AdoWriteRefused("interactive approval refused")
         ),
     )
     result = writer._dispatch_create_task_outbox_entry(SimpleNamespace(
@@ -390,7 +407,7 @@ def test_create_callback_refuses_real_provider_dispatch(
     ))
     assert result.succeeded is False
     assert result.uncertain is False
-    assert "live ado provider dispatch is disabled" in (
+    assert "interactive approval refused" in (
         result.failure_reason or ""
     ).lower()
 
@@ -430,7 +447,7 @@ def test_create_callback_reconciles_authorized_remote_effect(
         "dispatched_at": "2026-05-13T18:00:00+00:00",
         "observed_at": "2026-05-13T18:00:01+00:00",
     }
-    monkeypatch.setattr(writer, "_request_json", lambda *args, **kwargs: response)
+    monkeypatch.setattr(writer, "_dispatch_write_operation", lambda *args, **kwargs: response)
     result = writer._dispatch_create_task_outbox_entry(SimpleNamespace(
         payload_json=json.dumps({
             "org": "fixture",
@@ -1450,7 +1467,7 @@ class _FakeADOClient:
         self._vertex_synthetic_provider = True
         self._rest_base_url = "https://dev.azure.com/your-org/One/_apis/wit/"
         self._session = _FakeSession(self, fail_patch_for=fail_patch_for or set())
-        # ADF-W1.1: ADOWriter._request_json now routes mutations through the
+        # ADF-W1.1: ADOwriter._dispatch_write_operation now routes mutations through the
         # dedicated non-retrying session; alias it to the same fake so every
         # existing assertion against `_FakeSession.calls` keeps working.
         self._mutation_session = self._session
