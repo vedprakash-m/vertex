@@ -5964,6 +5964,7 @@ Create and verify SharePoint newsletter issues.
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
+| --json | boolean | No | False | Emit the lifecycle next action as JSON. |
 
 #### `vertex magazine approve`
 

@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import sys
 from collections.abc import Callable, Mapping
@@ -92,12 +93,30 @@ from src.core.operator_identity import capture_operator_identity
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
+from src.commands import (
+    magazine_authoring,
+    magazine_intake,
+    magazine_lifecycle,
+    magazine_reads,
+)
+from src.core.magazine import intake, lifecycle, reads, trend
+
 
 app = typer.Typer(help="Create and verify SharePoint newsletter issues.")
 item_app = typer.Typer(help="Create or revise an editorial item.")
 feedback_app = typer.Typer(help="Record and list newsletter feedback.")
 app.add_typer(item_app, name="item")
 app.add_typer(feedback_app, name="feedback")
+_MAGAZINE_LANE_MODULES = (
+    magazine_authoring,
+    magazine_intake,
+    magazine_lifecycle,
+    magazine_reads,
+    intake,
+    lifecycle,
+    reads,
+    trend,
+)
 
 
 def _process_is_tty() -> bool:
@@ -1004,12 +1023,76 @@ def status_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Emit the lifecycle next action as JSON.",
+    ),
 ) -> None:
     status, action = _issue_status(
         program_root=_resolve_program_root(program.strip()),
         edition_id=edition.strip(),
         issue=issue,
     )
+    if json_output:
+        try:
+            argv = shlex.split(action.command)
+        except ValueError as error:
+            raise typer.BadParameter(
+                "Status next action could not be parsed."
+            ) from error
+        actors = {
+            "approve": "ved",
+            "attest": "ved",
+            "intake": "ved",
+            "send": "ved",
+            "withdraw": "ved",
+        }
+        route = next(
+            (
+                argv[index + 1]
+                for index, value in enumerate(argv[:-1])
+                if value == "magazine"
+            ),
+            "",
+        )
+        payload = {
+            "position": {
+                "items": [
+                    {
+                        "item_id": row.item_id,
+                        "step": row.step,
+                        "state": row.state,
+                    }
+                    for row in status.trail
+                    if row.item_id is not None
+                ],
+                "page": [
+                    {
+                        "step": row.step,
+                        "state": row.state,
+                    }
+                    for row in status.trail
+                    if row.item_id is None
+                ],
+            },
+            "blockers": [
+                row.detail
+                for row in status.trail
+                if row.state in {"blocked", "failed", "missing", "stale"}
+            ],
+            "next": {
+                "actor": actors.get(route, "agent"),
+                "kind": "command",
+                "argv": argv,
+                "inputs": {},
+                "handoff": None,
+                "why": action.reason,
+            },
+            "ved_minutes": {},
+        }
+        typer.echo(json.dumps(payload, sort_keys=True))
+        return
     typer.echo(
         f"{status.program_id}/{status.edition_id} issue {status.issue}"
     )

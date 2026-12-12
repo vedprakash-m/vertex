@@ -1,0 +1,102 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export class SharePointMock {
+  constructor(fixturesRoot = null) {
+    this.provisional = true;
+    this.requests = [];
+    this.writes = [];
+    this.fixturesRoot = fixturesRoot;
+    this.capture = {
+      schema_version: "1.0",
+      page: {
+        site: "https://acme.invalid/teams/example",
+        listId: "00000000-0000-0000-0000-000000000001",
+        itemId: "7",
+        fileName: this.fixture("page-item-read.json")?.FileLeafRef || "Issue-7.aspx",
+        version: "1.0",
+        signedInLogin: "synthetic-operator"
+      }
+    };
+    this.downloads = [];
+    this.anchor = {
+      click: () => this.downloads.push({name: this.anchor.download}),
+      remove: () => {}
+    };
+  }
+
+  fixture(name) {
+    if (this.fixturesRoot === null) return null;
+    return JSON.parse(
+      fs.readFileSync(path.join(this.fixturesRoot, name), "utf8")
+    );
+  }
+
+  async goto(url) {
+    this.requests.push({ method: "GET", url });
+    return { url };
+  }
+
+  locator() {
+    return {
+      innerText: async () => JSON.stringify(this.capture),
+      body: async () => JSON.stringify(this.capture)
+    };
+  }
+
+  async fetch(url, options = {}) {
+    const method = String(options.method || "GET").toUpperCase();
+    this.requests.push({ method, url });
+    if (method !== "GET") this.writes.push({ method, url });
+    const path = String(url);
+    let body;
+    if (path.includes("/versions?")) {
+      body = this.fixture("page-versions.json") || { value: [] };
+    } else if (path.includes("/analytics/allTime")) {
+      body = this.fixture("analytics-all-time.json") || { value: [] };
+    } else if (path.includes("/getActivitiesByInterval")) {
+      body = this.fixture("analytics-interval.json") || { value: [] };
+    } else if (path.includes("/currentuser")) {
+      body = this.fixture("current-user.json") || {
+        Id: 7,
+        LoginName: "synthetic-operator",
+        Email: "synthetic-operator",
+        Title: "Operator"
+      };
+    } else if (path.includes("/contextinfo")) {
+      body = { FormDigestValue: "provisional-digest" };
+    } else {
+      body = this.fixture("page-item-read.json") || {
+        Title: "Provisional newsletter",
+        Description: "Synthetic mock page",
+        FileRef: "/sites/example/SitePages/Issue-7.aspx",
+        FileLeafRef: "Issue-7.aspx",
+        CanvasContent1: "<p>Provisional</p>",
+        LayoutWebpartsContent: null,
+        OData__UIVersionString: "1.0",
+        CheckoutUser: null,
+        ModerationStatus: 0,
+        File: {Name: "Issue-7.aspx", CheckOutType: 2}
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => body,
+      text: async () => JSON.stringify(body)
+    };
+  }
+
+  createElement() {
+    return this.anchor;
+  }
+
+  createDocument() {
+    return {
+      createElement: () => this.createElement(),
+      body: {
+        appendChild: () => {}
+      }
+    };
+  }
+}
