@@ -9,6 +9,7 @@ idempotency. No live program data is touched.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import sys
@@ -21,6 +22,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import scripts.migrate_runtime_dir as mrd  # noqa: E402
+from src.core.channel_registry_store import ChannelRegistryStore  # noqa: E402
 from src.core.program_paths import RUNTIME_ARTIFACTS, get_runtime_dir  # noqa: E402
 
 MANIFEST = mrd.MANIFEST_FILENAME
@@ -51,6 +53,98 @@ def _seed_wal_db(db_path: Path) -> None:
     # normally may checkpoint it away. We do NOT explicitly checkpoint here —
     # the script is responsible for checkpointing before moving.
     conn.close()
+
+
+def _seed_channel_db(
+    db_path: Path,
+    *,
+    intent: tuple[object, ...] | None = None,
+) -> None:
+    ChannelRegistryStore(db_path, "demo")
+    if intent is None:
+        return
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(
+            """
+            INSERT INTO source_intents(
+                intent_id, program_id, workstream_id, ref_kind, display_name,
+                normalized_name, status, created_at, updated_at, updated_by,
+                decision_version
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            intent,
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _row_sha256(row: tuple[object, ...]) -> str:
+    return hashlib.sha256(
+        json.dumps(list(row), separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _write_disposition_packet(
+    directory: Path,
+    legacy: Path,
+    canonical: Path,
+    *,
+    rows: list[dict],
+    summary: dict[str, int] | None = None,
+) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    dispositions = directory / "reconciliation-dispositions.json"
+    dispositions.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "program_id": "demo",
+                "captured_at_utc": "2026-12-12T02:53:51.645396+00:00",
+                "decision": "RECOMMEND_OBSOLETE_ALL_NON_EXACT_LEGACY_ROWS",
+                "requires_owner_approval": True,
+                "summary": summary
+                or {
+                    "legacy_rows": len(rows) + 1,
+                    "exact_preserved": 1,
+                    "non_exact_dispositions": len(rows),
+                    "rows_to_insert_via_store_api": sum(
+                        row["kind"] == "preserve" for row in rows
+                    ),
+                    "rows_marked_obsolete": sum(
+                        row["kind"] == "obsolete" for row in rows
+                    ),
+                },
+                "rows": rows,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (directory / "capture-manifest.json").write_text(
+        json.dumps(
+            {
+                "captured_at_utc": "2026-12-12T02:53:51.645396+00:00",
+                "files": {
+                    "legacy_channel_registry.sqlite3": {
+                        "sha256": mrd._sha256_file(legacy),
+                    },
+                    "canonical_channel_registry.sqlite3": {
+                        "sha256": mrd._sha256_file(canonical),
+                    },
+                },
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return dispositions
 
 
 def test_verify_reports_legacy_at_root_and_is_readonly(tmp_path, capsys) -> None:
@@ -128,6 +222,805 @@ def test_execute_moves_sqlite_with_sidecars(tmp_path, capsys) -> None:
     rows = conn.execute("SELECT v FROM t").fetchall()
     conn.close()
     assert rows == [("row",)]
+
+
+def test_channel_registry_dry_run_accepts_approved_obsolete_conflict(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Old intent",
+        "old intent", "superseded", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "migration", 1,
+    )
+    canonical_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Current intent",
+        "current intent", "active", "2026-02-01T00:00:00+00:00",
+        "2026-02-02T00:00:00+00:00", "operator", 2,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical, intent=canonical_row)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "obsolete",
+                "reason": "CANONICAL_NEWER",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": _row_sha256(canonical_row),
+            }
+        ],
+    )
+    canonical_before = canonical.read_bytes()
+
+    rc, out = _run(
+        ["--program", "demo", "--registry-dispositions", str(dispositions)],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 0, out
+    assert "obsolete=1" in out
+    assert "preserve=0" in out
+    assert canonical.read_bytes() == canonical_before
+    assert not (program_dir / MANIFEST).exists()
+
+
+def test_channel_registry_preserve_runs_through_owner_store(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Keep intent",
+        "keep intent", "active", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "operator", 0,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "preserve",
+                "reason": "REQUIRED_CURRENT_INTENT",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": None,
+            }
+        ],
+    )
+
+    rc, dry_run = _run(
+        ["--program", "demo", "--registry-dispositions", str(dispositions)],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0, dry_run
+    connection = sqlite3.connect(canonical)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM source_intents"
+        ).fetchone() == (0,)
+    finally:
+        connection.close()
+
+    rc, out = _run(
+        [
+            "--program", "demo", "--registry-dispositions", str(dispositions),
+            "--execute",
+        ],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 0, out
+    connection = sqlite3.connect(canonical)
+    try:
+        preserved = connection.execute(
+            "SELECT * FROM source_intents WHERE intent_id='intent-1'"
+        ).fetchone()
+    finally:
+        connection.close()
+    assert preserved == legacy_row
+    manifest = json.loads((program_dir / MANIFEST).read_text(encoding="utf-8"))
+    record = manifest["files"]["channel_registry"]["registry_dispositions"]
+    assert record["sha256"] == mrd._sha256_file(dispositions)
+    assert record["preserve"] == 1
+    assert legacy.exists()
+
+    rc, rollback = _run(
+        ["--rollback", "--program", "demo", "--execute", "--force"],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0, rollback
+    connection = sqlite3.connect(canonical)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM source_intents"
+        ).fetchone() == (0,)
+    finally:
+        connection.close()
+
+
+def test_channel_registry_preserves_discovery_rows_in_dependency_order(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    intent = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Keep intent",
+        "keep intent", "active", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "operator", 0,
+    )
+    candidate = (
+        "candidate-1", "demo", "email", "default", "thread-1", "email_thread",
+        "Keep candidate", 0.9, "workiq", "pending", "{}",
+        "2026-01-01T00:00:00+00:00", "2026-01-02T00:00:00+00:00",
+        None, None, None, None, 0,
+    )
+    match = ("candidate-1", "intent-1", 0.95)
+    attempt = (
+        "attempt-1", "demo", "intent-1", "workstream-1", "email", "default",
+        "email_thread", "workiq", "query", "config", None, "candidates_found",
+        None, 1, 10, "2026-01-02T00:00:00+00:00", None,
+    )
+    _seed_channel_db(legacy, intent=intent)
+    _seed_channel_db(canonical)
+    connection = sqlite3.connect(legacy)
+    try:
+        connection.execute(
+            "INSERT INTO source_candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            candidate,
+        )
+        connection.execute(
+            "INSERT INTO candidate_intent_matches VALUES (?, ?, ?)",
+            match,
+        )
+        connection.execute(
+            "INSERT INTO discovery_attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            attempt,
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    rows = [
+        {
+            "table": table,
+            "primary_key": primary_key,
+            "kind": "preserve",
+            "reason": "REQUIRED_DISCOVERY_ROW",
+            "evidence": (
+                {"pii_prescrubbed": True}
+                if table == "source_candidates"
+                else {}
+            ),
+            "legacy_row_sha256": _row_sha256(row),
+            "canonical_row_sha256": None,
+        }
+        for table, primary_key, row in (
+            (
+                "candidate_intent_matches",
+                {"candidate_id": "candidate-1", "intent_id": "intent-1"},
+                match,
+            ),
+            ("discovery_attempts", {"attempt_id": "attempt-1"}, attempt),
+            ("source_candidates", {"candidate_id": "candidate-1"}, candidate),
+            ("source_intents", {"intent_id": "intent-1"}, intent),
+        )
+    ]
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=rows,
+    )
+
+    rc, out = _run(
+        [
+            "--program", "demo", "--registry-dispositions", str(dispositions),
+            "--execute",
+        ],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 0, out
+    connection = sqlite3.connect(canonical)
+    try:
+        assert connection.execute(
+            "SELECT * FROM candidate_intent_matches"
+        ).fetchone() == match
+        assert connection.execute(
+            "SELECT * FROM discovery_attempts"
+        ).fetchone() == attempt
+        assert connection.execute(
+            "SELECT * FROM source_candidates"
+        ).fetchone() == candidate
+        assert connection.execute(
+            "SELECT * FROM source_intents"
+        ).fetchone() == intent
+    finally:
+        connection.close()
+
+
+def test_channel_registry_cleanup_reuses_manifest_after_canonical_write(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Old intent",
+        "old intent", "superseded", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "migration", 1,
+    )
+    canonical_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Current intent",
+        "current intent", "active", "2026-02-01T00:00:00+00:00",
+        "2026-02-02T00:00:00+00:00", "operator", 2,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical, intent=canonical_row)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "obsolete",
+                "reason": "CANONICAL_NEWER",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": _row_sha256(canonical_row),
+            }
+        ],
+    )
+    rc, migration = _run(
+        [
+            "--program", "demo", "--registry-dispositions", str(dispositions),
+            "--execute",
+        ],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0, migration
+    connection = sqlite3.connect(canonical)
+    try:
+        connection.execute(
+            "UPDATE source_intents SET updated_at = ? WHERE intent_id = ?",
+            ("2026-03-01T00:00:00+00:00", "intent-1"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    rc, cleanup = _run(
+        ["--cleanup-legacy", "--program", "demo", "--execute"],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 0, cleanup
+    assert not legacy.exists()
+    manifest = json.loads((program_dir / MANIFEST).read_text(encoding="utf-8"))
+    recorded = manifest["files"]["channel_registry"]
+    assert recorded["registry_dispositions_cleanup"]["sha256"] == mrd._sha256_file(
+        dispositions
+    )
+
+
+def test_channel_registry_cleanup_refuses_changed_preserved_row(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Keep intent",
+        "keep intent", "active", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "operator", 0,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "preserve",
+                "reason": "REQUIRED_CURRENT_INTENT",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": None,
+            }
+        ],
+    )
+    rc, migration = _run(
+        [
+            "--program", "demo", "--registry-dispositions", str(dispositions),
+            "--execute",
+        ],
+        programs_root,
+        capsys,
+    )
+    assert rc == 0, migration
+    connection = sqlite3.connect(canonical)
+    try:
+        connection.execute(
+            "UPDATE source_intents SET updated_at = ? WHERE intent_id = ?",
+            ("2026-03-01T00:00:00+00:00", "intent-1"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    rc, cleanup = _run(
+        ["--cleanup-legacy", "--program", "demo", "--execute"],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 1
+    assert "preserved canonical row changed" in cleanup
+    assert legacy.exists()
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["missing", "stale_file", "changed_row", "changed_canonical_row"],
+)
+def test_channel_registry_dispositions_fail_closed(
+    tmp_path,
+    capsys,
+    mutation: str,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Old intent",
+        "old intent", "superseded", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "migration", 1,
+    )
+    canonical_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Current intent",
+        "current intent", "active", "2026-02-01T00:00:00+00:00",
+        "2026-02-02T00:00:00+00:00", "operator", 2,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical, intent=canonical_row)
+    rows = [
+        {
+            "table": "source_intents",
+            "primary_key": {"intent_id": "intent-1"},
+            "kind": "obsolete",
+            "reason": "CANONICAL_NEWER",
+            "evidence": {},
+            "legacy_row_sha256": _row_sha256(legacy_row),
+            "canonical_row_sha256": _row_sha256(canonical_row),
+        }
+    ]
+    if mutation == "missing":
+        rows = []
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=rows,
+        summary={
+            "legacy_rows": 2,
+            "exact_preserved": 1,
+            "non_exact_dispositions": len(rows),
+            "rows_to_insert_via_store_api": 0,
+            "rows_marked_obsolete": len(rows),
+        },
+    )
+    if mutation == "stale_file":
+        (tmp_path / "packet" / "capture-manifest.json").unlink()
+        (tmp_path / "packet" / "capture-manifest.json").write_text(
+            json.dumps(
+                {
+                    "files": {
+                        "legacy_channel_registry.sqlite3": {"sha256": "0" * 64},
+                        "canonical_channel_registry.sqlite3": {
+                            "sha256": mrd._sha256_file(canonical)
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+    elif mutation == "changed_row":
+        payload = json.loads(dispositions.read_text(encoding="utf-8"))
+        payload["rows"][0]["legacy_row_sha256"] = "0" * 64
+        dispositions.write_text(json.dumps(payload), encoding="utf-8")
+    elif mutation == "changed_canonical_row":
+        payload = json.loads(dispositions.read_text(encoding="utf-8"))
+        payload["rows"][0]["canonical_row_sha256"] = "0" * 64
+        dispositions.write_text(json.dumps(payload), encoding="utf-8")
+
+    rc, out = _run(
+        ["--program", "demo", "--registry-dispositions", str(dispositions)],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 1
+    assert "ABORT" in out
+    assert legacy.exists()
+    assert not (program_dir / MANIFEST).exists()
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "schema",
+        "program",
+        "captured_missing",
+        "captured_invalid",
+        "decision",
+        "approval",
+        "rows",
+        "entry",
+        "primary_key",
+        "duplicate",
+        "kind",
+        "reason",
+        "legacy_hash",
+        "canonical_hash",
+        "evidence",
+        "summary",
+        "summary_type",
+        "preserve_conflict",
+        "unexpected",
+        "exact_unexpected",
+    ],
+)
+def test_channel_registry_disposition_schema_fails_closed(
+    tmp_path,
+    mutation: str,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Old intent",
+        "old intent", "superseded", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "migration", 1,
+    )
+    canonical_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Current intent",
+        "current intent", "active", "2026-02-01T00:00:00+00:00",
+        "2026-02-02T00:00:00+00:00", "operator", 2,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical, intent=canonical_row)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "obsolete",
+                "reason": "CANONICAL_NEWER",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": _row_sha256(canonical_row),
+            }
+        ],
+    )
+    payload = json.loads(dispositions.read_text(encoding="utf-8"))
+    if mutation == "schema":
+        payload["schema_version"] = "9.0"
+    elif mutation == "program":
+        payload["program_id"] = "other"
+    elif mutation == "captured_missing":
+        payload.pop("captured_at_utc")
+    elif mutation == "captured_invalid":
+        payload["captured_at_utc"] = "not-a-date"
+    elif mutation == "decision":
+        payload["decision"] = ""
+    elif mutation == "approval":
+        payload["requires_owner_approval"] = "yes"
+    elif mutation == "rows":
+        payload["rows"] = {}
+    elif mutation == "entry":
+        payload["rows"] = [1]
+    elif mutation == "primary_key":
+        payload["rows"][0]["primary_key"] = {}
+    elif mutation == "duplicate":
+        payload["rows"].append(dict(payload["rows"][0]))
+    elif mutation == "kind":
+        payload["rows"][0]["kind"] = "unknown"
+    elif mutation == "reason":
+        payload["rows"][0]["reason"] = ""
+    elif mutation == "legacy_hash":
+        payload["rows"][0]["legacy_row_sha256"] = "invalid"
+    elif mutation == "canonical_hash":
+        payload["rows"][0]["canonical_row_sha256"] = "invalid"
+    elif mutation == "evidence":
+        payload["rows"][0]["evidence"] = []
+    elif mutation == "summary":
+        payload["summary"]["rows_marked_obsolete"] = 0
+    elif mutation == "summary_type":
+        payload["summary"] = []
+    elif mutation == "preserve_conflict":
+        payload["rows"][0]["kind"] = "preserve"
+    elif mutation == "unexpected":
+        payload["rows"].append(
+            {
+                **payload["rows"][0],
+                "table": "not_a_table",
+                "primary_key": {"id": 1},
+                "legacy_row_sha256": "0" * 64,
+            }
+        )
+    elif mutation == "exact_unexpected":
+        payload["rows"].append(
+            {
+                "table": "schema_meta",
+                "primary_key": {"key": "schema_version"},
+                "kind": "obsolete",
+                "reason": "INVALID_EXACT",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(("schema_version", "2")),
+                "canonical_row_sha256": _row_sha256(("schema_version", "2")),
+            }
+        )
+    dispositions.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(RuntimeError):
+        mrd._registry_reconciliation_report(
+            legacy,
+            canonical,
+            dispositions,
+            "demo",
+        )
+
+
+@pytest.mark.parametrize("mutation", ["missing", "files", "hash"])
+def test_channel_registry_capture_schema_fails_closed(
+    tmp_path,
+    mutation: str,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Old intent",
+        "old intent", "superseded", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "migration", 1,
+    )
+    canonical_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Current intent",
+        "current intent", "active", "2026-02-01T00:00:00+00:00",
+        "2026-02-02T00:00:00+00:00", "operator", 2,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical, intent=canonical_row)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "obsolete",
+                "reason": "CANONICAL_NEWER",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": _row_sha256(canonical_row),
+            }
+        ],
+    )
+    capture = dispositions.parent / "capture-manifest.json"
+    if mutation == "missing":
+        capture.unlink()
+    else:
+        payload = json.loads(capture.read_text(encoding="utf-8"))
+        if mutation == "files":
+            payload["files"] = []
+        else:
+            payload["files"]["legacy_channel_registry.sqlite3"]["sha256"] = "bad"
+        capture.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(RuntimeError):
+        mrd._registry_reconciliation_report(
+            legacy,
+            canonical,
+            dispositions,
+            "demo",
+        )
+
+
+@pytest.mark.parametrize("mutation", ["missing", "malformed", "not_object"])
+def test_registry_json_reader_fails_closed(tmp_path, mutation: str) -> None:
+    path = tmp_path / "payload.json"
+    if mutation == "malformed":
+        path.write_text("{", encoding="utf-8")
+    elif mutation == "not_object":
+        path.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(RuntimeError):
+        mrd._read_json_file(path, "test manifest")
+
+
+@pytest.mark.parametrize("mutation", ["missing_table", "missing_column", "no_key"])
+def test_channel_registry_reconciliation_rejects_schema_drift(
+    tmp_path,
+    mutation: str,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    legacy_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Old intent",
+        "old intent", "superseded", "2026-01-01T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00", "migration", 1,
+    )
+    canonical_row = (
+        "intent-1", "demo", "workstream-1", "email_thread", "Current intent",
+        "current intent", "active", "2026-02-01T00:00:00+00:00",
+        "2026-02-02T00:00:00+00:00", "operator", 2,
+    )
+    _seed_channel_db(legacy, intent=legacy_row)
+    _seed_channel_db(canonical, intent=canonical_row)
+    dispositions = _write_disposition_packet(
+        tmp_path / "packet",
+        legacy,
+        canonical,
+        rows=[
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "intent-1"},
+                "kind": "obsolete",
+                "reason": "CANONICAL_NEWER",
+                "evidence": {},
+                "legacy_row_sha256": _row_sha256(legacy_row),
+                "canonical_row_sha256": _row_sha256(canonical_row),
+            }
+        ],
+    )
+    connection = sqlite3.connect(canonical)
+    try:
+        if mutation == "missing_table":
+            connection.execute("DROP TABLE source_intents")
+        elif mutation == "missing_column":
+            connection.execute("DROP TABLE source_intents")
+            connection.execute(
+                "CREATE TABLE source_intents(intent_id TEXT PRIMARY KEY, other TEXT)"
+            )
+        else:
+            connection.execute("CREATE TABLE extra_registry(id TEXT, value TEXT)")
+        connection.commit()
+    finally:
+        connection.close()
+    if mutation == "no_key":
+        connection = sqlite3.connect(legacy)
+        try:
+            connection.execute(
+                "CREATE TABLE extra_registry(id TEXT, value TEXT)"
+            )
+            connection.execute("INSERT INTO extra_registry VALUES ('1', 'x')")
+            connection.commit()
+        finally:
+            connection.close()
+
+    with pytest.raises(RuntimeError):
+        mrd._registry_reconciliation_report(
+            legacy,
+            canonical,
+            dispositions,
+            "demo",
+            validate_file_hashes=False,
+        )
+
+
+@pytest.mark.parametrize(
+    ("operation", "item"),
+    [
+        ("apply", {"table": "source_intents", "values": "bad"}),
+        (
+            "candidate",
+            {
+                "table": "source_candidates",
+                "values": {},
+                "evidence": {},
+            },
+        ),
+        (
+            "unsupported",
+            {
+                "table": "registrations",
+                "values": {},
+                "evidence": {},
+            },
+        ),
+        ("verify", {"table": "source_intents", "primary_key": "bad", "values": {}}),
+        (
+            "verify_missing",
+            {
+                "table": "source_intents",
+                "primary_key": {"intent_id": "missing"},
+                "values": {"intent_id": "missing"},
+            },
+        ),
+    ],
+)
+def test_preserved_registry_row_helpers_fail_closed(
+    tmp_path,
+    operation: str,
+    item: dict,
+) -> None:
+    canonical = tmp_path / "channel_registry.sqlite3"
+    _seed_channel_db(canonical)
+
+    with pytest.raises(RuntimeError):
+        if operation.startswith("verify"):
+            mrd._verify_preserved_registry_rows(canonical, [item])
+        else:
+            mrd._apply_preserved_registry_rows(canonical, "demo", [item])
+
+
+def test_channel_registry_dispositions_require_canonical_database(
+    tmp_path,
+    capsys,
+) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "channel_registry.sqlite3"
+    _seed_channel_db(legacy)
+    missing_canonical = get_runtime_dir(
+        "demo", programs_root=programs_root
+    ) / "channel_registry.sqlite3"
+    dispositions = tmp_path / "packet" / "reconciliation-dispositions.json"
+
+    rc, out = _run(
+        ["--program", "demo", "--registry-dispositions", str(dispositions)],
+        programs_root,
+        capsys,
+    )
+
+    assert rc == 1
+    assert "require an existing canonical" in out
+    assert not missing_canonical.exists()
 
 
 def test_migration_is_idempotent(tmp_path, capsys) -> None:
