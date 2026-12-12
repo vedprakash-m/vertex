@@ -1,0 +1,18 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic shape derived from the private page 87 POC capture.",
+  "Created": "2026-01-01T12:00:00",
+  "IsCurrentVersion": true,
+  "VersionId": 2048,
+  "VersionLabel": "2.0",
+  "FileLeafRef": "synthetic-newsletter.aspx",
+  "Title": "Synthetic Newsletter",
+  "CanvasContent1": "<div data-sp-canvascontrol=\"\"><p>Synthetic page body.</p></div>",
+  "BannerImageUrl": {
+    "Description": "https://contoso.invalid/site/SiteAssets/synthetic-banner.png",
+    "Url": "https://contoso.invalid/site/SiteAssets/synthetic-banner.png"
+  },
+  "Description": "Synthetic page description.",
+  "PromotedState": 0,
+  "LayoutWebpartsContent": "[{\"id\":\"synthetic-layout\",\"position\":{\"zoneIndex\":1}}]"
+}
