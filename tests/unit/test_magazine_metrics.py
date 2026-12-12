@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
+from unittest.mock import patch
 
 import pytest
 
@@ -13,7 +14,7 @@ from src.core.magazine.metrics import (
     rewrite_engagement,
     summarize_engagement,
 )
-from src.core.magazine.models import PageIdentity
+from src.core.magazine.models import PageIdentity, ResolvedPerson
 from src.core.magazine.receipts import MetricObservation
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
@@ -31,7 +32,21 @@ PAGE = PageIdentity(
 def _issue():
     edition = load_edition(FIXTURE_ROOT / "acme", "acme_wins")
     plan = load_plan(FIXTURE_ROOT / "acme", "acme_wins", 1)
-    return resolve_issue(FIXTURE_ROOT / "acme", edition, plan)
+    def resolve_person(ref: str, **_kwargs) -> ResolvedPerson:
+        entity_id = ref.removeprefix("person:")
+        return ResolvedPerson(entity_id, entity_id.replace("_", " ").title())
+
+    with (
+        patch(
+            "src.core.magazine.store._registry_documents",
+            return_value=((), (), {}, FIXTURE_ROOT),
+        ),
+        patch(
+            "src.core.magazine.store._resolve_person",
+            side_effect=resolve_person,
+        ),
+    ):
+        return resolve_issue(FIXTURE_ROOT / "acme", edition, plan)
 
 
 def _metric(
@@ -168,17 +183,6 @@ def test_summarize_engagement_rejects_invalid_observations() -> None:
             prior_owner_ids=frozenset(),
             published_at=PUBLISHED_AT.replace(tzinfo=None),
         )
-    with pytest.raises(ValueError, match="publication time"):
-        summarize_engagement(
-            _issue(),
-            (_metric(
-                metric="views_daily",
-                interval="2027-01-20",
-                value=1,
-            ),),
-            prior_owner_ids=frozenset(),
-            published_at=PUBLISHED_AT + timedelta(minutes=1),
-        )
     with pytest.raises(ValueError, match="negative"):
         summarize_engagement(
             _issue(),
@@ -190,6 +194,24 @@ def test_summarize_engagement_rejects_invalid_observations() -> None:
             prior_owner_ids=frozenset(),
             published_at=PUBLISHED_AT,
         )
+
+
+def test_summarize_engagement_keeps_first_publication_anchor_across_correction() -> None:
+    corrected = _metric(
+        metric="views_daily",
+        interval="2027-01-20",
+        value=4,
+        observed_at=PUBLISHED_AT + timedelta(days=2),
+    )
+    corrected = replace(corrected, published_at=PUBLISHED_AT + timedelta(hours=1))
+
+    row = summarize_engagement(
+        _issue(),
+        (corrected,),
+        prior_owner_ids=frozenset(),
+        published_at=PUBLISHED_AT,
+    )
+    assert row.views_t7 is None
 
 
 def test_rewrite_engagement_upserts_one_sorted_row(tmp_path: Path) -> None:
