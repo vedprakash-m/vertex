@@ -20,6 +20,10 @@ log = logging.getLogger(__name__)
 SubprocessRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 
+def _is_windows_platform() -> bool:
+    return os.name == "nt"
+
+
 class CircuitBreakerLike(Protocol):
     def get_state(self) -> BreakerSnapshot: ...
 
@@ -655,7 +659,7 @@ class AgencyBridge:
 
     def _workiq_cli_command(self, executable: str, question: str) -> list[str]:
         prefix = [executable]
-        if os.name == "nt" and Path(executable).suffix.casefold() in {".bat", ".cmd"}:
+        if _is_windows_platform() and Path(executable).suffix.casefold() in {".bat", ".cmd"}:
             wrapper_dir = Path(executable).resolve().parent
             entrypoint = (
                 wrapper_dir

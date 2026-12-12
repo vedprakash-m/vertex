@@ -1003,7 +1003,7 @@ def test_inspect_workiq_avoids_windows_cmd_metacharacters(
         captured["command"] = command
         return _completed_process(*command, stdout='{"isError":false,"response":"ok"}')
 
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr("src.m365.agency_bridge._is_windows_platform", lambda: True)
     bridge = AgencyBridge(runner=_runner)
     bridge._resolve_workiq_executable = lambda: str(workiq_cmd)  # type: ignore[method-assign]
 
