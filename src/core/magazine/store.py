@@ -434,6 +434,10 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             steps=steps,
             help=help_value,
             cta=_optional_link(raw.get("cta"), "cta"),
+            facts=tuple(
+                _fact(fact, index)
+                for index, fact in enumerate(_list(raw.get("facts") or [], "facts"))
+            ),
         )
     if kind == "update":
         return UpdateItem(
@@ -741,6 +745,7 @@ def item_to_payload(item: MagazineItem) -> dict[str, Any]:
             "help": None if item.help is None else {
                 "text": item.help.text, "contact": item.help.contact},
             "cta": _link_payload(item.cta),
+            "facts": [_fact_payload(fact) for fact in item.facts],
         }
     return {
         **common, "kind": "update", "summary": item.summary,
