@@ -1,6 +1,7 @@
 from __future__ import annotations
 from dataclasses import fields, is_dataclass, replace
 from datetime import date, datetime, timezone
+from string import Formatter
 import os
 from pathlib import Path
 import re
@@ -16,10 +17,11 @@ from src.core.people_entity_schema import (AliasStatus, CanonicalEntity,
 from src.core.people_namespace_bridge import resolve_ref_to_canonical_entity_id
 from src.core.yaml_utils import load_yaml_mapping
 from .models import (ActionLink, AudienceConfig, BannerConfig, ContactLine,
-    EditionConfig, EvidenceLabel, FactPeriod, GroupConfig, HelpConfig, IssuePlan,
-    ItemFact, ItemStatus, MagazineItem, PageConfig, PaletteConfig, Placement,
-    PracticeItem, ResolvedIssue, ResolvedItem, ResolvedPerson, SectionConfig,
-    SharePointConfig, StaticLine, StoryItem, UpdateItem)
+    DescriptionPolicy, EditionConfig, EvidenceLabel, FactPeriod, GroupConfig,
+    HelpConfig, IssuePlan, ItemFact, ItemStatus, MagazineItem, PageConfig,
+    PaletteConfig, Placement, PracticeItem, ResolvedIssue, ResolvedItem,
+    ResolvedPerson, SectionConfig, SharePointConfig, StaticLine, StoryItem,
+    TitleWebPartTemplate, TypographyConfig, UpdateItem)
 _EDITION_ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _ITEM_ID = re.compile(r"^itm-[a-z0-9-]{1,60}$")
 _LOCAL_ID = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
@@ -79,6 +81,64 @@ def _strings(value: object, name: str) -> tuple[str, ...]:
 def _string_map(value: object, name: str) -> dict[str, str]:
     return {_str(key, f"{name} key"): _str(item, f"{name} value")
             for key, item in _mapping(value, name).items()}
+def _template(value: object, name: str, allowed: frozenset[str]) -> str:
+    template = _str(value, name)
+    try:
+        fields = tuple(
+            field_name
+            for _, field_name, _, _ in Formatter().parse(template)
+            if field_name is not None
+        )
+    except ValueError as error:
+        raise ValueError(f"{name} is not a valid template.") from error
+    unknown = sorted(set(fields) - allowed)
+    if unknown:
+        raise ValueError(f"{name} contains unknown field {unknown[0]!r}.")
+    return template
+def _file_name_template(value: object) -> str:
+    template = _template(
+        value, "page.file_name",
+        frozenset({"edition_id", "issue", "month", "year"}),
+    )
+    if Path(template).name != template or "\\" in template:
+        raise ValueError("page.file_name must be a file name template.")
+    if not template.casefold().endswith(".aspx"):
+        raise ValueError("page.file_name must end in .aspx.")
+    return template
+def _title_web_part(value: object) -> TitleWebPartTemplate:
+    defaults = TitleWebPartTemplate()
+    if value is None:
+        return defaults
+    raw = _mapping(value, "page.title_web_part")
+    allowed = frozenset(defaults.__dataclass_fields__)
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise ValueError(
+            f"page.title_web_part has unknown field {unknown[0]!r}."
+        )
+    return TitleWebPartTemplate(
+        **{
+            name: _template(
+                raw.get(name, getattr(defaults, name)),
+                f"page.title_web_part.{name}",
+                frozenset({"title", "topic", "banner_url", "banner_alt"}),
+            )
+            for name in allowed
+        }
+    )
+def _typography(value: object) -> TypographyConfig:
+    defaults = TypographyConfig()
+    if value is None:
+        return defaults
+    raw = _mapping(value, "typography")
+    allowed = frozenset(defaults.__dataclass_fields__)
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise ValueError(f"typography has unknown field {unknown[0]!r}.")
+    return TypographyConfig(**{
+        name: _str(raw.get(name, getattr(defaults, name)), f"typography.{name}")
+        for name in allowed
+    })
 def _id(value: object, pattern: re.Pattern[str], name: str) -> str:
     text = _str(value, name)
     if not pattern.fullmatch(text):
@@ -176,6 +236,15 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
     sharepoint = _mapping(raw.get("sharepoint"), "sharepoint")
     page = _mapping(raw.get("page"), "page")
     banner = _mapping(page.get("banner"), "page.banner")
+    try:
+        description_policy = DescriptionPolicy(
+            _str(
+                page.get("description_policy", DescriptionPolicy.CUSTOM.value),
+                "page.description_policy",
+            )
+        )
+    except ValueError as error:
+        raise ValueError("page.description_policy must be custom or generated.") from error
     palette_raw = _mapping(raw.get("palette"), "palette")
     tones: dict[str, tuple[str, str]] = {}
     for tone, colors in _mapping(palette_raw.get("status_tones"),
@@ -219,11 +288,20 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         SharePointConfig(_str(sharepoint.get("site"), "sharepoint.site"),
                          _str(sharepoint.get("list_id"), "sharepoint.list_id")),
         audiences,
-        PageConfig(_str(page.get("title"), "page.title"),
-                   _str(page.get("topic"), "page.topic"),
-                   _str(page.get("description"), "page.description"),
-                   BannerConfig(_str(banner.get("url"), "page.banner.url"),
-                                _str(banner.get("alt"), "page.banner.alt"))),
+        PageConfig(
+            _str(page.get("title"), "page.title"),
+            _str(page.get("topic"), "page.topic"),
+            _str(page.get("description"), "page.description"),
+            BannerConfig(
+                _str(banner.get("url"), "page.banner.url"),
+                _str(banner.get("alt"), "page.banner.alt"),
+            ),
+            description_policy,
+            _file_name_template(
+                page.get("file_name", "issue-{issue:03d}.aspx")
+            ),
+            _title_web_part(page.get("title_web_part")),
+        ),
         _strings(raw.get("intro"), "intro"),
         _bool(raw.get("scope_bar"), "scope_bar"), sections,
         tuple(StaticLine(
@@ -240,6 +318,8 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         _strings(raw.get("style_literals"), "style literal"),
         _strings(raw.get("identifier_formats"), "identifier format"),
         _strings(raw.get("adoption_row_labels"), "adoption row label"),
+        _typography(raw.get("typography")),
+        _string_map(raw.get("packet_email") or {}, "packet_email"),
     )
 def _fact(value: object, index: int) -> ItemFact:
     raw = _mapping(value, f"facts[{index}]")

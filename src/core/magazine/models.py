@@ -42,6 +42,11 @@ class RenderMode(str, Enum):
     REFERENCE_COMPARISON = "reference_comparison"
 
 
+class DescriptionPolicy(str, Enum):
+    CUSTOM = "custom"
+    GENERATED = "generated"
+
+
 @dataclass(frozen=True, slots=True)
 class SharePointConfig:
     site: str
@@ -55,11 +60,24 @@ class BannerConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class TitleWebPartTemplate:
+    title: str = "{title}"
+    topic: str = "{topic}"
+    banner_url: str = "{banner_url}"
+    banner_alt: str = "{banner_alt}"
+
+
+@dataclass(frozen=True, slots=True)
 class PageConfig:
     title: str
     topic: str
     description: str
     banner: BannerConfig
+    description_policy: DescriptionPolicy = DescriptionPolicy.CUSTOM
+    file_name: str = "issue-{issue:03d}.aspx"
+    title_web_part: TitleWebPartTemplate = field(
+        default_factory=TitleWebPartTemplate
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +153,18 @@ class PaletteConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class TypographyConfig:
+    font_family: str = (
+        "Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif"
+    )
+    featured_stat: str = "fontSizeXxLargePlus"
+    grid_stat: str = "fontSizeXLargePlus"
+    caption: str = "fontSizeSmall"
+    marker: str = "fontSizeSmall"
+    pill: str = "fontSizeSmall"
+
+
+@dataclass(frozen=True, slots=True)
 class EditionConfig:
     schema_version: str
     edition_id: str
@@ -156,6 +186,8 @@ class EditionConfig:
     style_literals: tuple[str, ...]
     identifier_formats: tuple[str, ...]
     adoption_row_labels: tuple[str, ...]
+    typography: TypographyConfig = field(default_factory=TypographyConfig)
+    packet_email: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
