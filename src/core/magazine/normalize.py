@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import datetime, timezone
 import json
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
 from src.core.magazine.models import PageIdentity, RenderArtifacts
+
+
+@dataclass(frozen=True, slots=True)
+class ElementProjection:
+    tag: str
+    classes: tuple[str, ...]
+    styles: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +29,7 @@ class WebPartProjection:
     links: tuple[tuple[str, str], ...]
     styles: tuple[tuple[str, str], ...]
     buttons: tuple[tuple[str, str], ...]
+    elements: tuple[ElementProjection, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +94,12 @@ def _url(value: object, site: str) -> str:
         return ""
     parsed = urlparse(site)
     origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else site
-    return urljoin(origin.rstrip("/") + "/", value) if value.startswith("/") else value
+    absolute = (
+        urljoin(origin.rstrip("/") + "/", value)
+        if value.startswith("/")
+        else value
+    )
+    return unquote(absolute)
 
 
 def _styles(value: object) -> tuple[tuple[str, str], ...]:
@@ -103,6 +116,159 @@ def _styles(value: object) -> tuple[tuple[str, str], ...]:
     else:
         return ()
     return tuple(sorted((str(key), str(item)) for key, item in rows))
+
+
+def _style_declarations(value: str) -> tuple[tuple[str, str], ...]:
+    return tuple(sorted(
+        (name.strip(), style.strip())
+        for declaration in value.split(";")
+        if ":" in declaration
+        for name, style in [declaration.split(":", 1)]
+        if name.strip()
+    ))
+
+
+def _element_projection(raw: Mapping[str, object]) -> ElementProjection:
+    tag = raw.get("tag")
+    if not isinstance(tag, str) or not tag:
+        raise ValueError("Canvas element tag is required.")
+    classes = raw.get("classes", ())
+    if not isinstance(classes, list) or not all(
+        isinstance(value, str) for value in classes
+    ):
+        raise ValueError("Canvas element classes must be strings.")
+    return ElementProjection(
+        tag,
+        tuple(sorted(classes)),
+        _styles(raw.get("styles")),
+    )
+
+
+def _elements(value: object) -> tuple[ElementProjection, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ValueError("Canvas elements must be a list.")
+    result: list[ElementProjection] = []
+    for row in value:
+        if not isinstance(row, Mapping):
+            raise ValueError("Canvas elements must contain objects.")
+        result.append(_element_projection(row))
+    return tuple(result)
+
+
+def _html_elements(fragment: BeautifulSoup) -> tuple[ElementProjection, ...]:
+    result: list[ElementProjection] = []
+    provider_table = bool(fragment.select(".canvasRteResponsiveTable"))
+    for node in fragment.find_all(True):
+        if not isinstance(node, Tag):
+            continue
+        if node.get("data-web-part-type") is not None:
+            continue
+        classes = node.get("class")
+        class_names = (
+            tuple(str(value) for value in classes)
+            if isinstance(classes, list)
+            else ()
+        )
+        style = node.get("style")
+        styles = (
+            _style_declarations(style)
+            if isinstance(style, str)
+            else ()
+        )
+        if (
+            class_names
+            or styles
+            or (provider_table and node.name == "a")
+        ):
+            result.append(ElementProjection(
+                str(node.name),
+                tuple(sorted(class_names)),
+                styles,
+            ))
+    return _canonicalize_sharepoint_table_elements(tuple(result))
+
+
+def _canonicalize_sharepoint_table_elements(
+    elements: tuple[ElementProjection, ...],
+) -> tuple[ElementProjection, ...]:
+    provider_table = any(
+        element.tag == "figure"
+        and "canvasRteResponsiveTable" in element.classes
+        for element in elements
+    )
+    if not provider_table:
+        return elements
+    result: list[ElementProjection] = []
+    has_row = False
+    for element in elements:
+        if (
+            element.tag == "figure"
+            and "canvasRteResponsiveTable" in element.classes
+        ):
+            styles = dict(element.styles)
+            styles.setdefault("width", "100%")
+            styles.setdefault("border-collapse", "collapse")
+            styles.setdefault("border-style", "none")
+            styles.setdefault("border-width", "0")
+            result.append(ElementProjection(
+                "table",
+                (),
+                tuple(sorted(styles.items())),
+            ))
+            continue
+        if element.tag == "col":
+            continue
+        if element.tag == "table" and any(
+            name.startswith(("ck-table-", "customCells", "simpleTable"))
+            for name in element.classes
+        ):
+            continue
+        if element.tag == "tr":
+            has_row = True
+            result.append(ElementProjection(
+                "tr",
+                (),
+                element.styles,
+            ))
+            continue
+        if element.tag == "td":
+            if not has_row:
+                result.append(ElementProjection(
+                    "tr",
+                    (),
+                    (
+                        ("border-style", "none"),
+                        ("border-width", "0"),
+                    ),
+                ))
+                has_row = True
+            result.append(ElementProjection(
+                "td",
+                (),
+                element.styles,
+            ))
+            continue
+        result.append(element)
+    if result:
+        for index, element in enumerate(result):
+            if element.tag != "a":
+                continue
+            styles = dict(element.styles)
+            styles.setdefault("text-decoration", "none")
+            result[index] = replace(element, styles=tuple(sorted(styles.items())))
+        for index in range(len(result) - 1):
+            if (
+                result[index].tag == "a"
+                and result[index + 1].tag == "span"
+                and result[index + 1].classes
+            ):
+                result[index], result[index + 1] = (
+                    result[index + 1],
+                    result[index],
+                )
+    return tuple(result)
 
 
 def _links(value: object, site: str) -> tuple[tuple[str, str], ...]:
@@ -142,6 +308,7 @@ def _json_part(raw: object, site: str) -> WebPartProjection:
         _links(raw.get("links"), site),
         _styles(raw.get("styles")),
         ((label, _url(href, site)),) if part_type == "button" else (),
+        _elements(raw.get("elements")),
     )
 
 
@@ -253,6 +420,16 @@ def _html_styles(fragment: BeautifulSoup) -> tuple[tuple[str, str], ...]:
             name, value = declaration.split(":", 1)
             if name.strip():
                 styles.append((name.strip(), value.strip()))
+    if (
+        fragment.select(".canvasRteResponsiveTable")
+        and all(name != "border-collapse" for name, _ in styles)
+    ):
+        styles.append(("border-collapse", "collapse"))
+    if (
+        fragment.select(".canvasRteResponsiveTable a[style]")
+        and all(name != "text-decoration" for name, _ in styles)
+    ):
+        styles.append(("text-decoration", "none"))
     return tuple(sorted(set(styles)))
 
 
@@ -472,6 +649,7 @@ def _controls_canvas(
                 {"text": node.get_text(" ", strip=True), "href": node.get("href", "")}
                 for node in fragment.select("a")
             ]
+            elements = _html_elements(fragment)
             for node in fragment.select("a"):
                 node.extract()
             heading = fragment.find(["h1", "h2", "h3", "h4", "h5", "h6"])
@@ -483,6 +661,16 @@ def _controls_canvas(
                 "text": fragment.get_text(" ", strip=True),
                 "links": links,
                 "styles": styles,
+                "elements": [
+                    {
+                        "tag": element.tag,
+                        "classes": list(element.classes),
+                        "styles": [
+                            {name: value} for name, value in element.styles
+                        ],
+                    }
+                    for element in elements
+                ],
             })
             banner_values = {
                 "url": str(properties.get("bannerImageUrl", banner_values.get("url", ""))),
@@ -567,6 +755,7 @@ def _html_part(raw: Tag, site: str) -> WebPartProjection:
         str(raw.get("data-bold", "false")).lower() == "true" or raw.find(["strong", "b"]) is not None,
         str(raw.get("data-emphasis", "false")).lower() == "true" or raw.find(["em", "i"]) is not None,
         text, tuple(links), styles, buttons,
+        _html_elements(clone),
     )
 
 

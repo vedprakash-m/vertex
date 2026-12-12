@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import shutil
@@ -13,7 +13,9 @@ from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.lint import run_lint
+from src.core.magazine.models import PageIdentity
 from src.core.magazine.packets import Packet, Attestation, append_attestation, append_packet
+from src.core.magazine.receipts import IntentOperation, SaveIntent, record_intent
 from src.core.magazine.status import (
     IssueStatus,
     NextAction,
@@ -335,21 +337,75 @@ def test_issue_status_derives_receipts_intents_screens_and_metrics(
     )
     (issue_root / "screens").mkdir()
     (issue_root / "screens" / "screen.png").write_bytes(b"png")
+    recorded = {
+        "ref_type": "operator_assertion",
+        "asserted_by": "person_a",
+        "asserted_at": "2026-01-01T00:00:00+00:00",
+        "context": "Status test.",
+        "vault_hash": None,
+        "principal": None,
+        "machine": None,
+        "session": None,
+    }
+    page = {
+        "site": "https://acme.invalid",
+        "list_id": "site-pages",
+        "item_id": "page-1",
+        "file_name": "Example.aspx",
+    }
     receipts = [
         {
-            "record_type": "intent",
-            "intent_id": "intent-1",
-            "operation": "save",
-        },
-        {"record_type": "observation", "mode": "pin", "result": "match", "observed_at": "2026-01-01"},
-        {"record_type": "observation", "mode": "draft", "result": "fail", "observed_at": "2026-01-02"},
-        {"record_type": "observation", "mode": "check", "result": "match", "observed_at": "2026-01-03"},
-        {"record_type": "observation", "mode": "publish", "result": "match", "observed_at": "2026-01-04"},
-        {"record_type": "observation", "mode": "send", "result": "unknown", "observed_at": "2026-01-05"},
+            "schema_version": "1.0",
+            "mode": mode,
+            "result": result,
+            "observation_id": f"{mode}-1",
+            "observed_at": f"2026-01-0{index}T00:00:00+00:00",
+            "page": page,
+            "page_version": "1.0",
+            "render_digest": "a" * 64,
+            "archive_digest": None,
+            "audience_id": None,
+            "publish_observation_id": None,
+            "active_minutes": None,
+            "recorded": recorded,
+        }
+        for index, (mode, result) in enumerate(
+            (
+                ("pin", "match"),
+                ("draft", "fail"),
+                ("check", "match"),
+                ("publish", "match"),
+                ("send", "unknown"),
+            ),
+            start=1,
+        )
     ]
     (issue_root / "receipts.jsonl").write_text(
         "\n".join(json.dumps(row) for row in receipts) + "\n\n",
         encoding="utf-8",
+    )
+    now = datetime.now(timezone.utc)
+    record_intent(
+        issue_root / "receipts.jsonl",
+        SaveIntent(
+            schema_version="2.0",
+            intent_id="intent-1",
+            operation=IntentOperation.SAVE,
+            principal="operator",
+            created_at=now,
+            expires_at=now + timedelta(minutes=1),
+            page=PageIdentity(**page),
+            pin_epoch=1,
+            expected_version="1.0",
+            layout_fingerprint="b" * 64,
+            payload_fingerprint="c" * 64,
+            render_digest="d" * 64,
+            recorded=OperatorAssertionRef(
+                asserted_by="person_a",
+                asserted_at=now,
+                context="Status test.",
+            ),
+        ),
     )
     (issue_root / "metrics.jsonl").write_text("{}\n", encoding="utf-8")
 

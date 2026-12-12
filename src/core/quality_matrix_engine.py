@@ -10,6 +10,7 @@ from src.core.kusto_rendering import TelemetryObservation
 from src.core.models import Comment, Revision, WorkItem
 from src.core.scorecard_engine import assign_dimension_items
 from src.core.slice_contract_loader import SliceAdoSourceContract, SliceContract
+from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 
 
 @dataclass(frozen=True, slots=True)
@@ -863,6 +864,8 @@ def _collect_missing_fields(
 
     missing: dict[str, list[int]] = defaultdict(list)
     for item in assigned_items:
+        if item.state.strip().lower() in TERMINAL_WORK_ITEM_STATES:
+            continue
         for field_name in ado_contract.required_fields:
             if _is_missing_required_field(item, field_name):
                 missing[field_name].append(item.id)
@@ -896,6 +899,8 @@ def _stale_item_ids(
     warn_ids: list[int] = []
     block_ids: list[int] = []
     for item in assigned_items:
+        if item.state.strip().lower() in TERMINAL_WORK_ITEM_STATES:
+            continue
         last_activity = _last_relevant_activity(item)
         if last_activity is None:
             continue

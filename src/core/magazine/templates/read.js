@@ -24,6 +24,18 @@
     }
     return 0;
   };
+  const providerComplete = row => {
+    const incomplete = row?.incompleteData;
+    return incomplete !== true &&
+      !(incomplete && (incomplete.access === true || incomplete.all === true));
+  };
+  const providerRows = result => (
+    Array.isArray(result?.value)
+      ? result.value
+      : Array.isArray(result?.intervals)
+        ? result.intervals
+        : []
+  );
   const download = value => {
     const blob = new Blob([`${JSON.stringify(value, null, 2)}\n`], {type: "application/json"});
     const anchor = document.createElement("a");
@@ -40,8 +52,8 @@
     const itemId = required(context.pageItemId, "pageItemId");
     const itemPath = `${site}/_api/web/lists(guid'${listId}')/items(${itemId})`;
     const item = await get(
-      `${itemPath}?$select=Title,Description,FileRef,FileLeafRef,CanvasContent1,` +
-      "LayoutWebpartsContent,OData__UIVersionString,CheckoutUser/Title,ModerationStatus"
+      `${itemPath}?$expand=CheckoutUser&$select=Title,Description,FileRef,FileLeafRef,CanvasContent1,` +
+      "LayoutWebpartsContent,OData__UIVersionString,CheckoutUser/Id,CheckoutUser/Title,ModerationStatus"
     );
     const versions = (await get(`${itemPath}/versions?$select=VersionLabel,Created`)).value || [];
     const latestPublished = versions
@@ -54,14 +66,51 @@
       views_daily: null, unique_viewers_daily: null, unique_viewers_lifetime: null
     };
     try {
-      const result = await get(`${site}/_api/sitepages/pages(${itemId})/analytics`);
+      const [lifetime, interval] = await Promise.all([
+        get(
+          `${site}/_api/v2.1/sites/root/lists/${String(listId).replace(/[{}]/g, "")}/items/` +
+          `${itemId}/driveItem/analytics/allTime`
+        ),
+        get(
+          `${site}/_api/v2.1/sites/root/lists/${String(listId).replace(/[{}]/g, "")}/items/` +
+          `${itemId}/driveItem/getActivitiesByInterval`
+        )
+      ]);
+      const lifetimeRows = Array.isArray(lifetime?.value)
+        ? lifetime.value
+        : lifetime ? [lifetime] : [];
+      const lifetimeRow = lifetimeRows[lifetimeRows.length - 1];
+      const daily = providerRows(interval).map(row => ({
+        interval: String(row.startDateTime || row.intervalStart || row.date || "")
+          .slice(0, 10),
+        views: row.access?.actionCount,
+        unique_viewers: row.access?.actorCount,
+        complete: providerComplete(row)
+      })).filter(row => row.interval);
       analytics = {
-        views_daily: result.views_daily ?? null,
-        unique_viewers_daily: result.unique_viewers_daily ?? null,
-        unique_viewers_lifetime: result.unique_viewers_lifetime ?? null
+        views_daily: daily
+          .filter(row => Number.isInteger(row.views))
+          .map(row => ({
+            interval: row.interval, value: row.views, complete: row.complete
+          })),
+        unique_viewers_daily: daily
+          .filter(row => Number.isInteger(row.unique_viewers))
+          .map(row => ({
+            interval: row.interval,
+            value: row.unique_viewers,
+            complete: row.complete
+          })),
+        unique_viewers_lifetime: Number.isInteger(lifetimeRow?.access?.actorCount)
+          ? {
+              interval: "lifetime",
+              value: lifetimeRow.access.actorCount,
+              complete: providerComplete(lifetimeRow)
+            }
+          : null,
+        errors: []
       };
     } catch (_error) {
-      // Missing provider analytics remain explicit unknown values.
+      analytics.errors = ["analytics unavailable"];
     }
     download({
       schema_version: "1.0",
@@ -76,7 +125,9 @@
         published_at: latestPublished?.Created ?? null,
         approved: item.ModerationStatus == null ? null : item.ModerationStatus === 0
       },
-      checkout: item.CheckoutUser?.Title ?? null,
+      checkout: item.CheckoutUser
+        ? {id: String(item.CheckoutUser.Id), title: item.CheckoutUser.Title}
+        : null,
       payload: {
         title: item.Title || "",
         description: item.Description || "",

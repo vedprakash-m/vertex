@@ -370,6 +370,124 @@ def _process_gather_run_directories(directory: Path, *, cutoff: datetime, retent
     return PurgeRecord(str(directory), retention, examined, purged, 0, bytes_freed, apply)
 
 
+def _file_birth_time(path: Path) -> datetime:
+    stat = path.stat()
+    timestamp = getattr(stat, "st_birthtime", stat.st_ctime)
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc)
+
+
+def _latest_sent_at(receipts_path: Path) -> datetime | None:
+    if not receipts_path.is_file():
+        return None
+    latest: tuple[datetime, dict] | None = None
+    for line in receipts_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            not isinstance(row, dict)
+            or row.get("mode") != "send"
+            or row.get("result") != "sent"
+        ):
+            continue
+        observed = _parse_iso(row.get("observed_at"))
+        if observed is None:
+            continue
+        if latest is None or observed >= latest[0]:
+            latest = (observed, row)
+    return latest[0] if latest is not None else None
+
+
+def _process_magazine_retention(
+    program_root: Path,
+    *,
+    now: datetime,
+    apply: bool,
+    selected_paths: set[str],
+) -> tuple[PurgeRecord, ...]:
+    groups = {
+        "magazine/editions/<edition>/issues/<issue>/reply_excerpts.yaml": (
+            RetentionClass.FOURTEEN_DAYS,
+            lambda issue_root: (
+                (issue_root / "reply_excerpts.yaml",)
+                if (issue_root / "reply_excerpts.yaml").is_file()
+                else ()
+            ),
+            False,
+        ),
+        "magazine/editions/<edition>/issues/<issue>/packets/*.eml": (
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path for path in (issue_root / "packets").glob("*.eml")
+                if path.is_file()
+            ),
+            True,
+        ),
+        "magazine/editions/<edition>/issues/<issue>/browser/*.json": (
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path for path in (issue_root / "browser").glob("*.json")
+                if path.is_file()
+            ),
+            True,
+        ),
+        "magazine/editions/<edition>/issues/<issue>/screens/*.png": (
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path for path in (issue_root / "screens").glob("*.png")
+                if path.is_file()
+            ),
+            True,
+        ),
+    }
+    issue_roots = tuple(
+        path
+        for path in (program_root / "magazine" / "editions").glob(
+            "*/issues/issue_*"
+        )
+        if path.is_dir()
+    )
+    records: list[PurgeRecord] = []
+    for artifact_path, (retention, paths_for_issue, sent_anchor) in groups.items():
+        if artifact_path not in selected_paths:
+            continue
+        examined = purged = bytes_freed = 0
+        cutoff = now.fromtimestamp(
+            now.timestamp() - (RETENTION_DAYS[retention] or 0) * 86400,
+            tz=timezone.utc,
+        )
+        for issue_root in issue_roots:
+            send_time = (
+                _latest_sent_at(issue_root / "receipts.jsonl")
+                if sent_anchor
+                else None
+            )
+            for path in paths_for_issue(issue_root):
+                examined += 1
+                anchor = send_time or _file_birth_time(path)
+                if anchor >= cutoff:
+                    continue
+                bytes_freed += path.stat().st_size
+                if apply:
+                    path.unlink()
+                purged += 1
+        records.append(
+            PurgeRecord(
+                artifact_path=artifact_path,
+                retention=retention,
+                rows_examined=examined,
+                rows_purged=purged,
+                rows_tombstoned=0,
+                bytes_freed=bytes_freed,
+                applied=apply,
+            )
+        )
+    return tuple(records)
+
+
 def run_purge(
     program_id: str,
     *,
@@ -391,6 +509,8 @@ def run_purge(
     skipped: list[str] = []
 
     for rule in selected_rules:
+        if rule.artifact_path.startswith("magazine/"):
+            continue
         cutoff = _retention_cutoff(rule.retention, now=current)
         if cutoff is None:
             # INDEFINITE retention → never auto-purge.
@@ -438,6 +558,23 @@ def run_purge(
                     applied=apply,
                 )
             records.append(record)
+
+    if any(
+        rule.artifact_path.startswith("magazine/")
+        for rule in selected_rules
+    ):
+        records.extend(
+            _process_magazine_retention(
+                programs_root / program_id,
+                now=current,
+                apply=apply,
+                selected_paths={
+                    rule.artifact_path
+                    for rule in selected_rules
+                    if rule.artifact_path.startswith("magazine/")
+                },
+            )
+        )
 
     return PurgeReport(
         program_id=program_id,

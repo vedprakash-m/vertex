@@ -263,6 +263,8 @@ def test_issue_save_bundle_embeds_exact_pin_version_digest_and_payload(
     assert json.loads(_extract_json(source, "EXPECTED_VERSION")) == approval.expected_version
     assert json.loads(_extract_json(source, "RENDER_DIGEST")) == approval.render_digest
     assert json.loads(_extract_json(source, "PAYLOAD")) == json.loads(payload)
+    assert "__VERTEX_INTENT__" not in source
+    assert '"operation":"blocked"' in source
     for endpoint in ("/_api/contextinfo", "/checkoutpage", "/savepageasdraft"):
         assert endpoint in source
     assert source.count('method: "POST"') == 3

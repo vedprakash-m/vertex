@@ -14,9 +14,11 @@ from src.core.magazine.models import ResolvedIssue
 from src.core.magazine.packets import current_attestation, latest_packet
 from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.receipts import (
+    ObservationMode,
     load_metric_observations,
+    latest_observation,
     load_receipts,
-    latest_receipt,
+    readiness,
 )
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
@@ -444,7 +446,7 @@ def _latest_release_receipt(
         if receipt.mode == mode
         and receipt.archive_digest == archive_digest
     ]
-    return latest_receipt(candidates, mode)
+    return latest_observation(candidates, ObservationMode(mode))
 
 
 def _intent_check(
@@ -457,43 +459,21 @@ def _intent_check(
     for resolved in issues:
         path = resolved.root / "receipts.jsonl"
         try:
-            records = _raw_jsonl(path)
+            state = readiness(
+                load_receipts(path, include_intents=True),
+                now=now,
+            )
         except (OSError, ValueError, json.JSONDecodeError) as error:
             malformed.append(f"{resolved.issue.edition.edition_id}: {error}")
             continue
-        closed = {
-            str(record["intent_id"])
-            for record in records
-            if record.get("intent_id")
-            and (
-                record.get("record_type") == "observation"
-                or record.get("outcome")
-                in {"closed", "complete", "succeeded", "failed"}
-            )
-        }
-        for record in records:
-            if record.get("record_type") != "intent":
-                continue
-            intent_id = record.get("intent_id")
-            if not isinstance(intent_id, str) or not intent_id:
-                malformed.append(
-                    f"{resolved.issue.edition.edition_id}: intent_id is missing"
-                )
-                continue
-            if intent_id in closed:
-                continue
+        for intent in state.open_intents:
             label = (
                 f"{resolved.issue.edition.edition_id}/"
-                f"issue_{resolved.issue.plan.issue:03d}/{intent_id}"
+                f"issue_{resolved.issue.plan.issue:03d}/{intent.intent_id}"
             )
             open_intents.append(label)
-            expires_at = record.get("expires_at")
-            if expires_at is not None:
-                try:
-                    if _parse_time(expires_at, "intent expires_at") <= now:
-                        expired.append(label)
-                except (ValueError, TypeError):
-                    malformed.append(f"{label}: invalid expires_at")
+            if intent.expires_at <= now:
+                expired.append(label)
     if malformed:
         return DoctorCheck(
             "Magazine Intents",
@@ -564,20 +544,6 @@ def _retention_check(
         "ok",
         "No reply excerpt or delivery artifact exceeds retention.",
     )
-
-
-def _raw_jsonl(path: Path) -> tuple[dict[str, Any], ...]:
-    if not path.exists():
-        return ()
-    records: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        value = json.loads(line)
-        if not isinstance(value, dict):
-            raise ValueError(f"{path.name} entries must be objects.")
-        records.append(value)
-    return tuple(records)
 
 
 def _age_days(path: Path, now: datetime) -> float:

@@ -104,6 +104,10 @@ SPEC_SIDECAR_PATHS: tuple[str, ...] = (
     "runtime/run_telemetry.jsonl",
     "_alerts/alerts.jsonl",
     "runtime/context_manifests",
+    "magazine/editions/<edition>/issues/<issue>/reply_excerpts.yaml",
+    "magazine/editions/<edition>/issues/<issue>/packets/*.eml",
+    "magazine/editions/<edition>/issues/<issue>/browser/*.json",
+    "magazine/editions/<edition>/issues/<issue>/screens/*.png",
     # specs/people.md PPL-W1.8 (2026-07-16): workspace-global registry root artifacts.
     "<workspace_root>/registry.yaml",
     "<workspace_root>/registry_manifest.json",
@@ -256,6 +260,9 @@ def test_every_sidecar_rule_has_excise_consistency() -> None:
         # live registry holds while staged).
         if rule.artifact_path == "<workspace_root>/.transactions":
             assert rule.classification == DataClassification.PII
+            assert not rule.supports_excise
+            continue
+        if rule.artifact_path.startswith("magazine/"):
             assert not rule.supports_excise
             continue
         # runtime/gather_runs is immutable gather-run
