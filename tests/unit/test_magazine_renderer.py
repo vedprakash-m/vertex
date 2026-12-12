@@ -420,6 +420,7 @@ def test_canvas_contract_and_button_web_part_are_sharepoint_safe() -> None:
             assert properties <= {
                 "color",
                 "background-color",
+                "border-collapse",
                 "padding",
                 "text-decoration",
                 "border-style",
@@ -450,6 +451,42 @@ def test_title_web_part_is_first_canvas_control_only() -> None:
     assert "<h1" in title["properties"]["htmlTitle"]
 
 
+def test_title_web_part_uses_bounded_edition_templates() -> None:
+    issue = _issue()
+    issue.edition.page.title_web_part = SimpleNamespace(
+        title="{title} title",
+        topic="Topic: {topic}",
+        banner_url="{banner_url}?width=1200",
+        banner_alt="{banner_alt} preview",
+    )
+
+    title = json.loads(render_issue(issue, (), "1.0.0").canvas_json)[0][
+        "webPartData"
+    ]
+
+    assert title["properties"]["title"] == "Acme Productivity Wins title"
+    assert title["properties"]["topicHeader"] == "Topic: Edition 1, Nov 2026"
+    assert title["properties"]["imageSource"].endswith("?width=1200")
+    assert title["properties"]["alternativeText"] == "Abstract blocks preview"
+
+
+def test_generated_description_policy_omits_custom_description_from_payload() -> None:
+    issue = _issue()
+    issue.edition.page.description_policy = "generated"
+
+    payload = json.loads(render_issue(issue, (), "1.0.0").payload_json)
+
+    assert "description" not in payload
+
+
+def test_unknown_description_policy_fails_render() -> None:
+    issue = _issue()
+    issue.edition.page.description_policy = "unsupported"
+
+    with pytest.raises(ValueError, match="description policy"):
+        render_issue(issue, (), "1.0.0")
+
+
 def test_rows_heading_and_content_share_one_zone() -> None:
     artifacts = render_issue(_issue(), (), "1.0.0")
     canvas = json.loads(artifacts.canvas_json)
@@ -461,7 +498,7 @@ def test_rows_heading_and_content_share_one_zone() -> None:
     row_controls = [
         control
         for control in canvas
-        if "<strong>Reused:</strong>" in control.get("innerHTML", "")
+        if "<strong>Reused</strong>" in control.get("innerHTML", "")
     ]
 
     assert len(adoption_controls) == 1
@@ -546,6 +583,91 @@ def test_single_item_grid_has_factor_twelve() -> None:
     assert factors == {12}
 
 
+def test_odd_grid_uses_full_width_for_last_item() -> None:
+    artifacts = render_issue(_issue(local_items=3), (), "1.0.0")
+    canvas = json.loads(artifacts.canvas_json)
+    local_controls = [
+        control
+        for control in canvas
+        if "A clear result itm-local-" in control.get("innerHTML", "")
+    ]
+    by_item = {
+        next(
+            name
+            for name in ("itm-local-0", "itm-local-1", "itm-local-2")
+            if name in control["innerHTML"]
+        ): control["position"]["sectionFactor"]
+        for control in local_controls
+    }
+
+    assert by_item == {
+        "itm-local-0": 6,
+        "itm-local-1": 6,
+        "itm-local-2": 12,
+    }
+
+
+def test_featured_without_headline_stats_still_renders_content() -> None:
+    issue = _issue()
+    issue.items[0].item.headline = ()
+
+    controls = json.loads(render_issue(issue, (), "1.0.0").canvas_json)
+    featured_zone = next(
+        control["position"]["zoneIndex"]
+        for control in controls
+        if "A clear result itm-featured" in control.get("innerHTML", "")
+    )
+    featured_html = "".join(
+        control.get("innerHTML", "")
+        for control in controls
+        if control["position"]["zoneIndex"] == featured_zone
+    )
+
+    assert "42 of 48" not in featured_html
+    assert "A clear result itm-featured" in featured_html
+    assert "Running" in featured_html
+
+
+def test_long_titles_wrap_without_changing_canvas_structure() -> None:
+    issue = _issue()
+    issue.items[0].item.title = "A deliberately long title " * 12
+
+    controls = json.loads(render_issue(issue, (), "1.0.0").canvas_json)
+
+    assert any(
+        "A deliberately long title" in control.get("innerHTML", "")
+        for control in controls
+    )
+    assert any("<h3>" in control.get("innerHTML", "") for control in controls)
+
+
+def test_group_without_stories_stays_visible_in_scope_and_about() -> None:
+    issue = _issue()
+    issue.edition.groups = (
+        *issue.edition.groups,
+        SimpleNamespace(
+            id="team-b",
+            label="Team B",
+            members_label="New work",
+            public_goal="A group with no current story.",
+            people=(),
+            link=None,
+            in_scope_bar=True,
+        ),
+    )
+    issue.edition.palette.groups["team-b"] = "#0F6CBD"
+    issue.edition.ui_labels["empty_group"] = "see About"
+
+    canvas_html = "".join(
+        control.get("innerHTML", "")
+        for control in json.loads(render_issue(issue, (), "1.0.0").canvas_json)
+    )
+
+    assert "Team B" in canvas_html
+    assert "see&nbsp;About" in canvas_html
+    assert "A group with no current story." in canvas_html
+
+
 def test_empty_optional_sections_emit_no_heading_controls() -> None:
     issue = _issue()
     empty_section_ids = {"featured", "local", "practice"}
@@ -584,6 +706,11 @@ def test_low_contrast_palette_fails_render() -> None:
 
     with pytest.raises(ValueError, match="contrast"):
         render_issue(issue, (), "1.0.0")
+
+    low_primary = _issue()
+    low_primary.edition.palette.text_primary = "#FFFFFF"
+    with pytest.raises(ValueError, match="primary text contrast"):
+        render_issue(low_primary, (), "1.0.0")
 
 
 def test_warm_or_malformed_palette_values_fail_render() -> None:
@@ -644,6 +771,17 @@ def test_scope_bar_uses_empty_and_generated_count_labels() -> None:
     assert "color:#5F6368" in intro
     assert "padding:" not in intro
     assert "· 4&nbsp;stories" in intro
+
+
+def test_preview_is_styled_responsive_and_includes_page_title_and_banner() -> None:
+    artifacts = render_issue(_issue(), (), "1.0.0")
+
+    assert "<style>" in artifacts.preview_html
+    assert "Segoe UI, -apple-system" in artifacts.preview_html
+    assert "@media (max-width: 720px)" in artifacts.preview_html
+    assert "<h1>Acme Productivity Wins</h1>" in artifacts.preview_html
+    assert 'src="https://acme.invalid/banner.png"' in artifacts.preview_html
+    assert 'class="button"' in artifacts.preview_html
 
 
 def test_manifest_hashes_cover_all_rendered_files() -> None:
