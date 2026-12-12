@@ -1331,11 +1331,13 @@ commands:
   magazine:
     subcommands:
       approve:
-        flags: []
+        flags:
+        - --abandon-save
         value_options:
         - --edition
         - --issue
         - --program
+        - --reason
         - --stage
       attest:
         flags: []
@@ -1358,12 +1360,37 @@ commands:
         - --edition
         - --issue
         - --program
+      metrics:
+        flags: []
+        value_options:
+        - --edition
+        - --file
+        - --issue
+        - --program
       packets:
         flags: []
         value_options:
         - --edition
         - --issue
         - --program
+      qa:
+        flags: []
+        value_options:
+        - --code
+        - --edition
+        - --issue
+        - --note
+        - --program
+        - --result
+      read:
+        flags: []
+        value_options:
+        - --edition
+        - --issue
+        - --items
+        - --page-url
+        - --program
+        - --purpose
       record:
         flags:
         - --check
@@ -1393,6 +1420,14 @@ commands:
         - --issue
         - --program
       status:
+        flags:
+        - --intake
+        - --json
+        value_options:
+        - --edition
+        - --issue
+        - --program
+      trend:
         flags: []
         value_options:
         - --edition
