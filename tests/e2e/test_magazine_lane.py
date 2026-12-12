@@ -922,6 +922,10 @@ def test_segment_reads_writes(
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment analytics_intake read/record actions are implemented by RW",
+)
 def test_segment_analytics_intake(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

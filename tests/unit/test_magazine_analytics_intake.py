@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 import typer
 import yaml
 
-from src.commands import magazine_intake, magazine_reads
+from src.commands import magazine_intake
 from src.core.jsonl_utils import append_jsonl_lines
 from src.core.magazine.intake import (
     build_intake_vetting_proposals,
@@ -1254,6 +1255,73 @@ def test_metrics_command_records_summary_and_refuses_invalid_inputs(
     assert (issue_root / "metrics.jsonl").is_file()
 
 
+def test_intake_command_imports_lane_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intake_root, _list_id = _program_context(tmp_path, monkeypatch)
+    monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
+
+    magazine_intake.intake_import("acme", "acme_wins")
+
+    assert (intake_root / "index.json").is_file()
+    assert list((intake_root / "1").glob("*.yaml"))
+
+
+def test_metrics_and_trend_commands_write_lane_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _program_context(tmp_path, monkeypatch)
+    monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
+
+    magazine_intake.metrics_command("acme", "acme_wins", 2)
+    issue_root = (
+        magazine_intake.PROGRAMS_ROOT
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_002"
+    )
+    assert (issue_root / "metrics.jsonl").is_file()
+
+    magazine_intake.trend_command("acme", "acme_wins", 2)
+    engagement = (
+        magazine_intake.PROGRAMS_ROOT
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "engagement.md"
+    )
+    assert "| 2 |" in engagement.read_text(encoding="utf-8")
+
+
+def test_intake_command_validation_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(typer.BadParameter, match="invalid"):
+        magazine_intake._artifact_id("invalid/")
+    with pytest.raises(ValueError, match="non-empty"):
+        magazine_intake._text(None, "field")
+    with pytest.raises(ValueError, match="object"):
+        magazine_intake._mapping([], "field")
+    with pytest.raises(ValueError, match="sequence"):
+        magazine_intake._sequence("invalid")
+
+    monkeypatch.setattr(
+        sys,
+        "stdin",
+        SimpleNamespace(isatty=lambda: True),
+    )
+    monkeypatch.setattr(
+        sys,
+        "stdout",
+        SimpleNamespace(isatty=lambda: True),
+    )
+    assert magazine_intake._process_is_tty()
+
+
 def test_trend_command_requires_verified_lane_mode(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1261,102 +1329,6 @@ def test_trend_command_requires_verified_lane_mode(
     _program_context(tmp_path, monkeypatch)
     with pytest.raises(typer.BadParameter, match="verified release manifest"):
         magazine_intake.trend_command("acme", "acme_wins", 2)
-
-
-def test_lane_read_commands_validate_and_record_progress(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _program_context(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        magazine_reads,
-        "PROGRAMS_ROOT",
-        magazine_intake.PROGRAMS_ROOT,
-    )
-    monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
-    magazine_intake.intake_import("acme", "acme_wins")
-    with pytest.raises(typer.BadParameter, match="Unsupported"):
-        magazine_reads.read_command(
-            "acme",
-            "acme_wins",
-            2,
-            "page",
-            None,
-            None,
-            None,
-        )
-    with pytest.raises(typer.BadParameter, match="interval"):
-        magazine_reads.read_command(
-            "acme",
-            "acme_wins",
-            2,
-            "metrics",
-            None,
-            None,
-            None,
-        )
-
-    magazine_reads.read_command(
-        "acme",
-        "acme_wins",
-        2,
-        "metrics",
-        "t7",
-        None,
-        None,
-    )
-    read_path = (
-        magazine_intake.PROGRAMS_ROOT
-        / "acme"
-        / "magazine"
-        / "lane-reads"
-        / "metrics-t7-2.json"
-    )
-    assert json.loads(read_path.read_text())["interval"] == "t7"
-
-    readback = tmp_path / "readback.json"
-    with pytest.raises(typer.BadParameter, match="requires --readback"):
-        magazine_reads.record_read_command(
-            "acme",
-            "acme_wins",
-            "read-1",
-            None,
-        )
-    with pytest.raises(typer.BadParameter, match="existing file"):
-        magazine_reads.record_read_command(
-            "acme",
-            "acme_wins",
-            "read-1",
-            readback,
-        )
-    readback.write_text("{}", encoding="utf-8")
-    magazine_reads.record_read_command(
-        "acme",
-        "acme_wins",
-        "read-1",
-        readback,
-    )
-    recorded = read_path.parent / "recorded.jsonl"
-    assert json.loads(recorded.read_text())["read_id"] == "read-1"
-
-    monkeypatch.delenv("VERTEX_MAGAZINE_LANE")
-    with pytest.raises(NotImplementedError):
-        magazine_reads.read_command(
-            "acme",
-            "acme_wins",
-            2,
-            "metrics",
-            "t7",
-            None,
-            None,
-        )
-    with pytest.raises(NotImplementedError):
-        magazine_reads.record_read_command(
-            "acme",
-            "acme_wins",
-            "read-1",
-            readback,
-        )
 
 
 def test_intake_command_proposes_and_generates_human_status_script(

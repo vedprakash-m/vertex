@@ -5986,7 +5986,6 @@ Create and verify SharePoint newsletter issues.
 | --edition TEXT | text | Yes |  |  |
 | --issue INTEGER RANGE | integer range | No |  |  |
 | --purpose TEXT | text | Yes |  |  |
-| --interval TEXT | text | No |  |  |
 | --page-url TEXT | text | No |  |  |
 | --items TEXT | text | No |  |  |
 
