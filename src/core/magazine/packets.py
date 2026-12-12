@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 from src.core.jsonl_utils import append_jsonl_line, read_jsonl_records
 from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_from_dict, source_ref_to_dict
@@ -108,6 +108,20 @@ def packet_by_id(path: Path, packet_id: str) -> Packet | None:
         if record.get("packet_id") == packet_id:
             found = _packet_from_dict(record)
     return found
+
+
+def generate_packets(
+    program_root: Path,
+    *,
+    program_id: str,
+    edition_id: str,
+    issue: int,
+    resolved_items: tuple[ResolvedItem, ...],
+    packet_email: Mapping[str, str],
+    now: datetime | None = None,
+) -> tuple[Packet, ...]:
+    """Issue changed-only owner EML packets and return the resulting packets."""
+    ...
 
 
 def append_attestation(path: Path, attestation: Attestation) -> bool:
@@ -291,6 +305,7 @@ __all__ = [
     "append_attestation",
     "append_packet",
     "current_attestation",
+    "generate_packets",
     "latest_packet",
     "packet_by_id",
 ]
