@@ -512,7 +512,7 @@ def test_generate_packets_reissues_changed_items_and_unanswered_existing_items(
     assert len((issue_root / "packets.jsonl").read_text(encoding="utf-8").splitlines()) == len(first) + 1
 
 
-def test_generate_packets_refuses_restricted_items_before_writing(
+def test_generate_packets_excludes_restricted_items(
     tmp_path: Path,
 ) -> None:
     program_root, resolved = _program_with_emails(tmp_path)
@@ -529,18 +529,17 @@ def test_generate_packets_refuses_restricted_items_before_writing(
         for item in resolved.items
     )
 
-    with pytest.raises(ValueError, match="restricted"):
-        generate_packets(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            resolved_items=items,
-            packet_email=_packet_email(),
-            now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
-        )
-
-    assert not (
+    packets = generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+    )
+    assert all(packet.item_id != restricted.item.id for packet in packets)
+    assert (
         program_root
         / "magazine"
         / "editions"
@@ -548,7 +547,7 @@ def test_generate_packets_refuses_restricted_items_before_writing(
         / "issues"
         / "issue_001"
         / "packets.jsonl"
-    ).exists()
+    ).is_file()
 
 
 def test_generate_packets_rejects_unknown_packet_email_keys(
