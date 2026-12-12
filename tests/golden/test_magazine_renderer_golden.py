@@ -5,11 +5,13 @@ import hashlib
 import json
 import sys
 import types
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
 from src.core.magazine.renderer import render_issue
+from src.core.magazine.normalize import project_expected
 from tests.unit.test_magazine_renderer import (
     PracticeItem,
     StoryItem,
@@ -26,6 +28,11 @@ GOLDEN_PATH = (
     Path(__file__).resolve().parent
     / "public_snapshots"
     / "magazine_acme_issue_001.golden"
+)
+ROBUSTNESS_GOLDEN_PATH = (
+    Path(__file__).resolve().parent
+    / "public_snapshots"
+    / "magazine_acme_robustness.golden"
 )
 
 
@@ -91,4 +98,115 @@ def test_magazine_acme_render_matches_golden(update_golden: bool) -> None:
         )
         raise AssertionError(
             f"Magazine render does not match {GOLDEN_PATH.name}\n\n{diff}"
+        )
+
+
+def _robustness_golden_text() -> str:
+    odd_grid = _issue(local_items=3)
+
+    no_featured_stat = _issue()
+    no_featured_stat.items[0].item.headline = ()
+
+    long_title = _issue()
+    long_title.items[0].item.title = "A deliberately long title " * 12
+
+    empty_optional = _issue()
+    empty_optional.items = tuple(
+        resolved
+        for resolved in empty_optional.items
+        if resolved.placement.section_id not in {"local", "practice"}
+    )
+    for section in empty_optional.edition.sections:
+        if section.id in {"local", "practice"}:
+            section.min_items = 0
+
+    empty_group = _issue()
+    empty_group.edition.groups = (
+        *empty_group.edition.groups,
+        types.SimpleNamespace(
+            id="team-b",
+            label="Team B",
+            members_label="New work",
+            public_goal="A group with no current story.",
+            people=(),
+            link=None,
+            in_scope_bar=True,
+        ),
+    )
+    empty_group.edition.palette.groups["team-b"] = "#0F6CBD"
+
+    cases = {
+        "empty_optional_section": empty_optional,
+        "featured_without_stats": no_featured_stat,
+        "group_without_stories": empty_group,
+        "long_titles": long_title,
+        "odd_grid": odd_grid,
+    }
+    projections: dict[str, object] = {}
+    for name, issue in cases.items():
+        artifacts = render_issue(issue, (), "1.0.0")
+        projection = project_expected(
+            artifacts,
+            "https://acme.invalid/teams/example",
+        )
+        payload = json.dumps(
+            asdict(projection),
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+        element_signatures = sorted({
+            f"{element.tag}|{','.join(element.classes)}|"
+            f"{','.join(f'{key}={value}' for key, value in element.styles)}"
+            for section in projection.sections
+            for part in section.web_parts
+            for element in part.elements
+        })
+        projections[name] = {
+            "element_signatures": element_signatures,
+            "preview_sha256": hashlib.sha256(
+                artifacts.preview_html.encode("utf-8")
+            ).hexdigest(),
+            "projection_sha256": hashlib.sha256(payload).hexdigest(),
+            "sections": [
+                (
+                    f"{section.columns}|{section.zone_emphasis}|"
+                    + ",".join(
+                        f"{part.type}:{part.heading_level or 0}:"
+                        f"{len(part.elements)}"
+                        for part in section.web_parts
+                    )
+                )
+                for section in projection.sections
+            ],
+        }
+    return json.dumps(
+        projections,
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    ) + "\n"
+
+
+def test_magazine_acme_robustness_matches_golden(update_golden: bool) -> None:
+    actual = _robustness_golden_text()
+    if update_golden:
+        ROBUSTNESS_GOLDEN_PATH.write_text(actual, encoding="utf-8")
+        return
+
+    assert ROBUSTNESS_GOLDEN_PATH.is_file(), (
+        "Missing robustness golden baseline; regenerate with --update-golden."
+    )
+    expected = ROBUSTNESS_GOLDEN_PATH.read_text(encoding="utf-8")
+    if actual != expected:
+        diff = "".join(
+            difflib.unified_diff(
+                expected.splitlines(keepends=True),
+                actual.splitlines(keepends=True),
+                fromfile=ROBUSTNESS_GOLDEN_PATH.name,
+                tofile="actual",
+            )
+        )
+        raise AssertionError(
+            f"Magazine robustness does not match "
+            f"{ROBUSTNESS_GOLDEN_PATH.name}\n\n{diff}"
         )
