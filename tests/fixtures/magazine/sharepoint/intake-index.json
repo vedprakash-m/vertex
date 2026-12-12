@@ -1,0 +1,18 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic paged Graph list index shape from the qualification plan.",
+  "@odata.context": "https://contoso.invalid/graph/$metadata#Collection(microsoft.graph.listItem)",
+  "@odata.nextLink": "https://contoso.invalid/graph/next-page-1",
+  "value": [
+    {
+      "id": "9001",
+      "eTag": "\"synthetic-etag-1,1\"",
+      "lastModifiedDateTime": "2026-01-02T12:00:00Z"
+    },
+    {
+      "id": "9002",
+      "eTag": "\"synthetic-etag-2,3\"",
+      "lastModifiedDateTime": "2026-01-03T12:00:00Z"
+    }
+  ]
+}

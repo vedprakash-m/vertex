@@ -1,0 +1,26 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic getActivitiesByInterval shape accepted by the current read template.",
+  "value": [
+    {
+      "startDateTime": "2026-01-02T00:00:00Z",
+      "endDateTime": "2026-01-03T00:00:00Z",
+      "access": {
+        "actionCount": 5,
+        "actorCount": 1
+      },
+      "incompleteData": false
+    },
+    {
+      "intervalStart": "2026-01-03T00:00:00Z",
+      "intervalEnd": "2026-01-04T00:00:00Z",
+      "access": {
+        "actionCount": 8,
+        "actorCount": 2
+      },
+      "incompleteData": {
+        "access": true
+      }
+    }
+  ]
+}
