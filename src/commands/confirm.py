@@ -69,6 +69,7 @@ from src.core.archive_store import write_confirmed_issue
 from src.core.chart_cache_store import load_chart_cache
 from src.core.context_gap_store import append_context_gap
 from src.core.attribution_engine import build_inline_citations
+from src.core.authored_ado_citations import augment_workstream_ado_citations, build_authored_ado_citations, merge_citations
 from src.core.analytics_store import record_gate_failures_from_report
 from src.core.ban_list_validator import find_ban_list_violations
 from src.core.claim_tracker import ClaimExtractionResult
@@ -1231,6 +1232,8 @@ def _build_confirm_artifacts(
         evidence_by_item=evidence_by_item,
         item_urls=item_urls,
     )
+    pinned_items = {item.id: item for item in items}
+    workstream_data = augment_workstream_ado_citations(workstream_data, workstream_blurbs, organization=bundle.config.ado.organization, project=bundle.config.ado.project, pinned_items=pinned_items)
     continuity_render = _build_continuity_render_data(
         bundle=bundle,
         issue_number=issue_number,
@@ -1276,7 +1279,8 @@ def _build_confirm_artifacts(
         healthy_streak=healthy_streak, items=items, use_selected_empty_risks=True, program_id=program_id, programs_root=programs_root,
     )
     forwarding_context = _resolve_forwarding_context(overrides_document, top_items, auto_suggestions)
-    exec_summary_citations = build_inline_citations(items, evidence_by_item, ado_base_url=_ado_item_base_url(bundle))
+    exec_authored = build_authored_ado_citations(exec_summary_text, organization=bundle.config.ado.organization, project=bundle.config.ado.project, pinned_items=pinned_items, limit=5)
+    exec_summary_citations = merge_citations(exec_authored, build_inline_citations(items, evidence_by_item, ado_base_url=_ado_item_base_url(bundle)), limit=5)
     title = _format_edition_title(bundle, issue_number, data_as_of)
     subject_signal = _subject_signal(dimension_risks, top_items, auto_suggestions, scorecard_deltas)
     email_subject = title if bundle.config.executive_style else _build_email_subject(title, health, subject_signal)
