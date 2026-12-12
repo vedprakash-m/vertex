@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import io
+import os
+from pathlib import Path
 import subprocess
 import threading
 import time
@@ -932,6 +934,40 @@ def test_inspect_workiq_returns_raw_process_details() -> None:
     assert result.returncode == 1
     assert result.stdout == "request-id: abc\n"
     assert result.stderr == "Error: upstream failure\n"
+
+
+def test_inspect_workiq_avoids_windows_cmd_metacharacters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workiq_cmd = tmp_path / "workiq.CMD"
+    workiq_cmd.write_text("@ECHO off\n", encoding="utf-8")
+    workiq_js = tmp_path / "node_modules" / "@microsoft" / "workiq" / "bin" / "workiq.js"
+    workiq_js.parent.mkdir(parents=True)
+    workiq_js.write_text("// entrypoint\n", encoding="utf-8")
+    node_exe = tmp_path / "node.exe"
+    node_exe.write_bytes(b"")
+    captured: dict[str, object] = {}
+
+    def _runner(command, **kwargs):
+        captured["command"] = command
+        return _completed_process(*command, stdout='{"isError":false,"response":"ok"}')
+
+    monkeypatch.setattr(os, "name", "nt")
+    bridge = AgencyBridge(runner=_runner)
+    bridge._resolve_workiq_executable = lambda: str(workiq_cmd)  # type: ignore[method-assign]
+
+    result = bridge.inspect_workiq("Find Acme Scenarios & Perf evidence")
+
+    assert result.returncode == 0
+    assert captured["command"] == [
+        str(node_exe),
+        str(workiq_js),
+        "ask",
+        "--question",
+        "Find Acme Scenarios & Perf evidence",
+        "--json",
+        "--no-streaming",
+    ]
 
 
 def test_ask_workiq_returns_none_on_nonzero_exit() -> None:
