@@ -16,6 +16,7 @@ from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import resolve_edition_root
 from src.core.magazine.reads import (
     ReadRequest,
+    ReadInterval,
     ReadPurpose,
     find_download,
     load_read_plan,
@@ -35,6 +36,7 @@ def read_command(
     purpose: str,
     page_url: str | None,
     items: str | None,
+    interval: str | None = None,
 ) -> None:
     """Issue one contained read plan and the configured read wrapper."""
     item_ids = (
@@ -60,6 +62,7 @@ def read_command(
             purpose=cast(ReadPurpose, read_purpose),
             page_url=page_url,
             item_ids=item_ids,
+            interval=cast(ReadInterval | None, interval),
         ),
         programs_root=PROGRAMS_ROOT,
         now=datetime.now().astimezone(),

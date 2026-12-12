@@ -301,6 +301,7 @@
         file_name: String(plan.target.file_name),
         url: String(plan.target.page_url || plan.target.url || "")
       },
+      interval: plan.interval || null,
       lifetime,
       daily: rows === null
         ? null

@@ -265,8 +265,19 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     check = resolve_read_plan(request, programs_root=programs, now=NOW)
+    with pytest.raises(ValueError, match="interval"):
+        resolve_read_plan(
+            replace(request, purpose="metrics"),
+            programs_root=programs,
+            now=NOW,
+        )
     metrics = resolve_read_plan(
-        replace(request, purpose="metrics"),
+        replace(request, purpose="metrics", interval="t7"),
+        programs_root=programs,
+        now=NOW,
+    )
+    metrics_30 = resolve_read_plan(
+        replace(request, purpose="metrics", interval="t30"),
         programs_root=programs,
         now=NOW,
     )
@@ -276,6 +287,11 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
         "analytics-lifetime",
         "analytics-daily",
     ]
+    assert metrics.interval == "t7"
+    assert metrics.target["interval"] == "t7"
+    assert "startDateTime='2026-12-05'" in metrics.urls[1][1]
+    assert metrics_30.interval == "t30"
+    assert "startDateTime='2026-11-12'" in metrics_30.urls[1][1]
 
 
 def test_write_program_refuses_escape_and_missing_template_markers(
