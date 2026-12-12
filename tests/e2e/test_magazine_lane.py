@@ -219,7 +219,6 @@ def test_full_two_issue_lane_p6_executes_first_action(
 
 def _assert_segment(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     *,
     segment: str,
     segment_step: str | None = None,
@@ -244,6 +243,7 @@ def _assert_segment(
         segment=segment,
         edition=edition,
         issue=issue,
+        segment_step=segment_step,
     )
     payload = json.loads(seed_path.read_text(encoding="utf-8"))
     assert set(payload["issue"]) == {
@@ -259,13 +259,6 @@ def _assert_segment(
         "decisions",
         "reads",
     }
-    monkeypatch.setenv("VERTEX_MAGAZINE_SEGMENT", segment)
-    if segment_step is not None:
-        monkeypatch.setenv("VERTEX_MAGAZINE_SEGMENT_STEP", segment_step)
-    monkeypatch.setenv(
-        "VERTEX_MAGAZINE_READBACK",
-        str(program_root / ".lane-seeds" / "readback.json"),
-    )
     status = run_status_in_process(
         CliRunner(),
         [
@@ -283,6 +276,19 @@ def _assert_segment(
         status,
         allowed_routes=frozenset(manifest["allowed_routes"]),
     )
+    expected_route = {
+        ("authoring", None): "plan",
+        ("lifecycle_records", None): "approve",
+        ("reads_writes", None): "record",
+        ("analytics_intake", "metrics"): "metrics",
+        ("analytics_intake", "trend"): "trend",
+        ("analytics_intake", "intake"): "intake",
+        ("status_doctor", None): "doctor",
+    }[(segment, segment_step)]
+    assert status_action_route(action) == expected_route, (
+        f"segment {segment} {segment_step or ''}: "
+        f"LIFE status did not derive {expected_route}"
+    )
     transcript = tmp_path / f"{segment}.tsv"
     result = execute_next_action(
         action,
@@ -290,14 +296,7 @@ def _assert_segment(
         transcript=transcript,
         cwd=REPO_ROOT,
         runner=CliRunner(),
-        env={
-            **_lane_env(tmp_path, program_root.parent),
-            "VERTEX_MAGAZINE_SEGMENT": segment,
-            "VERTEX_MAGAZINE_SEGMENT_STEP": segment_step or "",
-            "VERTEX_MAGAZINE_READBACK": str(
-                program_root / ".lane-seeds" / "readback.json"
-            ),
-        },
+        env=_lane_env(tmp_path, program_root.parent),
     )
     route = status_action_route(action)
     assert result.returncode == 0, (
@@ -343,11 +342,9 @@ def _assert_segment(
 )
 def test_segment_authoring(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
-        monkeypatch,
         segment="authoring",
     )
 
@@ -358,11 +355,9 @@ def test_segment_authoring(
 )
 def test_segment_lifecycle_records(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
-        monkeypatch,
         segment="lifecycle_records",
     )
 
@@ -373,11 +368,9 @@ def test_segment_lifecycle_records(
 )
 def test_segment_reads_writes(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
-        monkeypatch,
         segment="reads_writes",
     )
 
@@ -389,12 +382,10 @@ def test_segment_reads_writes(
 )
 def test_segment_analytics_intake(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     segment_step: str,
 ) -> None:
     _assert_segment(
         tmp_path,
-        monkeypatch,
         segment="analytics_intake",
         segment_step=segment_step,
     )
@@ -406,11 +397,9 @@ def test_segment_analytics_intake(
 )
 def test_segment_status_doctor(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
-        monkeypatch,
         segment="status_doctor",
     )
 
@@ -467,6 +456,12 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     )
     assert approve.exit_code == 0, approve.output
     assert "--abandon-save" in approve.output
+    qa = CliRunner().invoke(
+        cli.app,
+        ["magazine", "qa", "--help"],
+    )
+    assert qa.exit_code == 0, qa.output
+    assert all(token in qa.output for token in ("--result", "--code", "--note"))
     intake = CliRunner().invoke(
         cli.app,
         ["magazine", "intake", "import", "--help"],

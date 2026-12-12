@@ -126,6 +126,7 @@ def seed_segment_workspace(
     segment: str,
     edition: str,
     issue: int,
+    segment_step: str | None = None,
 ) -> Path:
     from src.core.magazine.records import EditionRecords, IssueRecords
 
@@ -156,6 +157,17 @@ def seed_segment_workspace(
         field: (ready_row,)
         for field in completed_fields[segment]
     }
+    if segment == "analytics_intake":
+        if segment_step == "metrics":
+            issue_values["metrics"] = ()
+        elif segment_step == "trend":
+            issue_values["metrics"] = (ready_row,)
+        elif segment_step == "intake":
+            issue_values["metrics"] = (ready_row,)
+        else:
+            raise AssertionError(
+                "analytics_intake requires a metrics, trend, or intake step."
+            )
     issue_records = IssueRecords(**issue_values)
     if segment in {"analytics_intake", "status_doctor"}:
         edition_records = EditionRecords(
@@ -172,6 +184,7 @@ def seed_segment_workspace(
         "edition_id": edition,
         "issue_id": issue,
         "segment": segment,
+        "segment_step": segment_step,
     }
     seed_path = (
         program_root

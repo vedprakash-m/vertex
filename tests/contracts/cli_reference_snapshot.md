@@ -6025,6 +6025,9 @@ Create and verify SharePoint newsletter issues.
 | --program TEXT | text | Yes |  |  |
 | --edition TEXT | text | Yes |  |  |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
+| --result TEXT | text | Yes |  |  |
+| --code TEXT | text | Yes |  |  |
+| --note TEXT | text | Yes |  |  |
 
 #### `vertex magazine approve`
 
