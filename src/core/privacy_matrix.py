@@ -34,6 +34,7 @@ class DataClassification(str, Enum):
 
 class RetentionClass(str, Enum):
     EPHEMERAL = "ephemeral"
+    FOURTEEN_DAYS = "14d"
     FORTY_FIVE_DAYS = "45d"
     NINETY_DAYS = "90d"
     ONE_YEAR = "1y"
@@ -292,6 +293,30 @@ SIDECAR_RETENTION: tuple[SidecarRetentionRule, ...] = (
         supports_excise=False,
     ),
     SidecarRetentionRule(
+        artifact_path="magazine/editions/<edition>/issues/<issue>/reply_excerpts.yaml",
+        classification=DataClassification.PII,
+        retention=RetentionClass.FOURTEEN_DAYS,
+        supports_excise=False,
+    ),
+    SidecarRetentionRule(
+        artifact_path="magazine/editions/<edition>/issues/<issue>/packets/*.eml",
+        classification=DataClassification.PII,
+        retention=RetentionClass.NINETY_DAYS,
+        supports_excise=False,
+    ),
+    SidecarRetentionRule(
+        artifact_path="magazine/editions/<edition>/issues/<issue>/browser/*.json",
+        classification=DataClassification.CONFIDENTIAL,
+        retention=RetentionClass.NINETY_DAYS,
+        supports_excise=False,
+    ),
+    SidecarRetentionRule(
+        artifact_path="magazine/editions/<edition>/issues/<issue>/screens/*.png",
+        classification=DataClassification.CONFIDENTIAL,
+        retention=RetentionClass.NINETY_DAYS,
+        supports_excise=False,
+    ),
+    SidecarRetentionRule(
         # program_synthesis.py: one file per ai_run_id, aggregated CONFIDENTIAL
         # business content only (no person-identifying fields).
         artifact_path="runtime/program_synthesis/<ai_run_id>.json",
@@ -471,6 +496,7 @@ SIDECAR_RETENTION: tuple[SidecarRetentionRule, ...] = (
 # the WS-18 retention cutoff enforcer.
 RETENTION_DAYS: dict[RetentionClass, int | None] = {
     RetentionClass.EPHEMERAL: 0,  # 0 days = do not persist beyond live gather
+    RetentionClass.FOURTEEN_DAYS: 14,
     RetentionClass.FORTY_FIVE_DAYS: 45,
     RetentionClass.NINETY_DAYS: 90,
     RetentionClass.ONE_YEAR: 365,

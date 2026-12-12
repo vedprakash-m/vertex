@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import src.core.privacy_purge as privacy_purge
 from src.core.privacy_matrix import (
     RETENTION_DAYS,
     SIDECAR_RETENTION,
@@ -110,6 +111,161 @@ def test_run_purge_skips_indefinite_retention(tmp_path: Path) -> None:
     # INDEFINITE rules are skipped, so no records are produced for them.
     assert report.records == ()
     assert report.skipped == ("journal/signals.jsonl=indefinite",)
+
+
+def test_run_purge_applies_magazine_send_and_excerpt_retention(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    programs = tmp_path / "programs"
+    issue = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    packet = issue / "packets" / "person_a.eml"
+    browser = issue / "browser" / "observation.json"
+    screen = issue / "screens" / "itm-featured-4.0-digest-1280.png"
+    excerpt = issue / "reply_excerpts.yaml"
+    for path in (packet, browser, screen, excerpt):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"content")
+    (issue / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "mode": "send",
+                "result": "sent",
+                "observed_at": "2026-09-01T12:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        privacy_purge,
+        "_file_birth_time",
+        lambda _path: now - timedelta(days=15),
+    )
+
+    dry_run = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=False,
+        rules=tuple(
+            rule
+            for rule in SIDECAR_RETENTION
+            if rule.artifact_path.startswith("magazine/")
+        ),
+    )
+
+    assert all(path.exists() for path in (packet, browser, screen, excerpt))
+    assert dry_run.total_rows_purged == 4
+
+    applied = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=True,
+        rules=tuple(
+            rule
+            for rule in SIDECAR_RETENTION
+            if rule.artifact_path.startswith("magazine/")
+        ),
+    )
+
+    assert applied.total_rows_purged == 4
+    assert all(not path.exists() for path in (packet, browser, screen, excerpt))
+
+
+def test_magazine_unsent_files_use_creation_age(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    programs = tmp_path / "programs"
+    packet = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "packets"
+        / "person_a.eml"
+    )
+    packet.parent.mkdir(parents=True, exist_ok=True)
+    packet.write_bytes(b"content")
+    monkeypatch.setattr(
+        privacy_purge,
+        "_file_birth_time",
+        lambda _path: now - timedelta(days=89),
+    )
+
+    report = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=True,
+        rules=tuple(
+            rule
+            for rule in SIDECAR_RETENTION
+            if rule.artifact_path.startswith("magazine/")
+        ),
+    )
+
+    assert packet.exists()
+    assert report.total_rows_purged == 0
+
+
+def test_magazine_purge_honors_selected_retention_rules(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    programs = tmp_path / "programs"
+    issue = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    packet = issue / "packets" / "person_a.eml"
+    excerpt = issue / "reply_excerpts.yaml"
+    packet.parent.mkdir(parents=True, exist_ok=True)
+    packet.write_bytes(b"packet")
+    excerpt.write_bytes(b"excerpt")
+    monkeypatch.setattr(
+        privacy_purge,
+        "_file_birth_time",
+        lambda _path: now - timedelta(days=91),
+    )
+    excerpt_rule = next(
+        rule
+        for rule in SIDECAR_RETENTION
+        if rule.artifact_path.endswith("reply_excerpts.yaml")
+    )
+
+    report = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=True,
+        rules=(excerpt_rule,),
+    )
+
+    assert packet.exists()
+    assert not excerpt.exists()
+    assert report.total_rows_purged == 1
 
 
 def test_gather_run_purge_preserves_latest_pointer_and_removes_expired_run(tmp_path: Path) -> None:
