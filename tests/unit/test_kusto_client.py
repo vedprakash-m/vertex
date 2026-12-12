@@ -801,8 +801,8 @@ def test_build_live_kusto_query_probe_checks_each_cluster_once(monkeypatch) -> N
 
     assert failed == frozenset()
     assert calls == [
-        ("https://adventure.kusto.windows.net", "ExampleDb4", ".show version"),
-        ("https://icm.example.kusto.windows.net", "IcmIncidents", ".show version"),
+        ("https://adventure.kusto.windows.net", "ExampleDb4", "print 1"),
+        ("https://icm.example.kusto.windows.net", "IcmIncidents", "print 1"),
     ]
 
 

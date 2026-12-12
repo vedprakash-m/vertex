@@ -50,9 +50,15 @@ from src.m365.graph_send_client import GraphMailMessage
 from src.m365.outbound_dispatch import dispatch_email_via_outbox, dispatch_teams_card_via_outbox
 from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
 from tests.support.synthetic_report_source import EDITION_NAME, build_synthetic_report_source
+from tests.support.ado_write_gateway_fake import install_legacy_write_transport
 
 
 _NOW = datetime(2026, 11, 19, 18, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _legacy_write_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_legacy_write_transport(monkeypatch)
 
 
 class _FakeBackend:

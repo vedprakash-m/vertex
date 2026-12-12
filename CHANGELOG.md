@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-12
+
+| Feature | Change |
+|---|---|
+| Interactive ADO write guard | Make `ADOClient` read-capable only, route task creation through one interactive operation-bound gateway, require a one-use hidden-prompt write PAT plus the exact eight-character SHA-256 prefix, consume approval before one non-retrying send, and append private outcome audit records. Add static IcM read tools, Kusto management-command refusal, and an AST ratchet for mutation and subprocess paths. |
+
+Modified files: `src/core/ado_write_gateway.py`, `src/core/ado_client.py`, `src/m365/ado_writer.py`, `src/core/kusto_client.py`, `src/m365/agency_bridge.py`, `governance/ado-write-subprocess-baseline.json`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, and `specs/vertex-ux-spec.md`. Tests: `tests/unit/test_ado_write_gateway.py`, `tests/unit/test_write_guard_neighbors.py`, `tests/contracts/test_ado_write_guard_contract.py`, and updated ADO transport, client, writer, idempotency, admission, Kusto and Agency coverage.
+
 | Feature | Change |
 |---|---|
 | Changed-code coverage release floor | Set the changed-code statement floor to 93.0 for release v33 per Owner decision 2026-12-09; the whole-source 95.0 statement target remains unchanged. |

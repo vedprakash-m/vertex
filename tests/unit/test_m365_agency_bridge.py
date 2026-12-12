@@ -1235,7 +1235,7 @@ def test_invoke_mcp_tool_rejects_hallucinated_workiq_tools(stale_tool: str) -> N
         bridge.invoke_mcp_tool(server="workiq", tool=stale_tool, args={})
 
 
-def test_invoke_mcp_tool_allows_discovered_icm_tool_after_probe() -> None:
+def test_invoke_mcp_tool_allows_static_icm_read_tool_without_probe() -> None:
     calls: list[list[str]] = []
 
     def _runner(command, **kwargs):
@@ -1256,10 +1256,7 @@ def test_invoke_mcp_tool_allows_discovered_icm_tool_after_probe() -> None:
     result = bridge.invoke_mcp_tool(server="icm", tool="list_incidents", args={"severity": 2})
 
     assert result == {"items": [{"incidentId": "12345"}]}
-    assert calls == [
-        ["agency", "--version"],
-        ["agency", "mcp", "list"],
-    ]
+    assert calls == []
 
 
 def test_invoke_mcp_tool_records_last_error_on_failure_and_clears_on_success() -> None:
@@ -1633,7 +1630,7 @@ def test_invoke_mcp_tool_classifies_workiq_provider_error() -> None:
     assert bridge.last_mcp_error() == "Access denied. Delegated scope is required."
 
 
-def test_invoke_mcp_tool_rejects_undiscovered_icm_tool() -> None:
+def test_invoke_mcp_tool_rejects_static_icm_write_tool() -> None:
     def _runner(command, **kwargs):
         del kwargs
         if command == ["agency", "--version"]:
@@ -1643,4 +1640,4 @@ def test_invoke_mcp_tool_rejects_undiscovered_icm_tool() -> None:
     bridge = AgencyBridge(runner=_runner)
 
     with pytest.raises(ValueError, match="tool"):
-        bridge.invoke_mcp_tool(server="icm", tool="list_incidents", args={})
+        bridge.invoke_mcp_tool(server="icm", tool="create_incident", args={})

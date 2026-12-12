@@ -2404,7 +2404,8 @@ pytest tests/ --run-integration             # Authorized live qualification only
 
 ### 16.4 Security
 
-- **ADO auth:** PAT (env var) or Azure CLI (`az account get-access-token`)
+- **ADO read auth:** capability-limited client using a read PAT or Azure CLI (`az account get-access-token`); read POST is limited to WIQL and batch shapes
+- **ADO write auth:** one interactive Owner challenge per operation, one-use write PAT entered with a hidden prompt, never read from environment, file, keyring or arguments; exact request bytes are consumed and audited before one non-retrying send
 - **Graph auth:** Any future `Mail.Send` requires an admin-consented service principal and separate operation/recipient qualification. Current delegated or service-principal send paths fail closed before provider access. `Mail.Read`, `Calendars.Read` and `ChatMessage.Read` remain unavailable without tenant-admin pre-consent; `workiq.exe` is the sanctioned path for M365 data reads.
 - **PII scrubbing:** Gather-time filter on all signal text; journal privacy contract test
 - **Injection detection:** Regex-based prompt injection scanner on all AI inputs

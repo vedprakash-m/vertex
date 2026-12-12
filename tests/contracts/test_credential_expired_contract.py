@@ -157,30 +157,30 @@ def test_ado_client_raises_query_error_on_non_401_4xx(monkeypatch) -> None:
 
 
 def test_ado_writer_raises_credential_expired_on_401(monkeypatch) -> None:
-    """ADOWriter._request_json must raise CredentialExpired (not QueryError) on HTTP 401."""
-    import unittest.mock as mock
+    """ADOWriter propagates the gateway's typed 401 result."""
+    from types import SimpleNamespace
 
-    from src.core.ado_client import ADOClient
     from src.core.exceptions import QueryError
     from src.m365.ado_writer import ADOWriter
 
-    ado_client = ADOClient.__new__(ADOClient)
-    ado_client.auth_method = "ADO_PAT"
-    ado_client.timeout = 30
-    ado_client._headers = lambda: {"Authorization": "Basic dGVzdA=="}
+    writer = ADOWriter(SimpleNamespace(organization="fabrikam", project="One"))
 
-    mock_resp = _make_mock_response(401, text="Unauthorized")
-    session_mock = mock.MagicMock()
-    session_mock.request.return_value = mock_resp
-    ado_client._session = session_mock
-    # ADF-W1.1: ADOWriter._request_json now uses the dedicated mutation session.
-    ado_client._mutation_session = session_mock
+    def denied(_operation):
+        raise CredentialExpired(
+            "ADO write returned 401 Unauthorized.",
+            auth_method="pat",
+            connector="ADO",
+        )
 
-    writer = ADOWriter.__new__(ADOWriter)
-    writer._client = ado_client
+    monkeypatch.setattr("src.m365.ado_writer.dispatch_ado_write", denied)
 
     with pytest.raises(CredentialExpired) as exc_info:
-        writer._request_json("PATCH", "https://dev.azure.com/test/_apis/wit/workitems/1")
+        writer._dispatch_write_operation(
+            "POST",
+            "workitems/$Task?api-version=7.1",
+            json_body=[],
+            content_type="application/json-patch+json",
+        )
 
     exc = exc_info.value
     assert exc.connector == "ADO"

@@ -51,10 +51,12 @@ from src.core.operation_capabilities import (
 )
 from src.m365.ado_writer import ADOWriter, _build_create_task_patch
 from tests.support.ado_approval_fixture import admit_ado_create_manifest
+from tests.support.ado_write_gateway_fake import install_legacy_write_transport
 
 
 @pytest.fixture(autouse=True)
 def _qualify_create_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_legacy_write_transport(monkeypatch)
     original = ADOWriter.apply_manifest
 
     def apply_manifest(writer, manifest_path, *, applied_at=None):

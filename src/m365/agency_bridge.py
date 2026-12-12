@@ -95,7 +95,7 @@ class AgencyBridge:
                 "get_transcript",
             }
         ),
-        "icm": frozenset(),
+        "icm": frozenset({"list_incidents", "get_incident"}),
     }
 
     def __init__(
@@ -530,13 +530,7 @@ class AgencyBridge:
         return canonical
 
     def _is_allowed_tool(self, server: str, tool: str) -> bool:
-        if tool in self._STATIC_ALLOWED_TOOLS.get(server, frozenset()):
-            return True
-        if server != "icm":
-            return False
-
-        capabilities = self._capabilities_cache or self.probe()
-        return tool in capabilities.server_tools.get(server, ())
+        return tool in self._STATIC_ALLOWED_TOOLS.get(server, frozenset())
 
     def _parse_mcp_inventory(self, payload: str) -> tuple[set[str], dict[str, tuple[str, ...]]]:
         parsed = self._load_json_value(payload)

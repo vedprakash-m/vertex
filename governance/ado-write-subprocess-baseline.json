@@ -1,0 +1,186 @@
+{
+  "scripts/adf_baseline.py:_git_sha:subprocess.run:1": [
+    "['git', 'rev-parse', 'HEAD']",
+    "f04fd0d7ea9e52a87d0e1e67d84e9b632d3043ca9732e5d4b628310a63103d8e"
+  ],
+  "scripts/check_publication_content.py:_git:subprocess.run:1": [
+    "['git', *args]",
+    "7d2ebb88d20ce87dd657d80431804e80e5936075e6f9fc9759e483de6df66c37"
+  ],
+  "scripts/check_spec_bulk_deletion.py:_git:subprocess.run:1": [
+    "['git', *args]",
+    "d478c1c430c58b6577fb3f25152873feb2000e564d90217ffca05fc689aaf299"
+  ],
+  "scripts/check_test_evidence.py:changed_executable_lines:subprocess.run:1": [
+    "['git', 'diff', '--unified=0', f'{base}...HEAD', '--', *paths]",
+    "98b5c1f02169a5dd6d3050b208b60f00ebbb16c5572b75670384678d8ebbd0a1"
+  ],
+  "scripts/debt_baseline.py:_git_head_sha:subprocess.run:1": [
+    "['git', 'rev-parse', 'HEAD']",
+    "3e962bd7f7e22449e91234e41f93639d3ea4840b25c3269bb55b907c6a36dee0"
+  ],
+  "scripts/debt_baseline.py:_working_tree_dirty:subprocess.run:1": [
+    "['git', 'status', '--porcelain']",
+    "439dec7e42c9723899dfc88131b431485f9e3d5e902e4c37db7a6ab765ca9a18"
+  ],
+  "scripts/derive_spec_counts.py:_count_collected_tests:subprocess.run:1": [
+    "[sys.executable, '-m', 'pytest', str(tests_root), '-q', '--tb=no', '--co']",
+    "9db4aa256eea17ddd2825fa93c647050e13775849054a6f5c5696fb2b04a84a0"
+  ],
+  "scripts/ga_s1_spike.py:agency_ring:subprocess.run:1": [
+    "['agency', 'ring', '--list']",
+    "9b4c3bd99622d2f7da520f7a1562524f4316ead4f2e9505b5ccc5a747e863551"
+  ],
+  "scripts/ga_s1_spike.py:ask_workiq:subprocess.run:1": [
+    "[executable, 'ask', '-q', question, '-v']",
+    "6c4ce9ae59a282ab7298759453d28533640168f4ff2afad0f8c9ecaccc74ba50"
+  ],
+  "scripts/ga_s1_spike.py:workiq_version:subprocess.run:1": [
+    "[executable, '--version']",
+    "3d3dcad985066ccaaa738a238ac681006227f803367a063e27ee9ee8087ae698"
+  ],
+  "scripts/partition_tests.py:discover_test_files:subprocess.run:1": [
+    "['git', 'ls-files', '-z', '--', 'tests/**/test_*.py']",
+    "95d04eec971836033a44814f7726cc2e632b576dd0061a1b1f494365b2cf8f5e"
+  ],
+  "scripts/proof_run.py:run_proof:subprocess.run:1": [
+    "cmd",
+    "8356a42157b9e7a54f8ade398d55465bbf2933bcc15bd4f79c18c58e2e459d87"
+  ],
+  "scripts/relo_trusted_workflow_baseline.py:_git_sha:subprocess.run:1": [
+    "['git', 'rev-parse', 'HEAD']",
+    "f04fd0d7ea9e52a87d0e1e67d84e9b632d3043ca9732e5d4b628310a63103d8e"
+  ],
+  "scripts/run_activation_judge.py:main:subprocess.run:1": [
+    "[sys.executable, str(REPO_ROOT / 'scripts' / 'verify_activation.py'), '--program', args.program, '--json', str(report_path), '--markdown', str(REPO_ROOT / 'output' / 'activation-evidence.md')]",
+    "664977df04a1e120082caa64eb1aa73614d8059761b40838c15e9e132c121f29"
+  ],
+  "scripts/run_pip_audit.py:main:subprocess.run:1": [
+    "cmd",
+    "7f0e02f37e76f5e0e444fd455e300ef357caf9ae0f9c7ae0d46a9766321fd9be"
+  ],
+  "scripts/run_test_partition.py:main:subprocess.run:1": [
+    "[sys.executable, '-m', 'pytest', *pytest_args, *paths]",
+    "e18d497bbf07c7d5d060b96f309157db545da63bf591c5586cfcf9023e7aaa80"
+  ],
+  "scripts/safety_sandbox.py:_probe_paths:subprocess.run:1": [
+    "[sys.executable, '-B', '-c', probe]",
+    "2024e236950e7245db75669ba9c0d7aa018aff990e16bb463398671c7615f41e"
+  ],
+  "scripts/safety_sandbox.py:run_sandbox:subprocess.run:1": [
+    "list(command)",
+    "e1af3770d2e2006a4e883c377c02234b05c2af226d34ec74745275e0b1e6599b"
+  ],
+  "scripts/verify_activation.py:_git_metadata:subprocess.run:1": [
+    "['git', 'rev-parse', '--short', 'HEAD']",
+    "a5d7ab6f3d1758d2d50d0e4a711050c72c28cf81fc86c61cbd152d03a0ca6e98"
+  ],
+  "scripts/verify_activation.py:_git_metadata:subprocess.run:2": [
+    "['git', 'status', '--porcelain']",
+    "20f69c91de04a07c48ea4fdaa8d32d0f8ae9875245630a6a95d7d672bed78da6"
+  ],
+  "scripts/verify_consolidated_claims.py:_check_git_tracked:subprocess.run:1": [
+    "['git', 'ls-files', '--error-unmatch', claim.target]",
+    "8f480e253facb2430cb3ae59bdc2882f40552705d753a50124e5ef35cf2243d6"
+  ],
+  "scripts/verify_consolidated_claims.py:_check_git_tracked:subprocess.run:2": [
+    "['git', 'check-ignore', claim.target]",
+    "461c179ef2c39c572f8b5f1a5f5f00fbe7cdea0edad182d094749ef9da15e4a3"
+  ],
+  "scripts/verify_disclosure_candidate.py:_inspect_commit_metadata:subprocess.run:1": [
+    "['git', '--no-replace-objects', 'show', '-s', '--format=%ae%x00%ce', oid]",
+    "7732a87296d26e7fda31ffd85f5f146f8852a3edad3307925d849b3545c8e410"
+  ],
+  "scripts/verify_disclosure_candidate.py:_inspect_git_identity:subprocess.run:1": [
+    "['git', 'config', '--get', 'user.email']",
+    "2e09910cb5269f452a67d221627a826d31c09f0ef1051c079b84092150ee4b39"
+  ],
+  "scripts/verify_disclosure_candidate.py:_is_ignored:subprocess.run:1": [
+    "['git', 'check-ignore', '--quiet', '--no-index', '--', relative_path]",
+    "2c7d2fdec00a27172a702e416807e28f6588100edd9c7910c56241a839f4e73e"
+  ],
+  "scripts/verify_disclosure_candidate.py:_load_commit_range:subprocess.run:1": [
+    "['git', '--no-replace-objects', 'rev-list', selected_range]",
+    "444071b47186c30cfbb81c903ac5f54ff2f4b9c2128a881cb533b0b1b22c4eab"
+  ],
+  "scripts/verify_disclosure_candidate.py:_load_push_ref_candidates:subprocess.run:1": [
+    "['git', '--no-replace-objects', 'diff-tree', '--root', '--diff-merges=first-parent', '--no-commit-id', '--name-only', '--diff-filter=ACMRT', '--ignore-submodules=none', '-r', '-z', oid]",
+    "9764cb228bff3436c607ba09ff1e59eb155ff6806f4296689c4ec26f880dd4e9"
+  ],
+  "scripts/verify_disclosure_candidate.py:_load_push_ref_commits:subprocess.run:1": [
+    "cmd",
+    "44a7e1487d67d249fdb4d3bb63059dff180370524a373e1197bb097b4622ce90"
+  ],
+  "scripts/verify_disclosure_candidate.py:_load_push_ref_commits:subprocess.run:2": [
+    "['git', '--no-replace-objects', 'rev-list', f'{metadata_base}..{local_oid}']",
+    "fc974dd4a0aefcd748f7ac0a99749d92463ca5fec6235d3f8258cf9c9f9fe8b2"
+  ],
+  "scripts/verify_disclosure_candidate.py:_load_staged_candidates:subprocess.run:1": [
+    "['git', '--no-replace-objects', 'diff', '--cached', '--name-only', '--diff-filter=ACMRT', '--ignore-submodules=none', '-z']",
+    "3a2e018daea59b47461965007ec4a8ac7c5fb04bf233b33b46275cfd1b21c1fd"
+  ],
+  "scripts/verify_disclosure_candidate.py:_read_candidate_bytes:subprocess.run:1": [
+    "['git', '--no-replace-objects', 'cat-file', 'blob', candidate.git_object]",
+    "ad02e74b16dce5e5ecb27c875df17f9836ef96fd3d9fdf4234380b2311ae4986"
+  ],
+  "scripts/verify_disclosure_candidate.py:_remote_main_oid:subprocess.run:1": [
+    "['git', '--no-replace-objects', 'rev-parse', '--verify', ref]",
+    "05a21cda8bceb95d7f14ce175c0ed89930dc86b1d20d98e99ddedee144698cf6"
+  ],
+  "src/commands/admin_baseline.py:_read_operator:subprocess.run:1": [
+    "['git', 'config', 'user.name']",
+    "6a566afede21d53fca7e543f32c99a95996cbbfd64c19202241e1cdf79ecf8fe"
+  ],
+  "src/commands/admin_s7_position.py:_read_operator:subprocess.run:1": [
+    "['git', 'config', 'user.name']",
+    "6a566afede21d53fca7e543f32c99a95996cbbfd64c19202241e1cdf79ecf8fe"
+  ],
+  "src/commands/auth.py:_run_azure_cli_login:subprocess.run:1": [
+    "command",
+    "8f90144fa956ad75718480972b131fd8d2d58b8dce57589fb93aee9f2ff05f92"
+  ],
+  "src/commands/confirm_stages/validation.py:read_confirming_author:subprocess.run:1": [
+    "['git', 'config', 'user.name']",
+    "6a566afede21d53fca7e543f32c99a95996cbbfd64c19202241e1cdf79ecf8fe"
+  ],
+  "src/commands/db.py:_get_destination_encryption_status:subprocess.run:1": [
+    "['powershell', '-NoProfile', '-Command', f\"$ErrorActionPreference='Stop'; $volume = Get-BitLockerVolume -MountPoint '{mount_point}'; [Console]::Out.Write($volume.ProtectionStatus)\"]",
+    "326233ff35a531b5a5d7771993a74ab7a27737687097a2d01644238686585e6a"
+  ],
+  "src/commands/edit.py:_default_editor_runner:subprocess.run:1": [
+    "command",
+    "8f90144fa956ad75718480972b131fd8d2d58b8dce57589fb93aee9f2ff05f92"
+  ],
+  "src/commands/edit.py:_default_editor_runner:subprocess.run:2": [
+    "['code', '--wait', str(path)]",
+    "9b6cda70012f2932decc1d9d9afeea485c200724de43bbdd93efa5c96798575d"
+  ],
+  "src/commands/investigate.py:_run_subprocess:subprocess.run:1": [
+    "command",
+    "271947710fb2fb85fd93a5e09c2a6e37c016473713d828371559c490110ef345"
+  ],
+  "src/commands/meeting_close.py:_open_html_artifact:subprocess.run:1": [
+    "['cmd', '/c', 'start', '', str(path)]",
+    "d48d40b5016ebd71554f1f9e5b2a83626d034eb77a7681baafa816bbf240dbe1"
+  ],
+  "src/core/feedback/salience_modeler.py:detect_current_author_alias:subprocess.run:1": [
+    "['git', 'config', 'user.email']",
+    "28db3a33c02bbdf98c0244e9c2792539c4b04b3585dce8eb95d0f75d0a5c5a6b"
+  ],
+  "src/core/gather_schedule_monitor.py:resolve_scheduled_process_principal:subprocess.run:1": [
+    "[str(whoami_path)]",
+    "ee9ba1fd9d0358e2da9b3492754f38829605e434b12ccd2506472a38fa81d334"
+  ],
+  "src/core/gather_schedule_monitor.py:resolve_scheduled_process_principal:subprocess.run:2": [
+    "['id', '-un']",
+    "90d81454bee39d7d57754ea2aaa423ca6bf5e631c0ca504b2a873d3b1d56dc75"
+  ],
+  "src/core/kb_changelog.py:_run_git:subprocess.run:1": [
+    "command",
+    "bba1f067530fa15d440908a8f7c7e53b6d342b47f18872d6bc05ec60b5661cb2"
+  ],
+  "src/m365/agency_bridge.py:_invoke_stdio_mcp_tool:subprocess.Popen:1": [
+    "command",
+    "ebf241bc54e103bc2a92a26915da515d8f15cd80009713d9323dc20af58cb7b4"
+  ]
+}
