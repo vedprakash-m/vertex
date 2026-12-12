@@ -516,7 +516,7 @@ def _validate_preserved_registry_replay(
     if not preserve_rows:
         return
     with tempfile.TemporaryDirectory(prefix="vertex-registry-preserve-") as temp_root:
-        candidate_path = Path(temp_root) / "channel_registry.sqlite3"
+        candidate_path = Path(temp_root) / RUNTIME_ARTIFACTS_BY_NAME["channel_registry"].filename
         _sqlite_backup(canonical_path, candidate_path)
         _apply_preserved_registry_rows(candidate_path, program_id, preserve_rows)
         _verify_preserved_registry_rows(candidate_path, preserve_rows)
@@ -946,7 +946,7 @@ def _migrate_program(
             None,
         )
         if legacy_channel is not None:
-            canonical_channel = runtime_dir / "channel_registry.sqlite3"
+            canonical_channel = runtime_dir / RUNTIME_ARTIFACTS_BY_NAME["channel_registry"].filename
             try:
                 disposition_reports["channel_registry"] = _registry_reconciliation_report(
                     legacy_channel,
