@@ -119,6 +119,45 @@ def test_unstructured_gather_quarantines_unusable_utc_source_times(
     assert all(value not in repr((signals, errors)) for value in ("native-private", "Private source body", "private@example.invalid"))
 
 
+def test_quarantine_error_includes_visible_record_count() -> None:
+    errors: list[IntegrationError] = []
+
+    _parse(
+        {
+            "id": "native-private",
+            "receivedDateTime": "2026-10-23T09:00:00",
+            "summary": "Private source body",
+        },
+        integration_error_sink=errors,
+    )
+
+    assert len(errors) == 1
+    assert errors[0].message.startswith("WorkIQ query: 1 inspected record occurrence(s) quarantined")
+
+
+def test_workiq_builder_reconciles_quarantine_count_after_plan_deduplication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plans = (
+        WorkIQQueryPlan(query_name="feedback_search:first", question="Find status"),
+        WorkIQQueryPlan(query_name="feedback_search:second", question="Find status"),
+    )
+    payloads = [
+        {"emails": [{"id": "private-first"}]},
+        {"emails": [{"id": "private-second"}, {"id": "private-third"}]},
+    ]
+
+    signals, errors = _structured_gather(monkeypatch, plans, payloads)
+
+    assert len(signals) == len(errors) == 1
+    diagnostic = signals[0]
+    assert diagnostic.metadata["quarantined_record_count"] == 3
+    assert diagnostic.metadata["error"].startswith(
+        "WorkIQ query: 3 inspected record occurrence(s) quarantined"
+    )
+    assert errors[0].message == diagnostic.metadata["error"]
+
+
 @pytest.mark.parametrize(("source_time", "expected"), [
     ("0001-01-01T14:00:00+14:00", datetime.min.replace(tzinfo=timezone.utc)),
     ("9999-12-31T09:59:59-14:00", datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)),

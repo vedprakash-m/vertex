@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 import logging
+import re
 from typing import Any
 
 from src.ai.safety.ai_trace_sanitizer import sanitize_ai_io
@@ -17,6 +18,10 @@ from src.m365.workiq_ask_support import (
 
 
 _WORKIQ_SIGNAL_TEXT_LIMIT = 500
+_WORKIQ_QUARANTINE_ERROR_RE = re.compile(
+    r"^(WorkIQ (?:query|structured discovery): )\d+"
+    r"( inspected record occurrence\(s\) quarantined for (.+)\.)$"
+)
 logger = logging.getLogger(__name__)
 
 
@@ -47,6 +52,10 @@ def dedupe_workiq_signals(signals: tuple[Signal, ...]) -> tuple[Signal, ...]:
             signal.id if signal.source == "system"
             else str(raw_message_id) if isinstance(raw_message_id, str) else None
         )
+        if isinstance(metadata, dict) and metadata.get("quarantined") is True:
+            quarantine_reason = workiq_quarantine_reason(metadata.get("error"))
+            if quarantine_reason is not None:
+                message_id_for_key = f"quarantine:{quarantine_reason}"
         key = (signal.source, message_id_for_key, signal.workstream_id)
         if key in seen:
             existing_index = seen[key]
@@ -66,17 +75,47 @@ def dedupe_workiq_signals(signals: tuple[Signal, ...]) -> tuple[Signal, ...]:
                     and isinstance(incoming_count, int)
                     and not isinstance(incoming_count, bool)
                 ):
+                    aggregate_count = existing_count + incoming_count
+                    aggregate_error = workiq_quarantine_error(
+                        existing_metadata.get("error"),
+                        count=aggregate_count,
+                    )
+                    aggregate_metadata = {
+                        **existing_metadata,
+                        **metadata,
+                        "quarantined_record_count": aggregate_count,
+                    }
+                    if aggregate_error is not None:
+                        aggregate_metadata["error"] = aggregate_error
                     deduped[existing_index] = replace(
                         existing,
-                        metadata={
-                            **existing_metadata,
-                            "quarantined_record_count": existing_count + incoming_count,
-                        },
+                        text=(
+                            f"workiq integration failed: {aggregate_error}"
+                            if aggregate_error is not None
+                            else existing.text
+                        ),
+                        metadata=aggregate_metadata,
                     )
             continue
         seen[key] = len(deduped)
         deduped.append(signal)
     return tuple(deduped)
+
+
+def workiq_quarantine_reason(error: object) -> str | None:
+    if not isinstance(error, str):
+        return None
+    match = _WORKIQ_QUARANTINE_ERROR_RE.fullmatch(error.strip())
+    return match.group(3) if match is not None else None
+
+
+def workiq_quarantine_error(error: object, *, count: int) -> str | None:
+    if not isinstance(error, str):
+        return None
+    match = _WORKIQ_QUARANTINE_ERROR_RE.fullmatch(error.strip())
+    if match is None:
+        return None
+    return f"{match.group(1)}{count}{match.group(2)}"
 
 
 def apply_structured_workiq_discovery(
