@@ -231,6 +231,7 @@ def _invoke_isolated(
     args: list[str],
     *,
     program_root: Path,
+    expect_changed: bool = True,
 ) -> object:
     before = _snapshot(program_root)
     result = runner.invoke(cli.app, ["magazine", *args])
@@ -241,7 +242,15 @@ def _invoke_isolated(
         if before.get(path) != after.get(path)
     }
     assert result.exit_code == 0, result.output
-    assert changed
+    lease_paths = {
+        Path("ledger/workspace_lease.sqlite3"),
+        Path("ledger.capture.lock"),
+    }
+    domain_changed = changed - lease_paths
+    assert bool(domain_changed) is expect_changed, (
+        f"Unexpected file mutation state for magazine {' '.join(args)}: "
+        f"{sorted(path.as_posix() for path in domain_changed)}"
+    )
     assert all(
         (path.parts and path.parts[0] == "magazine")
         or path.as_posix() == "ledger/workspace_lease.sqlite3"
@@ -549,6 +558,7 @@ def test_program_b_full_real_cli_is_second_program_and_path_isolated(
     _invoke_isolated(
         ["render", *base, "--issue", "1"],
         program_root=program_root,
+        expect_changed=False,
     )
     draft = readback("program-b-draft.json", "2.0", published=False)
     _invoke_isolated(
