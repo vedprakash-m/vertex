@@ -15,6 +15,10 @@ _JSON_CODE_BLOCK_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.IGNORECASE | re.
 _TERMINAL_ESCAPE_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
 _TRANSIENT_WORKIQ_ID_RE = re.compile(r"^turn\d+(?:search|result)\d+$", re.IGNORECASE)
 _DEFAULT_MAIL_WEB_HOSTS = frozenset({"outlook.office.com", "outlook.office365.com", "outlook.live.com"})
+_SOURCE_TIME_PROMPT = (
+    "For every source timestamp, use ISO 8601 with an explicit UTC offset or Z. "
+    "Never assume a timezone; omit the timestamp if it is unavailable or ambiguous. "
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +73,7 @@ def build_structured_discovery_question(request: DiscoveryRequest) -> str:
         "Return JSON only, no markdown, using this schema: "
         '{"emails":[{"id":"","conversationId":"","threadId":"","subject":"","from":"",'
         '"receivedDateTime":"","webUrl":"","bodyPreview":""}]}. '
+        f"{_SOURCE_TIME_PROMPT}"
         f"Return up to {request.limit} results. "
         'If there are no related emails, return {"emails":[]}.'
     )
@@ -345,6 +350,7 @@ def build_mail_search_question(*, query: str, limit: int, cursor: str | None = N
         "identifier you can surface: the message web link, the conversation/thread id, or the Outlook permalink. "
         "Prefer returning JSON only, with no markdown or commentary, using this schema: "
         '{"emails":[{"id":"","messageId":"","emailId":"","subject":"","title":"","from":{"emailAddress":{"address":"","name":""}},"sender":"","toRecipients":[{"emailAddress":{"address":"","name":""}}],"receivedDateTime":"","sentDateTime":"","webUrl":"","url":"","link":"","bodyPreview":"","preview":"","snippet":"","threadId":"","conversationId":""}],"next_cursor":null}. '
+        f"{_SOURCE_TIME_PROMPT}"
         f"Return up to {limit} results.{cursor_hint} "
         "If you cannot produce JSON, answer in plain text and list each subject together with its web link on the same line. "
         'If there are no related messages, return {"emails":[],"next_cursor":null}.'
@@ -362,6 +368,7 @@ def build_calendar_search_question(*, query: str, limit: int, cursor: str | None
         "recurring series id. "
         "Prefer returning JSON only, with no markdown or commentary, using this schema: "
         '{"events":[{"id":"","eventId":"","subject":"","title":"","organizer":{"emailAddress":{"address":"","name":""}},"start":{"dateTime":""},"end":{"dateTime":""},"location":{"displayName":""},"webUrl":"","url":"","link":"","joinWebUrl":"","meetingId":"","seriesMasterId":"","isRecurring":false,"recurrence":null,"type":"","attendees":[{"emailAddress":{"address":"","name":""}}],"onlineMeeting":{"id":"","joinUrl":""}}],"next_cursor":null}. '
+        f"{_SOURCE_TIME_PROMPT}"
         f"Return up to {limit} results.{cursor_hint} "
         "If you cannot produce JSON, answer in plain text and list each meeting title together with its Teams/calendar link on the same line. "
         'If there are no related meetings, return {"events":[],"next_cursor":null}.'
@@ -386,6 +393,7 @@ def build_teams_search_question(
         "link or identifier you can surface: the Teams message web link, the thread/conversation id, or the meeting id. "
         "Prefer returning JSON only, with no markdown or commentary, using this schema: "
         '{"messages":[{"id":"","messageId":"","channel":"","teamChannel":"","from":{"user":{"displayName":"","id":""}},"sender":"","createdDateTime":"","timestamp":"","webUrl":"","url":"","link":"","body":{"content":"","plainTextContent":""},"bodyPreview":"","preview":"","snippet":"","threadId":"","conversationId":"","meetingId":"","title":"","subject":""}],"next_cursor":null}. '
+        f"{_SOURCE_TIME_PROMPT}"
         f"Return up to {limit} results.{since_hint}{cursor_hint} "
         "If you cannot produce JSON, answer in plain text and list each channel or chat name together with its Teams link on the same line. "
         'If there are no related conversations, return {"messages":[],"next_cursor":null}.'
