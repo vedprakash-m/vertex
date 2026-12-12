@@ -1274,6 +1274,7 @@ def test_lane_read_commands_validate_and_record_progress(
         magazine_intake.PROGRAMS_ROOT,
     )
     monkeypatch.setenv("VERTEX_MAGAZINE_LANE", "1")
+    magazine_intake.intake_import("acme", "acme_wins")
     with pytest.raises(typer.BadParameter, match="Unsupported"):
         magazine_reads.read_command(
             "acme",
