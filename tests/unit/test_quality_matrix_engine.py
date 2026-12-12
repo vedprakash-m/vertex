@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -13,8 +15,9 @@ from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_rendering import TelemetryObservation
 from src.core.models import Revision, RiskLevel, WorkItem
 from src.core.quality_matrix_engine import build_quality_matrix, validate_slice_contracts
-from src.core.slice_contract_loader import SliceDecisionSource, SliceDecisionSourceSelector, SliceFilterDefinition, SlicePredicateDefinition
+from src.core.slice_contract_loader import SliceContract, SliceDecisionSource, SliceDecisionSourceSelector, SliceFilterDefinition, SlicePredicateDefinition
 from src.core.remediation_engine import build_remediation_report
+from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
 from tests.support.slice_contract_fixtures import build_test_ado_source_contract, build_test_slice_contract
 
 
@@ -79,6 +82,76 @@ def test_build_quality_matrix_marks_missing_fields_as_under_specified(repo_root:
     if "target_date" in performance.missing_fields:
         assert performance.missing_fields["target_date"] == (910001,)
     assert "stale_input_block" in performance.failing_conditions or "assignment_empty" in performance.failing_conditions
+
+
+@pytest.mark.parametrize("terminal_state", sorted(TERMINAL_WORK_ITEM_STATES))
+def test_build_quality_matrix_retains_terminal_items_without_active_quality_enforcement(
+    terminal_state: str,
+) -> None:
+    as_of = datetime(2026, 5, 7, 18, 0, tzinfo=timezone.utc)
+    terminal_item = replace(
+        _exd_performance_item(as_of),
+        state=terminal_state.title(),
+        assigned_to="",
+        target_date=None,
+        custom_fields={"changed_date": (as_of - timedelta(days=30)).isoformat()},
+        revisions=(),
+    )
+    contract = build_test_slice_contract(
+        ado=build_test_ado_source_contract(
+            saved_queries=(),
+            explicit_work_item_ids=(terminal_item.id,),
+            required_fields=("assigned_to", "target_date"),
+        ),
+    )
+    bundle = _quality_matrix_bundle(contract)
+
+    matrix = build_quality_matrix(
+        bundle=bundle,
+        issue_number=1,
+        generated_at=as_of,
+        current_items=(terminal_item,),
+        previous_issue_number=None,
+    )
+
+    row = matrix.slices[0]
+    assert row.assigned_item_ids == (terminal_item.id,)
+    assert row.missing_fields == {}
+    assert row.stale_item_ids == ()
+    assert row.quality_state == "healthy"
+
+
+def test_build_quality_matrix_still_enforces_active_item_quality() -> None:
+    as_of = datetime(2026, 5, 7, 18, 0, tzinfo=timezone.utc)
+    active_item = replace(
+        _exd_performance_item(as_of),
+        target_date=None,
+        custom_fields={"changed_date": (as_of - timedelta(days=30)).isoformat()},
+        revisions=(),
+    )
+    contract = build_test_slice_contract(
+        ado=build_test_ado_source_contract(
+            saved_queries=(),
+            explicit_work_item_ids=(active_item.id,),
+            required_fields=("target_date",),
+        ),
+        warn_days=5,
+        block_days=14,
+    )
+    bundle = _quality_matrix_bundle(contract)
+
+    matrix = build_quality_matrix(
+        bundle=bundle,
+        issue_number=1,
+        generated_at=as_of,
+        current_items=(active_item,),
+        previous_issue_number=None,
+    )
+
+    row = matrix.slices[0]
+    assert row.missing_fields == {"target_date": (active_item.id,)}
+    assert row.stale_item_ids == (active_item.id,)
+    assert row.quality_state == "under_specified"
 
 
 @pytest.mark.operator
@@ -557,6 +630,22 @@ def _copy_reports(repo_root: Path, tmp_path: Path) -> Path:
     reports_root = tmp_path / "reports"
     shutil.copytree(repo_root / "reports" / "schemas", reports_root / "schemas")
     return reports_root
+
+
+def _quality_matrix_bundle(contract: SliceContract) -> SimpleNamespace:
+    return SimpleNamespace(
+        slice_contracts=(contract,),
+        config=SimpleNamespace(
+            edition=SimpleNamespace(name="demo"),
+            scorecards=(
+                SimpleNamespace(
+                    name=contract.scorecard_name,
+                    dimensions=(SimpleNamespace(name=contract.title, ado_filter=""),),
+                ),
+            ),
+            kusto=SimpleNamespace(queries=()),
+        ),
+    )
 
 
 def _exd_performance_item(
