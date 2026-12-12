@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-12
+
+| Feature | Change |
+|---|---|
+| Human-run SharePoint editorial newsletter lane | Add configuration-bound fidelity models and deterministic rendering; source-safe lint and preview mode; contained IDs and ingress; v2 intent/observation receipts with pin epochs, legacy compatibility and readiness; guarded operator-run save/read scripts; changed-only owner `.eml` packets and transient reply records; issue status, next action and magazine doctor hygiene; analytics accounting and retention. Human-only approval, publish and send remain separate. CLI additions that depend on the pending NE lane are intentionally not claimed here. Live SharePoint and audience qualification is pending. |
+
+Modified files: `.github/copilot-instructions.md`, `governance/decisions/0025-newsletter-intents-and-human-only-operations.md`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`, `src/core/magazine/`, `src/commands/doctor_checks/magazine_checks.py`, `scripts/compare_magazine_fidelity.py` and `tests/` magazine fixtures and suites. Tests: `tests/unit/test_magazine_*.py`, `tests/golden/test_magazine_renderer_golden.py`, `tests/contracts/test_magazine_*.py` and the synthetic magazine fixtures. Live qualification: pending.
+
 | Feature | Change |
 |---|---|
 | Changed-code coverage release floor | Set the changed-code statement floor to 93.0 for release v33 per Owner decision 2026-12-09; the whole-source 95.0 statement target remains unchanged. |
