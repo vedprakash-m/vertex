@@ -128,6 +128,57 @@ def test_probe_parses_available_mcp_servers() -> None:
     assert caps.server_tools == {}
 
 
+def test_probe_inventory_timeout_defers_to_bounded_workiq_route() -> None:
+    inventory_calls: list[list[str]] = []
+    route_calls: list[float | None] = []
+
+    def _runner(command, **kwargs):
+        if command == ["agency", "--version"]:
+            return _completed_process(*command, stdout="agency 1.2.3")
+        inventory_calls.append(command)
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    bridge = AgencyBridge(runner=_runner, clock=lambda: 100.0)
+    bridge.invoke_mcp_tool = lambda server, tool, args, timeout_seconds=None: (  # type: ignore[method-assign]
+        route_calls.append(timeout_seconds) or {"response": "route available"}
+    )
+    bridge.inspect_workiq = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        _ for _ in ()
+    ).throw(AssertionError("CLI fallback should not run"))
+
+    caps = bridge.probe()
+    result = bridge.ask_workiq(
+        "find Acme updates",
+        timeout_seconds=30,
+        allow_cli_fallback=False,
+    )
+
+    assert caps.available is True
+    assert caps.has_workiq is True
+    assert result == {"response": "route available"}
+    assert route_calls == [20.0]
+    assert inventory_calls == [["agency", "mcp", "list"]]
+
+
+def test_probe_inventory_failure_does_not_imply_workiq_route() -> None:
+    def _runner(command, **kwargs):
+        del kwargs
+        if command == ["agency", "--version"]:
+            return _completed_process(*command, stdout="agency 1.2.3")
+        return _completed_process(*command, returncode=2, stderr="inventory failed")
+
+    bridge = AgencyBridge(runner=_runner)
+    bridge.invoke_mcp_tool = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        _ for _ in ()
+    ).throw(AssertionError("definitive inventory failure must not trigger a route probe"))
+
+    caps = bridge.probe()
+
+    assert caps.available is True
+    assert caps.has_workiq is False
+    assert bridge.ask_workiq("status?", allow_cli_fallback=False) is None
+
+
 def test_probe_parses_predefined_server_inventory_with_suffixes_and_chatter() -> None:
     def _runner(command, **kwargs):
         del kwargs
