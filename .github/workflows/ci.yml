@@ -324,6 +324,37 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  magazine-lane-skeleton:
+    name: Magazine lane skeleton (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-vertex
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify magazine skeleton reachability and isolation
+        shell: bash
+        run: |
+          node --version
+          python -m pytest -q -n 0 tests/e2e \
+            --junitxml="$RUNNER_TEMP/magazine-lane-skeleton-${RUNNER_OS}.xml"
+      - name: Upload magazine skeleton evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: magazine-lane-skeleton-${{ runner.os }}
+          path: ${{ runner.temp }}/magazine-lane-skeleton-${{ runner.os }}.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   vertex-required:
     if: always()
     runs-on: ubuntu-latest
@@ -333,6 +364,7 @@ jobs:
       - functional
       - fresh-clone-smoke
       - windows-smoke
+      - magazine-lane-skeleton
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -351,6 +383,37 @@ jobs:
         with:
           name: windows-smoke
           path: ${{ runner.temp }}/vertex-evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: magazine-lane-skeleton-*
+          path: ${{ runner.temp }}/vertex-evidence
+          merge-multiple: true
+      - name: Validate magazine skeleton evidence
+        run: |
+          python - "${{ runner.temp }}/vertex-evidence" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          paths = [
+              root / "magazine-lane-skeleton-Linux.xml",
+              root / "magazine-lane-skeleton-Windows.xml",
+          ]
+          for path in paths:
+              cases = list(ET.parse(path).getroot().iter("testcase"))
+              failures = [
+                  case
+                  for case in cases
+                  if case.find("failure") is not None
+                  or case.find("error") is not None
+              ]
+              if not cases or failures:
+                  raise SystemExit(f"Magazine skeleton evidence failed: {path}")
+              if any(case.find("skipped") is not None for case in cases):
+                  raise SystemExit(f"Magazine skeleton evidence contains skips: {path}")
+          print("Magazine skeleton evidence: 2/2 platforms passed without skips")
+          PY
       - name: Require successful child jobs
         env:
           RESULTS: ${{ toJson(needs) }}
