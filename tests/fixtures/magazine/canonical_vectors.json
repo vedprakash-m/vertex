@@ -1,0 +1,41 @@
+{
+  "vectors": [
+    {
+      "name": "unicode_nested_object",
+      "value": {
+        "schema_version": "3.0",
+        "read_id": "read-1",
+        "purpose": "check",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T00:00:00Z",
+        "runner": "agent",
+        "calls": [
+          {
+            "url_key": "item",
+            "outcome": "ok",
+            "code": null
+          }
+        ],
+        "count": 2,
+        "label": "Caf\u00e9"
+      },
+      "sha256": "88cc2014582886c2a37ce32fad79adfe6493475c98dcbd14a765c7b86173db0c"
+    },
+    {
+      "name": "supplementary_and_bmp_keys",
+      "value": {
+        "\ud800\udc00": 1,
+        "\ue000": 2
+      },
+      "sha256": "4045c21a23c8ae8f8d9add81f54bd506bee65885099876fb4afb378b1f2c3516"
+    },
+    {
+      "name": "integer_index_keys",
+      "value": {
+        "2": "two",
+        "10": "ten"
+      },
+      "sha256": "b71e124675fc80e7314688bffdb68e83515851fb51474125db9a0c4c8aca3808"
+    }
+  ]
+}

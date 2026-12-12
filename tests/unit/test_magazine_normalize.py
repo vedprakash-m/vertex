@@ -653,7 +653,7 @@ def test_project_expected_reads_payload_json_or_expected_json() -> None:
     assert projection.title == "Synthetic wins"
 
 
-def test_read_template_is_read_only_and_has_the_frozen_download_shape(
+def test_read_template_is_read_only_and_has_the_v3_summary_shape(
     tmp_path: Path,
 ) -> None:
     del tmp_path
@@ -663,25 +663,25 @@ def test_read_template_is_read_only_and_has_the_frozen_download_shape(
         / "core"
         / "magazine"
         / "templates"
-        / "read.js"
+        / "read_core.js"
     ).read_text(encoding="utf-8")
 
     for field in (
         "schema_version",
-        "observation_id",
+        "read_id",
+        "purpose",
+        "pin_epoch",
         "observed_at",
+        "runner",
+        "calls",
         "page",
-        "page_version",
-        "has_newer_draft",
-        "publication",
-        "checkout",
-        "payload",
-        "analytics",
+        "signed_in",
+        "hashes",
+        "summary_digest",
     ):
         assert field in template
     assert "LayoutWebpartsContent" in template
-    assert "layout:" in template
-    assert "fetch(" in template
+    assert "fetch(" not in template
     assert "method: 'POST'" not in template
     assert 'method: "POST"' not in template
 

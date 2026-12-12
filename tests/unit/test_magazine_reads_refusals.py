@@ -1,0 +1,1803 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from types import SimpleNamespace
+
+from src.core.magazine import approval
+from src.commands import magazine_reads
+from src.core.magazine import reads
+from src.core.magazine.models import PageIdentity
+from src.core.magazine.reads import (
+    ReadPlan,
+    ReadRequest,
+    ReadSummary,
+    load_read_plan,
+    load_read_summary,
+    record_read_summary,
+    record_save_observation,
+    resolve_read_plan,
+    write_read_program,
+)
+from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.receipts import (
+    IntentOperation,
+    SaveIntent,
+    load_intents,
+    load_receipts,
+    record_intent,
+)
+
+
+FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
+NOW = datetime(2026, 12, 12, 22, tzinfo=timezone.utc)
+
+
+def _programs(tmp_path: Path, *, intake: bool = False) -> Path:
+    programs = tmp_path / "programs"
+    target = programs / "acme" / "magazine" / "editions" / "acme_wins"
+    target.mkdir(parents=True)
+    config = yaml.safe_load(
+        (
+            FIXTURE_ROOT
+            / "acme"
+            / "magazine"
+            / "editions"
+            / "acme_wins"
+            / "edition.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    if intake:
+        config["intake"] = {
+            "list_id": "00000000-0000-0000-0000-000000000002",
+        }
+    (target / "edition.yaml").write_text(
+        yaml.safe_dump(config, sort_keys=False),
+        encoding="utf-8",
+    )
+    return programs
+
+
+def _pin_request() -> ReadRequest:
+    return ReadRequest(
+        "acme",
+        "acme_wins",
+        1,
+        "pin",
+        "https://acme.invalid/teams/example/SitePages/Example.aspx",
+    )
+
+
+def _plan() -> ReadPlan:
+    return ReadPlan(
+        read_id="read-1",
+        purpose="check",
+        pin_epoch=1,
+        issued_at=NOW,
+        expires_at=NOW + timedelta(hours=4),
+        runner="agent",
+        urls=(("item", "https://acme.invalid/item"),),
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        target={
+            "site": "https://acme.invalid/teams/example",
+            "list_id": "list",
+            "item_id": "42",
+            "file_name": "Example.aspx",
+            "page_url": (
+                "https://acme.invalid/teams/example/SitePages/Example.aspx"
+            ),
+        },
+        root_relative=("issues", "issue_001", "browser", "read-1"),
+    )
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+
+
+def _summary(plan: ReadPlan) -> dict[str, object]:
+    hashes = {
+        key: hashlib.sha256(key.encode()).hexdigest()
+        for key in ("title", "topic", "banner", "description", "canvas", "layout")
+    }
+    payload: dict[str, object] = {
+        "schema_version": "3.0",
+        "read_id": plan.read_id,
+        "purpose": plan.purpose,
+        "pin_epoch": plan.pin_epoch,
+        "observed_at": "2026-12-12T22:01:00Z",
+        "runner": plan.runner,
+        "calls": [{"url_key": "item", "outcome": "ok", "code": None}],
+        "page": dict(plan.target),
+        "version": "7.1",
+        "versions": [{"version": "7.1", "created": None}],
+        "latest_published_version": "7.0",
+        "published_at": "2026-12-12T21:00:00Z",
+        "promoted_state": 0,
+        "moderation": 0,
+        "checkout_user_id": None,
+        "signed_in": {
+            "id": "17",
+            "login": "i:0#.f|membership|account_a@example.com",
+            "email": "account_a@example.com",
+        },
+        "hashes": hashes,
+    }
+    payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("read_request", "now", "message"),
+    [
+        (
+            ReadRequest("acme", "acme_wins", 1, "unknown"),  # type: ignore[arg-type]
+            NOW,
+            "purpose",
+        ),
+        (_pin_request(), datetime(2026, 12, 12), "UTC offset"),
+        (
+            replace(_pin_request(), issue=None),
+            NOW,
+            "issue is required",
+        ),
+        (
+            ReadRequest("acme", "acme_wins", 1, "intake-index"),
+            NOW,
+            "omitted",
+        ),
+        (
+            replace(_pin_request(), page_url=None),
+            NOW,
+            "page URL",
+        ),
+    ],
+)
+def test_read_plan_refuses_invalid_request_shapes(
+    tmp_path: Path,
+    read_request: ReadRequest,
+    now: datetime,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        resolve_read_plan(read_request, programs_root=_programs(tmp_path), now=now)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda config: config.pop("sharepoint"),
+        lambda config: config["sharepoint"].__setitem__("site", "http://bad.invalid"),
+        lambda config: config["sharepoint"].__setitem__(
+            "page_read_runner", "browser"
+        ),
+    ],
+)
+def test_read_plan_refuses_invalid_sharepoint_config(
+    tmp_path: Path,
+    change,
+) -> None:
+    programs = _programs(tmp_path)
+    path = (
+        programs / "acme" / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    )
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(config)
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        resolve_read_plan(_pin_request(), programs_root=programs, now=NOW)
+
+
+def test_intake_plans_validate_config_and_item_count(tmp_path: Path) -> None:
+    programs = _programs(tmp_path, intake=True)
+    index = resolve_read_plan(
+        ReadRequest("acme", "acme_wins", None, "intake-index"),
+        programs_root=programs,
+        now=NOW,
+    )
+    assert index.runner == "agent"
+    assert [key for key, _url in index.urls] == ["intake-index", "current-user"]
+    content = resolve_read_plan(
+        ReadRequest(
+            "acme",
+            "acme_wins",
+            None,
+            "intake-content",
+            item_ids=("1", "2"),
+        ),
+        programs_root=programs,
+        now=NOW,
+    )
+    assert len(content.urls) == 2
+    with pytest.raises(ValueError, match="1 to 15"):
+        resolve_read_plan(
+            ReadRequest("acme", "acme_wins", None, "intake-content"),
+            programs_root=programs,
+            now=NOW,
+        )
+
+
+def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
+    programs = _programs(tmp_path)
+    issue = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    issue.mkdir(parents=True)
+    request = ReadRequest("acme", "acme_wins", 1, "check")
+    with pytest.raises(ValueError, match="matching page pin"):
+        resolve_read_plan(request, programs_root=programs, now=NOW)
+    page = {
+        "site": "https://acme.invalid/teams/example",
+        "list_id": "list",
+        "item_id": "42",
+        "file_name": "Example.aspx",
+    }
+    (issue / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "record_type": "observation",
+                "kind": "pin",
+                "result": "match",
+                "pin_epoch": 4,
+                "page": page,
+            }
+        ) + "\n",
+        encoding="utf-8",
+    )
+    check = resolve_read_plan(request, programs_root=programs, now=NOW)
+    metrics = resolve_read_plan(
+        replace(request, purpose="metrics"),
+        programs_root=programs,
+        now=NOW,
+    )
+    assert check.pin_epoch == 4
+    assert check.target["page_url"].endswith("/SitePages/Example.aspx")
+    assert [key for key, _url in metrics.urls] == [
+        "analytics-lifetime",
+        "analytics-daily",
+    ]
+
+
+def test_write_program_refuses_escape_and_missing_template_markers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = _programs(tmp_path)
+    plan = resolve_read_plan(_pin_request(), programs_root=programs, now=NOW)
+    with pytest.raises(ValueError, match="escapes"):
+        write_read_program(
+            replace(plan, root_relative=("..", "outside")),
+            programs_root=programs,
+        )
+    original = Path.read_text
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda self, *args, **kwargs: (
+            "no markers" if self.name == "read_console.js"
+            else original(self, *args, **kwargs)
+        ),
+    )
+    with pytest.raises(ValueError, match="missing required marker"):
+        write_read_program(plan, programs_root=programs)
+
+
+def test_load_plan_refuses_each_malformed_shape(tmp_path: Path) -> None:
+    programs = _programs(tmp_path)
+    plan = resolve_read_plan(_pin_request(), programs_root=programs, now=NOW)
+    path, _wrapper = write_read_program(plan, programs_root=programs)
+    original = json.loads(path.read_text(encoding="utf-8"))
+    invalid = [
+        b"{",
+        json.dumps({**original, "schema_version": "2.0"}).encode(),
+        json.dumps({**original, "urls": [{}]}).encode(),
+        json.dumps({**original, "purpose": "unknown"}).encode(),
+        json.dumps({**original, "runner": "browser"}).encode(),
+        json.dumps({**original, "pin_epoch": True}).encode(),
+    ]
+    for raw in invalid:
+        path.write_bytes(raw)
+        with pytest.raises(ValueError):
+            load_read_plan(path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema_version", "2.0"),
+        ("purpose", "publish"),
+        ("pin_epoch", 2),
+        ("runner", "console"),
+        ("calls", "bad"),
+        ("summary_digest", None),
+    ],
+)
+def test_summary_refuses_base_binding_errors(field: str, value: object) -> None:
+    plan = _plan()
+    payload = _summary(plan)
+    payload[field] = value
+    with pytest.raises(ValueError):
+        load_read_summary(plan, payload)
+
+
+def test_summary_refuses_failed_page_calls_before_digest() -> None:
+    plan = _plan()
+    payload = _summary(plan)
+    payload["calls"] = [
+        {
+            "url_key": "item",
+            "outcome": "provider_error",
+            "code": "permission_denied",
+        }
+    ]
+    with pytest.raises(ValueError, match="READ INCOMPLETE"):
+        load_read_summary(plan, payload)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("hashes", {}),
+        ("versions", list(range(21))),
+        ("signed_in", {}),
+    ],
+)
+def test_summary_refuses_invalid_page_fields(field: str, value: object) -> None:
+    plan = _plan()
+    payload = _summary(plan)
+    payload[field] = value
+    payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
+    with pytest.raises(ValueError):
+        load_read_summary(plan, payload)
+
+
+def test_summary_refuses_future_observation() -> None:
+    plan = replace(
+        _plan(),
+        issued_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    payload = _summary(plan)
+    payload["observed_at"] = (
+        datetime.now(timezone.utc) + timedelta(minutes=5)
+    ).isoformat().replace("+00:00", "Z")
+    payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
+    with pytest.raises(ValueError, match="future"):
+        load_read_summary(plan, payload)
+
+
+def test_purpose_schema_validation_and_canonical_values() -> None:
+    plan = replace(_plan(), purpose="metrics")
+    metrics = ReadSummary(
+        plan.read_id,
+        plan.purpose,
+        plan.pin_epoch,
+        plan.issued_at,
+        plan.runner,
+        (),
+        {"page": {}, "lifetime": [], "daily": {}},
+        "",
+    )
+    with pytest.raises(ValueError, match="lifetime"):
+        reads._validate_purpose_fields(metrics)
+    with pytest.raises(ValueError, match="integers"):
+        reads._canonical_json({"value": 1.5})
+    with pytest.raises(ValueError, match="keys"):
+        reads._canonical_json({1: "value"})  # type: ignore[dict-item]
+    with pytest.raises(ValueError, match="unsupported"):
+        reads._canonical_json(object())
+
+
+def test_recording_reconciles_page_check_publish_and_metrics(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    check_summary = load_read_summary(plan, _summary(plan))
+    pin_plan = replace(plan, read_id="read-pin", purpose="pin")
+    pin_summary = load_read_summary(pin_plan, _summary(pin_plan))
+    pin_path = record_read_summary(
+        pin_plan,
+        pin_summary,
+        edition_root=tmp_path,
+    )
+    assert json.loads(pin_path.read_text(encoding="utf-8"))["result"] == "match"
+
+    receipts = tmp_path / "issues" / "issue_001" / "receipts.jsonl"
+    draft = {
+        "record_type": "observation",
+        "kind": "draft",
+        "outcome": "match",
+        "field_hashes": dict(check_summary.fields["hashes"]),  # type: ignore[arg-type]
+    }
+    with receipts.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(draft) + "\n")
+    checked = record_read_summary(plan, check_summary, edition_root=tmp_path)
+    assert "field_hashes" in checked.read_text(encoding="utf-8")
+
+    publish_payload = _summary(plan)
+    publish_payload["purpose"] = "publish"
+    publish_payload["version"] = "8.0"
+    publish_payload["latest_published_version"] = "8.0"
+    publish_payload["summary_digest"] = hashlib.sha256(_canonical(
+        {key: value for key, value in publish_payload.items() if key != "summary_digest"}
+    )).hexdigest()
+    publish_plan = replace(plan, read_id="read-publish", purpose="publish")
+    publish_payload["read_id"] = publish_plan.read_id
+    publish_payload["summary_digest"] = hashlib.sha256(_canonical(
+        {key: value for key, value in publish_payload.items() if key != "summary_digest"}
+    )).hexdigest()
+    publish = load_read_summary(publish_plan, publish_payload)
+    publish_binding = {
+        "render_digest": "a" * 64,
+        "archive_digest": "b" * 64,
+        "page": dict(publish_plan.target),
+        "page_version": "7.1",
+        "approved_at": "2026-12-12T21:59:00Z",
+    }
+    stale_binding = dict(publish_binding)
+    stale_binding["approved_at"] = "2026-12-12T22:02:00Z"
+    with pytest.raises(ValueError, match="approval"):
+        record_read_summary(
+            publish_plan,
+            publish,
+            edition_root=tmp_path,
+            publish_binding=stale_binding,
+        )
+    wrong_version = dict(publish_binding)
+    wrong_version["page_version"] = "6.1"
+    with pytest.raises(ValueError, match="version"):
+        record_read_summary(
+            publish_plan,
+            publish,
+            edition_root=tmp_path,
+            publish_binding=wrong_version,
+        )
+    publish_record_path = record_read_summary(
+        publish_plan,
+        publish,
+        edition_root=tmp_path,
+        publish_binding=publish_binding,
+    )
+    publish_record = json.loads(
+        publish_record_path.read_text(encoding="utf-8").splitlines()[-1]
+    )
+    assert publish_record["render_digest"] == "a" * 64
+    assert publish_record["archive_digest"] == "b" * 64
+
+    metric_plan = replace(plan, read_id="read-metrics", purpose="metrics")
+    metric_summary = ReadSummary(
+        metric_plan.read_id,
+        metric_plan.purpose,
+        metric_plan.pin_epoch,
+        metric_plan.issued_at,
+        metric_plan.runner,
+        (),
+        {
+            "page": dict(plan.target),
+            "lifetime": {"views": 1, "unique_viewers": 1, "complete": True},
+            "daily": [
+                {
+                    "date": "2026-12-12",
+                    "views": 2,
+                    "unique_viewers": 1,
+                    "complete": False,
+                },
+                {"date": "bad"},
+            ],
+            "window_aggregates": None,
+        },
+        "",
+    )
+    metrics = record_read_summary(
+        metric_plan,
+        metric_summary,
+        edition_root=tmp_path,
+    )
+    assert len(metrics.read_text(encoding="utf-8").splitlines()) == 2
+    with pytest.raises(ValueError, match="verified publish"):
+        record_read_summary(
+            replace(metric_plan, pin_epoch=metric_plan.pin_epoch + 1),
+            replace(metric_summary, pin_epoch=metric_plan.pin_epoch + 1),
+            edition_root=tmp_path,
+        )
+
+
+def test_recording_refuses_invalid_roots_and_unverified_metrics(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    summary = load_read_summary(plan, _summary(plan))
+    with pytest.raises(ValueError, match="intake reads"):
+        record_read_summary(
+            replace(plan, purpose="intake-index"),
+            summary,
+            edition_root=tmp_path,
+        )
+    with pytest.raises(ValueError, match="missing its issue"):
+        record_read_summary(
+            replace(plan, issue=None),
+            summary,
+            edition_root=tmp_path,
+        )
+    metrics = ReadSummary(
+        plan.read_id,
+        "metrics",
+        plan.pin_epoch,
+        plan.issued_at,
+        plan.runner,
+        (),
+        {"lifetime": None, "daily": None},
+        "",
+    )
+    with pytest.raises(ValueError, match="verified publish"):
+        record_read_summary(
+            replace(plan, purpose="metrics"),
+            metrics,
+            edition_root=tmp_path,
+        )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda value: value.__setitem__("schema_version", "2.0"), "schema"),
+        (lambda value: value.__setitem__("intent_id", "other"), "intent_id"),
+        (lambda value: value.__setitem__("pin_epoch", 2), "pin_epoch"),
+        (
+            lambda value: value.__setitem__(
+                "page", {"site": "other", "list_id": "x", "item_id": "x", "file_name": "x"}
+            ),
+            "page",
+        ),
+        (
+            lambda value: value.__setitem__("provider_error_code", "bad code"),
+            "error code",
+        ),
+        (lambda value: value.__setitem__("field_hashes", []), "field_hashes"),
+        (lambda value: value.__setitem__("outcome", "unknown"), "outcome"),
+        (
+            lambda value: value.__setitem__(
+                "observed_at", "2026-12-12T18:00:00Z"
+            ),
+            "issuance",
+        ),
+        (
+            lambda value: value.__setitem__(
+                "observed_at", "2099-12-12T20:00:00Z"
+            ),
+            "future",
+        ),
+    ],
+)
+def test_save_download_refuses_mismatched_binding(
+    tmp_path: Path,
+    change,
+    message: str,
+) -> None:
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2026-12-12T22:00:00Z",
+        "target": {
+            "site": "site",
+            "list_id": "list",
+            "item_id": "42",
+            "file_name": "Example.aspx",
+        },
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "failed",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "page": intent["target"],
+        "version": "7.0",
+        "field_hashes": {},
+        "provider_error_code": None,
+    }
+    change(observation)
+    with pytest.raises(ValueError, match=message):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation=observation,
+            download_bytes=b"{}",
+            expected_render_digest="a" * 64,
+            expected_field_hashes={},
+        )
+
+
+@pytest.mark.parametrize(
+    ("version", "version_changed"),
+    [
+        ("not-a-version", True),
+        ("6.9", True),
+        ("7.0", True),
+        ("7.1", False),
+    ],
+)
+def test_save_download_refuses_nonadvancing_version(
+    tmp_path: Path,
+    version: str,
+    version_changed: bool,
+) -> None:
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "expected_version": "7.0",
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2099-12-12T22:00:00Z",
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "saved",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "page": {},
+        "version": version,
+        "version_changed": version_changed,
+        "field_hashes": {},
+    }
+    with pytest.raises(ValueError, match="version"):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation=observation,
+            download_bytes=b"{}",
+            expected_render_digest="a" * 64,
+            expected_field_hashes={},
+        )
+
+
+def test_v3_read_and_intent_records_remain_legacy_reader_compatible(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    summary = load_read_summary(plan, _summary(plan))
+    receipts_path = record_read_summary(
+        plan,
+        summary,
+        edition_root=tmp_path,
+    )
+    loaded = load_receipts(receipts_path)
+    assert loaded[-1].mode == "check"
+    assert loaded[-1].field_hashes
+    assert loaded[-1].layout_fingerprint == loaded[-1].field_hashes["layout"]
+    assert loaded[-1].signed_in["login"]
+
+    intent = SaveIntent(
+        schema_version="3.0",
+        intent_id="intent-v3",
+        operation=IntentOperation.SAVE,
+        principal="CONTOSO\\ved",
+        created_at=NOW,
+        expires_at=NOW + timedelta(hours=4),
+        page=PageIdentity(
+            site="https://acme.invalid",
+            list_id="list",
+            item_id="42",
+            file_name="Example.aspx",
+        ),
+        pin_epoch=1,
+        expected_version="7.0",
+        layout_fingerprint="a" * 64,
+        payload_fingerprint="b" * 64,
+        render_digest="c" * 64,
+        recorded=OperatorAssertionRef(
+            asserted_by="operator",
+            asserted_at=NOW,
+            principal="CONTOSO\\ved",
+        ),
+        login="i:0#.f|membership|account_a@example.com",
+        os_principal="CONTOSO\\ved",
+        pinned_user_id="17",
+        field_hashes={"title": "d" * 64},
+    )
+    record_intent(receipts_path, intent)
+    restored = load_intents(receipts_path)
+    assert restored[-1].schema_version == "3.0"
+    assert restored[-1].login == intent.login
+
+
+def test_save_issuer_binds_sharepoint_login_not_os_principal() -> None:
+    recorded = OperatorAssertionRef(
+        asserted_by="operator",
+        asserted_at=NOW,
+        principal="CONTOSO\\ved",
+    )
+    page = PageIdentity(
+        site="https://acme.invalid",
+        list_id="list",
+        item_id="42",
+        file_name="Example.aspx",
+    )
+    intent = approval._new_save_intent(
+        approval=SimpleNamespace(
+            approval_id="approval-1",
+            page_pin=SimpleNamespace(identity=page),
+            expected_version="7.0",
+            render_digest="c" * 64,
+            recorded_at=NOW,
+            recorded=recorded,
+        ),
+        artifacts=SimpleNamespace(
+            payload_json=json.dumps(
+                {
+                    "Title": "Example",
+                    "CanvasContent1": "[]",
+                    "LayoutWebpartsContent": "",
+                }
+            ).encode(),
+            manifest=SimpleNamespace(render_digest="c" * 64),
+        ),
+        operator=recorded,
+        expected=SimpleNamespace(
+            pin_epoch=1,
+            layout_fingerprint="a" * 64,
+            signed_in={
+                "id": "17",
+                "login": "i:0#.f|membership|account_a@example.com",
+                "email": "account_a@example.com",
+            },
+            field_hashes={"title": "b" * 64},
+        ),
+    )
+
+    assert intent.schema_version == "3.0"
+    assert intent.login == "i:0#.f|membership|account_a@example.com"
+    assert intent.os_principal == "CONTOSO\\ved"
+    assert intent.pinned_user_id == "17"
+    assert intent.expires_at - intent.created_at == timedelta(hours=4)
+
+
+def test_ingress_and_download_refusals(tmp_path: Path) -> None:
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed"):
+        reads.ingest_readback(
+            source=malformed,
+            issue_root=tmp_path / "issue",
+            maximum_bytes=20,
+        )
+    with pytest.raises(ValueError, match="maximum_bytes"):
+        reads.ingest_readback(
+            source=malformed,
+            issue_root=tmp_path / "issue",
+            maximum_bytes=0,
+        )
+    list_file = tmp_path / "list.json"
+    list_file.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="one object"):
+        reads.ingest_readback(
+            source=list_file,
+            issue_root=tmp_path / "issue",
+            maximum_bytes=20,
+        )
+    with pytest.raises(ValueError, match="safe name"):
+        reads.find_download(
+            downloads_dir=tmp_path,
+            kind="save",
+            identifier="../bad",
+            issued_at=NOW,
+            maximum_bytes=20,
+        )
+
+
+def test_command_helpers_validate_plans_intents_and_downloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", _programs(tmp_path))
+    with pytest.raises(Exception, match="safe name"):
+        magazine_reads._find_plan("acme", "acme_wins", "../bad")
+    with pytest.raises(Exception, match="not found"):
+        magazine_reads._find_plan("acme", "acme_wins", "missing")
+    config_path = (
+        tmp_path
+        / "programs"
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["magazine"] = {"downloads_dir": str(tmp_path / "Downloads")}
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    assert magazine_reads._downloads_dir("acme", "acme_wins") == (
+        tmp_path / "Downloads"
+    ).resolve()
+    receipts = tmp_path / "receipts.jsonl"
+    with pytest.raises(Exception, match="No open save"):
+        magazine_reads._open_intent(receipts, "intent-1")
+    receipts.write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "operation": "save",
+                "intent_id": "intent-1",
+                "issued_at": "2026-12-12T20:00:00Z",
+            }
+        ) + "\n",
+        encoding="utf-8",
+    )
+    assert magazine_reads._open_intent(receipts, "intent-1")["intent_id"] == "intent-1"
+    with pytest.raises(Exception, match="issued_at"):
+        magazine_reads._parse_time(None, "issued_at")
+    with pytest.raises(Exception, match="ISO-8601"):
+        magazine_reads._parse_time("bad", "issued_at")
+    with pytest.raises(Exception, match="UTC offset"):
+        magazine_reads._parse_time("2026-12-12T20:00:00", "issued_at")
+
+
+def test_read_command_routes_agent_and_invalid_purposes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plan = replace(_plan(), read_id="agent-read", runner="agent")
+    monkeypatch.setattr(magazine_reads, "resolve_read_plan", lambda *args, **kwargs: plan)
+    monkeypatch.setattr(
+        magazine_reads,
+        "write_read_program",
+        lambda *args, **kwargs: (
+            tmp_path / "plan.json",
+            tmp_path / "read_guest.js",
+        ),
+    )
+    magazine_reads.read_command(
+        " acme ",
+        " acme_wins ",
+        1,
+        "check",
+        None,
+        "1, 2",
+    )
+    assert "read_guest.js" in capsys.readouterr().out
+    with pytest.raises(Exception, match="purpose"):
+        magazine_reads.read_command(
+            "acme",
+            "acme_wins",
+            1,
+            "other",
+            None,
+            None,
+        )
+
+
+def test_record_read_command_handles_console_download_and_intake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = _programs(tmp_path, intake=True)
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", programs)
+    plan_path, _wrapper = write_read_program(
+        replace(
+            resolve_read_plan(_pin_request(), programs_root=programs, now=NOW),
+            runner="console",
+        ),
+        programs_root=programs,
+    )
+    plan = load_read_plan(plan_path)
+    payload = _summary(plan)
+    payload["page"] = {
+        **payload["page"],
+        "item_id": "42",
+        "url": plan.target["page_url"],
+    }
+    payload["calls"] = [
+        {"url_key": key, "outcome": "ok", "code": None}
+        for key, _url in plan.urls
+    ]
+    payload["summary_digest"] = hashlib.sha256(_canonical(
+        {key: value for key, value in payload.items() if key != "summary_digest"}
+    )).hexdigest()
+    source = tmp_path / "download.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(
+        magazine_reads, "_find_plan", lambda *_args: plan_path
+    )
+    monkeypatch.setattr(
+        magazine_reads, "find_download", lambda **_kwargs: source
+    )
+    magazine_reads.record_read_command(
+        "acme", "acme_wins", plan.read_id, None
+    )
+    assert not source.exists()
+
+    intake_plan = replace(
+        plan,
+        read_id="read-intake",
+        purpose="intake-index",
+        pin_epoch=0,
+        issue=None,
+        target={"site": "https://site", "list_id": "list"},
+        root_relative=("intake", "list", "reads", "read-intake"),
+    )
+    intake_payload = {
+        "schema_version": "3.0",
+        "read_id": intake_plan.read_id,
+        "purpose": "intake-index",
+        "pin_epoch": 0,
+        "observed_at": "2026-12-12T22:01:00Z",
+        "runner": intake_plan.runner,
+        "calls": [
+            {"url_key": key, "outcome": "ok", "code": None}
+            for key, _url in intake_plan.urls
+        ],
+        "list_id": "list",
+        "complete": True,
+        "count": 0,
+        "signed_in": {"id": "1", "login": "login", "email": "email"},
+        "rows": [],
+    }
+    intake_payload["summary_digest"] = hashlib.sha256(_canonical(
+        intake_payload
+    )).hexdigest()
+    intake_file = tmp_path / "intake.json"
+    intake_file.write_text(json.dumps(intake_payload), encoding="utf-8")
+    monkeypatch.setattr(
+        magazine_reads, "load_read_plan", lambda _path: intake_plan
+    )
+    intake_plan_path = tmp_path / "intake-plan" / "plan.json"
+    intake_plan_path.parent.mkdir()
+    intake_plan_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        magazine_reads, "_find_plan", lambda *_args: intake_plan_path
+    )
+    imported: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        magazine_reads,
+        "import_intake_read",
+        lambda _root, value: imported.append(dict(value)),
+    )
+    magazine_reads.record_read_command(
+        "acme", "acme_wins", intake_plan.read_id, intake_file
+    )
+    assert imported
+
+
+def test_record_read_command_refuses_unusable_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = _plan()
+    plan_path = tmp_path / "editions" / "id" / "issues" / "issue_001"
+    plan_path.mkdir(parents=True)
+    path = plan_path / "plan.json"
+    path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(magazine_reads, "_find_plan", lambda *_args: path)
+    monkeypatch.setattr(magazine_reads, "load_read_plan", lambda _path: plan)
+    with pytest.raises(Exception, match="missing"):
+        magazine_reads.record_read_command("acme", "acme_wins", plan.read_id, None)
+    bad = tmp_path / "bad.json"
+    bad.write_bytes(b"x" * (64 * 1024 + 1))
+    with pytest.raises(Exception, match="64 KB"):
+        magazine_reads.record_read_command(
+            "acme", "acme_wins", plan.read_id, bad
+        )
+    bad.write_text("{", encoding="utf-8")
+    with pytest.raises(Exception, match="malformed"):
+        magazine_reads.record_read_command(
+            "acme", "acme_wins", plan.read_id, bad
+        )
+    bad.write_text("[]", encoding="utf-8")
+    with pytest.raises(Exception, match="one JSON object"):
+        magazine_reads.record_read_command(
+            "acme", "acme_wins", plan.read_id, bad
+        )
+
+
+def test_record_draft_command_reconciles_download_and_refuses_changed_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = _programs(tmp_path)
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", programs)
+    intent = {
+        "intent_id": "intent-1",
+        "issued_at": "2026-12-12T20:00:00Z",
+        "render_digest": "a" * 64,
+    }
+    download = tmp_path / "vertex-save-intent-1.json"
+    download.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        magazine_reads, "_open_intent", lambda *_args: intent
+    )
+    monkeypatch.setattr(
+        magazine_reads, "find_download", lambda **_kwargs: download
+    )
+    monkeypatch.setattr(
+        magazine_reads,
+        "_expected_save_fields",
+        lambda _root: ("a" * 64, {}),
+    )
+    monkeypatch.setattr(
+        magazine_reads,
+        "record_save_observation",
+        lambda **_kwargs: {"outcome": "match", "version": "7.1"},
+    )
+    magazine_reads.record_draft_command(
+        "acme", "acme_wins", 1, "intent-1", None
+    )
+    assert not download.exists()
+    monkeypatch.setattr(
+        magazine_reads,
+        "_expected_save_fields",
+        lambda _root: ("b" * 64, {}),
+    )
+    explicit = tmp_path / "save.json"
+    explicit.write_text("{}", encoding="utf-8")
+    with pytest.raises(Exception, match="render changed"):
+        magazine_reads.record_draft_command(
+            "acme", "acme_wins", 1, "intent-1", explicit
+        )
+
+
+def test_low_level_read_helpers_cover_refusal_and_idempotent_paths(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="UTC offset"):
+        reads._wire_time(datetime(2026, 12, 12))
+    with pytest.raises(ValueError, match="ISO-8601"):
+        reads._parse_time("bad", "time")
+    with pytest.raises(ValueError, match="UTC offset"):
+        reads._parse_time("2026-12-12T00:00:00", "time")
+    with pytest.raises(ValueError, match="existing file"):
+        reads._read_bounded(tmp_path / "missing", 10)
+    too_large = tmp_path / "large"
+    too_large.write_bytes(b"x" * 11)
+    with pytest.raises(ValueError, match="64 KB"):
+        reads._read_bounded(too_large, 10)
+
+    journal = tmp_path / "records.jsonl"
+    record = {"read_id": "read-1", "value": 1}
+    reads._append_idempotent(journal, record, identity=("read-1", None, None))
+    reads._append_idempotent(journal, record, identity=("read-1", None, None))
+    with pytest.raises(ValueError, match="different bytes"):
+        reads._append_idempotent(
+            journal,
+            {**record, "value": 2},
+            identity=("read-1", None, None),
+        )
+    journal.write_text("[]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="object"):
+        reads._append_idempotent(
+            journal,
+            record,
+            identity=("read-1", None, None),
+        )
+
+
+def test_low_level_page_and_metric_helpers_refuse_invalid_states() -> None:
+    plan = _plan()
+    summary = ReadSummary(
+        plan.read_id,
+        "check",
+        1,
+        NOW,
+        "agent",
+        (),
+        {"page": {}, "hashes": {}},
+        "",
+    )
+    with pytest.raises(ValueError, match="signed-in"):
+        reads._page_read_record(plan, summary, {}, Path("missing"))
+    assert reads._latest_reference_hashes(Path("missing")) is None
+    assert reads._valid_metric({"views": True, "unique_viewers": 1, "complete": True}) is False
+    with pytest.raises(ValueError, match="no valid metric"):
+        reads._metric_records(
+            ReadSummary(
+                plan.read_id,
+                "metrics",
+                1,
+                NOW,
+                "agent",
+                (),
+                {"lifetime": None, "daily": []},
+                "",
+            )
+        )
+    with pytest.raises(ValueError, match="query or fragment"):
+        reads._contained_page_url(
+            "https://acme.invalid/teams/example",
+            "https://acme.invalid/teams/example/page.aspx?query=1",
+        )
+    assert reads._page_url_from_identity(
+        {"site": "https://acme.invalid", "file_name": "Page.aspx"}
+    ).endswith("Page.aspx")
+
+
+def test_write_and_plan_load_refuse_size_and_schema_edges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = _programs(tmp_path)
+    plan = resolve_read_plan(_pin_request(), programs_root=programs, now=NOW)
+    with pytest.raises(ValueError, match="64 KB"):
+        write_read_program(
+            replace(plan, target={"large": "x" * (64 * 1024)}),
+            programs_root=programs,
+        )
+    path, _wrapper = write_read_program(plan, programs_root=programs)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in (
+        ("target", []),
+        ("urls", [None]),
+    ):
+        changed = dict(raw)
+        changed[key] = value
+        path.write_text(json.dumps(changed), encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_read_plan(path)
+    path.unlink()
+    path.write_bytes(b"x" * (64 * 1024 + 1))
+    with pytest.raises(ValueError, match="64 KB"):
+        load_read_plan(path)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        (lambda value: value.__setitem__("calls", [None]), "call"),
+        (
+            lambda value: value.__setitem__(
+                "calls", [{"url_key": "item", "outcome": "bad", "code": None}]
+            ),
+            "outcome",
+        ),
+        (
+            lambda value: value.__setitem__(
+                "calls",
+                [{"url_key": "item", "outcome": "ok", "code": "bad code"}],
+            ),
+            "code",
+        ),
+        (
+            lambda value: value["page"].__setitem__("site", "https://other.invalid"),
+            "site",
+        ),
+        (
+            lambda value: value["page"].__setitem__("url", "https://other.invalid"),
+            "URL",
+        ),
+        (
+            lambda value: value["page"].__setitem__("item_id", "other"),
+            "item_id",
+        ),
+    ],
+)
+def test_summary_refuses_call_and_target_errors(mutation, message: str) -> None:
+    plan = _plan()
+    payload = _summary(plan)
+    mutation(payload)
+    with pytest.raises(ValueError, match=message):
+        load_read_summary(plan, payload)
+
+
+def test_summary_purpose_fields_cover_intake_and_metrics_failures() -> None:
+    plan = _plan()
+    for purpose, fields, message in (
+        ("metrics", {}, "page"),
+        ("metrics", {"page": {}, "lifetime": [], "daily": []}, "lifetime"),
+        ("metrics", {"page": {}, "lifetime": None, "daily": {}}, "daily"),
+        ("intake-index", {}, "missing list_id"),
+        (
+            "intake-index",
+            {
+                "list_id": "list",
+                "complete": 1,
+                "count": 0,
+                "signed_in": {},
+                "rows": [],
+            },
+            "boolean",
+        ),
+        (
+            "intake-index",
+            {
+                "list_id": "list",
+                "complete": True,
+                "count": False,
+                "signed_in": {},
+                "rows": [],
+            },
+            "count",
+        ),
+        ("intake-content", {"list_id": "list", "rows": {}}, "invalid"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            reads._validate_purpose_fields(
+                ReadSummary(
+                    plan.read_id,
+                    purpose,  # type: ignore[arg-type]
+                    1,
+                    NOW,
+                    "agent",
+                    (),
+                    fields,
+                    "",
+                )
+            )
+
+
+def test_read_records_cover_mismatch_and_idempotence_branches(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    payload = _summary(plan)
+    summary = load_read_summary(plan, payload)
+    mismatched = replace(
+        summary,
+        fields={
+            **summary.fields,
+            "checkout_user_id": "18",
+            "latest_published_version": "7.1",
+        },
+    )
+    record_path = tmp_path / "receipts.jsonl"
+    first = reads._page_read_record(
+        replace(plan, purpose="publish"),
+        mismatched,
+        {},
+        record_path,
+    )
+    assert "checked out by another user" in first["reasons"]
+    assert "no verified draft reference" in first["reasons"]
+    record_path.write_text(
+        json.dumps(
+            {
+                "kind": "draft",
+                "outcome": "match",
+                "field_hashes": {"canvas": "different"},
+            }
+        ) + "\n",
+        encoding="utf-8",
+    )
+    changed = reads._page_read_record(plan, summary, {}, record_path)
+    assert changed["reasons"] == ["field hashes changed"]
+
+
+def test_save_observation_covers_payload_codes_and_closed_id_binding(
+    tmp_path: Path,
+) -> None:
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "expected_version": "7.0",
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2026-12-12T22:00:00Z",
+        "payload_fingerprint": "a" * 64,
+        "login": "i:0#.f|membership|account_a@example.com",
+        "pinned_user_id": "17",
+        "layout_hash": "c" * 64,
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "saved",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "version": "7.1",
+        "field_hashes": {"layout": "c" * 64},
+        "render_digest": "b" * 64,
+        "payload_fingerprint": "wrong",
+    }
+    with pytest.raises(ValueError, match="payload fingerprint"):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation=observation,
+            download_bytes=b"{}",
+            expected_render_digest="b" * 64,
+            expected_field_hashes={"layout": "c" * 64},
+        )
+    observation["payload_fingerprint"] = "a" * 64
+    first = record_save_observation(
+        receipts_path=tmp_path / "receipts.jsonl",
+        intent=intent,
+        observation=observation,
+        download_bytes=b"{}",
+        expected_render_digest="b" * 64,
+        expected_field_hashes={"layout": "c" * 64},
+    )
+    assert first["outcome"] == "match"
+    assert record_save_observation(
+        receipts_path=tmp_path / "receipts.jsonl",
+        intent=intent,
+        observation=observation,
+        download_bytes=b"{}",
+        expected_render_digest="b" * 64,
+        expected_field_hashes={"layout": "c" * 64},
+    ) == first
+    with pytest.raises(ValueError, match="closed"):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation={**observation, "version": "8.0"},
+            download_bytes=b"different",
+            expected_render_digest="b" * 64,
+            expected_field_hashes={"layout": "c" * 64},
+        )
+
+
+def test_find_download_and_publish_reference_refusals(tmp_path: Path) -> None:
+    for kind in ("other", "save"):
+        kwargs = {
+            "downloads_dir": tmp_path,
+            "kind": kind,
+            "identifier": "intent",
+            "issued_at": NOW,
+            "maximum_bytes": 1 if kind == "save" else 0,
+        }
+        with pytest.raises(ValueError):
+            reads.find_download(**kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="issuance"):
+        reads.find_download(
+            downloads_dir=tmp_path,
+            kind="save",
+            identifier="intent",
+            issued_at=datetime(2026, 12, 12),
+            maximum_bytes=1,
+        )
+    receipts = tmp_path / "receipts.jsonl"
+    receipts.write_text(
+        json.dumps(
+            {
+                "record_type": "observation",
+                "kind": "publish",
+                "result": "mismatch",
+            }
+        ) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="verified publish"):
+        plan = _plan()
+        reads._require_verified_publish(
+            receipts,
+            plan,
+            ReadSummary(
+                plan.read_id,
+                plan.purpose,
+                plan.pin_epoch,
+                plan.issued_at,
+                plan.runner,
+                (),
+                {"page": dict(plan.target)},
+                "",
+            ),
+        )
+
+
+def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = _programs(tmp_path)
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", programs)
+    config_path = (
+        programs / "acme" / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    )
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config["magazine"] = {"downloads_dir": ""}
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="downloads_dir"):
+        magazine_reads._downloads_dir("acme", "acme_wins")
+
+    receipts = tmp_path / "receipts.jsonl"
+    receipts.write_text("[]\n", encoding="utf-8")
+    with pytest.raises(Exception, match="non-object"):
+        magazine_reads._open_intent(receipts, "intent-1")
+    receipts.write_text(
+        json.dumps(
+            {
+                "schema_version": "2.0",
+                "record_type": "intent",
+            }
+        ) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(Exception, match="LEGACY"):
+        magazine_reads._open_intent(receipts, "intent-1")
+    receipts.write_text(
+        json.dumps(
+            {
+                "schema_version": "2.0",
+                "record_type": "observation",
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "operation": "save",
+                "intent_id": "intent-1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert magazine_reads._open_intent(receipts, "intent-1")["intent_id"] == (
+        "intent-1"
+    )
+    issue = tmp_path / "issue"
+    with pytest.raises(Exception, match="render revision"):
+        magazine_reads._expected_save_fields(issue)
+    render = issue / "render" / "rev_1"
+    render.mkdir(parents=True)
+    render.joinpath("manifest.json").write_text(
+        json.dumps({}), encoding="utf-8"
+    )
+    render.joinpath("payload.json").write_text(
+        json.dumps(
+            {
+                "Title": "x",
+                "CanvasContent1": "[]",
+                "LayoutWebpartsContent": "",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(Exception, match="render_digest"):
+        magazine_reads._expected_save_fields(issue)
+    assert magazine_reads._field_text(None) == b""
+    assert magazine_reads._field_text({"b": 2, "a": 1}) == b'{"a":1,"b":2}'
+
+
+def test_missing_config_and_bounded_summary_edges(
+    tmp_path: Path,
+) -> None:
+    programs = _programs(tmp_path)
+    edition = (
+        programs / "acme" / "magazine" / "editions" / "acme_wins"
+    )
+    with pytest.raises(ValueError, match="intake configuration"):
+        resolve_read_plan(
+            ReadRequest("acme", "acme_wins", None, "intake-index"),
+            programs_root=programs,
+            now=NOW,
+        )
+    (edition / "edition.yaml").unlink()
+    with pytest.raises(ValueError, match="edition.yaml"):
+        resolve_read_plan(_pin_request(), programs_root=programs, now=NOW)
+    with pytest.raises(ValueError, match="non-empty"):
+        reads._required_string("", "value")
+
+    plan = replace(_plan(), issued_at=NOW + timedelta(hours=1))
+    path = tmp_path / "summary.json"
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed"):
+        load_read_summary(plan, path)
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="one object"):
+        load_read_summary(plan, path)
+    path.write_bytes(b"x" * (64 * 1024 + 1))
+    with pytest.raises(ValueError, match="64 KB"):
+        load_read_summary(plan, path)
+    payload = _summary(_plan())
+    with pytest.raises(ValueError, match="predates"):
+        load_read_summary(plan, payload)
+
+
+def test_intake_plan_round_trip_and_invalid_issue_path(tmp_path: Path) -> None:
+    programs = _programs(tmp_path, intake=True)
+    plan = resolve_read_plan(
+        ReadRequest("acme", "acme_wins", None, "intake-index"),
+        programs_root=programs,
+        now=NOW,
+    )
+    path, _wrapper = write_read_program(plan, programs_root=programs)
+    loaded = load_read_plan(path)
+    assert loaded.issue is None
+    invalid = tmp_path / "acme" / "magazine" / "editions" / "acme_wins" / "browser" / "x" / "plan.json"
+    invalid.parent.mkdir(parents=True)
+    invalid.write_bytes(path.read_bytes())
+    with pytest.raises((ValueError, IndexError)):
+        load_read_plan(invalid)
+
+
+def test_command_summary_binding_draft_errors_and_plan_ambiguity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs = _programs(tmp_path)
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", programs)
+    real_find_plan = magazine_reads._find_plan
+    plan = _plan()
+    plan_dir = tmp_path / "plans"
+    plan_dir.mkdir()
+    path = plan_dir / "plan.json"
+    path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(magazine_reads, "_find_plan", lambda *_args: path)
+    monkeypatch.setattr(magazine_reads, "load_read_plan", lambda _path: plan)
+    summary_path = plan_dir / "summary.json"
+    summary_path.write_bytes(b"different")
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps(_summary(plan)), encoding="utf-8")
+    with pytest.raises(Exception, match="different summary bytes"):
+        magazine_reads.record_read_command(
+            "acme", "acme_wins", plan.read_id, source
+        )
+
+    monkeypatch.setattr(
+        magazine_reads,
+        "_open_intent",
+        lambda *_args: {
+            "intent_id": "intent-1",
+            "issued_at": "2026-12-12T20:00:00Z",
+            "render_digest": "a" * 64,
+        },
+    )
+    large = tmp_path / "large.json"
+    large.write_bytes(b"x" * (2 * 1024 * 1024 + 1))
+    with pytest.raises(Exception, match="2 MB"):
+        magazine_reads.record_draft_command(
+            "acme", "acme_wins", 1, "intent-1", large
+        )
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{", encoding="utf-8")
+    with pytest.raises(Exception, match="malformed"):
+        magazine_reads.record_draft_command(
+            "acme", "acme_wins", 1, "intent-1", malformed
+        )
+    malformed.write_text("[]", encoding="utf-8")
+    with pytest.raises(Exception, match="one JSON object"):
+        magazine_reads.record_draft_command(
+            "acme", "acme_wins", 1, "intent-1", malformed
+        )
+
+    edition = (
+        programs / "acme" / "magazine" / "editions" / "acme_wins"
+    )
+    for parent in (
+        edition / "issues" / "issue_001" / "browser" / "same",
+        edition / "intake" / "list" / "reads" / "same",
+    ):
+        parent.mkdir(parents=True)
+        parent.joinpath("plan.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(magazine_reads, "_find_plan", real_find_plan)
+    with pytest.raises(Exception, match="ambiguous"):
+        magazine_reads._find_plan("acme", "acme_wins", "same")
+
+
+def test_journals_publish_checks_and_download_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    journal = tmp_path / "journal.jsonl"
+    journal.write_text("\n" + json.dumps({"read_id": "one"}) + "\n", encoding="utf-8")
+    reads._append_idempotent(
+        journal,
+        {"read_id": "two"},
+        identity=("two", None, None),
+    )
+    plan = _plan()
+    publish = ReadSummary(
+        plan.read_id,
+        "publish",
+        1,
+        NOW,
+        "agent",
+        (),
+        {
+            **_summary(plan),
+            "latest_published_version": "7.1",
+        },
+        "",
+    )
+    record = reads._page_read_record(
+        replace(plan, purpose="publish"),
+        publish,
+        {},
+        Path("missing"),
+    )
+    assert "page is not the latest published version" in record["reasons"]
+    with pytest.raises(ValueError, match="missing page"):
+        reads._page_read_record(
+            plan,
+            replace(publish, fields={}),
+            {},
+            Path("missing"),
+        )
+
+    monkeypatch.setattr(
+        magazine_reads.os,
+        "name",
+        "nt",
+    )
+    monkeypatch.setattr(
+        magazine_reads.ctypes,
+        "windll",
+        type(
+            "Windll",
+            (),
+            {
+                "shell32": type(
+                    "Shell",
+                    (),
+                    {"SHGetKnownFolderPath": staticmethod(
+                        lambda *_args: (_ for _ in ()).throw(OSError())
+                    )},
+                )(),
+            },
+        )(),
+        raising=False,
+    )
+    monkeypatch.setattr(magazine_reads.Path, "home", lambda: tmp_path)
+    edition = _programs(tmp_path / "other")
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", edition)
+    assert magazine_reads._downloads_dir("acme", "acme_wins") == (
+        tmp_path / "Downloads"
+    ).resolve()
+
+
+def test_last_journal_download_and_size_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = _plan()
+    path = tmp_path / "receipts.jsonl"
+    path.write_text(
+        "\n"
+        + json.dumps({"schema_version": "3.0", "record_type": "note"})
+        + "\n"
+        + json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "operation": "save",
+                "intent_id": "intent-1",
+            }
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "observation",
+                "kind": "draft",
+                "outcome": "match",
+                "intent_id": "intent-1",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(Exception, match="already closed"):
+        magazine_reads._open_intent(path, "intent-1")
+
+    invalid_intent = tmp_path / "missing-intent.jsonl"
+    invalid_intent.write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "operation": "save",
+                "intent_id": "other",
+            }
+        ) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(Exception, match="No open save intent 'intent-1'"):
+        magazine_reads._open_intent(invalid_intent, "intent-1")
+
+    with pytest.raises(ValueError, match="No download"):
+        reads.find_download(
+            downloads_dir=tmp_path,
+            kind="save",
+            identifier="missing",
+            issued_at=NOW,
+            maximum_bytes=10,
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        reads.find_download(
+            downloads_dir=tmp_path,
+            kind="save",
+            identifier="intent",
+            issued_at=NOW,
+            maximum_bytes=0,
+        )
+
+    pin_path = tmp_path / "pins.jsonl"
+    pin_path.write_text(
+        "\n"
+        + json.dumps({"record_type": "observation", "kind": "pin"})
+        + "\n"
+        + json.dumps(
+            {
+                "record_type": "observation",
+                "kind": "pin",
+                "result": "match",
+                "pin_epoch": "1",
+                "page": {},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert reads._latest_pin(pin_path) is None
+    assert reads._latest_reference_hashes(pin_path) is None
+
+    programs = _programs(tmp_path / "program")
+    oversized = replace(
+        resolve_read_plan(_pin_request(), programs_root=programs, now=NOW),
+        target={"value": "x" * 70_000},
+    )
+    with pytest.raises(ValueError, match="64 KB"):
+        write_read_program(oversized, programs_root=programs)
+    with pytest.raises(ValueError, match="Ingress path"):
+        reads.ingest_readback(
+            source=tmp_path / "missing",
+            issue_root=tmp_path / "issue",
+            maximum_bytes=10,
+        )
+    large = tmp_path / "large.json"
+    large.write_bytes(b"x" * 11)
+    with pytest.raises(ValueError, match="maximum size"):
+        reads.ingest_readback(
+            source=large,
+            issue_root=tmp_path / "issue",
+            maximum_bytes=10,
+        )
+
+    bad_path = (
+        tmp_path
+        / "editions"
+        / "id"
+        / "issues"
+        / "bad"
+        / "browser"
+        / "id"
+        / "plan.json"
+    )
+    bad_path.parent.mkdir(parents=True)
+    bad_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "read_id": "id",
+                "purpose": "check",
+                "pin_epoch": 1,
+                "issued_at": "2026-12-12T00:00:00Z",
+                "expires_at": "2026-12-12T01:00:00Z",
+                "runner": "agent",
+                "urls": [],
+                "target": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="issue path"):
+        load_read_plan(bad_path)
+
+    oversized_payload = _summary(plan)
+    oversized_payload["padding"] = "x" * (64 * 1024)
+    with pytest.raises(ValueError, match="64 KB"):
+        load_read_summary(plan, oversized_payload)
