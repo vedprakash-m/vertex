@@ -33,8 +33,10 @@ def summarize_engagement(
     for observation in observations:
         if observation.value < 0:
             raise ValueError("metric values cannot be negative.")
-        if _ensure_utc(observation.published_at, "observation.published_at") != published_at:
-            raise ValueError("metric publication time differs from the requested issue.")
+        _ensure_utc(
+            observation.published_at,
+            "observation.published_at",
+        )
     latest = _latest_complete_observations(observations)
     published_date = published_at.date()
     windows = {
