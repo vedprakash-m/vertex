@@ -292,6 +292,93 @@ def test_grid_two_renders_one_item_full_width() -> None:
     assert "color:#42464D" in html
 
 
+def test_story_fact_placeholders_resolve_in_rendered_fields() -> None:
+    item = _story_item()
+    item.summary = "Summary {{fact:time}}"
+    item.status.text = "Status {{fact:time}}"
+    item.status.note = "Note {{fact:time}}"
+    item.kind_fields["before"] = "Before {{fact:time}}"
+    item.facts[0].caption = "caption {{fact:time}}"
+    item.cta.label = "Open {{fact:time}}"
+    section = SimpleNamespace(
+        id="local",
+        primitive="grid_2",
+        emphasis="none",
+        kinds=("story",),
+        requires=("summary",),
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(_resolved_item(item, section_id="local", contact="Person B"),),
+    )
+
+    block = render_grid_2(
+        issue,
+        section,
+        SimpleNamespace(section_id="local", issue=1),
+    )
+
+    html = block.parts[0]["controls"][0]["html"]
+    assert "Summary 90-130 sec (reported)" in html
+    assert "Status 90-130 sec (reported)" in html
+    assert "Note 90-130 sec (reported)" in html
+    assert "caption 90-130 sec (reported)" in html
+    assert block.parts[0]["controls"][1]["label"] == (
+        "Open 90-130 sec (reported)"
+    )
+    assert "{{fact:" not in html
+
+
+def test_story_required_kind_fields_resolve_fact_placeholders() -> None:
+    item = _story_item()
+    item.kind_fields["before"] = "Before {{fact:time}}"
+    section = SimpleNamespace(
+        id="featured",
+        primitive="featured_single",
+        emphasis="soft",
+        kinds=("story",),
+        requires=("before",),
+        min_items=1,
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(_resolved_item(item, section_id="featured"),),
+    )
+
+    block = render_featured_single(
+        issue,
+        section,
+        SimpleNamespace(section_id="featured", issue=1),
+    )
+
+    assert "Before 90-130 sec (reported)" in (
+        block.parts[1]["controls"][0]["html"]
+    )
+
+
+def test_story_unknown_fact_placeholder_fails_render() -> None:
+    item = _story_item()
+    item.summary = "Summary {{fact:missing}}"
+    section = SimpleNamespace(
+        id="local",
+        primitive="grid_2",
+        emphasis="none",
+        kinds=("story",),
+        requires=("summary",),
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(_resolved_item(item, section_id="local", contact="Person B"),),
+    )
+
+    with pytest.raises(ValueError, match="missing"):
+        render_grid_2(
+            issue,
+            section,
+            SimpleNamespace(section_id="local", issue=1),
+        )
+
+
 def test_grid_two_deduplicates_contact_action_button() -> None:
     first = _story_item()
     first.cta = SimpleNamespace(
@@ -373,6 +460,62 @@ def test_steps_preserves_steps_help_and_cta_order() -> None:
     assert "border-collapse:collapse" in block.parts[1]["controls"][0]["html"]
 
 
+def test_steps_resolves_fact_placeholders_in_text_and_action() -> None:
+    fact = SimpleNamespace(
+        id="duration",
+        display="20 minutes",
+        label=SimpleNamespace(value="measured"),
+        label_date=None,
+    )
+    item = SimpleNamespace(
+        title="Run a bounded loop",
+        summary="Save {{fact:duration}}.",
+        group="team-a",
+        steps=("Spend {{fact:duration}} first.",),
+        help=SimpleNamespace(
+            text="Bring {{fact:duration}} of context.",
+            contact="person:person_b",
+        ),
+        cta=SimpleNamespace(
+            label="Try {{fact:duration}}",
+            url="https://example.invalid/guide",
+        ),
+        facts=(fact,),
+    )
+    section = SimpleNamespace(
+        id="practices",
+        primitive="steps",
+        emphasis="none",
+        kinds=("practice",),
+        requires=(),
+    )
+    issue = SimpleNamespace(
+        edition=_edition(),
+        items=(
+            _resolved_item(
+                item,
+                section_id="practices",
+                help_contact="Person B",
+            ),
+        ),
+    )
+
+    block = render_steps(
+        issue,
+        section,
+        SimpleNamespace(section_id="practices", issue=1),
+    )
+
+    main_html = block.parts[0]["controls"][0]["html"]
+    help_html = block.parts[1]["controls"][0]["html"]
+    assert "Save 20 minutes (measured)." in main_html
+    assert "Spend 20 minutes (measured) first." in main_html
+    assert "Bring 20 minutes (measured) of context." in help_html
+    assert block.parts[1]["controls"][1]["label"] == (
+        "Try 20 minutes (measured)"
+    )
+
+
 def test_rows_include_update_and_static_lines() -> None:
     item = SimpleNamespace(
         summary="The loop was reused.",
@@ -392,7 +535,22 @@ def test_rows_include_update_and_static_lines() -> None:
         requires=("row_label",),
     )
     resolved = _resolved_item(item, section_id="adoption")
-    issue = SimpleNamespace(edition=_edition(), items=(resolved,))
+    edition = _edition()
+    edition.static_lines = (
+        SimpleNamespace(
+            section="adoption",
+            label="Share a win",
+            text="Send the next useful change to {{person:person_a}}.",
+            url="https://example.invalid/share",
+        ),
+    )
+    issue = SimpleNamespace(
+        edition=edition,
+        items=(resolved,),
+        registry_slice={
+            "person:person_a": SimpleNamespace(display_name="Person A"),
+        },
+    )
 
     block = render_rows(
         issue,
@@ -404,6 +562,7 @@ def test_rows_include_update_and_static_lines() -> None:
     assert html.index("Reused") < html.index("Share a win")
     assert 'href="https://example.invalid/adoption"' in html
     assert 'href="https://example.invalid/share"' in html
+    assert "to Person A." in html
     assert "<p><strong>Reused</strong>" in html
     assert "<br><strong>Share a win</strong>" in html
     assert "color:#2457A6" in html
