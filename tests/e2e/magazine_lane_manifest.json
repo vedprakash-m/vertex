@@ -12,12 +12,20 @@
   ],
   "allowed_routes": [
     "approve",
-    "attest",
+    "feedback",
+    "intake",
+    "item",
     "lint",
     "packets",
+    "plan",
+    "qa",
+    "read",
     "record",
     "render",
-    "send"
+    "replies",
+    "send",
+    "status",
+    "withdraw"
   ],
   "placeholder": "P0.5 PLACEHOLDER",
   "mail": {

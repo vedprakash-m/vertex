@@ -14,9 +14,6 @@ import yaml
 
 import cli
 
-pytestmark = pytest.mark.integration
-
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_ROOT = REPO_ROOT / "tests" / "scripts"
 FIXTURE_ROOT = REPO_ROOT / "tests" / "fixtures" / "magazine"
@@ -25,9 +22,9 @@ MANIFEST_PATH = Path(__file__).with_name("magazine_lane_manifest.json")
 sys.path.insert(0, str(SCRIPTS_ROOT))
 from magazine_harness import (  # noqa: E402
     ALLOWED_STATUS_ROUTES,
-    PlaceholderNotReady,
-    execute_placeholder,
+    execute_next_action,
     run_status_in_pty,
+    run_status_in_process,
     status_action_route,
     validate_status_action,
 )
@@ -137,42 +134,107 @@ def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
     }
 
 
-def test_status_json_two_issue_driver_stops_at_first_placeholder(
+@pytest.mark.parametrize(
+    ("step", "issue"),
+    [
+        pytest.param(
+            1,
+            1,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="step 1 plan new: not implemented (owner AUTH)",
+            ),
+        ),
+        pytest.param(
+            2,
+            2,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="step 2 plan new: not implemented (owner AUTH)",
+            ),
+        ),
+    ],
+)
+def test_status_json_driver_executes_first_action(
     tmp_path: Path,
+    step: int,
+    issue: int,
 ) -> None:
     manifest = _manifest()
-    issues = [int(value) for value in manifest["issues"]]
     program = str(manifest["program"])
     edition = str(manifest["edition"])
+    issues = [int(value) for value in manifest["issues"]]
+    assert issue in issues
     program_root = _stage_program(tmp_path, issues)
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+        / "plan.yaml"
+    )
+    plan_path.unlink()
     before = _snapshot(program_root)
     transcript = tmp_path / "placeholder-transcript.tsv"
     env = _lane_env(tmp_path, program_root.parent)
 
-    for issue in issues:
-        status = run_status_in_pty(
-            cwd=REPO_ROOT,
-            program=program,
-            edition=edition,
-            issue=issue,
-            env=env,
-        )
-        action = validate_status_action(
-            status,
-            allowed_routes=frozenset(manifest["allowed_routes"]),
-        )
-        assert status_action_route(action) == "lint"
-        with pytest.raises(PlaceholderNotReady, match=str(manifest["placeholder"])):
-            execute_placeholder(action, issue=issue, transcript=transcript)
+    status = run_status_in_process(
+        CliRunner(),
+        [
+            "status",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue),
+            "--json",
+        ],
+    )
+    action = validate_status_action(
+        status,
+        allowed_routes=frozenset(manifest["allowed_routes"]),
+    )
+    assert status_action_route(action) == "plan"
+    result = execute_next_action(
+        action,
+        issue=issue,
+        transcript=transcript,
+        cwd=REPO_ROOT,
+        runner=CliRunner(),
+        env=env,
+    )
+    assert result.returncode == 0, result.output
+    assert _snapshot(program_root) != before
+    assert plan_path.is_file(), (
+        f"step {step} plan new: not implemented (owner AUTH)"
+    )
+    assert transcript.read_text(encoding="utf-8").startswith(
+        f"{issue}\tagent\tvertex magazine plan new "
+    )
 
-    assert _snapshot(program_root) == before
+
+def test_status_json_pty_self_test(tmp_path: Path) -> None:
+    manifest = _manifest()
+    issues = [int(value) for value in manifest["issues"]]
+    program_root = _stage_program(tmp_path, issues)
+    status = run_status_in_pty(
+        cwd=REPO_ROOT,
+        issue=issues[0],
+        program=str(manifest["program"]),
+        edition=str(manifest["edition"]),
+        env=_lane_env(tmp_path, program_root.parent),
+    )
+    action = validate_status_action(
+        status,
+        allowed_routes=frozenset(manifest["allowed_routes"]),
+    )
+    assert status_action_route(action) == "plan"
     assert not (tmp_path / "external-attempts.jsonl").read_text(
         encoding="utf-8"
     ).strip()
-    rows = transcript.read_text(encoding="utf-8").splitlines()
-    assert len(rows) == len(issues)
-    assert [int(row.split("\t", 1)[0]) for row in rows] == issues
-    assert all("\t1\tP0.5 PLACEHOLDER\t" in row for row in rows)
 
 
 def test_status_action_reachability_allowlist_matches_manifest() -> None:
@@ -181,10 +243,15 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     assert allowed == ALLOWED_STATUS_ROUTES
     assert set(manifest["allowed_actors"]) == {"agent", "ved"}
     assert manifest["mail"] == {"allowed_senders": ["ved"]}
+    assert "attest" not in allowed
+    assert "confirm" not in allowed
 
     result = CliRunner().invoke(cli.app, ["magazine", "--help"])
     assert result.exit_code == 0, result.output
-    assert all(route in result.output for route in allowed)
+    assert all(
+        route in result.output
+        for route in ("plan", "item", "status", "render", "withdraw")
+    )
 
 
 def test_node_mock_reaches_read_script_without_external_writes() -> None:

@@ -6,7 +6,6 @@ from datetime import date, datetime, timezone
 import hashlib
 import json
 import os
-import shlex
 import shutil
 import sys
 from collections.abc import Callable, Mapping
@@ -100,13 +99,16 @@ from src.commands import (
     magazine_reads,
 )
 from src.core.magazine import intake, lifecycle, reads, trend
+from src.core.magazine import status as magazine_status
 
 
 app = typer.Typer(help="Create and verify SharePoint newsletter issues.")
 item_app = typer.Typer(help="Create or revise an editorial item.")
 feedback_app = typer.Typer(help="Record and list newsletter feedback.")
+plan_app = typer.Typer(help="Create and revise magazine issue plans.")
 app.add_typer(item_app, name="item")
 app.add_typer(feedback_app, name="feedback")
+app.add_typer(plan_app, name="plan")
 _MAGAZINE_LANE_MODULES = (
     magazine_authoring,
     magazine_intake,
@@ -114,6 +116,7 @@ _MAGAZINE_LANE_MODULES = (
     magazine_reads,
     intake,
     lifecycle,
+    magazine_status,
     reads,
     trend,
 )
@@ -159,22 +162,6 @@ def _run_lint(
         editorial_rules=editorial_rules,
         registry_names=registry_names,
     )
-
-
-def _issue_status(
-    *,
-    program_root: Path,
-    edition_id: str,
-    issue: int,
-):
-    from src.core.magazine.status import issue_status, next_action
-
-    status = issue_status(
-        program_root=program_root,
-        edition_id=edition_id,
-        issue=issue,
-    )
-    return status, next_action(status)
 
 
 def _resolve_program_root(program_id: str) -> Path:
@@ -1022,84 +1009,46 @@ def lint_command(
 def status_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    issue: int = typer.Option(..., "--issue", min=1),
+    issue: int | None = typer.Option(None, "--issue", min=1),
+    intake: bool = typer.Option(
+        False,
+        "--intake",
+        help="Inspect the edition intake position.",
+    ),
     json_output: bool = typer.Option(
         False,
         "--json",
         help="Emit the lifecycle next action as JSON.",
     ),
 ) -> None:
-    status, action = _issue_status(
-        program_root=_resolve_program_root(program.strip()),
-        edition_id=edition.strip(),
+    magazine_lifecycle.status_command(
+        program=program.strip(),
+        edition=edition.strip(),
         issue=issue,
+        intake=intake,
+        json_output=json_output,
     )
-    if json_output:
-        try:
-            argv = shlex.split(action.command)
-        except ValueError as error:
-            raise typer.BadParameter(
-                "Status next action could not be parsed."
-            ) from error
-        actors = {
-            "approve": "ved",
-            "attest": "ved",
-            "intake": "ved",
-            "send": "ved",
-            "withdraw": "ved",
-        }
-        route = next(
-            (
-                argv[index + 1]
-                for index, value in enumerate(argv[:-1])
-                if value == "magazine"
-            ),
-            "",
-        )
-        payload = {
-            "position": {
-                "items": [
-                    {
-                        "item_id": row.item_id,
-                        "step": row.step,
-                        "state": row.state,
-                    }
-                    for row in status.trail
-                    if row.item_id is not None
-                ],
-                "page": [
-                    {
-                        "step": row.step,
-                        "state": row.state,
-                    }
-                    for row in status.trail
-                    if row.item_id is None
-                ],
-            },
-            "blockers": [
-                row.detail
-                for row in status.trail
-                if row.state in {"blocked", "failed", "missing", "stale"}
-            ],
-            "next": {
-                "actor": actors.get(route, "agent"),
-                "kind": "command",
-                "argv": argv,
-                "inputs": {},
-                "handoff": None,
-                "why": action.reason,
-            },
-            "ved_minutes": {},
-        }
-        typer.echo(json.dumps(payload, sort_keys=True))
-        return
-    typer.echo(
-        f"{status.program_id}/{status.edition_id} issue {status.issue}"
+
+
+@plan_app.command("new")
+def plan_new_command(
+    program: str = typer.Option(..., "--program", help="Program id."),
+    edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
+    issue: int = typer.Option(..., "--issue", min=1),
+    issue_date: str = typer.Option(
+        ..., "--issue-date", help="Target publication date."
+    ),
+    publication: str = typer.Option("vertex", "--publication"),
+    intake: str = typer.Option("none", "--intake"),
+) -> None:
+    magazine_authoring.plan_new_command(
+        program,
+        edition,
+        issue,
+        date.fromisoformat(issue_date),
+        publication,
+        intake,
     )
-    for row in status.trail:
-        item = f" [{row.item_id}]" if row.item_id is not None else ""
-        typer.echo(f"{row.step}{item}: {row.state} - {row.detail}")
-    typer.echo(f"Next: {action.command} - {action.reason}")
 
 
 @app.command("approve")

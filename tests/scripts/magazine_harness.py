@@ -15,10 +15,6 @@ if os.name != "nt":
     import select
 
 
-class PlaceholderNotReady(RuntimeError):
-    pass
-
-
 @dataclass(frozen=True, slots=True)
 class PtyResult:
     returncode: int
@@ -29,18 +25,28 @@ ALLOWED_STATUS_ACTORS = frozenset({"agent", "ved"})
 ALLOWED_STATUS_ROUTES = frozenset(
     {
         "approve",
-        "attest",
+        "feedback",
+        "intake",
+        "item",
         "lint",
         "packets",
+        "plan",
+        "qa",
+        "read",
         "record",
         "render",
+        "replies",
         "send",
+        "status",
+        "withdraw",
     }
 )
 
 
 def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
-    result = runner.invoke(argv=argv)
+    from cli import app
+
+    result = runner.invoke(app, argv=list(argv))
     if result.exit_code != 0:
         raise AssertionError(result.output)
     return parse_status_payload(result.output)
@@ -108,27 +114,50 @@ def status_action_route(action: Mapping[str, object]) -> str:
     return str(argv[magazine_index + 1])
 
 
-def execute_placeholder(
+def execute_next_action(
     action: Mapping[str, object],
     *,
     issue: int,
     transcript: Path,
-) -> None:
-    kind = str(action.get("kind", "unknown"))
+    cwd: Path,
+    runner=None,
+    env: Mapping[str, str] | None = None,
+) -> PtyResult:
     argv = action.get("argv")
-    label = " ".join(str(value) for value in argv) if isinstance(argv, list) else kind
+    if not isinstance(argv, list) or not all(
+        isinstance(value, str) for value in argv
+    ):
+        raise AssertionError("status next action argv must be a string list")
+    label = " ".join(argv)
     why = str(action.get("why", "")).strip()
+    if action.get("actor") == "ved":
+        result = run_cli_in_pty(
+            argv,
+            cwd=cwd,
+            env=env,
+        )
+    else:
+        if runner is None:
+            raise AssertionError("non-TTY actions require a CliRunner")
+        result = run_action_in_process(runner, argv)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
-        f"P0.5 PLACEHOLDER\t{why}\n"
+        f"{result.returncode}\tP0.5 ACTION RESULT\t{why}\n"
     )
     with transcript.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(line)
-    raise PlaceholderNotReady(
-        f"P0.5 PLACEHOLDER: issue {issue} has not implemented {label}"
-        f" ({why})"
-    )
+    return result
+
+
+def run_action_in_process(runner, argv: Sequence[str]) -> PtyResult:
+    from cli import app
+
+    values = list(argv)
+    if values and values[0] in {"vertex", "vx"}:
+        values = values[1:]
+    result = runner.invoke(app, values)
+    return PtyResult(result.exit_code, result.output)
 
 
 def _cli_process_argv(status_argv: Sequence[str]) -> list[str]:
@@ -262,11 +291,11 @@ def _run_windows_pty(
 
 
 __all__ = [
-    "PlaceholderNotReady",
     "PtyResult",
     "ALLOWED_STATUS_ROUTES",
-    "execute_placeholder",
+    "execute_next_action",
     "parse_status_payload",
+    "run_action_in_process",
     "run_cli_in_pty",
     "run_status_in_pty",
     "run_status_in_process",

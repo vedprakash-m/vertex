@@ -5914,6 +5914,7 @@ Create and verify SharePoint newsletter issues.
 | `withdraw` |  |
 | `item` | Create or revise an editorial item. |
 | `feedback` | Record and list newsletter feedback. |
+| `plan` | Create and revise magazine issue plans. |
 
 #### `vertex magazine packets`
 
@@ -5963,7 +5964,8 @@ Create and verify SharePoint newsletter issues.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --issue INTEGER RANGE | integer range | No |  |  |
+| --intake | boolean | No | False | Inspect the edition intake position. |
 | --json | boolean | No | False | Emit the lifecycle next action as JSON. |
 
 #### `vertex magazine approve`
@@ -6129,6 +6131,33 @@ Record and list newsletter feedback.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
+
+#### `vertex magazine plan`
+
+**Usage:** `vertex magazine plan [OPTIONS] COMMAND [ARGS]...`
+
+Create and revise magazine issue plans.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `new` |  |
+
+#### `vertex magazine plan new`
+
+**Usage:** `vertex magazine plan new [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+| --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --issue-date TEXT | text | Yes |  | Target publication date. |
+| --publication TEXT | text | No | vertex |  |
+| --intake TEXT | text | No | none |  |
 
 ### `vertex milestones`
 

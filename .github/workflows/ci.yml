@@ -340,15 +340,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - name: Install Windows PTY dependency
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: uv pip install --python .venv\Scripts\python.exe "pywinpty==3.0.2"
       - name: Verify magazine skeleton reachability and isolation
         shell: bash
         run: |
           node --version
-          python -m pytest -q -n 0 --run-integration tests/e2e \
+          python -m pytest -q -n 0 tests/e2e \
             --junitxml="$RUNNER_TEMP/magazine-lane-skeleton-${RUNNER_OS}.xml"
       - name: Upload magazine skeleton evidence
         if: always()
