@@ -5051,18 +5051,20 @@ The Typer group requires explicit `--program` and `--edition` on every mutating 
 | `vertex magazine item` | Create or edit one schema-validated magazine item revision. |
 | `vertex magazine packets --issue N` | Issue current owner packets for placed items. |
 | `vertex magazine attest --packet P --verdict yes\|no\|edit` | Record an interactive, revision-bound owner attestation. |
-| `vertex magazine render --issue N [--check]` | Evaluate gates and create deterministic render revisions; `--check` writes nothing. |
-| `vertex magazine record` | Record pin, draft, publish, send or metric observations from explicit operator readback. |
+| `vertex magazine lint --issue N` | Run authoring gates in preview mode and write source-safe proposals. |
+| `vertex magazine status --issue N` | Render the issue trail and the exact next command. |
+| `vertex magazine approve --issue N --stage save\|release` | Run the human-only save or release approval flow. |
+| `vertex magazine send --issue N` | Run the human-only post-publication send check and record the outcome. |
+| `vertex magazine render --issue N [--check] [--preview]` | Evaluate gates and create a deterministic revision; `--check` writes nothing, and `--preview` writes a styled preview without scripts or intents. |
+| `vertex magazine record --pin\|--draft\|--check\|--publish\|--metrics` | Record pin, draft, pre-publish check, publish or metric observations from explicit operator readback. |
 | `vertex magazine confirm --issue N --audience A` | Confirm one exact render, pin, draft observation, audience and publisher approval binding. |
 | `vertex magazine withdraw --issue N --arev K --reason TEXT` | Replace a release with a privacy tombstone. |
 | `vertex magazine feedback record` | Append one validated, idempotent feedback row to the selected edition's `feedback.md`. |
 | `vertex magazine feedback list` | Render all valid feedback rows in retained order. |
 
-Magazine commands validate program/workspace identity before any effect and skip unrelated root startup maintenance and catch-up. Only `confirm` may make a provider read to resolve cited ADO revisions. `render` may issue `save.js`, but no command executes provider JavaScript; `record` derives state only from the supplied observation. Attestation, draft-visibility approval, confirm and withdraw require an interactive typed step and captured operator identity. Feedback `record` requires `--date`, `--from`, `--request`, `--disposition` and `--note`; it accepts enum values or their normalized names and returns `recorded` for a new row and `duplicate` for an exact repeat. `feedback list` is read-only. `vertex doctor --edition <magazine-edition> --magazine` resolves exactly one magazine program without requiring a status edition and reports references, attestations, archive integrity, publish/send/metrics state and edition-ID isolation independently. CLI option and exit details remain owned by the generated command reference; this section defines route intent only.
+Magazine commands validate program/workspace identity before any effect and skip unrelated root startup maintenance and catch-up. Only `confirm` may make a provider read to resolve cited ADO revisions. Release `render` creates deterministic revisions and read-only tooling; `--preview` creates only a styled preview. `approve --stage save` is the only route that may record a save intent and issue `save.js`; no command executes provider JavaScript. `record` derives state only from the supplied observation, and `record --sent` is removed in favor of the interactive `send` route. Attestation, both approval stages, confirm, withdraw and send require an interactive typed step and captured operator identity. Feedback `record` requires `--date`, `--from`, `--request`, `--disposition` and `--note`; it accepts enum values or their normalized names and returns `recorded` for a new row and `duplicate` for an exact repeat. `feedback list` is read-only. `vertex doctor --edition <magazine-edition> --magazine` resolves exactly one magazine program without requiring a status edition and reports references, attestations, archive integrity, publish/send/metrics state and edition-ID isolation independently. CLI option and exit details remain owned by the generated command reference; this section defines route intent only.
 
 The feedback and magazine-doctor routes above are approved N6 implementation contracts. A spec-only N7 backfill does not make them available in its own generated command reference.
-
-<!-- TODO(NE): After the CLI lane merges, update this route table and the generated reference for approve, send, lint, status, record --check and render --preview; remove record --sent only when the command is actually replaced. -->
 
 ### 11.7 Scheduled Runtime and Runtime Alerts
 
