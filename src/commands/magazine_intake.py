@@ -1,20 +1,71 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from uuid import UUID, uuid4
+
+import typer
+import yaml
+
+from src.core.journal import PROGRAMS_ROOT
+from src.core.jsonl_utils import append_jsonl_lines
+from src.core.magazine.intake import (
+    build_intake_vetting_proposals,
+    decide_intake_rows,
+    import_intake_read,
+    import_intake_status_result,
+)
+from src.core.magazine.paths import (
+    resolve_ingress_file,
+    resolve_magazine_path,
+)
+from src.core.operator_identity import capture_operator_identity
+from src.core.yaml_utils import load_yaml_mapping
 
 
 def intake_import(
     program: str,
     edition: str,
     *,
-    read_id: Optional[str] = None,
+    read_id: str | None = None,
     status_result: bool = False,
-    intent_id: Optional[str] = None,
-    file: Optional[Path] = None,
+    intent_id: str | None = None,
+    file: Path | None = None,
 ) -> None:
     """Handle `magazine intake import` for read or Ved-run status-result input."""
-    raise NotImplementedError("AIN P4 implementation pending.")
+    program = _identifier(program, "program")
+    edition = _identifier(edition, "edition")
+    edition_root, intake_root, _config = _intake_context(program, edition)
+    if status_result:
+        if read_id is not None or intent_id is None:
+            raise typer.BadParameter(
+                "Status-result import requires --intent and cannot use --read."
+            )
+        if file is None:
+            raise typer.BadParameter("Status-result import requires --file.")
+        source = resolve_ingress_file(file, maximum_bytes=64 * 1024)
+        result = _load_json_object(source)
+        if result.get("intent_id") != intent_id:
+            raise typer.BadParameter("Status result intent does not match --intent.")
+        closed = import_intake_status_result(intake_root, result)
+        typer.echo(f"intake status closed={len(closed)} intent={intent_id}")
+        return
+    if read_id is None:
+        raise typer.BadParameter("Intake import requires --read or --status-result.")
+    _ = edition_root
+    summary_path = intake_root / "reads" / read_id / "summary.json"
+    if not summary_path.is_file():
+        raise typer.BadParameter(f"Intake read summary {read_id!r} was not ingested.")
+    result = import_intake_read(intake_root, _load_json_object(summary_path))
+    typer.echo(
+        "intake read "
+        f"id={read_id} changed={len(_sequence(result.get('changed_ids')))} "
+        f"rejected={len(_sequence(result.get('rejected_ids')))}"
+    )
 
 
 def intake_vet(
@@ -24,4 +75,258 @@ def intake_vet(
     propose: bool = False,
 ) -> None:
     """Handle agent proposals or Ved's TTY-only intake decisions."""
-    raise NotImplementedError("AIN P4 implementation pending.")
+    program = _identifier(program, "program")
+    edition = _identifier(edition, "edition")
+    _, intake_root, config = _intake_context(program, edition)
+    proposals = build_intake_vetting_proposals(intake_root)
+    if propose:
+        target = resolve_magazine_path(
+            PROGRAMS_ROOT,
+            program,
+            "intake",
+            str(UUID(_text(config.get("list_id"), "intake.list_id"))),
+            "proposals.yaml",
+        )
+        _write_yaml_atomic(target, {
+            "schema_version": "3.0",
+            "proposals": list(proposals),
+        })
+        typer.echo(f"intake proposals {len(proposals)} {target}")
+        return
+    if not _process_is_tty():
+        raise typer.BadParameter("Intake decisions require an interactive terminal.")
+    decisions: list[Mapping[str, object]] = []
+    identity = capture_operator_identity(
+        "magazine-intake-vet",
+        require_os_principal=True,
+    )
+    signed_in = _signed_in_login(intake_root)
+    typer.echo(f"Intake login: {signed_in}")
+    if not typer.confirm("Is this you?", default=False):
+        raise typer.Abort()
+    for proposal in proposals:
+        typer.echo(json.dumps(proposal["content"], ensure_ascii=False, indent=2))
+        typer.echo(
+            f"Proposal: {proposal['proposed_decision']} "
+            f"({proposal['proposed_note']})"
+        )
+        decision = typer.prompt(
+            "Decision (Accepted / Needs info / Declined)"
+        )
+        decisions.append({
+            "id": proposal["id"],
+            "decision": decision,
+            "reasoning": typer.prompt("Private reasoning (optional)", default=""),
+            "note": typer.prompt(
+                "Contributor-safe note",
+                default=str(proposal.get("proposed_note", "")),
+            ),
+        })
+    rows = decide_intake_rows(
+        intake_root,
+        tuple(decisions),
+        login={"login": signed_in, "principal": identity.principal},
+        decided_at=datetime.now(UTC),
+    )
+    intent_id = uuid4().hex
+    script = write_intake_status_script(
+        intake_root,
+        config=config,
+        rows=rows,
+        intent_id=intent_id,
+        login=signed_in,
+        os_principal=_text(identity.principal, "os_principal"),
+    )
+    typer.echo(f"intake status script {script}")
+
+
+def write_intake_status_script(
+    intake_root: Path,
+    *,
+    config: Mapping[str, object],
+    rows: tuple[Mapping[str, object], ...],
+    intent_id: str,
+    login: str,
+    os_principal: str,
+) -> Path:
+    """Generate the human-run status script without executing provider writes."""
+    list_id = str(UUID(_text(config.get("list_id"), "intake.list_id")))
+    site = _text(config.get("site"), "intake.site").rstrip("/")
+    columns = _mapping(config.get("columns"), "intake.columns")
+    plan = {
+        "intent_id": _text(intent_id, "intent_id"),
+        "site": site,
+        "list_id": list_id,
+        "login": _text(login, "login"),
+        "columns": {
+            "status": _text(columns.get("status"), "intake.columns.status"),
+            "status_note": _text(
+                columns.get("status_note"),
+                "intake.columns.status_note",
+            ),
+            "issue": _text(columns.get("issue"), "intake.columns.issue"),
+        },
+        "rows": list(rows),
+    }
+    payload_fingerprint = hashlib.sha256(
+        json.dumps(
+            plan,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    plan["payload_fingerprint"] = payload_fingerprint
+    issued_at = datetime.now(UTC)
+    target = intake_root / "scripts" / f"intake-status-{intent_id}.js"
+    template = (
+        Path(__file__).resolve().parents[2] / "templates" / "intake_status.js"
+    ).read_text(encoding="utf-8")
+    if "__VERTEX_INTAKE_STATUS_PLAN__" not in template:
+        raise ValueError("intake_status.js template placeholder is missing.")
+    rendered = template.replace(
+        "__VERTEX_INTAKE_STATUS_PLAN__",
+        json.dumps(plan, sort_keys=True, separators=(",", ":")),
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(rendered)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    append_jsonl_lines(
+        intake_root / "receipts.jsonl",
+        (
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "intent",
+                    "operation": "intake_status",
+                    "intent_id": plan["intent_id"],
+                    "login": plan["login"],
+                    "os_principal": _text(os_principal, "os_principal"),
+                    "target": {
+                        "site": plan["site"],
+                        "list_id": plan["list_id"],
+                    },
+                    "payload_fingerprint": payload_fingerprint,
+                    "rows": list(rows),
+                    "issued_at": issued_at.isoformat(),
+                    "expires_at": (
+                        issued_at + timedelta(hours=4)
+                    ).isoformat(),
+                    "outcome": "open",
+                    "reason": None,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n",
+        ),
+    )
+    return target
+
+
+def _intake_context(
+    program: str,
+    edition: str,
+) -> tuple[Path, Path, Mapping[str, object]]:
+    edition_root = resolve_magazine_path(
+        PROGRAMS_ROOT, program, "editions", edition
+    )
+    edition_path = edition_root / "edition.yaml"
+    if not edition_path.is_file():
+        raise typer.BadParameter(f"Edition {edition!r} does not exist.")
+    config = load_yaml_mapping(edition_path).get("intake")
+    raw = _mapping(config, "edition intake")
+    if raw.get("enabled") is not True:
+        raise typer.BadParameter("Intake is not enabled for this edition.")
+    list_id = str(UUID(_text(raw.get("list_id"), "intake.list_id")))
+    intake_root = resolve_magazine_path(
+        PROGRAMS_ROOT, program, "intake", list_id
+    )
+    return edition_root, intake_root, raw
+
+
+def _signed_in_login(intake_root: Path) -> str:
+    index_path = intake_root / "index.json"
+    if not index_path.is_file():
+        raise typer.BadParameter("A complete intake index is required before vetting.")
+    index = _mapping(_load_json_object(index_path), "intake index")
+    signed_in = _mapping(index.get("signed_in"), "index.signed_in")
+    return _text(signed_in.get("login"), "index.signed_in.login")
+
+
+def _identifier(value: str, field: str) -> str:
+    normalized = value.strip()
+    if (
+        not normalized
+        or normalized in {".", ".."}
+        or "/" in normalized
+        or "\\" in normalized
+    ):
+        raise typer.BadParameter(f"{field} has invalid format.")
+    return normalized
+
+
+def _text(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be non-empty text.")
+    return value.strip()
+
+
+def _mapping(value: object, field: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{field} must be an object.")  # noqa: TRY004
+    return value
+
+
+def _sequence(value: object) -> tuple[object, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("Expected sequence.")  # noqa: TRY004
+    return tuple(value)
+
+
+def _load_json_object(path: Path) -> Mapping[str, object]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise typer.BadParameter("Input JSON is malformed.") from error
+    return _mapping(payload, str(path))
+
+
+def _write_yaml_atomic(path: Path, payload: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+            yaml.safe_dump(
+                dict(payload),
+                handle,
+                sort_keys=False,
+                allow_unicode=True,
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _process_is_tty() -> bool:
+    import sys
+
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+__all__ = [
+    "intake_import",
+    "intake_vet",
+    "write_intake_status_script",
+]
