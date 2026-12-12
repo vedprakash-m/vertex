@@ -25,6 +25,13 @@ from src.core.magazine.packets import (
     append_attestation,
     append_packet,
 )
+from src.core.magazine.receipts import (
+    IntentOperation,
+    ObservationOutcome,
+    SaveIntent,
+    close_intent,
+    record_intent,
+)
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 
@@ -495,6 +502,25 @@ def _receipt_payload(
     }
 
 
+def _record_test_intent(path: Path, intent_id: str, expires_at: datetime) -> SaveIntent:
+    intent = SaveIntent(
+        schema_version="2.0",
+        intent_id=intent_id,
+        operation=IntentOperation.SAVE,
+        principal="operator",
+        created_at=expires_at - timedelta(hours=1),
+        expires_at=expires_at,
+        page=PAGE,
+        pin_epoch=1,
+        expected_version="1.0",
+        layout_fingerprint="b" * 64,
+        payload_fingerprint="c" * 64,
+        render_digest="d" * 64,
+        recorded=RECORDED,
+    )
+    return record_intent(path, intent)
+
+
 def test_receipt_age_checks_report_missing_publish_send_unknown_and_missing_metrics(
     program_roots: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -697,18 +723,10 @@ def test_intent_check_reports_open_and_expired_operations(
         / "issues"
         / "issue_001"
     )
-    (issue_root / "receipts.jsonl").write_text(
-        json.dumps(
-            {
-                "schema_version": "2.0",
-                "record_type": "intent",
-                "intent_id": "intent-save-1",
-                "operation": "save",
-                "expires_at": (NOW - timedelta(hours=1)).isoformat(),
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+    _record_test_intent(
+        issue_root / "receipts.jsonl",
+        "intent-save-1",
+        NOW - timedelta(hours=1),
     )
 
     report = run_magazine_doctor(
@@ -778,17 +796,7 @@ def test_intent_check_handles_open_closed_and_malformed_rows(
         / "issue_001"
     )
     receipts = issue_root / "receipts.jsonl"
-    receipts.write_text(
-        json.dumps(
-            {
-                "record_type": "intent",
-                "intent_id": "intent-open",
-                "expires_at": (NOW + timedelta(hours=1)).isoformat(),
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    _record_test_intent(receipts, "intent-open", NOW + timedelta(hours=1))
     open_report = run_magazine_doctor(
         program_id="acme",
         programs_root=programs_root,
@@ -797,17 +805,19 @@ def test_intent_check_handles_open_closed_and_malformed_rows(
     )
     assert _report_check(open_report, "Magazine Intents").status == "warn"
 
-    with receipts.open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(
-                {
-                    "record_type": "observation",
-                    "intent_id": "intent-open",
-                    "outcome": "closed",
-                }
-            )
-            + "\n"
-        )
+    close_intent(
+        receipts,
+        intent_id="intent-open",
+        observation_id="observation-close",
+        outcome=ObservationOutcome.NO_CHANGE,
+        observed_at=NOW,
+        page=PAGE,
+        page_version="1.0",
+        payload_fingerprint="c" * 64,
+        layout_fingerprint="b" * 64,
+        render_digest="d" * 64,
+        recorded=RECORDED,
+    )
     closed_report = run_magazine_doctor(
         program_id="acme",
         programs_root=programs_root,
