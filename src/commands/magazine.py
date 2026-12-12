@@ -1258,14 +1258,24 @@ def approve_command(
     abandon_save: bool = typer.Option(False, "--abandon-save"),
     reason: str | None = typer.Option(None, "--reason"),
 ) -> None:
-    if _lane_routing_enabled() or abandon_save:
+    if abandon_save:
+        magazine_authoring.approve_command(
+            program,
+            edition,
+            issue,
+            stage,
+            abandon_save=True,
+            reason=reason,
+        )
+        return
+    if _lane_routing_enabled():
         magazine_lifecycle.approve_command(
             program,
             edition,
             issue,
             stage,
-            abandon_save,
-            reason,
+            abandon_save=False,
+            reason=reason,
         )
         return
     if stage is None:

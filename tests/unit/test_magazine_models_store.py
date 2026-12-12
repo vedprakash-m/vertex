@@ -112,6 +112,13 @@ def test_practice_item_loads_and_round_trips_facts(program_root: Path) -> None:
     assert isinstance(item, PracticeItem)
     assert item.facts[0].display == "20 minutes"
     assert item_from_payload(item_to_payload(item)) == item
+    _, _, issue = _load_issue(program_root)
+    assert any(
+        span.origin is TextOrigin.FACT
+        and span.path == "items.itm-practice.facts.duration.display"
+        and span.text == "20 minutes"
+        for span in iter_text_spans(issue)
+    )
 
 
 def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> None:

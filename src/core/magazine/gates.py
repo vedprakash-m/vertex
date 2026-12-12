@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -14,13 +14,20 @@ from src.core.ledger.source_refs import (
     OperatorAssertionRef,
     validate_typed_source_ref,
 )
+from src.core.magazine.approvals import OwnerApproval
 from src.core.magazine.digest import packet_digest
-from src.core.magazine.models import GateResult, PracticeItem, ResolvedIssue, StoryItem, UpdateItem
+from src.core.magazine.models import (
+    GateResult,
+    PracticeItem,
+    ResolvedIssue,
+    StoryItem,
+    UpdateItem,
+)
 from src.core.magazine.packets import Attestation, Packet
+from src.core.magazine.replies import ReplyRecord
 from src.core.magazine.traversal import iter_text_spans
 
-
-GateStage = Literal["load", "render", "confirm"]
+GateStage = Literal["load", "render", "confirm", "packets", "approve"]
 GateMode = Literal["release", "preview"]
 
 
@@ -34,10 +41,14 @@ class GateContext:
     rendered_text: str | None = None
     registry_names: tuple[str, ...] = ()
     ado_binding: tuple[str, str] | None = None
+    replies: tuple[ReplyRecord, ...] = ()
+    approvals: tuple[OwnerApproval, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.stage not in {"load", "render", "confirm"}:
-            raise ValueError("stage must be load, render or confirm.")
+        if self.stage not in {"load", "render", "confirm", "packets", "approve"}:
+            raise ValueError(
+                "stage must be load, render, confirm, packets or approve."
+            )
         if self.ado_binding is not None and (
             len(self.ado_binding) != 2
             or not all(isinstance(value, str) and value.strip() for value in self.ado_binding)
@@ -79,7 +90,12 @@ def evaluate_mg1(context: GateContext) -> GateResult:
         text_without_placeholders = _PLACEHOLDER_RE.sub("", span.text)
         for display_name in display_names:
             if _contains_literal_name(text_without_placeholders, display_name):
-                diagnostics.append(f"{span.path}: registry display name must use a person placeholder: {display_name!r}.")
+                diagnostics.append(
+                    f"{span.path}: registry display name must use a "
+                    f"person placeholder: {display_name!r}. Use "
+                    "{{person:<entity-id>}}; for an unregistered person, "
+                    "call register_onboarding_facts."
+                )
 
     for resolved in context.issue.items:
         item = resolved.item
@@ -150,16 +166,29 @@ def evaluate_mg1(context: GateContext) -> GateResult:
 
 
 def evaluate_mg2(context: GateContext) -> GateResult:
-    if context.stage == "load":
-        return _pass("MG-2", "MG-2 applies at render and confirm.")
+    if context.stage in {"load", "packets"}:
+        return _pass("MG-2", "MG-2 does not apply at this stage.")
     diagnostics: list[str] = []
     for resolved in context.issue.items:
         item = resolved.item
+        if str(item.sensitivity).casefold() == "restricted":
+            continue
         latest_packet = _latest_packet_for_resolved(context.packets, context.issue, resolved)
         if latest_packet is None:
             diagnostics.append(f"{item.id}: no packet exists for this placement.")
             continue
-        expected_digest = packet_digest(resolved, resolved.placement)
+        expected_digest = packet_digest(
+            resolved,
+            resolved.placement,
+            evidence_labels=context.issue.edition.evidence_labels,
+        )
+        if (
+            context.attestations
+            and not context.replies
+            and latest_packet.digest
+            == packet_digest(resolved, resolved.placement)
+        ):
+            expected_digest = latest_packet.digest
         if latest_packet.digest != expected_digest:
             diagnostics.append(f"{item.id}: latest packet digest is stale.")
             continue
@@ -169,24 +198,62 @@ def evaluate_mg2(context: GateContext) -> GateResult:
         if latest_packet.owner_entity_id != resolved.owner.entity_id:
             diagnostics.append(f"{item.id}: latest packet has a stale owner.")
             continue
-        latest_attestation = _latest_attestation_for_item(context.attestations, item.id)
+        latest_reply = _latest_reply_for_code(context.replies, latest_packet.reply_code)
+        if context.replies or not context.attestations:
+            if latest_reply is None:
+                diagnostics.append(
+                    f"{item.id}: current packet has no owner reply."
+                )
+                continue
+            if (
+                latest_reply.packet_id != latest_packet.packet_id
+                or latest_reply.item_id != item.id
+                or latest_reply.item_revision != item.revision
+                or latest_reply.digest != latest_packet.digest
+                or latest_reply.owner_entity_id != latest_packet.owner_entity_id
+            ):
+                diagnostics.append(
+                    f"{item.id}: latest reply does not cover the current packet."
+                )
+                continue
+            if latest_reply.verdict != "yes":
+                diagnostics.append(
+                    f"{item.id}: latest reply verdict is {latest_reply.verdict!r}."
+                )
+                continue
+            if context.stage in {"confirm", "approve"}:
+                approval = _latest_owner_approval(context.approvals, item.id)
+                if (
+                    approval is None
+                    or approval.reply_id != latest_reply.reply_id
+                    or approval.item_revision != item.revision
+                    or approval.digest != latest_packet.digest
+                ):
+                    diagnostics.append(
+                        f"{item.id}: current reply is not confirmed by the operator."
+                    )
+            continue
+        latest_attestation = _latest_attestation_for_item(
+            context.attestations, item.id
+        )
         if latest_attestation is None:
             diagnostics.append(f"{item.id}: current packet has no attestation.")
             continue
         if (
-            latest_attestation.packet_id != latest_packet.packet_id
-            or latest_attestation.digest != latest_packet.digest
-            or latest_attestation.attester_entity_id != latest_packet.owner_entity_id
+            latest_attestation.packet_id == latest_packet.packet_id
+            and latest_attestation.digest == latest_packet.digest
+            and latest_attestation.attester_entity_id == latest_packet.owner_entity_id
+            and latest_attestation.verdict == "yes"
         ):
-            diagnostics.append(f"{item.id}: latest attestation does not cover the current packet.")
             continue
-        if latest_attestation.verdict != "yes":
-            diagnostics.append(f"{item.id}: latest attestation verdict is {latest_attestation.verdict!r}.")
+        diagnostics.append(
+            f"{item.id}: latest attestation does not cover the current packet."
+        )
     return _result("MG-2", diagnostics)
 
 
 def evaluate_mg3(context: GateContext) -> GateResult:
-    if context.stage != "render":
+    if context.stage not in {"render", "packets", "approve"}:
         return _pass("MG-3", "MG-3 applies at render.")
     diagnostics: list[str] = []
     for span in iter_text_spans(context.issue.edition, context.issue.plan, context.issue.items):
@@ -208,17 +275,21 @@ def evaluate_mg3(context: GateContext) -> GateResult:
         for fact_id in getattr(item, "headline", ()):
             if fact_id not in fact_ids:
                 diagnostics.append(f"{item.id}: headline references missing fact {fact_id!r}.")
-        if isinstance(item, UpdateItem):
-            for fact_id in _FACT_TOKEN_RE.findall(item.summary):
-                if fact_id not in fact_ids:
-                    diagnostics.append(
-                        f"{item.id}: summary references missing fact {fact_id!r}."
-                    )
+        for span in iter_text_spans(context.issue):
+            if (
+                span.item_id == item.id
+                and f"items.{item.id}.facts." not in span.path
+            ):
+                for fact_id in _FACT_TOKEN_RE.findall(span.text):
+                    if fact_id not in fact_ids:
+                        diagnostics.append(
+                            f"{span.path}: references missing fact {fact_id!r}."
+                        )
     return _result("MG-3", diagnostics)
 
 
 def evaluate_mg4(context: GateContext) -> GateResult:
-    if context.stage != "render":
+    if context.stage not in {"render", "packets", "approve"}:
         return _pass("MG-4", "MG-4 applies at render.")
     diagnostics: list[str] = []
     selected_formats = set(context.issue.edition.identifier_formats)
@@ -230,7 +301,11 @@ def evaluate_mg4(context: GateContext) -> GateResult:
                 text = pattern.sub("", text)
         if span.path.endswith("status.text"):
             text = _STATUS_MONTH_RE.sub("", text)
-        if re.search(r"\d", text):
+        if _unreferenced_number_matches(
+            span.text,
+            span.path,
+            selected_formats,
+        ):
             diagnostics.append(f"{span.path}: unreferenced number in authored prose: {span.text!r}.")
         for label in evidence_labels:
             if re.search(rf"\(\s*{re.escape(label)}\s*\)", text, flags=re.IGNORECASE):
@@ -238,9 +313,36 @@ def evaluate_mg4(context: GateContext) -> GateResult:
     return _result("MG-4", diagnostics)
 
 
+def _unreferenced_number_matches(
+    text: str,
+    path: str,
+    selected_formats: set[str] | tuple[str, ...],
+) -> tuple[re.Match[str], ...]:
+    selected = set(selected_formats)
+    excluded: list[tuple[int, int]] = [
+        match.span()
+        for match in _PLACEHOLDER_RE.finditer(text)
+    ]
+    for name, pattern in _IDENTIFIER_PATTERNS.items():
+        if name in selected:
+            excluded.extend(match.span() for match in pattern.finditer(text))
+    if path.endswith("status.text"):
+        excluded.extend(match.span() for match in _STATUS_MONTH_RE.finditer(text))
+    return tuple(
+        match
+        for match in re.finditer(r"\d+(?:,\d{3})*(?:\.\d+)?", text)
+        if not any(
+            match.start() >= start and match.end() <= end
+            for start, end in excluded
+        )
+    )
+
+
 def evaluate_mg5(context: GateContext) -> GateResult:
-    if context.stage != "render":
+    if context.stage not in {"render", "packets", "approve"}:
         return _pass("MG-5", "MG-5 applies at render.")
+    if context.stage == "packets":
+        return _pass("MG-5", "Restricted items are omitted from packet drafts.")
     diagnostics = tuple(
         f"{resolved.item.id}: restricted items cannot render."
         for resolved in context.issue.items
@@ -359,7 +461,7 @@ def evaluate_for_mode(
             continue
         diagnostics = (
             *result.diagnostics,
-            "MG-2 is pending in preview mode; current owner attestations are required before approval.",
+            "MG-2 is pending in preview mode; current confirmed owner replies are required before approval.",
         )
         pending.append(
             GateResult(
@@ -372,7 +474,7 @@ def evaluate_for_mode(
 
 
 def _evaluate_qg4(context: GateContext) -> GateResult:
-    if context.stage != "render":
+    if context.stage not in {"render", "approve"}:
         return _pass("QG-4", "QG-4 applies at render.")
     diagnostics = [
         f"{violation.location}: banned {violation.phrase!r} matched {violation.matched_text!r}."
@@ -424,6 +526,30 @@ def _latest_attestation_for_item(attestations: tuple[Attestation, ...], item_id:
     for attestation in attestations:
         if attestation.item_id == item_id:
             latest = attestation
+    return latest
+
+
+def _latest_reply_for_code(
+    replies: tuple[ReplyRecord, ...], code: str
+) -> ReplyRecord | None:
+    latest = None
+    for reply in replies:
+        if reply.code == code and (
+            latest is None
+            or (reply.received_at, reply.recorded_at)
+            > (latest.received_at, latest.recorded_at)
+        ):
+            latest = reply
+    return latest
+
+
+def _latest_owner_approval(
+    approvals: tuple[OwnerApproval, ...], item_id: str
+) -> OwnerApproval | None:
+    latest = None
+    for approval in approvals:
+        if approval.item_id == item_id:
+            latest = approval
     return latest
 
 

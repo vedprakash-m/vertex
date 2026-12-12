@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import asdict, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
-import hashlib
-import json
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -52,11 +52,21 @@ def _sha256(value: object) -> str:
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
 
-def packet_digest(resolved: ResolvedItem, placement: Placement) -> str:
+def packet_digest(
+    resolved: ResolvedItem,
+    placement: Placement,
+    evidence_labels: Mapping[str, str] | None = None,
+) -> str:
     validate_placement_section_id(placement.section_id)
     resolved_payload = asdict(resolved)
     resolved_payload.pop("issue_references", None)
-    return _sha256({"resolved_item": resolved_payload, "placement": placement})
+    payload: dict[str, object] = {
+        "resolved_item": resolved_payload,
+        "placement": placement,
+    }
+    if evidence_labels is not None:
+        payload["evidence_labels"] = dict(evidence_labels)
+    return _sha256(payload)
 
 
 def input_digest(issue: ResolvedIssue) -> str:
