@@ -25,6 +25,7 @@ from magazine_harness import (  # noqa: E402
     execute_next_action,
     run_status_in_pty,
     run_status_in_process,
+    seed_segment_workspace,
     status_action_route,
     validate_status_action,
 )
@@ -155,7 +156,7 @@ def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
         ),
     ],
 )
-def test_status_json_driver_executes_first_action(
+def test_full_two_issue_lane_p6_executes_first_action(
     tmp_path: Path,
     step: int,
     issue: int,
@@ -197,7 +198,7 @@ def test_status_json_driver_executes_first_action(
         status,
         allowed_routes=frozenset(manifest["allowed_routes"]),
     )
-    assert status_action_route(action) == "plan"
+    assert status_action_route(action) in manifest["allowed_routes"]
     result = execute_next_action(
         action,
         issue=issue,
@@ -213,6 +214,193 @@ def test_status_json_driver_executes_first_action(
     )
     assert transcript.read_text(encoding="utf-8").startswith(
         f"{issue}\tagent\tvertex magazine plan new "
+    )
+
+
+def _assert_segment(
+    tmp_path: Path,
+    *,
+    segment: str,
+    segment_step: str | None = None,
+) -> None:
+    manifest = _manifest()
+    issue = 1
+    program = str(manifest["program"])
+    edition = str(manifest["edition"])
+    program_root = _stage_program(tmp_path, [issue, 2])
+    if segment == "authoring":
+        (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / "issue_001"
+            / "plan.yaml"
+        ).unlink()
+    seed_path = seed_segment_workspace(
+        program_root,
+        segment=segment,
+        edition=edition,
+        issue=issue,
+        segment_step=segment_step,
+    )
+    payload = json.loads(seed_path.read_text(encoding="utf-8"))
+    assert set(payload["issue"]) == {
+        "receipts",
+        "replies",
+        "reply_excerpts",
+        "approvals",
+        "metrics",
+        "releases",
+    }
+    assert set(payload["edition"]) == {
+        "receipts",
+        "decisions",
+        "reads",
+    }
+    status = run_status_in_process(
+        CliRunner(),
+        [
+            "status",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue),
+            "--json",
+        ],
+    )
+    action = validate_status_action(
+        status,
+        allowed_routes=frozenset(manifest["allowed_routes"]),
+    )
+    expected_route = {
+        ("authoring", None): "plan",
+        ("lifecycle_records", None): "approve",
+        ("reads_writes", None): "record",
+        ("analytics_intake", "metrics"): "metrics",
+        ("analytics_intake", "trend"): "trend",
+        ("analytics_intake", "intake"): "intake",
+        ("status_doctor", None): "doctor",
+    }[(segment, segment_step)]
+    assert status_action_route(action) == expected_route, (
+        f"segment {segment} {segment_step or ''}: "
+        f"LIFE status did not derive {expected_route}"
+    )
+    transcript = tmp_path / f"{segment}.tsv"
+    result = execute_next_action(
+        action,
+        issue=issue,
+        transcript=transcript,
+        cwd=REPO_ROOT,
+        runner=CliRunner(),
+        env=_lane_env(tmp_path, program_root.parent),
+    )
+    route = status_action_route(action)
+    assert result.returncode == 0, (
+        f"segment {segment} {route}: not implemented"
+    )
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / "issue_001"
+    )
+    if segment == "authoring":
+        assert (issue_root / "plan.yaml").is_file()
+    elif segment == "lifecycle_records":
+        assert (issue_root / "approvals.jsonl").is_file()
+    elif segment == "reads_writes":
+        assert (issue_root / "receipts.jsonl").is_file()
+    elif segment == "analytics_intake":
+        if segment_step == "trend":
+            assert (
+                program_root
+                / "magazine"
+                / "editions"
+                / edition
+                / "engagement.md"
+            ).is_file()
+        elif segment_step == "intake":
+            assert (program_root / "magazine" / "intake").is_dir()
+        else:
+            assert (issue_root / "metrics.jsonl").is_file()
+    else:
+        doctor_payload = json.loads(result.output)
+        assert doctor_payload["overall"] in {"HEALTHY", "UNHEALTHY"}
+        assert doctor_payload["checks"]
+    assert transcript.is_file()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment authoring: plan through replied not implemented (owner AUTH)",
+)
+def test_segment_authoring(
+    tmp_path: Path,
+) -> None:
+    _assert_segment(
+        tmp_path,
+        segment="authoring",
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment lifecycle_records: not implemented (owner LIFE)",
+)
+def test_segment_lifecycle_records(
+    tmp_path: Path,
+) -> None:
+    _assert_segment(
+        tmp_path,
+        segment="lifecycle_records",
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment reads_writes: pin through published not implemented (owner RW)",
+)
+def test_segment_reads_writes(
+    tmp_path: Path,
+) -> None:
+    _assert_segment(
+        tmp_path,
+        segment="reads_writes",
+    )
+
+
+@pytest.mark.parametrize("segment_step", ["metrics", "trend", "intake"])
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment analytics_intake: metrics, trend and intake not implemented (owner AIN)",
+)
+def test_segment_analytics_intake(
+    tmp_path: Path,
+    segment_step: str,
+) -> None:
+    _assert_segment(
+        tmp_path,
+        segment="analytics_intake",
+        segment_step=segment_step,
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment status_doctor: not implemented (owner LIFE)",
+)
+def test_segment_status_doctor(
+    tmp_path: Path,
+) -> None:
+    _assert_segment(
+        tmp_path,
+        segment="status_doctor",
     )
 
 
@@ -243,6 +431,13 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     assert allowed == ALLOWED_STATUS_ROUTES
     assert set(manifest["allowed_actors"]) == {"agent", "ved"}
     assert manifest["mail"] == {"allowed_senders": ["ved"]}
+    assert set(manifest["segments"]) == {
+        "authoring",
+        "lifecycle_records",
+        "reads_writes",
+        "analytics_intake",
+        "status_doctor",
+    }
     assert "attest" not in allowed
     assert "confirm" not in allowed
 
@@ -250,7 +445,31 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     assert result.exit_code == 0, result.output
     assert all(
         route in result.output
-        for route in ("plan", "item", "status", "render", "withdraw")
+        for route in allowed - {"doctor"}
+    )
+    doctor = CliRunner().invoke(cli.app, ["doctor", "--help"])
+    assert doctor.exit_code == 0, doctor.output
+    assert "--magazine" in doctor.output
+    approve = CliRunner().invoke(
+        cli.app,
+        ["magazine", "approve", "--help"],
+    )
+    assert approve.exit_code == 0, approve.output
+    assert "--abandon-save" in approve.output
+    qa = CliRunner().invoke(
+        cli.app,
+        ["magazine", "qa", "--help"],
+    )
+    assert qa.exit_code == 0, qa.output
+    assert all(token in qa.output for token in ("--result", "--code", "--note"))
+    intake = CliRunner().invoke(
+        cli.app,
+        ["magazine", "intake", "import", "--help"],
+    )
+    assert intake.exit_code == 0, intake.output
+    assert all(
+        token in intake.output
+        for token in ("--status-result", "--intent-id")
     )
 
 

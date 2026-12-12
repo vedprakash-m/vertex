@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from dataclasses import dataclass
 import json
 import os
@@ -25,10 +26,12 @@ ALLOWED_STATUS_ACTORS = frozenset({"agent", "ved"})
 ALLOWED_STATUS_ROUTES = frozenset(
     {
         "approve",
+        "doctor",
         "feedback",
         "intake",
         "item",
         "lint",
+        "metrics",
         "packets",
         "plan",
         "qa",
@@ -38,6 +41,7 @@ ALLOWED_STATUS_ROUTES = frozenset(
         "replies",
         "send",
         "status",
+        "trend",
         "withdraw",
     }
 )
@@ -108,10 +112,105 @@ def status_action_route(action: Mapping[str, object]) -> str:
     try:
         magazine_index = argv.index("magazine")
     except ValueError as error:
-        raise AssertionError("status next action is not a magazine command") from error
+        if len(argv) > 1 and argv[0] in {"vertex", "vx"}:
+            return str(argv[1])
+        raise AssertionError("status next action is not an executable command") from error
     if magazine_index + 1 >= len(argv):
         raise AssertionError("status next action is missing its route")
     return str(argv[magazine_index + 1])
+
+
+def seed_segment_workspace(
+    program_root: Path,
+    *,
+    segment: str,
+    edition: str,
+    issue: int,
+    segment_step: str | None = None,
+) -> Path:
+    from src.core.magazine.records import EditionRecords, IssueRecords
+
+    ready_row = {"segment": segment, "state": "ready"}
+    completed_fields = {
+        "authoring": (),
+        "lifecycle_records": ("replies", "reply_excerpts"),
+        "reads_writes": ("replies", "reply_excerpts", "approvals"),
+        "analytics_intake": (
+            "receipts",
+            "replies",
+            "reply_excerpts",
+            "approvals",
+            "releases",
+        ),
+        "status_doctor": (
+            "receipts",
+            "replies",
+            "reply_excerpts",
+            "approvals",
+            "metrics",
+            "releases",
+        ),
+    }
+    if segment not in completed_fields:
+        raise AssertionError(f"Unknown magazine lane segment: {segment}")
+    issue_values = {
+        field: (ready_row,)
+        for field in completed_fields[segment]
+    }
+    if segment == "analytics_intake":
+        if segment_step == "metrics":
+            issue_values["metrics"] = ()
+        elif segment_step == "trend":
+            issue_values["metrics"] = (ready_row,)
+        elif segment_step == "intake":
+            issue_values["metrics"] = (ready_row,)
+        else:
+            raise AssertionError(
+                "analytics_intake requires a metrics, trend, or intake step."
+            )
+    issue_records = IssueRecords(**issue_values)
+    if segment in {"analytics_intake", "status_doctor"}:
+        edition_records = EditionRecords(
+            receipts=(ready_row,),
+            decisions=(ready_row,),
+            reads=(ready_row,),
+        )
+    else:
+        edition_records = EditionRecords()
+    payload = {
+        "schema_version": "3.0",
+        "edition": asdict(edition_records),
+        "issue": asdict(issue_records),
+        "edition_id": edition,
+        "issue_id": issue,
+        "segment": segment,
+        "segment_step": segment_step,
+    }
+    seed_path = (
+        program_root
+        / ".lane-seeds"
+        / edition
+        / f"issue_{issue:03d}"
+        / f"{segment}.json"
+    )
+    seed_path.parent.mkdir(parents=True, exist_ok=True)
+    seed_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    readback_path = program_root / ".lane-seeds" / "readback.json"
+    fixture_path = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "magazine"
+        / "sharepoint"
+        / "page-item-read.json"
+    )
+    readback_path.write_text(
+        fixture_path.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return seed_path
 
 
 def execute_next_action(
@@ -139,7 +238,7 @@ def execute_next_action(
     else:
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
-        result = run_action_in_process(runner, argv)
+        result = run_action_in_process(runner, argv, env=env)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -150,13 +249,18 @@ def execute_next_action(
     return result
 
 
-def run_action_in_process(runner, argv: Sequence[str]) -> PtyResult:
+def run_action_in_process(
+    runner,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> PtyResult:
     from cli import app
 
     values = list(argv)
     if values and values[0] in {"vertex", "vx"}:
         values = values[1:]
-    result = runner.invoke(app, values)
+    result = runner.invoke(app, values, env=dict(env) if env else None)
     return PtyResult(result.exit_code, result.output)
 
 
@@ -299,6 +403,7 @@ __all__ = [
     "run_cli_in_pty",
     "run_status_in_pty",
     "run_status_in_process",
+    "seed_segment_workspace",
     "status_action_route",
     "validate_status_action",
 ]
