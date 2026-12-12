@@ -1233,8 +1233,18 @@ def qa_command(
     program: str = typer.Option(..., "--program"),
     edition: str = typer.Option(..., "--edition"),
     issue: int = typer.Option(..., "--issue", min=1),
+    result: str = typer.Option(..., "--result"),
+    code: str = typer.Option(..., "--code"),
+    note: str = typer.Option(..., "--note"),
 ) -> None:
-    magazine_authoring.qa_command(program, edition, issue)
+    magazine_authoring.qa_command(
+        program,
+        edition,
+        issue,
+        result,
+        code,
+        note,
+    )
 
 
 @app.command("approve")
