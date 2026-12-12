@@ -1,18 +1,24 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import re
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import yaml
 
 from src.core.config_loader import EditorialRules
-from src.core.magazine.gates import GateContext, evaluate_for_mode
+from src.core.magazine.approvals import load_owner_approvals
+from src.core.magazine.gates import (
+    GateContext,
+    _unreferenced_number_matches,
+    evaluate_for_mode,
+)
 from src.core.magazine.models import GateResult, ResolvedIssue, TextOrigin
-from src.core.magazine.packets import current_attestation, latest_packet
+from src.core.magazine.packets import latest_packet
 from src.core.magazine.paths import resolve_issue_root
 from src.core.magazine.renderer import render_issue
+from src.core.magazine.replies import current_replies, load_replies
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.magazine.traversal import iter_text_spans
 from src.core.yaml_utils import load_yaml_mapping
@@ -20,6 +26,7 @@ from src.core.yaml_utils import load_yaml_mapping
 
 @dataclass(frozen=True, slots=True)
 class LintProposal:
+    proposal_id: str
     item_id: str | None
     path: str
     reason: str
@@ -60,7 +67,6 @@ def run_lint(
         issue,
     )
     packets = []
-    attestations = []
     for item in resolved.items:
         packet = latest_packet(
             issue_root / "packets.jsonl",
@@ -72,16 +78,14 @@ def run_lint(
         if packet is None:
             continue
         packets.append(packet)
-        attestation = current_attestation(
-            issue_root / "attestations.jsonl",
-            packet,
-        )
-        if attestation is not None:
-            attestations.append(attestation)
+    replies = current_replies(load_replies(issue_root / "replies.jsonl"))
+    approvals = load_owner_approvals(issue_root / "approvals.jsonl")
     context = GateContext(
         issue=resolved,
         packets=tuple(packets),
-        attestations=tuple(attestations),
+        attestations=(),
+        replies=replies,
+        approvals=approvals,
         editorial_rules=editorial_rules,
         stage="render",
         registry_names=tuple(registry_names),
@@ -98,7 +102,9 @@ def run_lint(
             GateContext(
                 issue=resolved,
                 packets=tuple(packets),
-                attestations=tuple(attestations),
+                attestations=(),
+                replies=replies,
+                approvals=approvals,
                 editorial_rules=editorial_rules,
                 stage="render",
                 rendered_text=artifacts.preview_html,
@@ -117,6 +123,7 @@ def run_lint(
         "issue": issue,
         "proposals": [
             {
+                "proposal_id": proposal.proposal_id,
                 "item_id": proposal.item_id,
                 "path": proposal.path,
                 "reason": proposal.reason,
@@ -191,12 +198,18 @@ def _proposals(
     for span in iter_text_spans(issue):
         if span.origin is not TextOrigin.AUTHORED:
             continue
-        for match in re.finditer(
-            r"\d[\d,]*(?:\.\d+)?",
-            span.text,
-        ) if span.path in number_paths else ():
+        for match in (
+            _unreferenced_number_matches(
+                span.text,
+                span.path,
+                issue.edition.identifier_formats,
+            )
+            if span.path in number_paths
+            else ()
+        ):
             proposals.append(
                 LintProposal(
+                    proposal_id="",
                     item_id=span.item_id,
                     path=span.path,
                     reason=(
@@ -226,12 +239,24 @@ def _proposals(
             ):
                 proposals.append(
                     LintProposal(
+                        proposal_id="",
                         item_id=span.item_id,
                         path=span.path,
                         reason="Remove the typed evidence label from authored prose.",
                         original=span.text,
-                        replacement=span.text[: match.start()] + span.text[match.end() :],
-                        start=match.start(),
+                        replacement=(
+                            span.text[: match.start() - 1]
+                            + span.text[match.end() :]
+                            if match.start() > 0
+                            and span.text[match.start() - 1] == " "
+                            else span.text[: match.start()] + span.text[match.end() :]
+                        ),
+                        start=(
+                            match.start() - 1
+                            if match.start() > 0
+                            and span.text[match.start() - 1] == " "
+                            else match.start()
+                        ),
                         end=match.end(),
                         context=span.text,
                     )
@@ -241,6 +266,7 @@ def _proposals(
             for match in re.finditer(re.escape(name), span.text, flags=re.IGNORECASE):
                 proposals.append(
                     LintProposal(
+                        proposal_id="",
                         item_id=span.item_id,
                         path=span.path,
                         reason="Replace the copied registry display name with a person placeholder.",
@@ -255,7 +281,24 @@ def _proposals(
                         context=span.text,
                     )
                 )
-    return proposals
+    counters: dict[str, int] = {}
+    identified: list[LintProposal] = []
+    for proposal in proposals:
+        if proposal.item_id is None:
+            identified.append(proposal)
+            continue
+        counters[proposal.item_id] = counters.get(proposal.item_id, 0) + 1
+        proposal_id = f"{proposal.item_id}-f{counters[proposal.item_id]}"
+        identified.append(
+            replace(
+                proposal,
+                proposal_id=proposal_id,
+                replacement=proposal.replacement.replace(
+                    "source-required", proposal_id
+                ),
+            )
+        )
+    return identified
 
 
 __all__ = ["LintProposal", "LintReport", "run_lint"]
