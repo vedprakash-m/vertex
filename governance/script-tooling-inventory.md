@@ -32,6 +32,7 @@ Restore or extend tooling only through a current, reviewed feature or maintenanc
 | `scripts/check_spec_drift.py` | Active | CI/spec-maintenance guard for canonical spec drift. |
 | `scripts/check_test_evidence.py` | Active | CI guard for test evidence references and quality records. |
 | `scripts/classify_workstream_id_consumers.py` | On-demand | Diagnostic inventory of workstream-ID call sites. |
+| `scripts/compare_magazine_fidelity.py` | On-demand | Compares magazine render fidelity artifacts for an explicit operator-selected review. |
 | `scripts/debt_baseline.py` | On-demand | Generates or checks debt-baseline evidence. |
 | `scripts/derive_code_completion.py` | On-demand | Derives code-completion evidence for operator or governance review. |
 | `scripts/derive_l2_traceability.py` | On-demand | Derives L-2 requirement and scenario traceability plus launch-manifest evidence. |
