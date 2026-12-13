@@ -489,6 +489,7 @@ def _exception_reached_end(
         isinstance(position, dict)
         and position.get("release") == end
         and position.get("side") == "active"
+        and "read:metrics" in signatures
     ):
         return True
     if end != "measured" or not signatures:
