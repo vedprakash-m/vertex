@@ -231,6 +231,33 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
         "--from-intake",
         "1",
     )
+    item_path = (
+        program_root
+        / "magazine"
+        / "items"
+        / "itm-intake-1.yaml"
+    )
+    source = yaml.safe_load(
+        (
+            program_root
+            / "magazine"
+            / "items"
+            / "itm-featured.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    source["id"] = "itm-intake-1"
+    source["revision"] = 1
+    item_path.write_text(yaml.safe_dump(source, sort_keys=False), encoding="utf-8")
+
+    edit = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        loaded,
+    )
+
+    assert edit is not None
+    assert edit.argv[2:4] == ("item", "edit")
+    assert edit.argv[-2:] == ("--file", str(item_path.resolve()))
 
 
 def test_status_handler_renders_production_ved_action_card(

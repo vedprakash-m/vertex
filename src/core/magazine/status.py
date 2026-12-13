@@ -311,6 +311,30 @@ def _new_intake_item_action(
             program_root / "magazine" / "items" / f"{item_id}.yaml"
         )
         if item_path.exists():
+            item_payload = load_yaml_mapping(item_path)
+            revision = item_payload.get("revision")
+            if revision == 1:
+                return lifecycle.LifecycleNext(
+                    actor="agent",
+                    kind="command",
+                    argv=(
+                        "vertex",
+                        "magazine",
+                        "item",
+                        "edit",
+                        "--program",
+                        records.program_id,
+                        "--edition",
+                        edition_id,
+                        "--item",
+                        item_id,
+                        "--expect-revision",
+                        "1",
+                        "--file",
+                        str(item_path.resolve()),
+                    ),
+                    why=f"Review and confirm authored intake item {item_id!r}.",
+                )
             continue
         return lifecycle.LifecycleNext(
             actor="agent",
