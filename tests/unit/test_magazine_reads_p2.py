@@ -105,6 +105,7 @@ def test_pin_plan_uses_console_default_and_writes_only_contained_program_files(
         "current-user",
     ]
     assert all(url.startswith("https://acme.invalid/") for _key, url in plan.urls)
+    assert all("TopicHeader" not in url for _key, url in plan.urls)
 
     plan_path, wrapper_path = write_read_program(plan, programs_root=programs)
     assert plan_path == (

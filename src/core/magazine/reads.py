@@ -805,7 +805,7 @@ def _page_urls(
     pin_path: str | None = None,
 ) -> tuple[tuple[str, str], ...]:
     fields = (
-        "Title,TopicHeader,BannerImageUrl,Description,FileRef,FileLeafRef,"
+        "Title,BannerImageUrl,Description,FileRef,FileLeafRef,"
         "CanvasContent1,LayoutWebpartsContent,OData__UIVersionString,"
         "PromotedState,ModerationStatus,CheckoutUser/Id,CheckoutUser/Title,"
         "File/Name,File/CheckOutType"

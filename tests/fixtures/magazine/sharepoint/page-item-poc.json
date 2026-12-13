@@ -6,7 +6,7 @@
   "VersionId": 2048,
   "VersionLabel": "2.0",
   "FileLeafRef": "synthetic-newsletter.aspx",
-  "Title": "Synthetic Newsletter",
+  "Title": "Stale list title",
   "CanvasContent1": "<div data-sp-canvascontrol=\"\"><p>Synthetic page body.</p></div>",
   "BannerImageUrl": {
     "Description": "https://contoso.invalid/site/SiteAssets/synthetic-banner.png",
@@ -14,5 +14,5 @@
   },
   "Description": "Synthetic page description.",
   "PromotedState": 0,
-  "LayoutWebpartsContent": "[{\"id\":\"synthetic-layout\",\"position\":{\"zoneIndex\":1}}]"
+  "LayoutWebpartsContent": "[{\"id\":\"synthetic-title\",\"position\":{\"zoneIndex\":1},\"webPartData\":{\"title\":\"Banner\",\"properties\":{\"title\":\"Synthetic Newsletter\",\"topicHeader\":\"Synthetic topic\",\"layoutType\":\"FullWidthImage\",\"textAlignment\":\"Left\",\"showTopicHeader\":true,\"showPublishDate\":false,\"imageSource\":\"https://acme.invalid/banner.png\"}}}]"
 }

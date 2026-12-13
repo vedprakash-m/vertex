@@ -157,7 +157,22 @@ export class SharePointMock {
         FileRef: "/sites/example/SitePages/Issue-7.aspx",
         FileLeafRef: "Issue-7.aspx",
         CanvasContent1: "<p>Provisional</p>",
-        LayoutWebpartsContent: null,
+        LayoutWebpartsContent: JSON.stringify([{
+          id: "synthetic-title",
+          position: {zoneIndex: 1},
+          webPartData: {
+            title: "Banner",
+            properties: {
+              title: "Provisional newsletter",
+              topicHeader: "Synthetic topic",
+              layoutType: "FullWidthImage",
+              textAlignment: "Left",
+              showTopicHeader: true,
+              showPublishDate: false,
+              imageSource: ""
+            }
+          }
+        }]),
         OData__UIVersionString: "1.0",
         CheckoutUser: null,
         ModerationStatus: 0,
