@@ -89,14 +89,14 @@ def issue_status(
             program_root,
             edition_id,
         )
-        intake_cycle_complete = any(
-            row.get("record_type") == "intake_status_result"
-            for row in edition_records.receipts
-        )
         intake = lifecycle.evaluate_edition(
             edition_records,
             edition,
             resolved_now,
+        )
+        intake_cycle_complete = (
+            intake.next is None
+            and intake.position.get("intake") == "status_written"
         )
         intake_progress = _intake_progress_action(
             program_root,
@@ -462,12 +462,6 @@ def _intake_human_action(
 ) -> lifecycle.LifecycleNext | None:
     if records is None:
         return None
-    completed = any(
-        row.get("record_type") == "intake_status_result"
-        for row in records.receipts
-    )
-    if completed:
-        return None
     edition_path = (
         program_root
         / "magazine"
@@ -482,6 +476,11 @@ def _intake_human_action(
     if not isinstance(list_id, str) or not list_id.strip():
         return None
     intake_root = program_root / "magazine" / "intake" / list_id.strip()
+    completed_intents = {
+        str(row.get("intent_id"))
+        for row in records.receipts
+        if row.get("record_type") == "intake_status_result"
+    }
     open_intent = next(
         (
             row
@@ -489,6 +488,7 @@ def _intake_human_action(
             if row.get("record_type") == "intent"
             and row.get("operation") == "intake_status"
             and row.get("outcome") == "open"
+            and str(row.get("intent_id")) not in completed_intents
         ),
         None,
     )
@@ -517,6 +517,8 @@ def _intake_human_action(
             },
             why="Run the issued intake status script.",
         )
+    if completed_intents:
+        return None
     proposals = intake_root / "proposals.yaml"
     if proposals.is_file() and not records.decisions:
         return lifecycle.LifecycleNext(
