@@ -327,10 +327,7 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
         placed,
     )
 
-    assert review is not None
-    assert review.kind == "handoff"
-    assert review.handoff is not None
-    assert review.handoff["type"] == "preview-review"
+    assert review is None
     monkeypatch.setattr(records, "load_issue", lambda *_args: placed)
     monkeypatch.setattr(records, "load_edition", lambda *_args: records.EditionRecords())
     monkeypatch.setattr(
@@ -355,8 +352,8 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
     )
 
     assert selected.lifecycle_next is not None
-    assert selected.lifecycle_next.handoff is not None
-    assert selected.lifecycle_next.handoff["type"] == "preview-review"
+    assert selected.lifecycle_next.handoff is None
+    assert selected.lifecycle_next.argv[2:3] != ("render",)
 
 
 def test_status_handler_renders_production_ved_action_card(

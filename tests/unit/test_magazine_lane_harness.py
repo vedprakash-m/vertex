@@ -44,7 +44,7 @@ def test_mail_handoffs_yield_replies_add_commands(tmp_path: Path) -> None:
                 "edition_id": "program_b_notes",
                 "issue": 1,
                 "item_id": "itm-local",
-                "item_revision": 1,
+                "item_revision": 2,
                 "owner_entity_id": "person_c",
                 "digest": "a" * 64,
                 "reply_code": "A1-aaaaaa",
@@ -86,6 +86,9 @@ def test_mail_handoffs_yield_replies_add_commands(tmp_path: Path) -> None:
     assert len(search.commands) == 1
     command = search.commands[0]
     assert status_action_signature(command) == "replies:add"
+    assert command["argv"][
+        command["argv"].index("--verdict") + 1
+    ] == "edit"
     assert command["argv"][-2:] == [
         "--message-id",
         "message-pkt-001",

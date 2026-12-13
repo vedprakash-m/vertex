@@ -551,6 +551,26 @@ def render_command(
         json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"),
     )
     print(render_root / "preview.html")
+    print(
+        "HANDOFF "
+        + json.dumps(
+            {
+                "actor": "ved",
+                "kind": "handoff",
+                "argv": [],
+                "inputs": {},
+                "handoff": {
+                    "type": "preview-review",
+                    "artifact": str(render_root / "preview.html"),
+                    "expect": "the operator's preview review decision",
+                },
+                "why": "Review the rendered preview before owner packets.",
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
 
 
 def packets_command(

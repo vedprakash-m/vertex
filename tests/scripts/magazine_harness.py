@@ -160,9 +160,10 @@ def _simulate_outlook_handoff(
 
     owner_emails = _owner_emails(program_root)
     replies_path = packets_dir.parent / "replies.jsonl"
+    existing_replies = _read_harness_jsonl(replies_path)
     answered_packet_ids = {
         str(row.get("packet_id"))
-        for row in _read_harness_jsonl(replies_path)
+        for row in existing_replies
     }
     current: dict[str, dict[str, object]] = {}
     for packet in packets:
@@ -176,7 +177,7 @@ def _simulate_outlook_handoff(
             continue
         verdict = (
             "edit"
-            if index == 0 and int(packet["item_revision"]) == 1
+            if index == 0 and not existing_replies
             else "yes"
         )
         excerpt_path = fixture_root / f"{packet_id}.txt"

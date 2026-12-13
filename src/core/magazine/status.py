@@ -368,16 +368,7 @@ def _new_intake_item_action(
                         ),
                         why="Render the linted issue for operator preview review.",
                     )
-                return lifecycle.LifecycleNext(
-                    actor="ved",
-                    kind="handoff",
-                    handoff={
-                        "type": "preview-review",
-                        "artifact": str(preview_path.with_name("preview.html")),
-                        "expect": "the operator's preview review decision",
-                    },
-                    why="Review the rendered preview before owner packets.",
-                )
+                continue
             if revision == 1:
                 return lifecycle.LifecycleNext(
                     actor="agent",
