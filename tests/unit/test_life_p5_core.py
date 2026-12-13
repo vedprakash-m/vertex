@@ -12,6 +12,7 @@ import sys
 import pytest
 import yaml
 
+from src.commands import magazine_lifecycle
 from src.commands.doctor_checks import magazine_checks
 from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
 from src.commands.magazine_lifecycle import status_command
@@ -156,6 +157,60 @@ def test_status_handler_emits_executable_lifecycle_json(
     assert payload["next"]["argv"][:2] == ["vertex", "magazine"]
     assert payload["next"]["argv"][2] in {"plan", "packets", "replies"}
     assert payload["ved_minutes"] == {}
+
+
+def test_status_handler_renders_production_ved_action_card(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program_root(tmp_path)
+    derived = status.IssueStatus(
+        "acme",
+        "acme_wins",
+        1,
+        (),
+        {"release": "save_issued"},
+    )
+    selected = status.NextAction(
+        command="save script",
+        reason="Run the issued save script.",
+        actor="ved",
+        kind="handoff",
+        handoff={
+            "type": "run_script",
+            "artifact": "scripts/save-intent-1.js",
+            "expect": "download",
+        },
+    )
+    monkeypatch.setattr(magazine_lifecycle, "issue_status", lambda **_kwargs: derived)
+    monkeypatch.setattr(magazine_lifecycle, "next_action", lambda _status: selected)
+    monkeypatch.setattr(
+        magazine_lifecycle.lifecycle_records,
+        "load_issue",
+        lambda *_args: records.LoadedIssueRecords(
+            reads=(
+                {
+                    "purpose": "pin",
+                    "page": {
+                        "page_url": "https://acme.invalid/SitePages/issue-1.aspx"
+                    },
+                },
+            )
+        ),
+    )
+
+    magazine_lifecycle.status_command(
+        "acme",
+        "acme_wins",
+        1,
+        programs_root=program_root.parent,
+    )
+
+    output = capsys.readouterr().out
+    assert "VED ACTION  Run save script" in output
+    assert "scripts/save-intent-1.js" in output
+    assert "https://acme.invalid/SitePages/issue-1.aspx" in output
 
 
 def test_status_handler_emits_intake_lifecycle_json(
