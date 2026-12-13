@@ -1277,8 +1277,8 @@ def test_segment_authoring(
 
 
 def test_approval_pty_inputs_cover_save_and_release() -> None:
-    save = _approval_input("approve:save").splitlines()
-    release = _approval_input("approve:release").splitlines()
+    save = _approval_input("approve:save", 1).splitlines()
+    release = _approval_input("approve:release", 1).splitlines()
 
     assert save[:4] == [
         "none",
@@ -1476,11 +1476,9 @@ def test_node_mock_reaches_issued_read_without_external_writes(
         encoding="utf-8",
     )
     env = {**os.environ, **_lane_env(tmp_path, program_root.parent)}
-    issued = subprocess.run(
+    issued = CliRunner().invoke(
+        cli.app,
         [
-            sys.executable,
-            "-c",
-            "from cli import app; app()",
             "magazine",
             "read",
             "--program",
@@ -1497,14 +1495,9 @@ def test_node_mock_reaches_issued_read_without_external_writes(
                 "synthetic-newsletter.aspx"
             ),
         ],
-        cwd=REPO_ROOT,
         env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
     )
-    assert issued.returncode == 0, issued.stderr or issued.stdout
+    assert issued.exit_code == 0, issued.output or repr(issued.exception)
     wrappers = list(
         (
             program_root
