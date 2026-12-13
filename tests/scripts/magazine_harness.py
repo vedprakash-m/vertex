@@ -1588,6 +1588,7 @@ def _write_page_read_receipt(output: str) -> None:
                 row.get("record_type") == "observation"
                 and row.get("kind") == "pin"
                 and row.get("result") == "match"
+                and row.get("pin_epoch") == plan.pin_epoch
             )
         ),
         None,
