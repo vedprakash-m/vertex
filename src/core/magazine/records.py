@@ -246,6 +246,34 @@ def resolve_send_attempt(
     return True
 
 
+def append_ved_minutes(
+    path: Path,
+    *,
+    step: str,
+    elapsed_seconds: int,
+    recorded_at: datetime,
+) -> Mapping[str, object]:
+    """Append one successful Ved terminal-command wall-time record."""
+    step = step.strip()
+    if (
+        not step
+        or isinstance(elapsed_seconds, bool)
+        or not isinstance(elapsed_seconds, int)
+        or elapsed_seconds < 0
+    ):
+        raise ValueError("Ved timing step and elapsed seconds are invalid.")
+    row: Mapping[str, object] = {
+        "schema_version": _SCHEMA_VERSION,
+        "record_type": "ved_minutes",
+        "step": step,
+        "elapsed_seconds": elapsed_seconds,
+        "recorded_at": _wire_time(recorded_at),
+    }
+    _validate_record(row, kind="receipt", path=path, issue=1)
+    _append_mapping(path, row)
+    return row
+
+
 def write_release_tombstone(
     revision_path: Path,
     *,
@@ -471,6 +499,29 @@ def _validate_record(
                 raise ValueError("Invalid schema-v3 send attempt kind.")
             if payload.get("status") not in {"pending", "sent", "failed"}:
                 raise ValueError("Invalid schema-v3 send attempt status.")
+        elif record_type == "ved_minutes":
+            required = ("step", "elapsed_seconds", "recorded_at")
+            if (
+                not isinstance(payload.get("step"), str)
+                or not str(payload.get("step")).strip()
+                or isinstance(payload.get("elapsed_seconds"), bool)
+                or not isinstance(payload.get("elapsed_seconds"), int)
+                or int(payload["elapsed_seconds"]) < 0
+            ):
+                raise ValueError("Invalid schema-v3 Ved timing record.")
+            recorded_at = payload.get("recorded_at")
+            if not isinstance(recorded_at, str):
+                raise ValueError("Invalid schema-v3 Ved timing record.")
+            try:
+                parsed_recorded_at = datetime.fromisoformat(
+                    recorded_at.replace("Z", "+00:00")
+                )
+            except ValueError as error:
+                raise ValueError(
+                    "Invalid schema-v3 Ved timing record."
+                ) from error
+            if parsed_recorded_at.tzinfo is None:
+                raise ValueError("Invalid schema-v3 Ved timing record.")
         else:
             raise ValueError("Invalid schema-v3 receipt record_type.")
     elif kind == "packet":
@@ -598,5 +649,6 @@ __all__ = [
     "load_edition",
     "load_issue",
     "resolve_send_attempt",
+    "append_ved_minutes",
     "write_release_tombstone",
 ]

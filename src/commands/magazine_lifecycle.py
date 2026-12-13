@@ -5,9 +5,11 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from time import monotonic
 from typing import Callable, Literal
 from uuid import uuid4
 
+import click
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
@@ -69,7 +71,19 @@ def status_command(
         issue=issue,
     )
     if json_output:
-        typer.echo(json.dumps(status_json(issue_derived), sort_keys=True))
+        typer.echo(
+            json.dumps(
+                status_json(
+                    issue_derived,
+                    _ved_minutes(
+                        lifecycle_records.load_issue(
+                            program_root, edition_id, issue
+                        ).receipts
+                    ),
+                ),
+                sort_keys=True,
+            )
+        )
         return
     action = next_action(issue_derived)
     typer.echo(
@@ -110,9 +124,56 @@ def _next_label(action: dict[str, object]) -> str:
 
 def _require_tty(is_tty: Callable[[], bool], action: str) -> None:
     if not is_tty():
-        raise typer.BadParameter(
-            f"{action} requires an interactive terminal."
+        raise click.ClickException(
+            f"TERMINAL REQUIRED: {action} requires an interactive terminal."
         )
+
+
+def _ved_minutes(
+    receipts: tuple[dict[str, object] | object, ...],
+) -> dict[str, int]:
+    elapsed: dict[str, int] = {}
+    for row in receipts:
+        if (
+            not isinstance(row, dict)
+            or row.get("record_type") != "ved_minutes"
+            or not isinstance(row.get("step"), str)
+            or isinstance(row.get("elapsed_seconds"), bool)
+            or not isinstance(row.get("elapsed_seconds"), int)
+        ):
+            continue
+        step = str(row["step"])
+        seconds = int(row["elapsed_seconds"])
+        elapsed[step] = elapsed.get(step, 0) + seconds
+    return {
+        step: round(seconds / 60)
+        for step, seconds in elapsed.items()
+    }
+
+
+def _record_ved_time(
+    program_root: Path,
+    edition: str,
+    issue: int,
+    step: str,
+    started: float,
+    ended: float,
+    recorded_at: datetime,
+) -> None:
+    lifecycle_records.append_ved_minutes(
+        (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / f"issue_{issue:03d}"
+            / "receipts.jsonl"
+        ),
+        step=step,
+        elapsed_seconds=max(0, round(ended - started)),
+        recorded_at=recorded_at,
+    )
 
 
 def _require_exact(
@@ -273,8 +334,10 @@ def approve_command(
     is_tty: Callable[[], bool] = lambda: False,
     prompt: Callable[[str], str] = typer.prompt,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    clock: Callable[[], float] = monotonic,
 ) -> object:
     """Handle the Ved-only save or release approval route."""
+    started = clock()
     program_root = resolve_program_root(programs_root, program)
     _require_tty(is_tty, "approve")
     if abandon_save:
@@ -331,7 +394,17 @@ def approve_command(
             )
             if script.is_file():
                 script.unlink()
-            return dict(closure)
+            result = dict(closure)
+            _record_ved_time(
+                program_root,
+                edition,
+                issue,
+                "approve-abandon-save",
+                started,
+                clock(),
+                now(),
+            )
+            return result
         finally:
             release_lease(
                 lease,
@@ -358,7 +431,7 @@ def approve_command(
                 "SAVE NOT READY: "
                 + _first_blocker(derived, "content, page, and replies are not ready")
             )
-        return approve_save(
+        result = approve_save(
             program_root,
             program_id=program,
             edition_id=edition,
@@ -366,6 +439,16 @@ def approve_command(
             is_tty=is_tty,
             prompt=prompt,
         )
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "approve-save",
+            started,
+            clock(),
+            now(),
+        )
+        return result
     if stage == "release":
         loaded, config, derived = _derive_issue(
             program_root, edition, issue, now()
@@ -375,7 +458,7 @@ def approve_command(
                 "RELEASE NOT READY: "
                 + _first_blocker(derived, "a verified draft is required")
             )
-        return approve_release(
+        result = approve_release(
             program_root,
             program_id=program,
             edition_id=edition,
@@ -383,6 +466,16 @@ def approve_command(
             is_tty=is_tty,
             prompt=prompt,
         )
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "approve-release",
+            started,
+            clock(),
+            now(),
+        )
+        return result
     raise typer.BadParameter("Specify --stage save or --stage release.")
 
 
@@ -395,8 +488,10 @@ def send_command(
     is_tty: Callable[[], bool] = lambda: False,
     prompt: Callable[[str], str] = typer.prompt,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    clock: Callable[[], float] = monotonic,
 ) -> dict[str, object]:
     """Handle the Ved-only send route and pending-attempt resolution."""
+    started = clock()
     _require_tty(is_tty, "send")
     program_root = resolve_program_root(programs_root, program)
     receipts_path = (
@@ -440,7 +535,17 @@ def send_command(
                 status=outcome,
                 resolved_at=now(),
             )
-            return {**dict(current_pending), "status": outcome}
+            result = {**dict(current_pending), "status": outcome}
+            _record_ved_time(
+                program_root,
+                edition,
+                issue,
+                "send-resolve",
+                started,
+                clock(),
+                now(),
+            )
+            return result
         finally:
             release_lease(
                 lease, programs_root=programs_root,
@@ -558,7 +663,21 @@ def send_command(
             status=outcome,
             resolved_at=now(),
         )
-        return {**attempt, "status": outcome, "resolved_at": _wire_time(now())}
+        result = {
+            **attempt,
+            "status": outcome,
+            "resolved_at": _wire_time(now()),
+        }
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "send",
+            started,
+            clock(),
+            now(),
+        )
+        return result
     finally:
         release_lease(
             lease,
@@ -578,8 +697,10 @@ def withdraw_command(
     is_tty: Callable[[], bool] = lambda: False,
     prompt: Callable[[str], str] = typer.prompt,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    clock: Callable[[], float] = monotonic,
 ) -> dict[str, object]:
     """Handle the Ved-only release withdrawal route."""
+    started = clock()
     _require_tty(is_tty, "withdraw")
     program_root = resolve_program_root(programs_root, program)
     loaded, config, derived = _derive_issue(
@@ -636,7 +757,17 @@ def withdraw_command(
             withdrawn_at=now(),
             recorded=_operator("withdraw"),
         )
-        return {"arev": arev, **dict(tombstone)}
+        result = {"arev": arev, **dict(tombstone)}
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "withdraw",
+            started,
+            clock(),
+            now(),
+        )
+        return result
     finally:
         release_lease(
             lease,
