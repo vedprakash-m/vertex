@@ -89,14 +89,14 @@ def issue_status(
             program_root,
             edition_id,
         )
-        intake_cycle_complete = any(
-            row.get("record_type") == "intake_status_result"
-            for row in edition_records.receipts
-        )
         intake = lifecycle.evaluate_edition(
             edition_records,
             edition,
             resolved_now,
+        )
+        intake_cycle_complete = (
+            intake.next is None
+            and intake.position.get("intake") == "status_written"
         )
         intake_progress = _intake_progress_action(
             program_root,
