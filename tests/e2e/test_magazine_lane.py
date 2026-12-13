@@ -882,10 +882,23 @@ def _assert_p6_row_postcondition(
         engagement = edition_root / "engagement.md"
         assert engagement.is_file()
         assert f"| {issue} |" in engagement.read_text(encoding="utf-8")
+        archive_issue = (
+            program_root
+            / "magazine"
+            / "archive"
+            / edition
+            / f"issue_{issue:03d}"
+        )
+        revision = max(archive_issue.glob("arev_*"))
+        expected_wins = sum(
+            yaml.safe_load(path.read_text(encoding="utf-8")).get("kind")
+            in {"story", "practice"}
+            for path in (revision / "inputs" / "items").glob("*.yaml")
+        )
         row = json.loads(
             (issue_root / "engagement.json").read_text(encoding="utf-8")
         )
-        assert row["wins_published"] == 2
+        assert row["wins_published"] == expected_wins
         assert row["new_authors"] == 1
 
 
