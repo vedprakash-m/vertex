@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from typing import Mapping, Sequence
+import yaml
 
 if os.name != "nt":
     import pty
@@ -439,6 +440,11 @@ def seed_segment_workspace(
     }
     if segment not in completed_fields:
         raise AssertionError(f"Unknown magazine lane segment: {segment}")
+    _seed_completed_intake(
+        program_root,
+        edition=edition,
+        complete_status_result=segment != "analytics_intake",
+    )
     packets = ()
     if segment in {
         "reads_writes",
@@ -460,11 +466,6 @@ def seed_segment_workspace(
             issue=issue,
             packets=packets,
         )
-    _seed_completed_intake(
-        program_root,
-        edition=edition,
-        complete_status_result=segment != "analytics_intake",
-    )
 
 
 def _seed_completed_authoring_rows(
@@ -486,9 +487,75 @@ def _seed_completed_authoring_rows(
         append_reply,
         append_reply_excerpt,
     )
-    from src.core.magazine.store import load_edition, load_plan, resolve_issue
+    from src.commands import magazine_authoring
+    from src.core.magazine.store import (
+        load_edition,
+        load_item,
+        load_plan,
+        resolve_issue,
+        write_item,
+    )
+    from src.core.yaml_utils import load_yaml_mapping
 
     config = load_edition(program_root, edition)
+    edition_payload = load_yaml_mapping(
+        program_root / "magazine" / "editions" / edition / "edition.yaml"
+    )
+    intake = edition_payload.get("intake")
+    if not isinstance(intake, dict) or intake.get("enabled") is not True:
+        raise AssertionError("Program B lane fixture requires list intake.")
+    intake_root = (
+        program_root / "magazine" / "intake" / str(intake["list_id"])
+    )
+    accepted = next(
+        (
+            path
+            for path in sorted(intake_root.iterdir())
+            if path.is_dir()
+            and (path / "decision.yaml").is_file()
+            and load_yaml_mapping(path / "decision.yaml").get("decision")
+            == "Accepted"
+        ),
+        None,
+    )
+    if accepted is None:
+        raise AssertionError("Completed authoring seed requires accepted intake.")
+    intake_id = accepted.name
+    item_id = f"itm-intake-{intake_id}"
+    item_path = (
+        program_root / "magazine" / "items" / f"{item_id}.yaml"
+    )
+    if not item_path.exists():
+        magazine_authoring.item_new_command(
+            program_root.name,
+            edition,
+            "story",
+            item_id,
+            from_intake=intake_id,
+        )
+        write_item(program_root, load_item(program_root, item_id))
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+        / "plan.yaml"
+    )
+    plan_payload = load_yaml_mapping(plan_path)
+    slots = {
+        str(section_id): []
+        for section_id in plan_payload.get("slots", {})
+        if isinstance(section_id, str)
+    }
+    slots["spotlight"] = [item_id]
+    plan_payload["slots"] = slots
+    plan_payload["about_latest"] = {"group-b": item_id}
+    plan_path.write_text(
+        yaml.safe_dump(dict(plan_payload), sort_keys=False),
+        encoding="utf-8",
+    )
     plan = load_plan(program_root, edition, issue)
     resolved = resolve_issue(program_root, config, plan)
     issue_root = (
@@ -553,6 +620,22 @@ def _seed_completed_authoring_rows(
                 text="Approved for publication.",
             ),
         )
+    lint_path = issue_root / "lint" / "proposals.yaml"
+    lint_path.parent.mkdir(parents=True, exist_ok=True)
+    lint_path.write_text(
+        "schema_version: '1.0'\nproposals: []\n",
+        encoding="utf-8",
+    )
+    render_root = issue_root / "render"
+    render_root.mkdir(parents=True, exist_ok=True)
+    (render_root / "preview.html").write_text(
+        "<html><body>Synthetic preview.</body></html>\n",
+        encoding="utf-8",
+    )
+    (render_root / "preview.meta.json").write_text(
+        '{"schema_version":"1.0","gates":[]}\n',
+        encoding="utf-8",
+    )
     return packets
 
 

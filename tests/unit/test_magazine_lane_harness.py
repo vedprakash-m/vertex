@@ -4,15 +4,29 @@ import json
 from pathlib import Path
 import sys
 
+import pytest
+from typer.testing import CliRunner
 
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1] / "scripts"
+E2E_ROOT = Path(__file__).resolve().parents[1] / "e2e"
 sys.path.insert(0, str(SCRIPTS_ROOT))
+sys.path.insert(0, str(E2E_ROOT))
 
+from src.commands import (  # noqa: E402
+    magazine,
+    magazine_authoring,
+    magazine_lifecycle,
+    magazine_reads,
+)
 from magazine_harness import (  # noqa: E402
     _simulate_outlook_handoff,
     _simulate_reply_search_handoff,
+    run_status_in_process,
+    seed_segment_workspace,
     status_action_signature,
+    validate_status_action,
 )
+from test_magazine_lane import _stage_program  # noqa: E402
 
 
 def test_mail_handoffs_yield_replies_add_commands(tmp_path: Path) -> None:
@@ -94,3 +108,45 @@ def test_mail_handoffs_yield_replies_add_commands(tmp_path: Path) -> None:
         "message-pkt-001",
     ]
     assert (tmp_path / "reply-fixtures" / "pkt-001.txt").is_file()
+
+
+def test_lifecycle_seed_materializes_accepted_intake_item(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _stage_program(tmp_path, [1])
+    for module in (
+        magazine,
+        magazine_authoring,
+        magazine_lifecycle,
+        magazine_reads,
+    ):
+        monkeypatch.setattr(module, "PROGRAMS_ROOT", program_root.parent)
+
+    seed_segment_workspace(
+        program_root,
+        segment="lifecycle_records",
+        edition="program_b_notes",
+        issue=1,
+    )
+
+    item_path = (
+        program_root / "magazine" / "items" / "itm-intake-1.yaml"
+    )
+    assert item_path.is_file()
+    action = validate_status_action(
+        run_status_in_process(
+            CliRunner(),
+            [
+                "status",
+                "--program",
+                "program_b",
+                "--edition",
+                "program_b_notes",
+                "--issue",
+                "1",
+                "--json",
+            ],
+        )
+    )
+    assert status_action_signature(action) == "approve:save"
