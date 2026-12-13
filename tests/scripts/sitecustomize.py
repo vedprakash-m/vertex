@@ -70,7 +70,3 @@ if os.environ.get("VERTEX_MAGAZINE_TEST_HARNESS") == "1":
 
     downloads_dir = Path(os.environ["VERTEX_MAGAZINE_DOWNLOADS_DIR"])
     downloads_dir.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault(
-        "MAGAZINE_DOWNLOADS_DIR",
-        str(downloads_dir),
-    )

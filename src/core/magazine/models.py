@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
+from pathlib import Path
 import re
 from typing import Literal, Mapping, TypeAlias
 
@@ -190,6 +191,7 @@ class EditionConfig:
     adoption_row_labels: tuple[str, ...]
     typography: TypographyConfig = field(default_factory=TypographyConfig)
     packet_email: Mapping[str, str] = field(default_factory=dict)
+    downloads_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

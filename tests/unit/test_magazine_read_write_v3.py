@@ -108,7 +108,14 @@ process.stdout.write(digest);
     ("purpose", "expected_calls"),
     [
         ("check", ["item", "versions", "current-user"]),
-        ("metrics", ["analytics-lifetime", "analytics-daily"]),
+        (
+            "metrics",
+            [
+                "analytics-lifetime",
+                "analytics-daily",
+                "analytics-window-7",
+            ],
+        ),
     ],
 )
 def test_read_core_builds_python_verifiable_v3_summaries_from_captures(
@@ -149,7 +156,8 @@ const read = name => fs.readFileSync(fixtures + "/" + name + ".json", "utf8");
 const pairs = purpose === "metrics"
   ? [
       ["analytics-lifetime", "analytics-all-time"],
-      ["analytics-daily", "analytics-interval"]
+      ["analytics-daily", "analytics-interval"],
+      ["analytics-window-7", "analytics-window"]
     ]
   : [
       ["item", "page-item-read"],
@@ -211,6 +219,11 @@ process.stdout.write(JSON.stringify(summary));
         "complete": True,
         }
         assert summary_payload["daily"][1]["complete"] is False
+        assert summary_payload["window_aggregates"]["7"] == {
+            "views": 13,
+            "unique_viewers": 2,
+            "complete": True,
+        }
 
     plan = ReadPlan(
         read_id="read-capture",
@@ -273,7 +286,23 @@ const malformed = parse(
   "<html>not JSON</html>",
   "https://acme.invalid/teams/example"
 );
-process.stdout.write(JSON.stringify({provider, redirected, malformed}));
+const retryable = parse(
+  "analytics-daily",
+  "https://acme.invalid/teams/example/_api/analytics",
+  JSON.stringify({
+    error: {
+      code: "serviceNotAvailable",
+      retryAfterSeconds: 120
+    }
+  }),
+  "https://acme.invalid/teams/example"
+);
+process.stdout.write(JSON.stringify({
+  provider,
+  redirected,
+  malformed,
+  retryable
+}));
 """
     completed = subprocess.run(
         [
@@ -302,6 +331,12 @@ process.stdout.write(JSON.stringify({provider, redirected, malformed}));
         "url_key": "item",
         "outcome": "not_json",
         "code": "other",
+    }
+    assert results["retryable"] == {
+        "url_key": "analytics-daily",
+        "outcome": "retryable_provider_error",
+        "code": "serviceNotAvailable",
+        "retry_after_seconds": 120,
     }
 
 

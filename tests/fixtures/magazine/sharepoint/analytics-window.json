@@ -1,0 +1,21 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic seven-day weekly analytics aggregate.",
+  "value": [
+    {
+      "aggregationInterval": "week",
+      "startDateTime": "2026-01-02T00:00:00Z",
+      "endDateTime": "2026-01-09T00:00:00Z",
+      "access": {
+        "actionCount": 13,
+        "actorCount": 2,
+        "timeSpentInSeconds": 120
+      },
+      "incompleteData": {
+        "wasThrottled": false,
+        "resultsPending": false,
+        "notSupported": false
+      }
+    }
+  ]
+}

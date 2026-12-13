@@ -11,6 +11,8 @@ from typing import Any
 from src.core.exceptions import ConfigError
 from src.core.magazine import lifecycle, records as lifecycle_records
 from src.core.magazine.digest import packet_digest
+from src.core.magazine.downloads import downloads_dir
+from src.core.magazine.models import EditionConfig
 from src.core.magazine.reads import ReadPlan, load_read_plan
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.yaml_utils import load_yaml_mapping
@@ -138,6 +140,7 @@ def issue_status(
             program_root,
             edition_id,
             edition_records if intake is not None else None,
+            edition=edition,
         )
         if list_intake
         else None
@@ -169,6 +172,7 @@ def issue_status(
         program_id=edition.program_id,
         edition_id=edition_id,
         issue=issue,
+        edition=edition,
     )
     if draft_next is not None:
         return IssueStatus(
@@ -305,6 +309,7 @@ def _draft_record_action(
     *,
     program_id: str,
     edition_id: str,
+    edition: EditionConfig,
     issue: int,
 ) -> lifecycle.LifecycleNext | None:
     completed = {
@@ -326,29 +331,7 @@ def _draft_record_action(
             or not isinstance(intent_id, str)
         ):
             continue
-        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
-        if configured:
-            downloads = Path(configured).expanduser().resolve()
-        else:
-            raw = load_yaml_mapping(
-                program_root
-                / "magazine"
-                / "editions"
-                / edition_id
-                / "edition.yaml",
-                required=False,
-            )
-            magazine = raw.get("magazine")
-            configured = (
-                magazine.get("downloads_dir")
-                if isinstance(magazine, Mapping)
-                else None
-            )
-            downloads = (
-                Path(configured).expanduser().resolve()
-                if isinstance(configured, str) and configured.strip()
-                else (Path.home() / "Downloads").resolve()
-            )
+        downloads = downloads_dir(edition)
         if not (downloads / f"vertex-save-{intent_id}.json").is_file():
             return None
         return lifecycle.LifecycleNext(
@@ -596,6 +579,8 @@ def _intake_human_action(
     program_root: Path,
     edition_id: str,
     records: lifecycle_records.EditionRecords | None,
+    *,
+    edition: EditionConfig,
 ) -> lifecycle.LifecycleNext | None:
     if records is None:
         return None
@@ -633,13 +618,7 @@ def _intake_human_action(
         intent_id = open_intent.get("intent_id")
         if not isinstance(intent_id, str) or not intent_id:
             return None
-        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
-        downloads_dir = (
-            Path(configured).expanduser().resolve()
-            if configured
-            else (Path.home() / "Downloads").resolve()
-        )
-        result_path = downloads_dir / f"vertex-intake-{intent_id}.json"
+        result_path = downloads_dir(edition) / f"vertex-intake-{intent_id}.json"
         if result_path.is_file():
             return None
         script = intake_root / "scripts" / f"intake-status-{intent_id}.js"

@@ -3,23 +3,33 @@
   "source_note": "Synthetic getActivitiesByInterval shape accepted by the current read template.",
   "value": [
     {
+      "aggregationInterval": "day",
       "startDateTime": "2026-01-02T00:00:00Z",
       "endDateTime": "2026-01-03T00:00:00Z",
       "access": {
         "actionCount": 5,
-        "actorCount": 1
+        "actorCount": 1,
+        "timeSpentInSeconds": 120
       },
-      "incompleteData": false
+      "incompleteData": {
+        "wasThrottled": false,
+        "resultsPending": false,
+        "notSupported": false
+      }
     },
     {
+      "aggregationInterval": "day",
       "intervalStart": "2026-01-03T00:00:00Z",
       "intervalEnd": "2026-01-04T00:00:00Z",
       "access": {
         "actionCount": 8,
-        "actorCount": 2
+        "actorCount": 2,
+        "timeSpentInSeconds": 0
       },
       "incompleteData": {
-        "access": true
+        "wasThrottled": false,
+        "resultsPending": true,
+        "notSupported": false
       }
     }
   ]

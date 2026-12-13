@@ -113,6 +113,7 @@ def _stage_program(tmp_path: Path, issues: list[int]) -> Path:
     )
     edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
     edition["sharepoint"]["drafts_visible_to_readers"] = True
+    edition["magazine"] = {"downloads_dir": str(tmp_path / "downloads")}
     edition_path.write_text(
         yaml.safe_dump(edition, sort_keys=False),
         encoding="utf-8",
@@ -171,7 +172,6 @@ def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
         "VERTEX_MAGAZINE_TEST_HARNESS": "1",
         "VERTEX_MAGAZINE_ADO_RECORD": str(tmp_path / "external-attempts.jsonl"),
         "VERTEX_MAGAZINE_DOWNLOADS_DIR": str(downloads_dir),
-        "MAGAZINE_DOWNLOADS_DIR": str(downloads_dir),
         "VERTEX_PROGRAMS_ROOT": str(programs_root),
         "PYTHONPATH": os.pathsep.join(
             value

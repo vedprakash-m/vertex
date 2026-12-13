@@ -2023,7 +2023,7 @@ def _next_page_version(value: str) -> str:
         raise AssertionError(f"save page version {value!r} is invalid") from error
     if not numeric:
         raise AssertionError("save page version is empty")
-    numeric[-1] += 1
+    numeric[-1] += 2
     return ".".join(str(component) for component in numeric)
 
 

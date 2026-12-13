@@ -156,10 +156,21 @@
       return {url_key: urlKey, outcome: "not_json", code: "other"};
     }
     if (parsed && typeof parsed === "object" && parsed.error) {
+      const code = sanitizedCode(parsed.error.code);
+      const retryAfterSeconds = Number.isSafeInteger(
+        parsed.error.retryAfterSeconds
+      ) && parsed.error.retryAfterSeconds > 0
+        ? parsed.error.retryAfterSeconds
+        : null;
       return {
         url_key: urlKey,
-        outcome: "provider_error",
-        code: sanitizedCode(parsed.error.code)
+        outcome: code === "serviceNotAvailable"
+          ? "retryable_provider_error"
+          : "provider_error",
+        code,
+        ...(retryAfterSeconds === null
+          ? {}
+          : {retry_after_seconds: retryAfterSeconds})
       };
     }
     return {
@@ -173,7 +184,10 @@
   const callRecord = response => ({
     url_key: response.url_key,
     outcome: response.outcome,
-    code: response.code ?? null
+    code: response.code ?? null,
+    ...(Number.isSafeInteger(response.retry_after_seconds)
+      ? {retry_after_seconds: response.retry_after_seconds}
+      : {})
   });
   const responseBody = (responses, key) => {
     const response = responses.find(row => row.url_key === key);
@@ -204,12 +218,10 @@
   };
   const complete = row => (
     row?.incompleteData !== true &&
-    !(
-      row?.incompleteData &&
-      (
-        row.incompleteData.access === true ||
-        row.incompleteData.all === true
-      )
+    (
+      !row?.incompleteData ||
+      typeof row.incompleteData !== "object" ||
+      !Object.values(row.incompleteData).some(value => value === true)
     )
   );
   const pageSummary = (plan, responses) => {
@@ -277,6 +289,7 @@
   const metricsSummary = (plan, responses) => {
     const lifetimeBody = responseBody(responses, "analytics-lifetime");
     const dailyBody = responseBody(responses, "analytics-daily");
+    const weekBody = responseBody(responses, "analytics-window-7");
     const lifetime = lifetimeBody
       ? {
           views: Number.isInteger(lifetimeBody.access?.actionCount)
@@ -293,6 +306,22 @@
       : Array.isArray(dailyBody?.intervals)
         ? dailyBody.intervals
         : null;
+    const weekRows = Array.isArray(weekBody?.value)
+      ? weekBody.value
+      : Array.isArray(weekBody?.intervals)
+        ? weekBody.intervals
+        : null;
+    const week = weekRows?.length === 1
+      ? {
+          views: Number.isInteger(weekRows[0].access?.actionCount)
+            ? weekRows[0].access.actionCount
+            : null,
+          unique_viewers: Number.isInteger(weekRows[0].access?.actorCount)
+            ? weekRows[0].access.actorCount
+            : null,
+          complete: complete(weekRows[0])
+        }
+      : null;
     return {
       page: {
         site: String(plan.target.site),
@@ -319,7 +348,7 @@
               : null,
             complete: complete(row)
           })).filter(row => row.date),
-      window_aggregates: null
+      window_aggregates: {"7": week}
     };
   };
   const intakeIndexSummary = (plan, responses) => {

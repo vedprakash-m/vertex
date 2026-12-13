@@ -14,6 +14,7 @@ import yaml
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import append_jsonl_lines, read_jsonl_records
 from src.core.magazine import reads
+from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.intake import (
     build_intake_vetting_proposals,
     decide_intake_rows,
@@ -24,10 +25,13 @@ from src.core.magazine.metrics import (
     build_engagement_issue_row,
     record_metric_summary,
 )
+from src.core.magazine.models import EditionConfig
 from src.core.magazine.paths import (
     resolve_ingress_file,
     resolve_magazine_path,
+    resolve_program_root,
 )
+from src.core.magazine.store import load_edition
 from src.core.magazine.trend import rewrite_engagement_trend
 from src.core.operator_identity import capture_operator_identity
 from src.core.workspace_lease import acquire_lease, release_lease
@@ -54,7 +58,14 @@ def intake_import(
             )
         fallback = file is None
         if file is None:
-            source = _find_status_download(intake_root, intent_id)
+            source = _find_status_download(
+                intake_root,
+                intent_id,
+                load_edition(
+                    resolve_program_root(_active_programs_root(), program),
+                    edition,
+                ),
+            )
         else:
             source = resolve_ingress_file(file, maximum_bytes=64 * 1024)
         result = _load_json_object(source)
@@ -410,7 +421,11 @@ def _signed_in_login(intake_root: Path) -> str:
     return _text(signed_in.get("login"), "index.signed_in.login")
 
 
-def _find_status_download(intake_root: Path, intent_id: str) -> Path:
+def _find_status_download(
+    intake_root: Path,
+    intent_id: str,
+    edition: EditionConfig,
+) -> Path:
     identifier = _artifact_id(intent_id)
     receipts_path = intake_root / "receipts.jsonl"
     issued_at: datetime | None = None
@@ -428,14 +443,8 @@ def _find_status_download(intake_root: Path, intent_id: str) -> Path:
             f"No issued intake-status intent {identifier!r} exists."
         )
     try:
-        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
-        downloads_dir = (
-            Path(configured).expanduser().resolve()
-            if configured
-            else (Path.home() / "Downloads").resolve()
-        )
         return reads.find_download(
-            downloads_dir=downloads_dir,
+            downloads_dir=downloads_dir(edition),
             kind="intake",
             identifier=identifier,
             issued_at=issued_at,
