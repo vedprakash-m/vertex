@@ -137,9 +137,6 @@ def item_edit_command(
     input_file: Path = typer.Option(
         ..., "--file", exists=True, file_okay=True, dir_okay=False, readable=True
     ),
-    expect_revision: int = typer.Option(
-        ..., "--expect-revision", min=1
-    ),
 ) -> None:
     magazine_authoring.item_edit_command(
         program,
