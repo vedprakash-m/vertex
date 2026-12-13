@@ -441,6 +441,7 @@ def approve_release(
                         artifacts.manifest.render_digest,
                         PagePin(draft.page),
                         draft.observation_id,
+                        draft.pin_epoch,
                         draft.page_version,
                         audience.id,
                         approval_id,

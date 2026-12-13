@@ -452,7 +452,17 @@ def load_receipts(
         return ()
     records: list[Receipt | SaveIntent] = []
     for payload in _journal_payloads(path):
-        if payload.get("record_type") == "intent":
+        record_type = payload.get("record_type")
+        if record_type in {
+            "intake_read",
+            "intake_decision",
+            "intake_status_result",
+            "qa",
+            "send_attempt",
+            "ved_minutes",
+        }:
+            continue
+        if record_type == "intent":
             intent = _intent_from_payload(payload)
             if include_intents:
                 records.append(intent)

@@ -89,6 +89,33 @@ def _stage_program(tmp_path: Path, issues: list[int]) -> Path:
     programs_root = tmp_path / "programs"
     program_root = programs_root / "program_b"
     shutil.copytree(FIXTURE_ROOT / "program_b", program_root)
+    program_path = program_root / "program.yaml"
+    program = (
+        yaml.safe_load(program_path.read_text(encoding="utf-8"))
+        if program_path.is_file()
+        else {}
+    )
+    program["ado"] = {
+        "organization": "program-b",
+        "project": "notes",
+    }
+    program_path.write_text(
+        yaml.safe_dump(program, sort_keys=False),
+        encoding="utf-8",
+    )
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "program_b_notes"
+        / "edition.yaml"
+    )
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["sharepoint"]["drafts_visible_to_readers"] = True
+    edition_path.write_text(
+        yaml.safe_dump(edition, sort_keys=False),
+        encoding="utf-8",
+    )
     for item in ("itm-local", "itm-practice", "itm-update"):
         _copy_item(program_root, item)
     plan = {
@@ -751,9 +778,14 @@ def _assert_segment(
                 ],
                 env=env,
             )
+            external_followups = (
+                tuple(result.handoffs for result in action_results)
+                + tuple(result.commands for result in action_results)
+            )
             assert (
                 following.get("next") != action
                 or _snapshot(program_root) != before
+                or any(external_followups)
             ), (
                 f"segment {segment} row {row_number} made no progress "
                 f"(owner {row['owner']})"
@@ -807,10 +839,6 @@ def test_approval_pty_inputs_cover_save_and_release() -> None:
     ) == "handoff:save-script"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment lifecycle_records: not implemented (owner LIFE)",
-)
 def test_segment_lifecycle_records(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

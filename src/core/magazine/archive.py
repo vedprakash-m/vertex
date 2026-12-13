@@ -49,6 +49,7 @@ class ReleaseBinding:
     render_digest: str
     page_pin: PagePin
     draft_observation_id: str
+    pin_epoch: int
     page_version: str
     audience_id: str
     approval_id: str
