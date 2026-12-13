@@ -113,6 +113,10 @@ def test_append_packet_is_idempotent_and_latest_is_scoped(tmp_path: Path) -> Non
     assert append_packet(path, older) is False
     assert append_packet(path, newer) is True
     assert append_packet(path, other_issue) is True
+    assert all(
+        json.loads(line)["schema_version"] == "3.0"
+        for line in path.read_text(encoding="utf-8").splitlines()
+    )
 
     assert latest_packet(
         path,
@@ -223,6 +227,10 @@ def test_attestation_requires_current_packet_digest_and_owner(tmp_path: Path) ->
 
     assert append_attestation(path, no) is True
     assert current_attestation(path, current) == no
+    assert all(
+        json.loads(line)["schema_version"] == "3.0"
+        for line in path.read_text(encoding="utf-8").splitlines()
+    )
 
 
 def test_attestation_rejects_unknown_verdict() -> None:
@@ -250,7 +258,7 @@ def test_attestation_rejects_invalid_identity_record() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     (
-        ("schema_version", "2.0", "schema_version"),
+        ("schema_version", "1.0", "schema_version"),
         ("created_at", 12, "created_at"),
         ("created_at", "2026-11-01T12:00:00", "timezone"),
     ),
@@ -274,6 +282,74 @@ def test_latest_packet_rejects_invalid_wire_record(
             edition_id="acme_wins",
             issue=1,
             item_id="itm-featured",
+        )
+
+
+@pytest.mark.parametrize("schema_version", ("1.0", "1.1", "2.0", "3.1", "4.0"))
+def test_packet_and_attestation_loaders_reject_non_v3_records(
+    tmp_path: Path,
+    schema_version: str,
+) -> None:
+    packets_path = tmp_path / "packets.jsonl"
+    attestations_path = tmp_path / "attestations.jsonl"
+    append_packet(packets_path, _packet())
+    append_attestation(attestations_path, _attestation(packet=_packet()))
+    packet_payload = json.loads(packets_path.read_text(encoding="utf-8"))
+    attestation_payload = json.loads(
+        attestations_path.read_text(encoding="utf-8")
+    )
+    packet_payload["schema_version"] = schema_version
+    attestation_payload["schema_version"] = schema_version
+    packets_path.write_text(
+        json.dumps(packet_payload) + "\n",
+        encoding="utf-8",
+    )
+    attestations_path.write_text(
+        json.dumps(attestation_payload) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="schema_version"):
+        packet_by_id(packets_path, "packet-1")
+    with pytest.raises(ValueError, match="schema_version"):
+        current_attestation(attestations_path, _packet())
+
+
+def test_packet_and_attestation_appends_reject_existing_non_v3_records(
+    tmp_path: Path,
+) -> None:
+    packet = _packet()
+    packets_path = tmp_path / "packets.jsonl"
+    append_packet(packets_path, packet)
+    packet_payload = json.loads(packets_path.read_text(encoding="utf-8"))
+    packet_payload["schema_version"] = "1.0"
+    packets_path.write_text(
+        json.dumps(packet_payload) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="schema_version"):
+        append_packet(packets_path, _packet(packet_id="packet-2", digest="b" * 64))
+
+    attestations_path = tmp_path / "attestations.jsonl"
+    append_attestation(attestations_path, _attestation(packet=packet))
+    attestation_payload = json.loads(
+        attestations_path.read_text(encoding="utf-8")
+    )
+    attestation_payload["schema_version"] = "1.0"
+    attestations_path.write_text(
+        json.dumps(attestation_payload) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="schema_version"):
+        append_attestation(
+            attestations_path,
+            _attestation(
+                packet=packet,
+                verdict="no",
+                asserted_at=datetime(2026, 11, 1, 14, tzinfo=timezone.utc),
+            ),
         )
 
 
