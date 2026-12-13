@@ -34,14 +34,35 @@ export class SharePointMock {
 
   async goto(url) {
     this.requests.push({ method: "GET", url });
-    return { url };
+    this.body = this.bodyFor(url);
+    return url;
   }
 
   locator() {
     return {
-      innerText: async () => JSON.stringify(this.capture),
-      body: async () => JSON.stringify(this.capture)
+      innerText: async () => JSON.stringify(this.body || this.capture),
+      body: async () => JSON.stringify(this.body || this.capture)
     };
+  }
+
+  bodyFor(url) {
+    const target = String(url);
+    if (target.includes("GetFileByServerRelativeUrl")) {
+      return this.fixture("pin-by-url.json") || {ID: 7};
+    }
+    if (target.includes("/versions?")) {
+      return this.fixture("page-versions.json") || {value: []};
+    }
+    if (target.includes("/currentuser")) {
+      return this.fixture("current-user.json") || this.capture;
+    }
+    if (target.includes("/analytics/allTime")) {
+      return this.fixture("analytics-all-time.json") || {value: []};
+    }
+    if (target.includes("/getActivitiesByInterval")) {
+      return this.fixture("analytics-interval.json") || {value: []};
+    }
+    return this.fixture("page-item-read.json") || this.capture;
   }
 
   async fetch(url, options = {}) {
@@ -82,6 +103,7 @@ export class SharePointMock {
     return {
       ok: true,
       status: 200,
+      url,
       json: async () => body,
       text: async () => JSON.stringify(body)
     };

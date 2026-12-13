@@ -135,6 +135,10 @@ def test_render_writes_preview_only_even_with_pending_owner_gate(
         (render_root / "preview.meta.json").read_text(encoding="utf-8")
     )
     assert len(meta["render_digest"]) == 64
+    assert "QG-4" in {
+        result["gate_id"]
+        for result in meta["gates"]
+    }
     assert not (render_root / "bundle").exists()
 
 

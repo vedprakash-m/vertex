@@ -5944,9 +5944,6 @@ Create and verify SharePoint newsletter issues.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --packet TEXT | text | Yes |  | Packet id. |
-| --verdict TEXT | text | Yes |  | yes, no, or edit. |
-| --note TEXT | text | Yes |  | How and when the owner replied. |
 
 #### `vertex magazine lint`
 
@@ -6041,8 +6038,8 @@ Create and verify SharePoint newsletter issues.
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --stage [save\|release] | choice | No |  | Approval stage. |
-| --abandon-save | boolean | No | False |  |
-| --reason TEXT | text | No |  |  |
+| --abandon-save | boolean | No | False | Close the current open save intent as abandoned. |
+| --reason TEXT | text | No |  | Reason for --abandon-save. |
 
 #### `vertex magazine send`
 
@@ -6080,6 +6077,9 @@ Create and verify SharePoint newsletter issues.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --read TEXT | text | No |  |  |
+| --intent TEXT | text | No |  |  |
+| --file FILE | file | No |  |  |
 | --pin | boolean | No | False |  |
 | --draft | boolean | No | False |  |
 | --check | boolean | No | False |  |
@@ -6100,8 +6100,6 @@ Create and verify SharePoint newsletter issues.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --issue INTEGER RANGE | integer range | Yes |  |  |
-| --audience TEXT | text | Yes |  | Configured audience id. |
 
 #### `vertex magazine withdraw`
 

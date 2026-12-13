@@ -1343,16 +1343,11 @@ commands:
         flags: []
         value_options:
         - --edition
-        - --note
-        - --packet
         - --program
-        - --verdict
       confirm:
         flags: []
         value_options:
-        - --audience
         - --edition
-        - --issue
         - --program
       lint:
         flags: []
@@ -1400,10 +1395,13 @@ commands:
         - --publish
         value_options:
         - --edition
+        - --file
         - --file-name
+        - --intent
         - --issue
         - --item-id
         - --program
+        - --read
         - --readback
       render:
         flags:

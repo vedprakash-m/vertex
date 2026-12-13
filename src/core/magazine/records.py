@@ -1,8 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
+import re
+from uuid import uuid4
+
+from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
+from src.core.yaml_utils import load_yaml_mapping
+
+
+_SCHEMA_VERSION = "3.0"
+_EDITION_ID = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
+_LEGACY = (
+    "LEGACY RECORDS: move {path} to issues/issue_{issue:03d}/legacy/ "
+    "and re-pin"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +34,18 @@ class IssueRecords:
 
 
 @dataclass(frozen=True, slots=True)
+class LoadedIssueRecords(IssueRecords):
+    """Issue records plus loader context needed by lifecycle derivation."""
+
+    program_id: str = ""
+    edition_id: str = ""
+    issue: int = 0
+    plan: Mapping[str, object] = field(default_factory=dict)
+    reads: tuple[Mapping[str, object], ...] = ()
+    packets: tuple[Mapping[str, object], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class EditionRecords:
     """Schema-v3 records that define newsletter intake and edition state."""
 
@@ -26,26 +54,549 @@ class EditionRecords:
     reads: tuple[Mapping[str, object], ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class LoadedEditionRecords(EditionRecords):
+    """Edition records plus loader context."""
+
+    edition_id: str = ""
+
+
 def load_issue(
     program_root: Path,
     edition_id: str,
     issue: int,
-) -> IssueRecords:
+) -> LoadedIssueRecords:
     """Load and validate all schema-v3 records for one issue."""
-    raise NotImplementedError("Issue record loading is implemented in LIFE P1.")
+    edition_id = _identity(edition_id)
+    _issue(issue)
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    plan_path = issue_root / "plan.yaml"
+    plan = dict(load_yaml_mapping(plan_path)) if plan_path.exists() else {}
+    receipts = _jsonl(issue_root / "receipts.jsonl", issue=issue, kind="receipt")
+    packets = _jsonl(issue_root / "packets.jsonl", issue=issue, kind="packet")
+    replies = _jsonl(issue_root / "replies.jsonl", issue=issue, kind="reply")
+    excerpts = _jsonl(
+        issue_root / "reply_excerpts.jsonl",
+        issue=issue,
+        kind="reply_excerpt",
+    )
+    approvals = _jsonl(
+        issue_root / "approvals.jsonl",
+        issue=issue,
+        kind="approval",
+    )
+    metrics = _jsonl(issue_root / "metrics.jsonl", issue=issue, kind="metric")
+    archive_root = (
+        program_root
+        / "magazine"
+        / "archive"
+        / edition_id
+        / f"issue_{issue:03d}"
+    )
+    return LoadedIssueRecords(
+        program_id=program_root.name,
+        edition_id=edition_id,
+        issue=issue,
+        plan=plan,
+        receipts=receipts,
+        reads=tuple(
+            _json(path, issue=issue, kind="read_summary")
+            for path in sorted(issue_root.glob("browser/*/summary.json"))
+        ),
+        packets=packets,
+        replies=replies,
+        reply_excerpts=excerpts,
+        approvals=approvals,
+        metrics=metrics,
+        releases=_load_releases(archive_root, issue),
+    )
 
 
 def load_edition(
     program_root: Path,
     edition_id: str,
-) -> EditionRecords:
+) -> LoadedEditionRecords:
     """Load and validate all schema-v3 records for one edition."""
-    raise NotImplementedError("Edition record loading is implemented in LIFE P1.")
+    edition_id = _identity(edition_id)
+    intake_root = program_root / "magazine" / "intake"
+    receipts: list[Mapping[str, object]] = []
+    decisions: list[Mapping[str, object]] = []
+    reads: list[Mapping[str, object]] = []
+    if intake_root.exists():
+        for path in sorted(intake_root.glob("*/receipts.jsonl")):
+            receipts.extend(_jsonl(path, issue=0, kind="receipt"))
+        for path in sorted(intake_root.glob("*/*/decision.yaml")):
+            payload = load_yaml_mapping(path)
+            _validate_record(payload, kind="decision", path=path, issue=0)
+            decisions.append(payload)
+        for path in sorted(intake_root.glob("*/reads/*/summary.json")):
+            reads.append(_json(path, issue=0, kind="read_summary"))
+    return LoadedEditionRecords(
+        edition_id=edition_id,
+        receipts=tuple(receipts),
+        decisions=tuple(decisions),
+        reads=tuple(reads),
+    )
+
+
+def close_save_intent(
+    path: Path,
+    intent_id: str,
+    *,
+    outcome: str,
+    reason: str,
+    closed_at: datetime,
+) -> Mapping[str, object]:
+    """Append one immutable v3 closure for an open save intent."""
+    if outcome not in {"closed", "cancelled", "abandoned"}:
+        raise ValueError("Intent closure outcome is invalid.")
+    reason = reason.strip()
+    if outcome == "abandoned" and not reason:
+        raise ValueError("Abandoned intent reason is required.")
+    latest = next(
+        (
+            row
+            for row in reversed(_jsonl(path, issue=1, kind="receipt"))
+            if row.get("record_type") == "intent"
+            and row.get("intent_id") == intent_id
+        ),
+        None,
+    )
+    if latest is None:
+        raise ValueError("NO OPEN SAVE")
+    if latest.get("outcome") != "open":
+        if latest.get("outcome") == outcome and latest.get("reason") == reason:
+            return latest
+        raise ValueError("NO OPEN SAVE")
+    row = dict(latest)
+    row.update(
+        {
+            "outcome": outcome,
+            "reason": reason,
+            "closed_at": _wire_time(closed_at),
+        }
+    )
+    _append_mapping(path, row)
+    return row
+
+
+def append_send_attempt(
+    path: Path,
+    attempt: Mapping[str, object],
+) -> bool:
+    """Append a pending v3 send attempt, idempotently by attempt ID."""
+    row = dict(attempt)
+    row.setdefault("schema_version", _SCHEMA_VERSION)
+    if row.get("record_type") != "send_attempt" or row.get("status") != "pending":
+        raise ValueError("Send attempt must be pending.")
+    _validate_record(row, kind="receipt", path=path, issue=1)
+    existing = tuple(
+        item
+        for item in _jsonl(path, issue=1, kind="receipt")
+        if item.get("record_type") == "send_attempt"
+        and item.get("attempt_id") == row.get("attempt_id")
+    )
+    if existing:
+        if any(item == row for item in existing):
+            return False
+        raise ValueError("Send attempt ID is already bound.")
+    _append_mapping(path, row)
+    return True
+
+
+def resolve_send_attempt(
+    path: Path,
+    attempt_id: str,
+    *,
+    status: str,
+    resolved_at: datetime,
+) -> bool:
+    """Append one terminal v3 outcome for a pending send attempt."""
+    if status not in {"sent", "failed"}:
+        raise ValueError("Send outcome must be sent or failed.")
+    matching = [
+        row
+        for row in _jsonl(path, issue=1, kind="receipt")
+        if row.get("record_type") == "send_attempt"
+        and row.get("attempt_id") == attempt_id
+    ]
+    if not matching:
+        raise ValueError("NO PENDING SEND")
+    latest = matching[-1]
+    if latest.get("status") == status:
+        return False
+    if latest.get("status") != "pending":
+        raise ValueError("Send attempt is already resolved differently.")
+    row = dict(latest)
+    row.update(
+        {
+            "status": status,
+            "resolved_at": _wire_time(resolved_at),
+        }
+    )
+    _validate_record(row, kind="receipt", path=path, issue=1)
+    _append_mapping(path, row)
+    return True
+
+
+def write_release_tombstone(
+    revision_path: Path,
+    *,
+    reason: str,
+    withdrawn_at: datetime,
+    recorded: Mapping[str, object],
+) -> Mapping[str, object]:
+    """Atomically write one schema-v3 withdrawal tombstone."""
+    reason = reason.strip()
+    if not reason:
+        raise ValueError("Withdrawal reason is required.")
+    manifest = _json(revision_path / "manifest.json", issue=1, kind="release")
+    archive_digest = str(manifest["archive_digest"])
+    row: dict[str, object] = {
+        "schema_version": _SCHEMA_VERSION,
+        "state": "withdrawn",
+        "withdrawn_at": _wire_time(withdrawn_at),
+        "recorded": dict(recorded),
+        "reason": reason,
+        "removed_archive_digest": archive_digest,
+    }
+    path = revision_path / "tombstone.json"
+    if path.exists():
+        existing = _json(path, issue=1, kind="tombstone")
+        if existing == row:
+            return existing
+        raise ValueError("Release is already withdrawn.")
+    revision_path.mkdir(parents=True, exist_ok=True)
+    temporary = revision_path / f".tombstone-{uuid4().hex}.json"
+    try:
+        temporary.write_text(
+            json.dumps(row, sort_keys=True, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        with temporary.open("r+b") as handle:
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return row
+
+
+def _identity(value: str) -> str:
+    if not isinstance(value, str) or _EDITION_ID.fullmatch(value) is None:
+        raise ValueError(f"edition id has invalid format: {value!r}.")
+    return value
+
+
+def _issue(value: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("issue must be a positive integer.")
+
+
+def _jsonl(
+    path: Path,
+    *,
+    issue: int,
+    kind: str,
+) -> tuple[Mapping[str, object], ...]:
+    if not path.exists():
+        return ()
+    rows: list[Mapping[str, object]] = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise ValueError(f"Cannot read magazine record {path.name}.") from error
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            payload = parse_jsonl_line(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid magazine record at {path.name}:{number}.") from error
+        if not isinstance(payload, Mapping):
+            raise ValueError(f"Magazine record at {path.name}:{number} must be an object.")
+        _validate_record(payload, kind=kind, path=path, issue=issue)
+        rows.append(payload)
+    return tuple(rows)
+
+
+def _json(path: Path, *, issue: int, kind: str) -> Mapping[str, object]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid magazine record {path.name}.") from error
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"Magazine record {path.name} must be an object.")
+    _validate_record(payload, kind=kind, path=path, issue=issue)
+    return payload
+
+
+def _append_mapping(path: Path, payload: Mapping[str, object]) -> None:
+    append_jsonl_line(
+        path,
+        json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n",
+    )
+
+
+def _wire_time(value: datetime) -> str:
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise ValueError("Datetime must include a UTC offset.")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _load_releases(
+    archive_root: Path,
+    issue: int,
+) -> tuple[Mapping[str, object], ...]:
+    if not archive_root.exists():
+        return ()
+    releases: list[Mapping[str, object]] = []
+    for path in sorted(archive_root.glob("arev_*")):
+        match = re.fullmatch(r"arev_([1-9][0-9]*)", path.name)
+        manifest_path = path / "manifest.json"
+        if match is None or not path.is_dir() or not manifest_path.is_file():
+            continue
+        payload = dict(_json(manifest_path, issue=issue, kind="release"))
+        payload["arev"] = int(match.group(1))
+        payload["state"] = "released"
+        tombstone_path = path / "tombstone.json"
+        if tombstone_path.is_file():
+            tombstone = _json(tombstone_path, issue=issue, kind="tombstone")
+            if tombstone.get("state") != "withdrawn":
+                raise ValueError("Invalid release tombstone state.")
+            payload["state"] = "withdrawn"
+            payload["tombstone"] = dict(tombstone)
+        releases.append(payload)
+    return tuple(releases)
+
+
+def _validate_record(
+    payload: Mapping[str, object],
+    *,
+    kind: str,
+    path: Path,
+    issue: int,
+) -> None:
+    if payload.get("schema_version") != _SCHEMA_VERSION:
+        if issue > 0:
+            relative = _record_path(path)
+            raise ValueError(_LEGACY.format(path=relative, issue=issue))
+        raise ValueError("LEGACY RECORDS: move intake records to legacy/ and re-read")
+    required: tuple[str, ...]
+    if kind == "receipt":
+        record_type = payload.get("record_type")
+        if record_type == "intent":
+            required = (
+                "intent_id", "operation", "pin_epoch", "login",
+                "os_principal", "target", "payload_fingerprint",
+                "layout_hash", "field_hashes", "issued_at", "expires_at",
+                "outcome", "reason",
+            )
+            if payload.get("operation") not in {"save", "intake_status"}:
+                raise ValueError("Invalid schema-v3 intent operation.")
+            if payload.get("outcome") not in {
+                "open", "closed", "cancelled", "abandoned",
+            }:
+                raise ValueError("Invalid schema-v3 intent outcome.")
+            epoch = payload.get("pin_epoch")
+            if (
+                isinstance(epoch, bool)
+                or not isinstance(epoch, int)
+                or epoch < 1
+            ):
+                raise ValueError("Intent pin_epoch must be positive.")
+            for name in ("payload_fingerprint", "layout_hash"):
+                if not _sha256(payload.get(name)):
+                    raise ValueError(f"Intent {name} must be SHA-256.")
+        elif record_type == "observation":
+            observation_kind = payload.get("kind")
+            if observation_kind == "draft":
+                required = (
+                    "kind", "intent_id", "pin_epoch", "observed_at",
+                    "outcome", "version", "field_hashes", "projection_match",
+                    "download_sha256",
+                )
+            elif observation_kind in {"pin", "check", "publish"}:
+                required = (
+                    "kind", "read_id", "pin_epoch", "observed_at", "result",
+                    "reasons",
+                )
+            elif observation_kind in {
+                "intake-index", "intake-content", "intake-status", "metrics",
+            }:
+                required = ("kind", "read_id", "result", "reasons")
+            else:
+                raise ValueError("Invalid schema-v3 observation kind.")
+            if observation_kind in {"draft", "pin", "check", "publish"}:
+                epoch = payload.get("pin_epoch")
+                if (
+                    isinstance(epoch, bool)
+                    or not isinstance(epoch, int)
+                    or epoch < 1
+                ):
+                    raise ValueError(
+                        "Observation pin_epoch must be positive."
+                    )
+                observed_at = payload.get("observed_at")
+                if not isinstance(observed_at, str):
+                    raise ValueError(
+                        "Observation observed_at must be ISO-8601."
+                    )
+                try:
+                    parsed_observed_at = datetime.fromisoformat(
+                        observed_at.replace("Z", "+00:00")
+                    )
+                except ValueError as error:
+                    raise ValueError(
+                        "Observation observed_at must be ISO-8601."
+                    ) from error
+                if parsed_observed_at.tzinfo is None:
+                    raise ValueError(
+                        "Observation observed_at must include a UTC offset."
+                    )
+        elif record_type == "qa":
+            required = ("draft_version", "result", "codes", "note")
+        elif record_type == "send_attempt":
+            required = (
+                "attempt_id", "kind", "arev", "observation_id",
+                "distribution", "status", "resolved_at",
+            )
+            if payload.get("kind") not in {"issue", "correction_notice"}:
+                raise ValueError("Invalid schema-v3 send attempt kind.")
+            if payload.get("status") not in {"pending", "sent", "failed"}:
+                raise ValueError("Invalid schema-v3 send attempt status.")
+        else:
+            raise ValueError("Invalid schema-v3 receipt record_type.")
+    elif kind == "packet":
+        required = ("packet_id", "item_id", "item_revision", "digest")
+    elif kind == "reply":
+        required = (
+            "reply_id", "code", "packet_id", "item_id", "item_revision",
+            "digest", "owner_entity_id", "verdict", "sender",
+            "sender_not_owner", "received_at", "message_id", "recorded_at",
+        )
+        if payload.get("verdict") not in {"yes", "edit", "no"}:
+            raise ValueError("Invalid schema-v3 reply verdict.")
+    elif kind == "reply_excerpt":
+        required = ("reply_id", "text")
+        text = payload.get("text")
+        if not isinstance(text, str) or not 1 <= len(text) <= 500:
+            raise ValueError("Reply excerpt must contain 1 to 500 characters.")
+    elif kind == "approval":
+        required = (
+            "approval_id", "item_id", "item_revision", "digest", "reply_id",
+            "approved_by_os_principal", "approved_at", "rejected_reply_ids",
+        )
+    elif kind == "metric":
+        required = (
+            "read_id", "observed_at", "views", "unique_viewers", "complete",
+        )
+    elif kind == "read_summary":
+        required = (
+            "read_id", "purpose", "pin_epoch", "observed_at", "runner",
+            "calls", "summary_digest",
+        )
+        purpose = payload.get("purpose")
+        purpose_fields: dict[str, tuple[str, ...]] = {
+            "pin": (
+                "page", "version", "versions", "latest_published_version",
+                "published_at", "promoted_state", "moderation",
+                "checkout_user_id", "signed_in", "hashes",
+            ),
+            "check": (
+                "page", "version", "versions", "latest_published_version",
+                "published_at", "promoted_state", "moderation",
+                "checkout_user_id", "signed_in", "hashes",
+            ),
+            "publish": (
+                "page", "version", "versions", "latest_published_version",
+                "published_at", "promoted_state", "moderation",
+                "checkout_user_id", "signed_in", "hashes",
+            ),
+            "metrics": ("page", "lifetime", "daily", "window_aggregates"),
+            "intake-index": (
+                "list_id", "complete", "count", "signed_in", "rows",
+            ),
+            "intake-content": ("list_id", "rows"),
+        }
+        if purpose not in purpose_fields:
+            raise ValueError("Invalid schema-v3 read purpose.")
+        required += purpose_fields[str(purpose)]
+        signed_in = payload.get("signed_in")
+        if (
+            not isinstance(signed_in, Mapping)
+            or any(
+                not isinstance(signed_in.get(name), str)
+                or not signed_in[name].strip()
+                for name in ("id", "login", "email")
+            )
+        ):
+            raise ValueError(
+                "Read summary signed_in.id/login/email must be non-empty."
+            )
+    elif kind == "decision":
+        required = (
+            "decision", "reasoning", "note", "decided_fingerprint",
+            "etag", "decided_at",
+        )
+        if payload.get("decision") not in {
+            "Accepted", "Needs info", "Declined", "Published",
+        }:
+            raise ValueError("Invalid schema-v3 intake decision.")
+    elif kind == "release":
+        required = ("archive_digest", "binding")
+        binding = payload.get("binding")
+        if (
+            not isinstance(binding, Mapping)
+            or isinstance(binding.get("pin_epoch"), bool)
+            or not isinstance(binding.get("pin_epoch"), int)
+            or int(binding["pin_epoch"]) < 1
+        ):
+            raise ValueError("Release binding pin_epoch must be positive.")
+    elif kind == "tombstone":
+        required = (
+            "state", "withdrawn_at", "recorded", "reason",
+            "removed_archive_digest",
+        )
+    else:
+        raise ValueError(f"Unknown magazine record kind {kind!r}.")
+    for field_name in required:
+        if field_name not in payload:
+            raise ValueError(
+                f"Magazine record {path.name} is missing {field_name!r}."
+            )
+
+
+def _record_path(path: Path) -> str:
+    parts = path.parts
+    for index, part in enumerate(parts):
+        if part.startswith("issue_"):
+            return "/".join(("issues", *parts[index:]))
+    return path.as_posix()
+
+
+def _sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+    )
 
 
 __all__ = [
     "EditionRecords",
     "IssueRecords",
+    "LoadedEditionRecords",
+    "LoadedIssueRecords",
+    "append_send_attempt",
+    "close_save_intent",
     "load_edition",
     "load_issue",
+    "resolve_send_attempt",
+    "write_release_tombstone",
 ]

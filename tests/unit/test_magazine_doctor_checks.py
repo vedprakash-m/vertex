@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 
 import pytest
+import yaml
 
 from src.commands.doctor_checks import magazine_checks
 from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
@@ -65,6 +66,29 @@ def program_roots(tmp_path: Path) -> tuple[Path, Path]:
 
 def _report_check(report, label: str):
     return next(check for check in report.checks if check.label == label)
+
+
+def _make_setup_valid(program_root: Path) -> None:
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["audiences"][0]["distribution_list"] = "audience@example.invalid"
+    payload["packet_email"] = {
+        "subject": "Review requested",
+        "intro": "Please review.",
+        "instructions": "Reply with the code.",
+        "closing": "Thank you.",
+    }
+    payload["identifier_formats"] = ["ado_id"]
+    path.write_text(
+        yaml.safe_dump(payload, sort_keys=False),
+        encoding="utf-8",
+    )
 
 
 def _populate_current_attestations(program_root: Path) -> None:
@@ -744,6 +768,7 @@ def test_intent_check_reports_open_and_expired_operations(
 
 def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
     program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     programs_root, editions_root = program_roots
     issue_root = (
@@ -755,11 +780,12 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
         / "issues"
         / "issue_001"
     )
-    excerpts = issue_root / "reply_excerpts.yaml"
+    excerpts = issue_root / "reply_excerpts.jsonl"
     packet = issue_root / "packets" / "owner.eml"
-    browser = issue_root / "browser" / "draft.json"
+    browser = issue_root / "browser" / "downloads" / "draft.json"
     packet.parent.mkdir()
-    browser.parent.mkdir()
+    browser.parent.mkdir(parents=True)
+    (issue_root / "receipts.jsonl").unlink(missing_ok=True)
     for path in (excerpts, packet, browser):
         path.write_text("old\n", encoding="utf-8")
     excerpt_time = (NOW - timedelta(days=15)).timestamp()
@@ -767,6 +793,12 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
     os.utime(excerpts, (excerpt_time, excerpt_time))
     os.utime(packet, (artifact_time, artifact_time))
     os.utime(browser, (artifact_time, artifact_time))
+    monkeypatch.setattr(
+        "src.commands.doctor_checks.magazine_checks._birth_time",
+        lambda path: datetime.fromtimestamp(
+            path.stat().st_mtime, tz=timezone.utc
+        ),
+    )
 
     report = run_magazine_doctor(
         program_id="acme",
@@ -777,7 +809,7 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
 
     check = _report_check(report, "Magazine Retention")
     assert check.status == "warn"
-    assert "reply_excerpts.yaml" in check.detail
+    assert "reply_excerpts.jsonl" in check.detail
     assert "owner.eml" in check.detail
     assert "draft.json" in check.detail
 
@@ -840,6 +872,7 @@ def test_setup_and_retention_checks_report_clean_fixture(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
+    _make_setup_valid(programs_root / "acme")
 
     report = run_magazine_doctor(
         program_id="acme",
