@@ -212,6 +212,12 @@ process.stdout.write(JSON.stringify(summary));
             '<div data-sp-canvascontrol=""><p>Synthetic page body.</p></div>'
         ).encode()
         ).hexdigest()
+        assert summary_payload["hashes"]["title"] == hashlib.sha256(
+            b"Synthetic Newsletter"
+        ).hexdigest()
+        assert summary_payload["hashes"]["topic"] == hashlib.sha256(
+            b"Synthetic topic"
+        ).hexdigest()
     else:
         assert summary_payload["lifetime"] == {
         "views": 47,
@@ -450,7 +456,7 @@ setTimeout(() => {
     outcome = json.loads(completed.stdout)
     assert len(outcome["writes"]) == expected_writes, outcome
     assert not any("analytics" in url or "getActivities" in url for url in outcome["reads"])
-    assert outcome["downloads"] == ["vertex-save-intent-1.json"]
+    assert outcome["downloads"] == ["vertex-save-intent-1.json"], outcome
     result = "\n".join(outcome["lines"])
     if expected_writes:
         assert "VERTEX RESULT: OK" in result

@@ -200,10 +200,50 @@
         ? value
         : canonicalJson(value)
   );
+  const titleAreaFields = item => {
+    let layout = item?.LayoutWebpartsContent;
+    if (typeof layout === "string") {
+      try {
+        layout = JSON.parse(layout);
+      } catch (_error) {
+        layout = null;
+      }
+    }
+    const findTitleProperties = value => {
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          const found = findTitleProperties(child);
+          if (found) return found;
+        }
+        return null;
+      }
+      if (!value || typeof value !== "object") return null;
+      if (
+        typeof value.title === "string" &&
+        (
+          Object.hasOwn(value, "topicHeader") ||
+          Object.hasOwn(value, "showTopicHeader")
+        )
+      ) {
+        return value;
+      }
+      for (const child of Object.values(value)) {
+        const found = findTitleProperties(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const properties = findTitleProperties(layout);
+    return {
+      title: properties?.title ?? item?.Title,
+      topic: properties?.topicHeader ?? ""
+    };
+  };
   const fieldHashes = item => {
+    const titleArea = titleAreaFields(item);
     const values = {
-      title: item?.Title,
-      topic: item?.TopicHeader,
+      title: titleArea.title,
+      topic: titleArea.topic,
       banner: item?.BannerImageUrl,
       description: item?.Description,
       canvas: item?.CanvasContent1,

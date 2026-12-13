@@ -34,6 +34,45 @@ const canonicalJson = value => {
   }
   return JSON.stringify(value);
 };
+const titleAreaFields = item => {
+  let layout = item?.LayoutWebpartsContent;
+  if (typeof layout === "string") {
+    try {
+      layout = JSON.parse(layout);
+    } catch (_error) {
+      layout = null;
+    }
+  }
+  const findTitleProperties = value => {
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const found = findTitleProperties(child);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (!value || typeof value !== "object") return null;
+    if (
+      typeof value.title === "string" &&
+      (
+        Object.hasOwn(value, "topicHeader") ||
+        Object.hasOwn(value, "showTopicHeader")
+      )
+    ) {
+      return value;
+    }
+    for (const child of Object.values(value)) {
+      const found = findTitleProperties(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const properties = findTitleProperties(layout);
+  return {
+    title: properties?.title ?? item?.Title,
+    topic: properties?.topicHeader ?? ""
+  };
+};
 
 (async () => {
   const site = PIN.site.replace(/\/+$/, "");
@@ -101,9 +140,10 @@ const canonicalJson = value => {
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   };
   const fieldHashes = async item => {
+    const titleArea = titleAreaFields(item);
     const values = {
-      title: item.Title,
-      topic: item.TopicHeader,
+      title: titleArea.title,
+      topic: titleArea.topic,
       banner: item.BannerImageUrl,
       description: item.Description,
       canvas: item.CanvasContent1,
@@ -128,7 +168,7 @@ const canonicalJson = value => {
   const readState = async () => {
     const [item, versionsResult] = await Promise.all([
       get(
-        `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,TopicHeader,BannerImageUrl,` +
+        `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
         "OData__UIVersionString,PromotedState," +
         "CheckoutUser/Id,CheckoutUser/Title,ModerationStatus,File/Name,File/CheckOutType"
@@ -309,9 +349,10 @@ const canonicalJson = value => {
       ? null
       : String(item.CheckoutUser.Id),
     field_hashes: item ? await (async () => {
+      const titleArea = titleAreaFields(item);
       const values = {
-        title: item.Title,
-        topic: item.TopicHeader,
+        title: titleArea.title,
+        topic: titleArea.topic,
         banner: item.BannerImageUrl,
         description: item.Description,
         canvas: item.CanvasContent1,
