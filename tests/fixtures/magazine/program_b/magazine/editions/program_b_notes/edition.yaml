@@ -4,6 +4,14 @@ program_id: program_b
 sharepoint:
   site: "https://program-b.invalid/teams/notes"
   list_id: "00000000-0000-0000-0000-000000000002"
+intake:
+  enabled: true
+  list_id: "11111111-1111-1111-1111-111111111111"
+  site: "https://program-b.invalid/teams/notes"
+  columns:
+    status: "Status"
+    status_note: "Status note"
+    issue: "Issue"
 audiences:
   - id: readers
     description: "Synthetic reader group"

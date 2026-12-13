@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import shutil
@@ -95,8 +95,12 @@ def test_item_new_and_edit_delegate_to_authoring(
             "acme",
             "--edition",
             "acme_wins",
-            "--file",
-            str(item_file),
+            "--kind",
+            "story",
+            "--id",
+            "itm-story",
+            "--from-intake",
+            "intake-1",
         ],
     )
     edit = runner.invoke(
@@ -110,6 +114,8 @@ def test_item_new_and_edit_delegate_to_authoring(
             "acme_wins",
             "--item",
             "itm-story",
+            "--expect-revision",
+            "2",
             "--file",
             str(item_file),
         ],
@@ -126,6 +132,42 @@ def test_item_new_and_edit_delegate_to_authoring(
             {"from_intake": "intake-1"},
         ),
         ("acme", "acme_wins", "itm-story", item_file, 2),
+    ]
+
+
+def test_plan_new_uses_spec_six_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        magazine.magazine_authoring,
+        "plan_new_command",
+        lambda *args: calls.append(args),
+    )
+
+    result = runner.invoke(
+        magazine.app,
+        [
+            "plan",
+            "new",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "2",
+            "--date",
+            "2026-12-15",
+            "--publication",
+            "manual",
+            "--intake",
+            "none",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        ("acme", "acme_wins", 2, date(2026, 12, 15), "manual", "none")
     ]
 
 
@@ -166,7 +208,7 @@ def test_authoring_routes_delegate_directly(
     assert calls
 
 
-def test_render_preview_routes_to_authoring_preview(
+def test_render_routes_to_authoring_preview(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[tuple[object, ...]] = []
@@ -186,7 +228,6 @@ def test_render_preview_routes_to_authoring_preview(
             "acme_wins",
             "--issue",
             "1",
-            "--preview",
         ],
     )
 
@@ -194,7 +235,7 @@ def test_render_preview_routes_to_authoring_preview(
     assert calls == [("acme", "acme_wins", 1, False)]
 
 
-def test_render_rejects_check_and_preview_together() -> None:
+def test_render_rejects_removed_preview_flag() -> None:
     result = runner.invoke(
         magazine.app,
         [
@@ -211,14 +252,13 @@ def test_render_rejects_check_and_preview_together() -> None:
     )
 
     assert result.exit_code != 0
-    assert "mutually exclusive" in result.output
+    assert "No such option: --preview" in result.output
 
 
 @pytest.mark.parametrize(
     ("command", "target", "extra"),
     [
         ("send", "send_command", ()),
-        ("confirm", "confirm_command", ("--audience", "engineering")),
         (
             "withdraw",
             "withdraw_command",
@@ -236,9 +276,12 @@ def test_lifecycle_routes_delegate_directly(
     monkeypatch.setattr(
         magazine.magazine_lifecycle,
         target,
-        lambda *args: calls.append(args),
+        lambda *args, **kwargs: (
+            calls.append((*args, kwargs)) or {}
+        ),
     )
 
+    issue_args = () if command == "confirm" else ("--issue", "1")
     result = runner.invoke(
         magazine.app,
         [
@@ -247,8 +290,7 @@ def test_lifecycle_routes_delegate_directly(
             "acme",
             "--edition",
             "acme_wins",
-            "--issue",
-            "1",
+            *issue_args,
             *extra,
         ],
     )
@@ -257,20 +299,16 @@ def test_lifecycle_routes_delegate_directly(
     assert calls
 
 
-def test_approve_routes_save_and_release_to_lifecycle_and_abandon_to_authoring(
+def test_approve_routes_save_release_and_abandon_to_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lifecycle: list[tuple[object, ...]] = []
-    authoring: list[tuple[object, ...]] = []
     monkeypatch.setattr(
         magazine.magazine_lifecycle,
         "approve_command",
-        lambda *args, **kwargs: lifecycle.append((*args, kwargs)),
-    )
-    monkeypatch.setattr(
-        magazine.magazine_authoring,
-        "approve_command",
-        lambda *args, **kwargs: authoring.append((*args, kwargs)),
+        lambda *args, **kwargs: (
+            lifecycle.append((*args, kwargs)) or {"ok": True}
+        ),
     )
 
     save = runner.invoke(
@@ -306,45 +344,28 @@ def test_approve_routes_save_and_release_to_lifecycle_and_abandon_to_authoring(
     assert save.exit_code == 0, save.output
     assert abandon.exit_code == 0, abandon.output
     assert lifecycle[0][3] == "save"
-    assert lifecycle[0][-1] == {"abandon_save": False, "reason": None}
-    assert authoring[0][-1] == {
-        "abandon_save": True,
-        "reason": "Superseded.",
-    }
+    assert lifecycle[0][4] is False
+    assert lifecycle[1][4] is True
 
 
-def test_attest_delegates_to_lifecycle_refusal(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        ("attest", "REMOVED: replies are recorded with replies add and confirmed in approve --stage save"),
+        ("confirm", "REMOVED: use approve --stage release"),
+    ],
+)
+def test_removed_commands_exit_two_with_required_text(
+    command: str,
+    message: str,
 ) -> None:
-    calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        magazine.magazine_lifecycle,
-        "attest_command",
-        lambda program, edition: calls.append((program, edition)),
-    )
+    result = runner.invoke(magazine.app, [command])
 
-    result = runner.invoke(
-        magazine.app,
-        [
-            "attest",
-            "--program",
-            "acme",
-            "--edition",
-            "acme_wins",
-            "--packet",
-            "pkt-1",
-            "--verdict",
-            "yes",
-            "--note",
-            "Admitted through replies.",
-        ],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert calls == [("acme", "acme_wins")]
+    assert result.exit_code == 2
+    assert message in result.output
 
 
-def test_record_routes_v3_read_draft_and_metrics(
+def test_record_routes_v3_read_and_draft(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -358,11 +379,6 @@ def test_record_routes_v3_read_draft_and_metrics(
         magazine.magazine_reads,
         "record_draft_command",
         lambda *args: calls.append(("draft", args)),
-    )
-    monkeypatch.setattr(
-        magazine.magazine_intake,
-        "metrics_command",
-        lambda *args: calls.append(("metrics", args)),
     )
     input_file = tmp_path / "readback.json"
     input_file.write_text("{}", encoding="utf-8")
@@ -398,32 +414,14 @@ def test_record_routes_v3_read_draft_and_metrics(
             str(input_file),
         ],
     )
-    metrics = runner.invoke(
-        magazine.app,
-        [
-            "record",
-            "--program",
-            "acme",
-            "--edition",
-            "acme_wins",
-            "--issue",
-            "1",
-            "--metrics",
-            "--readback",
-            str(input_file),
-        ],
-    )
-
     assert read.exit_code == 0, read.output
     assert draft.exit_code == 0, draft.output
-    assert metrics.exit_code == 0, metrics.output
     assert calls == [
         ("read", ("acme", "acme_wins", "read-1", input_file)),
         (
             "draft",
             ("acme", "acme_wins", 1, "intent-1", input_file),
         ),
-        ("metrics", ("acme", "acme_wins", 1, input_file)),
     ]
 
 
@@ -627,7 +625,7 @@ def test_magazine_edition_resolves_one_program(
 def test_magazine_help_has_no_approval_bypass_or_sent_flags() -> None:
     help_results = [
         runner.invoke(magazine.app, [command, "--help"])
-        for command in ("approve", "send", "confirm", "withdraw", "render", "record")
+        for command in ("approve", "send", "withdraw", "render", "record")
     ]
 
     assert all(result.exit_code == 0 for result in help_results)

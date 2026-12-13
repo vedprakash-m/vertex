@@ -54,9 +54,10 @@ def test_workflow_has_fail_closed_parallel_lanes_and_aggregate() -> None:
         "functional",
         "fresh-clone-smoke",
         "windows-smoke",
-        "magazine-lane-skeleton",
+        "magazine-lane",
     }
-    magazine_lane = jobs["magazine-lane-skeleton"]
+    magazine_lane = jobs["magazine-lane"]
+    assert magazine_lane["timeout-minutes"] <= 10
     assert magazine_lane["strategy"]["matrix"]["os"] == [
         "ubuntu-latest",
         "windows-latest",
@@ -66,16 +67,25 @@ def test_workflow_has_fail_closed_parallel_lanes_and_aggregate() -> None:
         for step in magazine_lane["steps"]
     ]
     assert any(
-        "python -m pytest -q -n 0 tests/e2e" in command
+        "-m pytest -q -n 0 tests/e2e" in command
+        for command in magazine_commands
+    )
+    assert any(
+        "coverage run --branch" in command
+        and "--show-contexts" not in command
+        for command in magazine_commands
+    )
+    assert any(
+        "coverage json --show-contexts" in command
         for command in magazine_commands
     )
     aggregate_steps = jobs["vertex-required"]["steps"]
     assert any(
-        step.get("with", {}).get("pattern") == "magazine-lane-skeleton-*"
+        step.get("with", {}).get("pattern") == "magazine-lane-*"
         for step in aggregate_steps
     )
     assert any(
-        step.get("name") == "Validate magazine skeleton evidence"
+        step.get("name") == "Validate magazine evidence"
         for step in aggregate_steps
     )
 

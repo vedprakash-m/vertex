@@ -1,10 +1,33 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
-from typing import Literal
+from time import monotonic
+from typing import Callable, Literal
+from uuid import uuid4
 
-from src.core.workspace_paths import PROGRAMS_ROOT
+import click
+import typer
+
+from src.core.journal import PROGRAMS_ROOT
+from src.core.operator_identity import capture_operator_identity
+from src.core.magazine import lifecycle, records as lifecycle_records
+from src.core.magazine.cards import (
+    publish_card,
+    render_card,
+    run_intake_status_script_card,
+    run_save_script_card,
+    send_card,
+)
+from src.core.magazine.models import EditionConfig
+from src.core.magazine.paths import resolve_program_root
+from src.core.magazine.status import issue_status, next_action, status_json
+from src.core.magazine.store import load_edition, load_plan, resolve_issue
+from src.core.workspace_lease import acquire_lease, release_lease
 
 
 def status_command(
@@ -14,70 +37,381 @@ def status_command(
     intake: bool = False,
     json_output: bool = False,
     *,
-    programs_root: Path = PROGRAMS_ROOT,
+    programs_root: Path | None = None,
 ) -> None:
-    del programs_root
+    """Print lifecycle-derived issue or intake status without mutation."""
+    if (issue is None) == (not intake):
+        raise typer.BadParameter("Specify exactly one of --issue or --intake.")
+    program_id = program.strip()
+    edition_id = edition.strip()
+    effective_programs_root = programs_root
+    if effective_programs_root is None:
+        configured = os.environ.get("VERTEX_PROGRAMS_ROOT")
+        effective_programs_root = Path(configured) if configured else PROGRAMS_ROOT
+    program_root = resolve_program_root(effective_programs_root, program_id)
+    config = load_edition(program_root, edition_id)
     if intake:
-        argv = [
-            "vertex",
-            "magazine",
-            "intake",
-            "import",
-            "--program",
-            program,
-            "--edition",
-            edition,
-        ]
-        reason = "Import bounded intake evidence for the configured edition."
-    else:
-        if issue is None:
-            raise ValueError("status requires --issue unless --intake is selected.")
-        argv = [
-            "vertex",
-            "magazine",
-            "plan",
-            "new",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--issue",
-            str(issue),
-            "--issue-date",
-            "2026-12-15",
-        ]
-        reason = "Create the first issue plan from the configured edition."
-    if not json_output:
-        print(f"{program}/{edition} intake" if intake else f"{program}/{edition} issue {issue}")
-        print("position: setup ready")
-        print(f"next: {' '.join(argv)} - {reason}")
-        return
-    print(
-        json.dumps(
-            {
-                "position": {
-                    "items": [],
-                    "page": [
-                        {
-                            "step": "setup",
-                            "state": "ready",
-                        }
-                    ],
-                },
-                "blockers": [],
-                "next": {
-                    "actor": "agent",
-                    "kind": "command",
-                    "argv": argv,
-                    "inputs": {},
-                    "handoff": None,
-                    "why": reason,
-                },
-                "ved_minutes": {},
-            },
-            sort_keys=True,
+        intake_derived = lifecycle.evaluate_edition(
+            lifecycle_records.load_edition(program_root, edition_id),
+            config,
+            datetime.now(timezone.utc),
         )
+        payload = {
+            "position": dict(intake_derived.position),
+            "blockers": list(intake_derived.blockers),
+            "next": _next_payload(intake_derived.next),
+            "ved_minutes": {},
+        }
+        if json_output:
+            typer.echo(json.dumps(payload, sort_keys=True))
+            return
+        typer.echo(f"{config.program_id}/{edition_id} intake")
+        typer.echo(json.dumps(payload["position"], sort_keys=True))
+        next_payload = payload["next"]
+        assert isinstance(next_payload, dict)
+        typer.echo(f"Next: {_next_label(next_payload)}")
+        card = _ved_action_card(
+            next_payload,
+            lifecycle_records.load_edition(program_root, edition_id),
+            config,
+        )
+        if card is not None:
+            typer.echo(card)
+        return
+
+    assert issue is not None
+    issue_derived = issue_status(
+        program_root=program_root,
+        edition_id=edition_id,
+        issue=issue,
     )
+    if json_output:
+        typer.echo(
+            json.dumps(
+                status_json(
+                    issue_derived,
+                    _ved_minutes(
+                        lifecycle_records.load_issue(
+                            program_root, edition_id, issue
+                        ).receipts
+                    ),
+                ),
+                sort_keys=True,
+            )
+        )
+        return
+    action = next_action(issue_derived)
+    typer.echo(
+        f"{issue_derived.program_id}/{issue_derived.edition_id} "
+        f"issue {issue_derived.issue}"
+    )
+    for row in issue_derived.trail:
+        item = f" [{row.item_id}]" if row.item_id is not None else ""
+        typer.echo(f"{row.step}{item}: {row.state} - {row.detail}")
+    typer.echo(f"Next: {action.command} - {action.reason}")
+    card = _ved_action_card(
+        {
+            "actor": action.actor,
+            "kind": action.kind,
+            "argv": list(action.argv),
+            "inputs": dict(action.inputs),
+            "handoff": action.handoff,
+            "why": action.reason,
+        },
+        lifecycle_records.load_issue(program_root, edition_id, issue),
+        config,
+    )
+    if card is not None:
+        typer.echo(card)
+
+
+def _next_payload(action: lifecycle.LifecycleNext | None) -> dict[str, object]:
+    if action is None:
+        return {
+            "actor": "agent",
+            "kind": "command",
+            "argv": [],
+            "inputs": {},
+            "handoff": None,
+            "why": "The lifecycle has no pending action.",
+        }
+    return {
+        "actor": action.actor,
+        "kind": action.kind,
+        "argv": list(action.argv),
+        "inputs": dict(action.inputs),
+        "handoff": dict(action.handoff) if action.handoff is not None else None,
+        "why": action.why,
+    }
+
+
+def _next_label(action: dict[str, object]) -> str:
+    argv = action.get("argv")
+    command = " ".join(argv) if isinstance(argv, list) else "none"
+    return f"{command} - {action['why']}"
+
+
+def _ved_action_card(
+    action: dict[str, object],
+    records: object,
+    config: EditionConfig,
+) -> str | None:
+    if action.get("actor") != "ved":
+        return None
+    handoff = action.get("handoff")
+    handoff_type = (
+        str(handoff.get("type"))
+        if isinstance(handoff, Mapping)
+        else None
+    )
+    page_url = _latest_page_url(records, config.sharepoint.site)
+    if handoff_type == "run_script":
+        assert isinstance(handoff, Mapping)
+        artifact = handoff.get("artifact")
+        if not isinstance(artifact, str):
+            return None
+        card = (
+            run_intake_status_script_card(
+                issued_file=artifact,
+                page_url=page_url,
+            )
+            if "intake-status" in artifact
+            else run_save_script_card(
+                issued_file=artifact,
+                page_url=page_url,
+            )
+        )
+        return render_card(card)
+    if handoff_type == "ui_action":
+        return render_card(publish_card(page_url=page_url))
+    argv = action.get("argv")
+    if (
+        action.get("kind") == "command"
+        and isinstance(argv, list)
+        and "send" in argv
+    ):
+        distribution_lists = [
+            audience.distribution_list
+            for audience in config.audiences
+        ]
+        if distribution_lists:
+            return render_card(
+                send_card(distribution_list=", ".join(distribution_lists))
+            )
+    return None
+
+
+def _latest_page_url(records: object, fallback: str) -> str:
+    reads = getattr(records, "reads", ())
+    for read in reversed(tuple(reads)):
+        page = read.get("page") if isinstance(read, Mapping) else None
+        if not isinstance(page, Mapping):
+            continue
+        for name in ("page_url", "url"):
+            value = page.get(name)
+            if isinstance(value, str) and value.strip():
+                return value
+    return fallback
+
+
+def _require_tty(is_tty: Callable[[], bool], action: str) -> None:
+    if not is_tty():
+        raise click.ClickException(
+            f"TERMINAL REQUIRED: {action} requires an interactive terminal."
+        )
+
+
+def _ved_minutes(
+    receipts: tuple[dict[str, object] | object, ...],
+) -> dict[str, int]:
+    elapsed: dict[str, int] = {}
+    for row in receipts:
+        if (
+            not isinstance(row, dict)
+            or row.get("record_type") != "ved_minutes"
+            or not isinstance(row.get("step"), str)
+            or isinstance(row.get("elapsed_seconds"), bool)
+            or not isinstance(row.get("elapsed_seconds"), int)
+        ):
+            continue
+        step = str(row["step"])
+        seconds = int(row["elapsed_seconds"])
+        elapsed[step] = elapsed.get(step, 0) + seconds
+    return {
+        step: round(seconds / 60)
+        for step, seconds in elapsed.items()
+    }
+
+
+def _record_ved_time(
+    program_root: Path,
+    edition: str,
+    issue: int,
+    step: str,
+    started: float,
+    ended: float,
+    recorded_at: datetime,
+) -> None:
+    lifecycle_records.append_ved_minutes(
+        (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / f"issue_{issue:03d}"
+            / "receipts.jsonl"
+        ),
+        step=step,
+        elapsed_seconds=max(0, round(ended - started)),
+        recorded_at=recorded_at,
+    )
+
+
+def _require_exact(
+    prompt: Callable[[str], str],
+    question: str,
+    expected: str,
+) -> None:
+    if str(prompt(question)).strip() != expected:
+        raise ValueError(f"Confirmation did not match: {expected}.")
+
+
+def _has_open_save(result: lifecycle.Lifecycle) -> bool:
+    return result.position.get("release") == "save_issued" or any(
+        blocker.startswith("SAVE NOT READY:")
+        and "save intent is open" in blocker
+        for blocker in result.blockers
+    )
+
+
+def _first_blocker(
+    result: lifecycle.Lifecycle,
+    fallback: str,
+) -> str:
+    return result.blockers[0] if result.blockers else fallback
+
+
+def _derive_issue(
+    program_root: Path,
+    edition: str,
+    issue: int,
+    now: datetime,
+) -> tuple[
+    lifecycle_records.LoadedIssueRecords,
+    EditionConfig,
+    lifecycle.Lifecycle,
+]:
+    config = load_edition(program_root, edition)
+    loaded = lifecycle_records.load_issue(program_root, edition, issue)
+    items: tuple[object, ...] = ()
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+        / "plan.yaml"
+    )
+    if plan_path.is_file():
+        plan = load_plan(program_root, edition, issue)
+        items = resolve_issue(program_root, config, plan).items
+    return loaded, config, lifecycle.evaluate(loaded, items, config, now)
+
+
+def _positive_int(value: object) -> int:
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        else 0
+    )
+
+
+def _open_intent(
+    receipts: tuple[dict[str, object] | object, ...],
+) -> dict[str, object] | None:
+    states: dict[str, dict[str, object]] = {}
+    for raw in receipts:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("record_type") == "intent":
+            intent_id = raw.get("intent_id")
+            if isinstance(intent_id, str):
+                states[intent_id] = raw
+    opened = [
+        row
+        for row in states.values()
+        if row.get("outcome") == "open"
+    ]
+    return opened[-1] if opened else None
+
+
+def _pending_send(
+    receipts: tuple[dict[str, object] | object, ...],
+) -> dict[str, object] | None:
+    attempts: dict[str, dict[str, object]] = {}
+    for raw in receipts:
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("record_type") == "send_attempt":
+            attempt_id = raw.get("attempt_id")
+            if isinstance(attempt_id, str):
+                attempts[attempt_id] = raw
+    pending = [
+        row for row in attempts.values() if row.get("status") == "pending"
+    ]
+    return pending[-1] if pending else None
+
+
+def _latest_release(
+    releases: tuple[dict[str, object] | object, ...],
+) -> dict[str, object] | None:
+    rows = [row for row in releases if isinstance(row, dict)]
+    return max(rows, key=lambda row: _positive_int(row.get("arev")), default=None)
+
+
+def _latest_publish(
+    receipts: tuple[dict[str, object] | object, ...],
+    pin_epoch: int,
+) -> dict[str, object] | None:
+    rows = [
+        raw
+        for raw in receipts
+        if isinstance(raw, dict)
+        and raw.get("record_type") == "observation"
+        and raw.get("kind") == "publish"
+        and raw.get("pin_epoch") == pin_epoch
+        and raw.get("result") == "match"
+    ]
+    return rows[-1] if rows else None
+
+
+def _timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+
+
+def _wire_time(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _operator(action: str) -> dict[str, object]:
+    identity = capture_operator_identity(
+        f"magazine-{action}",
+        require_os_principal=True,
+    )
+    return {
+        "asserted_by": identity.actor,
+        "principal": identity.principal,
+        "machine": identity.machine,
+        "session": identity.session,
+    }
 
 
 def approve_command(
@@ -87,18 +421,361 @@ def approve_command(
     stage: Literal["save", "release"] | None = None,
     abandon_save: bool = False,
     reason: str | None = None,
-) -> None:
+    *,
+    programs_root: Path = PROGRAMS_ROOT,
+    is_tty: Callable[[], bool] = lambda: False,
+    prompt: Callable[[str], str] = typer.prompt,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    clock: Callable[[], float] = monotonic,
+) -> object:
     """Handle the Ved-only save or release approval route."""
-    raise NotImplementedError("Lifecycle command handlers are implemented in LIFE P1.")
+    started = clock()
+    program_root = resolve_program_root(programs_root, program)
+    _require_tty(is_tty, "approve")
+    if abandon_save:
+        if stage is not None:
+            raise typer.BadParameter(
+                "--abandon-save cannot be combined with --stage."
+            )
+        if reason is None or not reason.strip():
+            raise ValueError("ABANDON SAVE: reason is required")
+        issue_root = (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / f"issue_{issue:03d}"
+        )
+        loaded, config, derived = _derive_issue(
+            program_root, edition, issue, now()
+        )
+        if not _has_open_save(derived):
+            raise ValueError("NO OPEN SAVE")
+        intent = _open_intent(loaded.receipts)
+        if intent is None:
+            raise ValueError("NO OPEN SAVE")
+        _require_exact(
+            prompt,
+            f"Abandon the open save for issue {issue}? Type yes",
+            "yes",
+        )
+        lease = acquire_lease(
+            program, f"magazine-abandon-save-{uuid4()}",
+            programs_root=programs_root,
+        )
+        try:
+            current = lifecycle_records.load_issue(program_root, edition, issue)
+            current_intent = _open_intent(current.receipts)
+            if (
+                current_intent is None
+                or current_intent.get("intent_id") != intent.get("intent_id")
+            ):
+                raise ValueError(
+                    "INPUTS CHANGED: rerun approve --abandon-save"
+                )
+            closure = lifecycle_records.close_save_intent(
+                issue_root / "receipts.jsonl",
+                str(current_intent["intent_id"]),
+                outcome="abandoned",
+                reason=reason,
+                closed_at=now(),
+            )
+            script = issue_root / "scripts" / (
+                f"save-{current_intent['intent_id']}.js"
+            )
+            if script.is_file():
+                script.unlink()
+            result = dict(closure)
+            _record_ved_time(
+                program_root,
+                edition,
+                issue,
+                "approve-abandon-save",
+                started,
+                clock(),
+                now(),
+            )
+            return result
+        finally:
+            release_lease(
+                lease,
+                programs_root=programs_root,
+                require_unchanged=True,
+            )
+
+    from src.core.magazine.approval import approve_release, approve_save
+
+    if stage == "save":
+        loaded, config, derived = _derive_issue(
+            program_root, edition, issue, now()
+        )
+        if (
+            loaded.plan
+            and (
+                derived.position.get("content") != "replied"
+                or derived.position.get("page") != "pinned"
+                or derived.position.get("release") != "none"
+                or _has_open_save(derived)
+            )
+        ):
+            raise ValueError(
+                "SAVE NOT READY: "
+                + _first_blocker(derived, "content, page, and replies are not ready")
+            )
+        result = approve_save(
+            program_root,
+            program_id=program,
+            edition_id=edition,
+            issue=issue,
+            is_tty=is_tty,
+            prompt=prompt,
+        )
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "approve-save",
+            started,
+            clock(),
+            now(),
+        )
+        return result
+    if stage == "release":
+        loaded, config, derived = _derive_issue(
+            program_root, edition, issue, now()
+        )
+        if derived.position.get("release") != "draft_verified":
+            raise ValueError(
+                "RELEASE NOT READY: "
+                + _first_blocker(derived, "a verified draft is required")
+            )
+        result = approve_release(
+            program_root,
+            program_id=program,
+            edition_id=edition,
+            issue=issue,
+            is_tty=is_tty,
+            prompt=prompt,
+        )
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "approve-release",
+            started,
+            clock(),
+            now(),
+        )
+        return result
+    raise typer.BadParameter("Specify --stage save or --stage release.")
 
 
 def send_command(
     program: str,
     edition: str,
     issue: int,
-) -> None:
+    *,
+    programs_root: Path = PROGRAMS_ROOT,
+    is_tty: Callable[[], bool] = lambda: False,
+    prompt: Callable[[str], str] = typer.prompt,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    clock: Callable[[], float] = monotonic,
+) -> dict[str, object]:
     """Handle the Ved-only send route and pending-attempt resolution."""
-    raise NotImplementedError("Lifecycle command handlers are implemented in LIFE P1.")
+    started = clock()
+    _require_tty(is_tty, "send")
+    program_root = resolve_program_root(programs_root, program)
+    receipts_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+        / "receipts.jsonl"
+    )
+    loaded, config, derived = _derive_issue(
+        program_root, edition, issue, now()
+    )
+    pending = _pending_send(loaded.receipts)
+    if pending is not None:
+        outcome = str(
+            prompt("Resolve interrupted send: sent or failed")
+        ).strip()
+        if outcome not in {"sent", "failed"}:
+            raise ValueError(
+                "SEND NOT READY: outcome must be sent or failed"
+            )
+        lease = acquire_lease(
+            program, f"magazine-send-resolve-{uuid4()}",
+            programs_root=programs_root,
+        )
+        try:
+            current = lifecycle_records.load_issue(program_root, edition, issue)
+            current_pending = _pending_send(current.receipts)
+            if (
+                current_pending is None
+                or current_pending.get("attempt_id") != pending.get("attempt_id")
+            ):
+                raise ValueError(
+                    "INPUTS CHANGED: rerun send to resolve the attempt"
+                )
+            lifecycle_records.resolve_send_attempt(
+                receipts_path,
+                str(current_pending["attempt_id"]),
+                status=outcome,
+                resolved_at=now(),
+            )
+            result = {**dict(current_pending), "status": outcome}
+            _record_ved_time(
+                program_root,
+                edition,
+                issue,
+                "send-resolve",
+                started,
+                clock(),
+                now(),
+            )
+            return result
+        finally:
+            release_lease(
+                lease, programs_root=programs_root,
+                require_unchanged=True,
+            )
+
+    latest = _latest_release(loaded.releases)
+    if latest is None or latest.get("state") == "withdrawn":
+        raise ValueError("SEND NOT READY: no active release")
+    binding = latest.get("binding")
+    if not isinstance(binding, dict):
+        raise ValueError("SEND NOT READY: release binding is missing")
+    pin_epoch = _positive_int(binding.get("pin_epoch"))
+    if pin_epoch < 1:
+        raise ValueError("SEND NOT READY: release binding pin_epoch is invalid")
+    publish = _latest_publish(loaded.receipts, pin_epoch)
+    if publish is None:
+        raise ValueError("SEND NOT READY: matching publish read is required")
+    observed = _timestamp(publish.get("observed_at"))
+    send_now = now()
+    if (
+        observed is None
+        or send_now < observed
+        or (send_now - observed).total_seconds() > 7200
+    ):
+        raise ValueError(
+            "SEND NOT READY: matching publish must be 0 to 120 minutes old"
+        )
+    if (
+        derived.position.get("release") != "published"
+        or any(
+            blocker.startswith("SEND NOT READY:")
+            for blocker in derived.blockers
+        )
+    ):
+        raise ValueError(
+            "SEND NOT READY: "
+            + _first_blocker(derived, "release is not published")
+        )
+    audience_id = binding.get("audience_id")
+    audience = next(
+        (row for row in config.audiences if row.id == audience_id),
+        None,
+    )
+    if audience is None:
+        raise ValueError("SEND NOT READY: release audience is not configured")
+    _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
+    _require_exact(
+        prompt,
+        f"Page access matches audience {audience.id} "
+        f"({audience.description})? Type yes",
+        "yes",
+    )
+    _require_exact(
+        prompt,
+        f"Recipient list matches {audience.distribution_list}? Type yes",
+        "yes",
+    )
+    attempt = {
+        "schema_version": "3.0",
+        "record_type": "send_attempt",
+        "attempt_id": "send-" + sha256(
+            f"{uuid4().hex}:{edition}:{issue}:{latest['arev']}".encode()
+        ).hexdigest()[:16],
+        "kind": "issue",
+        "arev": _positive_int(latest.get("arev")),
+        "observation_id": str(publish["read_id"]),
+        "distribution": audience.distribution_list,
+        "status": "pending",
+        "resolved_at": None,
+    }
+    lease = acquire_lease(
+        program, f"magazine-send-pending-{uuid4()}",
+        programs_root=programs_root,
+    )
+    try:
+        current_records = lifecycle_records.load_issue(
+            program_root, edition, issue
+        )
+        current_latest = _latest_release(current_records.releases)
+        current_publish = _latest_publish(
+            current_records.receipts, pin_epoch
+        )
+        if (
+            current_latest != latest
+            or current_publish is None
+            or current_publish.get("read_id") != publish.get("read_id")
+        ):
+            raise ValueError("INPUTS CHANGED: rerun send")
+        lifecycle_records.append_send_attempt(receipts_path, attempt)
+    finally:
+        release_lease(
+            lease, programs_root=programs_root,
+            require_unchanged=True,
+        )
+    typer.echo("SEND CARD: send the issue, then report sent or failed.")
+    outcome = str(prompt("Send outcome: sent or failed")).strip()
+    if outcome not in {"sent", "failed"}:
+        raise ValueError("SEND NOT READY: outcome must be sent or failed")
+    lease = acquire_lease(
+        program, f"magazine-send-outcome-{uuid4()}",
+        programs_root=programs_root,
+    )
+    try:
+        current = lifecycle_records.load_issue(program_root, edition, issue)
+        current_pending = _pending_send(current.receipts)
+        if (
+            current_pending is None
+                or current_pending.get("attempt_id") != attempt["attempt_id"]
+        ):
+            raise ValueError("INPUTS CHANGED: rerun send")
+        lifecycle_records.resolve_send_attempt(
+            receipts_path,
+            str(attempt["attempt_id"]),
+            status=outcome,
+            resolved_at=now(),
+        )
+        result = {
+            **attempt,
+            "status": outcome,
+            "resolved_at": _wire_time(now()),
+        }
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "send",
+            started,
+            clock(),
+            now(),
+        )
+        return result
+    finally:
+        release_lease(
+            lease,
+            programs_root=programs_root,
+            require_unchanged=True,
+        )
 
 
 def withdraw_command(
@@ -107,9 +784,88 @@ def withdraw_command(
     issue: int,
     arev: int,
     reason: str,
-) -> None:
+    *,
+    programs_root: Path = PROGRAMS_ROOT,
+    is_tty: Callable[[], bool] = lambda: False,
+    prompt: Callable[[str], str] = typer.prompt,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    clock: Callable[[], float] = monotonic,
+) -> dict[str, object]:
     """Handle the Ved-only release withdrawal route."""
-    raise NotImplementedError("Lifecycle command handlers are implemented in LIFE P1.")
+    started = clock()
+    _require_tty(is_tty, "withdraw")
+    program_root = resolve_program_root(programs_root, program)
+    loaded, config, derived = _derive_issue(
+        program_root, edition, issue, now()
+    )
+    if (
+        derived.position.get("release")
+        not in {"released", "ready_to_publish", "published", "sent", "measured"}
+        or derived.position.get("side") == "withdrawn"
+    ):
+        raise ValueError(
+            "NOTHING TO WITHDRAW"
+            + (
+                ": " + derived.blockers[0]
+                if derived.blockers
+                else ""
+            )
+        )
+    latest = _latest_release(loaded.releases)
+    if latest is None or latest.get("state") == "withdrawn":
+        raise ValueError("NOTHING TO WITHDRAW")
+    if _positive_int(latest.get("arev")) != arev:
+        raise ValueError("NOTHING TO WITHDRAW: latest release does not match --arev")
+    _require_exact(
+        prompt,
+        f"Withdraw issue {issue} arev {arev}? Type yes",
+        "yes",
+    )
+    lease = acquire_lease(
+        program,
+        f"magazine-withdraw-{uuid4()}",
+        programs_root=programs_root,
+    )
+    try:
+        current = lifecycle_records.load_issue(program_root, edition, issue)
+        current_latest = _latest_release(current.releases)
+        if (
+            current_latest is None
+            or _positive_int(current_latest.get("arev")) != arev
+            or current_latest.get("state") == "withdrawn"
+        ):
+            raise ValueError("NOTHING TO WITHDRAW")
+        archive_path = (
+            program_root
+            / "magazine"
+            / "archive"
+            / edition
+            / f"issue_{issue:03d}"
+            / f"arev_{arev}"
+        )
+        tombstone = lifecycle_records.write_release_tombstone(
+            archive_path,
+            reason=reason,
+            withdrawn_at=now(),
+            recorded=_operator("withdraw"),
+        )
+        result = {"arev": arev, **dict(tombstone)}
+        _record_ved_time(
+            program_root,
+            edition,
+            issue,
+            "withdraw",
+            started,
+            clock(),
+            now(),
+        )
+        return result
+    finally:
+        release_lease(
+            lease,
+            programs_root=programs_root,
+            require_unchanged=True,
+        )
 
 
 def confirm_command(
@@ -118,7 +874,7 @@ def confirm_command(
     issue: int,
 ) -> None:
     """Return the v3 removed-command refusal for confirm."""
-    raise NotImplementedError("Lifecycle command handlers are implemented in LIFE P1.")
+    raise typer.BadParameter("REMOVED: use approve --stage release")
 
 
 def attest_command(
@@ -126,7 +882,10 @@ def attest_command(
     edition: str,
 ) -> None:
     """Return the v3 removed-command refusal for attest."""
-    raise NotImplementedError("Lifecycle command handlers are implemented in LIFE P1.")
+    raise typer.BadParameter(
+        "REMOVED: replies are recorded with replies add and confirmed in "
+        "approve --stage save"
+    )
 
 
 __all__ = [

@@ -5,7 +5,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+import click
 from typer.testing import CliRunner
+import typer
 import pytest
 
 from src.commands import magazine
@@ -13,6 +15,59 @@ from src.commands import magazine
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 runner = CliRunner()
+
+
+def _option_names(command: click.Command) -> set[str]:
+    return {
+        option
+        for parameter in command.params
+        if isinstance(parameter, click.Option)
+        for option in parameter.opts
+    }
+
+
+def test_magazine_cli_registers_exact_surface() -> None:
+    command = typer.main.get_command(magazine.app)
+    assert isinstance(command, click.Group)
+    assert set(command.commands) == {
+        "approve",
+        "feedback",
+        "intake",
+        "item",
+        "lint",
+        "packets",
+        "plan",
+        "qa",
+        "read",
+        "record",
+        "render",
+        "replies",
+        "send",
+        "status",
+        "withdraw",
+    }
+    nested = {
+        "feedback": {"list", "record"},
+        "intake": {"import", "vet"},
+        "item": {"edit", "new"},
+        "plan": {"drop", "new", "place"},
+        "replies": {"add"},
+    }
+    for name, expected in nested.items():
+        group = command.commands[name]
+        assert isinstance(group, click.Group)
+        assert set(group.commands) == expected
+
+    expected_record = {
+        "--program",
+        "--edition",
+        "--read",
+        "--intent",
+        "--file",
+        "--draft",
+        "--issue",
+    }
+    assert _option_names(command.commands["record"]) == expected_record
 
 
 def test_magazine_cli_exposes_v3_newsletter_surface() -> None:
@@ -24,6 +79,10 @@ def test_magazine_cli_exposes_v3_newsletter_surface() -> None:
         for command in ("approve", "send", "lint", "status", "read", "record")
         if command in help_result.output
     }
+    assert all(
+        command not in help_result.output
+        for command in ("attest", "confirm", "metrics", "trend")
+    )
 
     option_contracts = {
         "read": {"--purpose", "--page-url", "--items"},
@@ -31,19 +90,68 @@ def test_magazine_cli_exposes_v3_newsletter_surface() -> None:
         "send": {"--issue"},
         "lint": {"--issue"},
         "status": {"--issue"},
-        "render": {"--issue", "--preview", "--check"},
+        "render": {"--issue", "--check"},
         "record": {
             "--issue",
             "--read",
             "--intent",
             "--file",
-            "--readback",
         },
     }
     for command, expected in option_contracts.items():
         result = runner.invoke(magazine.app, [command, "--help"])
         assert result.exit_code == 0, result.output
         assert all(token in result.output for token in expected)
+
+    nested_contracts = {
+        ("plan", "new"): {"--date", "--publication", "--intake"},
+        ("plan", "place"): {"--item", "--section", "--position"},
+        ("plan", "drop"): {"--item", "--reason"},
+        ("item", "new"): {"--kind", "--id", "--from-intake"},
+        ("item", "edit"): {"--item", "--file", "--expect-revision"},
+        ("intake", "import"): {"--read", "--status-result", "--intent"},
+        ("replies", "add"): {"--from", "--received", "--excerpt-file"},
+    }
+    for command, expected in nested_contracts.items():
+        result = runner.invoke(magazine.app, [*command, "--help"])
+        assert result.exit_code == 0, result.output
+        assert all(token in result.output for token in expected)
+
+    packets = runner.invoke(magazine.app, ["packets", "--help"])
+    assert "--reminders" in packets.output
+    assert "--preview" not in runner.invoke(
+        magazine.app, ["render", "--help"]
+    ).output
+    assert "--readback" not in runner.invoke(
+        magazine.app, ["record", "--help"]
+    ).output
+    assert "--intent-id" not in runner.invoke(
+        magazine.app, ["intake", "import", "--help"]
+    ).output
+    assert "--issue-date" not in runner.invoke(
+        magazine.app, ["plan", "new", "--help"]
+    ).output
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        (
+            "attest",
+            "REMOVED: replies are recorded with replies add and confirmed "
+            "in approve --stage save",
+        ),
+        ("confirm", "REMOVED: use approve --stage release"),
+    ],
+)
+def test_removed_commands_exit_two_with_required_message(
+    command: str,
+    message: str,
+) -> None:
+    result = runner.invoke(magazine.app, [command])
+
+    assert result.exit_code == 2
+    assert message in result.output
 
 
 def test_record_sent_route_is_removed() -> None:
@@ -67,6 +175,35 @@ def test_record_sent_route_is_removed() -> None:
 
 
 @pytest.mark.parametrize(
+    "removed_option",
+    [
+        "--pin",
+        "--check",
+        "--publish",
+        "--metrics",
+        "--item-id",
+        "--file-name",
+        "--readback",
+    ],
+)
+def test_record_legacy_modes_are_removed(removed_option: str) -> None:
+    result = runner.invoke(
+        magazine.app,
+        [
+            "record",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            removed_option,
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert f"No such option: {removed_option}" in result.output
+
+
+@pytest.mark.parametrize(
     "arguments",
     [
         pytest.param(
@@ -76,35 +213,11 @@ def test_record_sent_route_is_removed() -> None:
                 reason="intake vet TTY refusal is owned by AIN",
             ),
         ),
-        pytest.param(
-            ["approve", "--stage", "save"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="approve save TTY refusal is owned by LIFE",
-            ),
-        ),
-        pytest.param(
-            ["approve", "--stage", "release"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="approve release TTY refusal is owned by LIFE",
-            ),
-        ),
+        ["approve", "--stage", "save"],
+        ["approve", "--stage", "release"],
         ["approve", "--abandon-save", "--reason", "Superseded."],
-        pytest.param(
-            ["send"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="send TTY refusal is owned by LIFE",
-            ),
-        ),
-        pytest.param(
-            ["withdraw", "--arev", "1", "--reason", "Correction."],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="withdraw TTY refusal is owned by LIFE",
-            ),
-        ),
+        ["send"],
+        ["withdraw", "--arev", "1", "--reason", "Correction."],
     ],
 )
 def test_human_only_commands_refuse_non_tty_real_cli(
@@ -136,8 +249,9 @@ def test_human_only_commands_refuse_non_tty_real_cli(
         timeout=30,
     )
 
-    assert completed.returncode != 0
-    assert "interactive terminal" in completed.stdout.lower()
+    assert completed.returncode == (1 if arguments[0] != "intake" else 0)
+    if arguments[0] != "intake":
+        assert "TERMINAL REQUIRED" in completed.stdout
 
 
 def test_magazine_cli_has_no_direct_network_seam() -> None:
@@ -177,8 +291,8 @@ def test_magazine_cli_routes_program_b_without_rebinding(monkeypatch) -> None:
     monkeypatch.setattr(
         magazine.magazine_lifecycle,
         "send_command",
-        lambda program, edition, issue: calls.append(
-            (program, edition, issue)
+        lambda program, edition, issue, **_kwargs: (
+            calls.append((program, edition, issue)) or {"ok": True}
         ),
     )
 

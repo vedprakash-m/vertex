@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
+import shutil
 from datetime import date
 from pathlib import Path
-import shutil
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -11,7 +13,6 @@ import src.commands.magazine_authoring as authoring
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.magazine.lint import run_lint
 from src.core.magazine.store import item_to_payload, load_item, load_plan
-
 
 FIXTURE_ROOT = (
     Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "acme"
@@ -112,6 +113,87 @@ def test_item_new_and_revision_checked_edit(
         expect_revision=1,
     )
     assert load_item(program_root, "itm-scaffold").revision == 2
+
+
+def test_item_new_scaffolds_from_accepted_intake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["intake"] = {
+        "enabled": True,
+        "list_id": "11111111-1111-1111-1111-111111111111",
+    }
+    edition_path.write_text(
+        yaml.safe_dump(edition, sort_keys=False),
+        encoding="utf-8",
+    )
+    fingerprint = "a" * 64
+    content = {
+        "Title": "Release proof",
+        "Owner": "person@example.test",
+        "Team": "Evidence",
+        "Kind": "story",
+        "Problem": "Changes were hard to verify.",
+        "What changed": "Release proof is now captured.",
+        "Before and after": "Manual verification became deterministic.",
+        "Try it": "Run the proof command.",
+    }
+    intake_root = (
+        program_root
+        / "magazine"
+        / "intake"
+        / "11111111-1111-1111-1111-111111111111"
+        / "intake-1"
+    )
+    intake_root.mkdir(parents=True)
+    (intake_root / f"{fingerprint}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "id": "intake-1",
+                "content_sha256": fingerprint,
+                "content": content,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (intake_root / "decision.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "decision": "Accepted",
+                "decided_fingerprint": fingerprint,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    authoring.item_new_command(
+        "acme",
+        "acme_wins",
+        "story",
+        "itm-intake",
+        from_intake="intake-1",
+    )
+
+    created = load_item(program_root, "itm-intake")
+    assert created.title == "Release proof"
+    assert created.summary == "Changes were hard to verify."
+    assert created.team == "Evidence"
+    assert created.kind_fields == {
+        "before": "Manual verification became deterministic.",
+        "after": "Release proof is now captured.",
+        "how_it_works": "Run the proof command.",
+    }
 
 
 def test_render_writes_preview_only_even_with_pending_owner_gate(
@@ -215,3 +297,47 @@ def test_lint_does_not_propose_exempt_identifier_digits(
     assert replacements
     assert all("ADO 123" in replacement for replacement in replacements)
     assert any("{{fact:itm-featured-f1}}" in replacement for replacement in replacements)
+
+
+def test_qa_records_v3_issue_codes_after_verified_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    draft = SimpleNamespace(
+        result="match",
+        observation_id="draft-1",
+        render_digest="a" * 64,
+    )
+    monkeypatch.setattr(authoring, "load_receipts", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(
+        authoring,
+        "readiness",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            latest_draft=draft,
+            pin_epoch=1,
+        ),
+    )
+
+    authoring.qa_command(
+        "acme",
+        "acme_wins",
+        1,
+        "issues",
+        "link, text_mismatch",
+        "Two structural fixes.",
+    )
+
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "qa.jsonl"
+    )
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["schema_version"] == "3.0"
+    assert record["codes"] == ["link", "text_mismatch"]
+    assert record["draft_observation_id"] == "draft-1"

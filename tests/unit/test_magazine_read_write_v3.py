@@ -235,7 +235,11 @@ process.stdout.write(JSON.stringify(summary));
         },
         root_relative=("issues", "issue_001", "browser", "read-capture"),
     )
-    loaded = load_read_summary(plan, summary_payload)
+    loaded = load_read_summary(
+        plan,
+        summary_payload,
+        now=datetime.fromisoformat("2026-12-12T20:01:00+00:00"),
+    )
     assert loaded.summary_digest == summary_payload["summary_digest"]
 
 

@@ -359,8 +359,8 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
     assert '"Description":"Synthetic description"' in source
     assert "$expand=CheckoutUser" in source
     assert "CheckoutUser/Id,CheckoutUser/Title" in source
-    assert "/driveItem/analytics/allTime" in source
-    assert "getActivitiesByInterval" in source
+    assert "/driveItem/analytics/allTime" not in source
+    assert "getActivitiesByInterval" not in source
     assert "no change" in source.lower()
     assert hashlib.sha256(source.encode("utf-8")).hexdigest()
 
@@ -417,3 +417,19 @@ def test_sharepoint_payload_rejects_missing_canvas_and_preserves_api_shape() -> 
     assert magazine_bundle._sharepoint_payload(api_payload) == api_payload
     with pytest.raises(ValueError, match="canvas"):
         magazine_bundle._sharepoint_payload({"title": "Title"})
+
+
+def test_read_program_templates_separate_guest_and_console_io() -> None:
+    templates = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "core"
+        / "magazine"
+        / "templates"
+    )
+    guest = (templates / "read_guest.js").read_text(encoding="utf-8")
+    console = (templates / "read_console.js").read_text(encoding="utf-8")
+    assert "fetch(" not in guest
+    assert "tab.goto(" in guest
+    assert "fetch(" in console
+    assert 'method: "GET"' in console

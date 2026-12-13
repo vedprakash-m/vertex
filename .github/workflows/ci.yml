@@ -324,10 +324,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  magazine-lane-skeleton:
-    name: Magazine lane skeleton (${{ matrix.os }})
+  magazine-lane:
+    name: Magazine lane (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -340,18 +340,27 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - name: Verify magazine skeleton reachability and isolation
+      - name: Verify magazine reachability and isolation
         shell: bash
         run: |
           node --version
-          python -m pytest -q -n 0 tests/e2e \
-            --junitxml="$RUNNER_TEMP/magazine-lane-skeleton-${RUNNER_OS}.xml"
-      - name: Upload magazine skeleton evidence
+          python -m coverage erase
+          python -m coverage run --branch --source=src,cli \
+            --context=magazine-lane -m pytest -q -n 0 tests/e2e \
+            --junitxml="$RUNNER_TEMP/magazine-lane-${RUNNER_OS}.xml"
+      - name: Generate magazine execution contexts
+        shell: bash
+        run: |
+          python -m coverage json --show-contexts \
+            -o "$RUNNER_TEMP/magazine-lane-${RUNNER_OS}.coverage.json"
+      - name: Upload magazine evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: magazine-lane-skeleton-${{ runner.os }}
-          path: ${{ runner.temp }}/magazine-lane-skeleton-${{ runner.os }}.xml
+          name: magazine-lane-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/magazine-lane-${{ runner.os }}.xml
+            ${{ runner.temp }}/magazine-lane-${{ runner.os }}.coverage.json
           if-no-files-found: warn
           retention-days: 14
 
@@ -364,7 +373,7 @@ jobs:
       - functional
       - fresh-clone-smoke
       - windows-smoke
-      - magazine-lane-skeleton
+      - magazine-lane
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -385,20 +394,21 @@ jobs:
           path: ${{ runner.temp }}/vertex-evidence
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: magazine-lane-skeleton-*
+          pattern: magazine-lane-*
           path: ${{ runner.temp }}/vertex-evidence
           merge-multiple: true
-      - name: Validate magazine skeleton evidence
+      - name: Validate magazine evidence
         run: |
           python - "${{ runner.temp }}/vertex-evidence" <<'PY'
+          import json
           import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
           root = Path(sys.argv[1])
           paths = [
-              root / "magazine-lane-skeleton-Linux.xml",
-              root / "magazine-lane-skeleton-Windows.xml",
+              root / "magazine-lane-Linux.xml",
+              root / "magazine-lane-Windows.xml",
           ]
           for path in paths:
               cases = list(ET.parse(path).getroot().iter("testcase"))
@@ -409,10 +419,27 @@ jobs:
                   or case.find("error") is not None
               ]
               if not cases or failures:
-                  raise SystemExit(f"Magazine skeleton evidence failed: {path}")
+                  raise SystemExit(f"Magazine evidence failed: {path}")
               if any(case.find("skipped") is not None for case in cases):
-                  raise SystemExit(f"Magazine skeleton evidence contains skips: {path}")
-          print("Magazine skeleton evidence: 2/2 platforms passed without skips")
+                  raise SystemExit(f"Magazine evidence contains skips: {path}")
+              coverage_path = path.with_suffix(".coverage.json")
+              payload = json.loads(coverage_path.read_text(encoding="utf-8"))
+              contexts = {
+                  context
+                  for file_data in payload["files"].values()
+                  for line_contexts in file_data.get("contexts", {}).values()
+                  for context in line_contexts
+              }
+              if not any(
+                  part.startswith("magazine:")
+                  for context in contexts
+                  for part in context.split("|")
+              ):
+                  raise SystemExit(
+                      f"Magazine evidence has no execution route contexts: "
+                      f"{coverage_path}"
+                  )
+          print("Magazine evidence: 2/2 platforms passed without skips")
           PY
       - name: Require successful child jobs
         env:

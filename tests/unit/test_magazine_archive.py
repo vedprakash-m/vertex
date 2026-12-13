@@ -19,7 +19,6 @@ from src.core.magazine.archive import (
     ReleaseBinding,
     WithdrawReleaseRequest,
     confirm_release,
-    is_confirmed,
     load_release,
     replay_release,
     verify_release,
@@ -161,11 +160,7 @@ def test_confirm_exact_retry_reuses_revision_without_writing(
     assert second.revision == first.revision
     assert _archive_snapshot(first.revision.path) == before
     assert verify_release(first.revision) is True
-    assert is_confirmed(
-        request.binding.render_digest,
-        edition_root=programs / "acme" / "magazine" / "editions" / "wins",
-        issue=request.issue,
-    )
+    assert verify_release(second.revision) is True
 
 
 def test_confirm_records_archived_ado_revisions_once(tmp_path: Path) -> None:
@@ -196,6 +191,7 @@ def test_confirm_records_archived_ado_revisions_once(tmp_path: Path) -> None:
     manifest = json.loads(
         (confirmation.revision.path / "manifest.json").read_text(encoding="utf-8")
     )
+    assert manifest["schema_version"] == "3.0"
 
     assert manifest["ado_revisions"] == [
         {
@@ -335,11 +331,7 @@ def test_verify_and_replay_refuse_corrupt_archive(tmp_path: Path) -> None:
     (confirmation.revision.path / "canvas.json").write_bytes(b"corrupt")
 
     assert verify_release(confirmation.revision) is False
-    assert not is_confirmed(
-        request.binding.render_digest,
-        edition_root=programs / "acme" / "magazine" / "editions" / "wins",
-        issue=request.issue,
-    )
+    assert verify_release(confirmation.revision) is False
     with pytest.raises(ValueError, match="corrupt"):
         replay_release(confirmation.revision)
 
@@ -436,6 +428,7 @@ def test_withdraw_replaces_revision_with_tombstone_only(tmp_path: Path) -> None:
         "tombstone.json"
     ]
     tombstone = json.loads(result.tombstone_path.read_text(encoding="utf-8"))
+    assert tombstone["schema_version"] == "3.0"
     assert tombstone["state"] == "withdrawn"
     assert tombstone["removed_archive_digest"] == removed_digest
     withdrawn = load_release(
@@ -445,11 +438,7 @@ def test_withdraw_replaces_revision_with_tombstone_only(tmp_path: Path) -> None:
     assert verify_release(withdrawn) is False
     with pytest.raises(ValueError, match="withdrawn"):
         replay_release(confirmation.revision)
-    assert not is_confirmed(
-        request.binding.render_digest,
-        edition_root=programs / "acme" / "magazine" / "editions" / "wins",
-        issue=request.issue,
-    )
+    assert verify_release(withdrawn) is False
 
 
 def test_archive_reads_do_not_repair_corruption(tmp_path: Path) -> None:
@@ -535,16 +524,15 @@ def test_verify_release_rejects_empty_file_manifest_or_unlisted_file(
     assert verify_release(confirmation.revision) is False
 
 
-def test_is_confirmed_refuses_invalid_root_and_ignores_empty_archive(
+def test_load_release_ignores_empty_archive(
     tmp_path: Path,
 ) -> None:
-    with pytest.raises(ValueError, match="invalid edition root"):
-        is_confirmed("digest", edition_root=Path("relative"), issue=2)
-    assert is_confirmed(
-        "digest",
-        edition_root=tmp_path / "programs" / "acme" / "magazine" / "editions" / "wins",
-        issue=2,
-    ) is False
+    assert load_release(
+        tmp_path / "programs" / "acme",
+        "wins",
+        2,
+        1,
+    ) is None
 
 
 def test_confirm_refuses_nonbytes_content_and_stale_source_revision(

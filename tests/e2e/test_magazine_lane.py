@@ -103,7 +103,13 @@ def _stage_program(tmp_path: Path, issues: list[int]) -> Path:
         "scope_labels": {},
     }
     for issue in issues:
+        if issue == 2:
+            continue
         plan["issue"] = issue
+        plan["target_send_date"] = (
+            "2027-01-19" if issue == 2 else "2026-12-15"
+        )
+        plan["intake"] = "none" if issue == 2 else "list"
         plan_path = (
             program_root
             / "magazine"
@@ -173,16 +179,6 @@ def test_full_two_issue_lane_p6(
     issues = [int(value) for value in manifest["issues"]]
     program_root = _stage_program(tmp_path, issues)
     _patch_programs_root(monkeypatch, program_root.parent)
-    for issue in issues:
-        (
-            program_root
-            / "magazine"
-            / "editions"
-            / edition
-            / "issues"
-            / f"issue_{issue:03d}"
-            / "plan.yaml"
-        ).unlink()
     transcript = tmp_path / "placeholder-transcript.tsv"
     env = _lane_env(tmp_path, program_root.parent)
     owners = manifest["owners"]
@@ -197,6 +193,8 @@ def test_full_two_issue_lane_p6(
     }
 
     for issue in issues:
+        intake_root = program_root / "magazine" / "intake"
+        intake_before = _snapshot(intake_root) if intake_root.exists() else {}
         for row in golden_rows:
             row_number = int(row["number"])
             owner = str(row["owner"])
@@ -360,6 +358,9 @@ def test_full_two_issue_lane_p6(
                 issue=issue,
             )
             completed_exceptions[issue].add(exception_name)
+        if issue == 2:
+            intake_after = _snapshot(intake_root) if intake_root.exists() else {}
+            assert intake_after == intake_before
 
     _assert_p6_coverage(
         completed_rows,
@@ -548,27 +549,13 @@ def _assert_segment(
             / "issue_001"
             / "plan.yaml"
         ).unlink()
-    seed_path = seed_segment_workspace(
+    seed_segment_workspace(
         program_root,
         segment=segment,
         edition=edition,
         issue=issue,
         segment_step=segment_step,
     )
-    payload = json.loads(seed_path.read_text(encoding="utf-8"))
-    assert set(payload["issue"]) == {
-        "receipts",
-        "replies",
-        "reply_excerpts",
-        "approvals",
-        "metrics",
-        "releases",
-    }
-    assert set(payload["edition"]) == {
-        "receipts",
-        "decisions",
-        "reads",
-    }
     row_numbers = {
         "authoring": range(6, 12),
         "lifecycle_records": range(15, 19),
@@ -581,6 +568,29 @@ def _assert_segment(
         for row in manifest["golden_path_rows"]
         if int(row["number"]) in row_numbers
     ]
+    first_signature = str(golden_rows[0]["actions"][0])
+    first_status = run_status_in_process(
+        CliRunner(),
+        [
+            "status",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue),
+            "--json",
+        ],
+    )
+    first_action = validate_status_action(
+        first_status,
+        allowed_routes=frozenset(manifest["allowed_routes"]),
+    )
+    assert status_action_signature(first_action) == first_signature, (
+        f"segment {segment} did not start at its first golden action: "
+        f"expected {first_signature}, received "
+        f"{status_action_signature(first_action)}"
+    )
     transcript = tmp_path / f"{segment}.tsv"
     for row in golden_rows:
         row_number = int(row["number"])
@@ -729,10 +739,6 @@ def test_segment_status_doctor(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="status next packets is implemented by LIFE (owner LIFE)",
-)
 def test_status_json_pty_self_test(tmp_path: Path) -> None:
     manifest = _manifest()
     issues = [int(value) for value in manifest["issues"]]
@@ -748,7 +754,7 @@ def test_status_json_pty_self_test(tmp_path: Path) -> None:
         status,
         allowed_routes=frozenset(manifest["allowed_routes"]),
     )
-    assert status_action_route(action) == "packets"
+    assert status_action_signature(action) == "read:intake-index"
     assert not (tmp_path / "external-attempts.jsonl").read_text(
         encoding="utf-8"
     ).strip()
@@ -830,7 +836,7 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     assert intake.exit_code == 0, intake.output
     assert all(
         token in intake.output
-        for token in ("--status-result", "--intent-id")
+        for token in ("--status-result", "--intent")
     )
 
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import asdict
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +23,22 @@ class PtyResult:
 
 
 ALLOWED_STATUS_ACTORS = frozenset({"agent", "ved"})
+LIFECYCLE_INPUT_FIXTURES = {
+    "date": {
+        1: "2026-12-15",
+        2: "2027-01-19",
+    },
+    "item": "itm-local",
+    "section": "spotlight",
+    "page_url": (
+        "https://program-b.invalid/teams/notes/"
+        "SitePages/synthetic-newsletter.aspx"
+    ),
+    "result": "pass",
+    "code": "lane-seed",
+    "note": "Synthetic lane seed.",
+    "intent_id": "intake-status-seed",
+}
 ALLOWED_STATUS_ROUTES = frozenset(
     {
         "approve",
@@ -31,7 +47,6 @@ ALLOWED_STATUS_ROUTES = frozenset(
         "intake",
         "item",
         "lint",
-        "metrics",
         "packets",
         "plan",
         "qa",
@@ -41,7 +56,6 @@ ALLOWED_STATUS_ROUTES = frozenset(
         "replies",
         "send",
         "status",
-        "trend",
         "withdraw",
     }
 )
@@ -175,10 +189,7 @@ def seed_segment_workspace(
     edition: str,
     issue: int,
     segment_step: str | None = None,
-) -> Path:
-    from src.core.magazine.records import EditionRecords, IssueRecords
-
-    ready_row = {"segment": segment, "state": "ready"}
+) -> None:
     completed_fields = {
         "authoring": (),
         "lifecycle_records": ("replies", "reply_excerpts"),
@@ -201,64 +212,553 @@ def seed_segment_workspace(
     }
     if segment not in completed_fields:
         raise AssertionError(f"Unknown magazine lane segment: {segment}")
-    issue_values = {
-        field: (ready_row,)
-        for field in completed_fields[segment]
-    }
-    if segment == "analytics_intake":
-        if segment_step in {None, "metrics"}:
-            issue_values["metrics"] = ()
-        elif segment_step == "trend":
-            issue_values["metrics"] = (ready_row,)
-        elif segment_step == "intake":
-            issue_values["metrics"] = (ready_row,)
-        else:
-            raise AssertionError(
-                "analytics_intake requires a metrics, trend, or intake step."
-            )
-    issue_records = IssueRecords(**issue_values)
-    if segment in {"analytics_intake", "status_doctor"}:
-        edition_records = EditionRecords(
-            receipts=(ready_row,),
-            decisions=(ready_row,),
-            reads=(ready_row,),
+    packets = ()
+    if segment in {
+        "reads_writes",
+        "lifecycle_records",
+        "analytics_intake",
+        "status_doctor",
+    }:
+        packets = _seed_completed_authoring_rows(
+            program_root,
+            edition=edition,
+            issue=issue,
         )
-    else:
-        edition_records = EditionRecords()
-    payload = {
-        "schema_version": "3.0",
-        "edition": asdict(edition_records),
-        "issue": asdict(issue_records),
-        "edition_id": edition,
-        "issue_id": issue,
-        "segment": segment,
-        "segment_step": segment_step,
-    }
-    seed_path = (
+    if segment == "lifecycle_records":
+        _seed_pinned_issue(program_root, edition=edition, issue=issue)
+    if segment in {"analytics_intake", "status_doctor"}:
+        _seed_sent_issue(
+            program_root,
+            edition=edition,
+            issue=issue,
+            packets=packets,
+        )
+    _seed_completed_intake(
+        program_root,
+        edition=edition,
+        complete_status_result=segment != "analytics_intake",
+    )
+
+
+def _seed_completed_authoring_rows(
+    program_root: Path,
+    *,
+    edition: str,
+    issue: int,
+) -> tuple[object, ...]:
+    from datetime import datetime, timezone
+
+    from src.core.magazine.digest import packet_digest
+    from src.core.magazine.packets import (
+        Packet,
+        append_packet,
+    )
+    from src.core.magazine.replies import (
+        ReplyExcerpt,
+        ReplyRecord,
+        append_reply,
+        append_reply_excerpt,
+    )
+    from src.core.magazine.store import load_edition, load_plan, resolve_issue
+
+    config = load_edition(program_root, edition)
+    plan = load_plan(program_root, edition, issue)
+    resolved = resolve_issue(program_root, config, plan)
+    issue_root = (
         program_root
-        / ".lane-seeds"
-        / edition
-        / f"issue_{issue:03d}"
-        / f"{segment}.json"
-    )
-    seed_path.parent.mkdir(parents=True, exist_ok=True)
-    seed_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    readback_path = program_root / ".lane-seeds" / "readback.json"
-    fixture_path = (
-        Path(__file__).resolve().parents[1]
-        / "fixtures"
         / "magazine"
-        / "sharepoint"
-        / "page-item-read.json"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
     )
-    readback_path.write_text(
-        fixture_path.read_text(encoding="utf-8"),
+    seeded_at = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    packets = tuple(
+        Packet(
+            packet_id=f"pkt-seed-{index:03d}",
+            program_id=program_root.name,
+            edition_id=edition,
+            issue=issue,
+            item_id=item.item.id,
+            item_revision=item.item.revision,
+            owner_entity_id=item.owner.entity_id,
+            digest=packet_digest(
+                item,
+                item.placement,
+                evidence_labels=config.evidence_labels,
+            ),
+            resolved_item=item,
+            created_at=seeded_at,
+            reply_code=f"A{index}-"
+            + packet_digest(
+                item,
+                item.placement,
+                evidence_labels=config.evidence_labels,
+            )[:6],
+        )
+        for index, item in enumerate(resolved.items, start=1)
+    )
+    for index, packet in enumerate(packets, start=1):
+        append_packet(issue_root / "packets.jsonl", packet)
+        reply_id = f"rpl-seed-{index:03d}"
+        append_reply(
+            issue_root / "replies.jsonl",
+            ReplyRecord(
+                reply_id=reply_id,
+                code=packet.reply_code,
+                packet_id=packet.packet_id,
+                item_id=packet.item_id,
+                item_revision=packet.item_revision,
+                digest=packet.digest,
+                owner_entity_id=packet.owner_entity_id,
+                verdict="yes",
+                sender=f"owner-{index}@example.invalid",
+                sender_not_owner=False,
+                received_at=seeded_at,
+                message_id=f"seed-message-{index}",
+                recorded_at=seeded_at,
+            ),
+        )
+        append_reply_excerpt(
+            issue_root / "reply_excerpts.jsonl",
+            ReplyExcerpt(
+                reply_id=reply_id,
+                text="Approved for publication.",
+            ),
+        )
+    _set_jsonl_schema(issue_root / "packets.jsonl", "3.0")
+    return packets
+
+
+def _seed_completed_intake(
+    program_root: Path,
+    *,
+    edition: str,
+    complete_status_result: bool,
+) -> None:
+    from datetime import datetime, timezone
+
+    from src.commands.magazine_intake import write_intake_status_script
+    from src.core.jsonl_utils import read_jsonl_records
+    from src.core.magazine.intake import (
+        decide_intake_rows,
+        import_intake_read,
+        import_intake_status_result,
+    )
+    from src.core.yaml_utils import load_yaml_mapping
+
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "edition.yaml"
+    )
+    config = load_yaml_mapping(edition_path)["intake"]
+    assert isinstance(config, dict)
+    list_id = str(config["list_id"])
+    intake_root = program_root / "magazine" / "intake" / list_id
+    observed_at = datetime(2026, 12, 12, 11, 0, tzinfo=timezone.utc)
+    content = {
+        "Title": "Synthetic intake item",
+        "Owner": "person@example.invalid",
+        "Team": "Program B",
+        "Kind": "story",
+        "Problem": "Synthetic problem",
+        "What changed": "Synthetic change",
+        "Before and after": "Synthetic outcome",
+        "Evidence": "Synthetic evidence",
+        "Try it": "Synthetic practice",
+        "Restricted content": "no",
+    }
+    encoded_content = json.dumps(
+        content,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    fingerprint = hashlib.sha256(encoded_content).hexdigest()
+    import_intake_read(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "read_id": "intake-index-seed",
+            "purpose": "intake-index",
+            "list_id": list_id,
+            "observed_at": observed_at.isoformat(),
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
+            "complete": True,
+            "count": 1,
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "modified": observed_at.isoformat(),
+                    "content_sha256": fingerprint,
+                }
+            ],
+        },
+    )
+    import_intake_read(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "read_id": "intake-content-seed",
+            "purpose": "intake-content",
+            "list_id": list_id,
+            "observed_at": observed_at.isoformat(),
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "content": content,
+                    "content_sha256": fingerprint,
+                    "status": "New",
+                    "status_note": "",
+                    "issue": "",
+                }
+            ],
+        },
+    )
+    rows = decide_intake_rows(
+        intake_root,
+        (
+            {
+                "id": "1",
+                "decision": "Accepted",
+                "reasoning": "Synthetic accepted intake.",
+                "note": "Accepted for the synthetic issue.",
+            },
+        ),
+        login={
+            "id": "operator",
+            "login": "operator@example.invalid",
+        },
+        decided_at=observed_at,
+    )
+    intent_id = "intake-status-seed"
+    write_intake_status_script(
+        intake_root,
+        config=config,
+        rows=rows,
+        intent_id=intent_id,
+        login="operator@example.invalid",
+        os_principal="operator",
+    )
+    if not complete_status_result:
+        return
+    intent = next(
+        row
+        for row in read_jsonl_records(
+            intake_root / "receipts.jsonl",
+            repair_corruption=False,
+        )
+        if (
+            row.get("record_type") == "intent"
+            and row.get("intent_id") == intent_id
+        )
+    )
+    import_intake_status_result(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "intent_id": intent_id,
+            "payload_fingerprint": intent["payload_fingerprint"],
+            "recorded_at": observed_at.isoformat(),
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "outcome": "closed",
+                    "code": 200,
+                    "recorded_at": observed_at.isoformat(),
+                }
+            ],
+        },
+    )
+
+
+def _set_jsonl_schema(path: Path, schema_version: str) -> None:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            row["schema_version"] = schema_version
+            rows.append(json.dumps(row, sort_keys=True, separators=(",", ":")))
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _seed_pinned_issue(
+    program_root: Path,
+    *,
+    edition: str,
+    issue: int,
+) -> tuple[dict[str, object], str]:
+    from datetime import datetime, timezone, timedelta
+
+    from src.core.magazine.reads import ReadPlan, ReadSummary, record_read_summary
+
+    edition_root = program_root / "magazine" / "editions" / edition
+    observed_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    hashes = {
+        "canvas": "a" * 64,
+        "layout": "b" * 64,
+    }
+    page = {
+        "site": "https://program-b.invalid/teams",
+        "list_id": "program-b-list",
+        "item_id": "101",
+        "file_name": "synthetic-newsletter.aspx",
+    }
+    read_id = "read-seed-pin"
+    plan = ReadPlan(
+        read_id=read_id,
+        purpose="pin",
+        pin_epoch=1,
+        issued_at=observed_at - timedelta(minutes=1),
+        expires_at=observed_at + timedelta(hours=1),
+        runner="agent",
+        urls=(("page", str(page["site"])),),
+        program_id=program_root.name,
+        edition_id=edition,
+        issue=issue,
+        target=page,
+        root_relative=("browser", read_id),
+    )
+    summary = ReadSummary(
+        read_id=read_id,
+        purpose="pin",
+        pin_epoch=1,
+        observed_at=observed_at,
+        runner="agent",
+        calls=(),
+        fields={
+            "page": page,
+            "version": "1.0",
+            "hashes": hashes,
+            "signed_in": {
+                "id": "seed-user",
+                "login": "seed-user@example.invalid",
+                "email": "seed-user@example.invalid",
+            },
+            "versions": ["1.0"],
+        },
+        summary_digest="c" * 64,
+    )
+    record_read_summary(plan, summary, edition_root=edition_root)
+    return page, str(page["file_name"])
+
+
+def _seed_sent_issue(
+    program_root: Path,
+    *,
+    edition: str,
+    issue: int,
+    packets: tuple[object, ...],
+) -> None:
+    from datetime import datetime, timezone, timedelta
+
+    from src.core.ledger.source_refs import OperatorAssertionRef
+    from src.core.magazine.archive import (
+        ConfirmReleaseRequest,
+        ReleaseBinding,
+        confirm_release,
+    )
+    from src.core.magazine.models import PageIdentity, PagePin
+    from src.core.magazine.reads import (
+        ReadPlan,
+        ReadSummary,
+        record_read_summary,
+        record_save_observation,
+    )
+    from src.core.magazine.records import append_send_attempt, resolve_send_attempt
+    from src.core.magazine.renderer import render_issue
+    from src.core.magazine.store import load_edition, load_plan, resolve_issue
+
+    page, _ = _seed_pinned_issue(program_root, edition=edition, issue=issue)
+    edition_root = program_root / "magazine" / "editions" / edition
+    issue_root = edition_root / "issues" / f"issue_{issue:03d}"
+    receipts_path = issue_root / "receipts.jsonl"
+    pinned_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    hashes = {
+        "canvas": "a" * 64,
+        "layout": "b" * 64,
+    }
+    render_digest = "d" * 64
+    intent = {
+        "intent_id": "intent-seed-save",
+        "pin_epoch": 1,
+        "issued_at": "2026-12-12T12:01:00Z",
+        "expires_at": "2026-12-12T13:01:00Z",
+        "target": page,
+        "payload_fingerprint": "e" * 64,
+        "layout_hash": hashes["layout"],
+        "expected_version": "1.0",
+        "login": "seed-user@example.invalid",
+        "pinned_user_id": "seed-user",
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-seed-save",
+        "pin_epoch": 1,
+        "page": page,
+        "observed_at": "2026-12-12T12:02:00Z",
+        "outcome": "saved",
+        "version": "2.0",
+        "version_changed": True,
+        "render_digest": render_digest,
+        "field_hashes": hashes,
+        "payload_fingerprint": "e" * 64,
+    }
+    record_save_observation(
+        receipts_path=receipts_path,
+        intent=intent,
+        observation=observation,
+        download_bytes=b'{"seed":true}\n',
+        expected_render_digest=render_digest,
+        expected_field_hashes=hashes,
+        now=observed_at,
+    )
+
+    def seed_read(
+        purpose: str,
+        *,
+        read_id: str,
+        observed_at: datetime,
+        version: str,
+        extra_fields: dict[str, object] | None = None,
+    ) -> None:
+        plan = ReadPlan(
+            read_id=read_id,
+            purpose=purpose,
+            pin_epoch=1,
+            issued_at=observed_at - timedelta(minutes=1),
+            expires_at=observed_at + timedelta(hours=1),
+            runner="agent",
+            urls=(("page", str(page["site"])),),
+            program_id=program_root.name,
+            edition_id=edition,
+            issue=issue,
+            target=page,
+            root_relative=("browser", read_id),
+        )
+        fields: dict[str, object] = {
+            "page": page,
+            "version": version,
+            "hashes": hashes,
+            "signed_in": {
+                "id": "seed-user",
+                "login": "seed-user@example.invalid",
+                "email": "seed-user@example.invalid",
+            },
+        }
+        if extra_fields:
+            fields.update(extra_fields)
+        record_read_summary(
+            plan,
+            ReadSummary(
+                read_id=read_id,
+                purpose=purpose,
+                pin_epoch=1,
+                observed_at=observed_at,
+                runner="agent",
+                calls=(),
+                fields=fields,
+                summary_digest="f" * 64,
+            ),
+            edition_root=edition_root,
+            publish_binding={
+                "render_digest": render_digest,
+                "archive_digest": "0" * 64,
+                "page": page,
+                "page_version": "2.0",
+                "approved_at": "2026-12-12T12:03:00Z",
+            }
+            if purpose == "publish"
+            else None,
+        )
+
+    seed_read(
+        "check",
+        read_id="read-seed-check",
+        observed_at=pinned_at + timedelta(minutes=4),
+        version="2.0",
+    )
+    config = load_edition(program_root, edition)
+    plan = load_plan(program_root, edition, issue)
+    resolved = resolve_issue(program_root, config, plan)
+    artifacts = render_issue(resolved, (), "1.0.0")
+    confirmation = confirm_release(
+        ConfirmReleaseRequest(
+            program_id=program_root.name,
+            edition_id=edition,
+            issue=issue,
+            binding=ReleaseBinding(
+                render_digest=artifacts.manifest.render_digest,
+                page_pin=PagePin(
+                    PageIdentity(
+                        site=str(page["site"]),
+                        list_id=str(page["list_id"]),
+                        item_id=str(page["item_id"]),
+                        file_name=str(page["file_name"]),
+                    )
+                ),
+                draft_observation_id="read-seed-draft",
+                page_version="2.0",
+                audience_id=config.audiences[0].id,
+                approval_id="approval-seed",
+            ),
+            artifacts=artifacts,
+            packets=packets,
+            attestations=(),
+            publisher_approval=OperatorAssertionRef(
+                asserted_by="lane-seed",
+                asserted_at=pinned_at + timedelta(minutes=3),
+            ),
+            correction_of=None,
+        ),
+        workspace_root=program_root.parent.parent,
+        programs_root=program_root.parent,
+    )
+    manifest_path = confirmation.revision.path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["schema_version"] = "3.0"
+    manifest["binding"]["pin_epoch"] = 1
+    manifest_path.write_text(
+        json.dumps(manifest, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
-    return seed_path
+    seed_read(
+        "publish",
+        read_id="read-seed-publish",
+        observed_at=pinned_at + timedelta(minutes=6),
+        version="3.0",
+        extra_fields={"latest_published_version": "3.0"},
+    )
+    append_send_attempt(
+        receipts_path,
+        {
+            "record_type": "send_attempt",
+            "schema_version": "3.0",
+            "attempt_id": "send-seed",
+            "kind": "issue",
+            "arev": 1,
+            "observation_id": "read-seed-publish",
+            "distribution": {"recipients": 1},
+            "status": "pending",
+            "resolved_at": None,
+        },
+    )
+    resolve_send_attempt(
+        receipts_path,
+        "send-seed",
+        status="sent",
+        resolved_at=pinned_at + timedelta(minutes=7),
+    )
 
 
 def execute_next_action(
@@ -270,6 +770,17 @@ def execute_next_action(
     runner=None,
     env: Mapping[str, str] | None = None,
 ) -> PtyResult:
+    coverage = None
+    try:
+        from coverage import Coverage
+
+        coverage = Coverage.current()
+    except ImportError:
+        pass
+    if coverage is not None:
+        coverage.switch_context(
+            f"magazine:{status_action_signature(action)}"
+        )
     inputs = action.get("inputs")
     if not isinstance(inputs, Mapping):
         inputs = {}
@@ -284,18 +795,30 @@ def execute_next_action(
                 f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
                 f"{result.returncode}\tP0.5 ACTION RESULT\t{why}\n"
             )
+        if coverage is not None:
+            coverage.switch_context("magazine-lane")
         return result
     argv = action.get("argv")
     if not isinstance(argv, list) or not all(
         isinstance(value, str) for value in argv
     ):
         raise AssertionError("status next action argv must be a string list")
-    resolved_argv = [
-        str(inputs.get(value[1:-1], value))
-        if value.startswith("<") and value.endswith(">")
-        else value
-        for value in argv
-    ]
+    resolved_argv = []
+    for value in argv:
+        if not (value.startswith("<") and value.endswith(">")):
+            resolved_argv.append(value)
+            continue
+        placeholder = value[1:-1]
+        input_key = placeholder.replace("-", "_")
+        if input_key not in inputs or input_key not in LIFECYCLE_INPUT_FIXTURES:
+            resolved_argv.append(value)
+            continue
+        fixture = LIFECYCLE_INPUT_FIXTURES[input_key]
+        resolved_argv.append(
+            fixture[issue]
+            if isinstance(fixture, dict)
+            else fixture
+        )
     unresolved = [
         value for value in resolved_argv
         if value.startswith("<") and value.endswith(">")
@@ -323,6 +846,8 @@ def execute_next_action(
     )
     with transcript.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(line)
+    if coverage is not None:
+        coverage.switch_context("magazine-lane")
     return result
 
 
