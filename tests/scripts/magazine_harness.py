@@ -81,6 +81,33 @@ def _command_handoffs(output: str) -> tuple[Mapping[str, object], ...]:
     return tuple(handoffs)
 
 
+def _edited_item_fixture(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    transcript: Path,
+) -> str:
+    values = list(argv)
+    programs_root = env.get("VERTEX_PROGRAMS_ROOT")
+    if not programs_root:
+        raise AssertionError("item edit fixture requires VERTEX_PROGRAMS_ROOT.")
+    try:
+        program = values[values.index("--program") + 1]
+        item_id = values[values.index("--item") + 1]
+    except (ValueError, IndexError) as error:
+        raise AssertionError("item edit fixture requires program and item.") from error
+    source = (
+        Path(programs_root)
+        / program
+        / "magazine"
+        / "items"
+        / f"{item_id}.yaml"
+    )
+    target = transcript.parent / f"{item_id}-edit.yaml"
+    target.write_bytes(source.read_bytes())
+    return str(target)
+
+
 def _mailbox_path(transcript: Path) -> Path:
     return transcript.with_suffix(".mailbox.json")
 
@@ -994,10 +1021,16 @@ def execute_next_action(
             continue
         placeholder = value[1:-1]
         input_key = placeholder.replace("-", "_")
-        if input_key not in inputs or input_key not in LIFECYCLE_INPUT_FIXTURES:
+        if input_key not in inputs:
             resolved_argv.append(value)
             continue
-        fixture = LIFECYCLE_INPUT_FIXTURES[input_key]
+        if input_key == "file":
+            fixture = _edited_item_fixture(argv, env=env or {}, transcript=transcript)
+        elif input_key in LIFECYCLE_INPUT_FIXTURES:
+            fixture = LIFECYCLE_INPUT_FIXTURES[input_key]
+        else:
+            resolved_argv.append(value)
+            continue
         resolved_argv.append(
             fixture[issue]
             if isinstance(fixture, dict)

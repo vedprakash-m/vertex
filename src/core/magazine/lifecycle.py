@@ -624,6 +624,44 @@ def _content_state(
     return "replied"
 
 
+def _item_needing_edit(
+    records: IssueRecords,
+    selected: Mapping[str, object],
+) -> tuple[str, int] | None:
+    excerpt_ids = {
+        str(row.get("reply_id"))
+        for row in records.reply_excerpts
+        if row.get("text")
+    }
+    for item_id, resolved in selected.items():
+        raw = getattr(resolved, "item", resolved)
+        revision = (
+            raw.get("revision")
+            if isinstance(raw, Mapping)
+            else getattr(raw, "revision", None)
+        )
+        packet = _latest(
+            _issue_packets(records),
+            lambda row: row.get("item_id") == item_id
+            and row.get("item_revision") == revision,
+        )
+        if packet is None:
+            continue
+        reply = _latest(
+            records.replies,
+            lambda row: row.get("item_id") == item_id
+            and row.get("item_revision") == revision
+            and row.get("digest") == packet.get("digest"),
+        )
+        if (
+            reply is not None
+            and str(reply.get("verdict")) == "edit"
+            and str(reply.get("reply_id")) in excerpt_ids
+        ):
+            return item_id, int(revision)
+    return None
+
+
 def _config_value(config: object, name: str) -> str:
     value = getattr(config, name, "")
     return value if isinstance(value, str) and value else f"<{name}>"
@@ -653,6 +691,8 @@ def _issue_command(
     config: object,
     route: tuple[str, ...],
     options: tuple[str, ...] = (),
+    *,
+    include_issue: bool = True,
 ) -> tuple[str, ...]:
     program_id = (
         str(getattr(records, "program_id", ""))
@@ -664,13 +704,9 @@ def _issue_command(
     )
     issue_value = getattr(records, "issue", 0)
     issue = issue_value if isinstance(issue_value, int) and issue_value > 0 else 0
-    return (
-        "vertex", "magazine", *route,
-        "--program", program_id,
-        "--edition", edition_id,
-        "--issue", str(issue),
-        *options,
-    )
+    identity = ("--program", program_id, "--edition", edition_id)
+    issue_option = ("--issue", str(issue)) if include_issue else ()
+    return ("vertex", "magazine", *route, *identity, *issue_option, *options)
 
 
 def _next_issue_action(
@@ -821,6 +857,34 @@ def _next_issue_action(
                 actor="agent", kind="command",
                 argv=_issue_command(records, config, ("packets",)),
                 why="Issue owner packets after content is lint-clean.",
+            )
+        edit_item = _item_needing_edit(records, selected)
+        if edit_item is not None:
+            item_id, revision = edit_item
+            return LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=_issue_command(
+                    records,
+                    config,
+                    ("item", "edit"),
+                    (
+                        "--item",
+                        item_id,
+                        "--file",
+                        "<file>",
+                        "--expect-revision",
+                        str(revision),
+                    ),
+                    include_issue=False,
+                ),
+                inputs={
+                    "file": (
+                        "edited YAML file containing the item at revision "
+                        f"{revision}"
+                    )
+                },
+                why=f"Apply the owner edit request for {item_id}.",
             )
         return LifecycleNext(
             actor="agent",
