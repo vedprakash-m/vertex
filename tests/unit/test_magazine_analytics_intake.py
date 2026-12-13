@@ -26,6 +26,7 @@ from src.core.magazine.metrics import (
     record_metric_summary,
     resolve_metric_anchor,
 )
+from src.core.magazine.records import load_issue
 from src.core.magazine.trend import render_engagement_trend
 
 ANCHOR = datetime(2027, 1, 1, 12, tzinfo=UTC)
@@ -131,6 +132,38 @@ def test_metrics_record_accepts_release_without_render_digest_and_is_idempotent(
     assert len(rows) == len(first)
     assert all(row["schema_version"] == "3.0" for row in rows)
     assert all("render_digest" not in row for row in rows)
+
+
+def test_issue_records_accept_metrics_read_without_signed_in(tmp_path: Path) -> None:
+    summary = {
+        "schema_version": "3.0",
+        "read_id": "metrics-1",
+        "purpose": "metrics",
+        "pin_epoch": 1,
+        "observed_at": ANCHOR.isoformat(),
+        "runner": "agent",
+        "calls": [],
+        "summary_digest": "a" * 64,
+        **_summary()["fields"],
+    }
+    path = (
+        tmp_path
+        / "program_a"
+        / "magazine"
+        / "editions"
+        / "edition_a"
+        / "issues"
+        / "issue_001"
+        / "browser"
+        / "metrics-1"
+        / "summary.json"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(summary), encoding="utf-8")
+
+    loaded = load_issue(tmp_path / "program_a", "edition_a", 1)
+
+    assert loaded.reads == (summary,)
 
 
 def test_metrics_record_refuses_withdrawn_release_or_wrong_page(tmp_path: Path) -> None:
@@ -1294,73 +1327,6 @@ def test_trend_command_requires_recorded_metrics(
     _program_context(tmp_path, monkeypatch)
     with pytest.raises(typer.BadParameter, match="previously recorded metrics"):
         magazine_intake.trend_command("acme", "acme_wins", 2)
-
-
-def test_trend_command_derives_binding_from_archived_issue(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    intake_root, _ = _program_context(tmp_path, monkeypatch)
-    program_root = intake_root.parents[2]
-    edition_root = program_root / "magazine" / "editions" / "acme_wins"
-    issue_root = edition_root / "issues" / "issue_002"
-    issue_root.mkdir(parents=True)
-    (issue_root / "plan.yaml").write_text(
-        yaml.safe_dump({
-            "schema_version": "1.0",
-            "edition_id": "acme_wins",
-            "issue": 2,
-        }),
-        encoding="utf-8",
-    )
-    summary = _summary()
-    summary_path = issue_root / "browser" / "read-metrics" / "summary.json"
-    summary_path.parent.mkdir(parents=True)
-    summary_path.write_text(json.dumps(summary), encoding="utf-8")
-    (issue_root / "metrics.jsonl").write_text(
-        json.dumps({
-            "schema_version": "3.0",
-            "read_id": summary["read_id"],
-            "observed_at": summary["observed_at"],
-            "lifetime": "lifetime",
-            "views": 99,
-            "unique_viewers": 12,
-            "complete": True,
-        }) + "\n",
-        encoding="utf-8",
-    )
-    (issue_root / "receipts.jsonl").write_text(
-        json.dumps({
-            "schema_version": "3.0",
-            "record_type": "send_attempt",
-            "status": "sent",
-            "issue": 2,
-        }) + "\n",
-        encoding="utf-8",
-    )
-    revision_root = (
-        program_root
-        / "magazine"
-        / "archive"
-        / "acme_wins"
-        / "issue_002"
-        / "arev_1"
-    )
-    revision_root.mkdir(parents=True)
-    (revision_root / "manifest.json").write_text(
-        json.dumps({
-            "schema_version": "3.0",
-            "archive_digest": "0" * 64,
-            "program_id": "acme",
-            "binding": {"page_pin": {"identity": PAGE}},
-            "publisher_approval": {"asserted_at": ANCHOR.isoformat()},
-        }),
-        encoding="utf-8",
-    )
-    magazine_intake.trend_command("acme", "acme_wins", 2)
-
-    assert "| 2 |" in (edition_root / "engagement.md").read_text(encoding="utf-8")
-    assert (issue_root / "metric_anchor.json").is_file()
 
 
 def test_intake_command_proposes_and_generates_human_status_script(

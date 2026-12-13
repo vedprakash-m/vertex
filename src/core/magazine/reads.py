@@ -16,6 +16,7 @@ from uuid import uuid4
 from src.core.magazine.paths import (
     resolve_edition_root,
     resolve_issue_root,
+    resolve_magazine_root,
     resolve_program_root,
 )
 from src.core.magazine.records import (
@@ -249,17 +250,22 @@ def write_read_program(
     programs_root: Path,
 ) -> tuple[Path, Path]:
     """Write plan.json and the selected guest or console wrapper."""
-    edition_root = resolve_edition_root(
-        programs_root, plan.program_id, plan.edition_id
-    )
+    edition_root = resolve_edition_root(programs_root, plan.program_id, plan.edition_id)
     if len(plan.urls) > 256:
         raise ValueError("read plan exceeds the 256-operation budget")
-    root = edition_root.joinpath(*plan.root_relative)
-    if not root.resolve().is_relative_to(edition_root.resolve()):
-        raise ValueError("read plan output escapes the edition root")
+    base = (
+        resolve_magazine_root(programs_root, plan.program_id)
+        if plan.purpose.startswith("intake-")
+        else edition_root
+    )
+    root = base.joinpath(*plan.root_relative)
+    if not root.resolve().is_relative_to(base.resolve()):
+        raise ValueError("read plan output escapes its authorized root")
     plan_payload = {
         "schema_version": "3.0",
         "read_id": plan.read_id,
+        "program_id": plan.program_id,
+        "edition_id": plan.edition_id,
         "purpose": plan.purpose,
         "pin_epoch": plan.pin_epoch,
         "issued_at": _wire_time(plan.issued_at),
@@ -350,8 +356,17 @@ def load_read_plan(path: Path) -> ReadPlan:
         if match is None:
             raise ValueError("read plan issue path is invalid")
         issue = int(match.group(1))
-    edition_index = path.parent.parts.index("editions")
     program_index = path.parent.parts.index("magazine") - 1
+    program_id = payload.get("program_id", path.parts[program_index])
+    edition_id = payload.get("edition_id")
+    if not isinstance(program_id, str) or not program_id:
+        raise ValueError("read plan program_id is invalid")
+    if not isinstance(edition_id, str) or not edition_id:
+        try:
+            edition_index = path.parent.parts.index("editions")
+        except ValueError as error:
+            raise ValueError("read plan edition_id is missing") from error
+        edition_id = path.parts[edition_index + 1]
     pin_epoch = payload.get("pin_epoch")
     if (
         isinstance(pin_epoch, bool)
@@ -367,8 +382,8 @@ def load_read_plan(path: Path) -> ReadPlan:
         expires_at=_parse_time(payload.get("expires_at"), "expires_at"),
         runner=cast(ReadRunner, runner),
         urls=tuple(urls),
-        program_id=path.parts[program_index],
-        edition_id=path.parts[edition_index + 1],
+        program_id=program_id,
+        edition_id=edition_id,
         issue=issue,
         target=dict(target),
         root_relative=root_relative,
@@ -643,13 +658,14 @@ def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
     records: list[dict[str, object]] = []
     lifetime = summary.fields.get("lifetime")
     daily = summary.fields.get("daily")
+    windows = summary.fields.get("window_aggregates")
     if isinstance(lifetime, Mapping):
         if _valid_metric(lifetime):
             records.append({
                 "schema_version": "3.0",
                 "read_id": summary.read_id,
                 "observed_at": _wire_time(summary.observed_at),
-                "window": "lifetime",
+                "lifetime": "lifetime",
                 "views": lifetime["views"],
                 "unique_viewers": lifetime["unique_viewers"],
                 "complete": lifetime["complete"],
@@ -663,6 +679,19 @@ def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
                 "read_id": summary.read_id,
                 "observed_at": _wire_time(summary.observed_at),
                 "day": row["date"],
+                "views": row["views"],
+                "unique_viewers": row["unique_viewers"],
+                "complete": row["complete"],
+            })
+    if isinstance(windows, Mapping):
+        for identifier, row in windows.items():
+            if not isinstance(row, Mapping) or not _valid_metric(row):
+                continue
+            records.append({
+                "schema_version": "3.0",
+                "read_id": summary.read_id,
+                "observed_at": _wire_time(summary.observed_at),
+                "window": str(identifier),
                 "views": row["views"],
                 "unique_viewers": row["unique_viewers"],
                 "complete": row["complete"],

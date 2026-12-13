@@ -2986,14 +2986,8 @@ def test_issue_status_prefers_agent_issue_action_to_ved_intake(
         now=NOW,
     )
 
-    assert result.lifecycle_next == magazine_lifecycle.lifecycle.LifecycleNext(
-        actor=issue_next.actor,
-        kind=issue_next.kind,
-        argv=(*issue_next.argv, "--intake", "list"),
-        inputs=issue_next.inputs,
-        handoff=issue_next.handoff,
-        why=issue_next.why,
-    )
+    # Tech Spec 6.2 gives the agent issue action precedence over Ved intake.
+    assert result.lifecycle_next is issue_next
 
 
 @pytest.mark.parametrize("include_intake_plan", (False, True))
@@ -3161,37 +3155,6 @@ def test_issue_status_does_not_reopen_intake_authoring_after_release(
     )
 
     assert action is None
-
-
-def test_status_routes_measured_issue_to_missing_engagement_trend(
-    tmp_path: Path,
-) -> None:
-    edition_root = tmp_path / "magazine" / "editions" / "wins"
-    edition_root.mkdir(parents=True)
-    action = magazine_status._trend_action(
-        tmp_path,
-        SimpleNamespace(program_id="acme", edition_id="wins"),
-        IssueRecords(
-            program_id="acme",
-            edition_id="wins",
-            issue=1,
-        ),
-        {"release": "measured"},
-    )
-
-    assert action is not None
-    assert action.argv[2] == "trend"
-    (edition_root / "engagement.md").write_text("# trend\n", encoding="utf-8")
-    assert magazine_status._trend_action(
-        tmp_path,
-        SimpleNamespace(program_id="acme", edition_id="wins"),
-        IssueRecords(
-            program_id="acme",
-            edition_id="wins",
-            issue=1,
-        ),
-        {"release": "measured"},
-    ) is None
 
 
 @pytest.mark.parametrize(

@@ -749,7 +749,7 @@ def _validate_record(
         if purpose not in purpose_fields:
             raise ValueError("Invalid schema-v3 read purpose.")
         required += purpose_fields[str(purpose)]
-        if purpose in {"pin", "check", "publish"}:
+        if purpose in {"pin", "check", "publish", "intake-index"}:
             signed_in = payload.get("signed_in")
             if (
                 not isinstance(signed_in, Mapping)

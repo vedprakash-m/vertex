@@ -44,7 +44,6 @@ def test_magazine_cli_registers_exact_surface() -> None:
         "replies",
         "send",
         "status",
-        "trend",
         "withdraw",
     }
     nested = {
@@ -75,16 +74,14 @@ def test_magazine_cli_exposes_v3_newsletter_surface() -> None:
     help_result = runner.invoke(magazine.app, ["--help"])
 
     assert help_result.exit_code == 0, help_result.output
-    assert {"approve", "send", "lint", "status", "read", "record", "trend"} <= {
+    assert {"approve", "send", "lint", "status", "read", "record"} <= {
         command
-        for command in (
-            "approve", "send", "lint", "status", "read", "record", "trend"
-        )
+        for command in ("approve", "send", "lint", "status", "read", "record")
         if command in help_result.output
     }
     assert all(
         command not in help_result.output
-        for command in ("attest", "confirm", "metrics")
+        for command in ("attest", "confirm", "metrics", "trend")
     )
 
     option_contracts = {
@@ -94,7 +91,6 @@ def test_magazine_cli_exposes_v3_newsletter_surface() -> None:
         "lint": {"--issue"},
         "status": {"--issue"},
         "render": {"--issue", "--check"},
-        "trend": {"--issue"},
         "record": {
             "--issue",
             "--read",

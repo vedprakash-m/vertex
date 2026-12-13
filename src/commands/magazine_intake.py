@@ -23,7 +23,6 @@ from src.core.magazine.intake import (
 from src.core.magazine.metrics import (
     build_engagement_issue_row,
     record_metric_summary,
-    resolve_metric_anchor,
 )
 from src.core.magazine.paths import (
     resolve_ingress_file,
@@ -335,55 +334,8 @@ def trend_command(
     issue_root = _issue_root(program, edition, issue)
     engagement_row_path = issue_root / "engagement.json"
     if not engagement_row_path.is_file():
-        if not (issue_root / "metrics.jsonl").is_file():
-            raise typer.BadParameter(
-                "Trend recording requires previously recorded metrics."
-            )
-        plan = load_yaml_mapping(issue_root / "plan.yaml")
-        archive_root = resolve_magazine_path(
-            _active_programs_root(),
-            program,
-            "archive",
-            edition,
-            f"issue_{issue:03d}",
-        )
-        release, archived = _trend_release(archive_root)
-        publication = plan.get("publication")
-        if publication not in {"manual", "vertex"}:
-            if publication is not None or (archived and release is None):
-                raise typer.BadParameter(
-                    "Trend metrics require a valid publication binding."
-                )
-            plan = {
-                **dict(plan),
-                "publication": "vertex" if release is not None else "manual",
-            }
-        summary = _recorded_metrics_summary(issue_root)
-        resolve_metric_anchor(
-            issue_root,
-            release=release,
-            plan=plan,
-            pin=summary,
-        )
-        receipts = read_jsonl_records(
-            issue_root / "receipts.jsonl",
-            repair_corruption=False,
-        )
-        sent = any(
-            row.get("record_type") == "send_attempt"
-            and row.get("status") == "sent"
-            for row in receipts
-        )
-        withdrawn = bool(release and release.get("state") == "withdrawn")
-        _write_json_atomic(
-            engagement_row_path,
-            build_engagement_issue_row(
-                issue_root,
-                release=release,
-                plan=plan,
-                sent=sent,
-                withdrawn=withdrawn,
-            ),
+        raise typer.BadParameter(
+            "Trend recording requires previously recorded metrics."
         )
     edition_root = resolve_magazine_path(
         _active_programs_root(),
@@ -410,72 +362,6 @@ def trend_command(
     finally:
         release_lease(lease, programs_root=_active_programs_root())
     typer.echo(f"trend {path}")
-
-
-def _trend_release(
-    archive_root: Path,
-) -> tuple[Mapping[str, object] | None, bool]:
-    revisions = sorted(
-        (
-            int(path.name.removeprefix("arev_"))
-            for path in archive_root.glob("arev_*")
-            if path.name.removeprefix("arev_").isdigit()
-        ),
-        reverse=True,
-    )
-    for arev in revisions:
-        manifest_path = archive_root / f"arev_{arev}" / "manifest.json"
-        if not manifest_path.is_file():
-            continue
-        manifest = _load_json_object(manifest_path)
-        binding = _mapping(manifest.get("binding"), "release binding")
-        approval = _mapping(
-            manifest.get("publisher_approval"),
-            "publisher approval",
-        )
-        return {
-            "verified": True,
-            "withdrawn": False,
-            "published_at": _text(
-                approval.get("asserted_at"),
-                "publisher_approval.asserted_at",
-            ),
-            "page_pin": _mapping(
-                binding.get("page_pin"),
-                "release binding.page_pin",
-            ),
-            "manifest": manifest,
-        }, bool(revisions)
-    return None, bool(revisions)
-
-
-def _recorded_metrics_summary(issue_root: Path) -> Mapping[str, object]:
-    recorded_ids = {
-        _text(row.get("read_id"), "metric read_id")
-        for row in read_jsonl_records(
-            issue_root / "metrics.jsonl",
-            repair_corruption=False,
-        )
-    }
-    candidates = []
-    for path in (issue_root / "browser").glob("*/summary.json"):
-        summary = _load_json_object(path)
-        if (
-            summary.get("purpose") == "metrics"
-            and summary.get("read_id") in recorded_ids
-        ):
-            candidates.append(summary)
-    if not candidates:
-        raise typer.BadParameter(
-            "Trend metrics require a recorded read summary."
-        )
-    return max(
-        candidates,
-        key=lambda summary: _text(
-            summary.get("observed_at"),
-            "metrics observed_at",
-        ),
-    )
 
 
 def _intake_context(
@@ -542,8 +428,14 @@ def _find_status_download(intake_root: Path, intent_id: str) -> Path:
             f"No issued intake-status intent {identifier!r} exists."
         )
     try:
+        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+        downloads_dir = (
+            Path(configured).expanduser().resolve()
+            if configured
+            else (Path.home() / "Downloads").resolve()
+        )
         return reads.find_download(
-            downloads_dir=Path.home() / "Downloads",
+            downloads_dir=downloads_dir,
             kind="intake",
             identifier=identifier,
             issued_at=issued_at,

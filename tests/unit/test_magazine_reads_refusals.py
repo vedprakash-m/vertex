@@ -1518,6 +1518,16 @@ def test_intake_plan_round_trip_and_invalid_issue_path(tmp_path: Path) -> None:
         now=NOW,
     )
     path, _wrapper = write_read_program(plan, programs_root=programs)
+    assert path == (
+        programs
+        / "acme"
+        / "magazine"
+        / "intake"
+        / str(plan.target["list_id"])
+        / "reads"
+        / plan.read_id
+        / "plan.json"
+    )
     loaded = load_read_plan(path)
     assert loaded.issue is None
     invalid = tmp_path / "acme" / "magazine" / "editions" / "acme_wins" / "browser" / "x" / "plan.json"
@@ -1582,7 +1592,7 @@ def test_command_summary_binding_draft_errors_and_plan_ambiguity(
     )
     for parent in (
         edition / "issues" / "issue_001" / "browser" / "same",
-        edition / "intake" / "list" / "reads" / "same",
+        programs / "acme" / "magazine" / "intake" / "list" / "reads" / "same",
     ):
         parent.mkdir(parents=True)
         parent.joinpath("plan.json").write_text("{}", encoding="utf-8")

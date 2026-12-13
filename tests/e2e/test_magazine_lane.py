@@ -137,10 +137,12 @@ def _snapshot(root: Path) -> dict[str, str]:
 
 
 def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
+    downloads_dir = tmp_path / "downloads"
     return {
         "VERTEX_MAGAZINE_TEST_HARNESS": "1",
         "VERTEX_MAGAZINE_ADO_RECORD": str(tmp_path / "external-attempts.jsonl"),
-        "VERTEX_MAGAZINE_DOWNLOADS_DIR": str(tmp_path / "downloads"),
+        "VERTEX_MAGAZINE_DOWNLOADS_DIR": str(downloads_dir),
+        "MAGAZINE_DOWNLOADS_DIR": str(downloads_dir),
         "VERTEX_PROGRAMS_ROOT": str(programs_root),
         "PYTHONPATH": os.pathsep.join(
             value
@@ -274,6 +276,7 @@ def test_full_two_issue_lane_p6(
                             str(issue),
                             "--json",
                         ],
+                        env=env,
                     )
                     next_action = status.get("next")
                     if not isinstance(next_action, dict):
@@ -336,6 +339,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 assert (
                     following.get("next") != next_action
@@ -371,6 +375,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 next_action = status.get("next")
                 assert isinstance(next_action, dict), (
@@ -413,6 +418,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 assert (
                     following.get("next") != next_action
@@ -488,6 +494,11 @@ def _assert_p6_row_postcondition(
         engagement = edition_root / "engagement.md"
         assert engagement.is_file()
         assert f"| {issue} |" in engagement.read_text(encoding="utf-8")
+        row = json.loads(
+            (issue_root / "engagement.json").read_text(encoding="utf-8")
+        )
+        assert row["wins_published"] == 2
+        assert row["new_authors"] == 1
 
 
 def _assert_p6_row_coverage(
@@ -625,6 +636,7 @@ def _assert_segment(
         edition=edition,
         issue=issue,
         segment_step=segment_step,
+        downloads_dir=tmp_path / "downloads",
     )
     row_numbers = {
         "authoring": range(6, 12),
@@ -639,6 +651,7 @@ def _assert_segment(
         if int(row["number"]) in row_numbers
     ]
     first_signature = str(golden_rows[0]["actions"][0])
+    env = _lane_env(tmp_path, program_root.parent)
     first_status = run_status_in_process(
         CliRunner(),
         [
@@ -651,6 +664,7 @@ def _assert_segment(
             str(issue),
             "--json",
         ],
+        env=env,
     )
     first_action = validate_status_action(
         first_status,
@@ -682,6 +696,7 @@ def _assert_segment(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 action = validate_status_action(
                     status,
@@ -733,6 +748,7 @@ def _assert_segment(
                     str(issue),
                     "--json",
                 ],
+                env=env,
             )
             assert (
                 following.get("next") != action
@@ -796,10 +812,6 @@ def test_segment_reads_writes(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment analytics_intake: metrics, trend and intake not implemented (owner AIN)",
-)
 def test_segment_analytics_intake(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -1401,12 +1401,6 @@ commands:
         - --edition
         - --issue
         - --program
-      trend:
-        flags: []
-        value_options:
-        - --edition
-        - --issue
-        - --program
       withdraw:
         flags: []
         value_options:

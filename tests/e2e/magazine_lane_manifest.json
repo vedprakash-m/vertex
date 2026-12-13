@@ -26,7 +26,6 @@
     "replies",
     "send",
     "status",
-    "trend",
     "withdraw"
   ],
   "placeholder": "P0.5 PLACEHOLDER",
@@ -54,7 +53,7 @@
     {"number": 21, "name": "record_publication", "owner": "RW", "actions": ["read:publish", "record:read"]},
     {"number": 22, "name": "send_newsletter", "owner": "VED", "actions": ["send", "handoff:intake-status-script"]},
     {"number": 23, "name": "record_final_status", "owner": "AIN", "actions": ["intake:import:status-result"]},
-    {"number": 24, "name": "metrics_and_trend", "owner": "AIN", "actions": ["read:metrics", "record:read", "trend"]}
+    {"number": 24, "name": "metrics_and_trend", "owner": "AIN", "actions": ["read:metrics", "record:read"]}
   ],
   "exception_steps": [
     {"name": "correction_after_publish", "owner": "AUTH", "issue": 1, "actions": ["item:edit", "lint", "render", "approve:save", "handoff:save-script", "record:draft", "qa", "approve:release", "read:check", "record:read", "handoff:publish", "read:publish", "record:read"]},

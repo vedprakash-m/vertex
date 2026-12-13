@@ -288,17 +288,22 @@ def _simulate_reply_search_handoff(
     )
 
 
-def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
+def run_status_in_process(
+    runner,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
     from cli import app
 
     values = list(argv)
     if values and values[0] != "magazine":
         values.insert(0, "magazine")
-    result = runner.invoke(app, values)
+    result = runner.invoke(app, values, env=dict(env) if env else None)
     if result.exit_code != 0:
         raise AssertionError(
             result.output or repr(result.exception)
-        )
+        ) from result.exception
     return parse_status_payload(result.output)
 
 
@@ -384,8 +389,12 @@ def status_action_signature(action: Mapping[str, object]) -> str:
     if not isinstance(argv, list):
         raise AssertionError("status command action argv is missing")
     route = status_action_route(action)
-    magazine_index = argv.index("magazine")
-    tail = [str(value) for value in argv[magazine_index + 1 :]]
+    if "magazine" in argv:
+        tail = [str(value) for value in argv[argv.index("magazine") + 1 :]]
+    elif len(argv) > 1 and argv[0] in {"vertex", "vx"}:
+        tail = [str(value) for value in argv[1:]]
+    else:
+        raise AssertionError("status action is not an executable command")
     if route in {"plan", "item", "replies", "intake"} and len(tail) > 1:
         if route == "intake" and "--status-result" in tail:
             return "intake:import:status-result"
@@ -416,6 +425,7 @@ def seed_segment_workspace(
     edition: str,
     issue: int,
     segment_step: str | None = None,
+    downloads_dir: Path,
 ) -> None:
     completed_fields = {
         "authoring": (),
@@ -464,6 +474,7 @@ def seed_segment_workspace(
         program_root,
         edition=edition,
         complete_status_result=segment != "analytics_intake",
+        downloads_dir=downloads_dir,
     )
 
 
@@ -561,6 +572,7 @@ def _seed_completed_intake(
     *,
     edition: str,
     complete_status_result: bool,
+    downloads_dir: Path,
 ) -> None:
     from datetime import datetime, timezone
 
@@ -679,7 +691,7 @@ def _seed_completed_intake(
         decided_at=observed_at,
     )
     intent_id = "intake-status-seed"
-    write_intake_status_script(
+    script = write_intake_status_script(
         intake_root,
         config=config,
         rows=rows,
@@ -688,6 +700,25 @@ def _seed_completed_intake(
         os_principal="operator",
     )
     if not complete_status_result:
+        completed = subprocess.run(
+            [
+                "node",
+                str(Path(__file__).resolve().parent / "magazine_node_runner.mjs"),
+                "--script",
+                str(script),
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if completed.returncode != 0:
+            raise AssertionError(completed.stderr or completed.stdout)
+        _materialize_intake_status_download(
+            completed.stdout,
+            env={"VERTEX_MAGAZINE_DOWNLOADS_DIR": str(downloads_dir)},
+        )
         return
     intent = next(
         row
@@ -1015,7 +1046,12 @@ def execute_next_action(
         inputs = {}
     kind = action.get("kind")
     if kind == "handoff":
-        result = _execute_handoff_action(action, cwd=cwd, transcript=transcript)
+        result = _execute_handoff_action(
+            action,
+            cwd=cwd,
+            transcript=transcript,
+            env=env,
+        )
         label = status_action_signature(action)
         why = str(action.get("why", "")).strip()
         transcript.parent.mkdir(parents=True, exist_ok=True)
@@ -1074,8 +1110,11 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
-    if status_action_route(action) == "read" and result.returncode == 0:
-        _write_read_summary(result.output)
+        if (
+            result.returncode == 0
+            and status_action_route(action) == "read"
+        ):
+            _materialize_read_summary(result.output, cwd=cwd)
     result = PtyResult(
         result.returncode,
         result.output,
@@ -1094,131 +1133,40 @@ def execute_next_action(
     return result
 
 
-def _write_read_summary(output: str) -> None:
-    from datetime import datetime, timezone
-
-    from src.core.magazine.reads import (
-        _canonical_json,
-        load_read_plan,
-        load_read_summary,
-    )
-
-    plan_path_text = next(
+def _materialize_read_summary(output: str, *, cwd: Path) -> None:
+    wrapper_line = next(
         (
-            line.removeprefix("Plan ")
+            line
             for line in output.splitlines()
-            if line.startswith("Plan ")
+            if line.startswith("Wrapper ")
         ),
         None,
     )
-    if plan_path_text is None:
-        raise AssertionError("read action did not issue a plan path")
-    plan_path = Path(plan_path_text)
-    plan = load_read_plan(plan_path)
-    if plan.purpose == "metrics":
-        observed_at = datetime.now(timezone.utc).replace(microsecond=0)
-        payload = {
-            "schema_version": "3.0",
-            "read_id": plan.read_id,
-            "purpose": plan.purpose,
-            "pin_epoch": plan.pin_epoch,
-            "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
-            "runner": plan.runner,
-            "calls": [],
-            "page": dict(plan.target),
-            "lifetime": {
-                "views": 1,
-                "unique_viewers": 1,
-                "complete": True,
-            },
-            "daily": [],
-            "window_aggregates": {
-                "7": {
-                    "views": 1,
-                    "unique_viewers": 1,
-                    "complete": True,
-                },
-                "30": None,
-            },
-        }
-        payload["summary_digest"] = hashlib.sha256(
-            _canonical_json(payload)
-        ).hexdigest()
-        load_read_summary(plan, payload, now=observed_at)
-        (plan_path.parent / "summary.json").write_text(
-            json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
-            encoding="utf-8",
-        )
-        return
-    if plan.purpose != "intake-index":
-        return
-    fixture_root = (
-        Path(__file__).resolve().parent.parent
-        / "fixtures"
-        / "magazine"
-        / "sharepoint"
-    )
-    intake_fixture = json.loads(
-        (fixture_root / "intake-index.json").read_text(encoding="utf-8")
-    )
-    signed_in = json.loads(
-        (fixture_root / "current-user.json").read_text(encoding="utf-8")
-    )
-    intake_root = plan_path.parent.parent.parent
-    index_path = intake_root / "index.json"
-    if index_path.is_file():
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-        rows = index.get("rows")
-        if not isinstance(rows, list):
-            raise AssertionError("seeded intake index rows are invalid")
-    else:
-        rows = [
-            {
-                "id": str(row["id"]),
-                "etag": str(row["eTag"]),
-                "modified": str(row["lastModifiedDateTime"]),
-                "content_sha256": hashlib.sha256(
-                    json.dumps(
-                        row,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ).encode("utf-8")
-                ).hexdigest(),
-            }
-            for row in intake_fixture["value"]
-        ]
-    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
-    payload = {
-        "schema_version": "3.0",
-        "read_id": plan.read_id,
-        "purpose": plan.purpose,
-        "pin_epoch": plan.pin_epoch,
-        "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
-        "runner": plan.runner,
-        "calls": [
-            {
-                "url_key": key,
-                "outcome": "ok",
-                "code": None,
-            }
-            for key, _url in plan.urls
+    if wrapper_line is None:
+        raise AssertionError("read command did not print its wrapper path")
+    wrapper_path = Path(wrapper_line.removeprefix("Wrapper ").strip())
+    completed = subprocess.run(
+        [
+            "node",
+            str(Path(__file__).resolve().parent / "magazine_node_runner.mjs"),
+            "--script",
+            str(wrapper_path),
         ],
-        "list_id": str(plan.target["list_id"]),
-        "complete": True,
-        "count": len(rows),
-        "rows": rows,
-        "signed_in": {
-            "id": str(signed_in["Id"]),
-            "login": str(signed_in["LoginName"]),
-            "email": str(signed_in.get("Email") or "operator@example.invalid"),
-        },
-    }
-    payload["summary_digest"] = hashlib.sha256(
-        _canonical_json(payload)
-    ).hexdigest()
-    load_read_summary(plan, payload, now=observed_at)
-    (plan_path.parent / "summary.json").write_text(
-        json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(completed.stderr or completed.stdout)
+    payload = json.loads(completed.stdout)
+    summary = payload.get("result")
+    if not isinstance(summary, dict):
+        raise AssertionError("read wrapper did not return a summary object")
+    summary_path = wrapper_path.parent / "summary.json"
+    summary_path.write_text(
+        json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
 
@@ -1228,10 +1176,13 @@ def _execute_handoff_action(
     *,
     cwd: Path,
     transcript: Path,
+    env: Mapping[str, str] | None = None,
 ) -> PtyResult:
     handoff = action.get("handoff")
     if not isinstance(handoff, Mapping):
         raise AssertionError("handoff action payload is missing")
+    if handoff.get("type") == "intake-vet":
+        _materialize_intake_decisions(handoff)
     handoff_type = handoff.get("type")
     if handoff_type == "outlook":
         return _simulate_outlook_handoff(action, transcript=transcript)
@@ -1259,9 +1210,109 @@ def _execute_handoff_action(
         check=False,
         timeout=30,
     )
+    if (
+        completed.returncode == 0
+        and handoff.get("type") == "intake-status-script"
+    ):
+        _materialize_intake_status_download(completed.stdout, env=env)
     return PtyResult(
         completed.returncode,
         completed.stdout + completed.stderr,
+    )
+
+
+def _materialize_intake_decisions(handoff: Mapping[str, object]) -> None:
+    from uuid import UUID
+
+    from src.commands.magazine_intake import write_intake_status_script
+    from src.core.magazine.intake import decide_intake_rows
+    from src.core.yaml_utils import load_yaml_mapping
+
+    intake_root_raw = handoff.get("intake_root")
+    edition_path_raw = handoff.get("edition_path")
+    if not isinstance(intake_root_raw, str) or not isinstance(
+        edition_path_raw, str
+    ):
+        raise AssertionError("intake vet handoff is missing fixture paths")
+    intake_root = Path(intake_root_raw)
+    proposals = load_yaml_mapping(intake_root / "proposals.yaml")
+    rows = proposals.get("proposals")
+    if not isinstance(rows, list):
+        raise AssertionError("intake vet handoff has invalid proposals")
+    decisions = tuple(
+        {
+            "id": row["id"],
+            "decision": row["proposed_decision"],
+            "reasoning": "Synthetic fixture decision.",
+            "note": row["proposed_note"],
+        }
+        for row in rows
+        if isinstance(row, Mapping)
+    )
+    index = json.loads((intake_root / "index.json").read_text(encoding="utf-8"))
+    signed_in = index.get("signed_in")
+    if not isinstance(signed_in, Mapping):
+        raise AssertionError("intake vet handoff has no signed-in identity")
+    config_raw = load_yaml_mapping(Path(edition_path_raw)).get("intake")
+    if not isinstance(config_raw, Mapping):
+        raise AssertionError("intake vet handoff has no intake config")
+    config = dict(config_raw)
+    list_id = str(UUID(str(config.get("list_id"))))
+    if intake_root.name != list_id:
+        raise AssertionError("intake vet handoff list does not match config")
+    decided = decide_intake_rows(
+        intake_root,
+        decisions,
+        login={
+            "id": signed_in.get("id"),
+            "login": signed_in.get("login"),
+        },
+        decided_at=datetime.now(timezone.utc),
+    )
+    write_intake_status_script(
+        intake_root,
+        config=config,
+        rows=decided,
+        intent_id="intake-status-lane",
+        login=str(signed_in.get("login")),
+        os_principal="lane-operator",
+    )
+
+
+def _materialize_intake_status_download(
+    output: str,
+    *,
+    env: Mapping[str, str] | None,
+) -> None:
+    payload = json.loads(output)
+    result = payload.get("result")
+    downloads = payload.get("downloads")
+    if not isinstance(result, dict) or not isinstance(downloads, list):
+        raise AssertionError("intake status handoff did not return a result")
+    download = next(
+        (
+            row
+            for row in downloads
+            if isinstance(row, dict)
+            and isinstance(row.get("name"), str)
+            and row["name"].startswith("vertex-intake-")
+            and row["name"].endswith(".json")
+        ),
+        None,
+    )
+    if download is None:
+        raise AssertionError("intake status handoff did not request a download")
+    downloads_dir = (
+        Path(env["VERTEX_MAGAZINE_DOWNLOADS_DIR"]).resolve()
+        if env and env.get("VERTEX_MAGAZINE_DOWNLOADS_DIR")
+        else None
+    )
+    if downloads_dir is None:
+        raise AssertionError("intake status handoff is missing its download root")
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    (downloads_dir / download["name"]).write_text(
+        json.dumps(result, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
     )
 
 
@@ -1277,7 +1328,10 @@ def run_action_in_process(
     if values and values[0] in {"vertex", "vx"}:
         values = values[1:]
     result = runner.invoke(app, values, env=dict(env) if env else None)
-    return PtyResult(result.exit_code, result.output)
+    return PtyResult(
+        result.exit_code,
+        result.output or repr(result.exception),
+    )
 
 
 def _cli_process_argv(status_argv: Sequence[str]) -> list[str]:
