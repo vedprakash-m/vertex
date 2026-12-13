@@ -20,6 +20,7 @@ if os.name != "nt":
 class PtyResult:
     returncode: int
     output: str
+    handoffs: tuple[Mapping[str, object], ...] = ()
 
 
 ALLOWED_STATUS_ACTORS = frozenset({"agent", "ved"})
@@ -59,6 +60,23 @@ ALLOWED_STATUS_ROUTES = frozenset(
         "withdraw",
     }
 )
+_HANDOFF_PREFIX = "HANDOFF "
+
+
+def _command_handoffs(output: str) -> tuple[Mapping[str, object], ...]:
+    handoffs: list[Mapping[str, object]] = []
+    for line in output.splitlines():
+        if not line.startswith(_HANDOFF_PREFIX):
+            continue
+        payload = json.loads(line.removeprefix(_HANDOFF_PREFIX))
+        if not isinstance(payload, dict):
+            raise AssertionError("HANDOFF output must be an object.")
+        if payload.get("kind") != "handoff" or not isinstance(
+            payload.get("handoff"), dict
+        ):
+            raise AssertionError("HANDOFF output must declare a handoff.")
+        handoffs.append(payload)
+    return tuple(handoffs)
 
 
 def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
@@ -839,6 +857,11 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
+    result = PtyResult(
+        result.returncode,
+        result.output,
+        _command_handoffs(result.output),
+    )
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"

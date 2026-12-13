@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
+import json
 from pathlib import Path
 import shutil
 
@@ -60,6 +61,7 @@ def test_program_b_lane_fixture_is_packet_delivery_ready() -> None:
 def test_packets_command_calls_generator_and_writes_unsent_owner_drafts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     program_root = _program(tmp_path, monkeypatch)
     called = False
@@ -94,6 +96,21 @@ def test_packets_command_calls_generator_and_writes_unsent_owner_drafts(
     }
     assert set(messages) == {"person_a.eml", "person_b.eml"}
     assert all(message["X-Unsent"] == "1" for message in messages.values())
+    handoff_lines = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("HANDOFF ")
+    ]
+    assert len(handoff_lines) == 1
+    handoff = json.loads(handoff_lines[0].removeprefix("HANDOFF "))
+    assert handoff["actor"] == "ved"
+    assert handoff["kind"] == "handoff"
+    assert handoff["handoff"] == {
+        "type": "outlook",
+        "artifact": str(packet_dir),
+        "expect": "owner replies arrive",
+    }
+    assert handoff["inputs"] == {}
 
 
 def test_packet_reminders_include_only_unanswered_current_codes(

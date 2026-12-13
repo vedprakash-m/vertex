@@ -619,6 +619,36 @@ def packets_command(
             f"{packet.packet_id} {packet.item_id} {packet.digest} "
             f"{packet.reply_code}"
         )
+    if packets:
+        print(
+            "HANDOFF "
+            + json.dumps(
+                {
+                    "actor": "ved",
+                    "kind": "handoff",
+                    "argv": [],
+                    "inputs": {},
+                    "handoff": {
+                        "type": "outlook",
+                        "artifact": str(
+                            resolve_issue_root(
+                                PROGRAMS_ROOT, program, edition, issue
+                            )
+                            / "packets"
+                        ),
+                        "expect": "owner replies arrive",
+                    },
+                    "why": (
+                        "Send the reminder drafts in Outlook."
+                        if reminders
+                        else "Send the owner drafts in Outlook."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
 
 
 def replies_add_command(

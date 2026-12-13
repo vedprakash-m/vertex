@@ -193,6 +193,7 @@ def test_full_two_issue_lane_p6(
     }
 
     for issue in issues:
+        declared_handoffs: list[dict[str, object]] = []
         intake_root = program_root / "magazine" / "intake"
         intake_before = _snapshot(intake_root) if intake_root.exists() else {}
         for row in golden_rows:
@@ -204,33 +205,37 @@ def test_full_two_issue_lane_p6(
                 expected_actions,
                 start=1,
             ):
-                status = run_status_in_process(
-                    CliRunner(),
-                    [
-                        "status",
-                        "--program",
-                        program,
-                        "--edition",
-                        edition,
-                        "--issue",
-                        str(issue),
-                        "--json",
-                    ],
-                )
-                next_action = status.get("next")
-                if not isinstance(next_action, dict):
-                    pytest.fail(
-                        f"issue {issue} row {row_number} action {action_number}: "
-                        "status next is invalid"
+                if declared_handoffs:
+                    action = declared_handoffs.pop(0)
+                    next_action = action
+                else:
+                    status = run_status_in_process(
+                        CliRunner(),
+                        [
+                            "status",
+                            "--program",
+                            program,
+                            "--edition",
+                            edition,
+                            "--issue",
+                            str(issue),
+                            "--json",
+                        ],
                     )
-                assert next_action.get("argv") != ["none"], (
-                    f"issue {issue} stopped before golden row {row_number} "
-                    f"{row['name']} (owner {owner})"
-                )
-                action = validate_status_action(
-                    status,
-                    allowed_routes=frozenset(manifest["allowed_routes"]),
-                )
+                    next_action = status.get("next")
+                    if not isinstance(next_action, dict):
+                        pytest.fail(
+                            f"issue {issue} row {row_number} action "
+                            f"{action_number}: status next is invalid"
+                        )
+                    assert next_action.get("argv") != ["none"], (
+                        f"issue {issue} stopped before golden row {row_number} "
+                        f"{row['name']} (owner {owner})"
+                    )
+                    action = validate_status_action(
+                        status,
+                        allowed_routes=frozenset(manifest["allowed_routes"]),
+                    )
                 signature = status_action_signature(action)
                 assert signature == expected_signature, (
                     f"issue {issue} row {row_number} "
@@ -252,6 +257,9 @@ def test_full_two_issue_lane_p6(
                     f"issue {issue} row {row_number} "
                     f"{expected_signature}: not implemented "
                     f"(owner {route_owner})\n{result.output}"
+                )
+                declared_handoffs.extend(
+                    dict(handoff) for handoff in result.handoffs
                 )
                 row_results.append(result)
                 following = run_status_in_process(
@@ -592,27 +600,31 @@ def _assert_segment(
         f"{status_action_signature(first_action)}"
     )
     transcript = tmp_path / f"{segment}.tsv"
+    declared_handoffs: list[dict[str, object]] = []
     for row in golden_rows:
         row_number = int(row["number"])
         results: list[PtyResult] = []
         for expected_signature in row["actions"]:
-            status = run_status_in_process(
-                CliRunner(),
-                [
-                    "status",
-                    "--program",
-                    program,
-                    "--edition",
-                    edition,
-                    "--issue",
-                    str(issue),
-                    "--json",
-                ],
-            )
-            action = validate_status_action(
-                status,
-                allowed_routes=frozenset(manifest["allowed_routes"]),
-            )
+            if declared_handoffs:
+                action = declared_handoffs.pop(0)
+            else:
+                status = run_status_in_process(
+                    CliRunner(),
+                    [
+                        "status",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--json",
+                    ],
+                )
+                action = validate_status_action(
+                    status,
+                    allowed_routes=frozenset(manifest["allowed_routes"]),
+                )
             signature = status_action_signature(action)
             assert signature == expected_signature, (
                 f"segment {segment} row {row_number}: "
@@ -632,6 +644,9 @@ def _assert_segment(
                 f"segment {segment} row {row_number} "
                 f"{expected_signature}: not implemented "
                 f"(owner {row['owner']})\n{result.output}"
+            )
+            declared_handoffs.extend(
+                dict(handoff) for handoff in result.handoffs
             )
             results.append(result)
             following = run_status_in_process(
