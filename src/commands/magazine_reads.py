@@ -1,7 +1,31 @@
 """Command handlers for magazine read, record and draft-ingestion surfaces."""
 from __future__ import annotations
 
+import ctypes
+from datetime import datetime
+import json
+import os
 from pathlib import Path
+import hashlib
+from typing import cast
+
+import typer
+
+from src.core.journal import PROGRAMS_ROOT
+from src.core.magazine.intake import import_intake_read
+from src.core.magazine.paths import resolve_edition_root
+from src.core.magazine.reads import (
+    ReadRequest,
+    ReadPurpose,
+    find_download,
+    load_read_plan,
+    load_read_summary,
+    record_read_summary,
+    record_save_observation,
+    resolve_read_plan,
+    write_read_program,
+)
+from src.core.yaml_utils import load_yaml_mapping
 
 
 def read_command(
@@ -13,7 +37,53 @@ def read_command(
     items: str | None,
 ) -> None:
     """Issue one contained read plan and the configured read wrapper."""
-    raise NotImplementedError("RW P2 command implementation pending")
+    item_ids = (
+        tuple(value.strip() for value in items.split(",") if value.strip())
+        if items
+        else ()
+    )
+    read_purpose = purpose.strip()
+    if read_purpose not in {
+        "pin",
+        "check",
+        "publish",
+        "metrics",
+        "intake-index",
+        "intake-content",
+    }:
+        raise typer.BadParameter("--purpose is invalid")
+    plan = resolve_read_plan(
+        ReadRequest(
+            program_id=program.strip(),
+            edition_id=edition.strip(),
+            issue=issue,
+            purpose=cast(ReadPurpose, read_purpose),
+            page_url=page_url,
+            item_ids=item_ids,
+        ),
+        programs_root=PROGRAMS_ROOT,
+        now=datetime.now().astimezone(),
+    )
+    plan_path, wrapper_path = write_read_program(
+        plan,
+        programs_root=PROGRAMS_ROOT,
+    )
+    typer.echo(f"Read {plan.read_id}")
+    typer.echo(f"Plan {plan_path}")
+    typer.echo(f"Wrapper {wrapper_path}")
+    for key, url in plan.urls:
+        typer.echo(f"{key}: {url}")
+    if plan.runner == "agent":
+        typer.echo(
+            f"Next: run the wrapper with the browser tool, save its JSON to "
+            f"{wrapper_path.parent / 'summary.json'}, then run record --read "
+            f"{plan.read_id}."
+        )
+    else:
+        typer.echo(
+            f"Next: Ved runs {wrapper_path} in the SharePoint tab, then record "
+            f"--read {plan.read_id}."
+        )
 
 
 def record_read_command(
@@ -23,7 +93,75 @@ def record_read_command(
     file: Path | None,
 ) -> None:
     """Validate and record one page, metrics or intake read."""
-    raise NotImplementedError("RW P2 command implementation pending")
+    read_plan_path = _find_plan(
+        program.strip(),
+        edition.strip(),
+        read_id.strip(),
+    )
+    plan = load_read_plan(read_plan_path)
+    summary_path = read_plan_path.parent / "summary.json"
+    download: Path | None = None
+    source = file
+    if source is None and summary_path.is_file():
+        source = summary_path
+    if source is None and plan.runner == "console":
+        download = find_download(
+            downloads_dir=_downloads_dir(program.strip(), edition.strip()),
+            kind="read",
+            identifier=plan.read_id,
+            issued_at=plan.issued_at,
+            maximum_bytes=64 * 1024,
+        )
+        source = download
+    if source is None:
+        raise typer.BadParameter(
+            f"Read summary is missing; expected {summary_path}."
+        )
+    raw = source.read_bytes()
+    if len(raw) > 64 * 1024:
+        raise typer.BadParameter("Read summary exceeds the 64 KB maximum.")
+    try:
+        payload = json.loads(raw)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise typer.BadParameter("Read summary JSON is malformed.") from error
+    if not isinstance(payload, dict):
+        raise typer.BadParameter("Read summary must contain one JSON object.")
+    summary = load_read_summary(plan, payload)
+    if summary_path.exists() and summary_path.read_bytes() != raw:
+        raise typer.BadParameter(
+            "read_id is already bound to different summary bytes"
+        )
+    edition_root = resolve_edition_root(
+        PROGRAMS_ROOT,
+        plan.program_id,
+        plan.edition_id,
+    )
+    if plan.purpose in {"intake-index", "intake-content"}:
+        intake_root = (
+            edition_root / "intake" / str(plan.target["list_id"])
+        )
+        import_intake_read(
+            intake_root,
+            payload,
+        )
+        result = "imported"
+    else:
+        publish_binding = None
+        if plan.purpose == "publish":
+            if plan.issue is None:
+                raise typer.BadParameter("Publish read plan is missing its issue.")
+            publish_binding = _publish_binding(edition_root, plan.issue)
+        records_path = record_read_summary(
+            plan,
+            summary,
+            edition_root=edition_root,
+            publish_binding=publish_binding,
+        )
+        result = records_path.name
+    summary_path.write_bytes(raw)
+    if download is not None:
+        download.unlink()
+    typer.echo(f"{plan.purpose} {summary.read_id} {result}")
 
 
 def record_draft_command(
@@ -34,7 +172,256 @@ def record_draft_command(
     file: Path | None,
 ) -> None:
     """Validate and reconcile one Ved-run save download."""
-    raise NotImplementedError("RW P2 command implementation pending")
+    edition_root = resolve_edition_root(PROGRAMS_ROOT, program, edition)
+    issue_root = edition_root / "issues" / f"issue_{issue:03d}"
+    receipts_path = issue_root / "receipts.jsonl"
+    intent = _open_intent(receipts_path, intent_id)
+    download: Path | None = None
+    source = file
+    if source is None:
+        download = find_download(
+            downloads_dir=_downloads_dir(program, edition),
+            kind="save",
+            identifier=intent_id,
+            issued_at=_parse_time(intent.get("issued_at"), "intent issued_at"),
+            maximum_bytes=2 * 1024 * 1024,
+        )
+        source = download
+    if source.stat().st_size > 2 * 1024 * 1024:
+        raise typer.BadParameter("Save download exceeds the 2 MB maximum.")
+    raw = source.read_bytes()
+    try:
+        observation = json.loads(raw)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise typer.BadParameter("Save download JSON is malformed.") from error
+    if not isinstance(observation, dict):
+        raise typer.BadParameter("Save download must contain one JSON object.")
+    render_digest, field_hashes = _expected_save_fields(issue_root)
+    if intent.get("render_digest") != render_digest:
+        raise typer.BadParameter("Approved render changed since the save intent.")
+    record = record_save_observation(
+        receipts_path=receipts_path,
+        intent=intent,
+        observation=observation,
+        download_bytes=raw,
+        expected_render_digest=render_digest,
+        expected_field_hashes=field_hashes,
+    )
+    if download is not None:
+        download.unlink()
+    typer.echo(
+        f"draft {intent_id} {record['outcome']} "
+        f"{record.get('version') or ''}".rstrip()
+    )
+
+
+def _find_plan(program: str, edition: str, read_id: str) -> Path:
+    if not read_id or Path(read_id).name != read_id:
+        raise typer.BadParameter("read_id must be one safe name component.")
+    edition_root = resolve_edition_root(PROGRAMS_ROOT, program, edition)
+    candidates = [
+        path
+        for path in (
+            *edition_root.glob(f"issues/issue_*/browser/{read_id}/plan.json"),
+            *edition_root.glob(f"intake/*/reads/{read_id}/plan.json"),
+        )
+        if path.is_file() and path.resolve().is_relative_to(edition_root.resolve())
+    ]
+    if not candidates:
+        raise typer.BadParameter(f"Read plan {read_id!r} was not found.")
+    if len(candidates) != 1:
+        raise typer.BadParameter(f"Read plan {read_id!r} is ambiguous.")
+    return candidates[0]
+
+
+def _downloads_dir(program: str, edition: str) -> Path:
+    edition_root = resolve_edition_root(PROGRAMS_ROOT, program, edition)
+    config = load_yaml_mapping(edition_root / "edition.yaml")
+    magazine = config.get("magazine")
+    configured = magazine.get("downloads_dir") if isinstance(magazine, dict) else None
+    if configured is not None:
+        if not isinstance(configured, str) or not configured.strip():
+            raise ValueError("magazine.downloads_dir must be a path")
+        return Path(configured).expanduser().resolve()
+    if os.name == "nt":
+        class Guid(ctypes.Structure):
+            _fields_ = [
+                ("data1", ctypes.c_ulong),
+                ("data2", ctypes.c_ushort),
+                ("data3", ctypes.c_ushort),
+                ("data4", ctypes.c_ubyte * 8),
+            ]
+
+        clsid = Guid(
+            0x374DE290,
+            0x123F,
+            0x4565,
+            (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B),
+        )
+        pointer = ctypes.c_wchar_p()
+        try:
+            result = ctypes.windll.shell32.SHGetKnownFolderPath(
+                ctypes.byref(clsid),
+                0,
+                None,
+                ctypes.byref(pointer),
+            )
+            if result == 0 and pointer.value:
+                path = Path(pointer.value)
+                ctypes.windll.ole32.CoTaskMemFree(pointer)
+                return path
+        except (AttributeError, OSError):
+            pass
+    return (Path.home() / "Downloads").resolve()
+
+
+def _open_intent(path: Path, intent_id: str) -> dict[str, object]:
+    if not path.is_file():
+        raise typer.BadParameter("No open save intent exists.")
+    intents: list[dict[str, object]] = []
+    closed: set[str] = set()
+    legacy_seen = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise typer.BadParameter("Receipt journal contains a non-object row.")
+        if row.get("schema_version") != "3.0":
+            legacy_seen = True
+            continue
+        if (
+            row.get("record_type") == "intent"
+            and row.get("operation") == "save"
+            and row.get("intent_id") == intent_id
+        ):
+            intents.append(row)
+        if (
+            row.get("record_type") == "observation"
+            and row.get("kind") == "draft"
+            and row.get("outcome") in {"match", "mismatch"}
+            and row.get("intent_id") == intent_id
+        ):
+            closed.add(intent_id)
+    if not intents:
+        if legacy_seen:
+            raise typer.BadParameter("LEGACY RECORDS: re-pin this issue.")
+        raise typer.BadParameter(f"No open save intent {intent_id!r} exists.")
+    if intent_id in closed:
+        raise typer.BadParameter(f"Save intent {intent_id!r} is already closed.")
+    return intents[-1]
+
+
+def _expected_save_fields(issue_root: Path) -> tuple[str, dict[str, str]]:
+    from src.core.magazine.bundle import _sharepoint_payload
+
+    revisions = sorted(
+        (
+            path
+            for path in (issue_root / "render").glob("rev_*")
+            if path.is_dir()
+            and path.name.removeprefix("rev_").isdigit()
+        ),
+        key=lambda path: int(path.name.removeprefix("rev_")),
+    )
+    if not revisions:
+        raise typer.BadParameter("No approved render revision exists.")
+    revision = revisions[-1]
+    manifest = json.loads((revision / "manifest.json").read_text(encoding="utf-8"))
+    payload = json.loads((revision / "payload.json").read_text(encoding="utf-8"))
+    sharepoint = _sharepoint_payload(payload)
+    values = {
+        "title": sharepoint.get("Title"),
+        "topic": sharepoint.get("TopicHeader"),
+        "banner": sharepoint.get("BannerImageUrl"),
+        "description": sharepoint.get("Description"),
+        "canvas": sharepoint.get("CanvasContent1"),
+        "layout": sharepoint.get("LayoutWebpartsContent"),
+    }
+    hashes = {
+        key: hashlib.sha256(_field_text(value)).hexdigest()
+        for key, value in values.items()
+    }
+    render = manifest.get("render_digest")
+    if not isinstance(render, str):
+        raise typer.BadParameter("Render manifest is missing render_digest.")
+    return render, hashes
+
+
+def _publish_binding(
+    edition_root: Path,
+    issue: int,
+) -> dict[str, object]:
+    from src.core.magazine.archive import load_release, verify_release
+
+    program_root = edition_root.parents[2]
+    archive_root = (
+        program_root
+        / "magazine"
+        / "archive"
+        / edition_root.name
+        / f"issue_{issue:03d}"
+    )
+    revisions = []
+    for path in archive_root.glob("arev_*") if archive_root.is_dir() else ():
+        suffix = path.name.removeprefix("arev_")
+        if not path.is_dir() or not suffix.isdigit():
+            continue
+        release = load_release(program_root, edition_root.name, issue, int(suffix))
+        if release is not None and verify_release(release):
+            revisions.append(release)
+    release = max(revisions, key=lambda value: value.arev, default=None)
+    if release is None:
+        raise typer.BadParameter("Publish read requires a confirmed release.")
+    manifest = json.loads((release.path / "manifest.json").read_text(encoding="utf-8"))
+    binding = manifest.get("binding")
+    approval = manifest.get("publisher_approval")
+    page_pin = binding.get("page_pin") if isinstance(binding, dict) else None
+    page = page_pin.get("identity") if isinstance(page_pin, dict) else None
+    required = (
+        binding.get("render_digest") if isinstance(binding, dict) else None,
+        binding.get("page_version") if isinstance(binding, dict) else None,
+        approval.get("asserted_at") if isinstance(approval, dict) else None,
+    )
+    if (
+        not isinstance(page, dict)
+        or not all(isinstance(value, str) and value for value in required)
+    ):
+        raise typer.BadParameter("Confirmed release binding is incomplete.")
+    return {
+        "render_digest": required[0],
+        "archive_digest": release.archive_digest,
+        "page": dict(page),
+        "page_version": required[1],
+        "approved_at": required[2],
+    }
+
+
+def _field_text(value: object) -> bytes:
+    if value is None:
+        text = ""
+    elif isinstance(value, str):
+        text = value
+    else:
+        text = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    return text.encode("utf-8")
+
+
+def _parse_time(value: object, name: str) -> datetime:
+    if not isinstance(value, str):
+        raise typer.BadParameter(f"{name} must be an ISO-8601 string.")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise typer.BadParameter(f"{name} must be an ISO-8601 string.") from error
+    if parsed.tzinfo is None:
+        raise typer.BadParameter(f"{name} must include a UTC offset.")
+    return parsed
 
 
 __all__ = [
