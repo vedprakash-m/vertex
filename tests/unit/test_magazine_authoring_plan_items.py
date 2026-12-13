@@ -199,6 +199,7 @@ def test_item_new_scaffolds_from_accepted_intake(
 def test_render_writes_preview_only_even_with_pending_owner_gate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     program_root = _program(tmp_path, monkeypatch)
     authoring.render_command("acme", "acme_wins", 1)
@@ -222,6 +223,17 @@ def test_render_writes_preview_only_even_with_pending_owner_gate(
         for result in meta["gates"]
     }
     assert not (render_root / "bundle").exists()
+    output = capsys.readouterr().out.splitlines()
+    handoff = json.loads(output[-1])
+    assert handoff == {
+        "actor": "ved",
+        "kind": "handoff",
+        "handoff": {
+            "type": "ui_action",
+            "artifact": str(render_root / "preview.html"),
+            "expect": "Ved reviews; any changes come back as item edit requests",
+        },
+    }
 
 
 def test_lint_fact_proposals_are_stable_and_preserve_source_fidelity(

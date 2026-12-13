@@ -550,7 +550,24 @@ def render_command(
         render_root / "preview.meta.json",
         json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"),
     )
-    print(render_root / "preview.html")
+    preview_path = render_root / "preview.html"
+    print(preview_path)
+    print(
+        json.dumps(
+            {
+                "actor": "ved",
+                "kind": "handoff",
+                "handoff": {
+                    "type": "ui_action",
+                    "artifact": str(preview_path),
+                    "expect": (
+                        "Ved reviews; any changes come back as item edit requests"
+                    ),
+                },
+            },
+            sort_keys=True,
+        )
+    )
 
 
 def packets_command(
