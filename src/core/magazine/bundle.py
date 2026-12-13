@@ -266,9 +266,9 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         key in payload
         for key in ("Title", "CanvasContent1", "LayoutWebpartsContent")
     ):
-        result = dict(payload)
-        result.pop("TopicHeader", None)
-        return result
+        projected = dict(payload)
+        projected.pop("TopicHeader", None)
+        return projected
     canvas = payload.get("canvas")
     if canvas is None:
         raise ValueError("render payload does not contain a canvas")
