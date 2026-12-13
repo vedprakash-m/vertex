@@ -875,7 +875,7 @@ def _write_read_summary(output: str) -> None:
         raise AssertionError("read action did not issue a plan path")
     plan_path = Path(plan_path_text)
     plan = load_read_plan(plan_path)
-    if plan.purpose in {"intake-index", "intake-content", "metrics"}:
+    if plan.purpose != "intake-index":
         return
     fixture_root = (
         Path(__file__).resolve().parent.parent
@@ -883,21 +883,35 @@ def _write_read_summary(output: str) -> None:
         / "magazine"
         / "sharepoint"
     )
-    page = json.loads(
-        (fixture_root / "page-item-read.json").read_text(encoding="utf-8")
+    intake_fixture = json.loads(
+        (fixture_root / "intake-index.json").read_text(encoding="utf-8")
     )
-    versions = json.loads(
-        (fixture_root / "page-versions.json").read_text(encoding="utf-8")
-    )["value"]
     signed_in = json.loads(
         (fixture_root / "current-user.json").read_text(encoding="utf-8")
     )
-    pin = json.loads(
-        (fixture_root / "pin-by-url.json").read_text(encoding="utf-8")
-    )
-    page_identity = dict(plan.target)
-    if not page_identity.get("item_id"):
-        page_identity["item_id"] = str(pin["Id"])
+    intake_root = plan_path.parent.parent.parent
+    index_path = intake_root / "index.json"
+    if index_path.is_file():
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        rows = index.get("rows")
+        if not isinstance(rows, list):
+            raise AssertionError("seeded intake index rows are invalid")
+    else:
+        rows = [
+            {
+                "id": str(row["id"]),
+                "etag": str(row["eTag"]),
+                "modified": str(row["lastModifiedDateTime"]),
+                "content_sha256": hashlib.sha256(
+                    json.dumps(
+                        row,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                ).hexdigest(),
+            }
+            for row in intake_fixture["value"]
+        ]
     observed_at = datetime.now(timezone.utc).replace(microsecond=0)
     payload = {
         "schema_version": "3.0",
@@ -914,37 +928,14 @@ def _write_read_summary(output: str) -> None:
             }
             for key, _url in plan.urls
         ],
-        "page": page_identity,
-        "version": str(page["OData__UIVersionString"]),
-        "versions": [
-            str(version["VersionLabel"])
-            for version in versions
-        ],
-        "latest_published_version": str(page["OData__UIVersionString"]),
-        "published_at": None,
-        "promoted_state": None,
-        "moderation": page["ModerationStatus"],
-        "checkout_user_id": str(signed_in["Id"]),
+        "list_id": str(plan.target["list_id"]),
+        "complete": True,
+        "count": len(rows),
+        "rows": rows,
         "signed_in": {
             "id": str(signed_in["Id"]),
             "login": str(signed_in["LoginName"]),
             "email": str(signed_in.get("Email") or "operator@example.invalid"),
-        },
-        "hashes": {
-            "title": hashlib.sha256(
-                str(page["Title"]).encode("utf-8")
-            ).hexdigest(),
-            "topic": hashlib.sha256(b"").hexdigest(),
-            "banner": hashlib.sha256(b"").hexdigest(),
-            "description": hashlib.sha256(
-                str(page["Description"]).encode("utf-8")
-            ).hexdigest(),
-            "canvas": hashlib.sha256(
-                str(page["CanvasContent1"]).encode("utf-8")
-            ).hexdigest(),
-            "layout": hashlib.sha256(
-                str(page["LayoutWebpartsContent"]).encode("utf-8")
-            ).hexdigest(),
         },
     }
     payload["summary_digest"] = hashlib.sha256(
