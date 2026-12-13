@@ -159,6 +159,206 @@ def test_status_handler_emits_executable_lifecycle_json(
     assert payload["ved_minutes"] == {}
 
 
+def test_status_routes_plan_with_accepted_intake_to_item_new(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program_root(tmp_path)
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    list_id = "11111111-1111-1111-1111-111111111111"
+    edition["intake"] = {"enabled": True, "list_id": list_id}
+    edition_path.write_text(
+        yaml.safe_dump(edition, sort_keys=False),
+        encoding="utf-8",
+    )
+    fingerprint = "a" * 64
+    item_root = program_root / "magazine" / "intake" / list_id / "1"
+    item_root.mkdir(parents=True)
+    (item_root / "decision.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "decision": "Accepted",
+                "decided_fingerprint": fingerprint,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (item_root / f"{fingerprint}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "id": "1",
+                "content_sha256": fingerprint,
+                "content": {"Kind": "story"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = records.LoadedIssueRecords(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        plan={"intake": "list", "slots": {"featured": []}},
+    )
+
+    action = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        loaded,
+    )
+
+    assert action is not None
+    assert action.argv == (
+        "vertex",
+        "magazine",
+        "item",
+        "new",
+        "--program",
+        "acme",
+        "--edition",
+        "acme_wins",
+        "--id",
+        "itm-intake-1",
+        "--kind",
+        "story",
+        "--from-intake",
+        "1",
+    )
+    item_path = (
+        program_root
+        / "magazine"
+        / "items"
+        / "itm-intake-1.yaml"
+    )
+    source = yaml.safe_load(
+        (
+            program_root
+            / "magazine"
+            / "items"
+            / "itm-featured.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    source["id"] = "itm-intake-1"
+    source["revision"] = 1
+    item_path.write_text(yaml.safe_dump(source, sort_keys=False), encoding="utf-8")
+
+    edit = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        loaded,
+    )
+
+    assert edit is not None
+    assert edit.argv[2:4] == ("item", "edit")
+    assert edit.argv[-2:] == ("--file", str(item_path.resolve()))
+    source["revision"] = 2
+    item_path.write_text(
+        yaml.safe_dump(source, sort_keys=False),
+        encoding="utf-8",
+    )
+    place = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        loaded,
+    )
+    assert place is not None
+    assert place.argv[2:4] == ("plan", "place")
+    assert place.argv[-4:-2] == ("--item", "itm-intake-1")
+
+    placed = records.LoadedIssueRecords(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        plan={
+            "intake": "list",
+            "slots": {"featured": ["itm-intake-1"]},
+        },
+    )
+
+    lint = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+
+    assert lint is not None
+    assert lint.argv[2:4] == ("lint", "--program")
+    lint_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "lint"
+        / "proposals.yaml"
+    )
+    lint_path.parent.mkdir(parents=True)
+    lint_path.write_text("schema_version: '1.0'\nproposals: []\n", encoding="utf-8")
+
+    render = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+
+    assert render is not None
+    assert render.argv[2:4] == ("render", "--program")
+    assert render.argv[-2:] == ("--issue", "1")
+    preview_path = (
+        lint_path.parent.parent
+        / "render"
+        / "preview.meta.json"
+    )
+    preview_path.parent.mkdir(parents=True)
+    preview_path.write_text("{}", encoding="utf-8")
+
+    review = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+
+    assert review is not None
+    assert review.kind == "handoff"
+    assert review.handoff is not None
+    assert review.handoff["type"] == "preview-review"
+    monkeypatch.setattr(records, "load_issue", lambda *_args: placed)
+    monkeypatch.setattr(records, "load_edition", lambda *_args: records.EditionRecords())
+    monkeypatch.setattr(
+        lifecycle,
+        "evaluate",
+        lambda *_args: Lifecycle(
+            position={"content": "authoring"},
+            next=LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=("vertex", "magazine", "packets"),
+                why="packets",
+            ),
+        ),
+    )
+
+    selected = issue_status(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        now=NOW,
+    )
+
+    assert selected.lifecycle_next is not None
+    assert selected.lifecycle_next.handoff is not None
+    assert selected.lifecycle_next.handoff["type"] == "preview-review"
+
+
 def test_status_handler_renders_production_ved_action_card(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
