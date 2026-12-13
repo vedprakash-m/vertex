@@ -989,6 +989,20 @@ def _next_issue_action(
             why="Record every owner reply before save approval.",
         )
     if position["page"] != "pinned":
+        if content == "replied":
+            return LifecycleNext(
+                actor="ved",
+                kind="handoff",
+                handoff={
+                    "type": "sharepoint-copy",
+                    "artifact": None,
+                    "expect": "the SharePoint issue page copy is complete",
+                    "program_id": records.program_id,
+                    "edition_id": records.edition_id,
+                    "issue": records.issue,
+                },
+                why="Copy the approved issue page before pinning it.",
+            )
         return LifecycleNext(
             actor="agent",
             kind="command",

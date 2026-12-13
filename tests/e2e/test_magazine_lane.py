@@ -236,16 +236,44 @@ def _execute_expected_action(
     assert signature == expected_signature, (
         f"expected {expected_signature}, received {signature}"
     )
-    return (
-        execute_next_action(
-            action,
-            issue=issue,
-            transcript=transcript,
-            cwd=REPO_ROOT,
-            runner=CliRunner(),
-            env=env,
-        ),
+    result = execute_next_action(
+        action,
+        issue=issue,
+        transcript=transcript,
+        cwd=REPO_ROOT,
+        runner=CliRunner(),
+        env=env,
     )
+    results = [result]
+    reminder_replies = (
+        signature == "handoff:outlook"
+        and result.commands
+        and all(
+            status_action_signature(command) == "replies:add"
+            and "--verdict" in command["argv"]
+            and
+            command["argv"][
+                command["argv"].index("--verdict") + 1
+            ] == "yes"
+            for command in result.commands
+        )
+    )
+    if (
+        result.returncode == 0
+        and reminder_replies
+    ):
+        for command in result.commands:
+            results.append(
+                execute_next_action(
+                    command,
+                    issue=issue,
+                    transcript=transcript,
+                    cwd=REPO_ROOT,
+                    runner=CliRunner(),
+                    env=env,
+                )
+            )
+    return tuple(results)
 
 
 @pytest.mark.xfail(
@@ -381,6 +409,10 @@ def test_full_two_issue_lane_p6(
                 assert (
                     following.get("next") != next_action
                     or _snapshot(program_root) != before
+                    or any(
+                        result.handoffs or result.commands
+                        for result in action_results
+                    )
                 ), (
                     f"issue {issue} row {row_number} "
                     f"{expected_signature}: no progress "

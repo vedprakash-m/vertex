@@ -225,6 +225,7 @@ def _simulate_outlook_handoff(
             },
             sort_keys=True,
         ),
+        commands=_mailbox_reply_commands(mailbox),
     )
 
 
@@ -241,6 +242,20 @@ def _simulate_reply_search_handoff(
     )
     if not isinstance(mailbox, list):
         raise AssertionError("Simulated mailbox must contain a list.")
+    commands = _mailbox_reply_commands(mailbox)
+    return PtyResult(
+        0,
+        json.dumps(
+            {"mailbox": str(mailbox_path), "commands": len(commands)},
+            sort_keys=True,
+        ),
+        commands=commands,
+    )
+
+
+def _mailbox_reply_commands(
+    mailbox: list[object],
+) -> tuple[Mapping[str, object], ...]:
     commands: list[Mapping[str, object]] = []
     for row in mailbox:
         if not isinstance(row, dict):
@@ -279,13 +294,47 @@ def _simulate_reply_search_handoff(
                 "why": f"Record owner reply {row['code']} with its excerpt.",
             }
         )
+    return tuple(commands)
+
+
+def _simulate_sharepoint_copy_handoff(
+    action: Mapping[str, object],
+) -> PtyResult:
+    handoff = action.get("handoff")
+    if not isinstance(handoff, Mapping):
+        raise AssertionError("SharePoint copy handoff payload is missing.")
     return PtyResult(
         0,
-        json.dumps(
-            {"mailbox": str(mailbox_path), "commands": len(commands)},
-            sort_keys=True,
+        json.dumps({"copied": True}, sort_keys=True),
+        commands=(
+            {
+                "actor": "agent",
+                "kind": "command",
+                "argv": [
+                    "vertex",
+                    "magazine",
+                    "read",
+                    "--program",
+                    str(handoff["program_id"]),
+                    "--edition",
+                    str(handoff["edition_id"]),
+                    "--issue",
+                    str(handoff["issue"]),
+                    "--purpose",
+                    "pin",
+                    "--page-url",
+                    "<page_url>",
+                ],
+                "inputs": {
+                    "page_url": (
+                        "SharePoint issue page URL "
+                        "(external input: operator)"
+                    )
+                },
+                "handoff": None,
+                "why": "Pin the copied SharePoint issue page.",
+            },
         ),
-        commands=tuple(commands),
     )
 
 
@@ -1498,6 +1547,8 @@ def _execute_handoff_action(
         return _simulate_outlook_handoff(action, transcript=transcript)
     if handoff_type == "reply_search":
         return _simulate_reply_search_handoff(action, transcript=transcript)
+    if handoff_type == "sharepoint-copy":
+        return _simulate_sharepoint_copy_handoff(action)
     artifact = handoff.get("artifact")
     if (
         handoff_type == "run_script"

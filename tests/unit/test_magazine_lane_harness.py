@@ -99,6 +99,7 @@ def test_mail_handoffs_yield_replies_add_commands(tmp_path: Path) -> None:
     )
 
     assert sent.returncode == 0
+    assert len(sent.commands) == 1
     assert len(search.commands) == 1
     command = search.commands[0]
     assert status_action_signature(command) == "replies:add"
