@@ -168,7 +168,10 @@ def record_read_command(
             )
         if plan.purpose in {"intake-index", "intake-content"}:
             intake_root = (
-                edition_root / "intake" / str(plan.target["list_id"])
+                resolve_program_root(programs_root, plan.program_id)
+                / "magazine"
+                / "intake"
+                / str(plan.target["list_id"])
             )
             import_intake_read(
                 intake_root,
@@ -188,6 +191,14 @@ def record_read_command(
                 publish_binding=publish_binding,
             )
             result = records_path.name
+            if plan.purpose == "metrics":
+                _write_metrics_outputs(
+                    programs_root,
+                    plan.program_id,
+                    plan.edition_id,
+                    plan.issue,
+                    pin_epoch=plan.pin_epoch,
+                )
         _write_bytes_atomic(summary_path, raw)
     finally:
         release_lease(
@@ -285,14 +296,18 @@ def record_draft_command(
 def _find_plan(program: str, edition: str, read_id: str) -> Path:
     if not read_id or Path(read_id).name != read_id:
         raise typer.BadParameter("read_id must be one safe name component.")
-    edition_root = resolve_edition_root(_active_programs_root(), program, edition)
+    programs_root = _active_programs_root()
+    edition_root = resolve_edition_root(programs_root, program, edition)
+    magazine_root = resolve_program_root(programs_root, program) / "magazine"
     candidates = [
         path
         for path in (
             *edition_root.glob(f"issues/issue_*/browser/{read_id}/plan.json"),
-            *edition_root.glob(f"intake/*/reads/{read_id}/plan.json"),
+            *magazine_root.glob(f"intake/*/reads/{read_id}/plan.json"),
         )
-        if path.is_file() and path.resolve().is_relative_to(edition_root.resolve())
+        if path.is_file() and path.resolve().is_relative_to(
+            magazine_root.resolve()
+        )
     ]
     if not candidates:
         raise typer.BadParameter(f"Read plan {read_id!r} was not found.")
@@ -315,6 +330,9 @@ def _write_bytes_atomic(path: Path, content: bytes) -> None:
 
 
 def _downloads_dir(program: str, edition: str) -> Path:
+    configured_env = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+    if configured_env:
+        return Path(configured_env).expanduser().resolve()
     edition_root = resolve_edition_root(_active_programs_root(), program, edition)
     config = load_yaml_mapping(edition_root / "edition.yaml")
     magazine = config.get("magazine")
@@ -480,6 +498,152 @@ def _publish_binding(
         "page": dict(page),
         "page_version": required[1],
         "approved_at": required[2],
+    }
+
+
+def _write_metrics_outputs(
+    programs_root: Path,
+    program: str,
+    edition: str,
+    issue: int | None,
+    *,
+    pin_epoch: int,
+) -> None:
+    from src.core.magazine.metrics import (
+        build_engagement_issue_row,
+        resolve_metric_anchor,
+    )
+    from src.core.magazine.trend import rewrite_engagement_trend
+
+    if issue is None:
+        raise typer.BadParameter("Metrics read plan is missing its issue.")
+    loaded = load_issue(
+        resolve_program_root(programs_root, program),
+        edition,
+        issue,
+    )
+    issue_root = (
+        resolve_edition_root(programs_root, program, edition)
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    edition_path = issue_root.parents[1] / "edition.yaml"
+    edition_config = load_yaml_mapping(edition_path)
+    metrics_plan = dict(loaded.plan)
+    metrics_plan.setdefault("publication", "vertex")
+    metrics_plan.setdefault("issue", issue)
+    metrics_plan.setdefault("prior_owner_ids", ())
+    metrics_plan.setdefault(
+        "adoption_row_labels",
+        edition_config.get("adoption_row_labels", ()),
+    )
+    release = (
+        _metrics_release(
+            loaded.receipts,
+            loaded.releases,
+            issue_root.parents[1],
+            edition,
+            issue,
+        )
+        if metrics_plan["publication"] == "vertex"
+        else None
+    )
+    pin = next(
+        (
+            row
+            for row in reversed(loaded.receipts)
+            if row.get("record_type") == "observation"
+            and row.get("kind") == "pin"
+            and row.get("pin_epoch") == pin_epoch
+            and row.get("result") == "match"
+        ),
+        {},
+    )
+    resolve_metric_anchor(
+        issue_root,
+        plan=metrics_plan,
+        release=release,
+        pin=pin,
+    )
+    engagement = build_engagement_issue_row(
+        issue_root,
+        release=release,
+        plan=metrics_plan,
+        sent=True,
+        withdrawn=bool(release and release.get("withdrawn") is True),
+    )
+    _write_bytes_atomic(
+        issue_root / "engagement.json",
+        json.dumps(engagement, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        + b"\n",
+    )
+    rows = tuple(
+        json.loads(path.read_bytes())
+        for path in sorted(
+            issue_root.parents[1].glob("issues/issue_*/engagement.json")
+        )
+    )
+    rewrite_engagement_trend(issue_root.parents[1] / "engagement.md", rows)
+
+
+def _metrics_release(
+    receipts: tuple[Mapping[str, object], ...],
+    releases: tuple[Mapping[str, object], ...],
+    edition_root: Path,
+    edition: str,
+    issue: int,
+) -> Mapping[str, object]:
+    published = next(
+        (
+            row
+            for row in reversed(receipts)
+            if row.get("record_type") == "observation"
+            and row.get("kind") == "publish"
+            and row.get("result") == "match"
+        ),
+        None,
+    )
+    revision = next(
+        (
+            row
+            for row in reversed(releases)
+            if row.get("state") == "released"
+        ),
+        None,
+    )
+    if published is None or revision is None:
+        raise typer.BadParameter("Metrics require a verified release.")
+    binding = revision.get("binding")
+    page_pin = binding.get("page_pin") if isinstance(binding, Mapping) else None
+    observed_at = published.get("observed_at")
+    if not isinstance(page_pin, Mapping) or not isinstance(observed_at, str):
+        raise typer.BadParameter("Verified release is missing its binding.")
+    arev = revision.get("arev")
+    if isinstance(arev, bool) or not isinstance(arev, int):
+        raise typer.BadParameter("Verified release is missing its revision.")
+    archive_root = (
+        edition_root.parents[2]
+        / "magazine"
+        / "archive"
+        / edition
+        / f"issue_{issue:03d}"
+        / f"arev_{arev}"
+    )
+    items = tuple(
+        {
+            "kind": payload.get("kind"),
+            "owner_entity_id": payload.get("owner"),
+            "row_label": payload.get("row_label"),
+        }
+        for path in sorted((archive_root / "inputs" / "items").glob("*.yaml"))
+        if (payload := load_yaml_mapping(path))
+    )
+    return {
+        "verified": True,
+        "withdrawn": False,
+        "published_at": observed_at,
+        "page_pin": dict(page_pin),
+        "items": items,
     }
 
 
