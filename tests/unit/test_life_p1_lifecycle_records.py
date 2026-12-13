@@ -13,6 +13,7 @@ import yaml
 from src.commands import magazine_lifecycle
 from src.commands.magazine_lifecycle import attest_command, confirm_command
 from src.core.magazine.lifecycle import evaluate, evaluate_edition
+from src.core.magazine import status as magazine_status
 from src.core.magazine.records import (
     EditionRecords,
     LoadedIssueRecords as IssueRecords,
@@ -1462,6 +1463,56 @@ def test_close_save_intent_is_idempotent_and_refuses_without_open_intent(
         )
 
 
+def test_record_mutation_apis_reject_invalid_and_conflicting_rows(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipts.jsonl"
+    with pytest.raises(ValueError, match="closure outcome"):
+        close_save_intent(
+            path,
+            "intent-1",
+            outcome="unknown",
+            reason="Reason.",
+            closed_at=NOW,
+        )
+    with pytest.raises(ValueError, match="reason is required"):
+        close_save_intent(
+            path,
+            "intent-1",
+            outcome="abandoned",
+            reason=" ",
+            closed_at=NOW,
+        )
+    with pytest.raises(ValueError, match="must be pending"):
+        append_send_attempt(path, _pending_attempt(status="sent"))
+    _write_jsonl(path, [_pending_attempt()])
+    with pytest.raises(ValueError, match="already bound"):
+        append_send_attempt(
+            path,
+            _pending_attempt(distribution="other@example.test"),
+        )
+    with pytest.raises(ValueError, match="NO PENDING SEND"):
+        resolve_send_attempt(
+            path,
+            "missing",
+            status="sent",
+            resolved_at=NOW,
+        )
+    resolve_send_attempt(
+        path,
+        "attempt-1",
+        status="sent",
+        resolved_at=NOW,
+    )
+    with pytest.raises(ValueError, match="resolved differently"):
+        resolve_send_attempt(
+            path,
+            "attempt-1",
+            status="failed",
+            resolved_at=NOW,
+        )
+
+
 def test_append_and_resolve_send_attempt_are_idempotent_and_refuse_unknown(
     tmp_path: Path,
 ) -> None:
@@ -1764,6 +1815,53 @@ def test_write_release_tombstone_is_v3_and_idempotent(tmp_path: Path) -> None:
     assert tombstone["schema_version"] == "3.0"
 
 
+def test_write_release_tombstone_refuses_blank_and_conflicting_withdrawal(
+    tmp_path: Path,
+) -> None:
+    revision = tmp_path / "arev_1"
+    revision.mkdir()
+    (revision / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "archive_digest": SHA,
+                "binding": {"pin_epoch": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="reason is required"):
+        write_release_tombstone(
+            revision,
+            reason=" ",
+            withdrawn_at=NOW,
+            recorded={},
+        )
+    write_release_tombstone(
+        revision,
+        reason="Correction.",
+        withdrawn_at=NOW,
+        recorded={"principal": "acme\\ved"},
+    )
+    with pytest.raises(ValueError, match="already withdrawn"):
+        write_release_tombstone(
+            revision,
+            reason="Different reason.",
+            withdrawn_at=NOW,
+            recorded={"principal": "acme\\ved"},
+        )
+    with pytest.raises(ValueError, match="UTC offset"):
+        naive_path = tmp_path / "naive.jsonl"
+        _write_jsonl(naive_path, [_intent()])
+        close_save_intent(
+            naive_path,
+            "intent-1",
+            outcome="closed",
+            reason="",
+            closed_at=datetime(2026, 12, 12, 12),
+        )
+
+
 def test_withdraw_handler_gates_latest_release_and_writes_v3_tombstone(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1902,3 +2000,682 @@ def test_every_state_changing_handler_evaluates_lifecycle(
     )
 
     assert calls == ["evaluate"] * 5
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    (
+        ("ready", "ready"),
+        ({"state": "ready"}, "ready"),
+        ({"position": "planned"}, "planned"),
+        ({"phase": "sent"}, "sent"),
+        ({"other": 1}, "present"),
+        (None, "present"),
+    ),
+)
+def test_status_trail_state_and_lifecycle_rows(
+    value: object,
+    expected: str,
+) -> None:
+    assert magazine_status._trail_state(value) == expected
+    rows = magazine_status._lifecycle_trail(
+        {"release": value, "items": {"itm-one": "replied"}}
+    )
+    assert rows[0].state == expected
+    assert rows[1].item_id == "itm-one"
+
+
+def test_status_action_and_json_contracts_cover_complete_and_pending() -> None:
+    action = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="ved",
+        kind="handoff",
+        inputs={"read_id": "read-1"},
+        handoff={"type": "run_script", "artifact": "save.js", "expect": "download"},
+        why="Run save.",
+    )
+    pending = magazine_status.IssueStatus(
+        "acme",
+        "wins",
+        1,
+        (),
+        {"release": "save_issued"},
+        ("SAVE NOT READY: open",),
+        action,
+    )
+    complete = magazine_status.IssueStatus(
+        "acme",
+        "wins",
+        1,
+        (),
+        {"release": "measured"},
+    )
+
+    pending_action = magazine_status.next_action(pending)
+    assert pending_action.handoff == action.handoff
+    pending_json = magazine_status.status_json(pending, {"console": 4})
+    assert pending_json["ved_minutes"] == {"console": 4}
+    assert pending_json["next"]["inputs"] == {"read_id": "read-1"}
+    complete_action = magazine_status.next_action(complete)
+    assert complete_action.argv[1] == "doctor"
+    assert magazine_status.status_json(complete)["next"]["argv"] == list(
+        complete_action.argv
+    )
+
+
+def test_status_record_trail_covers_current_stale_and_missing_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = SimpleNamespace(
+        id="itm-one",
+        revision=1,
+    )
+    resolved = SimpleNamespace(
+        item=item,
+        placement=object(),
+    )
+    monkeypatch.setattr(magazine_status, "packet_digest", lambda *_args: SHA)
+    records = IssueRecords(
+        plan={"intake": "list"},
+        packets=(
+            {
+                "packet_id": "packet-1",
+                "item_id": "itm-one",
+                "item_revision": 1,
+                "digest": SHA,
+                "code": "A1-a1b2c3",
+            },
+        ),
+        replies=(
+            _reply(sender_not_owner=True),
+        ),
+        approvals=(
+            {
+                "approval_id": "approval-1",
+                "item_id": "itm-one",
+                "item_revision": 1,
+                "digest": SHA,
+                "reply_id": "reply-1",
+            },
+        ),
+        receipts=(
+            _observation("pin"),
+            _intent(),
+            _draft(),
+            {"record_type": "qa", "result": "skipped"},
+            _observation("check"),
+            _observation("publish"),
+            _pending_attempt(),
+        ),
+        releases=(_release(),),
+        metrics=({"views": 1},),
+    )
+
+    rows = magazine_status._record_trail(records, (resolved,))
+    by_step = {row.step: row for row in rows}
+    assert by_step["packet_code"].state == "A1-a1b2c3"
+    assert "(sender mismatch)" in by_step["reply"].detail
+    assert by_step["approval"].state == "approved"
+    assert by_step["intake_binding"].state == "bound"
+    assert by_step["metrics"].state == "recorded"
+
+    stale = replace(records, replies=(), approvals=())
+    stale_rows = magazine_status._record_trail(stale, (resolved,))
+    assert {row.step: row.state for row in stale_rows}["reply"] == "missing"
+
+
+def test_issue_status_uses_single_lifecycle_derivation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    resolved = SimpleNamespace(items=())
+    records = IssueRecords()
+    derived = magazine_lifecycle.lifecycle.Lifecycle(
+        {"release": "none"},
+        ("blocked",),
+        magazine_lifecycle.lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=("vertex", "magazine", "read"),
+            why="Read.",
+        ),
+    )
+    config = SimpleNamespace(program_id="acme")
+    monkeypatch.setattr(magazine_status, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_status, "load_plan", lambda *_args: object()
+    )
+    monkeypatch.setattr(
+        magazine_status, "resolve_issue", lambda *_args: resolved
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle_records, "load_issue",
+        lambda *_args: records,
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle, "evaluate",
+        lambda *_args: derived,
+    )
+
+    result = magazine_status.issue_status(
+        program_root=tmp_path,
+        edition_id="wins",
+        issue=1,
+        now=NOW,
+    )
+
+    assert result.position == {"release": "none"}
+    assert result.blockers == ("blocked",)
+    assert result.lifecycle_next is derived.next
+    assert any(row.step == "blocker" for row in result.trail)
+
+
+@pytest.mark.parametrize(
+    ("intake", "issue", "json_output"),
+    (
+        (True, None, True),
+        (True, None, False),
+        (False, 1, True),
+        (False, 1, False),
+    ),
+)
+def test_status_command_covers_intake_issue_and_text_json_branches(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    intake: bool,
+    issue: int | None,
+    json_output: bool,
+) -> None:
+    config = SimpleNamespace(program_id="acme")
+    action = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=("vertex", "magazine", "read"),
+        why="Read.",
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "resolve_program_root",
+        lambda *_args: tmp_path,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: config,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle.lifecycle_records, "load_edition",
+        lambda *_args: EditionRecords(),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle.lifecycle, "evaluate_edition",
+        lambda *_args: magazine_lifecycle.lifecycle.EditionLifecycle(
+            {"intake": "none"}, next=action
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "issue_status",
+        lambda **_kwargs: magazine_status.IssueStatus(
+            "acme", "wins", 1,
+            (magazine_status.StatusTrail("itm-one", "reply", "yes", "Yes."),),
+            {"release": "none"},
+            (),
+            action,
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "next_action",
+        lambda _status: magazine_status.NextAction(
+            "vertex magazine read",
+            "Read.",
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "status_json",
+        lambda _status: {"position": {}, "next": {}},
+    )
+
+    magazine_lifecycle.status_command(
+        " acme ",
+        " wins ",
+        issue=issue,
+        intake=intake,
+        json_output=json_output,
+    )
+
+    assert capsys.readouterr().out
+
+
+def test_status_command_rejects_ambiguous_selector_and_uses_environment_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(typer.BadParameter):
+        magazine_lifecycle.status_command(
+            "acme", "wins", issue=1, intake=True
+        )
+    monkeypatch.setenv("VERTEX_PROGRAMS_ROOT", str(tmp_path))
+    roots: list[Path] = []
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "resolve_program_root",
+        lambda root, _program: roots.append(root) or tmp_path,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(program_id="acme"),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "issue_status",
+        lambda **_kwargs: magazine_status.IssueStatus(
+            "acme", "wins", 1, ()
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "next_action",
+        lambda _status: magazine_status.NextAction("vertex doctor", "Done."),
+    )
+    magazine_lifecycle.status_command("acme", "wins", issue=1)
+    assert roots == [tmp_path]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    ((1, 1), (0, 0), (-1, 0), (True, 0), ("1", 0), (None, 0)),
+)
+def test_lifecycle_handler_positive_int_helper(
+    value: object,
+    expected: int,
+) -> None:
+    assert magazine_lifecycle._positive_int(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    (
+        (None, None),
+        ("invalid", None),
+        ("2026-12-12T12:00:00", None),
+        ("2026-12-12T12:00:00Z", NOW),
+    ),
+)
+def test_lifecycle_handler_timestamp_helper(
+    value: object,
+    expected: datetime | None,
+) -> None:
+    assert magazine_lifecycle._timestamp(value) == expected
+
+
+def test_lifecycle_handler_payload_helpers_cover_none_and_filtering() -> None:
+    no_action = magazine_lifecycle._next_payload(None)
+    assert no_action["argv"] == []
+    assert magazine_lifecycle._next_label(
+        {"argv": "not-a-list", "why": "Fallback."}
+    ) == "none - Fallback."
+    receipts = (
+        object(),
+        {"record_type": "intent", "intent_id": "intent-1", "outcome": "open"},
+        {
+            "record_type": "send_attempt",
+            "attempt_id": "attempt-1",
+            "status": "pending",
+        },
+        {
+            "record_type": "observation",
+            "kind": "publish",
+            "pin_epoch": 1,
+            "result": "match",
+            "read_id": "read-1",
+        },
+    )
+    assert magazine_lifecycle._open_intent(receipts)["intent_id"] == "intent-1"  # type: ignore[index]
+    assert magazine_lifecycle._pending_send(receipts)["attempt_id"] == "attempt-1"  # type: ignore[index]
+    assert magazine_lifecycle._latest_publish(receipts, 1)["read_id"] == "read-1"  # type: ignore[index]
+    assert magazine_lifecycle._latest_release(
+        (object(), {"arev": True}, {"arev": 2})
+    ) == {"arev": 2}
+
+
+def test_lifecycle_handler_tty_exact_and_operator_helpers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(typer.BadParameter, match="interactive terminal"):
+        magazine_lifecycle._require_tty(lambda: False, "send")
+    magazine_lifecycle._require_exact(lambda _question: "yes", "Confirm", "yes")
+    with pytest.raises(ValueError, match="did not match"):
+        magazine_lifecycle._require_exact(lambda _question: "no", "Confirm", "yes")
+    identity = SimpleNamespace(
+        actor="ved",
+        principal="acme\\ved",
+        machine="host",
+        session="session",
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "capture_operator_identity",
+        lambda *_args, **_kwargs: identity,
+    )
+    assert magazine_lifecycle._operator("withdraw")["principal"] == "acme\\ved"
+    assert magazine_lifecycle._wire_time(NOW) == "2026-12-12T12:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("stage", "abandon", "reason", "is_tty", "match"),
+    (
+        ("save", True, "Lost.", True, "cannot be combined"),
+        (None, True, " ", True, "reason is required"),
+        (None, False, None, False, "interactive terminal"),
+        (None, False, None, True, "Specify --stage"),
+    ),
+)
+def test_approve_handler_usage_refusals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str | None,
+    abandon: bool,
+    reason: str | None,
+    is_tty: bool,
+    match: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, _ = _handler_root(tmp_path)
+    with pytest.raises((ValueError, typer.BadParameter), match=match):
+        magazine_lifecycle.approve_command(
+            "acme",
+            "wins",
+            1,
+            stage=stage,  # type: ignore[arg-type]
+            abandon_save=abandon,
+            reason=reason,
+            programs_root=programs_root,
+            is_tty=lambda: is_tty,
+            prompt=lambda _question: "yes",
+            now=lambda: NOW,
+        )
+
+
+@pytest.mark.parametrize(
+    ("stage", "position", "blockers", "match"),
+    (
+        (
+            "save",
+            {"content": "authoring", "page": "pinned", "release": "none"},
+            (),
+            "SAVE NOT READY",
+        ),
+        (
+            "release",
+            {"release": "none"},
+            ("RELEASE NOT READY: no draft",),
+            "RELEASE NOT READY",
+        ),
+    ),
+)
+def test_approve_handler_refuses_derived_preconditions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    position: dict[str, object],
+    blockers: tuple[str, ...],
+    match: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, _ = _handler_root(tmp_path)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_derive_issue",
+        lambda *_args: (
+            IssueRecords(plan={"slots": {"featured": ("itm-one",)}}),
+            SimpleNamespace(),
+            magazine_lifecycle.lifecycle.Lifecycle(position, blockers),
+        ),
+    )
+    with pytest.raises(ValueError, match=match):
+        magazine_lifecycle.approve_command(
+            "acme",
+            "wins",
+            1,
+            stage=stage,  # type: ignore[arg-type]
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            now=lambda: NOW,
+        )
+
+
+def test_approve_handler_delegates_save_and_release(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.magazine import approval
+
+    _handler_config(monkeypatch)
+    programs_root, _ = _handler_root(tmp_path)
+    states = iter(
+        (
+            magazine_lifecycle.lifecycle.Lifecycle(
+                {
+                    "content": "replied",
+                    "page": "pinned",
+                    "release": "none",
+                }
+            ),
+            magazine_lifecycle.lifecycle.Lifecycle(
+                {"release": "draft_verified"}
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_derive_issue",
+        lambda *_args: (
+            IssueRecords(),
+            SimpleNamespace(),
+            next(states),
+        ),
+    )
+    monkeypatch.setattr(
+        approval,
+        "approve_save",
+        lambda *_args, **_kwargs: {"stage": "save"},
+    )
+    monkeypatch.setattr(
+        approval,
+        "approve_release",
+        lambda *_args, **_kwargs: {"stage": "release"},
+    )
+    assert magazine_lifecycle.approve_command(
+        "acme", "wins", 1, stage="save",
+        programs_root=programs_root, is_tty=lambda: True,
+    ) == {"stage": "save"}
+    assert magazine_lifecycle.approve_command(
+        "acme", "wins", 1, stage="release",
+        programs_root=programs_root, is_tty=lambda: True,
+    ) == {"stage": "release"}
+
+
+def test_send_handler_refuses_missing_release_binding_publish_and_audience(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, _ = _handler_root(tmp_path)
+    cases = (
+        (IssueRecords(), "no active release"),
+        (IssueRecords(releases=(_release(binding={"pin_epoch": 0}),)), "pin_epoch"),
+        (
+            IssueRecords(
+                releases=(_release(),),
+                receipts=(),
+            ),
+            "matching publish",
+        ),
+    )
+    for loaded, match in cases:
+        monkeypatch.setattr(
+            magazine_lifecycle,
+            "_derive_issue",
+            lambda *_args, loaded=loaded: (
+                loaded,
+                SimpleNamespace(audiences=()),
+                magazine_lifecycle.lifecycle.Lifecycle(
+                    {"release": "published"}
+                ),
+            ),
+        )
+        with pytest.raises(ValueError, match=match):
+            magazine_lifecycle.send_command(
+                "acme", "wins", 1,
+                programs_root=programs_root,
+                is_tty=lambda: True,
+                now=lambda: NOW,
+            )
+
+
+def test_send_handler_detects_input_changes_and_unknown_fresh_outcome(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, _ = _handler_root(tmp_path)
+    loaded = IssueRecords(
+        releases=(_release(binding={"pin_epoch": 1, "audience_id": "readers"}),),
+        receipts=(
+            _observation("pin"),
+            _observation("check"),
+            _observation(
+                "publish",
+                read_id="read-publish",
+                observed_at="2026-12-12T11:00:00Z",
+            ),
+        ),
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_derive_issue",
+        lambda *_args: (
+            loaded,
+            config,
+            magazine_lifecycle.lifecycle.Lifecycle(
+                {"release": "published"}
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle.lifecycle_records,
+        "load_issue",
+        lambda *_args: IssueRecords(),
+    )
+    with pytest.raises(ValueError, match="INPUTS CHANGED"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda question: (
+                "1" if "Type issue number" in question else "yes"
+            ),
+            now=lambda: NOW,
+        )
+
+
+def test_withdraw_handler_refuses_derived_state_and_input_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, _ = _handler_root(tmp_path)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_derive_issue",
+        lambda *_args: (
+            IssueRecords(),
+            SimpleNamespace(),
+            magazine_lifecycle.lifecycle.Lifecycle(
+                {"release": "none", "side": "active"},
+                ("no release",),
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="NOTHING TO WITHDRAW"):
+        magazine_lifecycle.withdraw_command(
+            "acme", "wins", 1, 1, "Correction.",
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: "yes",
+            now=lambda: NOW,
+        )
+
+
+@pytest.mark.parametrize(
+    ("position", "extra", "expected_route"),
+    (
+        ({"side": "withdrawn", "page": "pinned", "release": "none"}, {}, None),
+        (
+            {"side": "active", "page": "pinned", "release": "draft_failed"},
+            {},
+            None,
+        ),
+        (
+            {"side": "active", "page": "pinned", "release": "ready_to_publish"},
+            {},
+            None,
+        ),
+        (
+            {"side": "active", "page": "pinned", "release": "published"},
+            {},
+            "send",
+        ),
+        (
+            {"side": "active", "page": "pinned", "release": "sent"},
+            {},
+            "read",
+        ),
+    ),
+)
+def test_lifecycle_next_covers_late_handoff_and_terminal_positions(
+    position: dict[str, object],
+    extra: dict[str, object],
+    expected_route: str | None,
+) -> None:
+    action = magazine_lifecycle.lifecycle._next_issue_action(
+        records=IssueRecords(),
+        config=_config(),
+        position=position,
+        selected={"itm-one": _item()},
+        open_intents=(),
+        old_intents=(),
+        abandoned=False,
+        pending_attempt=None,
+        latest_release=None,
+        content="replied",
+        blockers=(),
+        check=None,
+        publish=None,
+        publish_stale=False,
+    )
+    assert action is not None
+    if expected_route is None:
+        assert action.kind == "handoff"
+    else:
+        assert expected_route in action.argv
+
+
+def test_lifecycle_private_record_compatibility_helpers() -> None:
+    records = IssueRecords()
+    assert magazine_lifecycle.lifecycle._issue_plan(records) == {}
+    assert magazine_lifecycle.lifecycle._issue_reads(records) == ()
+    assert magazine_lifecycle.lifecycle._issue_packets(records) == ()
+    replacement = SimpleNamespace(plan=[], reads=[], packets=[])
+    assert magazine_lifecycle.lifecycle._issue_plan(replacement) == {}  # type: ignore[arg-type]
+    assert magazine_lifecycle.lifecycle._issue_reads(replacement) == ()  # type: ignore[arg-type]
+    assert magazine_lifecycle.lifecycle._issue_packets(replacement) == ()  # type: ignore[arg-type]

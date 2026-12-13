@@ -11,6 +11,7 @@ import sys
 
 import pytest
 
+from src.commands.doctor_checks import magazine_checks
 from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
 from src.commands.magazine_lifecycle import status_command
 from src.core.magazine import lifecycle, records, status
@@ -26,8 +27,9 @@ from src.core.magazine.cards import (
     send_card,
     view_draft_card,
 )
+from src.core.magazine.digest import packet_digest
 from src.core.magazine.lifecycle import Lifecycle, LifecycleNext
-from src.core.magazine.paths import resolve_ingress_file
+from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.magazine.status import issue_status, next_action, status_json
 from src.core.privacy_matrix import RetentionClass, SIDECAR_RETENTION
 from src.core.privacy_purge import run_purge
@@ -305,6 +307,127 @@ def test_doctor_fails_each_strict_615_configuration_error(
     assert "identifier format" in detail
 
 
+def test_doctor_setup_rejects_incomplete_intake_config(
+    tmp_path: Path,
+) -> None:
+    program_root = _program_root(tmp_path)
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "plan.yaml"
+    )
+    plan_path.write_text(
+        plan_path.read_text(encoding="utf-8") + "intake: list\n",
+        encoding="utf-8",
+    )
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=tmp_path / "programs",
+        editions_root=tmp_path / "editions",
+        now=NOW,
+    )
+
+    assert _check(report, "Magazine Setup").status == "fail"
+    assert "intake is enabled with incomplete configuration" in (
+        _check(report, "Magazine Setup").detail
+    )
+
+
+def test_doctor_v3_attestation_check_covers_stale_and_missing_bindings(
+    tmp_path: Path,
+) -> None:
+    program_root = _program_root(tmp_path)
+    edition = load_edition(program_root, "acme_wins")
+    plan = load_plan(program_root, "acme_wins", 1)
+    resolved_issue = resolve_issue(program_root, edition, plan)
+    item = resolved_issue.items[0]
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    wrapped = magazine_checks._ResolvedMagazineIssue(
+        replace(resolved_issue, items=(item,)),
+        issue_root,
+    )
+    digest = packet_digest(item, item.placement)
+    packets = issue_root / "packets.jsonl"
+    replies = issue_root / "replies.jsonl"
+    excerpts = issue_root / "reply_excerpts.jsonl"
+    approvals = issue_root / "approvals.jsonl"
+
+    packet = {
+        "schema_version": "3.0",
+        "packet_id": "packet-1",
+        "item_id": item.item.id,
+        "item_revision": item.item.revision,
+        "digest": "b" * 64,
+    }
+    packets.write_text(json.dumps(packet) + "\n", encoding="utf-8")
+    assert "packet is stale" in magazine_checks._attestation_check(
+        (wrapped,)
+    ).detail
+
+    packet["digest"] = digest
+    packets.write_text(json.dumps(packet) + "\n", encoding="utf-8")
+    assert "current yes reply is missing" in magazine_checks._attestation_check(
+        (wrapped,)
+    ).detail
+
+    reply = {
+        "schema_version": "3.0",
+        "reply_id": "reply-1",
+        "packet_id": "packet-1",
+        "item_id": item.item.id,
+        "item_revision": item.item.revision,
+        "digest": digest,
+        "verdict": "yes",
+    }
+    replies.write_text(json.dumps(reply) + "\n", encoding="utf-8")
+    assert "reply excerpt is missing" in magazine_checks._attestation_check(
+        (wrapped,)
+    ).detail
+
+    excerpts.write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "reply_id": "reply-1",
+                "text": "Approved.",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert "approval is missing" in magazine_checks._attestation_check(
+        (wrapped,)
+    ).detail
+
+    approvals.write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "approval_id": "approval-1",
+                "reply_id": "reply-1",
+                "item_id": item.item.id,
+                "item_revision": item.item.revision,
+                "digest": digest,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert magazine_checks._attestation_check((wrapped,)).status == "ok"
+
+
 def test_doctor_rejects_person_email_as_distribution_list(
     tmp_path: Path,
 ) -> None:
@@ -450,6 +573,53 @@ def test_magazine_purge_uses_send_or_creation_and_is_idempotent(
     assert repeated.total_rows_purged == 0
 
 
+def test_purge_covers_intake_scripts_plans_summaries_and_malformed_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    list_root = (
+        tmp_path
+        / "acme"
+        / "magazine"
+        / "intake"
+        / "list-1"
+    )
+    script = list_root / "scripts" / "intake-status-intent-1.js"
+    plan = list_root / "reads" / "read-1" / "plan.json"
+    summary = list_root / "reads" / "read-1" / "summary.json"
+    wrapper = list_root / "reads" / "read-1" / "read_guest.js"
+    for path in (script, plan, summary, wrapper):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("content", encoding="utf-8")
+    (list_root / "receipts.jsonl").write_text(
+        "\nnot-json\n"
+        + json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-1",
+                "outcome": "closed",
+            }
+        )
+        + "\n[]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "src.core.privacy_purge._file_birth_time",
+        lambda _path: NOW - timedelta(days=101),
+    )
+
+    report = run_purge(
+        "acme",
+        programs_root=tmp_path,
+        now=NOW,
+        apply=True,
+    )
+
+    assert report.total_rows_purged == 4
+    assert not any(path.exists() for path in (script, plan, summary, wrapper))
+
+
 def test_purge_keeps_excerpts_when_latest_epoch_has_no_completed_draft(
     tmp_path: Path,
 ) -> None:
@@ -562,40 +732,6 @@ def test_purge_rejects_program_escape_and_junction_before_deletion(
     assert artifact.read_text(encoding="utf-8") == "keep"
 
 
-def test_ingress_accepts_boundary_size_and_rejects_junction(
-    tmp_path: Path,
-) -> None:
-    allowed = tmp_path / "downloads"
-    outside = tmp_path / "outside"
-    allowed.mkdir()
-    outside.mkdir()
-    source = allowed / "read.json"
-    source.write_text("{}", encoding="utf-8")
-
-    assert resolve_ingress_file(
-        source,
-        allowed_root=allowed,
-        maximum_bytes=2,
-    ) == source.resolve()
-    source.write_text("[]", encoding="utf-8")
-    with pytest.raises(ValueError, match="object"):
-        resolve_ingress_file(source, allowed_root=allowed, maximum_bytes=2)
-
-    link = allowed / "outside"
-    try:
-        os.symlink(outside, link, target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("Directory symlinks are unavailable on this host.")
-    escaped = outside / "read.json"
-    escaped.write_text("{}", encoding="utf-8")
-    with pytest.raises(ValueError, match="outside|escapes"):
-        resolve_ingress_file(
-            link / "read.json",
-            allowed_root=allowed,
-            maximum_bytes=2,
-        )
-
-
 def test_cards_are_exact_shape_and_name_only_issued_file() -> None:
     card = run_save_script_card(
         issued_file="scripts/save-intent-1.js",
@@ -619,6 +755,35 @@ def test_cards_are_exact_shape_and_name_only_issued_file() -> None:
     )
     assert isinstance(recovery, VedCard)
     assert "delete the page" in render_card(recovery).casefold()
+
+
+@pytest.mark.parametrize(
+    ("steps", "failures", "message"),
+    (
+        ((), (("failure", "fix"),), "one to four steps"),
+        (tuple(f"s{i}" for i in range(5)), (("failure", "fix"),), "one to four steps"),
+        (("step",), (), "one to three failures"),
+        (("step",), tuple(("failure", "fix") for _ in range(4)), "one to three failures"),
+    ),
+)
+def test_cards_reject_invalid_shape(
+    steps: tuple[str, ...],
+    failures: tuple[tuple[str, str], ...],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        VedCard("Action", steps, "Expect", "Then", failures)
+
+
+@pytest.mark.parametrize("issued_file", (None, "", "templates/save.js"))
+def test_card_issued_file_validation_rejects_missing_or_template_paths(
+    issued_file: str | None,
+) -> None:
+    with pytest.raises(ValueError, match="required|issued file"):
+        run_save_script_card(
+            issued_file=issued_file,
+            page_url="https://acme.invalid/page",
+        )
 
 
 @pytest.mark.parametrize(
@@ -868,3 +1033,263 @@ def test_doctor_scans_nested_records_and_archive_manifests(
     assert check.status == "fail"
     for path in paths:
         assert str(path.relative_to(program_root)) in check.detail
+
+
+def test_doctor_v3_archive_validation_accepts_valid_and_reports_invalid(
+    tmp_path: Path,
+) -> None:
+    program_root = _program_root(tmp_path)
+    archive_root = (
+        program_root
+        / "magazine"
+        / "archive"
+        / "acme_wins"
+        / "issue_001"
+    )
+    revision = archive_root / "arev_1"
+    revision.mkdir(parents=True)
+    manifest = revision / "manifest.json"
+    valid = {
+        "schema_version": "3.0",
+        "archive_digest": "a" * 64,
+        "binding": {"pin_epoch": 1},
+        "publisher_approval": {
+            "recorded": {"asserted_at": (NOW - timedelta(days=1)).isoformat()}
+        },
+    }
+    manifest.write_text(json.dumps(valid), encoding="utf-8")
+
+    check, releases = magazine_checks._archive_check(program_root)
+    assert check.status == "ok"
+    assert releases[0].confirmed_at is not None
+
+    valid["binding"]["pin_epoch"] = True
+    manifest.write_text(json.dumps(valid), encoding="utf-8")
+    invalid, invalid_releases = magazine_checks._archive_check(program_root)
+    assert invalid.status == "fail"
+    assert "v3 archive manifest is invalid" in invalid.detail
+    assert invalid_releases == ()
+
+
+def test_doctor_v3_delivery_checks_publish_send_and_metric_states(
+    tmp_path: Path,
+) -> None:
+    program_root = _program_root(tmp_path)
+    issues, errors = magazine_checks._resolve_issues(program_root)
+    assert not errors
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    old_publish = NOW - timedelta(days=40)
+    (issue_root / "receipts.jsonl").write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in (
+                {
+                    "schema_version": "3.0",
+                    "record_type": "observation",
+                    "kind": "publish",
+                    "read_id": "publish-1",
+                    "pin_epoch": 2,
+                    "result": "match",
+                    "reasons": [],
+                    "observed_at": old_publish.isoformat(),
+                },
+                {
+                    "schema_version": "3.0",
+                    "record_type": "send_attempt",
+                    "attempt_id": "send-1",
+                    "kind": "issue",
+                    "arev": 1,
+                    "observation_id": "publish-1",
+                    "distribution": "audience@example.invalid",
+                    "status": "failed",
+                    "resolved_at": (old_publish + timedelta(hours=1)).isoformat(),
+                },
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    release = magazine_checks._VerifiedRelease(
+        "acme_wins",
+        1,
+        1,
+        "a" * 64,
+        {"pin_epoch": 2},
+        NOW - timedelta(days=41),
+    )
+
+    publish, send, metrics = magazine_checks._delivery_checks(
+        program_root,
+        issues,
+        (release,),
+        NOW,
+    )
+    assert publish.status == "ok"
+    assert send.status == "warn"
+    assert metrics.status == "warn"
+
+    (issue_root / "receipts.jsonl").write_text("", encoding="utf-8")
+    publish, send, metrics = magazine_checks._delivery_checks(
+        program_root,
+        issues,
+        (release,),
+        NOW,
+    )
+    assert publish.status == "warn"
+    assert send.status == "ok"
+    assert metrics.status == "ok"
+
+
+def test_doctor_v3_intent_states_cover_invalid_open_and_parse_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program_root(tmp_path)
+    issues, errors = magazine_checks._resolve_issues(program_root)
+    assert not errors
+    issue_root = issues[0].root
+    (issue_root / "receipts.jsonl").write_text(
+        json.dumps({"schema_version": "3.0"}) + "\n",
+        encoding="utf-8",
+    )
+    loaded = records.LoadedIssueRecords(
+        receipts=(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-invalid",
+                "outcome": "broken",
+            },
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-parse",
+                "outcome": "open",
+                "expires_at": "not-a-date",
+            },
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-expired",
+                "outcome": "open",
+                "expires_at": (NOW - timedelta(minutes=1)).isoformat(),
+            },
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-closed",
+                "outcome": "closed",
+            },
+        )
+    )
+    monkeypatch.setattr(magazine_checks.lifecycle_records, "load_issue", lambda *_: loaded)
+
+    check = magazine_checks._intent_check(program_root, issues, NOW)
+    assert check.status == "fail"
+    assert "invalid intent state" in check.detail
+    assert "not-a-date" in check.detail
+
+
+def test_doctor_retention_covers_intake_scripts_reads_and_closed_issue_scripts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program_root(tmp_path)
+    issues, errors = magazine_checks._resolve_issues(program_root)
+    assert not errors
+    issue_root = issues[0].root
+    (issue_root / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-1",
+                "outcome": "closed",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    issue_script = issue_root / "scripts" / "save-intent-1.js"
+    issue_script.parent.mkdir()
+    issue_script.write_text("issued", encoding="utf-8")
+    list_root = program_root / "magazine" / "intake" / "list-1"
+    intake_script = list_root / "scripts" / "intake-intent-2.js"
+    intake_read = list_root / "reads" / "read-1" / "summary.json"
+    for path in (intake_script, intake_read):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+    (list_root / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "intent",
+                "intent_id": "intent-2",
+                "outcome": "abandoned",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        magazine_checks,
+        "_birth_time",
+        lambda _path: NOW - timedelta(days=91),
+    )
+
+    check = magazine_checks._retention_check(program_root, issues, NOW)
+
+    assert check.status == "warn"
+    assert "save-intent-1.js" in check.detail
+    assert "intake-intent-2.js" in check.detail
+    assert "summary.json" in check.detail
+
+
+def test_doctor_record_and_time_helpers_cover_malformed_inputs(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing.jsonl"
+    assert magazine_checks._jsonl_rows(missing) == ()
+    mixed = tmp_path / "mixed.jsonl"
+    mixed.write_text("\nnot-json\n[]\n{}\n", encoding="utf-8")
+    assert magazine_checks._jsonl_rows(mixed) == ({},)
+
+    malformed_send = tmp_path / "receipts.jsonl"
+    malformed_send.write_text(
+        json.dumps(
+            {
+                "record_type": "send_attempt",
+                "status": "sent",
+                "resolved_at": "bad",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert magazine_checks._latest_send_time(malformed_send) is None
+    assert magazine_checks._current_draft_matched(malformed_send) is False
+
+    legacy_legacy = tmp_path / "acme"
+    issue_root = (
+        legacy_legacy
+        / "magazine"
+        / "editions"
+        / "wins"
+        / "issues"
+        / "issue_001"
+    )
+    issue_root.mkdir(parents=True)
+    (issue_root / "receipts.jsonl").write_text(
+        "\nnot-json\n[]\n",
+        encoding="utf-8",
+    )
+    check = magazine_checks._records_check(legacy_legacy)
+    assert check.status == "fail"
+    assert "malformed record" in check.detail
