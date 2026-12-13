@@ -317,15 +317,44 @@ def evaluate_edition(
     else:
         status_result = _latest(
             records.receipts,
-            lambda row: row.get("record_type") == "observation"
-            and row.get("kind") == "intake-status"
-            and row.get("result") == "match",
+            lambda row: (
+                row.get("record_type") == "observation"
+                and row.get("kind") == "intake-status"
+                and row.get("result") == "match"
+            )
+            or row.get("record_type") == "intake_status_result",
         )
         position = "status_written" if status_result is not None else "vetted"
-        next_action = (
-            None
-            if status_result is not None
-            else LifecycleNext(
+        open_status_intent = _latest(
+            records.receipts,
+            lambda row: row.get("record_type") == "intent"
+            and row.get("operation") == "intake_status"
+            and row.get("outcome") == "open",
+        )
+        if status_result is not None:
+            next_action = None
+        elif open_status_intent is not None:
+            intent_id = str(open_status_intent.get("intent_id", ""))
+            next_action = LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=(
+                    "vertex", "magazine", "intake", "import",
+                    "--program", _config_value(config, "program_id"),
+                    "--edition", _config_value(config, "edition_id"),
+                    "--status-result",
+                    "--intent", intent_id,
+                ),
+                inputs={
+                    "intent_id": (
+                        "issued intake status intent "
+                        "(recorded in the edition receipts)"
+                    )
+                },
+                why="Import the issued intake status result before metrics.",
+            )
+        else:
+            next_action = LifecycleNext(
                 actor="ved",
                 kind="handoff",
                 handoff={
@@ -335,7 +364,6 @@ def evaluate_edition(
                 },
                 why="Run the issued intake status script.",
             )
-        )
     return EditionLifecycle({"intake": position}, next=next_action)
 
 
@@ -764,7 +792,7 @@ def _next_issue_action(
             actor="agent", kind="command",
             argv=_issue_command(
                 records, config, ("plan", "new"),
-                ("--date", "<date>"),
+                ("--issue-date", "<date>"),
             ),
             inputs={
                 "date": (
@@ -779,9 +807,12 @@ def _next_issue_action(
             actor="agent", kind="command",
             argv=_issue_command(
                 records, config, ("plan", "place"),
-                ("--item", "<item>"),
+                ("--item", "<item>", "--section", "<section>"),
             ),
-            inputs={"item": "item ID and section"},
+            inputs={
+                "item": "item ID selected for the issue",
+                "section": "target section selected from the edition",
+            },
             why="Place an item in the planned issue.",
         )
     if content in {"authoring", "packets_out"}:
@@ -837,11 +868,23 @@ def _next_issue_action(
     if position["release"] == "draft_verified":
         qa = any(row.get("record_type") == "qa" for row in records.receipts)
         route = ("approve",) if qa else ("qa",)
-        options = ("--stage", "release") if qa else ("--result", "<result>")
+        options = (
+            ("--stage", "release")
+            if qa
+            else (
+                "--result", "<result>",
+                "--code", "<code>",
+                "--note", "<note>",
+            )
+        )
         return LifecycleNext(
             actor="ved" if qa else "agent", kind="command",
             argv=_issue_command(records, config, route, options),
-            inputs={} if qa else {"result": "pass, issues, or skipped"},
+            inputs={} if qa else {
+                "result": "pass, issues, or skipped",
+                "code": "QA code associated with the result",
+                "note": "short QA evidence note",
+            },
             why=(
                 "Approve the verified draft for release."
                 if qa
