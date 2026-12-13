@@ -10,13 +10,16 @@ import pytest
 import yaml
 
 import src.commands.magazine_authoring as authoring
-from src.core.magazine.packets import latest_packet
+from src.core.magazine.packets import _owner_emails, latest_packet
 from src.core.magazine.replies import ReplyRecord, append_reply
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 
 FIXTURE_ROOT = (
     Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "acme"
+)
+PROGRAM_B_FIXTURE_ROOT = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "program_b"
 )
 
 
@@ -39,6 +42,19 @@ def _program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     monkeypatch.setattr(authoring, "PROGRAMS_ROOT", programs_root)
     return program_root
+
+
+def test_program_b_lane_fixture_is_packet_delivery_ready() -> None:
+    edition = load_edition(PROGRAM_B_FIXTURE_ROOT, "program_b_notes")
+
+    assert edition.packet_email["subject"]
+    assert edition.packet_email["from_email"]
+    assert edition.packet_email["intro"]
+    assert edition.packet_email["instructions"]
+    assert edition.packet_email["closing"]
+    assert _owner_emails(PROGRAM_B_FIXTURE_ROOT) == {
+        "person_c": "person-c@example.invalid"
+    }
 
 
 def test_packets_command_calls_generator_and_writes_unsent_owner_drafts(
