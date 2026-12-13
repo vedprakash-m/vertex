@@ -13,12 +13,12 @@ reader registry entry is added in `src/core/state_reader_registry.py`.
 Design notes:
 - We do NOT run test-suite instrumentation in this module — we just own the
   append + read API. A separate script (`scripts/record_flake.py`) consumes
-  pytest's junitxml and calls `record_flake()` for each observed flake.
+  the test runner's junitxml and calls `record_flake()` for each observed flake.
 - The bucket status lifecycle is: `open` -> `quarantined` -> `fixed`. Any
   new occurrence of an already-known test id moves `flake_count` up and
   refreshes `last_seen_at`; the status is mutated explicitly via
   `quarantine_flake()` / `mark_flake_fixed()`.
-- The recorded `owner` is the @pytest.mark.owner value if present, else
+- The recorded `owner` is the owner marker value if present, else
   the first dotted segment of the test path (e.g. `tests/unit` -> `unit`).
 - "Programs" here are an abstraction: in CI, the "program" is the
   CI matrix axis (e.g. `py3.11-ubuntu`, `py3.13-windows`). For local dev
@@ -179,8 +179,8 @@ def quarantine_flake(
 ) -> FlakeBucket:
     """Move a flake bucket to `quarantined` with an owner.
 
-    Quarantined = "known flaky, intentionally skipped via @pytest.mark.skip
-    or marked.xfail in the test file; do NOT block on this in CI." A
+    Quarantined = "known flaky, intentionally skipped via a skip or xfail
+    marker in the test file; do NOT block on this in CI." A
     quarantined flake is a contract: someone has accepted the flakiness
     and promised to fix it on a date.
     """
