@@ -21,7 +21,6 @@ from src.core.magazine.feedback import (
 )
 from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
-
 from src.commands import (
     magazine_authoring,
     magazine_intake,

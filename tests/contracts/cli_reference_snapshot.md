@@ -6080,9 +6080,9 @@ Create or revise an editorial item.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --kind TEXT | text | Yes |  |  |
-| --id TEXT | text | Yes |  |  |
-| --from-intake TEXT | text | No |  |  |
+| --kind [story\|practice\|update] | choice | Yes |  | Item kind. |
+| --id TEXT | text | Yes |  | New item id. |
+| --from-intake TEXT | text | No |  | Optional intake item id. |
 
 #### `vertex magazine item edit`
 

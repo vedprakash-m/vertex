@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -15,6 +16,13 @@ import typer
 from src.core.journal import PROGRAMS_ROOT
 from src.core.operator_identity import capture_operator_identity
 from src.core.magazine import lifecycle, records as lifecycle_records
+from src.core.magazine.cards import (
+    publish_card,
+    render_card,
+    run_intake_status_script_card,
+    run_save_script_card,
+    send_card,
+)
 from src.core.magazine.models import EditionConfig
 from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.status import issue_status, next_action, status_json
@@ -62,6 +70,13 @@ def status_command(
         next_payload = payload["next"]
         assert isinstance(next_payload, dict)
         typer.echo(f"Next: {_next_label(next_payload)}")
+        card = _ved_action_card(
+            next_payload,
+            lifecycle_records.load_edition(program_root, edition_id),
+            config,
+        )
+        if card is not None:
+            typer.echo(card)
         return
 
     assert issue is not None
@@ -94,6 +109,20 @@ def status_command(
         item = f" [{row.item_id}]" if row.item_id is not None else ""
         typer.echo(f"{row.step}{item}: {row.state} - {row.detail}")
     typer.echo(f"Next: {action.command} - {action.reason}")
+    card = _ved_action_card(
+        {
+            "actor": action.actor,
+            "kind": action.kind,
+            "argv": list(action.argv),
+            "inputs": dict(action.inputs),
+            "handoff": action.handoff,
+            "why": action.reason,
+        },
+        lifecycle_records.load_issue(program_root, edition_id, issue),
+        config,
+    )
+    if card is not None:
+        typer.echo(card)
 
 
 def _next_payload(action: lifecycle.LifecycleNext | None) -> dict[str, object]:
@@ -120,6 +149,69 @@ def _next_label(action: dict[str, object]) -> str:
     argv = action.get("argv")
     command = " ".join(argv) if isinstance(argv, list) else "none"
     return f"{command} - {action['why']}"
+
+
+def _ved_action_card(
+    action: dict[str, object],
+    records: object,
+    config: EditionConfig,
+) -> str | None:
+    if action.get("actor") != "ved":
+        return None
+    handoff = action.get("handoff")
+    handoff_type = (
+        str(handoff.get("type"))
+        if isinstance(handoff, Mapping)
+        else None
+    )
+    page_url = _latest_page_url(records, config.sharepoint.site)
+    if handoff_type == "run_script":
+        assert isinstance(handoff, Mapping)
+        artifact = handoff.get("artifact")
+        if not isinstance(artifact, str):
+            return None
+        card = (
+            run_intake_status_script_card(
+                issued_file=artifact,
+                page_url=page_url,
+            )
+            if "intake-status" in artifact
+            else run_save_script_card(
+                issued_file=artifact,
+                page_url=page_url,
+            )
+        )
+        return render_card(card)
+    if handoff_type == "ui_action":
+        return render_card(publish_card(page_url=page_url))
+    argv = action.get("argv")
+    if (
+        action.get("kind") == "command"
+        and isinstance(argv, list)
+        and "send" in argv
+    ):
+        distribution_lists = [
+            audience.distribution_list
+            for audience in config.audiences
+        ]
+        if distribution_lists:
+            return render_card(
+                send_card(distribution_list=", ".join(distribution_lists))
+            )
+    return None
+
+
+def _latest_page_url(records: object, fallback: str) -> str:
+    reads = getattr(records, "reads", ())
+    for read in reversed(tuple(reads)):
+        page = read.get("page") if isinstance(read, Mapping) else None
+        if not isinstance(page, Mapping):
+            continue
+        for name in ("page_url", "url"):
+            value = page.get(name)
+            if isinstance(value, str) and value.strip():
+                return value
+    return fallback
 
 
 def _require_tty(is_tty: Callable[[], bool], action: str) -> None:

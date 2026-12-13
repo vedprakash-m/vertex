@@ -118,8 +118,6 @@ def test_item_new_and_edit_delegate_to_authoring(
             "2",
             "--file",
             str(item_file),
-            "--expect-revision",
-            "2",
         ],
     )
 

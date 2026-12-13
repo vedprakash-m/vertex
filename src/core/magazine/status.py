@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -10,6 +10,7 @@ from typing import Any
 from src.core.exceptions import ConfigError
 from src.core.magazine import lifecycle, records as lifecycle_records
 from src.core.magazine.digest import packet_digest
+from src.core.magazine.reads import ReadPlan, load_read_plan
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -76,31 +77,17 @@ def issue_status(
             raise
         plan = None
     intake_mode = _record_plan(loaded_records).get("intake")
+    edition_list_intake = _edition_list_intake(program_root, edition_id)
     list_intake = intake_mode in {"list", True} or (
-        plan is None and _edition_list_intake(program_root, edition_id)
+        intake_mode not in {"none", "email"} and edition_list_intake
     )
+    intake = None
     if list_intake:
         intake = lifecycle.evaluate_edition(
             lifecycle_records.load_edition(program_root, edition_id),
             edition,
             resolved_now,
         )
-        if intake.next is not None:
-            intake_trail = _lifecycle_trail(intake.position)
-            if intake.blockers:
-                intake_trail += tuple(
-                    StatusTrail(None, "blocker", "blocked", blocker)
-                    for blocker in intake.blockers
-                )
-            return IssueStatus(
-                edition.program_id,
-                edition_id,
-                issue,
-                intake_trail,
-                dict(intake.position),
-                tuple(intake.blockers),
-                intake.next,
-            )
     resolved_items = (
         resolve_issue(program_root, edition, plan).items
         if plan is not None
@@ -121,6 +108,45 @@ def issue_status(
             StatusTrail(None, "blocker", "blocked", blocker)
             for blocker in evaluated.blockers
         )
+    read_next = _read_progress_action(
+        program_root,
+        edition,
+        issue,
+        evaluated.next,
+        list_intake=list_intake,
+    )
+    selected_next = evaluated.next
+    if not evaluated.blockers:
+        candidates: list[tuple[int, int, lifecycle.LifecycleNext]] = []
+        if intake is not None and intake.next is not None:
+            candidates.append((_actor_rank(intake.next.actor), 0, intake.next))
+        if read_next is not None:
+            candidates.append((_actor_rank(read_next.actor), 1, read_next))
+        if evaluated.next is not None:
+            candidates.append(
+                (_actor_rank(evaluated.next.actor), 2, evaluated.next)
+            )
+        selected_next = (
+            min(candidates, key=lambda candidate: candidate[:2])[2]
+            if candidates
+            else None
+        )
+        if intake is not None and selected_next is intake.next:
+            intake_trail = _lifecycle_trail(intake.position)
+            if intake.blockers:
+                intake_trail += tuple(
+                    StatusTrail(None, "blocker", "blocked", blocker)
+                    for blocker in intake.blockers
+                )
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                intake_trail,
+                dict(intake.position),
+                tuple(intake.blockers),
+                intake.next,
+            )
     return IssueStatus(
         edition.program_id,
         edition_id,
@@ -128,7 +154,93 @@ def issue_status(
         lifecycle_trail,
         dict(evaluated.position),
         tuple(evaluated.blockers),
-        evaluated.next,
+        selected_next,
+    )
+
+
+def _actor_rank(actor: str) -> int:
+    return 0 if actor == "agent" else 1
+
+
+def _read_progress_action(
+    program_root: Path,
+    edition: object,
+    issue: int,
+    issue_next: lifecycle.LifecycleNext | None,
+    *,
+    list_intake: bool,
+) -> lifecycle.LifecycleNext | None:
+    if issue_next is None or "--purpose" not in issue_next.argv:
+        return None
+    purpose_index = issue_next.argv.index("--purpose") + 1
+    if purpose_index >= len(issue_next.argv):
+        return None
+    page_purpose = issue_next.argv[purpose_index]
+    if page_purpose not in {"pin", "check", "publish"}:
+        return None
+    edition_id = str(getattr(edition, "edition_id", ""))
+    edition_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+    )
+    issue_root = (
+        edition_root
+        / "issues"
+        / f"issue_{issue:03d}"
+        / "browser"
+    )
+    page_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
+    if not any(plan.purpose == page_purpose for plan in page_plans):
+        return None
+    program_id = str(getattr(edition, "program_id", ""))
+    if list_intake:
+        intake_plans = _pending_read_plans(
+            (edition_root / "intake").glob(
+                "*/reads/*/plan.json"
+            )
+        )
+        pending_intake = next(
+            (plan for plan in intake_plans if plan.purpose == "intake-index"),
+            None,
+        )
+        if pending_intake is None:
+            return lifecycle.LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=(
+                    "vertex", "magazine", "read",
+                    "--program", program_id,
+                    "--edition", edition_id,
+                    "--purpose", "intake-index",
+                ),
+                why="Refresh the intake index before recording the page read.",
+            )
+        read_id = pending_intake.read_id
+    else:
+        read_id = next(
+            plan.read_id for plan in page_plans
+            if plan.purpose == page_purpose
+        )
+    return lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex", "magazine", "record",
+            "--program", program_id,
+            "--edition", edition_id,
+            "--read", read_id,
+        ),
+        why="Record the outstanding read plan before continuing.",
+    )
+
+
+def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
+    return tuple(
+        load_read_plan(path)
+        for path in paths
+        if not (path.parent / "summary.json").exists()
     )
 
 
@@ -138,7 +250,8 @@ def _edition_list_intake(program_root: Path, edition_id: str) -> bool:
         / "magazine"
         / "editions"
         / edition_id
-        / "edition.yaml"
+        / "edition.yaml",
+        required=False,
     )
     intake = raw.get("intake")
     return isinstance(intake, Mapping) and intake.get("enabled") is True
