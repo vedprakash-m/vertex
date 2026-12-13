@@ -317,6 +317,12 @@ def test_full_two_issue_lane_p6(
                     for result in action_results
                     for handoff in result.handoffs
                 )
+                declared_handoffs.extend(
+                    dict(command)
+                    for result in action_results
+                    for command in result.commands
+                    if status_action_signature(command) != "replies:add"
+                )
                 row_results.extend(action_results)
                 following = run_status_in_process(
                     CliRunner(),
@@ -707,6 +713,12 @@ def _assert_segment(
                 dict(handoff)
                 for result in action_results
                 for handoff in result.handoffs
+            )
+            declared_handoffs.extend(
+                dict(command)
+                for result in action_results
+                for command in result.commands
+                if status_action_signature(command) != "replies:add"
             )
             results.extend(action_results)
             following = run_status_in_process(

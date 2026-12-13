@@ -63,6 +63,7 @@ ALLOWED_STATUS_ROUTES = frozenset(
     }
 )
 _HANDOFF_PREFIX = "HANDOFF "
+_ACTION_PREFIX = "ACTION "
 
 
 def _command_handoffs(output: str) -> tuple[Mapping[str, object], ...]:
@@ -79,6 +80,22 @@ def _command_handoffs(output: str) -> tuple[Mapping[str, object], ...]:
             raise AssertionError("HANDOFF output must declare a handoff.")
         handoffs.append(payload)
     return tuple(handoffs)
+
+
+def _command_actions(output: str) -> tuple[Mapping[str, object], ...]:
+    actions: list[Mapping[str, object]] = []
+    for line in output.splitlines():
+        if not line.startswith(_ACTION_PREFIX):
+            continue
+        payload = json.loads(line.removeprefix(_ACTION_PREFIX))
+        if not isinstance(payload, dict):
+            raise AssertionError("ACTION output must be an object.")
+        if payload.get("kind") != "command" or not isinstance(
+            payload.get("argv"), list
+        ):
+            raise AssertionError("ACTION output must declare a command.")
+        actions.append(payload)
+    return tuple(actions)
 
 
 def _edited_item_fixture(
@@ -1062,6 +1079,7 @@ def execute_next_action(
         result.returncode,
         result.output,
         _command_handoffs(result.output),
+        _command_actions(result.output),
     )
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (

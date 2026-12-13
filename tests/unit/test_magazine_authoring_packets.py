@@ -116,6 +116,7 @@ def test_packets_command_calls_generator_and_writes_unsent_owner_drafts(
 def test_packet_reminders_include_only_unanswered_current_codes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     program_root = _program(tmp_path, monkeypatch)
     authoring.packets_command(
@@ -123,6 +124,7 @@ def test_packet_reminders_include_only_unanswered_current_codes(
         edition="acme_wins",
         issue=1,
     )
+    capsys.readouterr()
     issue_root = (
         program_root
         / "magazine"
@@ -194,6 +196,70 @@ def test_packet_reminders_include_only_unanswered_current_codes(
     )
     assert unanswered_person_a.reply_code in person_a_message.as_string()
     assert (packet_dir / "person_b.eml").is_file()
+    handoffs = [
+        json.loads(line.removeprefix("HANDOFF "))
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("HANDOFF ")
+    ]
+    assert len(handoffs) == 1
+    assert handoffs[0]["handoff"]["type"] == "outlook"
+
+
+def test_packet_reissue_declares_reminder_command_without_outlook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    authoring.packets_command(
+        program="acme",
+        edition="acme_wins",
+        issue=1,
+    )
+    capsys.readouterr()
+    edition = load_edition(program_root, "acme_wins")
+    resolved = resolve_issue(
+        program_root,
+        edition,
+        load_plan(program_root, "acme_wins", 1),
+    )
+    changed = resolved.items[0]
+    item_path = (
+        program_root
+        / "magazine"
+        / "items"
+        / f"{changed.item.id}.yaml"
+    )
+    payload = yaml.safe_load(item_path.read_text(encoding="utf-8"))
+    payload["revision"] = changed.item.revision + 1
+    item_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    authoring.packets_command(
+        program="acme",
+        edition="acme_wins",
+        issue=1,
+    )
+
+    lines = capsys.readouterr().out.splitlines()
+    actions = [
+        json.loads(line.removeprefix("ACTION "))
+        for line in lines
+        if line.startswith("ACTION ")
+    ]
+    assert not any(line.startswith("HANDOFF ") for line in lines)
+    assert len(actions) == 1
+    assert actions[0]["argv"] == [
+        "vertex",
+        "magazine",
+        "packets",
+        "--program",
+        "acme",
+        "--edition",
+        "acme_wins",
+        "--issue",
+        "1",
+        "--reminders",
+    ]
 
 
 def test_packets_command_reports_missing_email_fields(

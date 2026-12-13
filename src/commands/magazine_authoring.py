@@ -587,6 +587,10 @@ def packets_command(
                 for result in blocked
             )
         )
+    issue_root = resolve_issue_root(
+        PROGRAMS_ROOT, program, edition, issue
+    )
+    packets_existed = (issue_root / "packets.jsonl").exists()
     lease = acquire_lease(
         program,
         f"magazine-packets-{uuid4()}",
@@ -619,7 +623,7 @@ def packets_command(
             f"{packet.packet_id} {packet.item_id} {packet.digest} "
             f"{packet.reply_code}"
         )
-    if packets:
+    if packets and (reminders or not packets_existed):
         print(
             "HANDOFF "
             + json.dumps(
@@ -630,12 +634,7 @@ def packets_command(
                     "inputs": {},
                     "handoff": {
                         "type": "outlook",
-                        "artifact": str(
-                            resolve_issue_root(
-                                PROGRAMS_ROOT, program, edition, issue
-                            )
-                            / "packets"
-                        ),
+                        "artifact": str(issue_root / "packets"),
                         "expect": "owner replies arrive",
                     },
                     "why": (
@@ -643,6 +642,34 @@ def packets_command(
                         if reminders
                         else "Send the owner drafts in Outlook."
                     ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    elif packets:
+        print(
+            "ACTION "
+            + json.dumps(
+                {
+                    "actor": "agent",
+                    "kind": "command",
+                    "argv": [
+                        "vertex",
+                        "magazine",
+                        "packets",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--reminders",
+                    ],
+                    "inputs": {},
+                    "handoff": None,
+                    "why": "Prepare reminders for unanswered current packet codes.",
                 },
                 ensure_ascii=False,
                 sort_keys=True,
