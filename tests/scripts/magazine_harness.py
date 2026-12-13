@@ -1646,6 +1646,22 @@ def _write_page_read_receipt(output: str) -> None:
             )
         }
     )
+    if plan.purpose in {"check", "publish"}:
+        draft = next(
+            (
+                row
+                for row in reversed(receipts)
+                if (
+                    row.get("kind") == "draft"
+                    and row.get("outcome") == "match"
+                    and row.get("pin_epoch") == plan.pin_epoch
+                    and isinstance(row.get("field_hashes"), Mapping)
+                )
+            ),
+            None,
+        )
+        if isinstance(draft, Mapping):
+            hashes = draft["field_hashes"]
     publish_binding = (
         _publish_binding(plan_path.parents[4], plan.issue)
         if plan.purpose == "publish" and plan.issue is not None
