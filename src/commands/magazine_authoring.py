@@ -553,19 +553,22 @@ def render_command(
     preview_path = render_root / "preview.html"
     print(preview_path)
     print(
-        json.dumps(
+        "HANDOFF "
+        + json.dumps(
             {
                 "actor": "ved",
                 "kind": "handoff",
+                "argv": [],
+                "inputs": {},
                 "handoff": {
-                    "type": "ui_action",
+                    "type": "preview-review",
                     "artifact": str(preview_path),
-                    "expect": (
-                        "Ved reviews; any changes come back as item edit requests"
-                    ),
+                    "expect": "the operator's preview review decision",
                 },
+                "why": "Review the rendered preview before owner packets.",
             },
             sort_keys=True,
+            separators=(",", ":"),
         )
     )
 
@@ -604,6 +607,10 @@ def packets_command(
                 for result in blocked
             )
         )
+    issue_root = resolve_issue_root(
+        PROGRAMS_ROOT, program, edition, issue
+    )
+    packets_existed = (issue_root / "packets.jsonl").exists()
     lease = acquire_lease(
         program,
         f"magazine-packets-{uuid4()}",
@@ -635,6 +642,59 @@ def packets_command(
         print(
             f"{packet.packet_id} {packet.item_id} {packet.digest} "
             f"{packet.reply_code}"
+        )
+    if packets and (reminders or not packets_existed):
+        print(
+            "HANDOFF "
+            + json.dumps(
+                {
+                    "actor": "ved",
+                    "kind": "handoff",
+                    "argv": [],
+                    "inputs": {},
+                    "handoff": {
+                        "type": "outlook",
+                        "artifact": str(issue_root / "packets"),
+                        "expect": "owner replies arrive",
+                    },
+                    "why": (
+                        "Send the reminder drafts in Outlook."
+                        if reminders
+                        else "Send the owner drafts in Outlook."
+                    ),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+    elif packets:
+        print(
+            "ACTION "
+            + json.dumps(
+                {
+                    "actor": "agent",
+                    "kind": "command",
+                    "argv": [
+                        "vertex",
+                        "magazine",
+                        "packets",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--reminders",
+                    ],
+                    "inputs": {},
+                    "handoff": None,
+                    "why": "Prepare reminders for unanswered current packet codes.",
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
         )
 
 
