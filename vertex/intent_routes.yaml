@@ -1400,10 +1400,13 @@ commands:
         - --publish
         value_options:
         - --edition
+        - --file
         - --file-name
+        - --intent
         - --issue
         - --item-id
         - --program
+        - --read
         - --readback
       render:
         flags:
