@@ -220,6 +220,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 next_action = status.get("next")
                 if not isinstance(next_action, dict):
@@ -270,6 +271,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 assert (
                     following.get("next") != next_action
@@ -305,6 +307,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 next_action = status.get("next")
                 assert isinstance(next_action, dict), (
@@ -347,6 +350,7 @@ def test_full_two_issue_lane_p6(
                         str(issue),
                         "--json",
                     ],
+                    env=env,
                 )
                 assert (
                     following.get("next") != next_action
@@ -579,6 +583,7 @@ def _assert_segment(
         if int(row["number"]) in row_numbers
     ]
     first_signature = str(golden_rows[0]["actions"][0])
+    env = _lane_env(tmp_path, program_root.parent)
     first_status = run_status_in_process(
         CliRunner(),
         [
@@ -591,6 +596,7 @@ def _assert_segment(
             str(issue),
             "--json",
         ],
+        env=env,
     )
     first_action = validate_status_action(
         first_status,
@@ -618,6 +624,7 @@ def _assert_segment(
                     str(issue),
                     "--json",
                 ],
+                env=env,
             )
             action = validate_status_action(
                 status,
@@ -636,7 +643,7 @@ def _assert_segment(
                 transcript=transcript,
                 cwd=REPO_ROOT,
                 runner=CliRunner(),
-                env=_lane_env(tmp_path, program_root.parent),
+                env=env,
             )
             assert result.returncode == 0, (
                 f"segment {segment} row {row_number} "
@@ -656,6 +663,7 @@ def _assert_segment(
                     str(issue),
                     "--json",
                 ],
+                env=env,
             )
             assert (
                 following.get("next") != action

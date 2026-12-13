@@ -35,6 +35,21 @@ export class SharePointMock {
     this.expectedLogin = plan?.login || null;
   }
 
+  currentUser() {
+    const body = this.fixture("current-user.json") || {
+      Id: 7,
+      LoginName: "synthetic-operator",
+      Title: "Operator"
+    };
+    const loginName = this.expectedLogin || body.LoginName || "synthetic-operator";
+    return {
+      ...body,
+      Id: body.Id ?? "7",
+      LoginName: loginName,
+      Email: body.Email || `${loginName}@example.invalid`
+    };
+  }
+
   fixture(name) {
     if (this.fixturesRoot === null) return null;
     return JSON.parse(
@@ -64,7 +79,28 @@ export class SharePointMock {
       return this.fixture("page-versions.json") || {value: []};
     }
     if (target.includes("/currentuser")) {
-      return this.fixture("current-user.json") || this.capture;
+      return this.currentUser();
+    }
+    if (target.includes("/graph/next-page-1")) {
+      const page = this.fixture("intake-index.json") || {value: []};
+      const {"@odata.nextLink": _nextLink, ...lastPage} = page;
+      return lastPage;
+    }
+    if (target.includes("/items/") && target.includes("$expand=fields")) {
+      const item = this.fixture("intake-item.json") || this.capture;
+      const match = target.match(/\/items\/([^/?]+)/);
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        return {...item, id, fields: {...item.fields, id}};
+      }
+      return item;
+    }
+    if (target.includes("/items?")) {
+      const page = this.fixture("intake-index.json") || {value: []};
+      return {
+        ...page,
+        "@odata.nextLink": `${this.capture.page.site}/graph/next-page-1`
+      };
     }
     if (target.includes("/analytics/allTime")) {
       return this.fixture("analytics-all-time.json") || {value: []};
@@ -88,16 +124,8 @@ export class SharePointMock {
     } else if (path.includes("/getActivitiesByInterval")) {
       body = this.fixture("analytics-interval.json") || { value: [] };
     } else if (path.includes("/currentuser")) {
-      const loginName = this.expectedLogin || "synthetic-operator";
-      body = this.fixture("current-user.json") || {
-        Id: 7,
-        LoginName: loginName,
-        Email: "synthetic-operator",
-        Title: "Operator"
-      };
-      if (this.expectedLogin) {
-        body = {...body, LoginName: loginName, d: {LoginName: loginName}};
-      }
+      const current = this.currentUser();
+      body = {...current, d: {...current}};
     } else if (path.includes("/contextinfo")) {
       body = {
         FormDigestValue: "provisional-digest",

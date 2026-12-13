@@ -291,6 +291,13 @@ def evaluate_edition(
         raise ValueError("RECORD REFUSED: intake index is incomplete")
     rows = index.get("rows")
     row_list = list(rows) if isinstance(rows, (list, tuple)) else []
+    content = _latest_read(records.reads, "intake-content")
+    content_rows = content.get("rows") if content is not None else ()
+    content_hashes = {
+        str(row.get("id")): str(row.get("content_sha256", ""))
+        for row in content_rows
+        if isinstance(row, Mapping)
+    } if isinstance(content_rows, list) else {}
     decided = {
         (
             str(row.get("item_id", row.get("id"))),
@@ -299,20 +306,31 @@ def evaluate_edition(
         for row in records.decisions
     }
     all_vetted = bool(row_list) and all(
-        (str(row.get("id")), str(row.get("content_sha256", ""))) in decided
+        (
+            str(row.get("id")),
+            content_hashes.get(
+                str(row.get("id")),
+                str(row.get("content_sha256", "")),
+            ),
+        ) in decided
+        and (
+            content_hashes.get(str(row.get("id")))
+            or row.get("content_sha256")
+        )
         for row in row_list
     )
     if not all_vetted:
         position = "read"
         next_action: LifecycleNext | None = LifecycleNext(
-            actor="ved",
+            actor="agent",
             kind="command",
             argv=(
                 "vertex", "magazine", "intake", "vet",
                 "--program", _config_value(config, "program_id"),
                 "--edition", _config_value(config, "edition_id"),
+                "--propose",
             ),
-            why="Decide the read intake submissions.",
+            why="Prepare agent proposals for the intake decisions.",
         )
     else:
         status_result = _latest(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -61,13 +62,18 @@ ALLOWED_STATUS_ROUTES = frozenset(
 )
 
 
-def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
+def run_status_in_process(
+    runner,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
     from cli import app
 
     values = list(argv)
     if values and values[0] != "magazine":
         values.insert(0, "magazine")
-    result = runner.invoke(app, values)
+    result = runner.invoke(app, values, env=dict(env) if env else None)
     if result.exit_code != 0:
         raise AssertionError(
             result.output or repr(result.exception)
@@ -933,6 +939,8 @@ def _execute_handoff_action(
     handoff = action.get("handoff")
     if not isinstance(handoff, Mapping):
         raise AssertionError("handoff action payload is missing")
+    if handoff.get("type") == "intake-vet":
+        _materialize_intake_decisions(handoff)
     script = handoff.get("script")
     runner_path = (
         Path(__file__).resolve().parent / "magazine_node_runner.mjs"
@@ -963,6 +971,64 @@ def _execute_handoff_action(
     return PtyResult(
         completed.returncode,
         completed.stdout + completed.stderr,
+    )
+
+
+def _materialize_intake_decisions(handoff: Mapping[str, object]) -> None:
+    from uuid import UUID
+
+    from src.commands.magazine_intake import write_intake_status_script
+    from src.core.magazine.intake import decide_intake_rows
+    from src.core.yaml_utils import load_yaml_mapping
+
+    intake_root_raw = handoff.get("intake_root")
+    edition_path_raw = handoff.get("edition_path")
+    if not isinstance(intake_root_raw, str) or not isinstance(
+        edition_path_raw, str
+    ):
+        raise AssertionError("intake vet handoff is missing fixture paths")
+    intake_root = Path(intake_root_raw)
+    proposals = load_yaml_mapping(intake_root / "proposals.yaml")
+    rows = proposals.get("proposals")
+    if not isinstance(rows, list):
+        raise AssertionError("intake vet handoff has invalid proposals")
+    decisions = tuple(
+        {
+            "id": row["id"],
+            "decision": row["proposed_decision"],
+            "reasoning": "Synthetic fixture decision.",
+            "note": row["proposed_note"],
+        }
+        for row in rows
+        if isinstance(row, Mapping)
+    )
+    index = json.loads((intake_root / "index.json").read_text(encoding="utf-8"))
+    signed_in = index.get("signed_in")
+    if not isinstance(signed_in, Mapping):
+        raise AssertionError("intake vet handoff has no signed-in identity")
+    config_raw = load_yaml_mapping(Path(edition_path_raw)).get("intake")
+    if not isinstance(config_raw, Mapping):
+        raise AssertionError("intake vet handoff has no intake config")
+    config = dict(config_raw)
+    list_id = str(UUID(str(config.get("list_id"))))
+    if intake_root.name != list_id:
+        raise AssertionError("intake vet handoff list does not match config")
+    decided = decide_intake_rows(
+        intake_root,
+        decisions,
+        login={
+            "id": signed_in.get("id"),
+            "login": signed_in.get("login"),
+        },
+        decided_at=datetime.now(timezone.utc),
+    )
+    write_intake_status_script(
+        intake_root,
+        config=config,
+        rows=decided,
+        intent_id="intake-status-lane",
+        login=str(signed_in.get("login")),
+        os_principal="lane-operator",
     )
 
 
@@ -1015,7 +1081,10 @@ def run_action_in_process(
     if values and values[0] in {"vertex", "vx"}:
         values = values[1:]
     result = runner.invoke(app, values, env=dict(env) if env else None)
-    return PtyResult(result.exit_code, result.output)
+    return PtyResult(
+        result.exit_code,
+        result.output or repr(result.exception),
+    )
 
 
 def _cli_process_argv(status_argv: Sequence[str]) -> list[str]:

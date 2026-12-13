@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -157,6 +158,157 @@ def test_status_handler_emits_executable_lifecycle_json(
     assert payload["next"]["argv"][:2] == ["vertex", "magazine"]
     assert payload["next"]["argv"][2] in {"plan", "packets", "replies"}
     assert payload["ved_minutes"] == {}
+
+
+def test_intake_status_advances_index_content_and_imports(
+    tmp_path: Path,
+) -> None:
+    from src.core.magazine.reads import ReadPlan
+
+    program_root = tmp_path / "acme"
+    list_id = "11111111-1111-1111-1111-111111111111"
+    intake_root = program_root / "magazine" / "intake" / list_id / "reads"
+    issued_at = NOW
+    index_plan = ReadPlan(
+        read_id="index-1",
+        purpose="intake-index",
+        pin_epoch=0,
+        issued_at=issued_at,
+        expires_at=issued_at + timedelta(hours=2),
+        runner="agent",
+        urls=(),
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=None,
+        target={"list_id": list_id},
+        root_relative=("intake", list_id, "reads", "index-1"),
+    )
+    index_summary = {
+        "schema_version": "3.0",
+        "read_id": "index-1",
+        "purpose": "intake-index",
+        "pin_epoch": 0,
+        "observed_at": issued_at.isoformat(),
+        "runner": "agent",
+        "calls": [],
+        "summary_digest": "a" * 64,
+        "list_id": list_id,
+        "complete": True,
+        "count": 1,
+        "signed_in": {
+            "id": "operator",
+            "login": "operator@example.invalid",
+            "email": "operator@example.invalid",
+        },
+        "rows": [
+            {
+                "id": "1",
+                "etag": '"1"',
+                "modified": issued_at.isoformat(),
+                "content_sha256": "index",
+            }
+        ],
+    }
+    index_path = intake_root / "index-1"
+    index_path.mkdir(parents=True)
+    (index_path / "plan.json").write_text(
+        json.dumps({
+            "schema_version": "3.0",
+            "read_id": index_plan.read_id,
+            "program_id": index_plan.program_id,
+            "edition_id": index_plan.edition_id,
+            "purpose": index_plan.purpose,
+            "pin_epoch": index_plan.pin_epoch,
+            "issued_at": index_plan.issued_at.isoformat(),
+            "expires_at": index_plan.expires_at.isoformat(),
+            "runner": index_plan.runner,
+            "urls": [],
+            "target": index_plan.target,
+        }),
+        encoding="utf-8",
+    )
+    (index_path / "summary.json").write_text(
+        json.dumps(index_summary),
+        encoding="utf-8",
+    )
+    config = SimpleNamespace(program_id="acme", edition_id="acme_wins")
+
+    content = status._intake_progress_action(
+        program_root,
+        config,
+        records.EditionRecords(),
+    )
+
+    assert content is not None
+    assert content.argv[2] == "read"
+    assert content.argv[content.argv.index("--purpose") + 1] == "intake-content"
+    content_plan = ReadPlan(
+        read_id="content-1",
+        purpose="intake-content",
+        pin_epoch=0,
+        issued_at=issued_at + timedelta(seconds=1),
+        expires_at=issued_at + timedelta(hours=2),
+        runner="agent",
+        urls=(),
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=None,
+        target={"list_id": list_id},
+        root_relative=("intake", list_id, "reads", "content-1"),
+    )
+    content_path = intake_root / "content-1"
+    content_path.mkdir()
+    (content_path / "plan.json").write_text(
+        json.dumps({
+            "schema_version": "3.0",
+            "read_id": content_plan.read_id,
+            "program_id": content_plan.program_id,
+            "edition_id": content_plan.edition_id,
+            "purpose": content_plan.purpose,
+            "pin_epoch": content_plan.pin_epoch,
+            "issued_at": content_plan.issued_at.isoformat(),
+            "expires_at": content_plan.expires_at.isoformat(),
+            "runner": content_plan.runner,
+            "urls": [],
+            "target": content_plan.target,
+        }),
+        encoding="utf-8",
+    )
+    (content_path / "summary.json").write_text(
+        json.dumps({
+            **index_summary,
+            "read_id": "content-1",
+            "purpose": "intake-content",
+            "rows": [],
+        }),
+        encoding="utf-8",
+    )
+
+    record = status._intake_progress_action(
+        program_root,
+        config,
+        records.EditionRecords(),
+    )
+    imported_index = records.EditionRecords(
+        receipts=(
+            {
+                "record_type": "intake_read",
+                "read_id": "index-1",
+            },
+        )
+    )
+    import_content = status._intake_progress_action(
+        program_root,
+        config,
+        imported_index,
+    )
+
+    assert record is not None
+    assert record.argv[2] == "record"
+    assert record.argv[-1] == "index-1"
+    assert import_content is not None
+    assert import_content.argv[2:4] == ("intake", "import")
+    assert import_content.argv[-1] == "content-1"
 
 
 def test_status_routes_plan_with_accepted_intake_to_item_new(

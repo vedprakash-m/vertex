@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -82,11 +83,21 @@ def issue_status(
         intake_mode not in {"none", "email"} and edition_list_intake
     )
     intake = None
+    intake_progress = None
     if list_intake:
+        edition_records = lifecycle_records.load_edition(
+            program_root,
+            edition_id,
+        )
         intake = lifecycle.evaluate_edition(
-            lifecycle_records.load_edition(program_root, edition_id),
+            edition_records,
             edition,
             resolved_now,
+        )
+        intake_progress = _intake_progress_action(
+            program_root,
+            edition,
+            edition_records,
         )
     resolved_items = (
         resolve_issue(program_root, edition, plan).items
@@ -99,7 +110,10 @@ def issue_status(
         edition,
         resolved_now,
     )
-    issue_next = _with_list_intake(evaluated.next, list_intake=list_intake)
+    issue_next = _with_list_intake(
+        evaluated.next,
+        list_intake=intake_mode in {"list", True},
+    )
     intake_item_next = (
         _new_intake_item_action(
             program_root,
@@ -107,6 +121,15 @@ def issue_status(
             loaded_records,
         )
         if evaluated.position.get("release") in {None, "none"}
+        else None
+    )
+    intake_human_next = (
+        _intake_human_action(
+            program_root,
+            edition_id,
+            edition_records if intake is not None else None,
+        )
+        if list_intake
         else None
     )
     lifecycle_trail = (
@@ -131,6 +154,30 @@ def issue_status(
         else issue_next
     )
     if not evaluated.blockers:
+        if intake_human_next is not None:
+            assert intake is not None
+            intake_trail = _lifecycle_trail(intake.position)
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                intake_trail,
+                dict(intake.position),
+                tuple(intake.blockers),
+                intake_human_next,
+            )
+        if intake_progress is not None:
+            assert intake is not None
+            intake_trail = _lifecycle_trail(intake.position)
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                intake_trail,
+                dict(intake.position),
+                tuple(intake.blockers),
+                intake_progress,
+            )
         if intake_item_next is not None:
             selected_next = intake_item_next
             return IssueStatus(
@@ -260,6 +307,185 @@ def _read_progress_action(
         ),
         why="Record the outstanding read plan before continuing.",
     )
+
+
+def _intake_progress_action(
+    program_root: Path,
+    edition: object,
+    records: lifecycle_records.EditionRecords,
+) -> lifecycle.LifecycleNext | None:
+    plan_rows: list[
+        tuple[ReadPlan, Path, Mapping[str, object]]
+    ] = []
+    for path in sorted(
+        (program_root / "magazine" / "intake").glob(
+            "*/reads/*/plan.json"
+        )
+    ):
+        summary_path = path.parent / "summary.json"
+        if not summary_path.is_file():
+            continue
+        payload = json.loads(summary_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, Mapping):
+            continue
+        plan_rows.append((load_read_plan(path), summary_path, payload))
+    if not plan_rows:
+        return None
+    recorded = {
+        str(row.get("read_id"))
+        for row in records.receipts
+        if row.get("record_type") == "intake_read"
+    }
+    indexes = sorted(
+        (
+            row
+            for row in plan_rows
+            if row[0].purpose == "intake-index"
+        ),
+        key=lambda row: row[0].issued_at,
+    )
+    contents = sorted(
+        (
+            row
+            for row in plan_rows
+            if row[0].purpose == "intake-content"
+        ),
+        key=lambda row: row[0].issued_at,
+    )
+    if not indexes:
+        return None
+    index_plan, _index_path, index_summary = indexes[-1]
+    program_id = str(getattr(edition, "program_id", ""))
+    edition_id = str(getattr(edition, "edition_id", ""))
+    index_recorded = index_plan.read_id in recorded
+    content = contents[-1] if contents else None
+    if not index_recorded and content is not None:
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex", "magazine", "record",
+                "--program", program_id,
+                "--edition", edition_id,
+                "--read", index_plan.read_id,
+            ),
+            why="Record the complete intake index before importing content.",
+        )
+    if content is not None and content[0].read_id not in recorded:
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex", "magazine", "intake", "import",
+                "--program", program_id,
+                "--edition", edition_id,
+                "--read", content[0].read_id,
+            ),
+            why="Import the completed intake content read.",
+        )
+    if index_recorded and content is not None:
+        return None
+    rows = index_summary.get("rows")
+    if not isinstance(rows, list):
+        return None
+    item_ids = tuple(
+        str(row.get("id"))
+        for row in rows
+        if isinstance(row, Mapping) and row.get("id")
+    )
+    if not item_ids:
+        return None
+    return lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex", "magazine", "read",
+            "--program", program_id,
+            "--edition", edition_id,
+            "--purpose", "intake-content",
+            "--items", ",".join(item_ids),
+        ),
+        why="Read the intake rows identified by the complete index.",
+    )
+
+
+def _intake_human_action(
+    program_root: Path,
+    edition_id: str,
+    records: lifecycle_records.EditionRecords | None,
+) -> lifecycle.LifecycleNext | None:
+    if records is None:
+        return None
+    completed = any(
+        row.get("record_type") == "intake_status_result"
+        for row in records.receipts
+    )
+    if completed:
+        return None
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "edition.yaml"
+    )
+    intake = load_yaml_mapping(edition_path).get("intake")
+    if not isinstance(intake, Mapping):
+        return None
+    list_id = intake.get("list_id")
+    if not isinstance(list_id, str) or not list_id.strip():
+        return None
+    intake_root = program_root / "magazine" / "intake" / list_id.strip()
+    open_intent = next(
+        (
+            row
+            for row in reversed(records.receipts)
+            if row.get("record_type") == "intent"
+            and row.get("operation") == "intake_status"
+            and row.get("outcome") == "open"
+        ),
+        None,
+    )
+    if open_intent is not None:
+        intent_id = open_intent.get("intent_id")
+        if not isinstance(intent_id, str) or not intent_id:
+            return None
+        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+        downloads_dir = (
+            Path(configured).expanduser().resolve()
+            if configured
+            else (Path.home() / "Downloads").resolve()
+        )
+        result_path = downloads_dir / f"vertex-intake-{intent_id}.json"
+        if result_path.is_file():
+            return None
+        script = intake_root / "scripts" / f"intake-status-{intent_id}.js"
+        return lifecycle.LifecycleNext(
+            actor="ved",
+            kind="handoff",
+            handoff={
+                "type": "intake-status-script",
+                "artifact": str(script),
+                "script": str(script),
+                "expect": result_path.name,
+            },
+            why="Run the issued intake status script.",
+        )
+    proposals = intake_root / "proposals.yaml"
+    if proposals.is_file() and not records.decisions:
+        return lifecycle.LifecycleNext(
+            actor="ved",
+            kind="handoff",
+            handoff={
+                "type": "intake-vet",
+                "artifact": str(proposals),
+                "intake_root": str(intake_root),
+                "edition_path": str(edition_path),
+                "expect": "accepted, needs-info or declined intake decisions",
+            },
+            why="Review and decide the prepared intake proposals.",
+        )
+    return None
 
 
 def _new_intake_item_action(
