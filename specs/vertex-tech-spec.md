@@ -5070,6 +5070,8 @@ The Typer group requires explicit `--program` and `--edition` on every command. 
 
 **C35-16 packet and reply handoffs.** `packets` and `packets --reminders` issue Outlook `.eml` drafts and declare one `ved` `outlook` handoff naming the generated packet files and the expected action, send the current drafts from Outlook. Issuing the files does not prove that they were sent. At lifecycle position `packets_out` with no admitted reply rows, `status` emits an `agent` handoff with `type: reply_search` whose expected evidence is the owner reply codes and source excerpts. The Outlook handoff ends only when `replies add` creates the corresponding revision-bound rows in `replies.jsonl` and `reply_excerpts.jsonl`; packet presence, an Outlook draft, command output or an unrecorded Owner statement is not closure evidence.
 
+**C35-17 render preview handoff.** `render` writes `render/preview.html` and declares one `ved` `ui_action` handoff naming that file and the expected action, review the preview. The preview review is advisory and keeps no receipt, approval or lifecycle record. The lifecycle does not wait for preview-review evidence: after a lint-clean render, `status` proceeds to `packets`.
+
 Feedback `record` requires `--date`, `--from`, `--request`, `--disposition` and `--note`; it accepts enum values or their normalized names and returns `recorded` for a new row and `duplicate` for an exact repeat. `feedback list` is read-only. `vertex doctor --edition <magazine-edition> --magazine` resolves exactly one magazine program without requiring a status edition and reports references, replies and Owner approvals, archive integrity, publish/send/metrics state and edition-ID isolation independently.
 
 ### 11.7 Scheduled Runtime and Runtime Alerts
