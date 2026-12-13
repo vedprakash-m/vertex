@@ -21,6 +21,7 @@ from src.commands import (  # noqa: E402
 from magazine_harness import (  # noqa: E402
     _simulate_outlook_handoff,
     _simulate_reply_search_handoff,
+    _ved_input_for_action,
     run_status_in_process,
     seed_segment_workspace,
     status_action_signature,
@@ -129,6 +130,7 @@ def test_lifecycle_seed_materializes_accepted_intake_item(
         segment="lifecycle_records",
         edition="program_b_notes",
         issue=1,
+        downloads_dir=tmp_path / "downloads",
     )
 
     item_path = (
@@ -170,6 +172,7 @@ def test_page_read_handoff_emits_recordable_pin_summary(
         segment="lifecycle_records",
         edition="program_b_notes",
         issue=1,
+        downloads_dir=tmp_path / "downloads",
     )
     action = {
         "actor": "agent",
@@ -236,3 +239,25 @@ def test_page_read_handoff_emits_recordable_pin_summary(
         )
     )
     assert status_action_signature(next_action) == "record:read"
+
+
+def test_exception_tty_inputs_cover_human_only_actions() -> None:
+    actions = {
+        "approve:save": ["approve", "--stage", "save"],
+        "approve:release": ["approve", "--stage", "release"],
+        "withdraw": ["withdraw", "--arev", "1"],
+        "send": ["send"],
+    }
+    for signature, tail in actions.items():
+        action = {
+            "actor": "ved",
+            "kind": "command",
+            "argv": ["vertex", "magazine", *tail, "--issue", "1"],
+            "inputs": {},
+            "handoff": None,
+            "why": "Synthetic human-only action.",
+        }
+        value = _ved_input_for_action(action, issue=1)
+        assert value.endswith("\n")
+        if signature != "withdraw":
+            assert "1" in value

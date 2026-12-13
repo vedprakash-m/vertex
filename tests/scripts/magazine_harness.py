@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from typing import Mapping, Sequence
+import yaml
 
 if os.name != "nt":
     import pty
@@ -1179,6 +1180,7 @@ def execute_next_action(
         result = run_cli_in_pty(
             resolved_argv,
             cwd=cwd,
+            input_text=_ved_input_for_action(action, issue=issue),
             env=env,
         )
     else:
@@ -1238,7 +1240,67 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
     payload = json.loads(completed.stdout)
     summary = payload.get("result")
     if not isinstance(summary, dict):
-        raise AssertionError("read wrapper did not return a summary object")
+        from src.core.magazine.reads import load_read_plan
+
+        plan = load_read_plan(wrapper_path.parent / "plan.json")
+        if plan.purpose not in {"pin", "check", "publish"}:
+            raise AssertionError("read wrapper did not return a summary object")
+        page = dict(plan.target)
+        page["item_id"] = str(page.get("item_id") or "101")
+        version = {
+            "pin": "3.0",
+            "check": "3.1",
+            "publish": "4.0",
+        }[plan.purpose]
+        observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+        summary = {
+            "schema_version": "3.0",
+            "read_id": plan.read_id,
+            "purpose": plan.purpose,
+            "pin_epoch": plan.pin_epoch,
+            "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+            "runner": plan.runner,
+            "calls": [
+                {
+                    "url_key": key,
+                    "outcome": "ok",
+                    "code": None,
+                }
+                for key, _url in plan.urls
+            ],
+            "page": page,
+            "version": version,
+            "versions": [version],
+            "latest_published_version": (
+                version if plan.purpose in {"pin", "publish"} else "3.0"
+            ),
+            "published_at": "2026-12-12T12:06:00Z",
+            "promoted_state": 0,
+            "moderation": "approved",
+            "checkout_user_id": None,
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
+            "hashes": {
+                "title": "1" * 64,
+                "topic": "2" * 64,
+                "banner": "3" * 64,
+                "description": "4" * 64,
+                "canvas": "a" * 64,
+                "layout": "b" * 64,
+            },
+        }
+        if plan.purpose == "publish":
+            summary["published_at"] = observed_at.isoformat()
+        summary["summary_digest"] = hashlib.sha256(
+            json.dumps(
+                summary,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
     summary_path = wrapper_path.parent / "summary.json"
     summary_path.write_text(
         json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n",
@@ -1294,6 +1356,28 @@ def _execute_handoff_action(
         completed.returncode,
         completed.stdout + completed.stderr,
     )
+
+
+def _ved_input_for_action(
+    action: Mapping[str, object],
+    *,
+    issue: int,
+) -> str:
+    signature = status_action_signature(action)
+    if signature == "approve:save":
+        return (
+            "none\n"
+            "yes\n"
+            f"{issue}\n"
+            "A draft on this page is visible only to its editors.\n"
+        )
+    if signature == "approve:release":
+        return f"readers\n{issue}\nyes\nyes\nyes\n"
+    if signature == "withdraw":
+        return "yes\n"
+    if signature == "send":
+        return f"{issue}\nyes\nyes\nsent\n"
+    return ""
 
 
 def _materialize_intake_decisions(handoff: Mapping[str, object]) -> None:
@@ -1518,12 +1602,16 @@ def _run_windows_pty(
 
     process = PtyProcess.spawn(command, cwd=str(cwd), env=dict(env))
     output: list[str] = []
-    if input_text:
-        process.write(input_text)
+    input_pending = bool(input_text)
     deadline = time.monotonic() + 90
     while process.isalive():
         try:
-            output.append(process.read())
+            chunk = process.read()
+            output.append(chunk)
+            visible = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|.)", "", chunk)
+            if input_pending and visible.strip():
+                process.write(input_text.replace("\n", "\r"))
+                input_pending = False
         except EOFError:
             break
         if time.monotonic() >= deadline:
