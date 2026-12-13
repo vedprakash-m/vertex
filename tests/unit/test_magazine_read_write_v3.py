@@ -346,6 +346,91 @@ process.stdout.write(JSON.stringify({
     }
 
 
+def test_read_core_atom_and_json_responses_have_identical_normalized_bytes() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const fixtures = process.argv[2] + "/";
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-parity",
+  purpose: "check",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+const normalize = extension => {
+  const read = name => fs.readFileSync(
+    fixtures + name + "." + extension,
+    "utf8"
+  );
+  const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+  const responses = [
+    ["item", "page-item-read"],
+    ["versions", "page-versions"],
+    ["current-user", "current-user"]
+  ].map(([key, fixture]) =>
+    parse(key, site + "/_api/test", read(fixture), site)
+  );
+  const summary = sandbox.VERTEX_READ_CORE.summarize(
+    plan.purpose,
+    plan,
+    responses,
+    "2026-12-12T20:01:00Z"
+  );
+  const error = parse(
+    "item",
+    site + "/_api/test",
+    read("provider-error"),
+    site
+  );
+  const errorSummary = sandbox.VERTEX_READ_CORE.summarize(
+    plan.purpose,
+    plan,
+    [error],
+    "2026-12-12T20:01:00Z"
+  );
+  return JSON.stringify({summary, errorSummary});
+};
+process.stdout.write(JSON.stringify({
+  json: normalize("json"),
+  xml: normalize("xml")
+}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    normalized = json.loads(completed.stdout)
+    assert normalized["xml"] == normalized["json"]
+
+
 @pytest.mark.parametrize(
     ("live_login", "expected_writes"),
     [
