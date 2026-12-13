@@ -15,11 +15,47 @@ from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.bundle import (
     DRAFT_VISIBILITY_ANSWER,
     DraftVisibilityApproval,
+    _sharepoint_payload,
+    _sharepoint_topic,
     append_approval,
     current_approval,
     issue_save_bundle,
 )
 from src.core.magazine.models import PageIdentity, PagePin
+
+
+def test_sharepoint_payload_projects_topic_from_layout_without_list_field() -> None:
+    layout = json.dumps([{
+        "webPartData": {
+            "properties": {
+                "title": "Synthetic newsletter",
+                "topicHeader": "Synthetic topic",
+                "showTopicHeader": True,
+            }
+        }
+    }])
+    projected = _sharepoint_payload({
+        "Title": "Synthetic newsletter",
+        "TopicHeader": "must not be posted",
+        "CanvasContent1": "[]",
+        "LayoutWebpartsContent": layout,
+    })
+
+    assert "TopicHeader" not in projected
+    assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == "Synthetic topic"
+
+
+def test_sharepoint_legacy_payload_omits_nonexistent_topic_field() -> None:
+    projected = _sharepoint_payload({
+        "title": "Synthetic newsletter",
+        "topic": "must not be posted",
+        "banner": {"url": "/banner.png"},
+        "canvas": [],
+        "layout": "",
+    })
+
+    assert "TopicHeader" not in projected
+    assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == ""
 
 
 @dataclass(frozen=True, slots=True)

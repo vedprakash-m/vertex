@@ -121,7 +121,34 @@ export class SharePointMock {
     if (method !== "GET") this.writes.push({ method, url });
     const path = String(url);
     let body;
-    if (path.includes("/versions?")) {
+    const saveFields = new Set([
+      "Title",
+      "BannerImageUrl",
+      "Description",
+      "CanvasContent1",
+      "LayoutWebpartsContent"
+    ]);
+    const saveWrite = method === "POST" && path.includes("/savepageasdraft");
+    if (saveWrite) {
+      const fields = JSON.parse(options.body || "{}");
+      const unknown = Object.keys(fields).filter(name => !saveFields.has(name));
+      if (unknown.length) {
+        return {
+          ok: false,
+          status: 400,
+          url,
+          clone: () => ({
+            json: async () => ({
+              error: {code: "UnknownField"}
+            })
+          }),
+          json: async () => ({error: {code: "UnknownField"}}),
+          text: async () => JSON.stringify({error: {code: "UnknownField"}})
+        };
+      }
+      this.itemFields.set("saved", fields);
+      body = fields;
+    } else if (path.includes("/versions?")) {
       body = this.fixture("page-versions.json") || { value: [] };
     } else if (path.includes("/analytics/allTime")) {
       body = this.fixture("analytics-all-time.json") || { value: [] };

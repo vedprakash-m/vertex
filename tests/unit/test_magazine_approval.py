@@ -1556,13 +1556,19 @@ def test_adr_intent_and_script_are_bound_to_payload(
         "description": "Description",
         "banner": {"url": "/banner.png", "alt": "Banner"},
         "canvas": [{"controlType": 4}],
+        "layout": (
+            '[{"webPartData":{"properties":{"title":"Example",'
+            '"topicHeader":"Weekly","showTopicHeader":true}}}]'
+        ),
     }
     sharepoint_payload = {
         "Title": "Example",
-        "TopicHeader": "Weekly",
         "BannerImageUrl": "/banner.png",
         "CanvasContent1": '[{"controlType":4}]',
-        "LayoutWebpartsContent": "",
+        "LayoutWebpartsContent": (
+            '[{"webPartData":{"properties":{"title":"Example",'
+            '"topicHeader":"Weekly","showTopicHeader":true}}}]'
+        ),
         "Description": "Description",
     }
 

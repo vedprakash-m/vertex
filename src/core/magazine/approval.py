@@ -28,6 +28,7 @@ from src.core.magazine.archive import (
 from src.core.magazine.bundle import (
     DRAFT_VISIBILITY_ANSWER,
     DraftVisibilityApproval,
+    _sharepoint_payload,
     append_approval,
     current_approval,
     issue_save_script,
@@ -1333,34 +1334,7 @@ def _save_payload_fingerprint(artifacts: RenderArtifacts) -> str:
         raise ValueError("Render payload must be valid JSON.") from error
     if not isinstance(payload, Mapping):
         raise ValueError("Render payload must be a JSON object.")
-    if all(
-        key in payload
-        for key in ("Title", "CanvasContent1", "LayoutWebpartsContent")
-    ):
-        sharepoint_payload = dict(payload)
-    else:
-        canvas = payload.get("canvas")
-        if canvas is None:
-            raise ValueError("Render payload does not contain a canvas.")
-        canvas_value = (
-            canvas
-            if isinstance(canvas, str)
-            else json.dumps(
-                canvas, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-            )
-        )
-        banner = payload.get("banner")
-        banner_url = banner.get("url") if isinstance(banner, Mapping) else None
-        sharepoint_payload = {
-            "Title": payload.get("title", ""),
-            "TopicHeader": payload.get("topic", ""),
-            "BannerImageUrl": banner_url or "",
-            "CanvasContent1": canvas_value,
-            "LayoutWebpartsContent": payload.get("layout", ""),
-        }
-        description = payload.get("description")
-        if isinstance(description, str):
-            sharepoint_payload["Description"] = description
+    sharepoint_payload = _sharepoint_payload(payload)
     body = json.dumps(
         sharepoint_payload,
         ensure_ascii=False,

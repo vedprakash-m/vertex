@@ -1187,7 +1187,7 @@ def _seeded_render_hashes(
     issue: int,
 ) -> dict[str, str]:
     from src.commands.magazine_reads import _field_text
-    from src.core.magazine.bundle import _sharepoint_payload
+    from src.core.magazine.bundle import _sharepoint_payload, _sharepoint_topic
     from src.core.magazine.renderer import render_issue
     from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
@@ -1201,7 +1201,7 @@ def _seeded_render_hashes(
     sharepoint = _sharepoint_payload(payload)
     values = {
         "title": sharepoint.get("Title"),
-        "topic": sharepoint.get("TopicHeader"),
+        "topic": _sharepoint_topic(sharepoint.get("LayoutWebpartsContent")),
         "banner": sharepoint.get("BannerImageUrl"),
         "description": sharepoint.get("Description"),
         "canvas": sharepoint.get("CanvasContent1"),
