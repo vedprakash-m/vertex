@@ -392,6 +392,49 @@ process.stdout.write(JSON.stringify({
     }
 
 
+def test_sharepoint_mock_rejects_unavailable_selected_fields() -> None:
+    script = r"""
+import {pathToFileURL} from "node:url";
+const {SharePointMock} = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const mock = new SharePointMock(null);
+const response = await mock.fetch(
+  "https://acme.invalid/_api/web/lists(guid'x')/items(42)" +
+  "?$select=Title,ModerationStatus&$expand=File"
+);
+const body = await response.json();
+process.stdout.write(JSON.stringify({
+  ok: response.ok,
+  status: response.status,
+  code: body.error.code
+}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(
+                Path(__file__).resolve().parents[1]
+                / "scripts"
+                / "sharepoint_mock.mjs"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {
+        "ok": False,
+        "status": 400,
+        "code": "InvalidClientQueryException",
+    }
+
+
 def test_read_core_atom_and_json_responses_have_identical_normalized_bytes() -> None:
     script = r"""
 const fs = require("fs");

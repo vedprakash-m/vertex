@@ -807,7 +807,7 @@ def _page_urls(
     fields = (
         "Title,BannerImageUrl,Description,FileRef,FileLeafRef,"
         "CanvasContent1,LayoutWebpartsContent,OData__UIVersionString,"
-        "PromotedState,ModerationStatus,CheckoutUser/Id,CheckoutUser/Title,"
+        "PromotedState,CheckoutUser/Id,CheckoutUser/Title,"
         "File/Name,File/CheckOutType"
     )
     item = (

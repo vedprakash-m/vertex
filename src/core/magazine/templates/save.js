@@ -218,7 +218,7 @@ const titleAreaFields = item => {
         `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
         "OData__UIVersionString,PromotedState," +
-        "CheckoutUser/Id,CheckoutUser/Title,ModerationStatus,File/Name,File/CheckOutType"
+        "CheckoutUser/Id,CheckoutUser/Title,File/Name,File/CheckOutType"
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
