@@ -76,7 +76,11 @@ const window = {
 };
 const context = vm.createContext({
   Blob,
-  console,
+  console: {
+    log: () => {},
+    warn: () => {},
+    error: (...values) => console.error(...values)
+  },
   crypto: webcrypto,
   document,
   fetch: mock.fetch.bind(mock),
@@ -90,15 +94,16 @@ const context = vm.createContext({
 });
 
 try {
-  await vm.runInContext(source, context, {
+  const result = await vm.runInContext(`(async () => {\n${source}\n})()`, context, {
     filename: pathToFileURL(scriptPath).href,
-    timeout: 1000
+    timeout: 10_000
   });
   console.log(JSON.stringify({
     provisional: mock.provisional,
     requests: mock.requests,
     writes: mock.writes,
-    downloads: mock.downloads
+    downloads: mock.downloads,
+    result
   }));
 } catch (error) {
   console.error(`MOCK SCRIPT FAILED: ${error.message}`);

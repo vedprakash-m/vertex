@@ -14,7 +14,11 @@ import yaml
 from src.core.config_loader import load_program_editorial_rules
 from src.core.journal import PROGRAMS_ROOT
 from src.core.knowledge_store import get_shared_knowledge_root
-from src.core.magazine.approval import abandon_save, approve_release, approve_save
+from src.core.magazine.approval import (
+    abandon_save as abandon_save_flow,
+    approve_release,
+    approve_save,
+)
 from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.gates import GateContext, evaluate_for_mode
@@ -577,7 +581,7 @@ def approve_command(
     if abandon_save:
         if reason is None or not reason.strip():
             raise ValueError("--reason is required with --abandon-save.")
-        result = abandon_save(
+        result = abandon_save_flow(
             program_root,
             program_id=program,
             edition_id=edition,

@@ -6080,6 +6080,9 @@ Create and verify SharePoint newsletter issues.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
+| --read TEXT | text | No |  |  |
+| --intent TEXT | text | No |  |  |
+| --file FILE | file | No |  |  |
 | --pin | boolean | No | False |  |
 | --draft | boolean | No | False |  |
 | --check | boolean | No | False |  |

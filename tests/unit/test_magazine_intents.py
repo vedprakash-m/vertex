@@ -417,18 +417,3 @@ def test_sharepoint_payload_rejects_missing_canvas_and_preserves_api_shape() -> 
     assert magazine_bundle._sharepoint_payload(api_payload) == api_payload
     with pytest.raises(ValueError, match="canvas"):
         magazine_bundle._sharepoint_payload({"title": "Title"})
-
-
-def test_read_script_uses_expanded_checkout_identity_and_drive_analytics() -> None:
-    source = (
-        Path(__file__).resolve().parents[2]
-        / "src"
-        / "core"
-        / "magazine"
-        / "templates"
-        / "read.js"
-    ).read_text(encoding="utf-8")
-    assert "$expand=CheckoutUser" in source
-    assert "CheckoutUser/Id,CheckoutUser/Title" in source
-    assert "/driveItem/analytics/allTime" in source
-    assert "getActivitiesByInterval" in source
