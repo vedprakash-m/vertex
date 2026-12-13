@@ -1250,6 +1250,7 @@ def test_evaluate_keeps_intent_open_after_failed_draft_observation() -> None:
                     _draft(),
                     {
                         "record_type": "qa",
+                        "pin_epoch": 1,
                         "result": "skipped",
                         "codes": [],
                         "note": "Not required.",
@@ -1578,7 +1579,7 @@ def test_evaluate_advances_release_check_publish_and_pending_send_in_order() -> 
                     "resolved_at": "2026-12-12T11:00:00Z",
                 },
             ),
-            ({"views": 1},),
+            ({"read_id": "read-metrics-current", "views": 1},),
             "measured",
             "",
         ),
@@ -1598,6 +1599,17 @@ def test_evaluate_tracks_sent_and_measured_release(
         reply_excerpts=_replied_records().reply_excerpts,
         receipts=receipts,
         releases=(_release(),),
+        reads=(
+            (
+                {
+                    "read_id": "read-metrics-current",
+                    "purpose": "metrics",
+                    "pin_epoch": 1,
+                },
+            )
+            if metrics
+            else ()
+        ),
         metrics=metrics,
     )
 
@@ -1608,6 +1620,53 @@ def test_evaluate_tracks_sent_and_measured_release(
         assert result.next is not None and expected_route in result.next.argv
     else:
         assert result.next is None
+
+
+def test_evaluate_requires_metrics_from_the_current_pin_epoch() -> None:
+    records = IssueRecords(
+        issue=1,
+        plan=_replied_records().plan,
+        packets=_replied_records().packets,
+        replies=_replied_records().replies,
+        reply_excerpts=_replied_records().reply_excerpts,
+        receipts=(
+            _observation("pin", pin_epoch=2),
+            _intent(pin_epoch=2),
+            _draft(pin_epoch=2),
+            _observation("check", pin_epoch=2),
+            _observation("publish", pin_epoch=2),
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "attempt-2",
+                "kind": "issue",
+                "arev": 2,
+                "observation_id": "read-publish",
+                "distribution": "readers@example.test",
+                "status": "sent",
+                "resolved_at": "2026-12-12T11:00:00Z",
+            },
+        ),
+        releases=(_release(arev=2, binding={"pin_epoch": 2}),),
+        reads=(
+            {
+                "read_id": "read-metrics-old",
+                "purpose": "metrics",
+                "pin_epoch": 1,
+            },
+        ),
+        metrics=(
+            {
+                "read_id": "read-metrics-old",
+                "metric": "views_daily",
+            },
+        ),
+    )
+
+    result = evaluate(records, (_item(),), _config(), NOW)
+
+    assert result.position["release"] == "sent"
+    assert result.next is not None
+    assert "metrics" in result.next.argv
 
 
 @pytest.mark.parametrize(
@@ -1738,6 +1797,45 @@ def test_evaluate_never_falls_back_from_withdrawn_latest_release() -> None:
     assert result.blockers == ("NOTHING TO WITHDRAW",)
 
 
+def test_evaluate_retries_withdrawn_release_after_content_correction() -> None:
+    records = replace(
+        _replied_records(),
+        receipts=(_observation("pin"),),
+        releases=(_release(arev=1, state="withdrawn"),),
+    )
+
+    result = evaluate(records, (_item(revision=2),), _config(), NOW)
+
+    assert result.position["side"] == "withdrawn"
+    assert result.position["content"] == "authoring"
+    assert result.next is not None
+    assert result.next.argv[2] == "read"
+    assert result.next.argv[result.next.argv.index("--purpose") + 1] == "pin"
+
+
+def test_evaluate_resumes_withdrawn_release_after_new_pin_epoch() -> None:
+    records = replace(
+        _replied_records(),
+        receipts=(_observation("pin", pin_epoch=3),),
+        releases=(
+            _release(
+                arev=1,
+                state="withdrawn",
+                binding={"pin_epoch": 2},
+            ),
+        ),
+    )
+
+    result = evaluate(records, (_item(),), _config(), NOW)
+
+    assert result.position["side"] == "withdrawn"
+    assert result.position["content"] == "replied"
+    assert result.next is not None
+    assert result.next.argv[2] == "approve"
+    assert "--stage" in result.next.argv
+    assert result.next.argv[-1] == "save"
+
+
 def test_evaluate_does_not_reuse_release_from_an_older_epoch() -> None:
     records = IssueRecords(
         issue=1,
@@ -1859,6 +1957,13 @@ def test_manual_issue_moves_directly_from_pin_to_measured() -> None:
                 "views": 10,
                 "unique_viewers": 4,
                 "complete": True,
+            },
+        ),
+        reads=(
+            {
+                "read_id": "metrics-1",
+                "purpose": "metrics",
+                "pin_epoch": 1,
             },
         ),
     )
@@ -2964,6 +3069,81 @@ def test_issue_status_prefers_agent_intake_action_to_issue_metrics(
     )
 
     assert result.lifecycle_next is intake_next
+
+
+def test_issue_status_prefers_issue_metrics_to_completed_issue_doctor(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    edition_root = tmp_path / "magazine" / "editions" / "wins"
+    edition_root.mkdir(parents=True)
+    (edition_root / "edition.yaml").write_text(
+        "intake:\n  enabled: true\n",
+        encoding="utf-8",
+    )
+    config = SimpleNamespace(program_id="acme", edition_id="wins")
+    doctor_next = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex",
+            "doctor",
+            "--edition",
+            "wins",
+            "--magazine",
+            "--format",
+            "json",
+        ),
+        why="Run doctor.",
+    )
+    metrics_next = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=("vertex", "magazine", "read", "--purpose", "metrics"),
+        why="Read metrics.",
+    )
+    monkeypatch.setattr(magazine_status, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(magazine_status, "load_plan", lambda *_args: object())
+    monkeypatch.setattr(
+        magazine_status,
+        "resolve_issue",
+        lambda *_args: SimpleNamespace(items=()),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle_records,
+        "load_issue",
+        lambda *_args: IssueRecords(plan={}),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle_records,
+        "load_edition",
+        lambda *_args: EditionRecords(),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle,
+        "evaluate_edition",
+        lambda *_args: magazine_lifecycle.lifecycle.EditionLifecycle(
+            {"intake": "status_written"},
+            next=doctor_next,
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle,
+        "evaluate",
+        lambda *_args: magazine_lifecycle.lifecycle.Lifecycle(
+            {"release": "sent"},
+            next=metrics_next,
+        ),
+    )
+
+    result = magazine_status.issue_status(
+        program_root=tmp_path,
+        edition_id="wins",
+        issue=1,
+        now=NOW,
+    )
+
+    assert result.lifecycle_next is metrics_next
 
 
 def test_issue_status_prefers_agent_issue_action_to_ved_intake(

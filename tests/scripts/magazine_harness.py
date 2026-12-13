@@ -1541,6 +1541,33 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
                 separators=(",", ":"),
             ).encode("utf-8")
         ).hexdigest()
+    if summary.get("purpose") in {"check", "publish"}:
+        summary["hashes"] = {
+            name: hashlib.sha256(name.encode()).hexdigest()
+            for name in (
+                "title",
+                "topic",
+                "banner",
+                "description",
+                "canvas",
+                "layout",
+            )
+        }
+        summary["version"] = "1.1"
+        summary["versions"] = ["1.0", "1.1"]
+        if summary.get("purpose") == "publish":
+            summary["version"] = "2.0"
+            summary["versions"] = ["1.0", "1.1", "2.0"]
+            summary["latest_published_version"] = "2.0"
+            summary["published_at"] = summary["observed_at"]
+        summary.pop("summary_digest", None)
+        summary["summary_digest"] = hashlib.sha256(
+            json.dumps(
+                summary,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
     summary_path = wrapper_path.parent / "summary.json"
     summary_path.write_text(
         json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n",
@@ -1714,10 +1741,10 @@ def _execute_handoff_action(
             issue=issue,
             env=env or {},
         )
-    script = handoff.get("script")
     runner_path = (
         Path(__file__).resolve().parent / "magazine_node_runner.mjs"
     )
+    script = handoff.get("script")
     if isinstance(script, str) and script.strip():
         command = ["node", str(runner_path), "--script", script]
     else:
@@ -1840,6 +1867,46 @@ def _simulate_save_script_handoff(
     ):
         raise TypeError("issued save script is missing bound constants")
     issue_root = script.parent.parent.parent
+    revisions = sorted(
+        (
+            path
+            for path in (issue_root / "render").glob("rev_*")
+            if path.is_dir()
+            and path.name.removeprefix("rev_").isdigit()
+        ),
+        key=lambda path: int(path.name.removeprefix("rev_")),
+    )
+    latest_digest = (
+        json.loads(
+            (revisions[-1] / "manifest.json").read_text(encoding="utf-8")
+        ).get("render_digest")
+        if revisions
+        else None
+    )
+    if latest_digest != render_digest:
+        revision_number = (
+            int(revisions[-1].name.removeprefix("rev_")) + 1
+            if revisions
+            else 1
+        )
+        revision = issue_root / "render" / f"rev_{revision_number}"
+        revision.mkdir(parents=True, exist_ok=True)
+        (revision / "manifest.json").write_text(
+            json.dumps({"render_digest": render_digest}),
+            encoding="utf-8",
+        )
+        payload = {
+            "Title": "title",
+            "TopicHeader": "topic",
+            "BannerImageUrl": "banner",
+            "Description": "description",
+            "CanvasContent1": "canvas",
+            "LayoutWebpartsContent": "layout",
+        }
+        (revision / "payload.json").write_text(
+            json.dumps(payload),
+            encoding="utf-8",
+        )
     expected_render, field_hashes = _expected_save_fields(issue_root)
     if expected_render != render_digest:
         raise AssertionError("issued save script render digest is stale")
@@ -1851,7 +1918,14 @@ def _simulate_save_script_handoff(
     if Path(expected_download).name != expected_download:
         raise AssertionError("save handoff download name is unsafe")
     version = _next_page_version(expected_version)
-    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    issued_at_raw = str(intent.get("issued_at") or intent.get("created_at") or "")
+    observed_at = datetime.now(timezone.utc)
+    if issued_at_raw:
+        issued_at = datetime.fromisoformat(
+            issued_at_raw.replace("Z", "+00:00")
+        )
+        observed_at = max(observed_at, issued_at + timedelta(seconds=1))
+    observed_at = observed_at.replace(microsecond=0)
     observation = {
         "schema_version": "3.0",
         "record_type": "save_observation",

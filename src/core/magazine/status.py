@@ -159,7 +159,7 @@ def issue_status(
         list_intake=list_intake,
         recorded_read_ids={
             str(row["read_id"])
-            for row in loaded_records.receipts
+            for row in (*loaded_records.receipts, *loaded_records.metrics)
             if row.get("read_id")
         },
     )
@@ -186,6 +186,25 @@ def issue_status(
         else issue_next
     )
     if not evaluated.blockers:
+        if (
+            issue_next is not None
+            and "--purpose" in issue_next.argv
+            and issue_next.argv[
+                issue_next.argv.index("--purpose") + 1
+            ] == "metrics"
+            and intake is not None
+            and intake.next is not None
+            and tuple(intake.next.argv[:2]) == ("vertex", "doctor")
+        ):
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                lifecycle_trail,
+                dict(evaluated.position),
+                (),
+                issue_next,
+            )
         if read_next is not None:
             return IssueStatus(
                 edition.program_id,

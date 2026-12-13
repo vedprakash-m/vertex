@@ -453,20 +453,12 @@ def load_receipts(
     records: list[Receipt | SaveIntent] = []
     for payload in _journal_payloads(path):
         record_type = payload.get("record_type")
-        if record_type in {
-            "intake_read",
-            "intake_decision",
-            "intake_status_result",
-            "send_attempt",
-            "ved_minutes",
-        }:
-            continue
         if record_type == "intent":
             intent = _intent_from_payload(payload)
             if include_intents:
                 records.append(intent)
             continue
-        if record_type == "qa":
+        if record_type is not None and record_type != "observation":
             continue
         records.append(_receipt_from_payload(payload))
     return tuple(records)
