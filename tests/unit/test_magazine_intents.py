@@ -314,15 +314,23 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
         "description": "Synthetic description",
         "banner": {"url": "/banner.png", "alt": "Banner"},
         "canvas": [{"controlType": 4}],
+        "layout": json.dumps([{
+            "webPartData": {
+                "properties": {
+                    "title": "Synthetic title",
+                    "topicHeader": "Synthetic topic",
+                    "showTopicHeader": True,
+                }
+            }
+        }], separators=(",", ":"), sort_keys=True),
     }
     sharepoint_payload = {
         "Title": payload["title"],
-        "TopicHeader": payload["topic"],
         "BannerImageUrl": payload["banner"]["url"],  # type: ignore[index]
         "CanvasContent1": json.dumps(
             payload["canvas"], separators=(",", ":"), sort_keys=True
         ),
-        "LayoutWebpartsContent": "",
+        "LayoutWebpartsContent": payload["layout"],
         "Description": payload["description"],
     }
     intent = replace(
@@ -353,7 +361,7 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
 
     assert "const INTENT = " in source
     assert '"Title":"Synthetic title"' in source
-    assert '"TopicHeader":"Synthetic topic"' in source
+    assert '"TopicHeader"' not in source
     assert '"BannerImageUrl":"/banner.png"' in source
     assert '"CanvasContent1":' in source
     assert '"Description":"Synthetic description"' in source

@@ -266,7 +266,9 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         key in payload
         for key in ("Title", "CanvasContent1", "LayoutWebpartsContent")
     ):
-        return dict(payload)
+        projected = dict(payload)
+        projected.pop("TopicHeader", None)
+        return projected
     canvas = payload.get("canvas")
     if canvas is None:
         raise ValueError("render payload does not contain a canvas")
@@ -278,7 +280,6 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     banner_url = banner.get("url") if isinstance(banner, Mapping) else None
     result: dict[str, Any] = {
         "Title": payload.get("title", ""),
-        "TopicHeader": payload.get("topic", ""),
         "BannerImageUrl": banner_url or "",
         "CanvasContent1": canvas_value,
         "LayoutWebpartsContent": payload.get("layout", ""),
@@ -287,6 +288,30 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(description, str):
         result["Description"] = description
     return result
+
+
+def _sharepoint_topic(layout: object) -> str:
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except json.JSONDecodeError:
+            return ""
+    pending: list[object] = [layout]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(reversed(value))
+            continue
+        if not isinstance(value, Mapping):
+            continue
+        properties = value.get("properties")
+        if isinstance(properties, Mapping) and (
+            "topicHeader" in properties or "showTopicHeader" in properties
+        ):
+            topic = properties.get("topicHeader")
+            return str(topic) if topic is not None else ""
+        pending.extend(reversed(tuple(value.values())))
+    return ""
 
 
 def _compact_json(value: Any) -> str:

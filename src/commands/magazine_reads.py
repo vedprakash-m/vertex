@@ -384,7 +384,7 @@ def _open_intent(
 
 
 def _expected_save_fields(issue_root: Path) -> tuple[str, dict[str, str]]:
-    from src.core.magazine.bundle import _sharepoint_payload
+    from src.core.magazine.bundle import _sharepoint_payload, _sharepoint_topic
 
     revisions = sorted(
         (
@@ -424,7 +424,7 @@ def _expected_save_fields(issue_root: Path) -> tuple[str, dict[str, str]]:
     sharepoint = _sharepoint_payload(payload)
     values = {
         "title": sharepoint.get("Title"),
-        "topic": sharepoint.get("TopicHeader"),
+        "topic": _sharepoint_topic(sharepoint.get("LayoutWebpartsContent")),
         "banner": sharepoint.get("BannerImageUrl"),
         "description": sharepoint.get("Description"),
         "canvas": sharepoint.get("CanvasContent1"),

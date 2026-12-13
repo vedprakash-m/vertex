@@ -1477,6 +1477,33 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
     )
     with pytest.raises(Exception, match="render_digest"):
         magazine_reads._expected_save_fields(issue)
+    render.joinpath("manifest.json").write_text(
+        json.dumps({"render_digest": "d" * 64}),
+        encoding="utf-8",
+    )
+    layout = json.dumps([{
+        "webPartData": {
+            "properties": {
+                "title": "x",
+                "topicHeader": "Synthetic topic",
+                "showTopicHeader": True,
+            }
+        }
+    }])
+    render.joinpath("payload.json").write_text(
+        json.dumps({
+            "Title": "x",
+            "TopicHeader": "must not be hashed",
+            "CanvasContent1": "[]",
+            "LayoutWebpartsContent": layout,
+        }),
+        encoding="utf-8",
+    )
+    render_digest, field_hashes = magazine_reads._expected_save_fields(issue)
+    assert render_digest == "d" * 64
+    assert field_hashes["topic"] == hashlib.sha256(
+        b"Synthetic topic"
+    ).hexdigest()
     assert magazine_reads._field_text(None) == b""
     assert magazine_reads._field_text({"b": 2, "a": 1}) == b'{"a":1,"b":2}'
 
