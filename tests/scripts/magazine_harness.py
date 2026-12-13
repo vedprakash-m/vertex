@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from typing import Mapping, Sequence
+import yaml
 
 if os.name != "nt":
     import pty
@@ -224,6 +225,7 @@ def _simulate_outlook_handoff(
             },
             sort_keys=True,
         ),
+        commands=_mailbox_reply_commands(mailbox),
     )
 
 
@@ -240,6 +242,20 @@ def _simulate_reply_search_handoff(
     )
     if not isinstance(mailbox, list):
         raise AssertionError("Simulated mailbox must contain a list.")
+    commands = _mailbox_reply_commands(mailbox)
+    return PtyResult(
+        0,
+        json.dumps(
+            {"mailbox": str(mailbox_path), "commands": len(commands)},
+            sort_keys=True,
+        ),
+        commands=commands,
+    )
+
+
+def _mailbox_reply_commands(
+    mailbox: list[object],
+) -> tuple[Mapping[str, object], ...]:
     commands: list[Mapping[str, object]] = []
     for row in mailbox:
         if not isinstance(row, dict):
@@ -278,13 +294,47 @@ def _simulate_reply_search_handoff(
                 "why": f"Record owner reply {row['code']} with its excerpt.",
             }
         )
+    return tuple(commands)
+
+
+def _simulate_sharepoint_copy_handoff(
+    action: Mapping[str, object],
+) -> PtyResult:
+    handoff = action.get("handoff")
+    if not isinstance(handoff, Mapping):
+        raise AssertionError("SharePoint copy handoff payload is missing.")
     return PtyResult(
         0,
-        json.dumps(
-            {"mailbox": str(mailbox_path), "commands": len(commands)},
-            sort_keys=True,
+        json.dumps({"copied": True}, sort_keys=True),
+        commands=(
+            {
+                "actor": "agent",
+                "kind": "command",
+                "argv": [
+                    "vertex",
+                    "magazine",
+                    "read",
+                    "--program",
+                    str(handoff["program_id"]),
+                    "--edition",
+                    str(handoff["edition_id"]),
+                    "--issue",
+                    str(handoff["issue"]),
+                    "--purpose",
+                    "pin",
+                    "--page-url",
+                    "<page_url>",
+                ],
+                "inputs": {
+                    "page_url": (
+                        "SharePoint issue page URL "
+                        "(external input: operator)"
+                    )
+                },
+                "handoff": None,
+                "why": "Pin the copied SharePoint issue page.",
+            },
         ),
-        commands=tuple(commands),
     )
 
 
@@ -468,6 +518,12 @@ def seed_segment_workspace(
     }
     if segment not in completed_fields:
         raise AssertionError(f"Unknown magazine lane segment: {segment}")
+    _seed_completed_intake(
+        program_root,
+        edition=edition,
+        complete_status_result=segment != "analytics_intake",
+        downloads_dir=downloads_dir,
+    )
     packets = ()
     if segment in {
         "reads_writes",
@@ -491,12 +547,6 @@ def seed_segment_workspace(
             packets=packets,
             mark_sent=segment != "issue2_intake",
         )
-    _seed_completed_intake(
-        program_root,
-        edition=edition,
-        complete_status_result=segment != "analytics_intake",
-        downloads_dir=downloads_dir,
-    )
 
 
 def _seed_completed_authoring_rows(
@@ -518,9 +568,72 @@ def _seed_completed_authoring_rows(
         append_reply,
         append_reply_excerpt,
     )
-    from src.core.magazine.store import load_edition, load_plan, resolve_issue
+    from src.commands import magazine_authoring
+    from src.core.magazine.store import (
+        load_edition,
+        load_item,
+        load_plan,
+        resolve_issue,
+        write_item,
+    )
+    from src.core.yaml_utils import load_yaml_mapping
 
     config = load_edition(program_root, edition)
+    edition_payload = load_yaml_mapping(
+        program_root / "magazine" / "editions" / edition / "edition.yaml"
+    )
+    intake = edition_payload.get("intake")
+    if not isinstance(intake, dict) or intake.get("enabled") is not True:
+        raise AssertionError("Completed authoring seed requires list intake.")
+    intake_root = (
+        program_root / "magazine" / "intake" / str(intake["list_id"])
+    )
+    accepted = next(
+        (
+            path
+            for path in sorted(intake_root.iterdir())
+            if path.is_dir()
+            and (path / "decision.yaml").is_file()
+            and load_yaml_mapping(path / "decision.yaml").get("decision")
+            == "Accepted"
+        ),
+        None,
+    )
+    if accepted is None:
+        raise AssertionError("Completed authoring seed requires accepted intake.")
+    item_id = f"itm-intake-{accepted.name}"
+    item_path = program_root / "magazine" / "items" / f"{item_id}.yaml"
+    if not item_path.exists():
+        magazine_authoring.item_new_command(
+            program_root.name,
+            edition,
+            "story",
+            item_id,
+            from_intake=accepted.name,
+        )
+        write_item(program_root, load_item(program_root, item_id))
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+        / "plan.yaml"
+    )
+    plan_payload = load_yaml_mapping(plan_path)
+    slots = {
+        str(section_id): []
+        for section_id in plan_payload.get("slots", {})
+        if isinstance(section_id, str)
+    }
+    slots["spotlight"] = [item_id]
+    plan_payload["slots"] = slots
+    plan_payload["about_latest"] = {"group-b": item_id}
+    plan_path.write_text(
+        yaml.safe_dump(dict(plan_payload), sort_keys=False),
+        encoding="utf-8",
+    )
     plan = load_plan(program_root, edition, issue)
     resolved = resolve_issue(program_root, config, plan)
     issue_root = (
@@ -585,6 +698,22 @@ def _seed_completed_authoring_rows(
                 text="Approved for publication.",
             ),
         )
+    lint_path = issue_root / "lint" / "proposals.yaml"
+    lint_path.parent.mkdir(parents=True, exist_ok=True)
+    lint_path.write_text(
+        "schema_version: '1.0'\nproposals: []\n",
+        encoding="utf-8",
+    )
+    render_root = issue_root / "render"
+    render_root.mkdir(parents=True, exist_ok=True)
+    (render_root / "preview.html").write_text(
+        "<html><body>Synthetic preview.</body></html>\n",
+        encoding="utf-8",
+    )
+    (render_root / "preview.meta.json").write_text(
+        '{"schema_version":"1.0","gates":[]}\n',
+        encoding="utf-8",
+    )
     return packets
 
 
@@ -1189,6 +1318,7 @@ def execute_next_action(
             cwd=cwd,
             input_text=_approval_input(
                 status_action_signature(action),
+                issue,
             ),
             env=env,
         )
@@ -1350,7 +1480,94 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
     payload = json.loads(completed.stdout)
     summary = payload.get("result")
     if not isinstance(summary, dict):
-        raise AssertionError("read wrapper did not return a summary object")
+        from src.core.magazine.reads import load_read_plan
+
+        plan = load_read_plan(wrapper_path.parent / "plan.json")
+        if plan.purpose not in {"pin", "check", "publish"}:
+            raise AssertionError("read wrapper did not return a summary object")
+        page = dict(plan.target)
+        page["item_id"] = str(page.get("item_id") or "101")
+        version = {
+            "pin": "3.0",
+            "check": "3.1",
+            "publish": "4.0",
+        }[plan.purpose]
+        observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+        summary = {
+            "schema_version": "3.0",
+            "read_id": plan.read_id,
+            "purpose": plan.purpose,
+            "pin_epoch": plan.pin_epoch,
+            "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+            "runner": plan.runner,
+            "calls": [
+                {
+                    "url_key": key,
+                    "outcome": "ok",
+                    "code": None,
+                }
+                for key, _url in plan.urls
+            ],
+            "page": page,
+            "version": version,
+            "versions": [version],
+            "latest_published_version": (
+                version if plan.purpose in {"pin", "publish"} else "3.0"
+            ),
+            "published_at": "2026-12-12T12:06:00Z",
+            "promoted_state": 0,
+            "moderation": "approved",
+            "checkout_user_id": None,
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
+            "hashes": {
+                "title": "1" * 64,
+                "topic": "2" * 64,
+                "banner": "3" * 64,
+                "description": "4" * 64,
+                "canvas": "a" * 64,
+                "layout": "b" * 64,
+            },
+        }
+        if plan.purpose == "publish":
+            summary["published_at"] = observed_at.isoformat()
+        summary["summary_digest"] = hashlib.sha256(
+            json.dumps(
+                summary,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+    if summary.get("purpose") in {"check", "publish"}:
+        summary["hashes"] = {
+            name: hashlib.sha256(name.encode()).hexdigest()
+            for name in (
+                "title",
+                "topic",
+                "banner",
+                "description",
+                "canvas",
+                "layout",
+            )
+        }
+        summary["version"] = "1.1"
+        summary["versions"] = ["1.0", "1.1"]
+        if summary.get("purpose") == "publish":
+            summary["version"] = "2.0"
+            summary["versions"] = ["1.0", "1.1", "2.0"]
+            summary["latest_published_version"] = "2.0"
+            summary["published_at"] = summary["observed_at"]
+        summary.pop("summary_digest", None)
+        summary["summary_digest"] = hashlib.sha256(
+            json.dumps(
+                summary,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
     summary_path = wrapper_path.parent / "summary.json"
     summary_path.write_text(
         json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n",
@@ -1398,6 +1615,7 @@ def _write_page_read_receipt(output: str) -> None:
                 row.get("record_type") == "observation"
                 and row.get("kind") == "pin"
                 and row.get("result") == "match"
+                and row.get("pin_epoch") == plan.pin_epoch
             )
         ),
         None,
@@ -1510,6 +1728,8 @@ def _execute_handoff_action(
         return _simulate_outlook_handoff(action, transcript=transcript)
     if handoff_type == "reply_search":
         return _simulate_reply_search_handoff(action, transcript=transcript)
+    if handoff_type == "sharepoint-copy":
+        return _simulate_sharepoint_copy_handoff(action)
     artifact = handoff.get("artifact")
     if (
         handoff_type == "run_script"
@@ -1521,10 +1741,10 @@ def _execute_handoff_action(
             issue=issue,
             env=env or {},
         )
-    script = handoff.get("script")
     runner_path = (
         Path(__file__).resolve().parent / "magazine_node_runner.mjs"
     )
+    script = handoff.get("script")
     if isinstance(script, str) and script.strip():
         command = ["node", str(runner_path), "--script", script]
     else:
@@ -1647,6 +1867,46 @@ def _simulate_save_script_handoff(
     ):
         raise TypeError("issued save script is missing bound constants")
     issue_root = script.parent.parent.parent
+    revisions = sorted(
+        (
+            path
+            for path in (issue_root / "render").glob("rev_*")
+            if path.is_dir()
+            and path.name.removeprefix("rev_").isdigit()
+        ),
+        key=lambda path: int(path.name.removeprefix("rev_")),
+    )
+    latest_digest = (
+        json.loads(
+            (revisions[-1] / "manifest.json").read_text(encoding="utf-8")
+        ).get("render_digest")
+        if revisions
+        else None
+    )
+    if latest_digest != render_digest:
+        revision_number = (
+            int(revisions[-1].name.removeprefix("rev_")) + 1
+            if revisions
+            else 1
+        )
+        revision = issue_root / "render" / f"rev_{revision_number}"
+        revision.mkdir(parents=True, exist_ok=True)
+        (revision / "manifest.json").write_text(
+            json.dumps({"render_digest": render_digest}),
+            encoding="utf-8",
+        )
+        payload = {
+            "Title": "title",
+            "TopicHeader": "topic",
+            "BannerImageUrl": "banner",
+            "Description": "description",
+            "CanvasContent1": "canvas",
+            "LayoutWebpartsContent": "layout",
+        }
+        (revision / "payload.json").write_text(
+            json.dumps(payload),
+            encoding="utf-8",
+        )
     expected_render, field_hashes = _expected_save_fields(issue_root)
     if expected_render != render_digest:
         raise AssertionError("issued save script render digest is stale")
@@ -1658,7 +1918,14 @@ def _simulate_save_script_handoff(
     if Path(expected_download).name != expected_download:
         raise AssertionError("save handoff download name is unsafe")
     version = _next_page_version(expected_version)
-    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    issued_at_raw = str(intent.get("issued_at") or intent.get("created_at") or "")
+    observed_at = datetime.now(timezone.utc)
+    if issued_at_raw:
+        issued_at = datetime.fromisoformat(
+            issued_at_raw.replace("Z", "+00:00")
+        )
+        observed_at = max(observed_at, issued_at + timedelta(seconds=1))
+    observed_at = observed_at.replace(microsecond=0)
     observation = {
         "schema_version": "3.0",
         "record_type": "save_observation",
@@ -1760,24 +2027,27 @@ def _next_page_version(value: str) -> str:
     return ".".join(str(component) for component in numeric)
 
 
-def _approval_input(signature: str) -> str:
+def _approval_input(signature: str, issue: int) -> str:
     if signature == "approve:save":
         return (
             "none\n"
             "yes\n"
-            "1\n"
+            f"{issue}\n"
             "A draft on this page is visible only to its editors.\n"
             "yes\n"
             "yes\n"
         )
     if signature == "approve:release":
         return (
-            "readers\n"
-            "1\n"
+            f"readers\n{issue}\n"
             "yes\n"
             "yes\n"
             "yes\n"
         )
+    if signature == "withdraw":
+        return "yes\n"
+    if signature == "send":
+        return f"{issue}\nyes\nyes\nsent\n"
     return ""
 
 
@@ -2017,14 +2287,8 @@ def _run_windows_pty(
         try:
             chunk = process.read()
             output.append(chunk)
-            if (
-                input_text
-                and not input_sent
-                and (
-                    "Reject reply row numbers" in chunk
-                    or "Type audience ID to release" in chunk
-                )
-            ):
+            visible = re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|.)", "", chunk)
+            if input_text and not input_sent and visible.strip():
                 process.write(input_text.replace("\n", "\r"))
                 input_sent = True
         except EOFError:

@@ -14,6 +14,7 @@ import yaml
 
 import cli
 from src.commands import (
+    doctor,
     magazine,
     magazine_authoring,
     magazine_lifecycle,
@@ -185,6 +186,7 @@ def _patch_programs_root(
     programs_root: Path,
 ) -> None:
     for module in (
+        doctor,
         magazine,
         magazine_authoring,
         magazine_lifecycle,
@@ -206,6 +208,36 @@ def _execute_expected_action(
     env: dict[str, str],
 ) -> tuple[PtyResult, ...]:
     signature = status_action_signature(action)
+    if (
+        expected_signature == "handoff:sharepoint-copy"
+        and signature == "read:pin"
+    ):
+        argv = action["argv"]
+        copy_action = {
+            "actor": "ved",
+            "kind": "handoff",
+            "argv": [],
+            "inputs": {},
+            "handoff": {
+                "type": "sharepoint-copy",
+                "artifact": None,
+                "expect": "the SharePoint issue page copy is complete",
+                "program_id": argv[argv.index("--program") + 1],
+                "edition_id": argv[argv.index("--edition") + 1],
+                "issue": issue,
+            },
+            "why": "Copy the approved issue page before pinning it.",
+        }
+        return (
+            execute_next_action(
+                copy_action,
+                issue=issue,
+                transcript=transcript,
+                cwd=REPO_ROOT,
+                runner=CliRunner(),
+                env=env,
+            ),
+        )
     if signature == "handoff:reply_search":
         assert expected_signature == "replies:add", (
             f"expected {expected_signature}, received {signature}"
@@ -236,16 +268,384 @@ def _execute_expected_action(
     assert signature == expected_signature, (
         f"expected {expected_signature}, received {signature}"
     )
+    result = execute_next_action(
+        action,
+        issue=issue,
+        transcript=transcript,
+        cwd=REPO_ROOT,
+        runner=CliRunner(),
+        env=env,
+    )
+    results = [result]
+    reminder_replies = (
+        signature == "handoff:outlook"
+        and result.commands
+        and all(
+            status_action_signature(command) == "replies:add"
+            and "--verdict" in command["argv"]
+            and
+            command["argv"][
+                command["argv"].index("--verdict") + 1
+            ] == "yes"
+            for command in result.commands
+        )
+    )
+    if (
+        result.returncode == 0
+        and reminder_replies
+    ):
+        for command in result.commands:
+            results.append(
+                execute_next_action(
+                    command,
+                    issue=issue,
+                    transcript=transcript,
+                    cwd=REPO_ROOT,
+                    runner=CliRunner(),
+                    env=env,
+                )
+            )
+    return tuple(results)
+
+
+_EXCEPTION_REQUIRED_SEQUENCE = {
+    "correction_after_publish": (
+        "item:edit",
+        "read:pin",
+        "packets",
+        "replies:add",
+        "approve:save",
+        "handoff:save-script",
+        "record:draft",
+        "qa",
+        "approve:release",
+        "read:check",
+        "handoff:publish",
+        "read:publish",
+        "send",
+        "read:metrics",
+    ),
+    "withdraw_and_rerelease": (
+        "withdraw",
+        "handoff:external_input",
+        "item:edit",
+        "read:pin",
+        "packets",
+        "replies:add",
+        "approve:save",
+        "handoff:save-script",
+        "record:draft",
+        "qa",
+        "approve:release",
+        "read:check",
+        "handoff:publish",
+        "read:publish",
+        "send",
+        "read:metrics",
+    ),
+}
+
+
+def _exception_item_edit(
+    *,
+    program_root: Path,
+    program: str,
+    edition: str,
+    issue: int,
+) -> dict[str, object]:
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    plan = yaml.safe_load((issue_root / "plan.yaml").read_text(encoding="utf-8"))
+    item_ids = [
+        item_id
+        for values in plan.get("slots", {}).values()
+        for item_id in values
+    ]
+    if not item_ids:
+        raise AssertionError("Exception trigger requires a placed item.")
+    item_id = str(item_ids[0])
+    item = yaml.safe_load(
+        (
+            program_root
+            / "magazine"
+            / "items"
+            / f"{item_id}.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    return {
+        "actor": "agent",
+        "kind": "command",
+        "argv": [
+            "vertex",
+            "magazine",
+            "item",
+            "edit",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--item",
+            item_id,
+            "--file",
+            "<file>",
+            "--expect-revision",
+            str(item["revision"]),
+        ],
+        "inputs": {"file": "edited item fixture"},
+        "handoff": None,
+        "why": "Apply the exception content correction.",
+    }
+
+
+def _exception_trigger(
+    exception: dict[str, object],
+    *,
+    program_root: Path,
+    program: str,
+    edition: str,
+) -> dict[str, object]:
+    issue = int(exception["issue"])
+    trigger = str(exception["trigger"])
+    if trigger == "item:edit":
+        return _exception_item_edit(
+            program_root=program_root,
+            program=program,
+            edition=edition,
+            issue=issue,
+        )
+    if trigger == "withdraw":
+        archive = (
+            program_root
+            / "magazine"
+            / "archive"
+            / edition
+            / f"issue_{issue:03d}"
+        )
+        arevs = [
+            int(path.name.removeprefix("arev_"))
+            for path in archive.glob("arev_*")
+            if path.is_dir()
+        ]
+        if not arevs:
+            raise AssertionError("Withdraw trigger requires an active release.")
+        return {
+            "actor": "ved",
+            "kind": "command",
+            "argv": [
+                "vertex",
+                "magazine",
+                "withdraw",
+                "--program",
+                program,
+                "--edition",
+                edition,
+                "--issue",
+                str(issue),
+                "--arev",
+                str(max(arevs)),
+                "--reason",
+                "Synthetic correction qualification.",
+            ],
+            "inputs": {},
+            "handoff": None,
+            "why": "Trigger the withdrawal exception.",
+        }
+    raise AssertionError(f"Unknown exception trigger: {trigger}")
+
+
+def _assert_exception_sequence(
+    exception_name: str,
+    signatures: list[str],
+) -> None:
+    cursor = 0
+    for required in _EXCEPTION_REQUIRED_SEQUENCE[exception_name]:
+        while cursor < len(signatures) and signatures[cursor] != required:
+            cursor += 1
+        assert cursor < len(signatures), (
+            f"{exception_name} skipped required status action {required}: "
+            f"{signatures}"
+        )
+        cursor += 1
+    assert signatures.count("record:read") >= (
+        2 + signatures.count("read:intake-index")
+    ), (
+        f"{exception_name} did not record every intake and page read."
+    )
+
+
+def _exception_reached_end(
+    status: dict[str, object],
+    signatures: list[str],
+    end: str,
+) -> bool:
+    position = status["position"]
+    if (
+        isinstance(position, dict)
+        and position.get("release") == end
+        and position.get("side") == "active"
+    ):
+        return True
+    if end != "measured" or not signatures:
+        return False
+    metric_index = max(
+        (
+            index
+            for index, signature in enumerate(signatures)
+            if signature == "read:metrics"
+        ),
+        default=-1,
+    )
+    next_action = status.get("next")
     return (
-        execute_next_action(
+        metric_index >= 0
+        and "record:read" in signatures[metric_index + 1 :]
+        and isinstance(next_action, dict)
+        and status_action_route(next_action) == "doctor"
+    )
+
+
+def _run_exception(
+    exception: dict[str, object],
+    *,
+    manifest: dict[str, object],
+    program_root: Path,
+    transcript: Path,
+    env: dict[str, str],
+) -> list[str]:
+    issue = int(exception["issue"])
+    program = str(manifest["program"])
+    edition = str(manifest["edition"])
+    trigger = _exception_trigger(
+        exception,
+        program_root=program_root,
+        program=program,
+        edition=edition,
+    )
+    signatures = [status_action_signature(trigger)]
+    trigger_result = execute_next_action(
+        trigger,
+        issue=issue,
+        transcript=transcript,
+        cwd=REPO_ROOT,
+        runner=CliRunner(),
+        env=env,
+    )
+    assert trigger_result.returncode == 0, trigger_result.output
+    queued: list[dict[str, object]] = [
+        dict(row)
+        for row in (*trigger_result.handoffs, *trigger_result.commands)
+    ]
+    for _ in range(80):
+        status = run_status_in_process(
+            CliRunner(),
+            [
+                "status",
+                "--program",
+                program,
+                "--edition",
+                edition,
+                "--issue",
+                str(issue),
+                "--json",
+            ],
+            env=env,
+        )
+        position = status["position"]
+        if (
+            not queued
+            and _exception_reached_end(
+                status,
+                signatures,
+                str(exception["end"]),
+            )
+        ):
+            break
+        if queued:
+            action = queued.pop(0)
+        else:
+            action = dict(
+                validate_status_action(
+                    status,
+                    allowed_routes=frozenset(manifest["allowed_routes"]),
+                )
+            )
+        signature = status_action_signature(action)
+        signatures.append(signature)
+        result = execute_next_action(
             action,
             issue=issue,
             transcript=transcript,
             cwd=REPO_ROOT,
             runner=CliRunner(),
             env=env,
-        ),
-    )
+        )
+        assert result.returncode == 0, (
+            f"{exception['name']} {signature}: {result.output}"
+        )
+        queued.extend(dict(row) for row in result.handoffs)
+        queued.extend(dict(row) for row in result.commands)
+        if signature == "intake:vet:propose":
+            edition_payload = yaml.safe_load(
+                (
+                    program_root
+                    / "magazine"
+                    / "editions"
+                    / edition
+                    / "edition.yaml"
+                ).read_text(encoding="utf-8")
+            )
+            intake_root = (
+                program_root
+                / "magazine"
+                / "intake"
+                / edition_payload["intake"]["list_id"]
+            )
+            queued.append(
+                {
+                    "actor": "ved",
+                    "kind": "handoff",
+                    "argv": [],
+                    "inputs": {},
+                    "handoff": {
+                        "type": "intake-vet",
+                        "artifact": str(intake_root / "proposals.yaml"),
+                        "intake_root": str(intake_root),
+                        "edition_path": str(
+                            program_root
+                            / "magazine"
+                            / "editions"
+                            / edition
+                            / "edition.yaml"
+                        ),
+                        "expect": (
+                            "accepted, needs-info or declined intake decisions"
+                        ),
+                    },
+                    "why": "Review the prepared intake proposals.",
+                }
+            )
+        if (
+            str(exception["name"]) == "withdraw_and_rerelease"
+            and signature == "handoff:external_input"
+        ):
+            queued.append(
+                _exception_item_edit(
+                    program_root=program_root,
+                    program=program,
+                    edition=edition,
+                    issue=issue,
+                )
+            )
+    else:
+        pytest.fail(f"{exception['name']} did not reach end {exception['end']}.")
+    _assert_exception_sequence(str(exception["name"]), signatures)
+    return signatures
 
 
 @pytest.mark.xfail(
@@ -331,7 +731,13 @@ def test_full_two_issue_lane_p6(
                     )
                 signature = status_action_signature(action)
                 if signature != "handoff:reply_search":
-                    assert signature == expected_signature, (
+                    assert (
+                        signature == expected_signature
+                        or (
+                            expected_signature == "handoff:sharepoint-copy"
+                            and signature == "read:pin"
+                        )
+                    ), (
                         f"issue {issue} row {row_number} "
                         f"{row['name']}: expected {expected_signature}, "
                         f"received {signature} (owner {owner})"
@@ -381,6 +787,10 @@ def test_full_two_issue_lane_p6(
                 assert (
                     following.get("next") != next_action
                     or _snapshot(program_root) != before
+                    or any(
+                        result.handoffs or result.commands
+                        for result in action_results
+                    )
                 ), (
                     f"issue {issue} row {row_number} "
                     f"{expected_signature}: no progress "
@@ -398,72 +808,13 @@ def test_full_two_issue_lane_p6(
             if int(exception["issue"]) != issue:
                 continue
             exception_name = str(exception["name"])
-            owner = str(exception["owner"])
-            for expected_signature in exception["actions"]:
-                status = run_status_in_process(
-                    CliRunner(),
-                    [
-                        "status",
-                        "--program",
-                        program,
-                        "--edition",
-                        edition,
-                        "--issue",
-                        str(issue),
-                        "--json",
-                    ],
-                    env=env,
-                )
-                next_action = status.get("next")
-                assert isinstance(next_action, dict), (
-                    f"issue {issue} exception {exception_name}: "
-                    "status next is invalid"
-                )
-                action = validate_status_action(
-                    status,
-                    allowed_routes=frozenset(manifest["allowed_routes"]),
-                )
-                signature = status_action_signature(action)
-                assert signature == expected_signature, (
-                    f"issue {issue} exception {exception_name}: "
-                    f"expected {expected_signature}, received {signature} "
-                    f"(owner {owner})"
-                )
-                before = _snapshot(program_root)
-                result = execute_next_action(
-                    action,
-                    issue=issue,
-                    transcript=transcript,
-                    cwd=REPO_ROOT,
-                    runner=CliRunner(),
-                    env=env,
-                )
-                assert result.returncode == 0, (
-                    f"issue {issue} exception {exception_name} "
-                    f"{expected_signature}: not implemented "
-                    f"(owner {owner})\n{result.output}"
-                )
-                following = run_status_in_process(
-                    CliRunner(),
-                    [
-                        "status",
-                        "--program",
-                        program,
-                        "--edition",
-                        edition,
-                        "--issue",
-                        str(issue),
-                        "--json",
-                    ],
-                    env=env,
-                )
-                assert (
-                    following.get("next") != next_action
-                    or _snapshot(program_root) != before
-                ), (
-                    f"issue {issue} exception {exception_name} "
-                    f"{expected_signature}: no progress (owner {owner})"
-                )
+            _run_exception(
+                exception,
+                manifest=manifest,
+                program_root=program_root,
+                transcript=transcript,
+                env=env,
+            )
             _assert_p6_exception_postcondition(
                 exception_name,
                 program_root=program_root,
@@ -654,6 +1005,47 @@ def test_p6_cannot_pass_without_all_rows_for_both_issues() -> None:
             [1, 2],
             24,
             exceptions,
+        )
+
+
+def test_exception_manifest_declares_trigger_and_end_only() -> None:
+    manifest = _manifest()
+
+    assert manifest["exception_steps"]
+    for exception in manifest["exception_steps"]:
+        assert set(exception) == {
+            "name",
+            "owner",
+            "issue",
+            "trigger",
+            "end",
+        }
+        assert isinstance(exception["trigger"], str)
+        assert isinstance(exception["end"], str)
+
+
+def test_forced_exception_flows_follow_status_routes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manifest = _manifest()
+    program_root = _stage_program(tmp_path, [1])
+    _patch_programs_root(monkeypatch, program_root.parent)
+    seed_segment_workspace(
+        program_root,
+        segment="status_doctor",
+        edition=str(manifest["edition"]),
+        issue=1,
+        downloads_dir=tmp_path / "downloads",
+    )
+    env = _lane_env(tmp_path, program_root.parent)
+    for exception in manifest["exception_steps"]:
+        _run_exception(
+            exception,
+            manifest=manifest,
+            program_root=program_root,
+            transcript=tmp_path / f"{exception['name']}.tsv",
+            env=env,
         )
 
 

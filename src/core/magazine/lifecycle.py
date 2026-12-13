@@ -110,6 +110,12 @@ def evaluate(
     withdrawn = bool(
         newest_release is not None and newest_release.get("state") == "withdrawn"
     )
+    withdrawn_binding = newest_release.get("binding") if withdrawn else None
+    withdrawn_epoch = (
+        _positive_epoch(withdrawn_binding.get("pin_epoch"))
+        if isinstance(withdrawn_binding, dict)
+        else 0
+    )
     current_draft = _latest(
         records.receipts,
         lambda row: row.get("record_type") == "observation"
@@ -151,6 +157,7 @@ def evaluate(
             or row.get("arev") == latest_release.get("arev")
         ),
     )
+    current_metrics = _has_current_metrics(records, epoch)
 
     release = "none"
     if open_intents:
@@ -174,10 +181,10 @@ def evaluate(
                 release = "send_pending"
             elif sent is not None:
                 release = "sent"
-                if records.metrics:
+                if current_metrics:
                     release = "measured"
     if plan.get("publication") == "manual":
-        release = "measured" if page == "pinned" and records.metrics else "none"
+        release = "measured" if page == "pinned" and current_metrics else "none"
 
     blockers: list[str] = []
     if pending_attempt is not None:
@@ -250,6 +257,7 @@ def evaluate(
         records=records,
         config=config,
         position=position,
+        withdrawn_epoch=withdrawn_epoch,
         selected=selected,
         open_intents=open_intents,
         pending_attempt=pending_attempt,
@@ -707,6 +715,19 @@ def _issue_reads(
     return value if isinstance(value, tuple) else tuple(value)
 
 
+def _has_current_metrics(records: IssueRecords, epoch: int) -> bool:
+    read_ids = {
+        str(row.get("read_id"))
+        for row in records.reads
+        if row.get("purpose") == "metrics"
+        and _positive_epoch(row.get("pin_epoch")) == epoch
+    }
+    return any(
+        str(row.get("read_id") or row.get("observation_id") or "") in read_ids
+        for row in records.metrics
+    )
+
+
 def _issue_packets(
     records: IssueRecords,
 ) -> tuple[Mapping[str, object], ...]:
@@ -737,7 +758,10 @@ def _issue_command(
     return ("vertex", "magazine", *route, *identity, *issue_option, *options)
 
 
-def _unrecorded_read(records: IssueRecords) -> Mapping[str, object] | None:
+def _unrecorded_read(
+    records: IssueRecords,
+    pin_epoch: int,
+) -> Mapping[str, object] | None:
     recorded = {
         str(row.get("read_id"))
         for row in (*records.receipts, *records.metrics)
@@ -747,7 +771,8 @@ def _unrecorded_read(records: IssueRecords) -> Mapping[str, object] | None:
         (
             summary
             for summary in reversed(_issue_reads(records))
-            if str(summary.get("read_id")) not in recorded
+            if _positive_epoch(summary.get("pin_epoch")) == pin_epoch
+            and str(summary.get("read_id")) not in recorded
         ),
         None,
     )
@@ -779,6 +804,7 @@ def _next_issue_action(
     records: IssueRecords,
     config: object,
     position: Mapping[str, object],
+    withdrawn_epoch: int = 0,
     selected: Mapping[str, object],
     open_intents: tuple[Mapping[str, object], ...],
     old_intents: tuple[Mapping[str, object], ...],
@@ -817,7 +843,10 @@ def _next_issue_action(
             },
             why="Re-pin after abandoning the save.",
         )
-    pending_read = _unrecorded_read(records)
+    pending_read = _unrecorded_read(
+        records,
+        _positive_epoch(position.get("pin_epoch")),
+    )
     if pending_read is not None:
         read_id = str(pending_read.get("read_id", ""))
         return LifecycleNext(
@@ -873,7 +902,11 @@ def _next_issue_action(
             },
             why="Run the issued save script, then record its result.",
         )
-    if position["side"] == "withdrawn":
+    if (
+        position["side"] == "withdrawn"
+        and content == "replied"
+        and _positive_epoch(position.get("pin_epoch")) <= withdrawn_epoch
+    ):
         return LifecycleNext(
             actor="agent",
             kind="handoff",
@@ -896,6 +929,24 @@ def _next_issue_action(
                 records, config, ("read",), ("--purpose", "metrics"),
             ),
             why="Measure the pinned manual-publication baseline issue.",
+        )
+    if latest_release is not None and content != "replied":
+        return LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=_issue_command(
+                records, config, ("read",),
+                ("--purpose", "pin", "--page-url", "<page_url>"),
+            ),
+            inputs={
+                "page_url": (
+                    "SharePoint issue page URL (external input: operator)"
+                )
+            },
+            why=(
+                "Re-pin after a released item change before reissuing owner "
+                "packets."
+            ),
         )
     if content == "none":
         return LifecycleNext(
@@ -1006,6 +1057,8 @@ def _next_issue_action(
     if position["release"] == "draft_verified":
         qa = any(
             row.get("record_type") == "qa"
+            and _positive_epoch(row.get("pin_epoch"))
+            == _positive_epoch(position.get("pin_epoch"))
             for row in records.receipts
         )
         route = ("approve",) if qa else ("qa",)
