@@ -624,7 +624,6 @@ def _input_paths(
         issue_root / "reply_excerpts.jsonl",
         issue_root / "receipts.jsonl",
         issue_root / "approvals.jsonl",
-        issue_root / "qa.jsonl",
     ]
     paths.extend(
         program_root / "magazine" / "items" / f"{item.item.id}.yaml"
@@ -1212,7 +1211,15 @@ def _latest_qa(
     edition_id: str,
     issue: int,
 ) -> Mapping[str, object] | None:
-    rows = lifecycle_records.load_issue(program_root, edition_id, issue).qa
+    rows = tuple(
+        row
+        for row in lifecycle_records.load_issue(
+            program_root,
+            edition_id,
+            issue,
+        ).receipts
+        if row.get("record_type") == "qa"
+    )
     return rows[-1] if rows else None
 
 

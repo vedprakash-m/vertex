@@ -1004,7 +1004,7 @@ def _next_issue_action(
             why="Reconcile the failed save by re-pinning or abandoning it.",
         )
     if position["release"] == "draft_verified":
-        qa = bool(records.qa) or any(
+        qa = any(
             row.get("record_type") == "qa"
             for row in records.receipts
         )

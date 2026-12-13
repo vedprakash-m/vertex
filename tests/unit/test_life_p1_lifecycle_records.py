@@ -234,12 +234,7 @@ def test_load_issue_reads_schema_v3_qa_records_only_from_receipts(
         "codes": [],
         "note": "Not required.",
     }
-    ignored = {
-        **qa,
-        "observed_at": "2026-12-12T19:00:00+00:00",
-    }
     _write_jsonl(issue / "receipts.jsonl", [qa])
-    _write_jsonl(issue / "qa.jsonl", [ignored])
 
     assert load_issue(root, "wins", 1).qa == (qa,)
 
