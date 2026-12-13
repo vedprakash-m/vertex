@@ -232,6 +232,20 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
         "--from-intake",
         "1",
     )
+    seeded = records.LoadedIssueRecords(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        plan={
+            "intake": "list",
+            "slots": {"featured": ["itm-featured"]},
+        },
+    )
+    assert status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        seeded,
+    ) is None
     item_path = (
         program_root
         / "magazine"
@@ -282,6 +296,41 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
             "slots": {"featured": ["itm-intake-1"]},
         },
     )
+    second_root = (
+        program_root / "magazine" / "intake" / list_id / "2"
+    )
+    second_root.mkdir(parents=True)
+    second_fingerprint = "b" * 64
+    (second_root / "decision.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "decision": "Accepted",
+                "decided_fingerprint": second_fingerprint,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (second_root / f"{second_fingerprint}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "id": "2",
+                "content_sha256": second_fingerprint,
+                "content": {"Kind": "practice"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    second = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+    assert second is not None
+    assert second.argv[8:10] == ("--id", "itm-intake-2")
+    assert second.argv[-1] == "2"
+    shutil.rmtree(second_root)
 
     lint = status._new_intake_item_action(
         program_root,
