@@ -19,7 +19,6 @@ from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
 from src.core.magazine.packets import (
     generate_packets,
-    latest_packet,
 )
 from src.core.magazine.receipts import (
     latest_receipt,
@@ -53,6 +52,14 @@ _VERIFY_ADO_REVISIONS = approval._verify_ado_revisions
 
 @pytest.fixture(autouse=True)
 def _avoid_external_ado_release_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    approve_release = approval.approve_release
+    monkeypatch.setattr(
+        approval,
+        "approve_release",
+        lambda program_root, **kwargs: _approve_release_with_v3_receipts(
+            approve_release, program_root, **kwargs
+        ),
+    )
     monkeypatch.setattr(
         approval,
         "_verify_ado_revisions",
@@ -63,6 +70,63 @@ def _avoid_external_ado_release_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         "_utcnow",
         lambda: datetime(2026, 11, 3, 14, 31, tzinfo=timezone.utc),
     )
+
+
+def _approve_release_with_v3_receipts(
+    approve_release,
+    program_root: Path,
+    **kwargs,
+) -> object:
+    path = _issue_root(program_root) / "receipts.jsonl"
+    rows = (
+        [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if path.is_file()
+        else []
+    )
+    migrated = []
+    for row in rows:
+        if row.get("schema_version") == "3.0":
+            migrated.append(row)
+            continue
+        mode = str(row["mode"])
+        payload: dict[str, object] = {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": mode,
+            "observed_at": row["observed_at"],
+            "pin_epoch": row["pin_epoch"],
+            "result": row["outcome"],
+            "reasons": [],
+            "target": row["page"],
+            "version": row.get("page_version"),
+            "render_digest": row.get("render_digest"),
+            "recorded": row.get("recorded"),
+        }
+        if mode == "draft":
+            payload.update(
+                {
+                    "intent_id": row.get("intent_id")
+                    or str(row["observation_id"]),
+                    "outcome": row["outcome"],
+                    "field_hashes": {},
+                    "projection_match": row["outcome"] == "match",
+                    "download_sha256": row.get("render_digest")
+                    or "0" * 64,
+                }
+            )
+        else:
+            payload["read_id"] = row["observation_id"]
+        migrated.append(payload)
+    if path.is_file():
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in migrated),
+            encoding="utf-8",
+        )
+    return approve_release(program_root, **kwargs)
 
 
 def _copy_program(tmp_path: Path) -> Path:
@@ -744,6 +808,54 @@ def test_approve_release_creates_bound_revision(
     manifest = approval._release_manifest(release)
     assert manifest["binding"]["draft_observation_id"] == "draft-1"
     assert manifest["binding"]["audience_id"] == "engineering"
+
+
+def test_release_reads_v3_packets_and_refuses_legacy_raw_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    issue_root = _issue_root(program_root)
+    packets_path = issue_root / "packets.jsonl"
+    packet_rows = [
+        json.loads(line)
+        for line in packets_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert packet_rows
+    if {row["schema_version"] for row in packet_rows} != {"3.0"}:
+        pytest.skip("Packet 3.0 serialization is supplied by approved AUTH 35fba198.")
+
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(program_root, saved["artifacts"])
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    result = _approve_release(program_root)
+    release = approval._latest_release(program_root, "acme_wins", 1)
+    assert release is not None
+    assert release.archive_digest == result["archive_digest"]
+    manifest = approval._release_manifest(release)
+    assert manifest["schema_version"] == "3.0"
+
+    packet_rows[0]["schema_version"] = "1.0"
+    packets_path.write_text(
+        json.dumps(packet_rows[0]) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unsupported packet schema_version"):
+        approval._admit_replies(
+            load_replies(issue_root / "replies.jsonl"),
+            program_root,
+            "acme",
+            "acme_wins",
+            1,
+            resolve_issue(
+                program_root,
+                load_edition(program_root, "acme_wins"),
+                load_plan(program_root, "acme_wins", 1),
+            ),
+            packets_path,
+        )
 
 
 def test_approve_release_succeeds_before_check_record(

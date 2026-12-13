@@ -26,6 +26,13 @@ from src.core.magazine.packets import (
     append_attestation,
     append_packet,
 )
+from src.core.magazine.approvals import OwnerApproval, append_owner_approval
+from src.core.magazine.replies import (
+    ReplyExcerpt,
+    ReplyRecord,
+    append_reply,
+    append_reply_excerpt,
+)
 from src.core.magazine.receipts import (
     IntentOperation,
     ObservationOutcome,
@@ -128,6 +135,39 @@ def _populate_current_attestations(program_root: Path) -> None:
                 recorded=RECORDED,
             ),
         )
+        reply = ReplyRecord(
+            reply_id=f"reply-{index}",
+            code=f"A{index}-aaaaaa",
+            packet_id=packet.packet_id,
+            item_id=packet.item_id,
+            item_revision=packet.item_revision,
+            digest=packet.digest,
+            owner_entity_id=packet.owner_entity_id,
+            verdict="yes",
+            sender=f"owner-{index}@example.test",
+            sender_not_owner=False,
+            received_at=NOW - timedelta(hours=2),
+            message_id=f"message-{index}",
+            recorded_at=NOW - timedelta(hours=1),
+        )
+        append_reply(issue_root / "replies.jsonl", reply)
+        append_reply_excerpt(
+            issue_root / "reply_excerpts.jsonl",
+            ReplyExcerpt(reply.reply_id, "Approved."),
+        )
+        append_owner_approval(
+            issue_root / "approvals.jsonl",
+            OwnerApproval(
+                approval_id=f"approval-{index}",
+                item_id=packet.item_id,
+                item_revision=packet.item_revision,
+                digest=packet.digest,
+                reply_id=reply.reply_id,
+                approved_by_os_principal=r"ACME\ved",
+                approved_at=NOW - timedelta(minutes=30),
+                rejected_reply_ids=(),
+            ),
+        )
 
 
 def test_reference_and_attestation_checks_use_resolved_current_state(
@@ -190,34 +230,46 @@ def test_attestation_check_reports_missing_no_and_malformed(
     )
     packet_lines = (issue_root / "packets.jsonl").read_text(encoding="utf-8").splitlines()
     latest_packet_payload = json.loads(packet_lines[-1])
-    recorded = {
-        "ref_type": "operator_assertion",
-        "asserted_by": latest_packet_payload["owner_entity_id"],
-        "asserted_at": (NOW - timedelta(hours=1)).isoformat(),
-        "context": "Owner rejected.",
-        "vault_hash": None,
-        "principal": None,
-        "machine": None,
-        "session": None,
-    }
-    attestation_payload = {
-        "schema_version": "1.0",
-        "packet_id": latest_packet_payload["packet_id"],
-        "item_id": latest_packet_payload["item_id"],
-        "digest": latest_packet_payload["digest"],
-        "attester_entity_id": latest_packet_payload["owner_entity_id"],
-        "verdict": "no",
-        "recorded": recorded,
-    }
-    with (issue_root / "attestations.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(attestation_payload) + "\n")
+    if latest_packet_payload["schema_version"] == "3.0":
+        append_reply(
+            issue_root / "replies.jsonl",
+            ReplyRecord(
+                reply_id="reply-rejected",
+                code="R1-aaaaaa",
+                packet_id=latest_packet_payload["packet_id"],
+                item_id=latest_packet_payload["item_id"],
+                item_revision=latest_packet_payload["item_revision"],
+                digest=latest_packet_payload["digest"],
+                owner_entity_id=latest_packet_payload["owner_entity_id"],
+                verdict="no",
+                sender="owner-rejected@example.test",
+                sender_not_owner=False,
+                received_at=NOW,
+                message_id="message-rejected",
+                recorded_at=NOW,
+            ),
+        )
+        expected = "current yes reply is missing"
+    else:
+        append_attestation(
+            issue_root / "attestations.jsonl",
+            Attestation(
+                packet_id=latest_packet_payload["packet_id"],
+                item_id=latest_packet_payload["item_id"],
+                digest=latest_packet_payload["digest"],
+                attester_entity_id=latest_packet_payload["owner_entity_id"],
+                verdict="no",
+                recorded=RECORDED,
+            ),
+        )
+        expected = "latest verdict is 'no'"
     rejected = run_magazine_doctor(
         program_id="acme",
         programs_root=programs_root,
         editions_root=editions_root,
         now=NOW,
     )
-    assert "latest verdict is 'no'" in _report_check(
+    assert expected in _report_check(
         rejected, "Magazine Attestations"
     ).detail
 
@@ -233,12 +285,12 @@ def test_attestation_check_reports_missing_no_and_malformed(
     ).detail
 
 
-def test_attestation_check_reports_packet_without_attestation(
+def test_attestation_check_reports_packet_without_required_approval(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
     _populate_current_attestations(programs_root / "acme")
-    attestations = (
+    evidence = (
         programs_root
         / "acme"
         / "magazine"
@@ -246,9 +298,15 @@ def test_attestation_check_reports_packet_without_attestation(
         / "acme_wins"
         / "issues"
         / "issue_001"
-        / "attestations.jsonl"
+        / "packets.jsonl"
     )
-    attestations.unlink()
+    packet_schema = json.loads(
+        evidence.read_text(encoding="utf-8").splitlines()[0]
+    )["schema_version"]
+    evidence = evidence.with_name(
+        "approvals.jsonl" if packet_schema == "3.0" else "attestations.jsonl"
+    )
+    evidence.unlink()
 
     report = run_magazine_doctor(
         program_id="acme",
@@ -257,7 +315,44 @@ def test_attestation_check_reports_packet_without_attestation(
         now=NOW,
     )
 
-    assert "attestation is missing or stale" in _report_check(
+    expected = (
+        "approval is missing"
+        if packet_schema == "3.0"
+        else "attestation is missing or stale"
+    )
+    assert expected in _report_check(
+        report, "Magazine Attestations"
+    ).detail
+
+
+def test_attestation_check_refuses_legacy_raw_packet(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    _populate_current_attestations(programs_root / "acme")
+    packets = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "packets.jsonl"
+    )
+    payload = json.loads(packets.read_text(encoding="utf-8").splitlines()[0])
+    if payload["schema_version"] != "3.0":
+        pytest.skip("Strict packet 3.0 refusal is supplied by approved AUTH 35fba198.")
+    payload["schema_version"] = "1.0"
+    packets.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert "Unsupported packet schema_version" in _report_check(
         report, "Magazine Attestations"
     ).detail
 

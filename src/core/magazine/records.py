@@ -31,6 +31,7 @@ class IssueRecords:
     approvals: tuple[Mapping[str, object], ...] = ()
     metrics: tuple[Mapping[str, object], ...] = ()
     releases: tuple[Mapping[str, object], ...] = ()
+    qa: tuple[Mapping[str, object], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +93,7 @@ def load_issue(
         issue=issue,
         kind="approval",
     )
+    qa = _jsonl(issue_root / "qa.jsonl", issue=issue, kind="qa")
     metrics = _jsonl(issue_root / "metrics.jsonl", issue=issue, kind="metric")
     archive_root = (
         program_root
@@ -116,6 +118,7 @@ def load_issue(
         approvals=approvals,
         metrics=metrics,
         releases=_load_releases(archive_root, issue),
+        qa=qa,
     )
 
 
@@ -608,10 +611,24 @@ def _validate_record(
         if not isinstance(text, str) or not 1 <= len(text) <= 500:
             raise ValueError("Reply excerpt must contain 1 to 500 characters.")
     elif kind == "approval":
+        if payload.get("record_type") == "draft_visibility":
+            required = (
+                "approval_id", "page_pin", "expected_version",
+                "render_digest", "answer", "recorded_at", "recorded",
+            )
+        else:
+            required = (
+                "approval_id", "item_id", "item_revision", "digest",
+                "reply_id", "approved_by_os_principal", "approved_at",
+                "rejected_reply_ids",
+            )
+    elif kind == "qa":
         required = (
-            "approval_id", "item_id", "item_revision", "digest", "reply_id",
-            "approved_by_os_principal", "approved_at", "rejected_reply_ids",
+            "observed_at", "draft_observation_id", "render_digest",
+            "pin_epoch", "result", "codes", "note",
         )
+        if payload.get("record_type") != "qa":
+            raise ValueError("Invalid schema-v3 QA record_type.")
     elif kind == "metric":
         required = (
             "read_id", "observed_at", "views", "unique_viewers", "complete",

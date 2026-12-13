@@ -65,6 +65,9 @@ def test_append_approval_is_idempotent_and_binds_current_lookup(
     assert append_approval(path, approval) is True
     assert append_approval(path, approval) is False
     assert path.read_text(encoding="utf-8").count("\n") == 1
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "3.0"
+    assert payload["record_type"] == "draft_visibility"
     assert current_approval(
         path,
         page_pin=pin,
