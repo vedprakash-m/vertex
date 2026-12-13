@@ -232,6 +232,20 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
         "--from-intake",
         "1",
     )
+    seeded = records.LoadedIssueRecords(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        plan={
+            "intake": "list",
+            "slots": {"featured": ["itm-featured"]},
+        },
+    )
+    assert status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        seeded,
+    ) is None
     item_path = (
         program_root
         / "magazine"

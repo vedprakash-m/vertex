@@ -315,6 +315,8 @@ def _new_intake_item_action(
         item_path = (
             program_root / "magazine" / "items" / f"{item_id}.yaml"
         )
+        if placed and item_id not in placed:
+            continue
         if item_path.exists():
             item_payload = load_yaml_mapping(item_path)
             revision = item_payload.get("revision")
