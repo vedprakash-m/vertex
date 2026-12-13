@@ -2045,7 +2045,7 @@ def _approval_input(signature: str, issue: int) -> str:
             "yes\n"
         )
     if signature == "withdraw":
-        return "yes\n"
+        return f"{issue}\nyes\n"
     if signature == "send":
         return f"{issue}\nyes\nyes\nsent\n"
     return ""
