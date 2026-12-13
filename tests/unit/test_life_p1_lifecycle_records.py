@@ -1255,6 +1255,45 @@ def test_evaluate_plans_first_placement_and_replies_as_next_actions() -> None:
     assert packet_next.handoff["type"] == "reply_search"
 
 
+def test_evaluate_routes_current_edit_reply_to_item_edit() -> None:
+    records = IssueRecords(
+        issue=1,
+        program_id="acme",
+        edition_id="wins",
+        plan={"slots": {"featured": ("itm-one",)}},
+        packets=(
+            {
+                "schema_version": "3.0",
+                "packet_id": "packet-1",
+                "item_id": "itm-one",
+                "item_revision": 1,
+                "digest": SHA,
+            },
+        ),
+        replies=(_reply(verdict="edit"),),
+        reply_excerpts=(
+            {
+                "schema_version": "3.0",
+                "reply_id": "reply-1",
+                "text": "Revise this item.",
+            },
+        ),
+    )
+
+    action = evaluate(records, (_item(),), _config(), NOW).next
+
+    assert action is not None
+    assert action.actor == "agent"
+    assert action.kind == "command"
+    assert action.argv[1:4] == ("magazine", "item", "edit")
+    assert tuple(action.argv)[-2:] == ("--expect-revision", "1")
+    assert "--issue" not in action.argv
+    assert "--item" in action.argv
+    assert "itm-one" in action.argv
+    assert "<file>" in action.argv
+    assert "file" in action.inputs
+
+
 def test_evaluate_rejects_intent_identity_different_from_pin() -> None:
     pin_read = {
         "purpose": "pin",
