@@ -1180,7 +1180,7 @@ def _write_read_summary(output: str) -> None:
     payload["summary_digest"] = hashlib.sha256(
         _canonical_json(payload)
     ).hexdigest()
-    load_read_summary(plan, payload)
+    load_read_summary(plan, payload, now=observed_at)
     (plan_path.parent / "summary.json").write_text(
         json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
