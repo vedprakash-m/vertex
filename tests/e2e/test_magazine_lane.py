@@ -17,6 +17,7 @@ from src.commands import (
     magazine,
     magazine_authoring,
     magazine_lifecycle,
+    magazine_reads,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -159,6 +160,7 @@ def _patch_programs_root(
         magazine,
         magazine_authoring,
         magazine_lifecycle,
+        magazine_reads,
     ):
         monkeypatch.setattr(
             module,

@@ -99,6 +99,16 @@ def issue_status(
         edition,
         resolved_now,
     )
+    issue_next = _with_list_intake(evaluated.next, list_intake=list_intake)
+    intake_item_next = (
+        _new_intake_item_action(
+            program_root,
+            edition_id,
+            loaded_records,
+        )
+        if evaluated.position.get("release") in {None, "none"}
+        else None
+    )
     lifecycle_trail = (
         _lifecycle_trail(evaluated.position)
         + _record_trail(loaded_records, resolved_items)
@@ -112,19 +122,34 @@ def issue_status(
         program_root,
         edition,
         issue,
-        evaluated.next,
+        issue_next,
         list_intake=list_intake,
     )
-    selected_next = evaluated.next
+    selected_next = (
+        intake_item_next
+        if intake_item_next is not None
+        else issue_next
+    )
     if not evaluated.blockers:
+        if intake_item_next is not None:
+            selected_next = intake_item_next
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                lifecycle_trail,
+                dict(evaluated.position),
+                tuple(evaluated.blockers),
+                selected_next,
+            )
         candidates: list[tuple[int, int, lifecycle.LifecycleNext]] = []
         if intake is not None and intake.next is not None:
             candidates.append((_actor_rank(intake.next.actor), 0, intake.next))
         if read_next is not None:
             candidates.append((_actor_rank(read_next.actor), 1, read_next))
-        if evaluated.next is not None:
+        if issue_next is not None:
             candidates.append(
-                (_actor_rank(evaluated.next.actor), 2, evaluated.next)
+                (_actor_rank(issue_next.actor), 2, issue_next)
             )
         selected_next = (
             min(candidates, key=lambda candidate: candidate[:2])[2]
@@ -220,7 +245,8 @@ def _read_progress_action(
         read_id = pending_intake.read_id
     else:
         read_id = next(
-            plan.read_id for plan in page_plans
+            plan.read_id
+            for plan in page_plans
             if plan.purpose == page_purpose
         )
     return lifecycle.LifecycleNext(
@@ -233,6 +259,237 @@ def _read_progress_action(
             "--read", read_id,
         ),
         why="Record the outstanding read plan before continuing.",
+    )
+
+
+def _new_intake_item_action(
+    program_root: Path,
+    edition_id: str,
+    records: lifecycle_records.LoadedIssueRecords,
+) -> lifecycle.LifecycleNext | None:
+    plan = _record_plan(records)
+    if plan.get("intake") != "list":
+        return None
+    placed = {
+        item_id
+        for item_ids in plan.get("slots", {}).values()
+        if isinstance(item_ids, (list, tuple))
+        for item_id in item_ids
+    }
+    raw = load_yaml_mapping(
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "edition.yaml"
+    )
+    intake = raw.get("intake")
+    if not isinstance(intake, Mapping) or intake.get("enabled") is not True:
+        return None
+    list_id = intake.get("list_id")
+    if not isinstance(list_id, str) or not list_id.strip():
+        return None
+    intake_root = program_root / "magazine" / "intake" / list_id.strip()
+    for item_root in sorted(path for path in intake_root.glob("*") if path.is_dir()):
+        decision_path = item_root / "decision.yaml"
+        if not decision_path.is_file():
+            continue
+        decision = load_yaml_mapping(decision_path)
+        fingerprint = decision.get("decided_fingerprint")
+        if (
+            decision.get("decision") != "Accepted"
+            or not isinstance(fingerprint, str)
+        ):
+            continue
+        revision_path = item_root / f"{fingerprint}.yaml"
+        if not revision_path.is_file():
+            continue
+        revision = load_yaml_mapping(revision_path)
+        content = revision.get("content")
+        if (
+            revision.get("id") != item_root.name
+            or revision.get("content_sha256") != fingerprint
+            or not isinstance(content, Mapping)
+        ):
+            continue
+        kind = str(content.get("Kind", "")).strip().casefold()
+        if kind not in {"story", "practice", "update"}:
+            continue
+        item_id = f"itm-intake-{item_root.name}"
+        item_path = (
+            program_root / "magazine" / "items" / f"{item_id}.yaml"
+        )
+        if item_path.exists():
+            item_payload = load_yaml_mapping(item_path)
+            revision = item_payload.get("revision")
+            if item_id in placed:
+                lint_path = (
+                    program_root
+                    / "magazine"
+                    / "editions"
+                    / edition_id
+                    / "issues"
+                    / f"issue_{records.issue:03d}"
+                    / "lint"
+                    / "proposals.yaml"
+                )
+                if not lint_path.is_file():
+                    return lifecycle.LifecycleNext(
+                        actor="agent",
+                        kind="command",
+                        argv=(
+                            "vertex",
+                            "magazine",
+                            "lint",
+                            "--program",
+                            records.program_id,
+                            "--edition",
+                            edition_id,
+                            "--issue",
+                            str(records.issue),
+                        ),
+                        why="Run authoring lint before issuing owner packets.",
+                    )
+                preview_path = (
+                    lint_path.parent.parent
+                    / "render"
+                    / "preview.meta.json"
+                )
+                if not preview_path.is_file():
+                    return lifecycle.LifecycleNext(
+                        actor="agent",
+                        kind="command",
+                        argv=(
+                            "vertex",
+                            "magazine",
+                            "render",
+                            "--program",
+                            records.program_id,
+                            "--edition",
+                            edition_id,
+                            "--issue",
+                            str(records.issue),
+                        ),
+                        why="Render the linted issue for operator preview review.",
+                    )
+                return lifecycle.LifecycleNext(
+                    actor="ved",
+                    kind="handoff",
+                    handoff={
+                        "type": "preview-review",
+                        "artifact": str(preview_path.with_name("preview.html")),
+                        "expect": "the operator's preview review decision",
+                    },
+                    why="Review the rendered preview before owner packets.",
+                )
+            if revision == 1:
+                return lifecycle.LifecycleNext(
+                    actor="agent",
+                    kind="command",
+                    argv=(
+                        "vertex",
+                        "magazine",
+                        "item",
+                        "edit",
+                        "--program",
+                        records.program_id,
+                        "--edition",
+                        edition_id,
+                        "--item",
+                        item_id,
+                        "--expect-revision",
+                        "1",
+                        "--file",
+                        str(item_path.resolve()),
+                    ),
+                    why=f"Review and confirm authored intake item {item_id!r}.",
+                )
+            if item_id not in placed:
+                section = _item_section(raw, kind)
+                return lifecycle.LifecycleNext(
+                    actor="agent",
+                    kind="command",
+                    argv=(
+                        "vertex",
+                        "magazine",
+                        "plan",
+                        "place",
+                        "--program",
+                        records.program_id,
+                        "--edition",
+                        edition_id,
+                        "--issue",
+                        str(records.issue),
+                        "--item",
+                        item_id,
+                        "--section",
+                        section,
+                    ),
+                    why=f"Place intake-derived item {item_id!r} in the issue.",
+                )
+            continue
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex",
+                "magazine",
+                "item",
+                "new",
+                "--program",
+                records.program_id,
+                "--edition",
+                edition_id,
+                "--id",
+                item_id,
+                "--kind",
+                kind,
+                "--from-intake",
+                item_root.name,
+            ),
+            why=(
+                f"Create an authored item from accepted intake "
+                f"{item_root.name!r}."
+            ),
+        )
+    return None
+
+
+def _item_section(edition: Mapping[str, object], kind: str) -> str:
+    sections = edition.get("sections")
+    if isinstance(sections, list):
+        for raw_section in sections:
+            if not isinstance(raw_section, Mapping):
+                continue
+            kinds = raw_section.get("kinds")
+            section_id = raw_section.get("id")
+            if (
+                isinstance(section_id, str)
+                and isinstance(kinds, (list, tuple))
+                and kind in kinds
+            ):
+                return section_id
+    raise ValueError(f"No section accepts intake item kind {kind!r}.")
+
+
+def _with_list_intake(
+    action: lifecycle.LifecycleNext | None,
+    *,
+    list_intake: bool,
+) -> lifecycle.LifecycleNext | None:
+    if (
+        action is None
+        or not list_intake
+        or tuple(action.argv[:4]) != ("vertex", "magazine", "plan", "new")
+    ):
+        return action
+    return lifecycle.LifecycleNext(
+        actor=action.actor,
+        kind=action.kind,
+        argv=(*action.argv, "--intake", "list"),
+        inputs=action.inputs,
+        handoff=action.handoff,
+        why=action.why,
     )
 
 
