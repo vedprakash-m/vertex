@@ -1294,6 +1294,41 @@ def test_evaluate_routes_current_edit_reply_to_item_edit() -> None:
     assert "file" in action.inputs
 
 
+def test_evaluate_routes_post_publish_content_change_to_repin() -> None:
+    records = replace(
+        _replied_records(),
+        program_id="acme",
+        edition_id="wins",
+        receipts=(
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish"),
+            {
+                "schema_version": "3.0",
+                "record_type": "send_attempt",
+                "attempt_id": "send-1",
+                "kind": "issue",
+                "arev": 1,
+                "observation_id": "read-publish",
+                "distribution": {"recipients": 1},
+                "status": "sent",
+                "resolved_at": "2026-12-12T10:10:00Z",
+            },
+        ),
+        releases=(_release(binding={"pin_epoch": 1}),),
+    )
+
+    action = evaluate(records, (_item(revision=2),), _config(), NOW).next
+
+    assert action is not None
+    assert action.actor == "agent"
+    assert action.kind == "command"
+    assert action.argv[2:3] == ("read",)
+    purpose = action.argv.index("--purpose")
+    assert action.argv[purpose + 1] == "pin"
+    assert "<page_url>" in action.argv
+
+
 def test_evaluate_rejects_intent_identity_different_from_pin() -> None:
     pin_read = {
         "purpose": "pin",

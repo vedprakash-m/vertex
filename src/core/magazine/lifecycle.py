@@ -823,6 +823,24 @@ def _next_issue_action(
             ),
             why="Measure the pinned manual-publication baseline issue.",
         )
+    if latest_release is not None and content != "replied":
+        return LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=_issue_command(
+                records, config, ("read",),
+                ("--purpose", "pin", "--page-url", "<page_url>"),
+            ),
+            inputs={
+                "page_url": (
+                    "SharePoint issue page URL (external input: operator)"
+                )
+            },
+            why=(
+                "Re-pin after a released item change before reissuing owner "
+                "packets."
+            ),
+        )
     if content == "none":
         return LifecycleNext(
             actor="agent", kind="command",
