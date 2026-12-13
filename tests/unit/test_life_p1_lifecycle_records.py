@@ -3004,6 +3004,56 @@ def test_issue_status_advances_outstanding_page_read_plans(
         assert "intake-index" in result.lifecycle_next.argv
 
 
+def test_issue_status_records_outstanding_metrics_read_plan(
+    tmp_path: Path,
+) -> None:
+    edition_root = tmp_path / "magazine" / "editions" / "wins"
+    read_root = (
+        edition_root
+        / "issues"
+        / "issue_001"
+        / "browser"
+        / "read-metrics"
+    )
+    read_root.mkdir(parents=True)
+    plan = {
+        "schema_version": "3.0",
+        "read_id": "read-metrics",
+        "purpose": "metrics",
+        "pin_epoch": 1,
+        "issued_at": "2026-12-12T12:00:00Z",
+        "expires_at": "2026-12-12T14:00:00Z",
+        "runner": "agent",
+        "urls": [],
+        "target": {},
+    }
+    (read_root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    action = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex", "magazine", "read",
+            "--program", "acme",
+            "--edition", "wins",
+            "--issue", "1",
+            "--purpose", "metrics",
+        ),
+        why="Read metrics.",
+    )
+
+    progress = magazine_status._read_progress_action(
+        tmp_path,
+        SimpleNamespace(program_id="acme", edition_id="wins"),
+        1,
+        action,
+        list_intake=True,
+    )
+
+    assert progress is not None
+    assert progress.argv[2] == "record"
+    assert progress.argv[-1] == "read-metrics"
+
+
 @pytest.mark.parametrize(
     ("intake", "issue", "json_output"),
     (

@@ -175,8 +175,8 @@ def _read_progress_action(
     purpose_index = issue_next.argv.index("--purpose") + 1
     if purpose_index >= len(issue_next.argv):
         return None
-    page_purpose = issue_next.argv[purpose_index]
-    if page_purpose not in {"pin", "check", "publish"}:
+    purpose = issue_next.argv[purpose_index]
+    if purpose not in {"pin", "check", "publish", "metrics"}:
         return None
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
@@ -191,11 +191,11 @@ def _read_progress_action(
         / f"issue_{issue:03d}"
         / "browser"
     )
-    page_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
-    if not any(plan.purpose == page_purpose for plan in page_plans):
+    issue_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
+    if not any(plan.purpose == purpose for plan in issue_plans):
         return None
     program_id = str(getattr(edition, "program_id", ""))
-    if list_intake:
+    if list_intake and purpose != "metrics":
         intake_plans = _pending_read_plans(
             (edition_root / "intake").glob(
                 "*/reads/*/plan.json"
@@ -220,8 +220,8 @@ def _read_progress_action(
         read_id = pending_intake.read_id
     else:
         read_id = next(
-            plan.read_id for plan in page_plans
-            if plan.purpose == page_purpose
+            plan.read_id for plan in issue_plans
+            if plan.purpose == purpose
         )
     return lifecycle.LifecycleNext(
         actor="agent",
