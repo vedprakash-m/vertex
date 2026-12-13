@@ -5903,18 +5903,14 @@ Create and verify SharePoint newsletter issues.
 | Command | Description |
 |---|---|
 | `packets` |  |
-| `attest` |  |
 | `lint` |  |
 | `status` |  |
 | `read` |  |
-| `metrics` |  |
-| `trend` |  |
 | `qa` |  |
 | `approve` |  |
 | `send` |  |
 | `render` |  |
 | `record` |  |
-| `confirm` |  |
 | `withdraw` |  |
 | `item` | Create or revise an editorial item. |
 | `feedback` | Record and list newsletter feedback. |
@@ -5933,20 +5929,7 @@ Create and verify SharePoint newsletter issues.
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
-
-#### `vertex magazine attest`
-
-**Usage:** `vertex magazine attest [OPTIONS]`
-
-**Options**
-
-| Option | Type | Required | Default | Description |
-|---|---|---|---|---|
-| --program TEXT | text | Yes |  | Program id. |
-| --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --packet TEXT | text | Yes |  | Packet id. |
-| --verdict TEXT | text | Yes |  | yes, no, or edit. |
-| --note TEXT | text | Yes |  | How and when the owner replied. |
+| --reminders | boolean | No | False |  |
 
 #### `vertex magazine lint`
 
@@ -5989,31 +5972,6 @@ Create and verify SharePoint newsletter issues.
 | --page-url TEXT | text | No |  |  |
 | --items TEXT | text | No |  |  |
 
-#### `vertex magazine metrics`
-
-**Usage:** `vertex magazine metrics [OPTIONS]`
-
-**Options**
-
-| Option | Type | Required | Default | Description |
-|---|---|---|---|---|
-| --program TEXT | text | Yes |  |  |
-| --edition TEXT | text | Yes |  |  |
-| --issue INTEGER RANGE | integer range | Yes |  |  |
-| --file FILE | file | No |  |  |
-
-#### `vertex magazine trend`
-
-**Usage:** `vertex magazine trend [OPTIONS]`
-
-**Options**
-
-| Option | Type | Required | Default | Description |
-|---|---|---|---|---|
-| --program TEXT | text | Yes |  |  |
-| --edition TEXT | text | Yes |  |  |
-| --issue INTEGER RANGE | integer range | Yes |  |  |
-
 #### `vertex magazine qa`
 
 **Usage:** `vertex magazine qa [OPTIONS]`
@@ -6027,7 +5985,7 @@ Create and verify SharePoint newsletter issues.
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --result TEXT | text | Yes |  |  |
 | --code TEXT | text | Yes |  |  |
-| --note TEXT | text | Yes |  |  |
+| --note TEXT | text | No |  |  |
 
 #### `vertex magazine approve`
 
@@ -6068,7 +6026,6 @@ Create and verify SharePoint newsletter issues.
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --check | boolean | No | False | Evaluate without writing. |
-| --preview | boolean | No | False | Write a styled preview without issuing scripts or intents. |
 
 #### `vertex magazine record`
 
@@ -6083,28 +6040,8 @@ Create and verify SharePoint newsletter issues.
 | --read TEXT | text | No |  |  |
 | --intent TEXT | text | No |  |  |
 | --file FILE | file | No |  |  |
-| --pin | boolean | No | False |  |
 | --draft | boolean | No | False |  |
-| --check | boolean | No | False |  |
-| --publish | boolean | No | False |  |
-| --metrics | boolean | No | False |  |
 | --issue INTEGER RANGE | integer range | No |  |  |
-| --item-id TEXT | text | No |  |  |
-| --file-name TEXT | text | No |  |  |
-| --readback FILE | file | No |  |  |
-
-#### `vertex magazine confirm`
-
-**Usage:** `vertex magazine confirm [OPTIONS]`
-
-**Options**
-
-| Option | Type | Required | Default | Description |
-|---|---|---|---|---|
-| --program TEXT | text | Yes |  | Program id. |
-| --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --issue INTEGER RANGE | integer range | Yes |  |  |
-| --audience TEXT | text | Yes |  | Configured audience id. |
 
 #### `vertex magazine withdraw`
 
@@ -6143,7 +6080,9 @@ Create or revise an editorial item.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --file FILE | file | Yes |  |  |
+| --kind TEXT | text | Yes |  |  |
+| --id TEXT | text | Yes |  |  |
+| --from-intake TEXT | text | No |  |  |
 
 #### `vertex magazine item edit`
 
@@ -6156,6 +6095,7 @@ Create or revise an editorial item.
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --item TEXT | text | Yes |  | Existing item id. |
+| --expect-revision INTEGER RANGE | integer range | Yes |  |  |
 | --file FILE | file | Yes |  |  |
 
 #### `vertex magazine feedback`
@@ -6223,7 +6163,7 @@ Create and revise magazine issue plans.
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
-| --issue-date TEXT | text | Yes |  | Target publication date. |
+| --date TEXT | text | Yes |  | Target publication date. |
 | --publication TEXT | text | No | vertex |  |
 | --intake TEXT | text | No | none |  |
 
@@ -6279,10 +6219,9 @@ Import and vet bounded newsletter intake.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  |  |
 | --edition TEXT | text | Yes |  |  |
-| --read-id TEXT | text | No |  |  |
+| --read TEXT | text | No |  |  |
 | --status-result | boolean | No | False |  |
-| --intent-id TEXT | text | No |  |  |
-| --file FILE | file | No |  |  |
+| --intent TEXT | text | No |  |  |
 
 #### `vertex magazine intake vet`
 
@@ -6321,7 +6260,7 @@ Record owner replies and excerpts.
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --code TEXT | text | Yes |  |  |
 | --verdict TEXT | text | Yes |  |  |
-| --sender TEXT | text | Yes |  |  |
+| --from TEXT | text | Yes |  |  |
 | --received TEXT | text | Yes |  |  |
 | --excerpt-file FILE | file | Yes |  |  |
 | --message-id TEXT | text | No |  |  |

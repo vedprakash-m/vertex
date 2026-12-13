@@ -1339,36 +1339,15 @@ commands:
         - --program
         - --reason
         - --stage
-      attest:
-        flags: []
-        value_options:
-        - --edition
-        - --note
-        - --packet
-        - --program
-        - --verdict
-      confirm:
-        flags: []
-        value_options:
-        - --audience
-        - --edition
-        - --issue
-        - --program
       lint:
         flags: []
         value_options:
         - --edition
         - --issue
         - --program
-      metrics:
-        flags: []
-        value_options:
-        - --edition
-        - --file
-        - --issue
-        - --program
       packets:
-        flags: []
+        flags:
+        - --reminders
         value_options:
         - --edition
         - --issue
@@ -1393,25 +1372,17 @@ commands:
         - --purpose
       record:
         flags:
-        - --check
         - --draft
-        - --metrics
-        - --pin
-        - --publish
         value_options:
         - --edition
         - --file
-        - --file-name
         - --intent
         - --issue
-        - --item-id
         - --program
         - --read
-        - --readback
       render:
         flags:
         - --check
-        - --preview
         value_options:
         - --edition
         - --issue
@@ -1426,12 +1397,6 @@ commands:
         flags:
         - --intake
         - --json
-        value_options:
-        - --edition
-        - --issue
-        - --program
-      trend:
-        flags: []
         value_options:
         - --edition
         - --issue
