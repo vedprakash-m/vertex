@@ -12,7 +12,9 @@ import click
 import pytest
 import typer
 import yaml
+from typer.testing import CliRunner
 
+from cli import app
 from src.commands import magazine_lifecycle
 from src.commands.magazine_lifecycle import attest_command, confirm_command
 from src.commands.magazine_intake import write_intake_status_script
@@ -940,6 +942,137 @@ def test_lifecycle_next_rejects_undeclared_argv_placeholder() -> None:
             kind="command",
             argv=("vertex", "magazine", "plan", "new", "--date", "<date>"),
             why="Create plan.",
+        )
+
+
+def test_lifecycle_actions_match_registered_magazine_cli_flags() -> None:
+    records = IssueRecords(
+        program_id="acme",
+        edition_id="wins",
+        issue=1,
+        plan={"slots": {"section": ("itm-one",)}},
+    )
+    config = _config()
+    base = {
+        "records": records,
+        "config": config,
+        "position": {
+            "side": "active",
+            "page": "unpinned",
+            "release": "none",
+        },
+        "selected": {"itm-one": object()},
+        "open_intents": (),
+        "old_intents": (),
+        "abandoned": False,
+        "pending_attempt": None,
+        "latest_release": None,
+        "content": "replied",
+        "blockers": (),
+        "check": None,
+        "publish": None,
+        "publish_stale": False,
+    }
+
+    cases = (
+        {**base, "content": "none"},
+        {**base, "content": "planned"},
+        {**base, "content": "authoring"},
+        base,
+        {
+            **base,
+            "position": {
+                **base["position"],
+                "page": "pinned",
+            },
+        },
+        {
+            **base,
+            "position": {
+                **base["position"],
+                "page": "pinned",
+                "release": "draft_verified",
+            },
+        },
+        {
+            **base,
+            "records": replace(
+                records,
+                receipts=({"record_type": "qa"},),
+            ),
+            "position": {
+                **base["position"],
+                "page": "pinned",
+                "release": "draft_verified",
+            },
+        },
+        {
+            **base,
+            "position": {
+                **base["position"],
+                "page": "pinned",
+                "release": "released",
+            },
+        },
+        {
+            **base,
+            "position": {
+                **base["position"],
+                "page": "pinned",
+                "release": "published",
+            },
+        },
+        {
+            **base,
+            "position": {
+                **base["position"],
+                "page": "pinned",
+                "release": "sent",
+            },
+        },
+    )
+    edition_actions = (
+        evaluate_edition(EditionRecords(), config, NOW).next,
+        evaluate_edition(
+            EditionRecords(
+                reads=(
+                    {
+                        "purpose": "intake-index",
+                        "complete": True,
+                        "rows": [{"id": "1", "content_sha256": SHA}],
+                    },
+                ),
+                decisions=(
+                    {"item_id": "1", "decided_fingerprint": SHA},
+                ),
+                receipts=(
+                    {
+                        "record_type": "intent",
+                        "operation": "intake_status",
+                        "intent_id": "intent-1",
+                        "outcome": "open",
+                    },
+                ),
+            ),
+            config,
+            NOW,
+        ).next,
+    )
+    actions = [
+        *(magazine_lifecycle.lifecycle._next_issue_action(**case) for case in cases),
+        *edition_actions,
+    ]
+    runner = CliRunner()
+    for action in actions:
+        if action is None or not action.argv:
+            continue
+        argv = [
+            "fixture" if value.startswith("<") and value.endswith(">") else value
+            for value in action.argv[1:]
+        ]
+        result = runner.invoke(app, [*argv, "--help"])
+        assert result.exit_code == 0, (
+            f"{' '.join(action.argv)}\n{result.output}"
         )
 
 

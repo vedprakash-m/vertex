@@ -746,6 +746,54 @@ def test_approve_release_creates_bound_revision(
     assert manifest["binding"]["audience_id"] == "engineering"
 
 
+def test_release_reads_v3_packets_and_refuses_legacy_raw_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    issue_root = _issue_root(program_root)
+    packets_path = issue_root / "packets.jsonl"
+    packet_rows = [
+        json.loads(line)
+        for line in packets_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert packet_rows
+    if {row["schema_version"] for row in packet_rows} != {"3.0"}:
+        pytest.skip("Packet 3.0 serialization is supplied by approved AUTH 35fba198.")
+
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(program_root, saved["artifacts"])
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    result = _approve_release(program_root)
+    release = approval._latest_release(program_root, "acme_wins", 1)
+    assert release is not None
+    assert release.archive_digest == result["archive_digest"]
+    manifest = approval._release_manifest(release)
+    assert manifest["schema_version"] == "3.0"
+
+    packet_rows[0]["schema_version"] = "1.0"
+    packets_path.write_text(
+        json.dumps(packet_rows[0]) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unsupported packet schema_version"):
+        approval._admit_replies(
+            load_replies(issue_root / "replies.jsonl"),
+            program_root,
+            "acme",
+            "acme_wins",
+            1,
+            resolve_issue(
+                program_root,
+                load_edition(program_root, "acme_wins"),
+                load_plan(program_root, "acme_wins", 1),
+            ),
+            packets_path,
+        )
+
+
 def test_approve_release_succeeds_before_check_record(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
