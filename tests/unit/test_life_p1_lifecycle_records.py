@@ -3009,6 +3009,8 @@ def test_issue_status_advances_outstanding_page_read_plans(
     plan = {
         "schema_version": "3.0",
         "read_id": "read-pin",
+        "program_id": "acme",
+        "edition_id": "wins",
         "purpose": "pin",
         "pin_epoch": 1,
         "issued_at": "2026-12-12T12:00:00Z",
@@ -3020,7 +3022,8 @@ def test_issue_status_advances_outstanding_page_read_plans(
     (issue_plan_root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     if include_intake_plan:
         intake_plan_root = (
-            edition_root
+            tmp_path
+            / "magazine"
             / "intake"
             / "list-1"
             / "reads"
@@ -3062,14 +3065,36 @@ def test_issue_status_advances_outstanding_page_read_plans(
         magazine_status.lifecycle,
         "evaluate_edition",
         lambda *_args: magazine_lifecycle.lifecycle.EditionLifecycle(
-            {"intake": "status_written"}
+            {"intake": "status_written"},
+            next=magazine_lifecycle.lifecycle.LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=(
+                    "vertex",
+                    "magazine",
+                    "intake",
+                    "vet",
+                    "--propose",
+                ),
+                why="Prepare intake proposals.",
+            ),
         ),
     )
     monkeypatch.setattr(
         magazine_status.lifecycle,
         "evaluate",
         lambda *_args: magazine_lifecycle.lifecycle.Lifecycle(
-            {"page": "unpinned"}, next=page_next
+            {"content": "replied", "page": "unpinned"}, next=page_next
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_status,
+        "_new_intake_item_action",
+        lambda *_args: magazine_lifecycle.lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=("vertex", "magazine", "item", "new"),
+            why="Create accepted intake item.",
         ),
     )
 
@@ -3155,6 +3180,102 @@ def test_issue_status_does_not_reopen_intake_authoring_after_release(
     )
 
     assert action is None
+
+
+def test_issue_status_records_completed_intake_before_approval(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    edition_root = tmp_path / "magazine" / "editions" / "wins"
+    edition_root.mkdir(parents=True)
+    (edition_root / "edition.yaml").write_text(
+        "intake:\n  enabled: true\n",
+        encoding="utf-8",
+    )
+    page_plan = (
+        edition_root / "issues" / "issue_001" / "browser" / "read-pin"
+    )
+    intake_plan = (
+        tmp_path
+        / "magazine"
+        / "intake"
+        / "list-1"
+        / "reads"
+        / "read-intake"
+    )
+    payload = {
+        "schema_version": "3.0",
+        "read_id": "read-pin",
+        "program_id": "acme",
+        "edition_id": "wins",
+        "purpose": "pin",
+        "pin_epoch": 1,
+        "issued_at": "2026-12-12T12:00:00Z",
+        "expires_at": "2026-12-12T14:00:00Z",
+        "runner": "console",
+        "urls": [],
+        "target": {},
+    }
+    page_plan.mkdir(parents=True)
+    (page_plan / "plan.json").write_text(json.dumps(payload), encoding="utf-8")
+    (page_plan / "summary.json").write_text("{}", encoding="utf-8")
+    intake_plan.mkdir(parents=True)
+    payload.update(
+        read_id="read-intake",
+        purpose="intake-index",
+        pin_epoch=0,
+        issued_at="2026-12-12T12:01:00Z",
+    )
+    (intake_plan / "plan.json").write_text(json.dumps(payload), encoding="utf-8")
+    (intake_plan / "summary.json").write_text("{}", encoding="utf-8")
+    config = SimpleNamespace(program_id="acme", edition_id="wins")
+    page_next = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="ved",
+        kind="command",
+        argv=("vertex", "magazine", "approve", "--stage", "save"),
+        why="Approve save.",
+    )
+    monkeypatch.setattr(magazine_status, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(magazine_status, "load_plan", lambda *_args: object())
+    monkeypatch.setattr(
+        magazine_status,
+        "resolve_issue",
+        lambda *_args: SimpleNamespace(items=()),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle_records,
+        "load_issue",
+        lambda *_args: IssueRecords(plan={}),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle_records,
+        "load_edition",
+        lambda *_args: EditionRecords(),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle,
+        "evaluate_edition",
+        lambda *_args: magazine_lifecycle.lifecycle.EditionLifecycle(
+            {"intake": "status_written"}
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_status.lifecycle,
+        "evaluate",
+        lambda *_args: magazine_lifecycle.lifecycle.Lifecycle(
+            {"page": "pinned"},
+            next=page_next,
+        ),
+    )
+    result = magazine_status.issue_status(
+        program_root=tmp_path,
+        edition_id="wins",
+        issue=1,
+        now=NOW,
+    )
+    assert result.lifecycle_next is not None
+    assert result.lifecycle_next.argv[2] == "record"
+    assert result.lifecycle_next.argv[-1] == "read-intake"
 
 
 @pytest.mark.parametrize(
