@@ -338,7 +338,11 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
             {
                 "schema_version": "3.0",
                 "decision": "Accepted",
+                "reasoning": "Synthetic accepted intake.",
+                "note": "Accepted for this issue.",
                 "decided_fingerprint": fingerprint,
+                "etag": '"1"',
+                "decided_at": "2026-12-12T12:00:00+00:00",
             }
         ),
         encoding="utf-8",
@@ -384,6 +388,46 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
         "--from-intake",
         "1",
     )
+    plan_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "plan.yaml"
+    )
+    plan_path.unlink()
+    monkeypatch.setattr(
+        status.lifecycle_records,
+        "load_edition",
+        lambda *_args, **_kwargs: records.EditionRecords(),
+    )
+    monkeypatch.setattr(
+        lifecycle,
+        "evaluate_edition",
+        lambda *_args, **_kwargs: lifecycle.EditionLifecycle(
+            position={"intake": "status_written"}
+        ),
+    )
+    monkeypatch.setattr(
+        status,
+        "_intake_progress_action",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        status,
+        "_intake_human_action",
+        lambda *_args, **_kwargs: None,
+    )
+    initial = issue_status(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+    ).lifecycle_next
+    assert initial is not None
+    assert initial.argv[2:4] == ("plan", "new")
+    assert initial.argv[-2:] == ("--intake", "list")
     seeded = records.LoadedIssueRecords(
         program_id="acme",
         edition_id="acme_wins",
