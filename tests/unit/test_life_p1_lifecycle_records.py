@@ -218,7 +218,9 @@ def test_load_issue_refuses_pre_v3_records_with_exact_text(
     )
 
 
-def test_load_issue_reads_schema_v3_qa_records(tmp_path: Path) -> None:
+def test_load_issue_reads_schema_v3_qa_records_only_from_receipts(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "acme"
     issue = root / "magazine" / "editions" / "wins" / "issues" / "issue_001"
     qa = {
@@ -232,7 +234,12 @@ def test_load_issue_reads_schema_v3_qa_records(tmp_path: Path) -> None:
         "codes": [],
         "note": "Not required.",
     }
-    _write_jsonl(issue / "qa.jsonl", [qa])
+    ignored = {
+        **qa,
+        "observed_at": "2026-12-12T19:00:00+00:00",
+    }
+    _write_jsonl(issue / "receipts.jsonl", [qa])
+    _write_jsonl(issue / "qa.jsonl", [ignored])
 
     assert load_issue(root, "wins", 1).qa == (qa,)
 
@@ -721,7 +728,10 @@ def test_load_issue_accepts_metrics_summary_without_signed_in(
         {
             "schema_version": "3.0",
             "record_type": "qa",
-            "draft_version": "2.0",
+            "observed_at": "2026-12-12T18:00:00+00:00",
+            "draft_observation_id": "draft-1",
+            "render_digest": SHA,
+            "pin_epoch": 1,
             "result": "pass",
             "codes": [],
             "note": "Complete.",
@@ -3037,6 +3047,10 @@ def test_issue_status_advances_outstanding_page_read_plans(
         )
         (intake_plan_root / "plan.json").write_text(
             json.dumps(plan),
+            encoding="utf-8",
+        )
+        (intake_plan_root / "summary.json").write_text(
+            "{}",
             encoding="utf-8",
         )
     config = SimpleNamespace(program_id="acme", edition_id="wins")

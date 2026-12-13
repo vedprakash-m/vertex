@@ -93,7 +93,11 @@ def load_issue(
         issue=issue,
         kind="approval",
     )
-    qa = _jsonl(issue_root / "qa.jsonl", issue=issue, kind="qa")
+    qa = tuple(
+        row
+        for row in receipts
+        if row.get("record_type") == "qa"
+    )
     metrics = _jsonl(issue_root / "metrics.jsonl", issue=issue, kind="metric")
     archive_root = (
         program_root
@@ -620,7 +624,10 @@ def _validate_record(
                         "Observation observed_at must include a UTC offset."
                     )
         elif record_type == "qa":
-            required = ("draft_version", "result", "codes", "note")
+            required = (
+                "observed_at", "draft_observation_id", "render_digest",
+                "pin_epoch", "result", "codes", "note",
+            )
         elif record_type == "send_attempt":
             required = (
                 "attempt_id", "kind", "arev", "observation_id",

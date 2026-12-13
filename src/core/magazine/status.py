@@ -268,14 +268,11 @@ def _read_progress_action(
     list_intake: bool,
     recorded_read_ids: set[str] | None = None,
 ) -> lifecycle.LifecycleNext | None:
-    if issue_next is None or "--purpose" not in issue_next.argv:
-        return None
-    purpose_index = issue_next.argv.index("--purpose") + 1
-    if purpose_index >= len(issue_next.argv):
-        return None
-    purpose = issue_next.argv[purpose_index]
-    if purpose not in {"pin", "check", "publish", "metrics"}:
-        return None
+    purpose = None
+    if issue_next is not None and "--purpose" in issue_next.argv:
+        purpose_index = issue_next.argv.index("--purpose") + 1
+        if purpose_index < len(issue_next.argv):
+            purpose = issue_next.argv[purpose_index]
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
         program_root
@@ -303,7 +300,15 @@ def _read_progress_action(
         )
     page_plans = _read_plans(issue_root.glob("*/plan.json"))
     page_plan = max(
-        (plan for plan in page_plans if plan.purpose == purpose),
+        (
+            plan
+            for plan in page_plans
+            if (
+                plan.purpose == purpose
+                if purpose in {"pin", "check", "publish", "metrics"}
+                else plan.purpose in {"pin", "check", "publish"}
+            )
+        ),
         key=lambda plan: plan.issued_at,
         default=None,
     )
