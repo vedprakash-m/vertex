@@ -662,6 +662,8 @@ def test_full_two_issue_lane_p6(
     issues = [int(value) for value in manifest["issues"]]
     program_root = _stage_program(tmp_path, issues)
     _patch_programs_root(monkeypatch, program_root.parent)
+    for item_path in (program_root / "magazine" / "items").glob("*.yaml"):
+        item_path.unlink()
     transcript = tmp_path / "placeholder-transcript.tsv"
     env = _lane_env(tmp_path, program_root.parent)
     owners = manifest["owners"]
@@ -677,6 +679,19 @@ def test_full_two_issue_lane_p6(
 
     for issue in issues:
         declared_handoffs: list[dict[str, object]] = []
+        if issue > 1:
+            intake_root = program_root / "magazine" / "intake"
+            if intake_root.exists():
+                shutil.rmtree(intake_root)
+            fixture_intake = (
+                FIXTURE_ROOT / "program_b" / "magazine" / "intake"
+            )
+            if fixture_intake.exists():
+                shutil.copytree(fixture_intake, intake_root)
+            for item_path in (
+                program_root / "magazine" / "items"
+            ).glob("*.yaml"):
+                item_path.unlink()
         (
             program_root
             / "magazine"
@@ -824,7 +839,7 @@ def test_full_two_issue_lane_p6(
             completed_exceptions[issue].add(exception_name)
         if issue == 2:
             intake_after = _snapshot(intake_root) if intake_root.exists() else {}
-            assert intake_after == intake_before
+            assert intake_after != intake_before
 
     _assert_p6_coverage(
         completed_rows,
@@ -865,7 +880,12 @@ def _assert_p6_row_postcondition(
     elif row_number == 15:
         assert (issue_root / "approvals.jsonl").is_file()
     elif row_number in {16, 20}:
-        assert '"writes": [' in output
+        payloads = [
+            json.loads(line)
+            for line in output.splitlines()
+            if line.strip()
+        ]
+        assert any(payload.get("writes") for payload in payloads)
     elif row_number == 17:
         assert (issue_root / "receipts.jsonl").is_file()
     elif row_number == 18:

@@ -79,6 +79,10 @@ groups:
     in_scope_bar: false
 about_closing: "Contact {{person:person_c}}."
 footer: ["Synthetic configuration."]
+packet_email:
+  subject: "Review requested: {edition_title} issue {issue}"
+  introduction: "Please review the item text below."
+  closing: "Reply with the code and your decision."
 ui_labels:
   before: "Then."
   after: "Now."
