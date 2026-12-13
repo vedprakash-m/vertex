@@ -135,8 +135,48 @@ def _robustness_golden_text() -> str:
     )
     empty_group.edition.palette.groups["team-b"] = "#0F6CBD"
 
+    fact_placeholders = _issue()
+    story = fact_placeholders.items[0].item
+    story.title = "A result for {{fact:result}}"
+    story.summary = "Summary {{fact:result}}."
+    story.status.text = "Status {{fact:result}}"
+    story.status.note = "Note {{fact:result}}"
+    story.kind_fields["before"] = "Before {{fact:result}}."
+    story.kind_fields["after"] = "After {{fact:result}}."
+    story.kind_fields["how_it_works"] = "How {{fact:result}} works."
+    story.facts[0].caption = "Caption {{fact:result}}"
+    story.cta.label = "Open {{fact:result}}"
+    practice = fact_placeholders.items[2].item
+    practice.facts = (
+        types.SimpleNamespace(
+            id="duration",
+            display="20 minutes",
+            caption="per review",
+            label=types.SimpleNamespace(value="measured"),
+            label_date=None,
+        ),
+    )
+    practice.title = "Practice {{fact:duration}}"
+    practice.summary = "Save {{fact:duration}}."
+    practice.steps = ("First {{fact:duration}}.",)
+    practice.help.text = "Bring {{fact:duration}}."
+    practice.cta.label = "Try {{fact:duration}}"
+    update = fact_placeholders.items[3].item
+    update.facts = (
+        types.SimpleNamespace(
+            id="adoptions",
+            display="3 workflows",
+            caption="adopted the format",
+            label=types.SimpleNamespace(value="reported"),
+            label_date=None,
+        ),
+    )
+    update.summary = "Reached {{fact:adoptions}}."
+    update.cta.label = "See {{fact:adoptions}}"
+
     cases = {
         "empty_optional_section": empty_optional,
+        "fact_placeholders": fact_placeholders,
         "featured_without_stats": no_featured_stat,
         "group_without_stories": empty_group,
         "long_titles": long_title,
