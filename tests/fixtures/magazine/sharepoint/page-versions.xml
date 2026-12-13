@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns:d="urn:synthetic:d" xmlns:m="urn:synthetic:m">
+  <entry>
+    <content type="application/xml">
+      <m:properties>
+        <d:VersionLabel>1.0</d:VersionLabel>
+        <d:Created m:type="Edm.DateTime">2025-12-01T09:00:00Z</d:Created>
+      </m:properties>
+    </content>
+  </entry>
+  <entry>
+    <content type="application/xml">
+      <m:properties>
+        <d:VersionLabel>2.0</d:VersionLabel>
+        <d:Created m:type="Edm.DateTime">2026-01-01T12:00:00Z</d:Created>
+      </m:properties>
+    </content>
+  </entry>
+  <entry>
+    <content type="application/xml">
+      <m:properties>
+        <d:VersionLabel>2.1</d:VersionLabel>
+        <d:Created m:type="Edm.DateTime">2026-01-02T12:00:00Z</d:Created>
+      </m:properties>
+    </content>
+  </entry>
+</feed>

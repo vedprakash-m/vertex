@@ -134,6 +134,175 @@
       ? value
       : "other"
   );
+  const xmlLocalName = name => String(name).split(":").at(-1);
+  const decodeXml = value => String(value).replace(
+    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
+    (match, code) => {
+      if (code[0] !== "#") {
+        return {
+          amp: "&",
+          lt: "<",
+          gt: ">",
+          quot: "\"",
+          apos: "'"
+        }[code.toLowerCase()] ?? match;
+      }
+      const radix = code[1]?.toLowerCase() === "x" ? 16 : 10;
+      const number = Number.parseInt(code.slice(radix === 16 ? 2 : 1), radix);
+      return Number.isNaN(number) ? match : String.fromCodePoint(number);
+    }
+  );
+  const parseXml = source => {
+    const root = {name: "#document", attrs: {}, children: [], text: ""};
+    const stack = [root];
+    let offset = 0;
+    const appendText = text => {
+      if (text) stack.at(-1).text += decodeXml(text);
+    };
+    while (offset < source.length) {
+      const start = source.indexOf("<", offset);
+      if (start < 0) {
+        appendText(source.slice(offset));
+        break;
+      }
+      appendText(source.slice(offset, start));
+      if (source.startsWith("<!--", start)) {
+        const end = source.indexOf("-->", start + 4);
+        if (end < 0) throw new SyntaxError("Unclosed XML comment.");
+        offset = end + 3;
+        continue;
+      }
+      if (source.startsWith("<![CDATA[", start)) {
+        const end = source.indexOf("]]>", start + 9);
+        if (end < 0) throw new SyntaxError("Unclosed CDATA.");
+        appendText(source.slice(start + 9, end));
+        offset = end + 3;
+        continue;
+      }
+      const end = source.indexOf(">", start + 1);
+      if (end < 0) throw new SyntaxError("Unclosed XML tag.");
+      const tag = source.slice(start + 1, end).trim();
+      if (tag.startsWith("?") || tag.startsWith("!")) {
+        offset = end + 1;
+        continue;
+      }
+      if (tag.startsWith("/")) {
+        const expected = tag.slice(1).trim();
+        if (xmlLocalName(stack.at(-1).name) !== xmlLocalName(expected)) {
+          throw new SyntaxError("Mismatched XML tag.");
+        }
+        stack.pop();
+        offset = end + 1;
+        continue;
+      }
+      const selfClosing = tag.endsWith("/");
+      const content = selfClosing ? tag.slice(0, -1).trim() : tag;
+      const match = /^([^\s]+)/.exec(content);
+      if (!match) throw new SyntaxError("Missing XML element name.");
+      const attrs = {};
+      const attributeText = content.slice(match[0].length);
+      for (const attribute of attributeText.matchAll(
+        /([^\s=]+)\s*=\s*(["'])(.*?)\2/g
+      )) {
+        attrs[attribute[1]] = decodeXml(attribute[3]);
+      }
+      const child = {
+        name: match[0],
+        attrs,
+        children: [],
+        text: ""
+      };
+      stack.at(-1).children.push(child);
+      if (!selfClosing) stack.push(child);
+      offset = end + 1;
+    }
+    if (stack.length !== 1 || root.children.length !== 1) {
+      throw new SyntaxError("XML document has no single root.");
+    }
+    return root.children[0];
+  };
+  const findXml = (node, localName) => {
+    if (xmlLocalName(node.name) === localName) return node;
+    for (const child of node.children || []) {
+      const found = findXml(child, localName);
+      if (found) return found;
+    }
+    return null;
+  };
+  const findXmlAll = (node, localName) => {
+    const found = [];
+    const visit = child => {
+      if (xmlLocalName(child.name) === localName) found.push(child);
+      for (const nested of child.children || []) visit(nested);
+    };
+    visit(node);
+    return found;
+  };
+  const xmlAttribute = (node, localName) => {
+    const entry = Object.entries(node.attrs).find(
+      ([name]) => xmlLocalName(name) === localName
+    );
+    return entry?.[1];
+  };
+  const atomValue = node => {
+    if (xmlAttribute(node, "null") === "true") return null;
+    if (node.children.length) {
+      const values = {};
+      for (const child of node.children) {
+        const key = xmlLocalName(child.name);
+        const value = atomValue(child);
+        if (Object.hasOwn(values, key)) {
+          values[key] = Array.isArray(values[key])
+            ? [...values[key], value]
+            : [values[key], value];
+        } else {
+          values[key] = value;
+        }
+      }
+      return values.element && Object.keys(values).length === 1
+        ? values.element
+        : values;
+    }
+    const raw = node.text;
+    const value = raw.trim();
+    const type = xmlAttribute(node, "type") || "";
+    if (type === "Edm.Boolean") return value.toLowerCase() === "true";
+    if (/^Edm\.(?:Byte|SByte|Int16|Int32|Int64|Single|Double|Decimal)$/.test(type)) {
+      const number = Number(value);
+      return Number.isNaN(number) ? raw : number;
+    }
+    return raw;
+  };
+  const atomProperties = node => {
+    const properties = findXml(node, "properties");
+    if (!properties) return null;
+    return Object.fromEntries(
+      properties.children.map(child => [
+        xmlLocalName(child.name),
+        atomValue(child)
+      ])
+    );
+  };
+  const parseAtom = source => {
+    const root = parseXml(source);
+    const error = findXml(root, "error");
+    if (error) {
+      return {
+        error: {
+          code: findXml(error, "code")?.text.trim() || "other"
+        }
+      };
+    }
+    if (xmlLocalName(root.name) === "feed") {
+      const value = findXmlAll(root, "entry")
+        .map(atomProperties)
+        .filter(item => item !== null);
+      return {value};
+    }
+    const properties = atomProperties(root);
+    if (!properties) throw new SyntaxError("Atom properties are unavailable.");
+    return properties;
+  };
 
   const parseResponse = (urlKey, finalUrl, body, site) => {
     if (site) {
@@ -151,7 +320,14 @@
     }
     let parsed;
     try {
-      parsed = typeof body === "string" ? JSON.parse(body) : body;
+      try {
+        parsed = typeof body === "string" ? JSON.parse(body) : body;
+      } catch (_jsonError) {
+        if (typeof body !== "string" || !body.trimStart().startsWith("<")) {
+          throw _jsonError;
+        }
+        parsed = parseAtom(body);
+      }
     } catch (_error) {
       return {url_key: urlKey, outcome: "not_json", code: "other"};
     }

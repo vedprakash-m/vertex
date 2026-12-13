@@ -1895,14 +1895,6 @@ def _simulate_save_script_handoff(
             json.dumps({"render_digest": render_digest}),
             encoding="utf-8",
         )
-        payload = {
-            "Title": "title",
-            "TopicHeader": "topic",
-            "BannerImageUrl": "banner",
-            "Description": "description",
-            "CanvasContent1": "canvas",
-            "LayoutWebpartsContent": "layout",
-        }
         (revision / "payload.json").write_text(
             json.dumps(payload),
             encoding="utf-8",
