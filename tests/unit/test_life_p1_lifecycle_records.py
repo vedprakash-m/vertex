@@ -218,7 +218,9 @@ def test_load_issue_refuses_pre_v3_records_with_exact_text(
     )
 
 
-def test_load_issue_reads_schema_v3_qa_records(tmp_path: Path) -> None:
+def test_load_issue_reads_schema_v3_qa_records_only_from_receipts(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "acme"
     issue = root / "magazine" / "editions" / "wins" / "issues" / "issue_001"
     qa = {
@@ -232,7 +234,12 @@ def test_load_issue_reads_schema_v3_qa_records(tmp_path: Path) -> None:
         "codes": [],
         "note": "Not required.",
     }
-    _write_jsonl(issue / "qa.jsonl", [qa])
+    ignored = {
+        **qa,
+        "observed_at": "2026-12-12T19:00:00+00:00",
+    }
+    _write_jsonl(issue / "receipts.jsonl", [qa])
+    _write_jsonl(issue / "qa.jsonl", [ignored])
 
     assert load_issue(root, "wins", 1).qa == (qa,)
 
@@ -462,6 +469,11 @@ def test_load_edition_round_trips_ain_writer_intake_receipts(
     }
     import_intake_read(intake_root, index)
     import_intake_read(intake_root, content)
+    content_read = (
+        intake_root / "reads" / "content-1" / "summary.json"
+    )
+    content_read.parent.mkdir(parents=True)
+    content_read.write_text(json.dumps(content), encoding="utf-8")
     status_rows = decide_intake_rows(
         intake_root,
         (
@@ -570,7 +582,7 @@ def test_load_edition_refuses_incomplete_read_shape(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="read purpose"):
+    with pytest.raises(ValueError, match="intake summary purpose"):
         load_edition(root, "wins")
 
 
@@ -669,13 +681,57 @@ def test_load_issue_reads_withdrawn_release_and_page_summary(
     assert records.releases[0]["state"] == "withdrawn"
 
 
+def test_load_issue_accepts_metrics_summary_without_signed_in(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "acme"
+    read_root = (
+        root
+        / "magazine"
+        / "editions"
+        / "wins"
+        / "issues"
+        / "issue_001"
+        / "browser"
+        / "read-metrics"
+    )
+    read_root.mkdir(parents=True)
+    (read_root / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "read_id": "read-metrics",
+                "purpose": "metrics",
+                "pin_epoch": 1,
+                "observed_at": "2026-12-12T10:00:00Z",
+                "runner": "agent",
+                "calls": [],
+                "page": {},
+                "lifetime": None,
+                "daily": None,
+                "window_aggregates": None,
+                "summary_digest": SHA,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    records = load_issue(root, "wins", 1)
+
+    assert records.reads[0]["purpose"] == "metrics"
+    assert "signed_in" not in records.reads[0]
+
+
 @pytest.mark.parametrize(
     "receipt",
     (
         {
             "schema_version": "3.0",
             "record_type": "qa",
-            "draft_version": "2.0",
+            "observed_at": "2026-12-12T18:00:00+00:00",
+            "draft_observation_id": "draft-1",
+            "render_digest": SHA,
+            "pin_epoch": 1,
             "result": "pass",
             "codes": [],
             "note": "Complete.",
@@ -2940,6 +2996,7 @@ def test_issue_status_prefers_agent_issue_action_to_ved_intake(
         now=NOW,
     )
 
+    # Tech Spec 6.2 gives the agent issue action precedence over Ved intake.
     assert result.lifecycle_next is issue_next
 
 
@@ -2990,6 +3047,10 @@ def test_issue_status_advances_outstanding_page_read_plans(
         )
         (intake_plan_root / "plan.json").write_text(
             json.dumps(plan),
+            encoding="utf-8",
+        )
+        (intake_plan_root / "summary.json").write_text(
+            "{}",
             encoding="utf-8",
         )
     config = SimpleNamespace(program_id="acme", edition_id="wins")
@@ -3066,6 +3127,73 @@ def test_issue_status_advances_outstanding_page_read_plans(
         assert result.lifecycle_next.argv[2] == "read"
         assert "--purpose" in result.lifecycle_next.argv
         assert "intake-index" in result.lifecycle_next.argv
+
+
+def test_issue_status_records_outstanding_metrics_read_plan(
+    tmp_path: Path,
+) -> None:
+    edition_root = tmp_path / "magazine" / "editions" / "wins"
+    read_root = (
+        edition_root
+        / "issues"
+        / "issue_001"
+        / "browser"
+        / "read-metrics"
+    )
+    read_root.mkdir(parents=True)
+    plan = {
+        "schema_version": "3.0",
+        "read_id": "read-metrics",
+        "purpose": "metrics",
+        "pin_epoch": 1,
+        "issued_at": "2026-12-12T12:00:00Z",
+        "expires_at": "2026-12-12T14:00:00Z",
+        "runner": "agent",
+        "urls": [],
+        "target": {},
+    }
+    (read_root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    (read_root / "summary.json").write_text("{}", encoding="utf-8")
+    action = magazine_lifecycle.lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex", "magazine", "read",
+            "--program", "acme",
+            "--edition", "wins",
+            "--issue", "1",
+            "--purpose", "metrics",
+        ),
+        why="Read metrics.",
+    )
+
+    progress = magazine_status._read_progress_action(
+        tmp_path,
+        SimpleNamespace(program_id="acme", edition_id="wins"),
+        1,
+        action,
+        list_intake=True,
+    )
+
+    assert progress is not None
+    assert progress.argv[2] == "record"
+    assert progress.argv[-1] == "read-metrics"
+
+
+def test_issue_status_does_not_reopen_intake_authoring_after_release(
+    tmp_path: Path,
+) -> None:
+    action = magazine_status._new_intake_item_action(
+        tmp_path,
+        "wins",
+        IssueRecords(
+            issue=1,
+            plan={"intake": "list"},
+            releases=(_release(),),
+        ),
+    )
+
+    assert action is None
 
 
 def test_issue_status_records_completed_intake_before_approval(

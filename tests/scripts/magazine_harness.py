@@ -393,8 +393,12 @@ def status_action_signature(action: Mapping[str, object]) -> str:
     if not isinstance(argv, list):
         raise AssertionError("status command action argv is missing")
     route = status_action_route(action)
-    magazine_index = argv.index("magazine")
-    tail = [str(value) for value in argv[magazine_index + 1 :]]
+    if "magazine" in argv:
+        tail = [str(value) for value in argv[argv.index("magazine") + 1 :]]
+    elif len(argv) > 1 and argv[0] in {"vertex", "vx"}:
+        tail = [str(value) for value in argv[1:]]
+    else:
+        raise AssertionError("status action is not an executable command")
     if route in {"plan", "item", "replies", "intake"} and len(tail) > 1:
         if route == "intake" and "--status-result" in tail:
             return "intake:import:status-result"

@@ -268,6 +268,11 @@ def _read_progress_action(
     list_intake: bool,
     recorded_read_ids: set[str] | None = None,
 ) -> lifecycle.LifecycleNext | None:
+    purpose = None
+    if issue_next is not None and "--purpose" in issue_next.argv:
+        purpose_index = issue_next.argv.index("--purpose") + 1
+        if purpose_index < len(issue_next.argv):
+            purpose = issue_next.argv[purpose_index]
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
         program_root
@@ -295,14 +300,22 @@ def _read_progress_action(
         )
     page_plans = _read_plans(issue_root.glob("*/plan.json"))
     page_plan = max(
-        (plan for plan in page_plans if plan.purpose in {"pin", "check", "publish"}),
+        (
+            plan
+            for plan in page_plans
+            if (
+                plan.purpose == purpose
+                if purpose in {"pin", "check", "publish", "metrics"}
+                else plan.purpose in {"pin", "check", "publish"}
+            )
+        ),
         key=lambda plan: plan.issued_at,
         default=None,
     )
     if page_plan is None:
         return None
     program_id = str(getattr(edition, "program_id", ""))
-    if list_intake:
+    if list_intake and purpose != "metrics":
         intake_plans = _read_plans(
             intake_root.glob(
                 "*/reads/*/plan.json"
@@ -338,6 +351,12 @@ def _read_progress_action(
         if page_plan.read_id in recorded:
             return None
         read_id = page_plan.read_id
+    summary_paths = (
+        issue_root / read_id / "summary.json",
+        *intake_root.glob(f"*/reads/{read_id}/summary.json"),
+    )
+    if not any(path.is_file() for path in summary_paths):
+        return None
     return lifecycle.LifecycleNext(
         actor="agent",
         kind="command",
@@ -541,6 +560,8 @@ def _new_intake_item_action(
 ) -> lifecycle.LifecycleNext | None:
     plan = _record_plan(records)
     if plan.get("intake") != "list":
+        return None
+    if records.releases:
         return None
     placed = {
         item_id
@@ -814,9 +835,17 @@ def _with_list_intake(
 
 def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
     return tuple(
-        load_read_plan(path)
+        plan
         for path in paths
         if not (path.parent / "summary.json").exists()
+        for plan in (load_read_plan(path),)
+    )
+
+
+def _read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
+    return tuple(
+        load_read_plan(path)
+        for path in paths
     )
 
 

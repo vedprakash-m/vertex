@@ -457,7 +457,6 @@ def load_receipts(
             "intake_read",
             "intake_decision",
             "intake_status_result",
-            "qa",
             "send_attempt",
             "ved_minutes",
         }:
@@ -466,6 +465,8 @@ def load_receipts(
             intent = _intent_from_payload(payload)
             if include_intents:
                 records.append(intent)
+            continue
+        if record_type == "qa":
             continue
         records.append(_receipt_from_payload(payload))
     return tuple(records)

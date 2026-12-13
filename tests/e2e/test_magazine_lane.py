@@ -876,10 +876,6 @@ def test_segment_analytics_intake(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment status_doctor: not implemented (owner LIFE)",
-)
 def test_segment_status_doctor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

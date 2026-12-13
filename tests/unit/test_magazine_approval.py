@@ -924,24 +924,24 @@ def test_approve_release_accepts_skipped_or_acknowledged_qa(
         include_check=False,
     )
     code = "link" if qa_result == "issues" else ""
-    qa_path = _issue_root(program_root) / "qa.jsonl"
-    qa_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "3.0",
-                "record_type": "qa",
-                "observed_at": "2026-11-03T13:45:00+00:00",
-                "draft_observation_id": "draft-1",
-                "render_digest": saved["artifacts"].manifest.render_digest,
-                "pin_epoch": 1,
-                "result": qa_result,
-                "codes": [code] if code else [],
-                "note": "Not a release blocker.",
-            }
+    qa_path = _issue_root(program_root) / "receipts.jsonl"
+    with qa_path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "qa",
+                    "observed_at": "2026-11-03T13:45:00+00:00",
+                    "draft_observation_id": "draft-1",
+                    "render_digest": saved["artifacts"].manifest.render_digest,
+                    "pin_epoch": 1,
+                    "result": qa_result,
+                    "codes": [code] if code else [],
+                    "note": "Not a release blocker.",
+                }
+            )
+            + "\n",
         )
-        + "\n",
-        encoding="utf-8",
-    )
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
     acknowledged: list[str] = []
     answers = iter(
