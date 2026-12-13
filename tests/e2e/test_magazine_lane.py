@@ -649,10 +649,6 @@ def _run_exception(
     return signatures
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="P6 stops at the first unimplemented golden-path row; failure names the owner",
-)
 def test_full_two_issue_lane_p6(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
