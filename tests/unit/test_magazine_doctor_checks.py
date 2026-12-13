@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 
 import pytest
+import yaml
 
 from src.commands.doctor_checks import magazine_checks
 from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
@@ -65,6 +66,29 @@ def program_roots(tmp_path: Path) -> tuple[Path, Path]:
 
 def _report_check(report, label: str):
     return next(check for check in report.checks if check.label == label)
+
+
+def _make_setup_valid(program_root: Path) -> None:
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["audiences"][0]["distribution_list"] = "audience@example.invalid"
+    payload["packet_email"] = {
+        "subject": "Review requested",
+        "intro": "Please review.",
+        "instructions": "Reply with the code.",
+        "closing": "Thank you.",
+    }
+    payload["identifier_formats"] = ["ado_id"]
+    path.write_text(
+        yaml.safe_dump(payload, sort_keys=False),
+        encoding="utf-8",
+    )
 
 
 def _populate_current_attestations(program_root: Path) -> None:
@@ -848,6 +872,7 @@ def test_setup_and_retention_checks_report_clean_fixture(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
+    _make_setup_valid(programs_root / "acme")
 
     report = run_magazine_doctor(
         program_id="acme",

@@ -10,6 +10,7 @@ import shutil
 import sys
 
 import pytest
+import yaml
 
 from src.commands.doctor_checks import magazine_checks
 from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
@@ -48,6 +49,33 @@ def _program_root(tmp_path: Path) -> Path:
 
 def _check(report, label: str):
     return next(row for row in report.checks if row.label == label)
+
+
+def _make_setup_valid(
+    program_root: Path,
+    *,
+    distribution_list: str = "audience@example.invalid",
+) -> None:
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["audiences"][0]["distribution_list"] = distribution_list
+    payload["packet_email"] = {
+        "subject": "Review requested",
+        "intro": "Please review.",
+        "instructions": "Reply with the code.",
+        "closing": "Thank you.",
+    }
+    payload["identifier_formats"] = ["ado_id"]
+    path.write_text(
+        yaml.safe_dump(payload, sort_keys=False),
+        encoding="utf-8",
+    )
 
 
 def test_status_derives_json_and_action_from_lifecycle(
@@ -432,6 +460,10 @@ def test_doctor_rejects_person_email_as_distribution_list(
     tmp_path: Path,
 ) -> None:
     program_root = _program_root(tmp_path)
+    _make_setup_valid(
+        program_root,
+        distribution_list="audience@example.invalid",
+    )
     directory = program_root / "people_directory.yaml"
     directory.write_text(
         directory.read_text(encoding="utf-8")
@@ -456,6 +488,10 @@ def test_doctor_person_address_check_falls_back_to_shared_registry(
     tmp_path: Path,
 ) -> None:
     program_root = _program_root(tmp_path)
+    _make_setup_valid(
+        program_root,
+        distribution_list="audience@example.invalid",
+    )
     shared = tmp_path / "knowledge"
     shared.mkdir()
     (shared / "people_directory.yaml").write_text(
