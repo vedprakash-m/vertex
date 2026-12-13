@@ -13,6 +13,7 @@ import yaml
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import append_jsonl_lines, read_jsonl_records
+from src.core.magazine import reads
 from src.core.magazine.intake import (
     build_intake_vetting_proposals,
     decide_intake_rows,
@@ -426,25 +427,16 @@ def _find_status_download(intake_root: Path, intent_id: str) -> Path:
         raise typer.BadParameter(
             f"No issued intake-status intent {identifier!r} exists."
         )
-    configured = (
-        os.environ.get("VERTEX_MAGAZINE_DOWNLOADS_DIR")
-        or os.environ.get("MAGAZINE_DOWNLOADS_DIR")
-    )
-    downloads_dir = Path(configured) if configured else Path.home() / "Downloads"
-    if not downloads_dir.exists():
-        raise typer.BadParameter(f"Downloads directory {downloads_dir} is missing.")
-    threshold = issued_at.timestamp() - 1
-    candidates = [
-        path
-        for path in downloads_dir.glob(f"vertex-intake-{identifier}*.json")
-        if path.is_file() and path.stat().st_mtime >= threshold
-    ]
-    if not candidates:
-        raise typer.BadParameter(
-            f"No vertex-intake-{identifier} download was found."
+    try:
+        return reads.find_download(
+            downloads_dir=Path.home() / "Downloads",
+            kind="intake",
+            identifier=identifier,
+            issued_at=issued_at,
+            maximum_bytes=64 * 1024,
         )
-    newest = max(candidates, key=lambda path: (path.stat().st_mtime, path.name))
-    return resolve_ingress_file(newest, maximum_bytes=64 * 1024)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from error
 
 
 def _identifier(value: str, field: str) -> str:

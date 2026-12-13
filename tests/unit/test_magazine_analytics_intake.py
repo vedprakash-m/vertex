@@ -1175,7 +1175,6 @@ def test_intake_command_imports_read_and_status_result(
     )
     downloads = tmp_path / "downloads"
     downloads.mkdir()
-    monkeypatch.setenv("VERTEX_MAGAZINE_DOWNLOADS_DIR", str(downloads))
     result_path = downloads / "vertex-intake-status-1.json"
     result_path.write_text(
         json.dumps({
@@ -1190,6 +1189,10 @@ def test_intake_command_imports_read_and_status_result(
             }],
         }),
         encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "src.core.magazine.reads.find_download",
+        lambda **_kwargs: result_path,
     )
     magazine_intake.intake_import(
         "acme",
