@@ -238,7 +238,7 @@ def test_page_read_handoff_emits_recordable_pin_summary(
             ],
         )
     )
-    assert status_action_signature(next_action) == "record:read"
+    assert status_action_signature(next_action) == "read:intake-index"
 
 
 def test_exception_tty_inputs_cover_human_only_actions() -> None:

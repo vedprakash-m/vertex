@@ -89,6 +89,10 @@ def issue_status(
             program_root,
             edition_id,
         )
+        intake_cycle_complete = any(
+            row.get("record_type") == "intake_status_result"
+            for row in edition_records.receipts
+        )
         intake = lifecycle.evaluate_edition(
             edition_records,
             edition,
@@ -99,6 +103,8 @@ def issue_status(
             edition,
             edition_records,
         )
+    else:
+        intake_cycle_complete = False
     resolved_items = (
         resolve_issue(program_root, edition, plan).items
         if plan is not None
@@ -120,7 +126,7 @@ def issue_status(
             edition_id,
             loaded_records,
         )
-        if evaluated.position.get("release") in {None, "none"}
+        if evaluated.position.get("content") in {"planned", "authoring"}
         else None
     )
     intake_human_next = (
@@ -145,9 +151,13 @@ def issue_status(
         program_root,
         edition,
         issue,
-        issue_next,
         loaded_records.receipts,
         list_intake=list_intake,
+        recorded_read_ids={
+            str(row["read_id"])
+            for row in loaded_records.receipts
+            if row.get("read_id")
+        },
     )
     selected_next = (
         intake_item_next
@@ -155,6 +165,16 @@ def issue_status(
         else issue_next
     )
     if not evaluated.blockers:
+        if read_next is not None:
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                lifecycle_trail,
+                dict(evaluated.position),
+                tuple(evaluated.blockers),
+                read_next,
+            )
         if intake_human_next is not None:
             assert intake is not None
             intake_trail = _lifecycle_trail(intake.position)
@@ -167,7 +187,7 @@ def issue_status(
                 tuple(intake.blockers),
                 intake_human_next,
             )
-        if intake_progress is not None:
+        if intake_progress is not None and not intake_cycle_complete:
             assert intake is not None
             intake_trail = _lifecycle_trail(intake.position)
             return IssueStatus(
@@ -191,7 +211,11 @@ def issue_status(
                 selected_next,
             )
         candidates: list[tuple[int, int, lifecycle.LifecycleNext]] = []
-        if intake is not None and intake.next is not None:
+        if (
+            intake is not None
+            and intake.next is not None
+            and not intake_cycle_complete
+        ):
             candidates.append((_actor_rank(intake.next.actor), 0, intake.next))
         if read_next is not None:
             candidates.append((_actor_rank(read_next.actor), 1, read_next))
@@ -239,10 +263,10 @@ def _read_progress_action(
     program_root: Path,
     edition: object,
     issue: int,
-    issue_next: lifecycle.LifecycleNext | None,
     receipts: Iterable[Mapping[str, object]],
     *,
     list_intake: bool,
+    recorded_read_ids: set[str] | None = None,
 ) -> lifecycle.LifecycleNext | None:
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
@@ -257,55 +281,58 @@ def _read_progress_action(
         / f"issue_{issue:03d}"
         / "browser"
     )
-    recorded_ids = {
+    recorded = set(recorded_read_ids or ())
+    recorded.update(
         str(receipt.get("read_id"))
         for receipt in receipts
         if receipt.get("record_type") == "observation"
         and isinstance(receipt.get("read_id"), str)
-    }
-    completed_page_reads = tuple(
-        plan
-        for path in issue_root.glob("*/plan.json")
-        if (path.parent / "summary.json").is_file()
-        for plan in (load_read_plan(path),)
-        if plan.read_id not in recorded_ids
     )
-    if completed_page_reads:
-        plan = max(completed_page_reads, key=lambda row: row.issued_at)
-        return lifecycle.LifecycleNext(
-            actor="agent",
-            kind="command",
-            argv=(
-                "vertex", "magazine", "record",
-                "--program", str(getattr(edition, "program_id", "")),
-                "--edition", edition_id,
-                "--read", plan.read_id,
-            ),
-            why="Record the completed page read before continuing.",
+    intake_root = program_root / "magazine" / "intake"
+    for receipts_path in intake_root.glob("*/receipts.jsonl"):
+        recorded.update(
+            str(row["read_id"])
+            for row in lifecycle_records.load_issue_records(
+                receipts_path,
+                issue=0,
+                kind="receipt",
+            )
+            if row.get("read_id")
         )
-    if issue_next is None or "--purpose" not in issue_next.argv:
-        return None
-    purpose_index = issue_next.argv.index("--purpose") + 1
-    if purpose_index >= len(issue_next.argv):
-        return None
-    page_purpose = issue_next.argv[purpose_index]
-    if page_purpose not in {"pin", "check", "publish"}:
-        return None
-    page_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
-    if not any(plan.purpose == page_purpose for plan in page_plans):
+    page_plan_paths = tuple(issue_root.glob("*/plan.json"))
+    page_plans = tuple(load_read_plan(path) for path in page_plan_paths)
+    completed_read_ids = {
+        load_read_plan(path).read_id
+        for path in page_plan_paths
+        if (path.parent / "summary.json").is_file()
+    }
+    page_plan = max(
+        (
+            plan
+            for plan in page_plans
+            if plan.purpose in {"pin", "check", "publish"}
+        ),
+        key=lambda plan: plan.issued_at,
+        default=None,
+    )
+    if page_plan is None:
         return None
     program_id = str(getattr(edition, "program_id", ""))
     if list_intake:
-        intake_plans = _pending_read_plans(
-            (edition_root / "intake").glob(
+        intake_plans = _read_plans(
+            intake_root.glob(
                 "*/reads/*/plan.json"
             )
         )
-        pending_intake = next(
+        latest_intake = max(
             (plan for plan in intake_plans if plan.purpose == "intake-index"),
-            None,
+            key=lambda plan: plan.issued_at,
+            default=None,
         )
-        if pending_intake is None:
+        if (
+            latest_intake is None
+            or latest_intake.issued_at < page_plan.issued_at
+        ):
             return lifecycle.LifecycleNext(
                 actor="agent",
                 kind="command",
@@ -317,13 +344,20 @@ def _read_progress_action(
                 ),
                 why="Refresh the intake index before recording the page read.",
             )
-        read_id = pending_intake.read_id
+        if latest_intake.read_id not in recorded:
+            read_id = latest_intake.read_id
+        else:
+            if page_plan.read_id in recorded:
+                return None
+            read_id = page_plan.read_id
     else:
-        read_id = next(
-            plan.read_id
-            for plan in page_plans
-            if plan.purpose == page_purpose
-        )
+        if page_plan.read_id in recorded:
+            return None
+        if page_plan.read_id not in completed_read_ids:
+            return None
+        read_id = page_plan.read_id
+    if read_id == page_plan.read_id and read_id not in completed_read_ids:
+        return None
     return lifecycle.LifecycleNext(
         actor="agent",
         kind="command",
@@ -335,6 +369,10 @@ def _read_progress_action(
         ),
         why="Record the outstanding read plan before continuing.",
     )
+
+
+def _read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
+    return tuple(load_read_plan(path) for path in paths)
 
 
 def _intake_progress_action(
@@ -791,14 +829,6 @@ def _with_list_intake(
         inputs=action.inputs,
         handoff=action.handoff,
         why=action.why,
-    )
-
-
-def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
-    return tuple(
-        load_read_plan(path)
-        for path in paths
-        if not (path.parent / "summary.json").exists()
     )
 
 

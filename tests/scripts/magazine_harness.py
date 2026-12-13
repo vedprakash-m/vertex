@@ -1190,8 +1190,11 @@ def execute_next_action(
         if (
             result.returncode == 0
             and status_action_route(action) == "read"
+            and status_action_signature(action) != "read:pin"
         ):
             _materialize_read_summary(result.output, cwd=cwd)
+    if status_action_signature(action) == "read:pin" and result.returncode == 0:
+        _write_pin_receipt(result.output)
     result = PtyResult(
         result.returncode,
         result.output,
@@ -1305,6 +1308,74 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
     summary_path.write_text(
         json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
+    )
+
+
+def _write_pin_receipt(output: str) -> None:
+    from datetime import datetime, timezone
+
+    from src.core.magazine.reads import (
+        _canonical_json,
+        load_read_plan,
+        load_read_summary,
+        record_read_summary,
+    )
+
+    plan_path = Path(
+        next(
+            line.removeprefix("Plan ")
+            for line in output.splitlines()
+            if line.startswith("Plan ")
+        )
+    )
+    plan = load_read_plan(plan_path)
+    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    payload: dict[str, object] = {
+        "schema_version": "3.0",
+        "read_id": plan.read_id,
+        "purpose": plan.purpose,
+        "pin_epoch": plan.pin_epoch,
+        "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "runner": plan.runner,
+        "calls": [
+            {"url_key": key, "outcome": "ok", "code": None}
+            for key, _url in plan.urls
+        ],
+        "page": {
+            **dict(plan.target),
+            "item_id": "101",
+            "url": str(plan.target.get("page_url") or ""),
+        },
+        "version": "1.0",
+        "versions": ["1.0"],
+        "latest_published_version": "0.9",
+        "published_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "promoted_state": 0,
+        "moderation": 0,
+        "checkout_user_id": None,
+        "signed_in": {
+            "id": "17",
+            "login": "operator@example.invalid",
+            "email": "operator@example.invalid",
+        },
+        "hashes": {
+            name: hashlib.sha256(name.encode()).hexdigest()
+            for name in (
+                "title", "topic", "banner", "description", "canvas", "layout"
+            )
+        },
+    }
+    payload["summary_digest"] = hashlib.sha256(
+        _canonical_json(payload)
+    ).hexdigest()
+    (plan_path.parent / "summary.json").write_text(
+        json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    record_read_summary(
+        plan,
+        load_read_summary(plan, payload, now=observed_at),
+        edition_root=plan_path.parents[4],
     )
 
 
