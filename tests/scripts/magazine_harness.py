@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ class PtyResult:
     returncode: int
     output: str
     handoffs: tuple[Mapping[str, object], ...] = ()
+    commands: tuple[Mapping[str, object], ...] = ()
 
 
 ALLOWED_STATUS_ACTORS = frozenset({"agent", "ved"})
@@ -77,6 +79,168 @@ def _command_handoffs(output: str) -> tuple[Mapping[str, object], ...]:
             raise AssertionError("HANDOFF output must declare a handoff.")
         handoffs.append(payload)
     return tuple(handoffs)
+
+
+def _mailbox_path(transcript: Path) -> Path:
+    return transcript.with_suffix(".mailbox.json")
+
+
+def _read_harness_jsonl(path: Path) -> list[dict[str, object]]:
+    if not path.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def _simulate_outlook_handoff(
+    action: Mapping[str, object],
+    *,
+    transcript: Path,
+) -> PtyResult:
+    handoff = action.get("handoff")
+    if not isinstance(handoff, Mapping):
+        raise AssertionError("Outlook handoff payload is missing.")
+    artifact = handoff.get("artifact")
+    if not isinstance(artifact, str) or not artifact:
+        raise AssertionError("Outlook handoff artifact is missing.")
+    packets_dir = Path(artifact)
+    packets_path = packets_dir.parent / "packets.jsonl"
+    packets = _read_harness_jsonl(packets_path)
+    if not packets:
+        raise AssertionError("Outlook handoff has no packet records.")
+    program_root = packets_dir.parents[5]
+    from src.core.magazine.packets import _owner_emails
+
+    owner_emails = _owner_emails(program_root)
+    replies_path = packets_dir.parent / "replies.jsonl"
+    answered_packet_ids = {
+        str(row.get("packet_id"))
+        for row in _read_harness_jsonl(replies_path)
+    }
+    current: dict[str, dict[str, object]] = {}
+    for packet in packets:
+        current[str(packet["item_id"])] = packet
+    fixture_root = transcript.parent / "reply-fixtures"
+    fixture_root.mkdir(parents=True, exist_ok=True)
+    mailbox: list[dict[str, object]] = []
+    for index, packet in enumerate(current.values()):
+        packet_id = str(packet["packet_id"])
+        if packet_id in answered_packet_ids:
+            continue
+        verdict = (
+            "edit"
+            if index == 0 and int(packet["item_revision"]) == 1
+            else "yes"
+        )
+        excerpt_path = fixture_root / f"{packet_id}.txt"
+        excerpt_path.write_text(
+            (
+                "Please revise this item."
+                if verdict == "edit"
+                else "Yes, this is accurate."
+            ),
+            encoding="utf-8",
+        )
+        sender = owner_emails.get(str(packet["owner_entity_id"]))
+        if sender is None:
+            raise AssertionError(
+                f"Packet owner {packet['owner_entity_id']!r} has no fixture email."
+            )
+        mailbox.append(
+            {
+                "program_id": packet["program_id"],
+                "edition_id": packet["edition_id"],
+                "issue": packet["issue"],
+                "code": packet["reply_code"],
+                "verdict": verdict,
+                "sender": sender,
+                "received": (
+                    datetime(2026, 12, 12, 18, tzinfo=timezone.utc)
+                    + timedelta(minutes=index)
+                ).isoformat(),
+                "excerpt_file": str(excerpt_path),
+                "message_id": f"message-{packet_id}",
+            }
+        )
+    mailbox_path = _mailbox_path(transcript)
+    mailbox_path.write_text(
+        json.dumps(mailbox, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    return PtyResult(
+        0,
+        json.dumps(
+            {
+                "mailbox": str(mailbox_path),
+                "replies": len(mailbox),
+            },
+            sort_keys=True,
+        ),
+    )
+
+
+def _simulate_reply_search_handoff(
+    action: Mapping[str, object],
+    *,
+    transcript: Path,
+) -> PtyResult:
+    mailbox_path = _mailbox_path(transcript)
+    mailbox = (
+        json.loads(mailbox_path.read_text(encoding="utf-8"))
+        if mailbox_path.exists()
+        else []
+    )
+    if not isinstance(mailbox, list):
+        raise AssertionError("Simulated mailbox must contain a list.")
+    commands: list[Mapping[str, object]] = []
+    for row in mailbox:
+        if not isinstance(row, dict):
+            raise AssertionError("Simulated mailbox reply must be an object.")
+        argv = [
+            "vertex",
+            "magazine",
+            "replies",
+            "add",
+            "--program",
+            str(row["program_id"]),
+            "--edition",
+            str(row["edition_id"]),
+            "--issue",
+            str(row["issue"]),
+            "--code",
+            str(row["code"]),
+            "--verdict",
+            str(row["verdict"]),
+            "--from",
+            str(row["sender"]),
+            "--received",
+            str(row["received"]),
+            "--excerpt-file",
+            str(row["excerpt_file"]),
+        ]
+        if row.get("message_id"):
+            argv.extend(("--message-id", str(row["message_id"])))
+        commands.append(
+            {
+                "actor": "agent",
+                "kind": "command",
+                "argv": argv,
+                "inputs": {},
+                "handoff": None,
+                "why": f"Record owner reply {row['code']} with its excerpt.",
+            }
+        )
+    return PtyResult(
+        0,
+        json.dumps(
+            {"mailbox": str(mailbox_path), "commands": len(commands)},
+            sort_keys=True,
+        ),
+        commands=tuple(commands),
+    )
 
 
 def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
@@ -981,6 +1145,11 @@ def _execute_handoff_action(
     handoff = action.get("handoff")
     if not isinstance(handoff, Mapping):
         raise AssertionError("handoff action payload is missing")
+    handoff_type = handoff.get("type")
+    if handoff_type == "outlook":
+        return _simulate_outlook_handoff(action, transcript=transcript)
+    if handoff_type == "reply_search":
+        return _simulate_reply_search_handoff(action, transcript=transcript)
     script = handoff.get("script")
     runner_path = (
         Path(__file__).resolve().parent / "magazine_node_runner.mjs"
