@@ -840,6 +840,8 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
+    if status_action_route(action) == "read" and result.returncode == 0:
+        _write_read_summary(result.output)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -850,6 +852,109 @@ def execute_next_action(
     if coverage is not None:
         coverage.switch_context("magazine-lane")
     return result
+
+
+def _write_read_summary(output: str) -> None:
+    from datetime import datetime, timezone
+
+    from src.core.magazine.reads import (
+        _canonical_json,
+        load_read_plan,
+        load_read_summary,
+    )
+
+    plan_path_text = next(
+        (
+            line.removeprefix("Plan ")
+            for line in output.splitlines()
+            if line.startswith("Plan ")
+        ),
+        None,
+    )
+    if plan_path_text is None:
+        raise AssertionError("read action did not issue a plan path")
+    plan_path = Path(plan_path_text)
+    plan = load_read_plan(plan_path)
+    if plan.purpose in {"intake-index", "intake-content", "metrics"}:
+        return
+    fixture_root = (
+        Path(__file__).resolve().parent.parent
+        / "fixtures"
+        / "magazine"
+        / "sharepoint"
+    )
+    page = json.loads(
+        (fixture_root / "page-item-read.json").read_text(encoding="utf-8")
+    )
+    versions = json.loads(
+        (fixture_root / "page-versions.json").read_text(encoding="utf-8")
+    )["value"]
+    signed_in = json.loads(
+        (fixture_root / "current-user.json").read_text(encoding="utf-8")
+    )
+    pin = json.loads(
+        (fixture_root / "pin-by-url.json").read_text(encoding="utf-8")
+    )
+    page_identity = dict(plan.target)
+    if not page_identity.get("item_id"):
+        page_identity["item_id"] = str(pin["Id"])
+    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    payload = {
+        "schema_version": "3.0",
+        "read_id": plan.read_id,
+        "purpose": plan.purpose,
+        "pin_epoch": plan.pin_epoch,
+        "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "runner": plan.runner,
+        "calls": [
+            {
+                "url_key": key,
+                "outcome": "ok",
+                "code": None,
+            }
+            for key, _url in plan.urls
+        ],
+        "page": page_identity,
+        "version": str(page["OData__UIVersionString"]),
+        "versions": [
+            str(version["VersionLabel"])
+            for version in versions
+        ],
+        "latest_published_version": str(page["OData__UIVersionString"]),
+        "published_at": None,
+        "promoted_state": None,
+        "moderation": page["ModerationStatus"],
+        "checkout_user_id": str(signed_in["Id"]),
+        "signed_in": {
+            "id": str(signed_in["Id"]),
+            "login": str(signed_in["LoginName"]),
+            "email": str(signed_in.get("Email") or "operator@example.invalid"),
+        },
+        "hashes": {
+            "title": hashlib.sha256(
+                str(page["Title"]).encode("utf-8")
+            ).hexdigest(),
+            "topic": hashlib.sha256(b"").hexdigest(),
+            "banner": hashlib.sha256(b"").hexdigest(),
+            "description": hashlib.sha256(
+                str(page["Description"]).encode("utf-8")
+            ).hexdigest(),
+            "canvas": hashlib.sha256(
+                str(page["CanvasContent1"]).encode("utf-8")
+            ).hexdigest(),
+            "layout": hashlib.sha256(
+                str(page["LayoutWebpartsContent"]).encode("utf-8")
+            ).hexdigest(),
+        },
+    }
+    payload["summary_digest"] = hashlib.sha256(
+        _canonical_json(payload)
+    ).hexdigest()
+    load_read_summary(plan, payload)
+    (plan_path.parent / "summary.json").write_text(
+        json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
 
 
 def _execute_handoff_action(
