@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
 
 from src.core.magazine.models import EditionConfig
@@ -19,6 +20,18 @@ class LifecycleNext:
     inputs: Mapping[str, object] = field(default_factory=dict)
     handoff: Mapping[str, object] | None = None
     why: str = ""
+
+    def __post_init__(self) -> None:
+        placeholders = {
+            placeholder
+            for argument in self.argv
+            for placeholder in re.findall(r"<([^<>]+)>", argument)
+        }
+        missing = sorted(placeholders - set(self.inputs))
+        if missing:
+            raise ValueError(
+                "undeclared argv placeholder: " + ", ".join(missing)
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -666,9 +679,13 @@ def _next_issue_action(
             kind="command",
             argv=_issue_command(
                 records, config, ("read",),
-                ("--purpose", "pin", "--page-url", "<page-url>"),
+                ("--purpose", "pin", "--page-url", "<page_url>"),
             ),
-            inputs={"page_url": "SharePoint issue page URL"},
+            inputs={
+                "page_url": (
+                    "SharePoint issue page URL (external input: operator)"
+                )
+            },
             why="Re-pin after abandoning the save.",
         )
     if pending_attempt is not None:
@@ -747,9 +764,14 @@ def _next_issue_action(
             actor="agent", kind="command",
             argv=_issue_command(
                 records, config, ("plan", "new"),
-                ("--date", "<YYYY-MM-DD>"),
+                ("--date", "<date>"),
             ),
-            inputs={"date": "issue target send date"},
+            inputs={
+                "date": (
+                    "issue target send date "
+                    "(external input: plan date from the edition calendar)"
+                )
+            },
             why="Create the issue plan before placing content.",
         )
     if content == "planned" or not selected:
@@ -785,9 +807,13 @@ def _next_issue_action(
             kind="command",
             argv=_issue_command(
                 records, config, ("read",),
-                ("--purpose", "pin", "--page-url", "<page-url>"),
+                ("--purpose", "pin", "--page-url", "<page_url>"),
             ),
-            inputs={"page_url": "SharePoint issue page URL"},
+            inputs={
+                "page_url": (
+                    "SharePoint issue page URL (external input: operator)"
+                )
+            },
             why="Pin the issue page and start a fresh epoch.",
         )
     if position["release"] == "none":
