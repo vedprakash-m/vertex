@@ -134,13 +134,34 @@ def load_edition(
     reads: list[Mapping[str, object]] = []
     if intake_root.exists():
         for path in sorted(intake_root.glob("*/receipts.jsonl")):
-            receipts.extend(_jsonl(path, issue=0, kind="receipt"))
+            rows = _jsonl(path, issue=0, kind="receipt")
+            receipts.extend(rows)
+            for row in rows:
+                if row.get("record_type") != "intake_read":
+                    continue
+                summary = row.get("summary")
+                if not isinstance(summary, Mapping):
+                    raise ValueError(
+                        "Intake read receipt summary must be an object."
+                    )
+                _validate_record(
+                    summary,
+                    kind="read_summary",
+                    path=path,
+                    issue=0,
+                )
+                reads.append(dict(summary))
         for path in sorted(intake_root.glob("*/*/decision.yaml")):
             payload = load_yaml_mapping(path)
             _validate_record(payload, kind="decision", path=path, issue=0)
-            decisions.append(payload)
+            decisions.append({**payload, "item_id": path.parent.name})
         for path in sorted(intake_root.glob("*/reads/*/summary.json")):
-            reads.append(_json(path, issue=0, kind="read_summary"))
+            summary = _json(path, issue=0, kind="read_summary")
+            if not any(
+                row.get("read_id") == summary.get("read_id")
+                for row in reads
+            ):
+                reads.append(summary)
     return LoadedEditionRecords(
         edition_id=edition_id,
         receipts=tuple(receipts),
@@ -423,28 +444,75 @@ def _validate_record(
     if kind == "receipt":
         record_type = payload.get("record_type")
         if record_type == "intent":
-            required = (
-                "intent_id", "operation", "pin_epoch", "login",
-                "os_principal", "target", "payload_fingerprint",
-                "layout_hash", "field_hashes", "issued_at", "expires_at",
-                "outcome", "reason",
-            )
-            if payload.get("operation") not in {"save", "intake_status"}:
+            operation = payload.get("operation")
+            if operation not in {"save", "intake_status"}:
                 raise ValueError("Invalid schema-v3 intent operation.")
             if payload.get("outcome") not in {
                 "open", "closed", "cancelled", "abandoned",
             }:
                 raise ValueError("Invalid schema-v3 intent outcome.")
-            epoch = payload.get("pin_epoch")
-            if (
-                isinstance(epoch, bool)
-                or not isinstance(epoch, int)
-                or epoch < 1
-            ):
-                raise ValueError("Intent pin_epoch must be positive.")
-            for name in ("payload_fingerprint", "layout_hash"):
-                if not _sha256(payload.get(name)):
-                    raise ValueError(f"Intent {name} must be SHA-256.")
+            if operation == "intake_status":
+                required = (
+                    "intent_id", "operation", "login", "os_principal",
+                    "target", "payload_fingerprint", "rows", "issued_at",
+                    "expires_at", "outcome", "reason",
+                )
+                if not isinstance(payload.get("target"), Mapping):
+                    raise ValueError("Intake status intent target is invalid.")
+                if not isinstance(payload.get("rows"), list):
+                    raise ValueError("Intake status intent rows are invalid.")
+                if not _sha256(payload.get("payload_fingerprint")):
+                    raise ValueError(
+                        "Intent payload_fingerprint must be SHA-256."
+                    )
+            else:
+                required = (
+                    "intent_id", "operation", "pin_epoch", "login",
+                    "os_principal", "target", "payload_fingerprint",
+                    "layout_hash", "field_hashes", "issued_at", "expires_at",
+                    "outcome", "reason",
+                )
+                epoch = payload.get("pin_epoch")
+                if (
+                    isinstance(epoch, bool)
+                    or not isinstance(epoch, int)
+                    or epoch < 1
+                ):
+                    raise ValueError("Intent pin_epoch must be positive.")
+                for name in ("payload_fingerprint", "layout_hash"):
+                    if not _sha256(payload.get(name)):
+                        raise ValueError(f"Intent {name} must be SHA-256.")
+        elif record_type in {
+            "intake_read",
+            "intake_decision",
+            "intake_status_result",
+        }:
+            if record_type == "intake_read":
+                required = (
+                    "read_id", "purpose", "observed_at", "summary", "result",
+                )
+                if payload.get("purpose") not in {
+                    "intake-index", "intake-content",
+                }:
+                    raise ValueError("Invalid schema-v3 intake read purpose.")
+                if not isinstance(payload.get("summary"), Mapping) or not isinstance(
+                    payload.get("result"), Mapping
+                ):
+                    raise ValueError("Invalid schema-v3 intake read payload.")
+            elif record_type == "intake_decision":
+                required = ("decided_at", "login", "rows")
+                if not isinstance(payload.get("rows"), list):
+                    raise ValueError("Invalid schema-v3 intake decision rows.")
+            else:
+                required = ("intent_id", "result", "rows", "closed_ids")
+                if (
+                    not isinstance(payload.get("result"), Mapping)
+                    or not isinstance(payload.get("rows"), list)
+                    or not isinstance(payload.get("closed_ids"), list)
+                ):
+                    raise ValueError(
+                        "Invalid schema-v3 intake status result payload."
+                    )
         elif record_type == "observation":
             observation_kind = payload.get("kind")
             if observation_kind == "draft":

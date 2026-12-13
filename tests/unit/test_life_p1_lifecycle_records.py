@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,12 @@ import yaml
 
 from src.commands import magazine_lifecycle
 from src.commands.magazine_lifecycle import attest_command, confirm_command
+from src.commands.magazine_intake import write_intake_status_script
+from src.core.magazine.intake import (
+    decide_intake_rows,
+    import_intake_read,
+    import_intake_status_result,
+)
 from src.core.magazine.lifecycle import evaluate, evaluate_edition
 from src.core.magazine import status as magazine_status
 from src.core.magazine.records import (
@@ -382,6 +389,159 @@ def test_load_edition_collects_read_decision_and_status_receipt(
     assert records.reads == (summary,)
     assert records.decisions == (decision,)
     assert records.receipts[0]["kind"] == "intake-status"
+
+
+def test_load_edition_round_trips_ain_writer_intake_receipts(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "acme"
+    list_id = "11111111-1111-1111-1111-111111111111"
+    intake_root = root / "magazine" / "intake" / list_id
+    signed_in = {
+        "id": "operator",
+        "login": "operator@example.invalid",
+        "email": "operator@example.invalid",
+    }
+    submission = {
+        "Title": "Submission 1",
+        "Owner": "owner@example.invalid",
+        "Team": "One",
+        "Kind": "story",
+        "Problem": "Problem",
+        "What changed": "Change",
+        "Before and after": "After",
+        "Evidence": "Evidence",
+        "Try it": "Try it",
+        "Restricted content": "no",
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(
+            submission,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    index = {
+        "schema_version": "3.0",
+        "read_id": "index-1",
+        "purpose": "intake-index",
+        "pin_epoch": 0,
+        "observed_at": "2026-12-12T10:00:00Z",
+        "runner": "agent",
+        "calls": [],
+        "list_id": list_id,
+        "complete": True,
+        "count": 1,
+        "signed_in": signed_in,
+        "rows": [
+            {
+                "id": "1",
+                "etag": '"1"',
+                "modified": "2026-12-12T09:00:00Z",
+                "content_sha256": fingerprint,
+            }
+        ],
+        "summary_digest": SHA,
+    }
+    content = {
+        "schema_version": "3.0",
+        "read_id": "content-1",
+        "purpose": "intake-content",
+        "pin_epoch": 0,
+        "observed_at": "2026-12-12T10:00:00Z",
+        "runner": "agent",
+        "calls": [],
+        "list_id": list_id,
+        "signed_in": signed_in,
+        "rows": [
+            {
+                "id": "1",
+                "etag": '"1"',
+                "content": submission,
+                "content_sha256": fingerprint,
+                "status": "New",
+                "status_note": "",
+                "issue": "",
+            }
+        ],
+        "summary_digest": SHA,
+    }
+    import_intake_read(intake_root, index)
+    import_intake_read(intake_root, content)
+    status_rows = decide_intake_rows(
+        intake_root,
+        (
+            {
+                "id": "1",
+                "decision": "Accepted",
+                "note": "Accepted.",
+            },
+        ),
+        login={"login": "operator@example.invalid"},
+        decided_at=NOW,
+    )
+    script = write_intake_status_script(
+        intake_root,
+        config={
+            "site": "https://acme.invalid",
+            "list_id": list_id,
+            "columns": {
+                "status": "Status",
+                "status_note": "Status note",
+                "issue": "Issue",
+            },
+        },
+        rows=status_rows,
+        intent_id="status-1",
+        login="operator@example.invalid",
+        os_principal=r"ACME\ved",
+    )
+    assert script.is_file()
+    intent = next(
+        row
+        for row in reversed(
+            [
+                json.loads(line)
+                for line in (
+                    intake_root / "receipts.jsonl"
+                ).read_text(encoding="utf-8").splitlines()
+            ]
+        )
+        if row.get("record_type") == "intent"
+    )
+    import_intake_status_result(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "intent_id": "status-1",
+            "payload_fingerprint": intent["payload_fingerprint"],
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "outcome": "closed",
+                    "code": 204,
+                }
+            ],
+        },
+    )
+
+    records = load_edition(root, "wins")
+
+    assert [row["record_type"] for row in records.receipts] == [
+        "intake_read",
+        "intake_read",
+        "intake_decision",
+        "intent",
+        "intake_status_result",
+    ]
+    assert {str(row["read_id"]) for row in records.reads} == {
+        "index-1",
+        "content-1",
+    }
+    assert records.decisions[0]["item_id"] == "1"
+    assert evaluate_edition(records, _config(), NOW).next is None
 
 
 def test_load_edition_refuses_incomplete_read_shape(tmp_path: Path) -> None:
