@@ -30,6 +30,43 @@
       "1|2|text:0:2"
     ]
   },
+  "fact_placeholders": {
+    "element_signatures": [
+      "a||color=#2457A6,text-decoration=none",
+      "h1|headingSpacingAbove,headingSpacingBelow|",
+      "span|fontSizeLarge|",
+      "span|fontSizeSmall|",
+      "span|fontSizeXLargePlus|",
+      "span|fontSizeXxLargePlus|",
+      "span||background-color=#EAF4EF,color=#17633D",
+      "span||background-color=#F5F6F8,color=#1D1D1F,white-space=nowrap",
+      "span||color=#1D1D1F",
+      "span||color=#2457A6",
+      "span||color=#5F6368",
+      "table||border-collapse=collapse,border-style=none,border-width=0,width=100%",
+      "td||background-color=#F5F6F8,border-style=none,border-width=0,padding=18px 20px,vertical-align=top",
+      "tr||border-style=none,border-width=0"
+    ],
+    "preview_sha256": "2e1554153c78a09d2a5b2894da73b5ada76b98b7f229ec7a1d79ee35abce4c1e",
+    "projection_sha256": "efd6ec1e541ae796bb4a40ca3ca4a32b4d3f2230d0779033669719e0738b850f",
+    "sections": [
+      "1|none|text:1:1",
+      "1|none|text:0:5",
+      "1|2|text:2:1",
+      "3|2|text:0:7,button:0:0",
+      "1|2|text:3:3",
+      "1|none|text:2:1",
+      "1|none|text:3:11,button:0:0",
+      "1|none|text:2:1",
+      "1|none|text:3:5",
+      "3|none|text:0:5,button:0:0",
+      "1|2|text:2:5",
+      "1|none|text:2:1",
+      "3|none|text:0:17",
+      "1|none|text:0:1",
+      "1|2|text:0:2"
+    ]
+  },
   "featured_without_stats": {
     "element_signatures": [
       "a||color=#2457A6,text-decoration=none",
