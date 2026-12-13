@@ -159,6 +159,80 @@ def test_status_handler_emits_executable_lifecycle_json(
     assert payload["ved_minutes"] == {}
 
 
+def test_status_routes_plan_with_accepted_intake_to_item_new(
+    tmp_path: Path,
+) -> None:
+    program_root = _program_root(tmp_path)
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    list_id = "11111111-1111-1111-1111-111111111111"
+    edition["intake"] = {"enabled": True, "list_id": list_id}
+    edition_path.write_text(
+        yaml.safe_dump(edition, sort_keys=False),
+        encoding="utf-8",
+    )
+    fingerprint = "a" * 64
+    item_root = program_root / "magazine" / "intake" / list_id / "1"
+    item_root.mkdir(parents=True)
+    (item_root / "decision.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "decision": "Accepted",
+                "decided_fingerprint": fingerprint,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (item_root / f"{fingerprint}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "id": "1",
+                "content_sha256": fingerprint,
+                "content": {"Kind": "story"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = records.LoadedIssueRecords(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        plan={"intake": "list", "slots": {"featured": []}},
+    )
+
+    action = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        loaded,
+    )
+
+    assert action is not None
+    assert action.argv == (
+        "vertex",
+        "magazine",
+        "item",
+        "new",
+        "--program",
+        "acme",
+        "--edition",
+        "acme_wins",
+        "--id",
+        "itm-intake-1",
+        "--kind",
+        "story",
+        "--from-intake",
+        "1",
+    )
+
+
 def test_status_handler_renders_production_ved_action_card(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

@@ -99,6 +99,12 @@ def issue_status(
         edition,
         resolved_now,
     )
+    issue_next = _with_list_intake(evaluated.next, list_intake=list_intake)
+    intake_item_next = _new_intake_item_action(
+        program_root,
+        edition_id,
+        loaded_records,
+    )
     lifecycle_trail = (
         _lifecycle_trail(evaluated.position)
         + _record_trail(loaded_records, resolved_items)
@@ -112,19 +118,27 @@ def issue_status(
         program_root,
         edition,
         issue,
-        evaluated.next,
+        issue_next,
         list_intake=list_intake,
     )
-    selected_next = evaluated.next
+    selected_next = (
+        intake_item_next
+        if intake_item_next is not None
+        else issue_next
+    )
     if not evaluated.blockers:
         candidates: list[tuple[int, int, lifecycle.LifecycleNext]] = []
         if intake is not None and intake.next is not None:
             candidates.append((_actor_rank(intake.next.actor), 0, intake.next))
         if read_next is not None:
             candidates.append((_actor_rank(read_next.actor), 1, read_next))
-        if evaluated.next is not None:
+        if intake_item_next is not None:
             candidates.append(
-                (_actor_rank(evaluated.next.actor), 2, evaluated.next)
+                (_actor_rank(intake_item_next.actor), 1, intake_item_next)
+            )
+        if issue_next is not None:
+            candidates.append(
+                (_actor_rank(issue_next.actor), 2, issue_next)
             )
         selected_next = (
             min(candidates, key=lambda candidate: candidate[:2])[2]
@@ -220,7 +234,8 @@ def _read_progress_action(
         read_id = pending_intake.read_id
     else:
         read_id = next(
-            plan.read_id for plan in page_plans
+            plan.read_id
+            for plan in page_plans
             if plan.purpose == page_purpose
         )
     return lifecycle.LifecycleNext(
@@ -233,6 +248,115 @@ def _read_progress_action(
             "--read", read_id,
         ),
         why="Record the outstanding read plan before continuing.",
+    )
+
+
+def _new_intake_item_action(
+    program_root: Path,
+    edition_id: str,
+    records: lifecycle_records.LoadedIssueRecords,
+) -> lifecycle.LifecycleNext | None:
+    plan = _record_plan(records)
+    if plan.get("intake") != "list":
+        return None
+    placed = {
+        item_id
+        for item_ids in plan.get("slots", {}).values()
+        if isinstance(item_ids, (list, tuple))
+        for item_id in item_ids
+    }
+    if placed:
+        return None
+    raw = load_yaml_mapping(
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "edition.yaml"
+    )
+    intake = raw.get("intake")
+    if not isinstance(intake, Mapping) or intake.get("enabled") is not True:
+        return None
+    list_id = intake.get("list_id")
+    if not isinstance(list_id, str) or not list_id.strip():
+        return None
+    intake_root = program_root / "magazine" / "intake" / list_id.strip()
+    for item_root in sorted(path for path in intake_root.glob("*") if path.is_dir()):
+        decision_path = item_root / "decision.yaml"
+        if not decision_path.is_file():
+            continue
+        decision = load_yaml_mapping(decision_path)
+        fingerprint = decision.get("decided_fingerprint")
+        if (
+            decision.get("decision") != "Accepted"
+            or not isinstance(fingerprint, str)
+        ):
+            continue
+        revision_path = item_root / f"{fingerprint}.yaml"
+        if not revision_path.is_file():
+            continue
+        revision = load_yaml_mapping(revision_path)
+        content = revision.get("content")
+        if (
+            revision.get("id") != item_root.name
+            or revision.get("content_sha256") != fingerprint
+            or not isinstance(content, Mapping)
+        ):
+            continue
+        kind = str(content.get("Kind", "")).strip().casefold()
+        if kind not in {"story", "practice", "update"}:
+            continue
+        item_id = f"itm-intake-{item_root.name}"
+        item_path = (
+            program_root / "magazine" / "items" / f"{item_id}.yaml"
+        )
+        if item_path.exists():
+            continue
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex",
+                "magazine",
+                "item",
+                "new",
+                "--program",
+                records.program_id,
+                "--edition",
+                edition_id,
+                "--id",
+                item_id,
+                "--kind",
+                kind,
+                "--from-intake",
+                item_root.name,
+            ),
+            why=(
+                f"Create an authored item from accepted intake "
+                f"{item_root.name!r}."
+            ),
+        )
+    return None
+
+
+def _with_list_intake(
+    action: lifecycle.LifecycleNext | None,
+    *,
+    list_intake: bool,
+) -> lifecycle.LifecycleNext | None:
+    if (
+        action is None
+        or not list_intake
+        or tuple(action.argv[:4]) != ("vertex", "magazine", "plan", "new")
+    ):
+        return action
+    return lifecycle.LifecycleNext(
+        actor=action.actor,
+        kind=action.kind,
+        argv=(*action.argv, "--intake", "list"),
+        inputs=action.inputs,
+        handoff=action.handoff,
+        why=action.why,
     )
 
 
