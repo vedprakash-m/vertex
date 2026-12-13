@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import click
@@ -700,6 +701,50 @@ def test_evaluate_edition_reads_first_and_refuses_incomplete_index() -> None:
         evaluate_edition(incomplete, _config(), NOW)
     with pytest.raises(ValueError, match="UTC offset"):
         evaluate(incomplete, (), _config(), NOW.replace(tzinfo=None))  # type: ignore[arg-type]
+
+
+def test_lifecycle_next_actions_declare_every_argv_placeholder() -> None:
+    actions = (
+        evaluate(IssueRecords(), (), _config(), NOW).next,
+        evaluate(
+            IssueRecords(plan={"slots": {"section": ()}}),
+            (),
+            _config(),
+            NOW,
+        ).next,
+        evaluate(
+            IssueRecords(
+                plan={
+                    "slots": {"section": ("itm-one",)},
+                },
+            ),
+            (_item(),),
+            _config(),
+            NOW,
+        ).next,
+    )
+
+    for action in actions:
+        assert action is not None
+        placeholders = {
+            token
+            for argument in action.argv
+            for token in re.findall(r"<([^<>]+)>", argument)
+        }
+        assert placeholders <= set(action.inputs)
+
+
+def test_lifecycle_next_rejects_undeclared_argv_placeholder() -> None:
+    with pytest.raises(
+        ValueError,
+        match="undeclared argv placeholder: date",
+    ):
+        magazine_lifecycle.lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=("vertex", "magazine", "plan", "new", "--date", "<date>"),
+            why="Create plan.",
+        )
 
 
 def test_evaluate_blocks_open_intent_even_after_expiry() -> None:
