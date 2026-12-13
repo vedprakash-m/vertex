@@ -834,10 +834,6 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="issued v3 read wrapper is implemented by RW (owner RW)",
-)
 def test_node_mock_reaches_issued_read_without_external_writes(
     tmp_path: Path,
 ) -> None:
