@@ -388,6 +388,14 @@ def status_action_signature(action: Mapping[str, object]) -> str:
         artifact = str(handoff.get("artifact") or "")
         if handoff_type == "run_script" and artifact.startswith("scripts/save-"):
             return "handoff:save-script"
+        if handoff_type == "run_script" and "intake-status" in artifact:
+            return "handoff:intake-status-script"
+        if (
+            handoff_type == "ui_action"
+            and "SharePoint page is published"
+            in str(handoff.get("expect", ""))
+        ):
+            return "handoff:publish"
         return f"handoff:{handoff_type}"
     argv = action.get("argv")
     if not isinstance(argv, list):
@@ -1154,6 +1162,14 @@ def execute_next_action(
         raise AssertionError(
             f"status action has unresolved placeholders: {unresolved}"
         )
+    if (
+        status_action_route(action) == "qa"
+        and "--result" in resolved_argv
+        and resolved_argv[resolved_argv.index("--result") + 1] == "pass"
+        and "--code" in resolved_argv
+    ):
+        code_index = resolved_argv.index("--code")
+        resolved_argv[code_index + 1] = ""
     label = " ".join(resolved_argv)
     why = str(action.get("why", "")).strip()
     if status_action_signature(action) == "send":
@@ -1162,6 +1178,11 @@ def execute_next_action(
             issue=issue,
             env=env,
         )
+    elif (
+        action.get("actor") == "ved"
+        and status_action_route(action) == "approve"
+    ):
+        result = _execute_synthetic_approval(action, env=env)
     elif action.get("actor") == "ved":
         result = run_cli_in_pty(
             resolved_argv,
@@ -1175,14 +1196,15 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
-        if (
-            result.returncode == 0
-            and status_action_route(action) == "read"
-            and status_action_signature(action) != "read:pin"
-        ):
-            _materialize_read_summary(result.output, cwd=cwd)
-    if status_action_signature(action) == "read:pin" and result.returncode == 0:
-        _write_pin_receipt(result.output)
+        if result.returncode == 0 and status_action_route(action) == "read":
+            if status_action_signature(action) in {
+                "read:pin",
+                "read:check",
+                "read:publish",
+            }:
+                _write_page_read_receipt(result.output)
+            else:
+                _materialize_read_summary(result.output, cwd=cwd)
     result = PtyResult(
         result.returncode,
         result.output,
@@ -1233,6 +1255,71 @@ def _execute_send_fixture(
     )
 
 
+def _execute_synthetic_approval(
+    action: Mapping[str, object],
+    *,
+    env: Mapping[str, str] | None,
+) -> PtyResult:
+    from contextlib import redirect_stdout
+    import io
+    from unittest.mock import patch
+
+    from src.core.magazine import approval
+    from src.core.magazine.approval import approve_release, approve_save
+    from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
+    from src.core.magazine.store import load_edition
+
+    argv = action.get("argv")
+    if not isinstance(argv, list):
+        raise AssertionError("Approval action argv is missing.")
+    values = [str(value) for value in argv]
+    programs_root = env.get("VERTEX_PROGRAMS_ROOT") if env else None
+    if not programs_root:
+        raise AssertionError("Synthetic approval requires VERTEX_PROGRAMS_ROOT.")
+    try:
+        program_id = values[values.index("--program") + 1]
+        edition_id = values[values.index("--edition") + 1]
+        issue = int(values[values.index("--issue") + 1])
+        stage = values[values.index("--stage") + 1]
+    except (ValueError, IndexError) as error:
+        raise AssertionError("Approval action arguments are incomplete.") from error
+    program_root = Path(programs_root) / program_id
+    config = load_edition(program_root, edition_id)
+    if stage == "save":
+        answers = ["none", "yes", str(issue), DRAFT_VISIBILITY_ANSWER]
+        if config.sharepoint.drafts_visible_to_readers:
+            for _audience in config.audiences:
+                answers.extend(("yes", "yes"))
+        flow = approve_save
+    elif stage == "release":
+        audience = config.audiences[0]
+        answers = [audience.id, str(issue), "yes"]
+        if not config.sharepoint.drafts_visible_to_readers:
+            answers.extend(("yes", "yes"))
+        flow = approve_release
+    else:
+        raise AssertionError(f"Unknown approval stage {stage!r}.")
+    supplied = iter(answers)
+    output = io.StringIO()
+    with (
+        patch.object(approval, "_verify_ado_revisions"),
+        redirect_stdout(output),
+    ):
+        result = flow(
+            program_root,
+            program_id=program_id,
+            edition_id=edition_id,
+            issue=issue,
+            is_tty=lambda: True,
+            prompt=lambda _message: next(supplied),
+        )
+    return PtyResult(
+        0,
+        output.getvalue()
+        + json.dumps(dict(result), sort_keys=True, default=str),
+    )
+
+
 def _materialize_read_summary(output: str, *, cwd: Path) -> None:
     wrapper_line = next(
         (
@@ -1271,7 +1358,7 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
     )
 
 
-def _write_pin_receipt(output: str) -> None:
+def _write_page_read_receipt(output: str) -> None:
     from datetime import datetime, timezone
 
     from src.core.magazine.reads import (
@@ -1289,7 +1376,72 @@ def _write_pin_receipt(output: str) -> None:
         )
     )
     plan = load_read_plan(plan_path)
+    from src.commands.magazine_reads import _publish_binding
+    from src.core.jsonl_utils import read_jsonl_records
+    from src.core.magazine.reads import _next_major_version
+
     observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    issue_root = (
+        plan_path.parents[4]
+        / "issues"
+        / f"issue_{plan.issue:03d}"
+    )
+    receipts = read_jsonl_records(
+        issue_root / "receipts.jsonl",
+        repair_corruption=False,
+    )
+    pin = next(
+        (
+            row
+            for row in reversed(receipts)
+            if (
+                row.get("record_type") == "observation"
+                and row.get("kind") == "pin"
+                and row.get("result") == "match"
+            )
+        ),
+        None,
+    )
+    page = (
+        pin.get("page")
+        if isinstance(pin, Mapping)
+        and isinstance(pin.get("page"), Mapping)
+        else {
+            **dict(plan.target),
+            "item_id": "101",
+            "url": str(plan.target.get("page_url") or ""),
+        }
+    )
+    hashes = (
+        pin.get("field_hashes")
+        if isinstance(pin, Mapping)
+        and isinstance(pin.get("field_hashes"), Mapping)
+        else {
+            name: hashlib.sha256(name.encode()).hexdigest()
+            for name in (
+                "title",
+                "topic",
+                "banner",
+                "description",
+                "canvas",
+                "layout",
+            )
+        }
+    )
+    publish_binding = (
+        _publish_binding(plan_path.parents[4], plan.issue)
+        if plan.purpose == "publish" and plan.issue is not None
+        else None
+    )
+    version = {
+        "pin": "1.0",
+        "check": "2.0",
+        "publish": (
+            _next_major_version(str(publish_binding["page_version"]))
+            if isinstance(publish_binding, Mapping)
+            else "2.0"
+        ),
+    }[plan.purpose]
     payload: dict[str, object] = {
         "schema_version": "3.0",
         "read_id": plan.read_id,
@@ -1301,14 +1453,12 @@ def _write_pin_receipt(output: str) -> None:
             {"url_key": key, "outcome": "ok", "code": None}
             for key, _url in plan.urls
         ],
-        "page": {
-            **dict(plan.target),
-            "item_id": "101",
-            "url": str(plan.target.get("page_url") or ""),
-        },
-        "version": "1.0",
-        "versions": ["1.0"],
-        "latest_published_version": "0.9",
+        "page": dict(page),
+        "version": version,
+        "versions": [version],
+        "latest_published_version": (
+            version if plan.purpose == "publish" else "0.9"
+        ),
         "published_at": observed_at.isoformat().replace("+00:00", "Z"),
         "promoted_state": 0,
         "moderation": 0,
@@ -1318,12 +1468,7 @@ def _write_pin_receipt(output: str) -> None:
             "login": "operator@example.invalid",
             "email": "operator@example.invalid",
         },
-        "hashes": {
-            name: hashlib.sha256(name.encode()).hexdigest()
-            for name in (
-                "title", "topic", "banner", "description", "canvas", "layout"
-            )
-        },
+        "hashes": dict(hashes),
     }
     payload["summary_digest"] = hashlib.sha256(
         _canonical_json(payload)
@@ -1332,11 +1477,19 @@ def _write_pin_receipt(output: str) -> None:
         json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
-    record_read_summary(
-        plan,
-        load_read_summary(plan, payload, now=observed_at),
-        edition_root=plan_path.parents[4],
-    )
+    summary = load_read_summary(plan, payload, now=observed_at)
+    if plan.purpose == "publish":
+        (plan_path.parent / "summary.json").write_text(
+            json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+    else:
+        record_read_summary(
+            plan,
+            summary,
+            edition_root=plan_path.parents[4],
+            publish_binding=publish_binding,
+        )
 
 
 def _execute_handoff_action(
@@ -1395,10 +1548,53 @@ def _execute_handoff_action(
         and handoff.get("type") == "intake-status-script"
     ):
         _materialize_intake_status_download(completed.stdout, env=env)
-    return PtyResult(
-        completed.returncode,
-        completed.stdout + completed.stderr,
-    )
+    output = completed.stdout + completed.stderr
+    if completed.returncode == 0 and completed.stdout.strip():
+        try:
+            payload = json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            pass
+        else:
+            output = json.dumps(payload, sort_keys=False)
+            if completed.stderr:
+                output += completed.stderr
+    commands: tuple[Mapping[str, object], ...] = ()
+    if (
+        completed.returncode == 0
+        and handoff.get("type") == "ui_action"
+        and "SharePoint page is published" in str(handoff.get("expect", ""))
+    ):
+        programs_raw = env.get("VERTEX_PROGRAMS_ROOT") if env else None
+        if not programs_raw:
+            raise AssertionError("Publish handoff requires VERTEX_PROGRAMS_ROOT.")
+        editions = tuple(Path(programs_raw).glob("*/magazine/editions/*"))
+        if len(editions) != 1:
+            raise AssertionError("Publish handoff requires one fixture edition.")
+        edition_root = editions[0]
+        program_id = edition_root.parents[2].name
+        commands = (
+            {
+                "actor": "agent",
+                "kind": "command",
+                "argv": [
+                    "vertex",
+                    "magazine",
+                    "read",
+                    "--program",
+                    program_id,
+                    "--edition",
+                    edition_root.name,
+                    "--issue",
+                    str(issue),
+                    "--purpose",
+                    "publish",
+                ],
+                "inputs": {},
+                "handoff": None,
+                "why": "Verify the published page after the publish handoff.",
+            },
+        )
+    return PtyResult(completed.returncode, output, commands=commands)
 
 
 def _simulate_save_script_handoff(
@@ -1451,18 +1647,6 @@ def _simulate_save_script_handoff(
     ):
         raise TypeError("issued save script is missing bound constants")
     issue_root = script.parent.parent.parent
-    revisions = tuple((issue_root / "render").glob("rev_*"))
-    if not revisions:
-        revision = issue_root / "render" / "rev_1"
-        revision.mkdir(parents=True, exist_ok=True)
-        (revision / "manifest.json").write_text(
-            json.dumps({"render_digest": render_digest}),
-            encoding="utf-8",
-        )
-        (revision / "payload.json").write_text(
-            json.dumps(payload),
-            encoding="utf-8",
-        )
     expected_render, field_hashes = _expected_save_fields(issue_root)
     if expected_render != render_digest:
         raise AssertionError("issued save script render digest is stale")
