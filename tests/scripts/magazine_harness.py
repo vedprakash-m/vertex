@@ -1198,6 +1198,81 @@ def _write_read_summary(output: str) -> None:
         raise AssertionError("read action did not issue a plan path")
     plan_path = Path(plan_path_text)
     plan = load_read_plan(plan_path)
+    if plan.purpose in {"pin", "check", "publish"}:
+        signed_in = json.loads(
+            (
+                Path(__file__).resolve().parent.parent
+                / "fixtures"
+                / "magazine"
+                / "sharepoint"
+                / "current-user.json"
+            ).read_text(encoding="utf-8")
+        )
+        page = dict(plan.target)
+        page["item_id"] = str(page.get("item_id") or "101")
+        version = {
+            "pin": "3.0",
+            "check": "3.1",
+            "publish": "4.0",
+        }[plan.purpose]
+        observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+        payload = {
+            "schema_version": "3.0",
+            "read_id": plan.read_id,
+            "purpose": plan.purpose,
+            "pin_epoch": plan.pin_epoch,
+            "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+            "runner": plan.runner,
+            "calls": [
+                {
+                    "url_key": key,
+                    "outcome": "ok",
+                    "code": None,
+                }
+                for key, _url in plan.urls
+            ],
+            "page": page,
+            "version": version,
+            "versions": [version],
+            "latest_published_version": (
+                version if plan.purpose in {"pin", "publish"} else "3.0"
+            ),
+            "published_at": "2026-12-12T12:06:00Z",
+            "promoted_state": 0,
+            "moderation": "approved",
+            "checkout_user_id": None,
+            "hashes": {
+                "title": "1" * 64,
+                "topic": "2" * 64,
+                "banner": "3" * 64,
+                "description": "4" * 64,
+                "canvas": "a" * 64,
+                "layout": "b" * 64,
+            },
+            "signed_in": {
+                "id": str(signed_in["Id"]),
+                "login": str(signed_in["LoginName"]),
+                "email": str(
+                    signed_in.get("Email") or "operator@example.invalid"
+                ),
+            },
+        }
+        if plan.purpose == "publish":
+            payload.update(
+                {
+                    "published_at": observed_at.isoformat(),
+                }
+            )
+        payload["summary_digest"] = hashlib.sha256(
+            _canonical_json(payload)
+        ).hexdigest()
+        load_read_summary(plan, payload, now=observed_at)
+        plan_path.parent.mkdir(parents=True, exist_ok=True)
+        (plan_path.parent / "summary.json").write_text(
+            json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+        return
     if plan.purpose != "intake-index":
         return
     fixture_root = (

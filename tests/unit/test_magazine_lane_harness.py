@@ -25,6 +25,7 @@ from magazine_harness import (  # noqa: E402
     seed_segment_workspace,
     status_action_signature,
     validate_status_action,
+    execute_next_action,
 )
 from test_magazine_lane import _stage_program  # noqa: E402
 
@@ -150,3 +151,88 @@ def test_lifecycle_seed_materializes_accepted_intake_item(
         )
     )
     assert status_action_signature(action) == "approve:save"
+
+
+def test_page_read_handoff_emits_recordable_pin_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _stage_program(tmp_path, [1])
+    for module in (
+        magazine,
+        magazine_authoring,
+        magazine_lifecycle,
+        magazine_reads,
+    ):
+        monkeypatch.setattr(module, "PROGRAMS_ROOT", program_root.parent)
+    seed_segment_workspace(
+        program_root,
+        segment="lifecycle_records",
+        edition="program_b_notes",
+        issue=1,
+    )
+    action = {
+        "actor": "agent",
+        "kind": "command",
+        "argv": [
+            "vertex",
+            "magazine",
+            "read",
+            "--program",
+            "program_b",
+            "--edition",
+            "program_b_notes",
+            "--issue",
+            "1",
+            "--purpose",
+            "pin",
+            "--page-url",
+            (
+                "https://program-b.invalid/teams/notes/"
+                "SitePages/synthetic-newsletter.aspx"
+            ),
+        ],
+        "inputs": {},
+        "handoff": None,
+        "why": "Start a correction epoch.",
+    }
+
+    result = execute_next_action(
+        action,
+        issue=1,
+        transcript=tmp_path / "exception.tsv",
+        cwd=Path.cwd(),
+        runner=CliRunner(),
+        env={
+            "VERTEX_PROGRAMS_ROOT": str(program_root.parent),
+            "VERTEX_MAGAZINE_TEST_HARNESS": "1",
+        },
+    )
+
+    assert result.returncode == 0
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "program_b_notes"
+        / "issues"
+        / "issue_001"
+    )
+    summaries = list(issue_root.glob("browser/*/summary.json"))
+    assert len(summaries) == 1
+    next_action = validate_status_action(
+        run_status_in_process(
+            CliRunner(),
+            [
+                "status",
+                "--program",
+                "program_b",
+                "--edition",
+                "program_b_notes",
+                "--issue",
+                "1",
+                "--json",
+            ],
+        )
+    )
+    assert status_action_signature(next_action) == "record:read"

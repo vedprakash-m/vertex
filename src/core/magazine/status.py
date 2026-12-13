@@ -119,6 +119,7 @@ def issue_status(
         edition,
         issue,
         issue_next,
+        loaded_records.receipts,
         list_intake=list_intake,
     )
     selected_next = (
@@ -188,17 +189,10 @@ def _read_progress_action(
     edition: object,
     issue: int,
     issue_next: lifecycle.LifecycleNext | None,
+    receipts: Iterable[Mapping[str, object]],
     *,
     list_intake: bool,
 ) -> lifecycle.LifecycleNext | None:
-    if issue_next is None or "--purpose" not in issue_next.argv:
-        return None
-    purpose_index = issue_next.argv.index("--purpose") + 1
-    if purpose_index >= len(issue_next.argv):
-        return None
-    page_purpose = issue_next.argv[purpose_index]
-    if page_purpose not in {"pin", "check", "publish"}:
-        return None
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
         program_root
@@ -212,6 +206,40 @@ def _read_progress_action(
         / f"issue_{issue:03d}"
         / "browser"
     )
+    recorded_ids = {
+        str(receipt.get("read_id"))
+        for receipt in receipts
+        if receipt.get("record_type") == "observation"
+        and isinstance(receipt.get("read_id"), str)
+    }
+    completed_page_reads = tuple(
+        plan
+        for path in issue_root.glob("*/plan.json")
+        if (path.parent / "summary.json").is_file()
+        for plan in (load_read_plan(path),)
+        if plan.read_id not in recorded_ids
+    )
+    if completed_page_reads:
+        plan = max(completed_page_reads, key=lambda row: row.issued_at)
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex", "magazine", "record",
+                "--program", str(getattr(edition, "program_id", "")),
+                "--edition", edition_id,
+                "--read", plan.read_id,
+            ),
+            why="Record the completed page read before continuing.",
+        )
+    if issue_next is None or "--purpose" not in issue_next.argv:
+        return None
+    purpose_index = issue_next.argv.index("--purpose") + 1
+    if purpose_index >= len(issue_next.argv):
+        return None
+    page_purpose = issue_next.argv[purpose_index]
+    if page_purpose not in {"pin", "check", "publish"}:
+        return None
     page_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
     if not any(plan.purpose == page_purpose for plan in page_plans):
         return None
