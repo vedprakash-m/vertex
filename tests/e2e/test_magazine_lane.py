@@ -37,6 +37,7 @@ from magazine_harness import (  # noqa: E402
     status_action_route,
     status_action_signature,
     validate_status_action,
+    _approval_input,
 )
 
 
@@ -679,6 +680,20 @@ def test_segment_authoring(
         monkeypatch,
         segment="authoring",
     )
+
+
+def test_approval_pty_inputs_cover_save_and_release() -> None:
+    save = _approval_input("approve:save").splitlines()
+    release = _approval_input("approve:release").splitlines()
+
+    assert save[:4] == [
+        "none",
+        "yes",
+        "1",
+        "A draft on this page is visible only to its editors.",
+    ]
+    assert save[4:] == ["yes", "yes"]
+    assert release == ["readers", "1", "yes", "yes", "yes"]
 
 
 @pytest.mark.xfail(

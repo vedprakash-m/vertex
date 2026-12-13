@@ -835,6 +835,9 @@ def execute_next_action(
         result = run_cli_in_pty(
             resolved_argv,
             cwd=cwd,
+            input_text=_approval_input(
+                status_action_signature(action),
+            ),
             env=env,
         )
     else:
@@ -986,6 +989,27 @@ def _execute_handoff_action(
     )
 
 
+def _approval_input(signature: str) -> str:
+    if signature == "approve:save":
+        return (
+            "none\n"
+            "yes\n"
+            "1\n"
+            "A draft on this page is visible only to its editors.\n"
+            "yes\n"
+            "yes\n"
+        )
+    if signature == "approve:release":
+        return (
+            "readers\n"
+            "1\n"
+            "yes\n"
+            "yes\n"
+            "yes\n"
+        )
+    return ""
+
+
 def run_action_in_process(
     runner,
     argv: Sequence[str],
@@ -1110,12 +1134,22 @@ def _run_windows_pty(
 
     process = PtyProcess.spawn(command, cwd=str(cwd), env=dict(env))
     output: list[str] = []
-    if input_text:
-        process.write(input_text)
+    input_sent = False
     deadline = time.monotonic() + 90
     while process.isalive():
         try:
-            output.append(process.read())
+            chunk = process.read()
+            output.append(chunk)
+            if (
+                input_text
+                and not input_sent
+                and (
+                    "Reject reply row numbers" in chunk
+                    or "Type audience ID to release" in chunk
+                )
+            ):
+                process.write(input_text.replace("\n", "\r"))
+                input_sent = True
         except EOFError:
             break
         if time.monotonic() >= deadline:
