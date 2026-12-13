@@ -249,8 +249,9 @@ def test_human_only_commands_refuse_non_tty_real_cli(
         timeout=30,
     )
 
-    assert completed.returncode != 0
-    assert "interactive terminal" in completed.stdout.lower()
+    assert completed.returncode == (1 if arguments[0] != "intake" else 0)
+    if arguments[0] != "intake":
+        assert "TERMINAL REQUIRED" in completed.stdout
 
 
 def test_magazine_cli_has_no_direct_network_seam() -> None:

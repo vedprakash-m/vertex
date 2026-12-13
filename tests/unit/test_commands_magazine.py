@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import shutil
@@ -118,6 +118,8 @@ def test_item_new_and_edit_delegate_to_authoring(
             "2",
             "--file",
             str(item_file),
+            "--expect-revision",
+            "2",
         ],
     )
 
@@ -132,6 +134,42 @@ def test_item_new_and_edit_delegate_to_authoring(
             {"from_intake": "intake-1"},
         ),
         ("acme", "acme_wins", "itm-story", item_file, 2),
+    ]
+
+
+def test_plan_new_uses_spec_six_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        magazine.magazine_authoring,
+        "plan_new_command",
+        lambda *args: calls.append(args),
+    )
+
+    result = runner.invoke(
+        magazine.app,
+        [
+            "plan",
+            "new",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "2",
+            "--date",
+            "2026-12-15",
+            "--publication",
+            "manual",
+            "--intake",
+            "none",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        ("acme", "acme_wins", 2, date(2026, 12, 15), "manual", "none")
     ]
 
 

@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.core.exceptions import ConfigError
 from src.core.magazine import lifecycle, records as lifecycle_records
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
+from src.core.yaml_utils import load_yaml_mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,23 +54,67 @@ def issue_status(
     """Derive the complete governance trail for one newsletter issue."""
     program_root = program_root.resolve()
     edition = load_edition(program_root, edition_id)
-    plan = load_plan(program_root, edition_id, issue)
-    resolved = resolve_issue(program_root, edition, plan)
     resolved_now = now or datetime.now(timezone.utc)
     loaded_records = lifecycle_records.load_issue(
         program_root,
         edition_id,
         issue,
     )
+    try:
+        plan = load_plan(program_root, edition_id, issue)
+    except (ConfigError, FileNotFoundError):
+        plan_path = (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition_id
+            / "issues"
+            / f"issue_{issue:03d}"
+            / "plan.yaml"
+        )
+        if plan_path.exists():
+            raise
+        plan = None
+    intake_mode = _record_plan(loaded_records).get("intake")
+    list_intake = intake_mode in {"list", True} or (
+        plan is None and _edition_list_intake(program_root, edition_id)
+    )
+    if list_intake:
+        intake = lifecycle.evaluate_edition(
+            lifecycle_records.load_edition(program_root, edition_id),
+            edition,
+            resolved_now,
+        )
+        if intake.next is not None:
+            intake_trail = _lifecycle_trail(intake.position)
+            if intake.blockers:
+                intake_trail += tuple(
+                    StatusTrail(None, "blocker", "blocked", blocker)
+                    for blocker in intake.blockers
+                )
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                intake_trail,
+                dict(intake.position),
+                tuple(intake.blockers),
+                intake.next,
+            )
+    resolved_items = (
+        resolve_issue(program_root, edition, plan).items
+        if plan is not None
+        else ()
+    )
     evaluated = lifecycle.evaluate(
         loaded_records,
-        resolved.items,
+        resolved_items,
         edition,
         resolved_now,
     )
     lifecycle_trail = (
         _lifecycle_trail(evaluated.position)
-        + _record_trail(loaded_records, resolved.items)
+        + _record_trail(loaded_records, resolved_items)
     )
     if evaluated.blockers:
         lifecycle_trail += tuple(
@@ -84,6 +130,18 @@ def issue_status(
         tuple(evaluated.blockers),
         evaluated.next,
     )
+
+
+def _edition_list_intake(program_root: Path, edition_id: str) -> bool:
+    raw = load_yaml_mapping(
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "edition.yaml"
+    )
+    intake = raw.get("intake")
+    return isinstance(intake, Mapping) and intake.get("enabled") is True
 
 
 def _trail_state(value: object) -> str:

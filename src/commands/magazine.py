@@ -21,6 +21,7 @@ from src.core.magazine.feedback import (
 )
 from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
+
 from src.commands import (
     magazine_authoring,
     magazine_intake,
@@ -110,9 +111,13 @@ def _resolve_magazine_program(
 def item_new_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    kind: str = typer.Option(..., "--kind"),
-    item_id: str = typer.Option(..., "--id"),
-    from_intake: str | None = typer.Option(None, "--from-intake"),
+    kind: Literal["story", "practice", "update"] = typer.Option(
+        ..., "--kind", help="Item kind."
+    ),
+    item_id: str = typer.Option(..., "--id", help="New item id."),
+    from_intake: str | None = typer.Option(
+        None, "--from-intake", help="Optional intake item id."
+    ),
 ) -> None:
     magazine_authoring.item_new_command(
         program,
@@ -131,6 +136,9 @@ def item_edit_command(
     expect_revision: int = typer.Option(..., "--expect-revision", min=1),
     input_file: Path = typer.Option(
         ..., "--file", exists=True, file_okay=True, dir_okay=False, readable=True
+    ),
+    expect_revision: int = typer.Option(
+        ..., "--expect-revision", min=1
     ),
 ) -> None:
     magazine_authoring.item_edit_command(
