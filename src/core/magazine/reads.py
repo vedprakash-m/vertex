@@ -373,6 +373,8 @@ def load_read_plan(path: Path) -> ReadPlan:
 def load_read_summary(
     plan: ReadPlan,
     source: Path | Mapping[str, object],
+    *,
+    now: datetime,
 ) -> ReadSummary:
     """Contain, parse and validate one read summary without persisting it."""
     if isinstance(source, Path):
@@ -399,7 +401,6 @@ def load_read_summary(
     if payload.get("runner") != plan.runner:
         raise ValueError("Read summary runner does not match the plan")
     observed_at = _parse_time(payload.get("observed_at"), "observed_at")
-    now = datetime.now(timezone.utc)
     if now > plan.expires_at.astimezone(timezone.utc):
         raise ValueError("Read plan has expired")
     if observed_at < plan.issued_at.astimezone(timezone.utc):
@@ -1106,6 +1107,7 @@ def record_save_observation(
     download_bytes: bytes,
     expected_render_digest: str,
     expected_field_hashes: Mapping[str, str],
+    now: datetime,
 ) -> dict[str, object]:
     """Reconcile one bounded save download against its open intent."""
     if (
@@ -1146,7 +1148,7 @@ def record_save_observation(
     expires_at = _parse_time(intent.get("expires_at"), "intent expires_at")
     if expires_at <= issued_at:
         raise ValueError("Save intent expires_at must follow issued_at")
-    if observed_at > datetime.now(timezone.utc):
+    if observed_at > now.astimezone(timezone.utc):
         raise ValueError("Save observation observed_at is in the future")
     if observed_at < issued_at:
         raise ValueError("Save observation predates intent issuance")

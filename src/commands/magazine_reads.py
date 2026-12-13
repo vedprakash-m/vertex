@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ctypes
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -65,7 +65,7 @@ def read_command(
             item_ids=item_ids,
         ),
         programs_root=programs_root,
-        now=datetime.now().astimezone(),
+        now=datetime.now(timezone.utc),
     )
     plan_path, wrapper_path = write_read_program(
         plan,
@@ -94,6 +94,7 @@ def record_read_command(
     edition: str,
     read_id: str,
     file: Path | None,
+    now: datetime | None = None,
 ) -> None:
     """Validate and record one page, metrics or intake read."""
     programs_root = _active_programs_root()
@@ -138,7 +139,11 @@ def record_read_command(
         raise typer.BadParameter("Read summary JSON is malformed.") from error
     if not isinstance(payload, dict):
         raise typer.BadParameter("Read summary must contain one JSON object.")
-    summary = load_read_summary(plan, payload)
+    summary = load_read_summary(
+        plan,
+        payload,
+        now=now or datetime.now(timezone.utc),
+    )
     edition_root = resolve_edition_root(
         programs_root,
         plan.program_id,
@@ -194,6 +199,7 @@ def record_draft_command(
     issue: int,
     intent_id: str,
     file: Path | None,
+    now: datetime | None = None,
 ) -> None:
     """Validate and reconcile one Ved-run save download."""
     programs_root = _active_programs_root()
@@ -248,6 +254,7 @@ def record_draft_command(
             download_bytes=raw,
             expected_render_digest=render_digest,
             expected_field_hashes=field_hashes,
+            now=now or datetime.now(timezone.utc),
         )
         if download is not None:
             download.unlink()

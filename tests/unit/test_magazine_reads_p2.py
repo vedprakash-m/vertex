@@ -17,11 +17,12 @@ from src.commands import magazine_reads
 from src.core.magazine.reads import (
     ReadPlan,
     ReadRequest,
+    ReadSummary,
     find_download,
     ingest_readback,
     load_read_plan,
-    load_read_summary,
-    record_save_observation,
+    load_read_summary as _load_read_summary,
+    record_save_observation as _record_save_observation,
     resolve_read_plan,
     write_read_program,
 )
@@ -30,6 +31,34 @@ from src.core.magazine.reads import (
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 NOW = datetime(2026, 12, 12, 23, tzinfo=timezone.utc)
 runner = CliRunner()
+
+
+def load_read_summary(
+    plan: ReadPlan,
+    source: Path | dict[str, object],
+    *,
+    now: datetime | None = None,
+) -> ReadSummary:
+    return _load_read_summary(
+        plan,
+        source,
+        now=now or NOW + timedelta(minutes=1),
+    )
+
+
+def record_save_observation(**kwargs: object) -> dict[str, object]:
+    return _record_save_observation(**kwargs, now=NOW + timedelta(minutes=1))  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def fixed_magazine_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[no-untyped-def]
+            value = NOW + timedelta(minutes=1)
+            return value if tz is not None else value.replace(tzinfo=None)
+
+    monkeypatch.setattr(magazine_reads, "datetime", FrozenDateTime)
 
 
 def _canonical_json(value: object) -> bytes:
@@ -262,7 +291,11 @@ new AsyncFunction("tab", wrapper)(tab)
     )
 
     assert completed.returncode == 0, completed.stderr
-    summary = load_read_summary(plan, json.loads(completed.stdout))
+    summary = load_read_summary(
+        plan,
+        json.loads(completed.stdout),
+        now=datetime.now(timezone.utc),
+    )
     assert summary.fields["page"]["item_id"] == "9001"  # type: ignore[index]
     assert summary.fields["signed_in"]["login"]  # type: ignore[index]
 
@@ -282,7 +315,7 @@ def test_summary_validation_checks_digest_plan_expiry_and_binding() -> None:
 
     with pytest.raises(ValueError, match="expired"):
         load_read_summary(
-            replace(plan, expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)),
+            replace(plan, expires_at=NOW - timedelta(seconds=1)),
             payload,
         )
 

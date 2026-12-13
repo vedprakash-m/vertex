@@ -18,9 +18,9 @@ from src.core.magazine.reads import (
     ReadRequest,
     ReadSummary,
     load_read_plan,
-    load_read_summary,
+    load_read_summary as _load_read_summary,
     record_read_summary,
-    record_save_observation,
+    record_save_observation as _record_save_observation,
     resolve_read_plan,
     write_read_program,
 )
@@ -36,6 +36,28 @@ from src.core.magazine.receipts import (
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 NOW = datetime(2026, 12, 12, 22, tzinfo=timezone.utc)
+
+
+def load_read_summary(
+    plan: ReadPlan,
+    source: Path | dict[str, object],
+) -> ReadSummary:
+    return _load_read_summary(plan, source, now=NOW + timedelta(minutes=1))
+
+
+def record_save_observation(**kwargs: object) -> dict[str, object]:
+    return _record_save_observation(**kwargs, now=NOW + timedelta(minutes=1))  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def fixed_magazine_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[no-untyped-def]
+            value = NOW + timedelta(minutes=1)
+            return value if tz is not None else value.replace(tzinfo=None)
+
+    monkeypatch.setattr(magazine_reads, "datetime", FrozenDateTime)
 
 
 def _programs(tmp_path: Path, *, intake: bool = False) -> Path:
