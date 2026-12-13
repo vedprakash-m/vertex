@@ -136,10 +136,12 @@ def _snapshot(root: Path) -> dict[str, str]:
 
 
 def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
+    downloads_dir = tmp_path / "downloads"
     return {
         "VERTEX_MAGAZINE_TEST_HARNESS": "1",
         "VERTEX_MAGAZINE_ADO_RECORD": str(tmp_path / "external-attempts.jsonl"),
-        "VERTEX_MAGAZINE_DOWNLOADS_DIR": str(tmp_path / "downloads"),
+        "VERTEX_MAGAZINE_DOWNLOADS_DIR": str(downloads_dir),
+        "MAGAZINE_DOWNLOADS_DIR": str(downloads_dir),
         "VERTEX_PROGRAMS_ROOT": str(programs_root),
         "PYTHONPATH": os.pathsep.join(
             value
@@ -418,6 +420,11 @@ def _assert_p6_row_postcondition(
         engagement = edition_root / "engagement.md"
         assert engagement.is_file()
         assert f"| {issue} |" in engagement.read_text(encoding="utf-8")
+        row = json.loads(
+            (issue_root / "engagement.json").read_text(encoding="utf-8")
+        )
+        assert row["wins_published"] == 2
+        assert row["new_authors"] == 1
 
 
 def _assert_p6_row_coverage(
@@ -555,6 +562,7 @@ def _assert_segment(
         edition=edition,
         issue=issue,
         segment_step=segment_step,
+        downloads_dir=tmp_path / "downloads",
     )
     row_numbers = {
         "authoring": range(6, 12),
@@ -709,10 +717,6 @@ def test_segment_reads_writes(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment analytics_intake: metrics, trend and intake not implemented (owner AIN)",
-)
 def test_segment_analytics_intake(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

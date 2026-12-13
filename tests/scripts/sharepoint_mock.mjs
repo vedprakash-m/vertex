@@ -19,10 +19,20 @@ export class SharePointMock {
       }
     };
     this.downloads = [];
+    this.expectedLogin = null;
+    this.itemFields = new Map();
     this.anchor = {
       click: () => this.downloads.push({name: this.anchor.download}),
       remove: () => {}
     };
+  }
+
+  configureGeneratedPlan(plan) {
+    this.capture.page.site = String(plan?.site || plan?.target?.site || this.capture.page.site);
+    this.capture.page.listId = String(
+      plan?.list_id || plan?.target?.list_id || this.capture.page.listId
+    );
+    this.expectedLogin = plan?.login || null;
   }
 
   fixture(name) {
@@ -78,14 +88,32 @@ export class SharePointMock {
     } else if (path.includes("/getActivitiesByInterval")) {
       body = this.fixture("analytics-interval.json") || { value: [] };
     } else if (path.includes("/currentuser")) {
+      const loginName = this.expectedLogin || "synthetic-operator";
       body = this.fixture("current-user.json") || {
         Id: 7,
-        LoginName: "synthetic-operator",
+        LoginName: loginName,
         Email: "synthetic-operator",
         Title: "Operator"
       };
+      if (this.expectedLogin) {
+        body = {...body, LoginName: loginName, d: {LoginName: loginName}};
+      }
     } else if (path.includes("/contextinfo")) {
-      body = { FormDigestValue: "provisional-digest" };
+      body = {
+        FormDigestValue: "provisional-digest",
+        d: {
+          GetContextWebInformation: {
+            FormDigestValue: "provisional-digest"
+          }
+        }
+      };
+    } else if (method === "POST" && path.includes("/items(") && options.body) {
+      const fields = JSON.parse(options.body);
+      this.itemFields.set(path, fields);
+      body = {...fields, d: fields};
+    } else if (method === "GET" && path.includes("/items(")) {
+      const fields = this.itemFields.get(path.split("?")[0]) || {};
+      body = {d: fields, ...fields};
     } else {
       body = this.fixture("page-item-read.json") || {
         Title: "Provisional newsletter",

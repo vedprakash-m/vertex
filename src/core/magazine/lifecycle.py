@@ -673,6 +673,43 @@ def _issue_command(
     )
 
 
+def _unrecorded_read(records: IssueRecords) -> Mapping[str, object] | None:
+    recorded = {
+        str(row.get("read_id"))
+        for row in (*records.receipts, *records.metrics)
+        if row.get("read_id")
+    }
+    return next(
+        (
+            summary
+            for summary in reversed(_issue_reads(records))
+            if str(summary.get("read_id")) not in recorded
+        ),
+        None,
+    )
+
+
+def _record_read_command(
+    records: IssueRecords,
+    config: object,
+    read_id: str,
+) -> tuple[str, ...]:
+    program_id = (
+        str(getattr(records, "program_id", ""))
+        or _config_value(config, "program_id")
+    )
+    edition_id = (
+        str(getattr(records, "edition_id", ""))
+        or _config_value(config, "edition_id")
+    )
+    return (
+        "vertex", "magazine", "record",
+        "--program", program_id,
+        "--edition", edition_id,
+        "--read", read_id,
+    )
+
+
 def _next_issue_action(
     *,
     records: IssueRecords,
@@ -715,6 +752,15 @@ def _next_issue_action(
                 )
             },
             why="Re-pin after abandoning the save.",
+        )
+    pending_read = _unrecorded_read(records)
+    if pending_read is not None:
+        read_id = str(pending_read.get("read_id", ""))
+        return LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=_record_read_command(records, config, read_id),
+            why="Record the completed read summary before advancing.",
         )
     if pending_attempt is not None:
         return LifecycleNext(

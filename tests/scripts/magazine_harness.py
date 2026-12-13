@@ -71,7 +71,7 @@ def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
     if result.exit_code != 0:
         raise AssertionError(
             result.output or repr(result.exception)
-        )
+        ) from result.exception
     return parse_status_payload(result.output)
 
 
@@ -189,6 +189,7 @@ def seed_segment_workspace(
     edition: str,
     issue: int,
     segment_step: str | None = None,
+    downloads_dir: Path,
 ) -> None:
     completed_fields = {
         "authoring": (),
@@ -237,6 +238,7 @@ def seed_segment_workspace(
         program_root,
         edition=edition,
         complete_status_result=segment != "analytics_intake",
+        downloads_dir=downloads_dir,
     )
 
 
@@ -335,6 +337,7 @@ def _seed_completed_intake(
     *,
     edition: str,
     complete_status_result: bool,
+    downloads_dir: Path,
 ) -> None:
     from datetime import datetime, timezone
 
@@ -440,7 +443,7 @@ def _seed_completed_intake(
         decided_at=observed_at,
     )
     intent_id = "intake-status-seed"
-    write_intake_status_script(
+    script = write_intake_status_script(
         intake_root,
         config=config,
         rows=rows,
@@ -449,6 +452,25 @@ def _seed_completed_intake(
         os_principal="operator",
     )
     if not complete_status_result:
+        completed = subprocess.run(
+            [
+                "node",
+                str(Path(__file__).resolve().parent / "magazine_node_runner.mjs"),
+                "--script",
+                str(script),
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if completed.returncode != 0:
+            raise AssertionError(completed.stderr or completed.stdout)
+        _materialize_intake_status_download(
+            completed.stdout,
+            env={"VERTEX_MAGAZINE_DOWNLOADS_DIR": str(downloads_dir)},
+        )
         return
     intent = next(
         row
@@ -786,7 +808,12 @@ def execute_next_action(
         inputs = {}
     kind = action.get("kind")
     if kind == "handoff":
-        result = _execute_handoff_action(action, cwd=cwd, transcript=transcript)
+        result = _execute_handoff_action(
+            action,
+            cwd=cwd,
+            transcript=transcript,
+            env=env,
+        )
         label = status_action_signature(action)
         why = str(action.get("why", "")).strip()
         transcript.parent.mkdir(parents=True, exist_ok=True)
@@ -839,6 +866,11 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
+        if (
+            result.returncode == 0
+            and status_action_route(action) == "read"
+        ):
+            _materialize_read_summary(result.output, cwd=cwd)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -851,11 +883,50 @@ def execute_next_action(
     return result
 
 
+def _materialize_read_summary(output: str, *, cwd: Path) -> None:
+    wrapper_line = next(
+        (
+            line
+            for line in output.splitlines()
+            if line.startswith("Wrapper ")
+        ),
+        None,
+    )
+    if wrapper_line is None:
+        raise AssertionError("read command did not print its wrapper path")
+    wrapper_path = Path(wrapper_line.removeprefix("Wrapper ").strip())
+    completed = subprocess.run(
+        [
+            "node",
+            str(Path(__file__).resolve().parent / "magazine_node_runner.mjs"),
+            "--script",
+            str(wrapper_path),
+        ],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(completed.stderr or completed.stdout)
+    payload = json.loads(completed.stdout)
+    summary = payload.get("result")
+    if not isinstance(summary, dict):
+        raise AssertionError("read wrapper did not return a summary object")
+    summary_path = wrapper_path.parent / "summary.json"
+    summary_path.write_text(
+        json.dumps(summary, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+
+
 def _execute_handoff_action(
     action: Mapping[str, object],
     *,
     cwd: Path,
     transcript: Path,
+    env: Mapping[str, str] | None = None,
 ) -> PtyResult:
     handoff = action.get("handoff")
     if not isinstance(handoff, Mapping):
@@ -882,9 +953,51 @@ def _execute_handoff_action(
         check=False,
         timeout=30,
     )
+    if (
+        completed.returncode == 0
+        and handoff.get("type") == "intake-status-script"
+    ):
+        _materialize_intake_status_download(completed.stdout, env=env)
     return PtyResult(
         completed.returncode,
         completed.stdout + completed.stderr,
+    )
+
+
+def _materialize_intake_status_download(
+    output: str,
+    *,
+    env: Mapping[str, str] | None,
+) -> None:
+    payload = json.loads(output)
+    result = payload.get("result")
+    downloads = payload.get("downloads")
+    if not isinstance(result, dict) or not isinstance(downloads, list):
+        raise AssertionError("intake status handoff did not return a result")
+    download = next(
+        (
+            row
+            for row in downloads
+            if isinstance(row, dict)
+            and isinstance(row.get("name"), str)
+            and row["name"].startswith("vertex-intake-")
+            and row["name"].endswith(".json")
+        ),
+        None,
+    )
+    if download is None:
+        raise AssertionError("intake status handoff did not request a download")
+    downloads_dir = (
+        Path(env["VERTEX_MAGAZINE_DOWNLOADS_DIR"]).resolve()
+        if env and env.get("VERTEX_MAGAZINE_DOWNLOADS_DIR")
+        else None
+    )
+    if downloads_dir is None:
+        raise AssertionError("intake status handoff is missing its download root")
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    (downloads_dir / download["name"]).write_text(
+        json.dumps(result, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
     )
 
 
