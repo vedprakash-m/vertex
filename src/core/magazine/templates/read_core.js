@@ -249,15 +249,11 @@
     }
     return null;
   };
-  const findXmlAll = (node, localName) => {
-    const found = [];
-    const visit = child => {
-      if (xmlLocalName(child.name) === localName) found.push(child);
-      for (const nested of child.children || []) visit(nested);
-    };
-    visit(node);
-    return found;
-  };
+  const childXml = (node, localName) => (
+    (node?.children || []).find(
+      child => xmlLocalName(child.name) === localName
+    ) || null
+  );
   const xmlAttribute = (node, localName) => {
     const entry = Object.entries(node.attrs).find(
       ([name]) => xmlLocalName(name) === localName
@@ -294,7 +290,8 @@
     return raw;
   };
   const atomProperties = node => {
-    const properties = findXml(node, "properties");
+    const content = childXml(node, "content");
+    const properties = childXml(content, "properties");
     if (!properties) return null;
     return Object.fromEntries(
       properties.children.map(child => [
@@ -314,7 +311,8 @@
       };
     }
     if (xmlLocalName(root.name) === "feed") {
-      const value = findXmlAll(root, "entry")
+      const value = root.children
+        .filter(child => xmlLocalName(child.name) === "entry")
         .map(atomProperties)
         .filter(item => item !== null);
       return {value};
