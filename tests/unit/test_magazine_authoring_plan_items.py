@@ -223,16 +223,16 @@ def test_render_writes_preview_only_even_with_pending_owner_gate(
         for result in meta["gates"]
     }
     assert not (render_root / "bundle").exists()
-    output = capsys.readouterr().out.splitlines()
-    handoff = json.loads(output[-1])
-    assert handoff == {
-        "actor": "ved",
-        "kind": "handoff",
-        "handoff": {
-            "type": "ui_action",
-            "artifact": str(render_root / "preview.html"),
-            "expect": "Ved reviews; any changes come back as item edit requests",
-        },
+    handoffs = [
+        json.loads(line.removeprefix("HANDOFF "))
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("HANDOFF ")
+    ]
+    assert len(handoffs) == 1
+    assert handoffs[0]["handoff"] == {
+        "type": "preview-review",
+        "artifact": str(render_root / "preview.html"),
+        "expect": "the operator's preview review decision",
     }
 
 
