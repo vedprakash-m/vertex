@@ -156,7 +156,6 @@ def issue_status(
         edition,
         issue,
         issue_next,
-        loaded_records.receipts,
         list_intake=list_intake,
         recorded_read_ids={
             str(row["read_id"])
@@ -164,6 +163,23 @@ def issue_status(
             if row.get("read_id")
         },
     )
+    draft_next = _draft_record_action(
+        program_root,
+        loaded_records,
+        program_id=edition.program_id,
+        edition_id=edition_id,
+        issue=issue,
+    )
+    if draft_next is not None:
+        return IssueStatus(
+            edition.program_id,
+            edition_id,
+            issue,
+            lifecycle_trail,
+            dict(evaluated.position),
+            tuple(evaluated.blockers),
+            draft_next,
+        )
     selected_next = (
         intake_item_next
         if intake_item_next is not None
@@ -264,12 +280,85 @@ def _actor_rank(actor: str) -> int:
     return 0 if actor == "agent" else 1
 
 
+def _draft_record_action(
+    program_root: Path,
+    records: lifecycle_records.LoadedIssueRecords,
+    *,
+    program_id: str,
+    edition_id: str,
+    issue: int,
+) -> lifecycle.LifecycleNext | None:
+    completed = {
+        row.get("intent_id")
+        for row in records.receipts
+        if (
+            row.get("record_type") == "observation"
+            and row.get("kind") == "draft"
+            and row.get("intent_id")
+        )
+    }
+    for intent in reversed(records.receipts):
+        intent_id = intent.get("intent_id")
+        if (
+            intent.get("record_type") != "intent"
+            or intent.get("operation") != "save"
+            or intent.get("outcome") != "open"
+            or intent_id in completed
+            or not isinstance(intent_id, str)
+        ):
+            continue
+        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+        if configured:
+            downloads = Path(configured).expanduser().resolve()
+        else:
+            raw = load_yaml_mapping(
+                program_root
+                / "magazine"
+                / "editions"
+                / edition_id
+                / "edition.yaml",
+                required=False,
+            )
+            magazine = raw.get("magazine")
+            configured = (
+                magazine.get("downloads_dir")
+                if isinstance(magazine, Mapping)
+                else None
+            )
+            downloads = (
+                Path(configured).expanduser().resolve()
+                if isinstance(configured, str) and configured.strip()
+                else (Path.home() / "Downloads").resolve()
+            )
+        if not (downloads / f"vertex-save-{intent_id}.json").is_file():
+            return None
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex",
+                "magazine",
+                "record",
+                "--program",
+                program_id,
+                "--edition",
+                edition_id,
+                "--draft",
+                "--intent",
+                intent_id,
+                "--issue",
+                str(issue),
+            ),
+            why="Record the completed save download before QA.",
+        )
+    return None
+
+
 def _read_progress_action(
     program_root: Path,
     edition: object,
     issue: int,
     issue_next: lifecycle.LifecycleNext | None,
-    receipts: Iterable[Mapping[str, object]],
     *,
     list_intake: bool,
     recorded_read_ids: set[str] | None = None,
@@ -292,14 +381,8 @@ def _read_progress_action(
         / f"issue_{issue:03d}"
         / "browser"
     )
-    recorded = set(recorded_read_ids or ())
-    recorded.update(
-        str(receipt.get("read_id"))
-        for receipt in receipts
-        if receipt.get("record_type") == "observation"
-        and isinstance(receipt.get("read_id"), str)
-    )
     intake_root = program_root / "magazine" / "intake"
+    recorded = recorded_read_ids or set()
     for receipts_path in intake_root.glob("*/receipts.jsonl"):
         recorded.update(
             str(row["read_id"])
@@ -310,13 +393,7 @@ def _read_progress_action(
             )
             if row.get("read_id")
         )
-    page_plan_paths = tuple(issue_root.glob("*/plan.json"))
-    page_plans = tuple(load_read_plan(path) for path in page_plan_paths)
-    completed_read_ids = {
-        load_read_plan(path).read_id
-        for path in page_plan_paths
-        if (path.parent / "summary.json").is_file()
-    }
+    page_plans = _read_plans(issue_root.glob("*/plan.json"))
     page_plan = max(
         (
             plan
@@ -331,9 +408,13 @@ def _read_progress_action(
         default=None,
     )
     if page_plan is None:
-        return None
+        return (
+            issue_next
+            if purpose in {"pin", "check", "publish"}
+            else None
+        )
     program_id = str(getattr(edition, "program_id", ""))
-    if list_intake and purpose != "metrics":
+    if list_intake and page_plan.purpose in {"pin", "check"}:
         intake_plans = _read_plans(
             intake_root.glob(
                 "*/reads/*/plan.json"
@@ -363,13 +444,11 @@ def _read_progress_action(
             read_id = latest_intake.read_id
         else:
             if page_plan.read_id in recorded:
-                return None
+                return issue_next
             read_id = page_plan.read_id
     else:
         if page_plan.read_id in recorded:
-            return None
-        if page_plan.read_id not in completed_read_ids:
-            return None
+            return issue_next
         read_id = page_plan.read_id
     summary_paths = (
         issue_root / read_id / "summary.json",
@@ -852,6 +931,15 @@ def _with_list_intake(
         inputs=action.inputs,
         handoff=action.handoff,
         why=action.why,
+    )
+
+
+def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
+    return tuple(
+        plan
+        for path in paths
+        if not (path.parent / "summary.json").exists()
+        for plan in (load_read_plan(path),)
     )
 
 

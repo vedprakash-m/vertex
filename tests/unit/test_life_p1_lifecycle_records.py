@@ -3337,6 +3337,50 @@ def test_issue_status_records_completed_intake_before_approval(
     assert result.lifecycle_next.argv[-1] == "read-intake"
 
 
+def test_draft_record_action_uses_configured_downloads_without_env(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    intent = _intent()
+    (downloads / f"vertex-save-{intent['intent_id']}.json").write_text(
+        "{}\n",
+        encoding="utf-8",
+    )
+    edition_path = (
+        tmp_path
+        / "magazine"
+        / "editions"
+        / "wins"
+        / "edition.yaml"
+    )
+    edition_path.parent.mkdir(parents=True)
+    edition_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "magazine": {"downloads_dir": str(downloads)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("MAGAZINE_DOWNLOADS_DIR", raising=False)
+
+    action = magazine_status._draft_record_action(
+        tmp_path,
+        IssueRecords(receipts=(intent,)),
+        program_id="acme",
+        edition_id="wins",
+        issue=1,
+    )
+
+    assert action is not None
+    assert action.argv[2] == "record"
+    assert "--draft" in action.argv
+    assert action.argv[-4:] == ("--intent", "intent-1", "--issue", "1")
+
+
 @pytest.mark.parametrize(
     ("intake", "issue", "json_output"),
     (

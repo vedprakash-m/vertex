@@ -14,7 +14,7 @@ from uuid import uuid4
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
-from src.core.jsonl_utils import parse_jsonl_line
+from src.core.jsonl_utils import parse_jsonl_line, read_jsonl_records
 from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import (
     resolve_edition_root,
@@ -429,6 +429,27 @@ def _expected_save_fields(issue_root: Path) -> tuple[str, dict[str, str]]:
         key=lambda path: int(path.name.removeprefix("rev_")),
     )
     if not revisions:
+        receipts_path = issue_root / "receipts.jsonl"
+        for intent in reversed(
+            read_jsonl_records(receipts_path, repair_corruption=False)
+        ):
+            if (
+                intent.get("record_type") != "intent"
+                or intent.get("operation") != "save"
+                or intent.get("outcome") != "open"
+            ):
+                continue
+            render = intent.get("render_digest")
+            hashes = intent.get("field_hashes")
+            if (
+                isinstance(render, str)
+                and isinstance(hashes, dict)
+                and all(
+                    isinstance(value, str)
+                    for value in hashes.values()
+                )
+            ):
+                return render, hashes
         raise typer.BadParameter("No approved render revision exists.")
     revision = revisions[-1]
     manifest = json.loads((revision / "manifest.json").read_text(encoding="utf-8"))

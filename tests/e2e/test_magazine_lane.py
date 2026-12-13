@@ -918,10 +918,6 @@ def test_segment_lifecycle_records(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment reads_writes: pin through published not implemented (owner RW)",
-)
 def test_segment_reads_writes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
