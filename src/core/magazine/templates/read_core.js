@@ -152,6 +152,26 @@
       return Number.isNaN(number) ? match : String.fromCodePoint(number);
     }
   );
+  const decodeNestedEntities = value => {
+    let decoded = String(value);
+    for (let count = 0; count < 4; count += 1) {
+      const next = decodeXml(decoded);
+      if (next === decoded) break;
+      decoded = next;
+    }
+    return decoded;
+  };
+  const parseNestedJson = value => {
+    let parsed = value;
+    for (let count = 0; count < 4 && typeof parsed === "string"; count += 1) {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch (_error) {
+        return null;
+      }
+    }
+    return parsed;
+  };
   const parseXml = source => {
     const root = {name: "#document", attrs: {}, children: [], text: ""};
     const stack = [root];
@@ -306,12 +326,9 @@
 
   const parseResponse = (urlKey, finalUrl, body, site) => {
     if (site) {
-      let finalOrigin;
-      let siteOrigin;
-      try {
-        finalOrigin = new URL(finalUrl).origin;
-        siteOrigin = new URL(site).origin;
-      } catch (_error) {
+      const finalOrigin = String(finalUrl).match(/^(https?:\/\/[^/?#]+)/i)?.[1];
+      const siteOrigin = String(site).match(/^(https?:\/\/[^/?#]+)/i)?.[1];
+      if (!finalOrigin || !siteOrigin) {
         return {url_key: urlKey, outcome: "auth_redirect", code: "other"};
       }
       if (finalOrigin.toLowerCase() !== siteOrigin.toLowerCase()) {
@@ -377,13 +394,20 @@
         : canonicalJson(value)
   );
   const titleAreaFields = item => {
-    let layout = item?.LayoutWebpartsContent;
-    if (typeof layout === "string") {
-      try {
-        layout = JSON.parse(layout);
-      } catch (_error) {
-        layout = null;
+    const controlData = layout => {
+      const controls = [];
+      const pattern = /data-sp-(?:controldata|webpartdata)\s*=\s*(["'])([\s\S]*?)\1/gi;
+      let match;
+      while ((match = pattern.exec(layout)) !== null) {
+        const parsed = parseNestedJson(decodeNestedEntities(match[2]));
+        if (parsed !== null) controls.push(parsed);
       }
+      return controls;
+    };
+    let layout = item?.LayoutWebpartsContent;
+    let parsedLayout = parseNestedJson(layout);
+    if (parsedLayout === null && typeof layout === "string") {
+      parsedLayout = controlData(layout);
     }
     const findTitleProperties = value => {
       if (Array.isArray(value)) {
@@ -409,7 +433,7 @@
       }
       return null;
     };
-    const properties = findTitleProperties(layout);
+    const properties = findTitleProperties(parsedLayout);
     return {
       title: properties?.title ?? item?.Title,
       topic: properties?.topicHeader ?? ""

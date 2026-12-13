@@ -3,10 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from html import unescape
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any, Mapping
 
 import portalocker
@@ -292,10 +294,35 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def _sharepoint_topic(layout: object) -> str:
     if isinstance(layout, str):
+        values: list[object] = []
         try:
-            layout = json.loads(layout)
+            values.append(json.loads(layout))
         except json.JSONDecodeError:
-            return ""
+            pattern = re.compile(
+                r"data-sp-(?:controldata|webpartdata)\s*=\s*"
+                r"""(["'])(.*?)\1""",
+                re.IGNORECASE | re.DOTALL,
+            )
+            for match in pattern.finditer(layout):
+                encoded = match.group(2)
+                decoded = encoded
+                for _ in range(4):
+                    next_value = unescape(decoded)
+                    if next_value == decoded:
+                        break
+                    decoded = next_value
+                candidate: object = decoded
+                for _ in range(4):
+                    if not isinstance(candidate, str):
+                        break
+                    try:
+                        candidate = json.loads(candidate)
+                    except json.JSONDecodeError:
+                        candidate = None
+                        break
+                if candidate is not None:
+                    values.append(candidate)
+        layout = values
     pending: list[object] = [layout]
     while pending:
         value = pending.pop()

@@ -477,6 +477,86 @@ process.stdout.write(JSON.stringify({
     assert normalized["xml"] == normalized["json"]
 
 
+def test_guest_wrapper_needs_only_tab_and_handles_atom_title_area_html() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const fixtures = process.argv[3] + "/";
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-guest",
+  purpose: "pin",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [
+    {url_key: "item", url: site + "/_api/item"},
+    {url_key: "versions", url: site + "/_api/versions"},
+    {url_key: "current-user", url: site + "/_api/current-user"}
+  ],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+let body = "";
+const tab = {
+  goto: async url => {
+    const name = url.includes("/versions")
+      ? "page-versions.xml"
+      : url.includes("/current-user")
+        ? "current-user.xml"
+        : "page-item-read.xml";
+    body = fs.readFileSync(fixtures + name, "utf8");
+    return url;
+  },
+  locator: () => ({
+    innerText: async () => body
+  })
+};
+const source = fs.readFileSync(process.argv[2], "utf8")
+  .replace("__VERTEX_READ_CORE__", fs.readFileSync(process.argv[1], "utf8"))
+  .replace("__VERTEX_PLAN__", JSON.stringify(plan));
+const result = vm.runInNewContext(
+  "(async function() {" + source + "\n})()",
+  {tab}
+);
+result.then(summary => process.stdout.write(JSON.stringify(summary)))
+  .catch(error => {
+    process.stderr.write(String(error));
+    process.exitCode = 1;
+  });
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(TEMPLATE_ROOT / "read_guest.js"),
+            str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    summary = json.loads(completed.stdout)
+    assert all(call["outcome"] == "ok" for call in summary["calls"])
+    assert summary["hashes"]["title"] == hashlib.sha256(
+        b"Synthetic Newsletter"
+    ).hexdigest()
+    assert summary["hashes"]["topic"] == hashlib.sha256(
+        b"Synthetic topic"
+    ).hexdigest()
+
+
 @pytest.mark.parametrize(
     ("live_login", "expected_writes"),
     [

@@ -6,7 +6,7 @@
   "FileRef": "/sites/example/SitePages/synthetic-newsletter.aspx",
   "FileLeafRef": "synthetic-newsletter.aspx",
   "CanvasContent1": "<div data-sp-canvascontrol=\"\"><p>Synthetic page body.</p></div>",
-  "LayoutWebpartsContent": "[{\"id\":\"synthetic-title\",\"position\":{\"zoneIndex\":1},\"webPartData\":{\"title\":\"Banner\",\"properties\":{\"title\":\"Synthetic Newsletter\",\"topicHeader\":\"Synthetic topic\",\"layoutType\":\"FullWidthImage\",\"textAlignment\":\"Left\",\"showTopicHeader\":true,\"showPublishDate\":false,\"imageSource\":\"https://acme.invalid/banner.png\"}}}]",
+  "LayoutWebpartsContent": "<div data-sp-controldata=\"{&amp;quot;webPartData&amp;quot;:{&amp;quot;properties&amp;quot;:{&amp;quot;title&amp;quot;:&amp;quot;Synthetic Newsletter&amp;quot;,&amp;quot;topicHeader&amp;quot;:&amp;quot;Synthetic topic&amp;quot;,&amp;quot;showTopicHeader&amp;quot;:true,&amp;quot;imageSource&amp;quot;:&amp;quot;https://acme.invalid/banner.png&amp;quot;}}}\"></div>",
   "OData__UIVersionString": "2.1",
   "ModerationStatus": 0,
   "CheckoutUser": {

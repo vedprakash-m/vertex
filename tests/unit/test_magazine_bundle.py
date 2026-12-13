@@ -58,6 +58,18 @@ def test_sharepoint_legacy_payload_omits_nonexistent_topic_field() -> None:
     assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == ""
 
 
+def test_sharepoint_topic_decodes_double_encoded_title_area_html() -> None:
+    layout = (
+        '<div data-sp-controldata="{&amp;quot;webPartData&amp;quot;:'
+        '{&amp;quot;properties&amp;quot;:{&amp;quot;title&amp;quot;:'
+        '&amp;quot;Synthetic newsletter&amp;quot;,&amp;quot;topicHeader&amp;quot;:'
+        '&amp;quot;Synthetic topic&amp;quot;,&amp;quot;showTopicHeader&amp;quot;:'
+        'true}}}"></div>'
+    )
+
+    assert _sharepoint_topic(layout) == "Synthetic topic"
+
+
 @dataclass(frozen=True, slots=True)
 class _Artifacts:
     payload_json: bytes
