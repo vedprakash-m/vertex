@@ -146,7 +146,7 @@ def load_edition(
                     )
                 _validate_record(
                     summary,
-                    kind="read_summary",
+                    kind="intake_summary",
                     path=path,
                     issue=0,
                 )
@@ -296,6 +296,66 @@ def append_ved_minutes(
     _validate_record(row, kind="receipt", path=path, issue=1)
     _append_mapping(path, row)
     return row
+
+
+def append_issue_record(
+    path: Path,
+    payload: Mapping[str, object],
+    *,
+    issue: int,
+    kind: str,
+    identity: tuple[str, ...],
+) -> bool:
+    """Append one validated v3 issue record with immutable identity binding."""
+    row = dict(payload)
+    _validate_record(row, kind=kind, path=path, issue=issue)
+    for existing in _jsonl(path, issue=issue, kind=kind):
+        if tuple(existing.get(key) for key in identity) != tuple(
+            row.get(key) for key in identity
+        ):
+            continue
+        if existing == row:
+            return False
+        raise ValueError(
+            f"read record {tuple(row.get(key) for key in identity)!r} "
+            "is already bound to different bytes"
+        )
+    _append_mapping(path, row)
+    return True
+
+
+def append_save_observation(
+    path: Path,
+    payload: Mapping[str, object],
+) -> bool:
+    """Append one validated save observation or return its exact duplicate."""
+    row = dict(payload)
+    _validate_record(row, kind="receipt", path=path, issue=1)
+    existing = tuple(
+        item
+        for item in _jsonl(path, issue=1, kind="receipt")
+        if item.get("record_type") == "observation"
+        and item.get("kind") == "draft"
+        and item.get("intent_id") == row.get("intent_id")
+    )
+    if any(item == row for item in existing):
+        return False
+    if any(item.get("outcome") in {"match", "mismatch"} for item in existing):
+        raise ValueError(
+            "intent_id is already closed by a different save download"
+        )
+    _append_mapping(path, row)
+    return True
+
+
+def load_issue_records(
+    path: Path,
+    *,
+    issue: int,
+    kind: str,
+) -> tuple[Mapping[str, object], ...]:
+    """Load one issue-owned JSONL sidecar through the records authority."""
+    return _jsonl(path, issue=issue, kind=kind)
 
 
 def write_release_tombstone(
@@ -572,12 +632,13 @@ def _validate_record(
                 raise ValueError("Invalid schema-v3 send attempt status.")
         elif record_type == "ved_minutes":
             required = ("step", "elapsed_seconds", "recorded_at")
+            elapsed_seconds = payload.get("elapsed_seconds")
             if (
                 not isinstance(payload.get("step"), str)
                 or not str(payload.get("step")).strip()
-                or isinstance(payload.get("elapsed_seconds"), bool)
-                or not isinstance(payload.get("elapsed_seconds"), int)
-                or int(payload["elapsed_seconds"]) < 0
+                or isinstance(elapsed_seconds, bool)
+                or not isinstance(elapsed_seconds, int)
+                or elapsed_seconds < 0
             ):
                 raise ValueError("Invalid schema-v3 Ved timing record.")
             recorded_at = payload.get("recorded_at")
@@ -633,6 +694,30 @@ def _validate_record(
         required = (
             "read_id", "observed_at", "views", "unique_viewers", "complete",
         )
+    elif kind == "intake_summary":
+        required = (
+            "read_id", "purpose", "observed_at", "list_id", "rows",
+        )
+        purpose = payload.get("purpose")
+        if purpose == "intake-index":
+            required += ("complete", "count", "signed_in")
+            signed_in = payload.get("signed_in")
+            if (
+                not isinstance(signed_in, Mapping)
+                or any(
+                    not isinstance(signed_in.get(name), str)
+                    or not signed_in[name].strip()
+                    for name in ("id", "login", "email")
+                )
+            ):
+                raise ValueError(
+                    "Intake index signed_in.id/login/email must be non-empty."
+                )
+        elif purpose != "intake-content":
+            raise ValueError("Invalid schema-v3 intake summary purpose.")
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise ValueError("Intake summary rows must be a list.")
     elif kind == "read_summary":
         required = (
             "read_id", "purpose", "pin_epoch", "observed_at", "runner",
@@ -735,5 +820,8 @@ __all__ = [
     "load_issue",
     "resolve_send_attempt",
     "append_ved_minutes",
+    "append_issue_record",
+    "append_save_observation",
+    "load_issue_records",
     "write_release_tombstone",
 ]

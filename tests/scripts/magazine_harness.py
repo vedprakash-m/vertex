@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import asdict
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,11 +24,20 @@ class PtyResult:
 
 ALLOWED_STATUS_ACTORS = frozenset({"agent", "ved"})
 LIFECYCLE_INPUT_FIXTURES = {
-    "date": "2026-12-15",
+    "date": {
+        1: "2026-12-15",
+        2: "2027-01-19",
+    },
+    "item": "itm-local",
+    "section": "spotlight",
     "page_url": (
         "https://program-b.invalid/teams/notes/"
         "SitePages/synthetic-newsletter.aspx"
     ),
+    "result": "pass",
+    "code": "lane-seed",
+    "note": "Synthetic lane seed.",
+    "intent_id": "intake-status-seed",
 }
 ALLOWED_STATUS_ROUTES = frozenset(
     {
@@ -180,10 +189,7 @@ def seed_segment_workspace(
     edition: str,
     issue: int,
     segment_step: str | None = None,
-) -> Path:
-    from src.core.magazine.records import EditionRecords, IssueRecords
-
-    ready_row = {"segment": segment, "state": "ready"}
+) -> None:
     completed_fields = {
         "authoring": (),
         "lifecycle_records": ("replies", "reply_excerpts"),
@@ -206,63 +212,6 @@ def seed_segment_workspace(
     }
     if segment not in completed_fields:
         raise AssertionError(f"Unknown magazine lane segment: {segment}")
-    issue_values = {
-        field: (ready_row,)
-        for field in completed_fields[segment]
-    }
-    if segment == "analytics_intake":
-        if segment_step in {None, "metrics"}:
-            issue_values["metrics"] = ()
-        elif segment_step == "trend":
-            issue_values["metrics"] = (ready_row,)
-        elif segment_step == "intake":
-            issue_values["metrics"] = (ready_row,)
-        else:
-            raise AssertionError(
-                "analytics_intake requires a metrics, trend, or intake step."
-            )
-    issue_records = IssueRecords(**issue_values)
-    if segment in {"analytics_intake", "status_doctor"}:
-        edition_records = EditionRecords(
-            receipts=(ready_row,),
-            decisions=(ready_row,),
-            reads=(ready_row,),
-        )
-    else:
-        edition_records = EditionRecords()
-    payload = {
-        "schema_version": "3.0",
-        "edition": asdict(edition_records),
-        "issue": asdict(issue_records),
-        "edition_id": edition,
-        "issue_id": issue,
-        "segment": segment,
-        "segment_step": segment_step,
-    }
-    seed_path = (
-        program_root
-        / ".lane-seeds"
-        / edition
-        / f"issue_{issue:03d}"
-        / f"{segment}.json"
-    )
-    seed_path.parent.mkdir(parents=True, exist_ok=True)
-    seed_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    readback_path = program_root / ".lane-seeds" / "readback.json"
-    fixture_path = (
-        Path(__file__).resolve().parents[1]
-        / "fixtures"
-        / "magazine"
-        / "sharepoint"
-        / "page-item-read.json"
-    )
-    readback_path.write_text(
-        fixture_path.read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
     packets = ()
     if segment in {
         "reads_writes",
@@ -284,7 +233,11 @@ def seed_segment_workspace(
             issue=issue,
             packets=packets,
         )
-    return seed_path
+    _seed_completed_intake(
+        program_root,
+        edition=edition,
+        complete_status_result=segment != "analytics_intake",
+    )
 
 
 def _seed_completed_authoring_rows(
@@ -375,6 +328,157 @@ def _seed_completed_authoring_rows(
         )
     _set_jsonl_schema(issue_root / "packets.jsonl", "3.0")
     return packets
+
+
+def _seed_completed_intake(
+    program_root: Path,
+    *,
+    edition: str,
+    complete_status_result: bool,
+) -> None:
+    from datetime import datetime, timezone
+
+    from src.commands.magazine_intake import write_intake_status_script
+    from src.core.jsonl_utils import read_jsonl_records
+    from src.core.magazine.intake import (
+        decide_intake_rows,
+        import_intake_read,
+        import_intake_status_result,
+    )
+    from src.core.yaml_utils import load_yaml_mapping
+
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "edition.yaml"
+    )
+    config = load_yaml_mapping(edition_path)["intake"]
+    assert isinstance(config, dict)
+    list_id = str(config["list_id"])
+    intake_root = program_root / "magazine" / "intake" / list_id
+    observed_at = datetime(2026, 12, 12, 11, 0, tzinfo=timezone.utc)
+    content = {
+        "Title": "Synthetic intake item",
+        "Owner": "person@example.invalid",
+        "Team": "Program B",
+        "Kind": "story",
+        "Problem": "Synthetic problem",
+        "What changed": "Synthetic change",
+        "Before and after": "Synthetic outcome",
+        "Evidence": "Synthetic evidence",
+        "Try it": "Synthetic practice",
+        "Restricted content": "no",
+    }
+    encoded_content = json.dumps(
+        content,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    fingerprint = hashlib.sha256(encoded_content).hexdigest()
+    import_intake_read(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "read_id": "intake-index-seed",
+            "purpose": "intake-index",
+            "list_id": list_id,
+            "observed_at": observed_at.isoformat(),
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
+            "complete": True,
+            "count": 1,
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "modified": observed_at.isoformat(),
+                    "content_sha256": fingerprint,
+                }
+            ],
+        },
+    )
+    import_intake_read(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "read_id": "intake-content-seed",
+            "purpose": "intake-content",
+            "list_id": list_id,
+            "observed_at": observed_at.isoformat(),
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "content": content,
+                    "content_sha256": fingerprint,
+                    "status": "New",
+                    "status_note": "",
+                    "issue": "",
+                }
+            ],
+        },
+    )
+    rows = decide_intake_rows(
+        intake_root,
+        (
+            {
+                "id": "1",
+                "decision": "Accepted",
+                "reasoning": "Synthetic accepted intake.",
+                "note": "Accepted for the synthetic issue.",
+            },
+        ),
+        login={
+            "id": "operator",
+            "login": "operator@example.invalid",
+        },
+        decided_at=observed_at,
+    )
+    intent_id = "intake-status-seed"
+    write_intake_status_script(
+        intake_root,
+        config=config,
+        rows=rows,
+        intent_id=intent_id,
+        login="operator@example.invalid",
+        os_principal="operator",
+    )
+    if not complete_status_result:
+        return
+    intent = next(
+        row
+        for row in read_jsonl_records(
+            intake_root / "receipts.jsonl",
+            repair_corruption=False,
+        )
+        if (
+            row.get("record_type") == "intent"
+            and row.get("intent_id") == intent_id
+        )
+    )
+    import_intake_status_result(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "intent_id": intent_id,
+            "payload_fingerprint": intent["payload_fingerprint"],
+            "recorded_at": observed_at.isoformat(),
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "outcome": "closed",
+                    "code": 200,
+                    "recorded_at": observed_at.isoformat(),
+                }
+            ],
+        },
+    )
 
 
 def _set_jsonl_schema(path: Path, schema_version: str) -> None:
@@ -517,6 +621,7 @@ def _seed_sent_issue(
         download_bytes=b'{"seed":true}\n',
         expected_render_digest=render_digest,
         expected_field_hashes=hashes,
+        now=observed_at,
     )
 
     def seed_read(
@@ -708,7 +813,12 @@ def execute_next_action(
         if input_key not in inputs or input_key not in LIFECYCLE_INPUT_FIXTURES:
             resolved_argv.append(value)
             continue
-        resolved_argv.append(LIFECYCLE_INPUT_FIXTURES[input_key])
+        fixture = LIFECYCLE_INPUT_FIXTURES[input_key]
+        resolved_argv.append(
+            fixture[issue]
+            if isinstance(fixture, dict)
+            else fixture
+        )
     unresolved = [
         value for value in resolved_argv
         if value.startswith("<") and value.endswith(">")

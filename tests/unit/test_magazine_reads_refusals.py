@@ -12,15 +12,16 @@ from types import SimpleNamespace
 
 from src.commands import magazine_reads
 from src.core.magazine import reads
+from src.core.magazine import records as magazine_records
 from src.core.magazine.models import PageIdentity
 from src.core.magazine.reads import (
     ReadPlan,
     ReadRequest,
     ReadSummary,
     load_read_plan,
-    load_read_summary,
+    load_read_summary as _load_read_summary,
     record_read_summary,
-    record_save_observation,
+    record_save_observation as _record_save_observation,
     resolve_read_plan,
     write_read_program,
 )
@@ -36,6 +37,28 @@ from src.core.magazine.receipts import (
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 NOW = datetime(2026, 12, 12, 22, tzinfo=timezone.utc)
+
+
+def load_read_summary(
+    plan: ReadPlan,
+    source: Path | dict[str, object],
+) -> ReadSummary:
+    return _load_read_summary(plan, source, now=NOW + timedelta(minutes=1))
+
+
+def record_save_observation(**kwargs: object) -> dict[str, object]:
+    return _record_save_observation(**kwargs, now=NOW + timedelta(minutes=1))  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def fixed_magazine_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[no-untyped-def]
+            value = NOW + timedelta(minutes=1)
+            return value if tz is not None else value.replace(tzinfo=None)
+
+    monkeypatch.setattr(magazine_reads, "datetime", FrozenDateTime)
 
 
 def _programs(tmp_path: Path, *, intake: bool = False) -> Path:
@@ -254,10 +277,14 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
     (issue / "receipts.jsonl").write_text(
         json.dumps(
             {
+                "schema_version": "3.0",
                 "record_type": "observation",
+                "read_id": "read-pin",
                 "kind": "pin",
-                "result": "match",
                 "pin_epoch": 4,
+                "observed_at": "2026-12-12T21:00:00Z",
+                "result": "match",
+                "reasons": [],
                 "page": page,
             }
         ) + "\n",
@@ -423,10 +450,17 @@ def test_recording_reconciles_page_check_publish_and_metrics(
 
     receipts = tmp_path / "issues" / "issue_001" / "receipts.jsonl"
     draft = {
+        "schema_version": "3.0",
         "record_type": "observation",
         "kind": "draft",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T22:01:00Z",
         "outcome": "match",
+        "version": "7.1",
         "field_hashes": dict(check_summary.fields["hashes"]),  # type: ignore[arg-type]
+        "projection_match": True,
+        "download_sha256": "0" * 64,
     }
     with receipts.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(draft) + "\n")
@@ -780,20 +814,17 @@ def test_command_helpers_validate_plans_intents_and_downloads(
     assert magazine_reads._downloads_dir("acme", "acme_wins") == (
         tmp_path / "Downloads"
     ).resolve()
-    receipts = tmp_path / "receipts.jsonl"
+    receipts: tuple[dict[str, object], ...]
     with pytest.raises(Exception, match="No open save"):
-        magazine_reads._open_intent(receipts, "intent-1")
-    receipts.write_text(
-        json.dumps(
-            {
-                "schema_version": "3.0",
-                "record_type": "intent",
-                "operation": "save",
-                "intent_id": "intent-1",
-                "issued_at": "2026-12-12T20:00:00Z",
-            }
-        ) + "\n",
-        encoding="utf-8",
+        magazine_reads._open_intent((), "intent-1")
+    receipts = (
+        {
+            "schema_version": "3.0",
+            "record_type": "intent",
+            "operation": "save",
+            "intent_id": "intent-1",
+            "issued_at": "2026-12-12T20:00:00Z",
+        },
     )
     assert magazine_reads._open_intent(receipts, "intent-1")["intent_id"] == "intent-1"
     with pytest.raises(Exception, match="issued_at"):
@@ -1032,21 +1063,45 @@ def test_low_level_read_helpers_cover_refusal_and_idempotent_paths(
         reads._read_bounded(too_large, 10)
 
     journal = tmp_path / "records.jsonl"
-    record = {"read_id": "read-1", "value": 1}
-    reads._append_idempotent(journal, record, identity=("read-1", None, None))
-    reads._append_idempotent(journal, record, identity=("read-1", None, None))
+    record = {
+        "schema_version": "3.0",
+        "read_id": "read-1",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "window": "lifetime",
+        "views": 1,
+        "unique_viewers": 1,
+        "complete": True,
+    }
+    assert magazine_records.append_issue_record(
+        journal,
+        record,
+        issue=1,
+        kind="metric",
+        identity=("read_id", "day", "window"),
+    )
+    assert not magazine_records.append_issue_record(
+        journal,
+        record,
+        issue=1,
+        kind="metric",
+        identity=("read_id", "day", "window"),
+    )
     with pytest.raises(ValueError, match="different bytes"):
-        reads._append_idempotent(
+        magazine_records.append_issue_record(
             journal,
-            {**record, "value": 2},
-            identity=("read-1", None, None),
+            {**record, "views": 2},
+            issue=1,
+            kind="metric",
+            identity=("read_id", "day", "window"),
         )
     journal.write_text("[]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="object"):
-        reads._append_idempotent(
+        magazine_records.append_issue_record(
             journal,
             record,
-            identity=("read-1", None, None),
+            issue=1,
+            kind="metric",
+            identity=("read_id", "day", "window"),
         )
 
 
@@ -1228,9 +1283,18 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     record_path.write_text(
         json.dumps(
             {
+                "schema_version": "3.0",
+                "record_type": "observation",
+                "read_id": "read-draft",
                 "kind": "draft",
+                "intent_id": "intent-draft",
+                "pin_epoch": 1,
+                "observed_at": "2026-12-12T21:00:00Z",
                 "outcome": "match",
+                "version": "7.1",
                 "field_hashes": {"canvas": "different"},
+                "projection_match": True,
+                "download_sha256": "0" * 64,
             }
         ) + "\n",
         encoding="utf-8",
@@ -1326,9 +1390,14 @@ def test_find_download_and_publish_reference_refusals(tmp_path: Path) -> None:
     receipts.write_text(
         json.dumps(
             {
+                "schema_version": "3.0",
                 "record_type": "observation",
+                "read_id": "read-publish",
                 "kind": "publish",
+                "pin_epoch": 1,
+                "observed_at": "2026-12-12T22:00:00Z",
                 "result": "mismatch",
+                "reasons": [],
             }
         ) + "\n",
         encoding="utf-8",
@@ -1367,38 +1436,17 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
         magazine_reads._downloads_dir("acme", "acme_wins")
 
     receipts = tmp_path / "receipts.jsonl"
-    receipts.write_text("[]\n", encoding="utf-8")
     with pytest.raises(Exception, match="non-object"):
-        magazine_reads._open_intent(receipts, "intent-1")
-    receipts.write_text(
-        json.dumps(
-            {
-                "schema_version": "2.0",
-                "record_type": "intent",
-            }
-        ) + "\n",
-        encoding="utf-8",
-    )
+        magazine_reads._open_intent(([],), "intent-1")  # type: ignore[arg-type]
     with pytest.raises(Exception, match="LEGACY"):
-        magazine_reads._open_intent(receipts, "intent-1")
-    receipts.write_text(
-        json.dumps(
-            {
-                "schema_version": "2.0",
-                "record_type": "observation",
-            }
+        magazine_reads._open_intent(
+            ({"schema_version": "2.0", "record_type": "intent"},),
+            "intent-1",
         )
-        + "\n"
-        + json.dumps(
-            {
-                "schema_version": "3.0",
-                "record_type": "intent",
-                "operation": "save",
-                "intent_id": "intent-1",
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+    receipts = (
+        {"schema_version": "2.0", "record_type": "observation"},
+        {"schema_version": "3.0", "record_type": "intent",
+         "operation": "save", "intent_id": "intent-1"},
     )
     assert magazine_reads._open_intent(receipts, "intent-1")["intent_id"] == (
         "intent-1"
@@ -1548,11 +1596,20 @@ def test_journals_publish_checks_and_download_fallbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     journal = tmp_path / "journal.jsonl"
-    journal.write_text("\n" + json.dumps({"read_id": "one"}) + "\n", encoding="utf-8")
-    reads._append_idempotent(
+    magazine_records.append_issue_record(
         journal,
-        {"read_id": "two"},
-        identity=("two", None, None),
+        {
+            "schema_version": "3.0",
+            "read_id": "two",
+            "observed_at": "2026-12-12T20:00:00Z",
+            "window": "lifetime",
+            "views": 2,
+            "unique_viewers": 2,
+            "complete": True,
+        },
+        issue=1,
+        kind="metric",
+        identity=("read_id", "day", "window"),
     )
     plan = _plan()
     publish = ReadSummary(
@@ -1619,46 +1676,32 @@ def test_last_journal_download_and_size_branches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plan = _plan()
-    path = tmp_path / "receipts.jsonl"
-    path.write_text(
-        "\n"
-        + json.dumps({"schema_version": "3.0", "record_type": "note"})
-        + "\n"
-        + json.dumps(
-            {
-                "schema_version": "3.0",
-                "record_type": "intent",
-                "operation": "save",
-                "intent_id": "intent-1",
-            }
-        )
-        + "\n"
-        + json.dumps(
-            {
-                "schema_version": "3.0",
-                "record_type": "observation",
-                "kind": "draft",
-                "outcome": "match",
-                "intent_id": "intent-1",
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+    path = (
+        {"schema_version": "3.0", "record_type": "note"},
+        {
+            "schema_version": "3.0",
+            "record_type": "intent",
+            "operation": "save",
+            "intent_id": "intent-1",
+        },
+        {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": "draft",
+            "outcome": "match",
+            "intent_id": "intent-1",
+        },
     )
     with pytest.raises(Exception, match="already closed"):
         magazine_reads._open_intent(path, "intent-1")
 
-    invalid_intent = tmp_path / "missing-intent.jsonl"
-    invalid_intent.write_text(
-        json.dumps(
-            {
-                "schema_version": "3.0",
-                "record_type": "intent",
-                "operation": "save",
-                "intent_id": "other",
-            }
-        ) + "\n",
-        encoding="utf-8",
+    invalid_intent = (
+        {
+            "schema_version": "3.0",
+            "record_type": "intent",
+            "operation": "save",
+            "intent_id": "other",
+        },
     )
     with pytest.raises(Exception, match="No open save intent 'intent-1'"):
         magazine_reads._open_intent(invalid_intent, "intent-1")
@@ -1683,14 +1726,16 @@ def test_last_journal_download_and_size_branches(
     pin_path = tmp_path / "pins.jsonl"
     pin_path.write_text(
         "\n"
-        + json.dumps({"record_type": "observation", "kind": "pin"})
-        + "\n"
         + json.dumps(
             {
+                "schema_version": "3.0",
                 "record_type": "observation",
+                "read_id": "read-pin",
                 "kind": "pin",
-                "result": "match",
-                "pin_epoch": "1",
+                "result": "mismatch",
+                "pin_epoch": 1,
+                "observed_at": "2026-12-12T22:00:00Z",
+                "reasons": [],
                 "page": {},
             }
         )
