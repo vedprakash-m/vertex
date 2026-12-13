@@ -127,15 +127,22 @@ def issue_status(
         else issue_next
     )
     if not evaluated.blockers:
+        if intake_item_next is not None:
+            selected_next = intake_item_next
+            return IssueStatus(
+                edition.program_id,
+                edition_id,
+                issue,
+                lifecycle_trail,
+                dict(evaluated.position),
+                tuple(evaluated.blockers),
+                selected_next,
+            )
         candidates: list[tuple[int, int, lifecycle.LifecycleNext]] = []
         if intake is not None and intake.next is not None:
             candidates.append((_actor_rank(intake.next.actor), 0, intake.next))
         if read_next is not None:
             candidates.append((_actor_rank(read_next.actor), 1, read_next))
-        if intake_item_next is not None:
-            candidates.append(
-                (_actor_rank(intake_item_next.actor), 1, intake_item_next)
-            )
         if issue_next is not None:
             candidates.append(
                 (_actor_rank(issue_next.actor), 2, issue_next)
@@ -361,7 +368,16 @@ def _new_intake_item_action(
                         ),
                         why="Render the linted issue for operator preview review.",
                     )
-                continue
+                return lifecycle.LifecycleNext(
+                    actor="ved",
+                    kind="handoff",
+                    handoff={
+                        "type": "preview-review",
+                        "artifact": str(preview_path.with_name("preview.html")),
+                        "expect": "the operator's preview review decision",
+                    },
+                    why="Review the rendered preview before owner packets.",
+                )
             if revision == 1:
                 return lifecycle.LifecycleNext(
                     actor="agent",

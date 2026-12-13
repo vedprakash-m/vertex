@@ -161,6 +161,7 @@ def test_status_handler_emits_executable_lifecycle_json(
 
 def test_status_routes_plan_with_accepted_intake_to_item_new(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     program_root = _program_root(tmp_path)
     edition_path = (
@@ -312,6 +313,50 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
     assert render is not None
     assert render.argv[2:4] == ("render", "--program")
     assert render.argv[-2:] == ("--issue", "1")
+    preview_path = (
+        lint_path.parent.parent
+        / "render"
+        / "preview.meta.json"
+    )
+    preview_path.parent.mkdir(parents=True)
+    preview_path.write_text("{}", encoding="utf-8")
+
+    review = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+
+    assert review is not None
+    assert review.kind == "handoff"
+    assert review.handoff is not None
+    assert review.handoff["type"] == "preview-review"
+    monkeypatch.setattr(records, "load_issue", lambda *_args: placed)
+    monkeypatch.setattr(records, "load_edition", lambda *_args: records.EditionRecords())
+    monkeypatch.setattr(
+        lifecycle,
+        "evaluate",
+        lambda *_args: Lifecycle(
+            position={"content": "authoring"},
+            next=LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=("vertex", "magazine", "packets"),
+                why="packets",
+            ),
+        ),
+    )
+
+    selected = issue_status(
+        program_root=program_root,
+        edition_id="acme_wins",
+        issue=1,
+        now=NOW,
+    )
+
+    assert selected.lifecycle_next is not None
+    assert selected.lifecycle_next.handoff is not None
+    assert selected.lifecycle_next.handoff["type"] == "preview-review"
 
 
 def test_status_handler_renders_production_ved_action_card(
