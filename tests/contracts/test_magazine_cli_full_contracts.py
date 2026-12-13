@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import subprocess
+import sys
 
 from typer.testing import CliRunner
+import pytest
 
 from src.commands import magazine
 
@@ -61,6 +64,80 @@ def test_record_sent_route_is_removed() -> None:
 
     assert result.exit_code != 0
     assert "No such option: --sent" in result.output
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        pytest.param(
+            ["intake", "vet", "--propose"],
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="intake vet TTY refusal is owned by AIN",
+            ),
+        ),
+        pytest.param(
+            ["approve", "--stage", "save"],
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="approve save TTY refusal is owned by LIFE",
+            ),
+        ),
+        pytest.param(
+            ["approve", "--stage", "release"],
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="approve release TTY refusal is owned by LIFE",
+            ),
+        ),
+        ["approve", "--abandon-save", "--reason", "Superseded."],
+        pytest.param(
+            ["send"],
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="send TTY refusal is owned by LIFE",
+            ),
+        ),
+        pytest.param(
+            ["withdraw", "--arev", "1", "--reason", "Correction."],
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="withdraw TTY refusal is owned by LIFE",
+            ),
+        ),
+    ],
+)
+def test_human_only_commands_refuse_non_tty_real_cli(
+    arguments: list[str],
+) -> None:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from cli import app; app()",
+            "magazine",
+            *arguments,
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            *(
+                []
+                if arguments[0] == "intake"
+                else ["--issue", "1"]
+            ),
+        ],
+        cwd=REPO_ROOT,
+        input="",
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+        timeout=30,
+    )
+
+    assert completed.returncode != 0
+    assert "interactive terminal" in completed.stdout.lower()
 
 
 def test_magazine_cli_has_no_direct_network_seam() -> None:

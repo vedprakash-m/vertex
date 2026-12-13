@@ -29,6 +29,7 @@ from magazine_harness import (  # noqa: E402
     ALLOWED_STATUS_ROUTES,
     PtyResult,
     execute_next_action,
+    run_cli_in_pty,
     run_status_in_pty,
     run_status_in_process,
     seed_segment_workspace,
@@ -728,6 +729,10 @@ def test_segment_status_doctor(
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="status next packets is implemented by LIFE (owner LIFE)",
+)
 def test_status_json_pty_self_test(tmp_path: Path) -> None:
     manifest = _manifest()
     issues = [int(value) for value in manifest["issues"]]
@@ -743,10 +748,42 @@ def test_status_json_pty_self_test(tmp_path: Path) -> None:
         status,
         allowed_routes=frozenset(manifest["allowed_routes"]),
     )
-    assert status_action_route(action) == "plan"
+    assert status_action_route(action) == "packets"
     assert not (tmp_path / "external-attempts.jsonl").read_text(
         encoding="utf-8"
     ).strip()
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="withdraw TTY and typed-issue enforcement is owned by LIFE",
+)
+def test_withdraw_v3_tty_requires_typed_issue(tmp_path: Path) -> None:
+    manifest = _manifest()
+    program_root = _stage_program(tmp_path, [1])
+    result = run_cli_in_pty(
+        [
+            "vertex",
+            "magazine",
+            "withdraw",
+            "--program",
+            str(manifest["program"]),
+            "--edition",
+            str(manifest["edition"]),
+            "--issue",
+            "1",
+            "--arev",
+            "1",
+            "--reason",
+            "Correction.",
+        ],
+        cwd=REPO_ROOT,
+        input_text="2\n",
+        env=_lane_env(tmp_path, program_root.parent),
+    )
+
+    assert result.returncode != 0
+    assert "Typed issue number did not match --issue." in result.output
 
 
 def test_status_action_reachability_allowlist_matches_manifest() -> None:

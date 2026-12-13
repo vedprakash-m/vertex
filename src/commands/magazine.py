@@ -485,6 +485,8 @@ def render_command(
         help="Write a styled preview without issuing scripts or intents.",
     ),
 ) -> None:
+    if check and preview:
+        raise typer.BadParameter("--check and --preview are mutually exclusive.")
     magazine_authoring.render_command(program, edition, issue, check)
 
 

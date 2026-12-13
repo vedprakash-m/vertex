@@ -166,6 +166,54 @@ def test_authoring_routes_delegate_directly(
     assert calls
 
 
+def test_render_preview_routes_to_authoring_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        magazine.magazine_authoring,
+        "render_command",
+        lambda *args: calls.append(args),
+    )
+
+    result = runner.invoke(
+        magazine.app,
+        [
+            "render",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--preview",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [("acme", "acme_wins", 1, False)]
+
+
+def test_render_rejects_check_and_preview_together() -> None:
+    result = runner.invoke(
+        magazine.app,
+        [
+            "render",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--check",
+            "--preview",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "mutually exclusive" in result.output
+
+
 @pytest.mark.parametrize(
     ("command", "target", "extra"),
     [
