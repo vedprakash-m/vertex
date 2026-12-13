@@ -843,6 +843,13 @@ def test_record_read_command_handles_console_download_and_intake(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[no-untyped-def]
+            value = NOW + timedelta(minutes=2)
+            return value if tz is not None else value.replace(tzinfo=None)
+
+    monkeypatch.setattr(reads, "datetime", FrozenDateTime)
     programs = _programs(tmp_path, intake=True)
     monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", programs)
     plan_path, _wrapper = write_read_program(
