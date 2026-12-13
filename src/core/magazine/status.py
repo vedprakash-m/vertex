@@ -285,30 +285,11 @@ def _new_intake_item_action(
     if not isinstance(list_id, str) or not list_id.strip():
         return None
     intake_root = program_root / "magazine" / "intake" / list_id.strip()
+    if placed and not any(item_id.startswith("itm-intake-") for item_id in placed):
+        return None
     for item_root in sorted(path for path in intake_root.glob("*") if path.is_dir()):
-        decision_path = item_root / "decision.yaml"
-        if not decision_path.is_file():
-            continue
-        decision = load_yaml_mapping(decision_path)
-        fingerprint = decision.get("decided_fingerprint")
-        if (
-            decision.get("decision") != "Accepted"
-            or not isinstance(fingerprint, str)
-        ):
-            continue
-        revision_path = item_root / f"{fingerprint}.yaml"
-        if not revision_path.is_file():
-            continue
-        revision = load_yaml_mapping(revision_path)
-        content = revision.get("content")
-        if (
-            revision.get("id") != item_root.name
-            or revision.get("content_sha256") != fingerprint
-            or not isinstance(content, Mapping)
-        ):
-            continue
-        kind = str(content.get("Kind", "")).strip().casefold()
-        if kind not in {"story", "practice", "update"}:
+        kind = _accepted_intake_kind(item_root)
+        if kind is None:
             continue
         item_id = f"itm-intake-{item_root.name}"
         item_path = (
@@ -318,6 +299,14 @@ def _new_intake_item_action(
             item_payload = load_yaml_mapping(item_path)
             revision = item_payload.get("revision")
             if item_id in placed:
+                missing = _missing_intake_item_action(
+                    program_root,
+                    edition_id,
+                    records,
+                    intake_root,
+                )
+                if missing is not None:
+                    return missing
                 lint_path = (
                     program_root
                     / "magazine"
@@ -367,16 +356,7 @@ def _new_intake_item_action(
                         ),
                         why="Render the linted issue for operator preview review.",
                     )
-                return lifecycle.LifecycleNext(
-                    actor="ved",
-                    kind="handoff",
-                    handoff={
-                        "type": "preview-review",
-                        "artifact": str(preview_path.with_name("preview.html")),
-                        "expect": "the operator's preview review decision",
-                    },
-                    why="Review the rendered preview before owner packets.",
-                )
+                continue
             if revision == 1:
                 return lifecycle.LifecycleNext(
                     actor="agent",
@@ -423,30 +403,97 @@ def _new_intake_item_action(
                     why=f"Place intake-derived item {item_id!r} in the issue.",
                 )
             continue
-        return lifecycle.LifecycleNext(
-            actor="agent",
-            kind="command",
-            argv=(
-                "vertex",
-                "magazine",
-                "item",
-                "new",
-                "--program",
-                records.program_id,
-                "--edition",
-                edition_id,
-                "--id",
-                item_id,
-                "--kind",
-                kind,
-                "--from-intake",
-                item_root.name,
-            ),
-            why=(
-                f"Create an authored item from accepted intake "
-                f"{item_root.name!r}."
-            ),
+        return _intake_item_new_action(
+            program_root,
+            edition_id,
+            records,
+            item_root,
+            kind,
         )
+    return None
+
+
+def _accepted_intake_kind(item_root: Path) -> str | None:
+    decision_path = item_root / "decision.yaml"
+    if not decision_path.is_file():
+        return None
+    decision = load_yaml_mapping(decision_path)
+    fingerprint = decision.get("decided_fingerprint")
+    if (
+        decision.get("decision") != "Accepted"
+        or not isinstance(fingerprint, str)
+    ):
+        return None
+    revision_path = item_root / f"{fingerprint}.yaml"
+    if not revision_path.is_file():
+        return None
+    revision = load_yaml_mapping(revision_path)
+    content = revision.get("content")
+    if (
+        revision.get("id") != item_root.name
+        or revision.get("content_sha256") != fingerprint
+        or not isinstance(content, Mapping)
+    ):
+        return None
+    kind = str(content.get("Kind", "")).strip().casefold()
+    return kind if kind in {"story", "practice", "update"} else None
+
+
+def _intake_item_new_action(
+    program_root: Path,
+    edition_id: str,
+    records: lifecycle_records.LoadedIssueRecords,
+    item_root: Path,
+    kind: str,
+) -> lifecycle.LifecycleNext:
+    item_id = f"itm-intake-{item_root.name}"
+    return lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex",
+            "magazine",
+            "item",
+            "new",
+            "--program",
+            records.program_id,
+            "--edition",
+            edition_id,
+            "--id",
+            item_id,
+            "--kind",
+            kind,
+            "--from-intake",
+            item_root.name,
+        ),
+        why=f"Create an authored item from accepted intake {item_root.name!r}.",
+    )
+
+
+def _missing_intake_item_action(
+    program_root: Path,
+    edition_id: str,
+    records: lifecycle_records.LoadedIssueRecords,
+    intake_root: Path,
+) -> lifecycle.LifecycleNext | None:
+    for item_root in sorted(path for path in intake_root.glob("*") if path.is_dir()):
+        kind = _accepted_intake_kind(item_root)
+        if kind is None:
+            continue
+        item_path = (
+            program_root
+            / "magazine"
+            / "items"
+            / f"itm-intake-{item_root.name}.yaml"
+        )
+        if not item_path.exists():
+            return _intake_item_new_action(
+                program_root,
+                edition_id,
+                records,
+                item_root,
+                kind,
+            )
     return None
 
 
