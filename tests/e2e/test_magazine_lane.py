@@ -1214,6 +1214,34 @@ def _assert_segment(
                 f"(owner {row['owner']})\n"
                 + "\n".join(result.output for result in action_results)
             )
+            if segment == "reads_writes" and row_number == 19:
+                receipts_path = (
+                    program_root
+                    / "magazine"
+                    / "editions"
+                    / edition
+                    / "issues"
+                    / f"issue_{issue:03d}"
+                    / "receipts.jsonl"
+                )
+                receipts = [
+                    json.loads(line)
+                    for line in receipts_path.read_text(encoding="utf-8").splitlines()
+                    if line
+                ]
+                draft = next(
+                    row
+                    for row in reversed(receipts)
+                    if row.get("kind") == "draft"
+                    and row.get("outcome") == "match"
+                )
+                check = next(
+                    row
+                    for row in reversed(receipts)
+                    if row.get("kind") == "check"
+                )
+                assert check["result"] == "match"
+                assert check["field_hashes"] == draft["field_hashes"]
             declared_handoffs.extend(
                 dict(handoff)
                 for result in action_results
