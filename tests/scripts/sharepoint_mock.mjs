@@ -72,6 +72,9 @@ export class SharePointMock {
 
   bodyFor(url) {
     const target = String(url);
+    if (this.unavailableSelectedFields(target).length) {
+      return {error: {code: "InvalidClientQueryException"}};
+    }
     if (target.includes("GetFileByServerRelativeUrl")) {
       return this.fixture("pin-by-url.json") || {ID: 7};
     }
@@ -121,6 +124,24 @@ export class SharePointMock {
     if (method !== "GET") this.writes.push({ method, url });
     const path = String(url);
     let body;
+    if (this.unavailableSelectedFields(path).length) {
+      return {
+        ok: false,
+        status: 400,
+        url,
+        clone: () => ({
+          json: async () => ({
+            error: {code: "InvalidClientQueryException"}
+          })
+        }),
+        json: async () => ({
+          error: {code: "InvalidClientQueryException"}
+        }),
+        text: async () => JSON.stringify({
+          error: {code: "InvalidClientQueryException"}
+        })
+      };
+    }
     const saveFields = new Set([
       "Title",
       "BannerImageUrl",
@@ -146,6 +167,7 @@ export class SharePointMock {
           text: async () => JSON.stringify({error: {code: "UnknownField"}})
         };
       }
+
       this.itemFields.set("saved", fields);
       body = fields;
     } else if (path.includes("/versions?")) {
@@ -202,7 +224,6 @@ export class SharePointMock {
         }]),
         OData__UIVersionString: "1.0",
         CheckoutUser: null,
-        ModerationStatus: 0,
         File: {Name: "Issue-7.aspx", CheckOutType: 2}
       };
     }
@@ -213,6 +234,15 @@ export class SharePointMock {
       json: async () => body,
       text: async () => JSON.stringify(body)
     };
+  }
+
+  unavailableSelectedFields(url) {
+    const match = String(url).match(/[?&]\$select=([^&]+)/i);
+    if (!match) return [];
+    const selected = new Set(
+      decodeURIComponent(match[1]).split(",").map(value => value.trim())
+    );
+    return ["ModerationStatus"].filter(field => selected.has(field));
   }
 
   createElement() {

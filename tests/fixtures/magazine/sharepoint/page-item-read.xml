@@ -10,7 +10,6 @@
       <d:CanvasContent1>&lt;div data-sp-canvascontrol=""&gt;&lt;p&gt;Synthetic page body.&lt;/p&gt;&lt;/div&gt;</d:CanvasContent1>
       <d:LayoutWebpartsContent>&lt;div data-sp-controldata="{&amp;amp;quot;webPartData&amp;amp;quot;:{&amp;amp;quot;properties&amp;amp;quot;:{&amp;amp;quot;title&amp;amp;quot;:&amp;amp;quot;Synthetic Newsletter&amp;amp;quot;,&amp;amp;quot;topicHeader&amp;amp;quot;:&amp;amp;quot;Synthetic topic&amp;amp;quot;,&amp;amp;quot;showTopicHeader&amp;amp;quot;:true,&amp;amp;quot;imageSource&amp;amp;quot;:&amp;amp;quot;https://acme.invalid/banner.png&amp;amp;quot;}}}"&gt;&lt;/div&gt;</d:LayoutWebpartsContent>
       <d:OData__UIVersionString>2.1</d:OData__UIVersionString>
-      <d:ModerationStatus m:type="Edm.Int32">0</d:ModerationStatus>
       <d:CheckoutUser>
         <d:Id m:type="Edm.Int32">101</d:Id>
         <d:Title>person_a</d:Title>
