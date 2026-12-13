@@ -146,7 +146,7 @@ def load_edition(
                     )
                 _validate_record(
                     summary,
-                    kind="read_summary",
+                    kind="intake_summary",
                     path=path,
                     issue=0,
                 )
@@ -694,6 +694,30 @@ def _validate_record(
         required = (
             "read_id", "observed_at", "views", "unique_viewers", "complete",
         )
+    elif kind == "intake_summary":
+        required = (
+            "read_id", "purpose", "observed_at", "list_id", "rows",
+        )
+        purpose = payload.get("purpose")
+        if purpose == "intake-index":
+            required += ("complete", "count", "signed_in")
+            signed_in = payload.get("signed_in")
+            if (
+                not isinstance(signed_in, Mapping)
+                or any(
+                    not isinstance(signed_in.get(name), str)
+                    or not signed_in[name].strip()
+                    for name in ("id", "login", "email")
+                )
+            ):
+                raise ValueError(
+                    "Intake index signed_in.id/login/email must be non-empty."
+                )
+        elif purpose != "intake-content":
+            raise ValueError("Invalid schema-v3 intake summary purpose.")
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise ValueError("Intake summary rows must be a list.")
     elif kind == "read_summary":
         required = (
             "read_id", "purpose", "pin_epoch", "observed_at", "runner",

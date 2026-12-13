@@ -428,10 +428,7 @@ def test_load_edition_round_trips_ain_writer_intake_receipts(
         "schema_version": "3.0",
         "read_id": "index-1",
         "purpose": "intake-index",
-        "pin_epoch": 0,
         "observed_at": "2026-12-12T10:00:00Z",
-        "runner": "agent",
-        "calls": [],
         "list_id": list_id,
         "complete": True,
         "count": 1,
@@ -444,18 +441,13 @@ def test_load_edition_round_trips_ain_writer_intake_receipts(
                 "content_sha256": fingerprint,
             }
         ],
-        "summary_digest": SHA,
     }
     content = {
         "schema_version": "3.0",
         "read_id": "content-1",
         "purpose": "intake-content",
-        "pin_epoch": 0,
         "observed_at": "2026-12-12T10:00:00Z",
-        "runner": "agent",
-        "calls": [],
         "list_id": list_id,
-        "signed_in": signed_in,
         "rows": [
             {
                 "id": "1",
@@ -467,7 +459,6 @@ def test_load_edition_round_trips_ain_writer_intake_receipts(
                 "issue": "",
             }
         ],
-        "summary_digest": SHA,
     }
     import_intake_read(intake_root, index)
     import_intake_read(intake_root, content)
@@ -542,6 +533,7 @@ def test_load_edition_round_trips_ain_writer_intake_receipts(
         "index-1",
         "content-1",
     }
+    assert all("pin_epoch" not in row for row in records.reads)
     assert records.decisions[0]["item_id"] == "1"
     assert evaluate_edition(records, _config(), NOW).next is None
 
