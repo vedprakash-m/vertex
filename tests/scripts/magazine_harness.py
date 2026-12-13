@@ -623,6 +623,7 @@ def _seed_sent_issue(
         download_bytes=b'{"seed":true}\n',
         expected_render_digest=render_digest,
         expected_field_hashes=hashes,
+        now=observed_at,
     )
 
     def seed_read(
