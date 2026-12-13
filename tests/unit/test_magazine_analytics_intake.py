@@ -1296,6 +1296,73 @@ def test_trend_command_requires_recorded_metrics(
         magazine_intake.trend_command("acme", "acme_wins", 2)
 
 
+def test_trend_command_derives_binding_from_archived_issue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intake_root, _ = _program_context(tmp_path, monkeypatch)
+    program_root = intake_root.parents[2]
+    edition_root = program_root / "magazine" / "editions" / "acme_wins"
+    issue_root = edition_root / "issues" / "issue_002"
+    issue_root.mkdir(parents=True)
+    (issue_root / "plan.yaml").write_text(
+        yaml.safe_dump({
+            "schema_version": "1.0",
+            "edition_id": "acme_wins",
+            "issue": 2,
+        }),
+        encoding="utf-8",
+    )
+    summary = _summary()
+    summary_path = issue_root / "browser" / "read-metrics" / "summary.json"
+    summary_path.parent.mkdir(parents=True)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    (issue_root / "metrics.jsonl").write_text(
+        json.dumps({
+            "schema_version": "3.0",
+            "read_id": summary["read_id"],
+            "observed_at": summary["observed_at"],
+            "lifetime": "lifetime",
+            "views": 99,
+            "unique_viewers": 12,
+            "complete": True,
+        }) + "\n",
+        encoding="utf-8",
+    )
+    (issue_root / "receipts.jsonl").write_text(
+        json.dumps({
+            "schema_version": "3.0",
+            "record_type": "send_attempt",
+            "status": "sent",
+            "issue": 2,
+        }) + "\n",
+        encoding="utf-8",
+    )
+    revision_root = (
+        program_root
+        / "magazine"
+        / "archive"
+        / "acme_wins"
+        / "issue_002"
+        / "arev_1"
+    )
+    revision_root.mkdir(parents=True)
+    (revision_root / "manifest.json").write_text(
+        json.dumps({
+            "schema_version": "3.0",
+            "archive_digest": "0" * 64,
+            "program_id": "acme",
+            "binding": {"page_pin": {"identity": PAGE}},
+            "publisher_approval": {"asserted_at": ANCHOR.isoformat()},
+        }),
+        encoding="utf-8",
+    )
+    magazine_intake.trend_command("acme", "acme_wins", 2)
+
+    assert "| 2 |" in (edition_root / "engagement.md").read_text(encoding="utf-8")
+    assert (issue_root / "metric_anchor.json").is_file()
+
+
 def test_intake_command_proposes_and_generates_human_status_script(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

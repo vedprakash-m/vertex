@@ -100,6 +100,13 @@ def issue_status(
         resolved_now,
     )
     issue_next = _with_list_intake(evaluated.next, list_intake=list_intake)
+    if issue_next is None:
+        issue_next = _trend_action(
+            program_root,
+            edition,
+            loaded_records,
+            evaluated.position,
+        )
     intake_item_next = _new_intake_item_action(
         program_root,
         edition_id,
@@ -183,6 +190,41 @@ def _actor_rank(actor: str) -> int:
     return 0 if actor == "agent" else 1
 
 
+def _trend_action(
+    program_root: Path,
+    edition: object,
+    records: lifecycle_records.LoadedIssueRecords,
+    position: Mapping[str, object],
+) -> lifecycle.LifecycleNext | None:
+    if position.get("release") != "measured":
+        return None
+    edition_id = str(getattr(edition, "edition_id", ""))
+    if (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "engagement.md"
+    ).is_file():
+        return None
+    return lifecycle.LifecycleNext(
+        actor="agent",
+        kind="command",
+        argv=(
+            "vertex",
+            "magazine",
+            "trend",
+            "--program",
+            records.program_id,
+            "--edition",
+            edition_id,
+            "--issue",
+            str(records.issue),
+        ),
+        why="Record the configured engagement trend after metrics.",
+    )
+
+
 def _read_progress_action(
     program_root: Path,
     edition: object,
@@ -213,10 +255,10 @@ def _read_progress_action(
         / "browser"
     )
     issue_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
-    if not any(plan.purpose == purpose for plan in issue_plans):
-        return None
     program_id = str(getattr(edition, "program_id", ""))
     if list_intake and purpose != "metrics":
+        if not any(plan.purpose == purpose for plan in issue_plans):
+            return None
         intake_plans = _pending_read_plans(
             (edition_root / "intake").glob(
                 "*/reads/*/plan.json"
@@ -239,7 +281,24 @@ def _read_progress_action(
                 why="Refresh the intake index before recording the page read.",
             )
         read_id = pending_intake.read_id
+    elif purpose == "metrics":
+        completed = next(
+            (
+                plan
+                for plan in _read_plans(issue_root.glob("*/plan.json"))
+                if (
+                    plan.purpose == purpose
+                    and (issue_root / plan.read_id / "summary.json").is_file()
+                )
+            ),
+            None,
+        )
+        if completed is None:
+            return None
+        read_id = completed.read_id
     else:
+        if not any(plan.purpose == purpose for plan in issue_plans):
+            return None
         read_id = next(
             plan.read_id for plan in issue_plans
             if plan.purpose == purpose
@@ -264,6 +323,8 @@ def _new_intake_item_action(
 ) -> lifecycle.LifecycleNext | None:
     plan = _record_plan(records)
     if plan.get("intake") != "list":
+        return None
+    if records.releases:
         return None
     placed = {
         item_id
@@ -537,9 +598,17 @@ def _with_list_intake(
 
 def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
     return tuple(
-        load_read_plan(path)
+        plan
         for path in paths
         if not (path.parent / "summary.json").exists()
+        for plan in (load_read_plan(path),)
+    )
+
+
+def _read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
+    return tuple(
+        load_read_plan(path)
+        for path in paths
     )
 
 

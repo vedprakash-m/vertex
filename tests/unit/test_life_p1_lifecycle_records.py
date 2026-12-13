@@ -462,6 +462,11 @@ def test_load_edition_round_trips_ain_writer_intake_receipts(
     }
     import_intake_read(intake_root, index)
     import_intake_read(intake_root, content)
+    content_read = (
+        intake_root / "reads" / "content-1" / "summary.json"
+    )
+    content_read.parent.mkdir(parents=True)
+    content_read.write_text(json.dumps(content), encoding="utf-8")
     status_rows = decide_intake_rows(
         intake_root,
         (
@@ -570,7 +575,7 @@ def test_load_edition_refuses_incomplete_read_shape(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="read purpose"):
+    with pytest.raises(ValueError, match="intake summary purpose"):
         load_edition(root, "wins")
 
 
@@ -667,6 +672,47 @@ def test_load_issue_reads_withdrawn_release_and_page_summary(
 
     assert records.reads == (page,)
     assert records.releases[0]["state"] == "withdrawn"
+
+
+def test_load_issue_accepts_metrics_summary_without_signed_in(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "acme"
+    read_root = (
+        root
+        / "magazine"
+        / "editions"
+        / "wins"
+        / "issues"
+        / "issue_001"
+        / "browser"
+        / "read-metrics"
+    )
+    read_root.mkdir(parents=True)
+    (read_root / "summary.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "read_id": "read-metrics",
+                "purpose": "metrics",
+                "pin_epoch": 1,
+                "observed_at": "2026-12-12T10:00:00Z",
+                "runner": "agent",
+                "calls": [],
+                "page": {},
+                "lifetime": None,
+                "daily": None,
+                "window_aggregates": None,
+                "summary_digest": SHA,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    records = load_issue(root, "wins", 1)
+
+    assert records.reads[0]["purpose"] == "metrics"
+    assert "signed_in" not in records.reads[0]
 
 
 @pytest.mark.parametrize(
@@ -2940,7 +2986,14 @@ def test_issue_status_prefers_agent_issue_action_to_ved_intake(
         now=NOW,
     )
 
-    assert result.lifecycle_next is issue_next
+    assert result.lifecycle_next == magazine_lifecycle.lifecycle.LifecycleNext(
+        actor=issue_next.actor,
+        kind=issue_next.kind,
+        argv=(*issue_next.argv, "--intake", "list"),
+        inputs=issue_next.inputs,
+        handoff=issue_next.handoff,
+        why=issue_next.why,
+    )
 
 
 @pytest.mark.parametrize("include_intake_plan", (False, True))
@@ -3067,6 +3120,7 @@ def test_issue_status_records_outstanding_metrics_read_plan(
         "target": {},
     }
     (read_root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    (read_root / "summary.json").write_text("{}", encoding="utf-8")
     action = magazine_lifecycle.lifecycle.LifecycleNext(
         actor="agent",
         kind="command",
@@ -3091,6 +3145,53 @@ def test_issue_status_records_outstanding_metrics_read_plan(
     assert progress is not None
     assert progress.argv[2] == "record"
     assert progress.argv[-1] == "read-metrics"
+
+
+def test_issue_status_does_not_reopen_intake_authoring_after_release(
+    tmp_path: Path,
+) -> None:
+    action = magazine_status._new_intake_item_action(
+        tmp_path,
+        "wins",
+        IssueRecords(
+            issue=1,
+            plan={"intake": "list"},
+            releases=(_release(),),
+        ),
+    )
+
+    assert action is None
+
+
+def test_status_routes_measured_issue_to_missing_engagement_trend(
+    tmp_path: Path,
+) -> None:
+    edition_root = tmp_path / "magazine" / "editions" / "wins"
+    edition_root.mkdir(parents=True)
+    action = magazine_status._trend_action(
+        tmp_path,
+        SimpleNamespace(program_id="acme", edition_id="wins"),
+        IssueRecords(
+            program_id="acme",
+            edition_id="wins",
+            issue=1,
+        ),
+        {"release": "measured"},
+    )
+
+    assert action is not None
+    assert action.argv[2] == "trend"
+    (edition_root / "engagement.md").write_text("# trend\n", encoding="utf-8")
+    assert magazine_status._trend_action(
+        tmp_path,
+        SimpleNamespace(program_id="acme", edition_id="wins"),
+        IssueRecords(
+            program_id="acme",
+            edition_id="wins",
+            issue=1,
+        ),
+        {"release": "measured"},
+    ) is None
 
 
 @pytest.mark.parametrize(

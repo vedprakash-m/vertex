@@ -156,7 +156,7 @@ def load_edition(
             _validate_record(payload, kind="decision", path=path, issue=0)
             decisions.append({**payload, "item_id": path.parent.name})
         for path in sorted(intake_root.glob("*/reads/*/summary.json")):
-            summary = _json(path, issue=0, kind="read_summary")
+            summary = _json(path, issue=0, kind="intake_summary")
             if not any(
                 row.get("read_id") == summary.get("read_id")
                 for row in reads
@@ -749,18 +749,19 @@ def _validate_record(
         if purpose not in purpose_fields:
             raise ValueError("Invalid schema-v3 read purpose.")
         required += purpose_fields[str(purpose)]
-        signed_in = payload.get("signed_in")
-        if (
-            not isinstance(signed_in, Mapping)
-            or any(
-                not isinstance(signed_in.get(name), str)
-                or not signed_in[name].strip()
-                for name in ("id", "login", "email")
-            )
-        ):
-            raise ValueError(
-                "Read summary signed_in.id/login/email must be non-empty."
-            )
+        if purpose in {"pin", "check", "publish"}:
+            signed_in = payload.get("signed_in")
+            if (
+                not isinstance(signed_in, Mapping)
+                or any(
+                    not isinstance(signed_in.get(name), str)
+                    or not signed_in[name].strip()
+                    for name in ("id", "login", "email")
+                )
+            ):
+                raise ValueError(
+                    "Read summary signed_in.id/login/email must be non-empty."
+                )
     elif kind == "decision":
         required = (
             "decision", "reasoning", "note", "decided_fingerprint",

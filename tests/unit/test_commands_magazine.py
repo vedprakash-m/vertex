@@ -43,6 +43,7 @@ def test_magazine_help_lists_v3_workflow_commands() -> None:
         "withdraw",
         "feedback",
         "read",
+        "trend",
     } <= set(result.stdout.split())
 
 

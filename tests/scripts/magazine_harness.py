@@ -1115,6 +1115,41 @@ def _write_read_summary(output: str) -> None:
         raise AssertionError("read action did not issue a plan path")
     plan_path = Path(plan_path_text)
     plan = load_read_plan(plan_path)
+    if plan.purpose == "metrics":
+        observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+        payload = {
+            "schema_version": "3.0",
+            "read_id": plan.read_id,
+            "purpose": plan.purpose,
+            "pin_epoch": plan.pin_epoch,
+            "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+            "runner": plan.runner,
+            "calls": [],
+            "page": dict(plan.target),
+            "lifetime": {
+                "views": 1,
+                "unique_viewers": 1,
+                "complete": True,
+            },
+            "daily": [],
+            "window_aggregates": {
+                "7": {
+                    "views": 1,
+                    "unique_viewers": 1,
+                    "complete": True,
+                },
+                "30": None,
+            },
+        }
+        payload["summary_digest"] = hashlib.sha256(
+            _canonical_json(payload)
+        ).hexdigest()
+        load_read_summary(plan, payload, now=observed_at)
+        (plan_path.parent / "summary.json").write_text(
+            json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+        return
     if plan.purpose != "intake-index":
         return
     fixture_root = (

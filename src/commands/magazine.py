@@ -405,6 +405,15 @@ def read_command(
     )
 
 
+@app.command("trend")
+def trend_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+) -> None:
+    magazine_intake.trend_command(program, edition, issue)
+
+
 @app.command("qa")
 def qa_command(
     program: str = typer.Option(..., "--program"),
