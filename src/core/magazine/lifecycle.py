@@ -792,7 +792,7 @@ def _next_issue_action(
             actor="agent", kind="command",
             argv=_issue_command(
                 records, config, ("plan", "new"),
-                ("--issue-date", "<date>"),
+                ("--date", "<date>"),
             ),
             inputs={
                 "date": (

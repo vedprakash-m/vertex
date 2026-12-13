@@ -34,7 +34,11 @@ class DraftVisibilityApproval:
 
 
 def append_approval(path: Path, approval: DraftVisibilityApproval) -> bool:
-    record = _to_jsonable(approval)
+    record = {
+        **_to_jsonable(approval),
+        "schema_version": "3.0",
+        "record_type": "draft_visibility",
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(path), mode="a+", timeout=5, encoding="utf-8") as handle:
         handle.seek(0)

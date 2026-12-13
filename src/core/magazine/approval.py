@@ -12,6 +12,7 @@ from src.core.ado_client import ADOClient
 from src.core.config_loader import load_program_editorial_rules
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.ledger.source_refs import ADOWorkItemRef, OperatorAssertionRef
+from src.core.magazine import records as lifecycle_records
 from src.core.magazine.approvals import (
     OwnerApproval,
     append_owner_approval,
@@ -84,7 +85,6 @@ from src.core.magazine.replies import (
 )
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
-from src.core.jsonl_utils import parse_jsonl_line
 from src.core.people_directory_schema import load_people_directory
 from src.core.people_namespace_bridge import normalize_email_for_lookup
 from src.core.workspace_lease import acquire_lease, release_lease
@@ -360,7 +360,7 @@ def approve_release(
         )
         if not edition.sharepoint.drafts_visible_to_readers:
             _confirm_audience(prompt, audience)
-        qa = _latest_qa(issue_root)
+        qa = _latest_qa(program_root, edition_id, issue)
         if qa is not None:
             codes = qa.get("codes")
             rendered_codes = (
@@ -1206,22 +1206,12 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _latest_qa(issue_root: Path) -> dict[str, object] | None:
-    path = issue_root / "qa.jsonl"
-    if not path.is_file():
-        return None
-    rows: list[dict[str, object]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = parse_jsonl_line(line)
-        if (
-            not isinstance(row, dict)
-            or row.get("schema_version") != "3.0"
-            or row.get("record_type") != "qa"
-        ):
-            raise ValueError("QA records require schema_version 3.0.")
-        rows.append(row)
+def _latest_qa(
+    program_root: Path,
+    edition_id: str,
+    issue: int,
+) -> Mapping[str, object] | None:
+    rows = lifecycle_records.load_issue(program_root, edition_id, issue).qa
     return rows[-1] if rows else None
 
 
