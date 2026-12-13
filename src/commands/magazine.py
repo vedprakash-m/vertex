@@ -4,7 +4,7 @@ from datetime import date
 import json
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Literal, Mapping, cast
 from uuid import uuid4
 
 import click
@@ -36,7 +36,7 @@ class MagazineGroup(TyperGroup):
         self,
         ctx: click.Context,
         args: list[str],
-    ) -> tuple[str | None, click.Command, list[str]]:
+    ) -> tuple[str | None, click.Command | None, list[str]]:
         messages = {
             "attest": (
                 "REMOVED: replies are recorded with replies add and confirmed "
@@ -420,7 +420,7 @@ def qa_command(
         issue,
         result,
         ",".join(code),
-        note,
+        cast(str, note),
     )
 
 
@@ -454,7 +454,13 @@ def approve_command(
         is_tty=_process_is_tty,
         prompt=typer.prompt,
     )
-    typer.echo(json.dumps(dict(result), default=str, sort_keys=True))
+    typer.echo(
+        json.dumps(
+            dict(cast(Mapping[str, object], result)),
+            default=str,
+            sort_keys=True,
+        )
+    )
 
 
 @app.command("send")
