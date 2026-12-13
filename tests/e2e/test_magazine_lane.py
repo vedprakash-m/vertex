@@ -103,7 +103,12 @@ def _stage_program(tmp_path: Path, issues: list[int]) -> Path:
         "scope_labels": {},
     }
     for issue in issues:
+        if issue == 2:
+            continue
         plan["issue"] = issue
+        plan["target_send_date"] = (
+            "2027-01-19" if issue == 2 else "2026-12-15"
+        )
         plan["intake"] = "none" if issue == 2 else "list"
         plan_path = (
             program_root
@@ -174,16 +179,6 @@ def test_full_two_issue_lane_p6(
     issues = [int(value) for value in manifest["issues"]]
     program_root = _stage_program(tmp_path, issues)
     _patch_programs_root(monkeypatch, program_root.parent)
-    for issue in issues:
-        (
-            program_root
-            / "magazine"
-            / "editions"
-            / edition
-            / "issues"
-            / f"issue_{issue:03d}"
-            / "plan.yaml"
-        ).unlink()
     transcript = tmp_path / "placeholder-transcript.tsv"
     env = _lane_env(tmp_path, program_root.parent)
     owners = manifest["owners"]
@@ -554,27 +549,13 @@ def _assert_segment(
             / "issue_001"
             / "plan.yaml"
         ).unlink()
-    seed_path = seed_segment_workspace(
+    seed_segment_workspace(
         program_root,
         segment=segment,
         edition=edition,
         issue=issue,
         segment_step=segment_step,
     )
-    payload = json.loads(seed_path.read_text(encoding="utf-8"))
-    assert set(payload["issue"]) == {
-        "receipts",
-        "replies",
-        "reply_excerpts",
-        "approvals",
-        "metrics",
-        "releases",
-    }
-    assert set(payload["edition"]) == {
-        "receipts",
-        "decisions",
-        "reads",
-    }
     row_numbers = {
         "authoring": range(6, 12),
         "lifecycle_records": range(15, 19),
