@@ -339,6 +339,28 @@ def _new_intake_item_action(
                         ),
                         why="Run authoring lint before issuing owner packets.",
                     )
+                preview_path = (
+                    lint_path.parent.parent
+                    / "render"
+                    / "preview.meta.json"
+                )
+                if not preview_path.is_file():
+                    return lifecycle.LifecycleNext(
+                        actor="agent",
+                        kind="command",
+                        argv=(
+                            "vertex",
+                            "magazine",
+                            "render",
+                            "--program",
+                            records.program_id,
+                            "--edition",
+                            edition_id,
+                            "--issue",
+                            str(records.issue),
+                        ),
+                        why="Render the linted issue for operator preview review.",
+                    )
                 continue
             if revision == 1:
                 return lifecycle.LifecycleNext(

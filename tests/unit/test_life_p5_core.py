@@ -290,6 +290,28 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
 
     assert lint is not None
     assert lint.argv[2:4] == ("lint", "--program")
+    lint_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "lint"
+        / "proposals.yaml"
+    )
+    lint_path.parent.mkdir(parents=True)
+    lint_path.write_text("schema_version: '1.0'\nproposals: []\n", encoding="utf-8")
+
+    render = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+
+    assert render is not None
+    assert render.argv[2:4] == ("render", "--program")
+    assert render.argv[-2:] == ("--issue", "1")
 
 
 def test_status_handler_renders_production_ved_action_card(
