@@ -19,9 +19,27 @@ if os.environ.get("VERTEX_MAGAZINE_TEST_HARNESS") == "1":
             handle.write(json.dumps(row, sort_keys=True) + "\n")
 
     class RecordedADOClient:
-        def __init__(self, *, organization: str, project: str) -> None:
+        def __init__(
+            self,
+            organization: str,
+            project: str,
+            **_kwargs: object,
+        ) -> None:
             self.organization = organization
             self.project = project
+
+        def get_work_items(
+            self,
+            ids: list[int],
+            **_kwargs: object,
+        ) -> list[dict[str, int]]:
+            _record(
+                "get_work_items",
+                organization=self.organization,
+                project=self.project,
+                ids=list(ids),
+            )
+            return [{"id": item_id, "rev": 1} for item_id in ids]
 
         def __getattr__(self, operation: str):
             def blocked(*args, **kwargs):

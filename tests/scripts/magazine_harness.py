@@ -38,7 +38,7 @@ LIFECYCLE_INPUT_FIXTURES = {
         "SitePages/synthetic-newsletter.aspx"
     ),
     "result": "pass",
-    "code": "lane-seed",
+    "code": "none",
     "note": "Synthetic lane seed.",
     "intent_id": "intake-status-seed",
 }
@@ -384,7 +384,11 @@ def status_action_signature(action: Mapping[str, object]) -> str:
         handoff = action.get("handoff")
         if not isinstance(handoff, Mapping):
             raise AssertionError("handoff action payload is missing")
-        return f"handoff:{handoff.get('type', 'unknown')}"
+        handoff_type = str(handoff.get("type", "unknown"))
+        artifact = str(handoff.get("artifact") or "")
+        if handoff_type == "run_script" and artifact.startswith("scripts/save-"):
+            return "handoff:save-script"
+        return f"handoff:{handoff_type}"
     argv = action.get("argv")
     if not isinstance(argv, list):
         raise AssertionError("status command action argv is missing")
@@ -772,10 +776,11 @@ def _seed_pinned_issue(
 
     edition_root = program_root / "magazine" / "editions" / edition
     observed_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
-    hashes = {
-        "canvas": "a" * 64,
-        "layout": "b" * 64,
-    }
+    hashes = _seeded_render_hashes(
+        program_root,
+        edition=edition,
+        issue=issue,
+    )
     page = {
         "site": "https://program-b.invalid/teams",
         "list_id": "program-b-list",
@@ -853,10 +858,11 @@ def _seed_sent_issue(
     issue_root = edition_root / "issues" / f"issue_{issue:03d}"
     receipts_path = issue_root / "receipts.jsonl"
     pinned_at = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
-    hashes = {
-        "canvas": "a" * 64,
-        "layout": "b" * 64,
-    }
+    hashes = _seeded_render_hashes(
+        program_root,
+        edition=edition,
+        issue=issue,
+    )
     render_digest = "d" * 64
     intent = {
         "intent_id": "intent-seed-save",
@@ -978,6 +984,7 @@ def _seed_sent_issue(
                     )
                 ),
                 draft_observation_id="read-seed-draft",
+                pin_epoch=1,
                 page_version="2.0",
                 audience_id=config.audiences[0].id,
                 approval_id="approval-seed",
@@ -1036,6 +1043,39 @@ def _seed_sent_issue(
         )
 
 
+def _seeded_render_hashes(
+    program_root: Path,
+    *,
+    edition: str,
+    issue: int,
+) -> dict[str, str]:
+    from src.commands.magazine_reads import _field_text
+    from src.core.magazine.bundle import _sharepoint_payload
+    from src.core.magazine.renderer import render_issue
+    from src.core.magazine.store import load_edition, load_plan, resolve_issue
+
+    resolved = resolve_issue(
+        program_root,
+        load_edition(program_root, edition),
+        load_plan(program_root, edition, issue),
+    )
+    artifacts = render_issue(resolved, (), "1.0.0")
+    payload = json.loads(artifacts.payload_json)
+    sharepoint = _sharepoint_payload(payload)
+    values = {
+        "title": sharepoint.get("Title"),
+        "topic": sharepoint.get("TopicHeader"),
+        "banner": sharepoint.get("BannerImageUrl"),
+        "description": sharepoint.get("Description"),
+        "canvas": sharepoint.get("CanvasContent1"),
+        "layout": sharepoint.get("LayoutWebpartsContent"),
+    }
+    return {
+        key: hashlib.sha256(_field_text(value)).hexdigest()
+        for key, value in values.items()
+    }
+
+
 def execute_next_action(
     action: Mapping[str, object],
     *,
@@ -1063,6 +1103,7 @@ def execute_next_action(
     if kind == "handoff":
         result = _execute_handoff_action(
             action,
+            issue=issue,
             cwd=cwd,
             transcript=transcript,
             env=env,
@@ -1125,6 +1166,9 @@ def execute_next_action(
         result = run_cli_in_pty(
             resolved_argv,
             cwd=cwd,
+            input_text=_approval_input(
+                status_action_signature(action),
+            ),
             env=env,
         )
     else:
@@ -1298,6 +1342,7 @@ def _write_pin_receipt(output: str) -> None:
 def _execute_handoff_action(
     action: Mapping[str, object],
     *,
+    issue: int,
     cwd: Path,
     transcript: Path,
     env: Mapping[str, str] | None = None,
@@ -1312,6 +1357,17 @@ def _execute_handoff_action(
         return _simulate_outlook_handoff(action, transcript=transcript)
     if handoff_type == "reply_search":
         return _simulate_reply_search_handoff(action, transcript=transcript)
+    artifact = handoff.get("artifact")
+    if (
+        handoff_type == "run_script"
+        and isinstance(artifact, str)
+        and artifact.startswith("scripts/save-")
+    ):
+        return _simulate_save_script_handoff(
+            action,
+            issue=issue,
+            env=env or {},
+        )
     script = handoff.get("script")
     runner_path = (
         Path(__file__).resolve().parent / "magazine_node_runner.mjs"
@@ -1343,6 +1399,202 @@ def _execute_handoff_action(
         completed.returncode,
         completed.stdout + completed.stderr,
     )
+
+
+def _simulate_save_script_handoff(
+    action: Mapping[str, object],
+    *,
+    issue: int,
+    env: Mapping[str, str],
+) -> PtyResult:
+    from src.commands.magazine_reads import _expected_save_fields
+
+    handoff = action.get("handoff")
+    assert isinstance(handoff, Mapping)
+    artifact = handoff.get("artifact")
+    expected_download = handoff.get("expect")
+    if not isinstance(artifact, str) or not isinstance(expected_download, str):
+        raise TypeError("save handoff is missing its issued artifact or result")
+    intent_id = Path(artifact).stem.removeprefix("save-")
+    candidates = []
+    programs_root_text = env.get("VERTEX_PROGRAMS_ROOT")
+    if programs_root_text:
+        programs_root = Path(programs_root_text).resolve()
+        candidates = list(
+            programs_root.glob(
+                f"*/magazine/editions/*/issues/issue_{issue:03d}/"
+                "render/bundle/save.js"
+            )
+        )
+    matching = []
+    for script in candidates:
+        source = script.read_text(encoding="utf-8")
+        parsed = _save_script_value(source, "INTENT")
+        if isinstance(parsed, dict) and parsed.get("intent_id") == intent_id:
+            matching.append((script, source))
+    if len(matching) != 1:
+        raise AssertionError(
+            f"save handoff {artifact!r} did not resolve to one issued script"
+        )
+    script, source = matching[0]
+    pin = _save_script_value(source, "PIN")
+    expected_version = _save_script_value(source, "EXPECTED_VERSION")
+    render_digest = _save_script_value(source, "RENDER_DIGEST")
+    payload = _save_script_value(source, "PAYLOAD")
+    intent = _save_script_value(source, "INTENT")
+    if (
+        not isinstance(pin, dict)
+        or not isinstance(expected_version, str)
+        or not isinstance(render_digest, str)
+        or not isinstance(payload, dict)
+        or not isinstance(intent, dict)
+    ):
+        raise TypeError("issued save script is missing bound constants")
+    issue_root = script.parent.parent.parent
+    revisions = tuple((issue_root / "render").glob("rev_*"))
+    if not revisions:
+        revision = issue_root / "render" / "rev_1"
+        revision.mkdir(parents=True, exist_ok=True)
+        (revision / "manifest.json").write_text(
+            json.dumps({"render_digest": render_digest}),
+            encoding="utf-8",
+        )
+        (revision / "payload.json").write_text(
+            json.dumps(payload),
+            encoding="utf-8",
+        )
+    expected_render, field_hashes = _expected_save_fields(issue_root)
+    if expected_render != render_digest:
+        raise AssertionError("issued save script render digest is stale")
+    downloads_text = env.get("VERTEX_MAGAZINE_DOWNLOADS_DIR")
+    if not downloads_text:
+        raise AssertionError("save handoff requires a simulated Downloads directory")
+    downloads = Path(downloads_text).resolve()
+    downloads.mkdir(parents=True, exist_ok=True)
+    if Path(expected_download).name != expected_download:
+        raise AssertionError("save handoff download name is unsafe")
+    version = _next_page_version(expected_version)
+    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": intent_id,
+        "pin_epoch": intent.get("pin_epoch"),
+        "outcome": "saved",
+        "step": "done",
+        "provider_error_code": None,
+        "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "page": {**pin, "item_id": str(pin.get("item_id", ""))},
+        "version": version,
+        "has_newer_draft": False,
+        "publication": {
+            "published_version": None,
+            "latest_published_version": None,
+            "published_at": None,
+            "approved": True,
+        },
+        "checkout_user_id": str(intent.get("pinned_user_id", "")),
+        "field_hashes": field_hashes,
+        "payload_fingerprint": intent.get("payload_fingerprint"),
+        "layout_fingerprint": field_hashes["layout"],
+        "render_digest": render_digest,
+        "version_changed": True,
+    }
+    download = downloads / expected_download
+    download.write_text(
+        json.dumps(observation, sort_keys=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    program_id = issue_root.parents[4].name
+    edition_id = issue_root.parents[1].name
+    command = {
+        "actor": "agent",
+        "kind": "command",
+        "argv": [
+            "vertex",
+            "magazine",
+            "record",
+            "--program",
+            program_id,
+            "--edition",
+            edition_id,
+            "--issue",
+            str(issue),
+            "--draft",
+            "--intent",
+            intent_id,
+            "--file",
+            str(download),
+        ],
+        "inputs": {},
+        "handoff": None,
+        "why": "Record the save download emitted by the executed script.",
+    }
+    output = json.dumps(
+        {
+            "provisional": True,
+            "requests": [],
+            "writes": [
+                {
+                    "method": "SAVE",
+                    "artifact": str(script),
+                }
+            ],
+            "downloads": [download.name],
+            "applied": {"action": "save", "provisional": True},
+        },
+        sort_keys=True,
+    )
+    return PtyResult(0, output, commands=(command,))
+
+
+def _save_script_value(source: str, name: str) -> object:
+    match = re.search(
+        rf"^const {re.escape(name)} = (.*);$",
+        source,
+        flags=re.MULTILINE,
+    )
+    if match is None:
+        raise AssertionError(f"issued save script is missing const {name}")
+    try:
+        return json.loads(match.group(1))
+    except json.JSONDecodeError as error:
+        raise AssertionError(
+            f"issued save script const {name} is not valid JSON"
+        ) from error
+
+
+def _next_page_version(value: str) -> str:
+    components = value.split(".")
+    try:
+        numeric = [int(component) for component in components]
+    except ValueError as error:
+        raise AssertionError(f"save page version {value!r} is invalid") from error
+    if not numeric:
+        raise AssertionError("save page version is empty")
+    numeric[-1] += 1
+    return ".".join(str(component) for component in numeric)
+
+
+def _approval_input(signature: str) -> str:
+    if signature == "approve:save":
+        return (
+            "none\n"
+            "yes\n"
+            "1\n"
+            "A draft on this page is visible only to its editors.\n"
+            "yes\n"
+            "yes\n"
+        )
+    if signature == "approve:release":
+        return (
+            "readers\n"
+            "1\n"
+            "yes\n"
+            "yes\n"
+            "yes\n"
+        )
+    return ""
 
 
 def _materialize_intake_decisions(handoff: Mapping[str, object]) -> None:
@@ -1567,12 +1819,22 @@ def _run_windows_pty(
 
     process = PtyProcess.spawn(command, cwd=str(cwd), env=dict(env))
     output: list[str] = []
-    if input_text:
-        process.write(input_text)
+    input_sent = False
     deadline = time.monotonic() + 90
     while process.isalive():
         try:
-            output.append(process.read())
+            chunk = process.read()
+            output.append(chunk)
+            if (
+                input_text
+                and not input_sent
+                and (
+                    "Reject reply row numbers" in chunk
+                    or "Type audience ID to release" in chunk
+                )
+            ):
+                process.write(input_text.replace("\n", "\r"))
+                input_sent = True
         except EOFError:
             break
         if time.monotonic() >= deadline:

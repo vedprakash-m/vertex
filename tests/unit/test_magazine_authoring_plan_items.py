@@ -347,7 +347,7 @@ def test_qa_records_v3_issue_codes_after_verified_draft(
         / "acme_wins"
         / "issues"
         / "issue_001"
-        / "qa.jsonl"
+        / "receipts.jsonl"
     )
     record = json.loads(path.read_text(encoding="utf-8"))
     assert record["schema_version"] == "3.0"

@@ -82,6 +82,7 @@ def _request() -> ConfirmReleaseRequest:
                 "file_name": "Example.aspx",
             },
             draft_observation_id="draft-1",
+            pin_epoch=1,
             page_version="7.0",
             audience_id="storage-engineers",
             approval_id="publish-1",
@@ -192,6 +193,7 @@ def test_confirm_records_archived_ado_revisions_once(tmp_path: Path) -> None:
         (confirmation.revision.path / "manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["schema_version"] == "3.0"
+    assert manifest["binding"]["pin_epoch"] == 1
 
     assert manifest["ado_revisions"] == [
         {

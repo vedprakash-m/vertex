@@ -454,7 +454,7 @@ def qa_command(
         "codes": list(codes),
         "note": note.strip(),
     }
-    qa_path = issue_root / "qa.jsonl"
+    qa_path = issue_root / "receipts.jsonl"
     lease = acquire_lease(
         program,
         f"magazine-qa-{uuid4()}",
