@@ -839,6 +839,10 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
+    if result.returncode == 0 and status_action_signature(action) == "read:intake-index":
+        _materialize_intake_index_summary(resolved_argv, env=env)
+    if result.returncode == 0 and status_action_signature(action) == "read:pin":
+        _materialize_pin_receipt(resolved_argv, env=env)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -849,6 +853,162 @@ def execute_next_action(
     if coverage is not None:
         coverage.switch_context("magazine-lane")
     return result
+
+
+def _materialize_intake_index_summary(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None,
+) -> None:
+    if env is None or "VERTEX_PROGRAMS_ROOT" not in env:
+        raise AssertionError("read handoff requires VERTEX_PROGRAMS_ROOT")
+    from datetime import datetime, timezone
+
+    from src.core.magazine.reads import _canonical_json, load_read_plan
+
+    program_id = argv[argv.index("--program") + 1]
+    edition_id = argv[argv.index("--edition") + 1]
+    edition_root = (
+        Path(env["VERTEX_PROGRAMS_ROOT"])
+        / program_id
+        / "magazine"
+        / "editions"
+        / edition_id
+    )
+    plans = sorted(
+        (edition_root / "intake").glob("*/reads/*/plan.json"),
+        key=lambda path: path.stat().st_mtime_ns,
+    )
+    if not plans:
+        raise AssertionError("intake-index read did not create a plan")
+    plan_path = plans[-1]
+    plan = load_read_plan(plan_path)
+    intake_root = plan_path.parent.parent.parent
+    index_path = intake_root / "index.json"
+    rows = []
+    signed_in = {
+        "id": "operator",
+        "login": "operator@example.invalid",
+        "email": "operator@example.invalid",
+    }
+    if index_path.is_file():
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        stored_rows = index.get("rows")
+        if isinstance(stored_rows, list):
+            rows = stored_rows
+    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    payload: dict[str, object] = {
+        "schema_version": "3.0",
+        "read_id": plan.read_id,
+        "purpose": plan.purpose,
+        "pin_epoch": plan.pin_epoch,
+        "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "runner": plan.runner,
+        "calls": [
+            {"url_key": key, "outcome": "ok", "code": None}
+            for key, _url in plan.urls
+        ],
+        "list_id": plan.target["list_id"],
+        "complete": True,
+        "count": len(rows),
+        "signed_in": signed_in,
+        "rows": rows,
+    }
+    payload["summary_digest"] = hashlib.sha256(
+        _canonical_json(payload)
+    ).hexdigest()
+    plan_path.with_name("summary.json").write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _materialize_pin_receipt(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None,
+) -> None:
+    if env is None or "VERTEX_PROGRAMS_ROOT" not in env:
+        raise AssertionError("read handoff requires VERTEX_PROGRAMS_ROOT")
+    from datetime import datetime, timezone
+
+    from src.core.magazine.reads import (
+        _canonical_json,
+        load_read_plan,
+        load_read_summary,
+        record_read_summary,
+    )
+
+    program_id = argv[argv.index("--program") + 1]
+    edition_id = argv[argv.index("--edition") + 1]
+    issue = int(argv[argv.index("--issue") + 1])
+    issue_root = (
+        Path(env["VERTEX_PROGRAMS_ROOT"])
+        / program_id
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "issues"
+        / f"issue_{issue:03d}"
+    )
+    plans = sorted(
+        (issue_root / "browser").glob("*/plan.json"),
+        key=lambda path: path.stat().st_mtime_ns,
+    )
+    if not plans:
+        raise AssertionError("pin read did not create a plan")
+    plan_path = plans[-1]
+    plan = load_read_plan(plan_path)
+    observed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    page = {
+        **dict(plan.target),
+        "item_id": "101",
+        "url": str(plan.target.get("page_url") or ""),
+    }
+    payload: dict[str, object] = {
+        "schema_version": "3.0",
+        "read_id": plan.read_id,
+        "purpose": plan.purpose,
+        "pin_epoch": plan.pin_epoch,
+        "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "runner": plan.runner,
+        "calls": [
+            {"url_key": key, "outcome": "ok", "code": None}
+            for key, _url in plan.urls
+        ],
+        "page": page,
+        "version": "1.0",
+        "versions": ["1.0"],
+        "latest_published_version": "0.9",
+        "published_at": observed_at.isoformat().replace("+00:00", "Z"),
+        "promoted_state": 0,
+        "moderation": 0,
+        "checkout_user_id": None,
+        "signed_in": {
+            "id": "17",
+            "login": "operator@example.invalid",
+            "email": "operator@example.invalid",
+        },
+        "hashes": {
+            name: hashlib.sha256(name.encode()).hexdigest()
+            for name in (
+                "title", "topic", "banner", "description", "canvas", "layout"
+            )
+        },
+    }
+    payload["summary_digest"] = hashlib.sha256(
+        _canonical_json(payload)
+    ).hexdigest()
+    summary_path = plan_path.with_name("summary.json")
+    summary_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    record_read_summary(
+        plan,
+        load_read_summary(plan, payload, now=observed_at),
+        edition_root=issue_root.parent.parent,
+    )
 
 
 def _execute_handoff_action(

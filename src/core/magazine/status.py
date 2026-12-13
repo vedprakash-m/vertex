@@ -114,6 +114,18 @@ def issue_status(
         issue,
         evaluated.next,
         list_intake=list_intake,
+        recorded_read_ids={
+            str(row["read_id"])
+            for row in lifecycle_records.load_edition(
+                program_root, edition_id
+            ).reads
+            if row.get("read_id")
+        }
+        | {
+            str(row["read_id"])
+            for row in loaded_records.receipts
+            if row.get("read_id")
+        },
     )
     selected_next = evaluated.next
     if not evaluated.blockers:
@@ -169,15 +181,8 @@ def _read_progress_action(
     issue_next: lifecycle.LifecycleNext | None,
     *,
     list_intake: bool,
+    recorded_read_ids: set[str] | None = None,
 ) -> lifecycle.LifecycleNext | None:
-    if issue_next is None or "--purpose" not in issue_next.argv:
-        return None
-    purpose_index = issue_next.argv.index("--purpose") + 1
-    if purpose_index >= len(issue_next.argv):
-        return None
-    page_purpose = issue_next.argv[purpose_index]
-    if page_purpose not in {"pin", "check", "publish"}:
-        return None
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
         program_root
@@ -191,21 +196,41 @@ def _read_progress_action(
         / f"issue_{issue:03d}"
         / "browser"
     )
-    page_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
-    if not any(plan.purpose == page_purpose for plan in page_plans):
+    recorded = recorded_read_ids or set()
+    for receipts_path in (edition_root / "intake").glob("*/receipts.jsonl"):
+        recorded.update(
+            str(row["read_id"])
+            for row in lifecycle_records.load_issue_records(
+                receipts_path,
+                issue=0,
+                kind="receipt",
+            )
+            if row.get("read_id")
+        )
+    page_plans = _read_plans(issue_root.glob("*/plan.json"))
+    page_plan = max(
+        (plan for plan in page_plans if plan.purpose in {"pin", "check", "publish"}),
+        key=lambda plan: plan.issued_at,
+        default=None,
+    )
+    if page_plan is None:
         return None
     program_id = str(getattr(edition, "program_id", ""))
     if list_intake:
-        intake_plans = _pending_read_plans(
+        intake_plans = _read_plans(
             (edition_root / "intake").glob(
                 "*/reads/*/plan.json"
             )
         )
-        pending_intake = next(
+        latest_intake = max(
             (plan for plan in intake_plans if plan.purpose == "intake-index"),
-            None,
+            key=lambda plan: plan.issued_at,
+            default=None,
         )
-        if pending_intake is None:
+        if (
+            latest_intake is None
+            or latest_intake.issued_at < page_plan.issued_at
+        ):
             return lifecycle.LifecycleNext(
                 actor="agent",
                 kind="command",
@@ -217,12 +242,16 @@ def _read_progress_action(
                 ),
                 why="Refresh the intake index before recording the page read.",
             )
-        read_id = pending_intake.read_id
+        if latest_intake.read_id not in recorded:
+            read_id = latest_intake.read_id
+        else:
+            if page_plan.read_id in recorded:
+                return None
+            read_id = page_plan.read_id
     else:
-        read_id = next(
-            plan.read_id for plan in page_plans
-            if plan.purpose == page_purpose
-        )
+        if page_plan.read_id in recorded:
+            return None
+        read_id = page_plan.read_id
     return lifecycle.LifecycleNext(
         actor="agent",
         kind="command",
@@ -236,12 +265,8 @@ def _read_progress_action(
     )
 
 
-def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
-    return tuple(
-        load_read_plan(path)
-        for path in paths
-        if not (path.parent / "summary.json").exists()
-    )
+def _read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
+    return tuple(load_read_plan(path) for path in paths)
 
 
 def _edition_list_intake(program_root: Path, edition_id: str) -> bool:
