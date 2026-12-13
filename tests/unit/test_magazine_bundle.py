@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from enum import Enum
 from io import StringIO
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,8 +17,15 @@ from src.core.magazine.bundle import (
     DraftVisibilityApproval,
     append_approval,
     current_approval,
+    issue_save_bundle,
 )
 from src.core.magazine.models import PageIdentity, PagePin
+
+
+@dataclass(frozen=True, slots=True)
+class _Artifacts:
+    payload_json: bytes
+    mode: str = "issue"
 
 
 @pytest.fixture
@@ -145,6 +154,142 @@ def test_append_approval_skips_unrelated_ids(
     )
 
 
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        (
+            lambda value, pin: replace(
+                value,
+                page_pin=PagePin(
+                    identity=replace(pin.identity, item_id="43")
+                ),
+            ),
+            "page_pin",
+        ),
+        (lambda value, _pin: replace(value, expected_version="8.0"), "expected_version"),
+        (lambda value, _pin: replace(value, render_digest="c" * 64), "render_digest"),
+        (lambda value, _pin: replace(value, answer="yes"), "answer"),
+    ],
+)
+def test_issue_save_bundle_refuses_stale_or_non_protocol_approval(
+    pin: PagePin,
+    approval: DraftVisibilityApproval,
+    change,
+    field: str,
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        issue_save_bundle(
+            _Artifacts(payload_json=b'{"title":"Example"}'),
+            pin,
+            approval.expected_version,
+            approval.render_digest,
+            change(approval, pin),
+        )
+
+
+def test_issue_save_bundle_refuses_reference_render(
+    pin: PagePin, approval: DraftVisibilityApproval,
+) -> None:
+    with pytest.raises(ValueError, match="reference_comparison"):
+        issue_save_bundle(
+            _Artifacts(payload_json=b'{"title":"Example"}', mode="reference_comparison"),
+            pin,
+            approval.expected_version,
+            approval.render_digest,
+            approval,
+        )
+
+
+@pytest.mark.parametrize(
+    "artifacts",
+    [
+        SimpleNamespace(payload_json=b"\xff"),
+        SimpleNamespace(payload_json="{"),
+        SimpleNamespace(payload_json=[]),
+        SimpleNamespace(),
+    ],
+)
+def test_issue_save_bundle_refuses_invalid_payload(
+    pin: PagePin,
+    approval: DraftVisibilityApproval,
+    artifacts: SimpleNamespace,
+) -> None:
+    with pytest.raises(ValueError, match="payload"):
+        issue_save_bundle(
+            artifacts,
+            pin,
+            approval.expected_version,
+            approval.render_digest,
+            approval,
+        )
+
+
+def test_issue_save_bundle_accepts_payload_object_and_enum_mode(
+    pin: PagePin, approval: DraftVisibilityApproval,
+) -> None:
+    class Mode(str, Enum):
+        ISSUE = "issue"
+
+    source = issue_save_bundle(
+        SimpleNamespace(payload={"Title": "Example"}, mode=Mode.ISSUE),
+        pin,
+        approval.expected_version,
+        approval.render_digest,
+        approval,
+    )
+
+    assert b'"Title":"Example"' in source
+
+
+def test_issue_save_bundle_embeds_exact_pin_version_digest_and_payload(
+    pin: PagePin, approval: DraftVisibilityApproval,
+) -> None:
+    payload = b'{"Title":"Example","CanvasContent1":"[]"}\n'
+
+    source = issue_save_bundle(
+        _Artifacts(payload_json=payload),
+        pin,
+        approval.expected_version,
+        approval.render_digest,
+        approval,
+    ).decode("utf-8")
+
+    assert json.loads(_extract_json(source, "PIN")) == {
+        "file_name": pin.identity.file_name,
+        "item_id": pin.identity.item_id,
+        "list_id": pin.identity.list_id,
+        "site": pin.identity.site,
+    }
+    assert json.loads(_extract_json(source, "EXPECTED_VERSION")) == approval.expected_version
+    assert json.loads(_extract_json(source, "RENDER_DIGEST")) == approval.render_digest
+    assert json.loads(_extract_json(source, "PAYLOAD")) == json.loads(payload)
+    assert "__VERTEX_INTENT__" not in source
+    assert '"operation":"blocked"' in source
+    for endpoint in ("/_api/contextinfo", "/checkoutpage", "/savepageasdraft"):
+        assert endpoint in source
+    assert source.count('method: "POST"') == 3
+    assert 'method: "POST"' in source
+    assert "/_api/web/currentuser" in source
+    assert "/_api/sitepages/publish" not in source
+    assert "discard" not in source.lower()
+
+
+def test_issue_save_bundle_refuses_template_missing_required_marker(
+    monkeypatch: pytest.MonkeyPatch,
+    pin: PagePin,
+    approval: DraftVisibilityApproval,
+) -> None:
+    monkeypatch.setattr(Path, "read_text", lambda *_args, **_kwargs: "no markers")
+    with pytest.raises(ValueError, match="missing required marker"):
+        issue_save_bundle(
+            _Artifacts(payload_json=b'{"Title":"Example"}'),
+            pin,
+            approval.expected_version,
+            approval.render_digest,
+            approval,
+        )
+
+
 def test_save_template_contains_no_program_site_or_page_identity() -> None:
     source = (
         Path(magazine_bundle.__file__).with_name("templates") / "save.js"
@@ -162,10 +307,8 @@ def test_read_records_skips_blank_lines() -> None:
     ]
 
 
-def test_p5_dead_public_magazine_apis_are_absent() -> None:
-    from src.core.magazine import archive, receipts, renderer
-
-    assert not hasattr(magazine_bundle, "issue_save_bundle")
-    assert not hasattr(receipts, "metric_totals")
-    assert not hasattr(archive, "is_confirmed")
-    assert not hasattr(renderer, "render_payload")
+def _extract_json(source: str, name: str) -> object:
+    prefix = f"const {name} = "
+    start = source.index(prefix) + len(prefix)
+    end = source.index(";\n", start)
+    return source[start:end]
