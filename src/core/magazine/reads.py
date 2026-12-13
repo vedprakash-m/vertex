@@ -1258,14 +1258,14 @@ def record_save_observation(
 def find_download(
     *,
     downloads_dir: Path,
-    kind: Literal["read", "save"],
+    kind: Literal["read", "save", "intake"],
     identifier: str,
     issued_at: datetime,
     maximum_bytes: int,
 ) -> Path:
     """Find the newest exact-prefix download after issuance."""
-    if kind not in {"read", "save"}:
-        raise ValueError("Download kind must be read or save")
+    if kind not in {"read", "save", "intake"}:
+        raise ValueError("Download kind must be read, save, or intake")
     if (
         not isinstance(identifier, str)
         or not identifier
