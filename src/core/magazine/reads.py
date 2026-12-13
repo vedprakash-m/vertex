@@ -61,7 +61,6 @@ class ReadPlan:
     issue: int | None
     target: Mapping[str, object]
     root_relative: tuple[str, ...]
-    full_fields: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,36 +244,6 @@ def write_read_program(
     programs_root: Path,
 ) -> tuple[Path, Path]:
     """Write plan.json and the selected guest or console wrapper."""
-    plan_path, wrappers = _write_read_programs(
-        plan,
-        programs_root=programs_root,
-        wrapper_names=(
-            "read_guest.js" if plan.runner == "agent" else "read_console.js",
-        ),
-    )
-    return plan_path, wrappers[0]
-
-
-def write_read_program_pair(
-    plan: ReadPlan,
-    *,
-    programs_root: Path,
-) -> tuple[Path, tuple[Path, Path]]:
-    """Write paired guest and console qualification wrappers for one plan."""
-    plan_path, wrappers = _write_read_programs(
-        plan,
-        programs_root=programs_root,
-        wrapper_names=("read_guest.js", "read_console.js"),
-    )
-    return plan_path, (wrappers[0], wrappers[1])
-
-
-def _write_read_programs(
-    plan: ReadPlan,
-    *,
-    programs_root: Path,
-    wrapper_names: tuple[str, ...],
-) -> tuple[Path, tuple[Path, ...]]:
     edition_root = resolve_edition_root(
         programs_root, plan.program_id, plan.edition_id
     )
@@ -296,11 +265,14 @@ def _write_read_programs(
             for key, url in plan.urls
         ],
         "target": dict(plan.target),
-        "full_fields": plan.full_fields,
     }
     plan_bytes = _canonical_json(plan_payload) + b"\n"
     if len(plan_bytes) > 64 * 1024:
         raise ValueError("read plan exceeds the 64 KB source budget")
+    wrapper_name = "read_guest.js" if plan.runner == "agent" else "read_console.js"
+    template = (
+        Path(__file__).with_name("templates") / wrapper_name
+    ).read_text(encoding="utf-8")
     core = (
         Path(__file__).with_name("templates") / "read_core.js"
     ).read_text(encoding="utf-8")
@@ -308,28 +280,19 @@ def _write_read_programs(
         "__VERTEX_PLAN__": _canonical_json(plan_payload).decode("utf-8"),
         "__VERTEX_READ_CORE__": core,
     }
-    wrappers: list[tuple[Path, bytes]] = []
-    for wrapper_name in wrapper_names:
-        template = (
-            Path(__file__).with_name("templates") / wrapper_name
-        ).read_text(encoding="utf-8")
-        for marker, value in replacements.items():
-            if marker not in template:
-                raise ValueError(
-                    f"{wrapper_name} is missing required marker {marker}"
-                )
-            template = template.replace(marker, value)
-        wrapper_bytes = template.encode("utf-8")
-        if len(wrapper_bytes) > 64 * 1024:
-            raise ValueError("read program exceeds the 64 KB source budget")
-        wrappers.append((root / wrapper_name, wrapper_bytes))
+    for marker, value in replacements.items():
+        if marker not in template:
+            raise ValueError(f"{wrapper_name} is missing required marker {marker}")
+        template = template.replace(marker, value)
+    wrapper_bytes = template.encode("utf-8")
+    if len(wrapper_bytes) > 64 * 1024:
+        raise ValueError("read program exceeds the 64 KB source budget")
     root.mkdir(parents=True, exist_ok=True)
     plan_path = root / "plan.json"
+    wrapper_path = root / wrapper_name
     plan_path.write_bytes(plan_bytes)
-    paths = tuple(path for path, _bytes in wrappers)
-    for path, wrapper_bytes in wrappers:
-        path.write_bytes(wrapper_bytes)
-    return plan_path, paths
+    wrapper_path.write_bytes(wrapper_bytes)
+    return plan_path, wrapper_path
 
 
 def load_read_plan(path: Path) -> ReadPlan:
@@ -404,7 +367,6 @@ def load_read_plan(path: Path) -> ReadPlan:
         issue=issue,
         target=dict(target),
         root_relative=root_relative,
-        full_fields=bool(payload.get("full_fields", False)),
     )
 
 
@@ -1364,5 +1326,4 @@ __all__ = [
     "resolve_read_plan",
     "verify_summary_digest",
     "write_read_program",
-    "write_read_program_pair",
 ]

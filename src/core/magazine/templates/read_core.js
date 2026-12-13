@@ -129,32 +129,6 @@
   };
 
   const canonicalDigest = value => sha256(canonicalJson(value));
-  const fullFieldEvidence = (plan, responses, observedAt) => {
-    const item = responseBody(responses, "item");
-    if (!item || typeof item !== "object") {
-      throw new Error("Full-field read is missing the item response.");
-    }
-    return {
-      schema_version: "3.0",
-      read_id: String(plan.read_id),
-      purpose: plan.purpose,
-      observed_at: new Date(observedAt)
-        .toISOString()
-        .replace(/\.\d{3}Z$/, "Z"),
-      page: {
-        site: String(plan.target.site),
-        list_id: String(plan.target.list_id),
-        item_id: String(item.ID ?? item.Id ?? item.id ?? plan.target.item_id),
-        file_name: String(
-          item.FileLeafRef ||
-          item.File?.Name ||
-          plan.target.file_name ||
-          ""
-        )
-      },
-      fields: item
-    };
-  };
   const sanitizedCode = value => (
     typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value)
       ? value
@@ -419,7 +393,6 @@
   globalThis.VERTEX_READ_CORE = Object.freeze({
     canonicalJson,
     canonicalDigest,
-    fullFieldEvidence,
     parseResponse,
     summarize,
   });

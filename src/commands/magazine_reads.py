@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ctypes
-from dataclasses import replace
 from datetime import datetime
 import json
 import os
@@ -18,14 +17,12 @@ from src.core.magazine.paths import resolve_edition_root
 from src.core.magazine.reads import (
     ReadRequest,
     ReadPurpose,
-    ReadRunner,
     find_download,
     load_read_plan,
     load_read_summary,
     record_read_summary,
     record_save_observation,
     resolve_read_plan,
-    write_read_program_pair,
     write_read_program,
 )
 from src.core.yaml_utils import load_yaml_mapping
@@ -38,8 +35,6 @@ def read_command(
     purpose: str,
     page_url: str | None,
     items: str | None,
-    runner: str | None = None,
-    full_fields: bool = False,
 ) -> None:
     """Issue one contained read plan and the configured read wrapper."""
     item_ids = (
@@ -69,58 +64,24 @@ def read_command(
         programs_root=PROGRAMS_ROOT,
         now=datetime.now().astimezone(),
     )
-    runner_name = runner.strip().lower() if runner is not None else None
-    if runner_name is not None and runner_name not in {
-        "agent",
-        "console",
-        "pair",
-    }:
-        raise typer.BadParameter("--runner must be agent, console, or pair")
-    if full_fields and runner_name not in {"console", "pair"}:
-        raise typer.BadParameter(
-            "--full-fields requires --runner console or --runner pair"
-        )
-    selected = (
-        replace(
-            plan,
-            runner=cast(ReadRunner, runner_name),
-            full_fields=full_fields,
-        )
-        if runner_name in {"agent", "console"}
-        else replace(plan, full_fields=full_fields)
+    plan_path, wrapper_path = write_read_program(
+        plan,
+        programs_root=PROGRAMS_ROOT,
     )
-    if runner_name == "pair":
-        plan_path, wrappers_pair = write_read_program_pair(
-            selected,
-            programs_root=PROGRAMS_ROOT,
-        )
-        wrappers: tuple[Path, ...] = wrappers_pair
-    else:
-        plan_path, wrapper_path = write_read_program(
-            selected,
-            programs_root=PROGRAMS_ROOT,
-        )
-        wrappers = (wrapper_path,)
     typer.echo(f"Read {plan.read_id}")
     typer.echo(f"Plan {plan_path}")
-    for wrapper_path in wrappers:
-        typer.echo(f"Wrapper {wrapper_path}")
+    typer.echo(f"Wrapper {wrapper_path}")
     for key, url in plan.urls:
         typer.echo(f"{key}: {url}")
-    if runner_name == "pair":
-        typer.echo(
-            "Qualification pair: run read_guest.js and read_console.js "
-            "against the same target; then record the summaries."
-        )
-    elif selected.runner == "agent":
+    if plan.runner == "agent":
         typer.echo(
             f"Next: run the wrapper with the browser tool, save its JSON to "
-            f"{wrappers[0].parent / 'summary.json'}, then run record --read "
+            f"{wrapper_path.parent / 'summary.json'}, then run record --read "
             f"{plan.read_id}."
         )
     else:
         typer.echo(
-            f"Next: Ved runs {wrappers[0]} in the SharePoint tab, then record "
+            f"Next: Ved runs {wrapper_path} in the SharePoint tab, then record "
             f"--read {plan.read_id}."
         )
 

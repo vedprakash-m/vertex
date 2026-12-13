@@ -23,7 +23,6 @@ from src.core.magazine.reads import (
     load_read_summary,
     record_save_observation,
     resolve_read_plan,
-    write_read_program_pair,
     write_read_program,
 )
 
@@ -266,57 +265,6 @@ new AsyncFunction("tab", wrapper)(tab)
     summary = load_read_summary(plan, json.loads(completed.stdout))
     assert summary.fields["page"]["item_id"] == "9001"  # type: ignore[index]
     assert summary.fields["signed_in"]["login"]  # type: ignore[index]
-
-
-def test_qualification_pair_emits_guest_console_and_full_fields_programs(
-    tmp_path: Path,
-) -> None:
-    programs = tmp_path / "programs"
-    target = programs / "acme" / "magazine" / "editions" / "acme_wins"
-    target.mkdir(parents=True)
-    target.joinpath("edition.yaml").write_bytes(
-        (
-            FIXTURE_ROOT
-            / "acme"
-            / "magazine"
-            / "editions"
-            / "acme_wins"
-            / "edition.yaml"
-        ).read_bytes()
-    )
-    plan = replace(
-        resolve_read_plan(
-            ReadRequest(
-                "acme",
-                "acme_wins",
-                1,
-                "pin",
-                "https://acme.invalid/teams/example/SitePages/Example.aspx",
-            ),
-            programs_root=programs,
-            now=NOW,
-        ),
-        full_fields=True,
-    )
-
-    plan_path, wrappers = write_read_program_pair(
-        plan,
-        programs_root=programs,
-    )
-
-    assert plan_path.is_file()
-    assert [path.name for path in wrappers] == [
-        "read_guest.js",
-        "read_console.js",
-    ]
-    assert all(path.is_file() for path in wrappers)
-    assert json.loads(plan_path.read_text(encoding="utf-8"))["full_fields"] is True
-    guest, console = (path.read_text(encoding="utf-8") for path in wrappers)
-    assert "fetch(" not in guest
-    assert "fetch(" in console
-    assert "vertex-read-" in console
-    assert "-full.json" in console
-    assert "fullFieldEvidence" in console  # type: ignore[index]
 
 
 def test_summary_validation_checks_digest_plan_expiry_and_binding() -> None:

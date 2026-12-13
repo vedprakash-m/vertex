@@ -239,65 +239,6 @@ process.stdout.write(JSON.stringify(summary));
     assert loaded.summary_digest == summary_payload["summary_digest"]
 
 
-def test_read_core_exports_d2_full_field_evidence() -> None:
-    script = r"""
-const fs = require("fs");
-const vm = require("vm");
-const sandbox = {console, URL};
-vm.runInNewContext(
-  fs.readFileSync(process.argv[1], "utf8"),
-  sandbox,
-  {filename: "read_core.js"}
-);
-const plan = {
-  read_id: "read-d2",
-  purpose: "pin",
-  target: {
-    site: "https://acme.invalid/teams/example",
-    list_id: "list",
-    item_id: "42",
-    file_name: "Example.aspx"
-  }
-};
-const item = {
-  ID: 42,
-  Title: "Example",
-  CanvasContent1: "<div>raw</div>",
-  LayoutWebpartsContent: "{\"sections\":[]}",
-  FileLeafRef: "Example.aspx"
-};
-const response = {
-  url_key: "item",
-  outcome: "ok",
-  code: null,
-  body: item
-};
-process.stdout.write(JSON.stringify(
-  sandbox.VERTEX_READ_CORE.fullFieldEvidence(
-    plan,
-    [response],
-    "2026-12-12T20:01:00Z"
-  )
-));
-"""
-    completed = subprocess.run(
-        [
-            "node",
-            "-e",
-            script,
-            str(TEMPLATE_ROOT / "read_core.js"),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert completed.returncode == 0, completed.stderr
-    evidence = json.loads(completed.stdout)
-    assert evidence["fields"]["LayoutWebpartsContent"] == '{"sections":[]}'
-    assert evidence["fields"]["CanvasContent1"] == "<div>raw</div>"
-    assert evidence["page"]["file_name"] == "Example.aspx"
-
-
 def test_read_core_sanitizes_provider_failures() -> None:
     script = r"""
 const fs = require("fs");
