@@ -892,6 +892,8 @@ def withdraw_command(
     """Handle the Ved-only release withdrawal route."""
     started = clock()
     _require_tty(is_tty, "withdraw")
+    if str(prompt(f"Type issue number {issue} to withdraw")).strip() != str(issue):
+        raise ValueError("Typed issue number did not match --issue.")
     program_root = resolve_program_root(programs_root, program)
     loaded, config, derived = _derive_issue(
         program_root, edition, issue, now()

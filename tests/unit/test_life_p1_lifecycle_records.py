@@ -2520,7 +2520,7 @@ def test_withdraw_handler_gates_latest_release_and_writes_v3_tombstone(
             "Correction.",
             programs_root=programs_root,
             is_tty=lambda: True,
-            prompt=lambda _question: "yes",
+            prompt=lambda _question: "1",
             now=lambda: NOW,
         )
 
@@ -2532,7 +2532,9 @@ def test_withdraw_handler_gates_latest_release_and_writes_v3_tombstone(
         "Correction.",
         programs_root=programs_root,
         is_tty=lambda: True,
-        prompt=lambda _question: "yes",
+        prompt=lambda question: (
+            "1" if question.startswith("Type issue number") else "yes"
+        ),
         now=lambda: NOW,
     )
 
@@ -2629,7 +2631,9 @@ def test_every_state_changing_handler_evaluates_lifecycle(
         "acme", "wins", 1, 1, "Correction.",
         programs_root=programs_root,
         is_tty=lambda: True,
-        prompt=lambda _question: "yes",
+        prompt=lambda question: (
+            "1" if question.startswith("Type issue number") else "yes"
+        ),
         now=lambda: NOW,
     )
 
@@ -2640,6 +2644,34 @@ def test_every_state_changing_handler_evaluates_lifecycle(
         if row.get("record_type") == "ved_minutes"
     ]
     assert [row["step"] for row in timings] == ["withdraw"]
+
+
+def test_withdraw_refuses_mismatched_typed_issue_before_derivation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    programs_root, _ = _handler_root(tmp_path)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_derive_issue",
+        lambda *_args: pytest.fail("lifecycle derivation must not run"),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"Typed issue number did not match --issue\.",
+    ):
+        magazine_lifecycle.withdraw_command(
+            "acme",
+            "wins",
+            1,
+            1,
+            "Correction.",
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: "2",
+            now=lambda: NOW,
+        )
 
 
 def test_terminal_command_records_ved_wall_time(
@@ -4054,7 +4086,7 @@ def test_withdraw_handler_refuses_derived_state_and_input_changes(
             "acme", "wins", 1, 1, "Correction.",
             programs_root=programs_root,
             is_tty=lambda: True,
-            prompt=lambda _question: "yes",
+            prompt=lambda _question: "1",
             now=lambda: NOW,
         )
 

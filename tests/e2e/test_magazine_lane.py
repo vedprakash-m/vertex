@@ -1378,10 +1378,6 @@ def test_status_json_pty_self_test(tmp_path: Path) -> None:
     ).strip()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="withdraw TTY and typed-issue enforcement is owned by LIFE",
-)
 def test_withdraw_v3_tty_requires_typed_issue(tmp_path: Path) -> None:
     manifest = _manifest()
     program_root = _stage_program(tmp_path, [1])
