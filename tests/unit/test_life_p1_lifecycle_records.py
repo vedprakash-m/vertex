@@ -2983,7 +2983,17 @@ def test_issue_status_advances_outstanding_page_read_plans(
         magazine_status.lifecycle,
         "evaluate",
         lambda *_args: magazine_lifecycle.lifecycle.Lifecycle(
-            {"page": "unpinned"}, next=page_next
+            {"content": "replied", "page": "unpinned"}, next=page_next
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_status,
+        "_new_intake_item_action",
+        lambda *_args: magazine_lifecycle.lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=("vertex", "magazine", "item", "new"),
+            why="Create accepted intake item.",
         ),
     )
 

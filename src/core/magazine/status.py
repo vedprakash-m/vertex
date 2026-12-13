@@ -100,10 +100,14 @@ def issue_status(
         resolved_now,
     )
     issue_next = _with_list_intake(evaluated.next, list_intake=list_intake)
-    intake_item_next = _new_intake_item_action(
-        program_root,
-        edition_id,
-        loaded_records,
+    intake_item_next = (
+        _new_intake_item_action(
+            program_root,
+            edition_id,
+            loaded_records,
+        )
+        if evaluated.position.get("content") in {"planned", "authoring"}
+        else None
     )
     lifecycle_trail = (
         _lifecycle_trail(evaluated.position)
