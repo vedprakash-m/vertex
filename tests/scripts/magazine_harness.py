@@ -450,6 +450,13 @@ def seed_segment_workspace(
             "metrics",
             "releases",
         ),
+        "issue2_intake": (
+            "receipts",
+            "replies",
+            "reply_excerpts",
+            "approvals",
+            "releases",
+        ),
     }
     if segment not in completed_fields:
         raise AssertionError(f"Unknown magazine lane segment: {segment}")
@@ -458,6 +465,7 @@ def seed_segment_workspace(
         "reads_writes",
         "lifecycle_records",
         "analytics_intake",
+        "issue2_intake",
         "status_doctor",
     }:
         packets = _seed_completed_authoring_rows(
@@ -467,12 +475,13 @@ def seed_segment_workspace(
         )
     if segment == "lifecycle_records":
         _seed_pinned_issue(program_root, edition=edition, issue=issue)
-    if segment in {"analytics_intake", "status_doctor"}:
+    if segment in {"analytics_intake", "issue2_intake", "status_doctor"}:
         _seed_sent_issue(
             program_root,
             edition=edition,
             issue=issue,
             packets=packets,
+            mark_sent=segment != "issue2_intake",
         )
     _seed_completed_intake(
         program_root,
@@ -823,6 +832,7 @@ def _seed_sent_issue(
     edition: str,
     issue: int,
     packets: tuple[object, ...],
+    mark_sent: bool = True,
 ) -> None:
     from datetime import datetime, timezone, timedelta
 
@@ -1002,30 +1012,35 @@ def _seed_sent_issue(
     seed_read(
         "publish",
         read_id="read-seed-publish",
-        observed_at=pinned_at + timedelta(minutes=6),
+        observed_at=(
+            pinned_at + timedelta(minutes=6)
+            if mark_sent
+            else datetime.now(timezone.utc)
+        ),
         version="3.0",
         extra_fields={"latest_published_version": "3.0"},
     )
-    append_send_attempt(
-        receipts_path,
-        {
-            "record_type": "send_attempt",
-            "schema_version": "3.0",
-            "attempt_id": "send-seed",
-            "kind": "issue",
-            "arev": 1,
-            "observation_id": "read-seed-publish",
-            "distribution": {"recipients": 1},
-            "status": "pending",
-            "resolved_at": None,
-        },
-    )
-    resolve_send_attempt(
-        receipts_path,
-        "send-seed",
-        status="sent",
-        resolved_at=pinned_at + timedelta(minutes=7),
-    )
+    if mark_sent:
+        append_send_attempt(
+            receipts_path,
+            {
+                "record_type": "send_attempt",
+                "schema_version": "3.0",
+                "attempt_id": "send-seed",
+                "kind": "issue",
+                "arev": 1,
+                "observation_id": "read-seed-publish",
+                "distribution": {"recipients": 1},
+                "status": "pending",
+                "resolved_at": None,
+            },
+        )
+        resolve_send_attempt(
+            receipts_path,
+            "send-seed",
+            status="sent",
+            resolved_at=pinned_at + timedelta(minutes=7),
+        )
 
 
 def _seeded_render_hashes(
@@ -1141,7 +1156,13 @@ def execute_next_action(
         )
     label = " ".join(resolved_argv)
     why = str(action.get("why", "")).strip()
-    if action.get("actor") == "ved":
+    if status_action_signature(action) == "send":
+        result = _execute_send_fixture(
+            resolved_argv,
+            issue=issue,
+            env=env,
+        )
+    elif action.get("actor") == "ved":
         result = run_cli_in_pty(
             resolved_argv,
             cwd=cwd,
@@ -1178,6 +1199,38 @@ def execute_next_action(
     if coverage is not None:
         coverage.switch_context("magazine-lane")
     return result
+
+
+def _execute_send_fixture(
+    argv: Sequence[str],
+    *,
+    issue: int,
+    env: Mapping[str, str] | None,
+) -> PtyResult:
+    from src.commands.magazine_lifecycle import send_command
+
+    values = list(argv)
+    programs_root_raw = env.get("VERTEX_PROGRAMS_ROOT") if env else None
+    if not programs_root_raw:
+        raise AssertionError("send fixture requires VERTEX_PROGRAMS_ROOT")
+    try:
+        program = values[values.index("--program") + 1]
+        edition = values[values.index("--edition") + 1]
+    except (ValueError, IndexError) as error:
+        raise AssertionError("send fixture requires program and edition") from error
+    answers = iter((str(issue), "yes", "yes", "sent"))
+    payload = send_command(
+        program,
+        edition,
+        issue,
+        programs_root=Path(programs_root_raw),
+        is_tty=lambda: True,
+        prompt=lambda _prompt: next(answers),
+    )
+    return PtyResult(
+        0,
+        json.dumps(payload, default=str, sort_keys=True),
+    )
 
 
 def _materialize_read_summary(output: str, *, cwd: Path) -> None:

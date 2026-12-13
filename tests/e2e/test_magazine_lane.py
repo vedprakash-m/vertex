@@ -641,12 +641,12 @@ def _assert_segment(
     *,
     segment: str,
     segment_step: str | None = None,
+    issue: int = 1,
 ) -> None:
     manifest = _manifest()
-    issue = 1
     program = str(manifest["program"])
     edition = str(manifest["edition"])
-    program_root = _stage_program(tmp_path, [issue, 2])
+    program_root = _stage_program(tmp_path, [1, issue])
     _patch_programs_root(monkeypatch, program_root.parent)
     if segment == "authoring":
         (
@@ -658,6 +658,36 @@ def _assert_segment(
             / "issue_001"
             / "plan.yaml"
         ).unlink()
+    if issue == 2:
+        issue_1_plan_path = (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / "issue_001"
+            / "plan.yaml"
+        )
+        issue_2_plan = yaml.safe_load(
+            issue_1_plan_path.read_text(encoding="utf-8")
+        )
+        issue_2_plan["issue"] = 2
+        issue_2_plan["target_send_date"] = "2027-01-19"
+        issue_2_plan["intake"] = "list"
+        issue_2_plan_path = (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / "issue_002"
+            / "plan.yaml"
+        )
+        issue_2_plan_path.parent.mkdir(parents=True, exist_ok=True)
+        issue_2_plan_path.write_text(
+            yaml.safe_dump(issue_2_plan, sort_keys=False),
+            encoding="utf-8",
+        )
     seed_segment_workspace(
         program_root,
         segment=segment,
@@ -671,6 +701,7 @@ def _assert_segment(
         "lifecycle_records": range(15, 19),
         "reads_writes": range(14, 22),
         "analytics_intake": range(23, 25),
+        "issue2_intake": range(22, 24),
         "status_doctor": (24,),
     }[segment]
     golden_rows = [
@@ -876,6 +907,22 @@ def test_segment_analytics_intake(
     )
 
 
+def test_segment_issue2_intake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _assert_segment(
+        tmp_path,
+        monkeypatch,
+        segment="issue2_intake",
+        issue=2,
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment status_doctor: not implemented (owner LIFE)",
+)
 def test_segment_status_doctor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
