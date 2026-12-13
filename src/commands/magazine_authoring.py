@@ -7,6 +7,7 @@ import sys
 from datetime import date, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 import typer
@@ -131,7 +132,7 @@ def plan_place_command(
     )
     try:
         payload = _read_plan_payload(plan_path)
-        slots = payload["slots"]
+        slots = cast("dict[str, list[str]]", payload["slots"])
         for item_ids in slots.values():
             if item in item_ids:
                 item_ids.remove(item)
@@ -173,13 +174,17 @@ def plan_drop_command(
     try:
         payload = _read_plan_payload(plan_path)
         found = False
-        for item_ids in payload["slots"].values():
+        slots = cast("dict[str, list[str]]", payload["slots"])
+        for item_ids in slots.values():
             if item in item_ids:
                 item_ids.remove(item)
                 found = True
         if not found:
             raise ValueError(f"Item {item!r} is not placed in the issue.")
-        payload.setdefault("dropped_items", {})[item] = reason.strip()
+        cast(
+            "dict[str, str]",
+            payload.setdefault("dropped_items", {}),
+        )[item] = reason.strip()
         _write_yaml(plan_path, payload)
         load_plan(program_root, edition, issue)
     finally:
