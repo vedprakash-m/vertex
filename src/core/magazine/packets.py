@@ -38,7 +38,7 @@ from src.core.people_directory_schema import (
 )
 from src.core.people_namespace_bridge import reject_header_injection_risk
 
-_SCHEMA_VERSION = "3.0"
+_SCHEMA_VERSION = "1.0"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _PACKET_EMAIL_KEYS = frozenset(
     {
@@ -377,10 +377,7 @@ def current_attestation(path: Path, packet: Packet) -> Attestation | None:
 
 
 def _read_records(path: Path) -> tuple[dict[str, Any], ...]:
-    records = read_jsonl_records(path, repair_corruption=False)
-    for record in records:
-        _require_schema(record)
-    return records
+    return read_jsonl_records(path, repair_corruption=False)
 
 
 def _packet_to_dict(packet: Packet) -> dict[str, Any]:
@@ -523,7 +520,6 @@ def _records_from_handle(handle: Any) -> tuple[dict[str, Any], ...]:
             ) from error
         if not isinstance(payload, dict):
             raise ValueError(f"JSONL record at line {line_number} is not an object.")
-        _require_schema(payload)
         records.append(payload)
     return tuple(records)
 
@@ -553,7 +549,7 @@ def _parse_datetime(value: Any, field_name: str) -> datetime:
 
 def _require_schema(payload: dict[str, Any]) -> None:
     schema_version = payload.get("schema_version")
-    if schema_version != _SCHEMA_VERSION:
+    if not isinstance(schema_version, str) or not schema_version.startswith("1."):
         raise ValueError("Unsupported packet schema_version.")
 
 

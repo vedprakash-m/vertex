@@ -12,7 +12,6 @@ from src.core.ado_client import ADOClient
 from src.core.config_loader import load_program_editorial_rules
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.ledger.source_refs import ADOWorkItemRef, OperatorAssertionRef
-from src.core.magazine import records as lifecycle_records
 from src.core.magazine.approvals import (
     OwnerApproval,
     append_owner_approval,
@@ -360,7 +359,7 @@ def approve_release(
         )
         if not edition.sharepoint.drafts_visible_to_readers:
             _confirm_audience(prompt, audience)
-        qa = _latest_qa(program_root, edition_id, issue)
+        qa = _latest_qa(issue_root)
         if qa is not None:
             codes = qa.get("codes")
             rendered_codes = (
@@ -1206,12 +1205,22 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _latest_qa(
-    program_root: Path,
-    edition_id: str,
-    issue: int,
-) -> Mapping[str, object] | None:
-    rows = lifecycle_records.load_issue(program_root, edition_id, issue).qa
+def _latest_qa(issue_root: Path) -> dict[str, object] | None:
+    path = issue_root / "qa.jsonl"
+    if not path.is_file():
+        return None
+    rows: list[dict[str, object]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (
+            not isinstance(row, dict)
+            or row.get("schema_version") != "3.0"
+            or row.get("record_type") != "qa"
+        ):
+            raise ValueError("QA records require schema_version 3.0.")
+        rows.append(row)
     return rows[-1] if rows else None
 
 
