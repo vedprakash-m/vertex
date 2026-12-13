@@ -19,7 +19,6 @@ from src.core.magazine.feedback import (
 )
 from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
-from src.core.yaml_utils import load_yaml_mapping
 
 from src.commands import (
     magazine_authoring,
@@ -89,21 +88,20 @@ def _resolve_magazine_program(
 def item_new_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    input_file: Path = typer.Option(
-        ..., "--file", exists=True, file_okay=True, dir_okay=False, readable=True
+    kind: Literal["story", "practice", "update"] = typer.Option(
+        ..., "--kind", help="Item kind."
+    ),
+    item_id: str = typer.Option(..., "--id", help="New item id."),
+    from_intake: str | None = typer.Option(
+        None, "--from-intake", help="Optional intake item id."
     ),
 ) -> None:
-    payload = load_yaml_mapping(input_file)
     magazine_authoring.item_new_command(
         program,
         edition,
-        str(payload["kind"]),
-        str(payload["id"]),
-        from_intake=(
-            str(payload["from_intake"])
-            if payload.get("from_intake") is not None
-            else None
-        ),
+        kind,
+        item_id,
+        from_intake=from_intake,
     )
 
 
@@ -115,20 +113,16 @@ def item_edit_command(
     input_file: Path = typer.Option(
         ..., "--file", exists=True, file_okay=True, dir_okay=False, readable=True
     ),
+    expect_revision: int = typer.Option(
+        ..., "--expect-revision", min=1
+    ),
 ) -> None:
-    payload = load_yaml_mapping(input_file)
-    try:
-        expected_revision = int(payload["revision"])
-    except (KeyError, TypeError, ValueError) as error:
-        raise typer.BadParameter(
-            "--file must contain an integer revision."
-        ) from error
     magazine_authoring.item_edit_command(
         program,
         edition,
         item_id,
         input_file,
-        expected_revision,
+        expect_revision,
     )
 
 
@@ -269,7 +263,7 @@ def plan_new_command(
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
     issue_date: str = typer.Option(
-        ..., "--issue-date", help="Target publication date."
+        ..., "--date", help="Target publication date."
     ),
     publication: str = typer.Option("vertex", "--publication"),
     intake: str = typer.Option("none", "--intake"),

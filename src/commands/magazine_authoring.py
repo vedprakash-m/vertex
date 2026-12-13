@@ -13,6 +13,7 @@ import yaml
 
 from src.core.config_loader import load_program_editorial_rules
 from src.core.journal import PROGRAMS_ROOT
+from src.core.jsonl_utils import append_jsonl_line
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.magazine.approval import (
     abandon_save as abandon_save_flow,
@@ -34,6 +35,7 @@ from src.core.magazine.paths import (
     resolve_issue_root,
     resolve_program_root,
 )
+from src.core.magazine.receipts import load_receipts, readiness
 from src.core.magazine.renderer import render_issue
 from src.core.magazine.replies import (
     ReplyExcerpt,
@@ -331,6 +333,79 @@ def qa_command(
     note: str,
 ) -> None:
     """Run the pre-publish QA slice for one issue."""
+    if result not in {"pass", "issues", "skipped"}:
+        raise ValueError("QA result must be pass, issues, or skipped.")
+    codes = tuple(
+        value.strip()
+        for value in code.split(",")
+        if value.strip() and value.strip().casefold() != "none"
+    )
+    valid_codes = {
+        "missing_section",
+        "order",
+        "text_mismatch",
+        "link",
+        "button",
+        "other",
+    }
+    if result == "issues" and (
+        not codes or any(value not in valid_codes for value in codes)
+    ):
+        raise ValueError(
+            "QA issues require comma-separated known issue codes."
+        )
+    if result != "issues" and codes:
+        raise ValueError("QA pass or skipped cannot include issue codes.")
+    if result == "skipped" and not note.strip():
+        raise ValueError("QA skipped requires a reason.")
+    program_root = resolve_program_root(PROGRAMS_ROOT, program)
+    load_edition(program_root, edition)
+    load_plan(program_root, edition, issue)
+    issue_root = resolve_issue_root(
+        PROGRAMS_ROOT, program, edition, issue
+    )
+    state = readiness(
+        load_receipts(issue_root / "receipts.jsonl", include_intents=True),
+        now=datetime.now(timezone.utc),
+    )
+    draft = state.latest_draft
+    if draft is None or draft.result != "match":
+        raise ValueError("QA NOT READY: no verified draft.")
+    record = {
+        "schema_version": "3.0",
+        "record_type": "qa",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "draft_observation_id": draft.observation_id,
+        "render_digest": draft.render_digest,
+        "pin_epoch": state.pin_epoch,
+        "result": result,
+        "codes": list(codes),
+        "note": note.strip(),
+    }
+    qa_path = issue_root / "qa.jsonl"
+    lease = acquire_lease(
+        program,
+        f"magazine-qa-{uuid4()}",
+        programs_root=PROGRAMS_ROOT,
+    )
+    try:
+        append_jsonl_line(
+            qa_path,
+            json.dumps(
+                record,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n",
+        )
+    finally:
+        release_lease(
+            lease,
+            programs_root=PROGRAMS_ROOT,
+            require_unchanged=True,
+        )
+    print(str(qa_path))
 
 
 def render_command(

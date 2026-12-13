@@ -51,6 +51,7 @@ class DescriptionPolicy(str, Enum):
 class SharePointConfig:
     site: str
     list_id: str
+    drafts_visible_to_readers: bool = False
 
 
 @dataclass(frozen=True, slots=True)

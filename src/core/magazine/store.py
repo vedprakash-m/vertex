@@ -292,7 +292,11 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
     return EditionConfig(
         version, edition_id, program_id,
         SharePointConfig(_str(sharepoint.get("site"), "sharepoint.site"),
-                         _str(sharepoint.get("list_id"), "sharepoint.list_id")),
+                         _str(sharepoint.get("list_id"), "sharepoint.list_id"),
+                         _bool(
+                             sharepoint.get("drafts_visible_to_readers", False),
+                             "sharepoint.drafts_visible_to_readers",
+                         )),
         audiences,
         PageConfig(
             _str(page.get("title"), "page.title"),

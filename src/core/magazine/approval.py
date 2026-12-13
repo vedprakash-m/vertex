@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
-from src.core.config_loader import load_program_editorial_rules
 from src.core.ado_client import ADOClient
+from src.core.config_loader import load_program_editorial_rules
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.ledger.source_refs import ADOWorkItemRef, OperatorAssertionRef
 from src.core.magazine.approvals import (
@@ -31,6 +31,11 @@ from src.core.magazine.bundle import (
     current_approval,
     issue_save_script,
 )
+from src.core.magazine.cards import (
+    VedCard,
+    reader_visible_recovery_card,
+    render_card,
+)
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.gates import (
     GateContext,
@@ -42,7 +47,12 @@ from src.core.magazine.gates import (
     evaluate_mg5,
     evaluate_mg6,
 )
-from src.core.magazine.models import PagePin, RenderArtifacts, ResolvedIssue
+from src.core.magazine.models import (
+    PageIdentity,
+    PagePin,
+    RenderArtifacts,
+    ResolvedIssue,
+)
 from src.core.magazine.packets import (
     Attestation,
     Packet,
@@ -53,10 +63,10 @@ from src.core.magazine.packets import (
 )
 from src.core.magazine.receipts import (
     IntentOperation,
+    ObservationOutcome,
     Receipt,
     ReceiptRecordType,
     SaveIntent,
-    ObservationOutcome,
     close_intent,
     latest_receipt,
     load_receipts,
@@ -136,12 +146,16 @@ def approve_save(
     ).strip()
     if answer != DRAFT_VISIBILITY_ANSWER:
         raise ValueError("Draft visibility answer did not match.")
+    if edition.sharepoint.drafts_visible_to_readers:
+        _confirm_reader_visible_audience(prompt, edition.audiences)
 
     lease = acquire_lease(
         program_id, f"magazine-save-{uuid4()}", programs_root=program_root.parent
     )
     try:
         _require_unchanged(snapshots)
+        if edition.sharepoint.drafts_visible_to_readers:
+            _verify_ado_revisions(program_root, resolved)
         recorded = _operator_assertion(
             "approve-save",
             f"Approved {edition_id} issue {issue} owner replies.",
@@ -221,6 +235,8 @@ def approve_save(
         _record_save_intent(issue_root=issue_root, intent=intent)
         bundle_path = issue_root / "render" / "bundle" / "save.js"
         _write(bundle_path, script)
+        if edition.sharepoint.drafts_visible_to_readers:
+            _print_reader_visible_save_card(bundle_path, pin.identity)
         return {
             "bundle_path": str(bundle_path),
             "render_digest": artifacts.manifest.render_digest,
@@ -323,9 +339,6 @@ def approve_release(
     """Run the human-only release approval flow and create the bound archive revision."""
     _require_tty(is_tty, "approve release")
     program_root = _program_root(program_root, program_id, edition_id, issue)
-    lease = acquire_lease(
-        program_id, f"magazine-release-{uuid4()}", programs_root=program_root.parent
-    )
     try:
         edition = load_edition(program_root, edition_id)
         resolved = resolve_issue(
@@ -341,84 +354,131 @@ def approve_release(
         _require_exact(prompt, f"Type issue number {issue} to approve release", str(issue))
         _require_exact(
             prompt,
-            f"Page access matches audience {audience.id} ({audience.description})? Type yes",
+            "Viewed the draft on desktop and at 390 px? Type yes",
             "yes",
         )
-        _require_exact(
-            prompt,
-            f"Recipient list matches {audience.distribution_list}? Type yes",
-            "yes",
-        )
-        _require_unchanged(snapshots)
-        _verify_ado_revisions(program_root, resolved)
-        gate_results, artifacts = _render(
-            program_root, program_id, edition_id, issue, resolved
-        )
-        journal = load_receipts(
-            issue_root / "receipts.jsonl", include_intents=True
-        )
-        state = readiness(journal, now=datetime.now(timezone.utc))
-        draft = state.latest_draft
-        if (
-            draft is None
-            or draft.mode != "draft"
-            or draft.result != "match"
-            or draft.render_digest != artifacts.manifest.render_digest
-            or draft.page_version is None
-            or not state.ready_to_publish
-        ):
-            raise ValueError("Release approval requires a current verified draft match.")
-        _require_screenshots(issue_root, resolved, draft.page_version, artifacts.manifest.render_digest)
-        packets, attestations = _packet_state(
-            program_root, program_id, edition_id, issue, resolved
-        )
-        recorded = _operator_assertion(
-            "approve-release",
-            f"Approved {edition_id} issue {issue}, audience {audience.id}.",
-        )
-        approval_id = "release-" + _hash(
-            recorded.principal or recorded.asserted_by,
-            artifacts.manifest.render_digest,
-            draft.observation_id,
-            draft.page_version,
-            audience.id,
-            draft.page.site,
-            draft.page.list_id,
-            draft.page.item_id,
-            draft.page.file_name,
-        )
-        previous = _latest_release(program_root, edition_id, issue)
-        confirmation = confirm_release(
-            ConfirmReleaseRequest(
-                program_id=program_id,
-                edition_id=edition_id,
-                issue=issue,
-                binding=ReleaseBinding(
-                    artifacts.manifest.render_digest,
-                    PagePin(draft.page),
-                    draft.observation_id,
-                    draft.page_version,
-                    audience.id,
-                    approval_id,
-                ),
-                artifacts=artifacts,
-                packets=packets,
-                attestations=attestations,
-                publisher_approval=recorded,
-                correction_of=previous.arev if previous else None,
-            ),
-            workspace_root=program_root.parent.parent,
+        if not edition.sharepoint.drafts_visible_to_readers:
+            _confirm_audience(prompt, audience)
+        qa = _latest_qa(issue_root)
+        if qa is not None:
+            codes = qa.get("codes")
+            rendered_codes = (
+                ", ".join(str(code) for code in codes)
+                if isinstance(codes, list) and codes
+                else "none"
+            )
+            print(
+                f"QA {qa.get('result', 'unknown')}: "
+                f"{rendered_codes}; {qa.get('note', '')}"
+            )
+            if (
+                qa.get("result") == "issues"
+                and not edition.sharepoint.drafts_visible_to_readers
+                and isinstance(codes, list)
+            ):
+                for code in codes:
+                    value = str(code)
+                    _require_exact(
+                        prompt,
+                        f"Acknowledge QA issue {value}. Type {value}",
+                        value,
+                    )
+        lease = acquire_lease(
+            program_id,
+            f"magazine-release-{uuid4()}",
             programs_root=program_root.parent,
         )
-        return {
-            "arev": confirmation.revision.arev,
-            "archive_digest": confirmation.archive_digest,
-            "created": confirmation.created,
-            "audience_id": audience.id,
-            "approval_id": approval_id,
-        }
-    finally:
-        release_lease(lease, programs_root=program_root.parent, require_unchanged=True)
+        try:
+            _require_unchanged(snapshots)
+            if not edition.sharepoint.drafts_visible_to_readers:
+                _verify_ado_revisions(program_root, resolved)
+            gate_results, artifacts = _render(
+                program_root, program_id, edition_id, issue, resolved
+            )
+            journal = load_receipts(
+                issue_root / "receipts.jsonl", include_intents=True
+            )
+            state = readiness(journal, now=datetime.now(timezone.utc))
+            draft = state.latest_draft
+            if (
+                draft is None
+                or draft.mode != "draft"
+                or draft.result != "match"
+                or draft.render_digest != artifacts.manifest.render_digest
+                or draft.page_version is None
+                or state.latest_pin is None
+                or state.open_intents
+            ):
+                raise ValueError(
+                    "Release approval requires a current verified draft match."
+                )
+            packets, attestations = _packet_state(
+                program_root, program_id, edition_id, issue, resolved
+            )
+            recorded = _operator_assertion(
+                "approve-release",
+                f"Approved {edition_id} issue {issue}, audience {audience.id}.",
+            )
+            approval_id = "release-" + _hash(
+                recorded.principal or recorded.asserted_by,
+                artifacts.manifest.render_digest,
+                draft.observation_id,
+                draft.page_version,
+                audience.id,
+                draft.page.site,
+                draft.page.list_id,
+                draft.page.item_id,
+                draft.page.file_name,
+            )
+            previous = _latest_release(program_root, edition_id, issue)
+            confirmation = confirm_release(
+                ConfirmReleaseRequest(
+                    program_id=program_id,
+                    edition_id=edition_id,
+                    issue=issue,
+                    binding=ReleaseBinding(
+                        artifacts.manifest.render_digest,
+                        PagePin(draft.page),
+                        draft.observation_id,
+                        draft.page_version,
+                        audience.id,
+                        approval_id,
+                    ),
+                    artifacts=artifacts,
+                    packets=packets,
+                    attestations=attestations,
+                    publisher_approval=recorded,
+                    correction_of=previous.arev if previous else None,
+                ),
+                workspace_root=program_root.parent.parent,
+                programs_root=program_root.parent,
+            )
+            return {
+                "arev": confirmation.revision.arev,
+                "archive_digest": confirmation.archive_digest,
+                "created": confirmation.created,
+                "audience_id": audience.id,
+                "approval_id": approval_id,
+            }
+        finally:
+            release_lease(
+                lease,
+                programs_root=program_root.parent,
+                require_unchanged=True,
+            )
+    except ValueError:
+        if "edition" in locals() and edition.sharepoint.drafts_visible_to_readers:
+            _print_reader_visible_recovery(
+                program_root,
+                edition_id,
+                issue,
+                page_url=(
+                    edition.sharepoint.site.rstrip("/")
+                    + "/SitePages/"
+                    + edition.page.file_name.format(issue=issue)
+                ),
+            )
+        raise
 
 
 def send_flow(
@@ -433,61 +493,52 @@ def send_flow(
     """Run the human-only send check, then record the operator-reported outcome."""
     _require_tty(is_tty, "send")
     program_root = _program_root(program_root, program_id, edition_id, issue)
+    edition = load_edition(program_root, edition_id)
+    issue_root = _issue_root(program_root, edition_id, issue)
+    release = _latest_release(program_root, edition_id, issue)
+    if release is None:
+        raise ValueError("A verified release is required before send.")
+    manifest = _release_manifest(release)
+    binding = manifest.get("binding")
+    if not isinstance(binding, Mapping):
+        raise ValueError("Release binding is missing.")
+    audience = next(
+        (item for item in edition.audiences if item.id == binding.get("audience_id")),
+        None,
+    )
+    if audience is None:
+        raise ValueError("Release audience is not configured.")
+    receipts_path = issue_root / "receipts.jsonl"
+    snapshots = _snapshot((receipts_path, release.path / "manifest.json"))
+    journal = load_receipts(receipts_path, include_intents=True)
+    receipts = tuple(row for row in journal if isinstance(row, Receipt))
+    state = readiness(
+        journal, now=datetime.now(timezone.utc), release=release
+    )
+    if not state.ready_to_send:
+        details = "; ".join(state.blocked_by)
+        if not details:
+            details = (
+                "the latest observation does not complete the release "
+                "for the active pin epoch"
+            )
+        raise ValueError("Send is not ready: " + details)
+    publish = _require_fresh_publish(receipts, release, manifest)
+    _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
+    _confirm_audience(prompt, audience)
+    outcome = str(
+        prompt("Send now. Then type outcome: sent, failed, or unknown")
+    ).strip()
+    if outcome not in {"sent", "failed", "unknown"}:
+        raise ValueError("Send outcome must be sent, failed, or unknown.")
+    active_raw = str(prompt("Active minutes, or blank if unknown")).strip()
+    active_minutes = int(active_raw) if active_raw else None
+    if active_minutes is not None and active_minutes < 0:
+        raise ValueError("Active minutes cannot be negative.")
     lease = acquire_lease(
         program_id, f"magazine-send-{uuid4()}", programs_root=program_root.parent
     )
     try:
-        edition = load_edition(program_root, edition_id)
-        issue_root = _issue_root(program_root, edition_id, issue)
-        release = _latest_release(program_root, edition_id, issue)
-        if release is None:
-            raise ValueError("A verified release is required before send.")
-        manifest = _release_manifest(release)
-        binding = manifest.get("binding")
-        if not isinstance(binding, Mapping):
-            raise ValueError("Release binding is missing.")
-        audience = next(
-            (item for item in edition.audiences if item.id == binding.get("audience_id")),
-            None,
-        )
-        if audience is None:
-            raise ValueError("Release audience is not configured.")
-        receipts_path = issue_root / "receipts.jsonl"
-        snapshots = _snapshot((receipts_path, release.path / "manifest.json"))
-        journal = load_receipts(receipts_path, include_intents=True)
-        receipts = tuple(row for row in journal if isinstance(row, Receipt))
-        state = readiness(
-            journal, now=datetime.now(timezone.utc), release=release
-        )
-        if not state.ready_to_send:
-            details = "; ".join(state.blocked_by)
-            if not details:
-                details = (
-                    "the latest observation does not complete the release "
-                    "for the active pin epoch"
-                )
-            raise ValueError("Send is not ready: " + details)
-        publish = _require_fresh_publish(receipts, release, manifest)
-        _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-        _require_exact(
-            prompt,
-            f"Page access matches audience {audience.id} ({audience.description})? Type yes",
-            "yes",
-        )
-        _require_exact(
-            prompt,
-            f"Recipient list matches {audience.distribution_list}? Type yes",
-            "yes",
-        )
-        outcome = str(
-            prompt("Send now. Then type outcome: sent, failed, or unknown")
-        ).strip()
-        if outcome not in {"sent", "failed", "unknown"}:
-            raise ValueError("Send outcome must be sent, failed, or unknown.")
-        active_raw = str(prompt("Active minutes, or blank if unknown")).strip()
-        active_minutes = int(active_raw) if active_raw else None
-        if active_minutes is not None and active_minutes < 0:
-            raise ValueError("Active minutes cannot be negative.")
         _require_unchanged(snapshots)
         current_release = _latest_release(program_root, edition_id, issue)
         if (
@@ -571,12 +622,17 @@ def _input_paths(
         issue_root / "reply_excerpts.jsonl",
         issue_root / "receipts.jsonl",
         issue_root / "approvals.jsonl",
+        issue_root / "qa.jsonl",
     ]
     paths.extend(
         program_root / "magazine" / "items" / f"{item.item.id}.yaml"
         for item in resolved.items
     )
-    paths.extend((issue_root / "screens").glob("*.png"))
+    paths.extend(
+        path
+        for path in (program_root / "magazine" / "intake").rglob("*")
+        if path.is_file()
+    )
     return tuple(paths)
 
 
@@ -594,7 +650,7 @@ def _require_unchanged(snapshot: tuple[tuple[Path, str | None], ...]) -> None:
     for path, before in snapshot:
         after = sha256(path.read_bytes()).hexdigest() if path.exists() else None
         if after != before:
-            raise ValueError(f"Approval inputs changed during the prompt: {path.name}.")
+            raise ValueError("INPUTS CHANGED: rerun approve.")
 
 
 def _operator_assertion(action: str, context: str) -> OperatorAssertionRef:
@@ -989,29 +1045,27 @@ def _require_retryable_intents(
     )
 
 
-def _require_screenshots(
-    root: Path,
-    resolved: ResolvedIssue,
-    version: str,
-    digest: str,
-) -> None:
-    for item in resolved.items:
-        for width in (1280, 390):
-            name = f"{item.item.id}-{version}-{digest}-{width}.png"
-            if not (root / "screens" / name).is_file():
-                raise ValueError(f"Release approval is missing screenshot {name!r}.")
-
-
 def _latest_release(root: Path, edition: str, issue: int) -> Any | None:
     base = root / "magazine" / "archive" / edition / f"issue_{issue:03d}"
-    revisions = []
-    for path in base.glob("arev_*") if base.exists() else ():
-        if not path.is_dir() or not path.name.removeprefix("arev_").isdigit():
-            continue
-        revision = load_release(root, edition, issue, int(path.name.removeprefix("arev_")))
-        if revision is not None and verify_release(revision):
-            revisions.append(revision)
-    return max(revisions, key=lambda row: row.arev, default=None)
+    paths = tuple(
+        path
+        for path in (base.glob("arev_*") if base.exists() else ())
+        if path.is_dir() and path.name.removeprefix("arev_").isdigit()
+    )
+    if not paths:
+        return None
+    latest_path = max(
+        paths, key=lambda path: int(path.name.removeprefix("arev_"))
+    )
+    if (latest_path / "tombstone.json").is_file():
+        return None
+    revision = load_release(
+        root,
+        edition,
+        issue,
+        int(latest_path.name.removeprefix("arev_")),
+    )
+    return revision if revision is not None and verify_release(revision) else None
 
 
 def _release_manifest(release: Any) -> dict[str, Any]:
@@ -1040,6 +1094,13 @@ def _require_fresh_publish(
         or publish.archive_digest != release.archive_digest
     ):
         raise ValueError("Send requires the latest observation to be a matching publish check.")
+    now = _utcnow()
+    age = now - publish.observed_at
+    if age < timedelta(0) or age > timedelta(minutes=120):
+        raise ValueError(
+            "SEND BLOCKED: publish observation must be 0 to 120 minutes old; "
+            "run the check read again: vertex magazine read --purpose publish."
+        )
     approval = manifest.get("publisher_approval")
     binding = manifest.get("binding")
     if not isinstance(approval, Mapping) or not isinstance(binding, Mapping):
@@ -1057,6 +1118,110 @@ def _require_fresh_publish(
     ):
         raise ValueError("Publish check belongs to another page.")
     return publish
+
+
+def _confirm_audience(
+    prompt: Callable[[str], str],
+    audience: Any,
+) -> None:
+    _require_exact(
+        prompt,
+        f"Page access matches audience {audience.id} "
+        f"({audience.description})? Type yes",
+        "yes",
+    )
+    _require_exact(
+        prompt,
+        f"Recipient list matches {audience.distribution_list}? Type yes",
+        "yes",
+    )
+
+
+def _confirm_reader_visible_audience(
+    prompt: Callable[[str], str],
+    audiences: tuple[Any, ...],
+) -> None:
+    for audience in audiences:
+        _confirm_audience(prompt, audience)
+
+
+def _print_reader_visible_recovery(
+    program_root: Path,
+    edition: str,
+    issue: int,
+    *,
+    page_url: str,
+) -> None:
+    previous = _latest_release(program_root, edition, issue)
+    print(
+        render_card(
+            reader_visible_recovery_card(
+                correction=previous is not None,
+                page_url=page_url,
+            )
+        )
+    )
+
+
+def _print_reader_visible_save_card(
+    bundle_path: Path,
+    page: PageIdentity,
+) -> None:
+    print(
+        render_card(
+            VedCard(
+                "Run save script",
+                (
+                    f"Open {page.site.rstrip('/')}/SitePages/{page.file_name}.",
+                    "Open DevTools Console.",
+                    f"Paste the contents of {bundle_path}; press Enter.",
+                ),
+                "The console prints VERTEX RESULT: OK. "
+                "This session ends with publish.",
+                "save result",
+                (
+                    (
+                        "Paste blocked",
+                        "type allow pasting, press Enter, then paste again",
+                    ),
+                    (
+                        "Wrong page",
+                        (
+                            f"open {page.site.rstrip('/')}/SitePages/"
+                            f"{page.file_name} and rerun"
+                        ),
+                    ),
+                    (
+                        "VERTEX RESULT: FAILED",
+                        "tell the agent the complete line",
+                    ),
+                ),
+            )
+        )
+    )
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _latest_qa(issue_root: Path) -> dict[str, object] | None:
+    path = issue_root / "qa.jsonl"
+    if not path.is_file():
+        return None
+    rows: list[dict[str, object]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if (
+            not isinstance(row, dict)
+            or row.get("schema_version") != "3.0"
+            or row.get("record_type") != "qa"
+        ):
+            raise ValueError("QA records require schema_version 3.0.")
+        rows.append(row)
+    return rows[-1] if rows else None
 
 
 def _new_save_intent(
