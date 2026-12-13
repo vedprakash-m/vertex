@@ -431,6 +431,17 @@ def test_find_download_selects_newest_exact_match_and_refuses_size(
         maximum_bytes=2,
     ) == newer.resolve()
 
+    intake = downloads / "vertex-intake-status-1 (1).json"
+    intake.write_text("{}", encoding="utf-8")
+    os.utime(intake, (NOW.timestamp() + 5, NOW.timestamp() + 5))
+    assert find_download(
+        downloads_dir=downloads,
+        kind="intake",
+        identifier="status-1",
+        issued_at=NOW,
+        maximum_bytes=2,
+    ) == intake.resolve()
+
     newer.write_text("x" * 3, encoding="utf-8")
     os.utime(newer, (NOW.timestamp() + 3, NOW.timestamp() + 3))
     with pytest.raises(ValueError, match="maximum"):
