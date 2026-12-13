@@ -93,7 +93,11 @@ def load_issue(
         issue=issue,
         kind="approval",
     )
-    qa = _jsonl(issue_root / "qa.jsonl", issue=issue, kind="qa")
+    qa = tuple(
+        row
+        for row in receipts
+        if row.get("record_type") == "qa"
+    )
     metrics = _jsonl(issue_root / "metrics.jsonl", issue=issue, kind="metric")
     archive_root = (
         program_root
@@ -156,7 +160,7 @@ def load_edition(
             _validate_record(payload, kind="decision", path=path, issue=0)
             decisions.append({**payload, "item_id": path.parent.name})
         for path in sorted(intake_root.glob("*/reads/*/summary.json")):
-            summary = _json(path, issue=0, kind="read_summary")
+            summary = _json(path, issue=0, kind="intake_summary")
             if not any(
                 row.get("read_id") == summary.get("read_id")
                 for row in reads
@@ -620,7 +624,10 @@ def _validate_record(
                         "Observation observed_at must include a UTC offset."
                     )
         elif record_type == "qa":
-            required = ("draft_version", "result", "codes", "note")
+            required = (
+                "observed_at", "draft_observation_id", "render_digest",
+                "pin_epoch", "result", "codes", "note",
+            )
         elif record_type == "send_attempt":
             required = (
                 "attempt_id", "kind", "arev", "observation_id",

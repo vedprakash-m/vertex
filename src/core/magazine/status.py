@@ -151,6 +151,7 @@ def issue_status(
         program_root,
         edition,
         issue,
+        issue_next,
         loaded_records.receipts,
         list_intake=list_intake,
         recorded_read_ids={
@@ -263,11 +264,17 @@ def _read_progress_action(
     program_root: Path,
     edition: object,
     issue: int,
+    issue_next: lifecycle.LifecycleNext | None,
     receipts: Iterable[Mapping[str, object]],
     *,
     list_intake: bool,
     recorded_read_ids: set[str] | None = None,
 ) -> lifecycle.LifecycleNext | None:
+    purpose = None
+    if issue_next is not None and "--purpose" in issue_next.argv:
+        purpose_index = issue_next.argv.index("--purpose") + 1
+        if purpose_index < len(issue_next.argv):
+            purpose = issue_next.argv[purpose_index]
     edition_id = str(getattr(edition, "edition_id", ""))
     edition_root = (
         program_root
@@ -310,7 +317,11 @@ def _read_progress_action(
         (
             plan
             for plan in page_plans
-            if plan.purpose in {"pin", "check", "publish"}
+            if (
+                plan.purpose == purpose
+                if purpose in {"pin", "check", "publish", "metrics"}
+                else plan.purpose in {"pin", "check", "publish"}
+            )
         ),
         key=lambda plan: plan.issued_at,
         default=None,
@@ -318,7 +329,7 @@ def _read_progress_action(
     if page_plan is None:
         return None
     program_id = str(getattr(edition, "program_id", ""))
-    if list_intake:
+    if list_intake and purpose != "metrics":
         intake_plans = _read_plans(
             intake_root.glob(
                 "*/reads/*/plan.json"
@@ -356,7 +367,11 @@ def _read_progress_action(
         if page_plan.read_id not in completed_read_ids:
             return None
         read_id = page_plan.read_id
-    if read_id == page_plan.read_id and read_id not in completed_read_ids:
+    summary_paths = (
+        issue_root / read_id / "summary.json",
+        *intake_root.glob(f"*/reads/{read_id}/summary.json"),
+    )
+    if not any(path.is_file() for path in summary_paths):
         return None
     return lifecycle.LifecycleNext(
         actor="agent",
@@ -563,6 +578,8 @@ def _new_intake_item_action(
 ) -> lifecycle.LifecycleNext | None:
     plan = _record_plan(records)
     if plan.get("intake") != "list":
+        return None
+    if records.releases:
         return None
     placed = {
         item_id
