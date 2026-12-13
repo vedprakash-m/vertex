@@ -9,6 +9,7 @@
     "Status": "New",
     "StatusNote": null,
     "Issue": null,
-    "Owner": "Example Contributor"
+    "Owner": "Example Contributor",
+    "Kind": "story"
   }
 }

@@ -1802,11 +1802,19 @@ def _materialize_intake_decisions(handoff: Mapping[str, object]) -> None:
     decisions = tuple(
         {
             "id": row["id"],
-            "decision": row["proposed_decision"],
+            "decision": (
+                row["proposed_decision"]
+                if index == 0
+                else "Needs info"
+            ),
             "reasoning": "Synthetic fixture decision.",
-            "note": row["proposed_note"],
+            "note": (
+                row["proposed_note"]
+                if index == 0
+                else "Deferred for the next issue."
+            ),
         }
-        for row in rows
+        for index, row in enumerate(rows)
         if isinstance(row, Mapping)
     )
     index = json.loads((intake_root / "index.json").read_text(encoding="utf-8"))
