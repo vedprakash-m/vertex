@@ -321,15 +321,19 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
     preview_path.parent.mkdir(parents=True)
     preview_path.write_text("{}", encoding="utf-8")
 
-    review = status._new_intake_item_action(
+    reviewed = status._new_intake_item_action(
         program_root,
         "acme_wins",
         placed,
     )
-
-    assert review is None
+    assert reviewed is None
     monkeypatch.setattr(records, "load_issue", lambda *_args: placed)
     monkeypatch.setattr(records, "load_edition", lambda *_args: records.EditionRecords())
+    monkeypatch.setattr(
+        lifecycle,
+        "evaluate_edition",
+        lambda *_args: lifecycle.EditionLifecycle({"intake": "status_written"}),
+    )
     monkeypatch.setattr(
         lifecycle,
         "evaluate",
@@ -352,8 +356,11 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
     )
 
     assert selected.lifecycle_next is not None
-    assert selected.lifecycle_next.handoff is None
-    assert selected.lifecycle_next.argv[2:3] != ("render",)
+    assert selected.lifecycle_next.argv == (
+        "vertex",
+        "magazine",
+        "packets",
+    )
 
 
 def test_status_handler_renders_production_ved_action_card(

@@ -550,7 +550,8 @@ def render_command(
         render_root / "preview.meta.json",
         json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8"),
     )
-    print(render_root / "preview.html")
+    preview_path = render_root / "preview.html"
+    print(preview_path)
     print(
         "HANDOFF "
         + json.dumps(
@@ -561,12 +562,11 @@ def render_command(
                 "inputs": {},
                 "handoff": {
                     "type": "preview-review",
-                    "artifact": str(render_root / "preview.html"),
+                    "artifact": str(preview_path),
                     "expect": "the operator's preview review decision",
                 },
                 "why": "Review the rendered preview before owner packets.",
             },
-            ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
         )
