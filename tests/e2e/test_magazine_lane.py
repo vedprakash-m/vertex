@@ -1277,8 +1277,8 @@ def test_segment_authoring(
 
 
 def test_approval_pty_inputs_cover_save_and_release() -> None:
-    save = _approval_input("approve:save").splitlines()
-    release = _approval_input("approve:release").splitlines()
+    save = _approval_input("approve:save", 1).splitlines()
+    release = _approval_input("approve:release", 1).splitlines()
 
     assert save[:4] == [
         "none",
