@@ -94,7 +94,10 @@ def issue_status(
             edition,
             resolved_now,
         )
-        intake_cycle_complete = (
+        intake_cycle_complete = any(
+            row.get("record_type") == "intake_status_result"
+            for row in edition_records.receipts
+        ) or (
             intake.next is None
             and intake.position.get("intake") == "status_written"
         )
@@ -159,6 +162,22 @@ def issue_status(
             if row.get("read_id")
         },
     )
+    draft_next = _draft_record_action(
+        loaded_records,
+        program_id=edition.program_id,
+        edition_id=edition_id,
+        issue=issue,
+    )
+    if draft_next is not None:
+        return IssueStatus(
+            edition.program_id,
+            edition_id,
+            issue,
+            lifecycle_trail,
+            dict(evaluated.position),
+            tuple(evaluated.blockers),
+            draft_next,
+        )
     selected_next = (
         intake_item_next
         if intake_item_next is not None
@@ -259,6 +278,60 @@ def _actor_rank(actor: str) -> int:
     return 0 if actor == "agent" else 1
 
 
+def _draft_record_action(
+    records: lifecycle_records.LoadedIssueRecords,
+    *,
+    program_id: str,
+    edition_id: str,
+    issue: int,
+) -> lifecycle.LifecycleNext | None:
+    downloads_raw = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+    if not downloads_raw:
+        return None
+    downloads = Path(downloads_raw).expanduser().resolve()
+    completed = {
+        row.get("intent_id")
+        for row in records.receipts
+        if (
+            row.get("record_type") == "observation"
+            and row.get("kind") == "draft"
+            and row.get("intent_id")
+        )
+    }
+    for intent in reversed(records.receipts):
+        intent_id = intent.get("intent_id")
+        if (
+            intent.get("record_type") != "intent"
+            or intent.get("operation") != "save"
+            or intent.get("outcome") != "open"
+            or intent_id in completed
+            or not isinstance(intent_id, str)
+        ):
+            continue
+        if not (downloads / f"vertex-save-{intent_id}.json").is_file():
+            return None
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex",
+                "magazine",
+                "record",
+                "--program",
+                program_id,
+                "--edition",
+                edition_id,
+                "--draft",
+                "--intent",
+                intent_id,
+                "--issue",
+                str(issue),
+            ),
+            why="Record the completed save download before QA.",
+        )
+    return None
+
+
 def _read_progress_action(
     program_root: Path,
     edition: object,
@@ -315,7 +388,7 @@ def _read_progress_action(
     if page_plan is None:
         return None
     program_id = str(getattr(edition, "program_id", ""))
-    if list_intake and purpose != "metrics":
+    if list_intake and page_plan.purpose in {"pin", "check"}:
         intake_plans = _read_plans(
             intake_root.glob(
                 "*/reads/*/plan.json"

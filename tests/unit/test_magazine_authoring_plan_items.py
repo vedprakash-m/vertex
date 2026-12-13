@@ -349,7 +349,7 @@ def test_qa_records_v3_issue_codes_after_verified_draft(
         / "issue_001"
         / "receipts.jsonl"
     )
-    record = json.loads(path.read_text(encoding="utf-8"))
+    record = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
     assert record["schema_version"] == "3.0"
     assert record["codes"] == ["link", "text_mismatch"]
     assert record["draft_observation_id"] == "draft-1"

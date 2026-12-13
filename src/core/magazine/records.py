@@ -690,13 +690,6 @@ def _validate_record(
                 "reply_id", "approved_by_os_principal", "approved_at",
                 "rejected_reply_ids",
             )
-    elif kind == "qa":
-        required = (
-            "observed_at", "draft_observation_id", "render_digest",
-            "pin_epoch", "result", "codes", "note",
-        )
-        if payload.get("record_type") != "qa":
-            raise ValueError("Invalid schema-v3 QA record_type.")
     elif kind == "metric":
         required = (
             "read_id", "observed_at", "views", "unique_viewers", "complete",
