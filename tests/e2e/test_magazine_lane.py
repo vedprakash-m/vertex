@@ -729,10 +729,6 @@ def test_segment_status_doctor(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="status next packets is implemented by LIFE (owner LIFE)",
-)
 def test_status_json_pty_self_test(tmp_path: Path) -> None:
     manifest = _manifest()
     issues = [int(value) for value in manifest["issues"]]
