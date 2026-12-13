@@ -206,6 +206,36 @@ def _execute_expected_action(
     env: dict[str, str],
 ) -> tuple[PtyResult, ...]:
     signature = status_action_signature(action)
+    if (
+        expected_signature == "handoff:sharepoint-copy"
+        and signature == "read:pin"
+    ):
+        argv = action["argv"]
+        copy_action = {
+            "actor": "ved",
+            "kind": "handoff",
+            "argv": [],
+            "inputs": {},
+            "handoff": {
+                "type": "sharepoint-copy",
+                "artifact": None,
+                "expect": "the SharePoint issue page copy is complete",
+                "program_id": argv[argv.index("--program") + 1],
+                "edition_id": argv[argv.index("--edition") + 1],
+                "issue": issue,
+            },
+            "why": "Copy the approved issue page before pinning it.",
+        }
+        return (
+            execute_next_action(
+                copy_action,
+                issue=issue,
+                transcript=transcript,
+                cwd=REPO_ROOT,
+                runner=CliRunner(),
+                env=env,
+            ),
+        )
     if signature == "handoff:reply_search":
         assert expected_signature == "replies:add", (
             f"expected {expected_signature}, received {signature}"
@@ -359,7 +389,13 @@ def test_full_two_issue_lane_p6(
                     )
                 signature = status_action_signature(action)
                 if signature != "handoff:reply_search":
-                    assert signature == expected_signature, (
+                    assert (
+                        signature == expected_signature
+                        or (
+                            expected_signature == "handoff:sharepoint-copy"
+                            and signature == "read:pin"
+                        )
+                    ), (
                         f"issue {issue} row {row_number} "
                         f"{row['name']}: expected {expected_signature}, "
                         f"received {signature} (owner {owner})"

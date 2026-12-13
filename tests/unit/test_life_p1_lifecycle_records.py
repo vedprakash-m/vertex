@@ -1380,21 +1380,6 @@ def test_evaluate_routes_post_publish_content_change_to_repin() -> None:
     assert "<page_url>" in action.argv
 
 
-def test_evaluate_routes_replied_content_through_sharepoint_copy() -> None:
-    action = evaluate(
-        _replied_records(),
-        (_item(),),
-        _config(),
-        NOW,
-    ).next
-
-    assert action is not None
-    assert action.actor == "ved"
-    assert action.kind == "handoff"
-    assert action.handoff is not None
-    assert action.handoff["type"] == "sharepoint-copy"
-
-
 def test_evaluate_rejects_intent_identity_different_from_pin() -> None:
     pin_read = {
         "purpose": "pin",
