@@ -8,12 +8,13 @@ import os
 from pathlib import Path
 import hashlib
 from typing import cast
+from uuid import uuid4
 
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.magazine.intake import import_intake_read
-from src.core.magazine.paths import resolve_edition_root
+from src.core.magazine.paths import resolve_edition_root, resolve_ingress_file
 from src.core.magazine.reads import (
     ReadRequest,
     ReadPurpose,
@@ -25,6 +26,7 @@ from src.core.magazine.reads import (
     resolve_read_plan,
     write_read_program,
 )
+from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
 
@@ -37,6 +39,7 @@ def read_command(
     items: str | None,
 ) -> None:
     """Issue one contained read plan and the configured read wrapper."""
+    programs_root = _active_programs_root()
     item_ids = (
         tuple(value.strip() for value in items.split(",") if value.strip())
         if items
@@ -61,12 +64,12 @@ def read_command(
             page_url=page_url,
             item_ids=item_ids,
         ),
-        programs_root=PROGRAMS_ROOT,
+        programs_root=programs_root,
         now=datetime.now().astimezone(),
     )
     plan_path, wrapper_path = write_read_program(
         plan,
-        programs_root=PROGRAMS_ROOT,
+        programs_root=programs_root,
     )
     typer.echo(f"Read {plan.read_id}")
     typer.echo(f"Plan {plan_path}")
@@ -93,6 +96,7 @@ def record_read_command(
     file: Path | None,
 ) -> None:
     """Validate and record one page, metrics or intake read."""
+    programs_root = _active_programs_root()
     read_plan_path = _find_plan(
         program.strip(),
         edition.strip(),
@@ -117,9 +121,17 @@ def record_read_command(
         raise typer.BadParameter(
             f"Read summary is missing; expected {summary_path}."
         )
-    raw = source.read_bytes()
-    if len(raw) > 64 * 1024:
+    if source.stat().st_size > 64 * 1024:
         raise typer.BadParameter("Read summary exceeds the 64 KB maximum.")
+    try:
+        source = resolve_ingress_file(source, maximum_bytes=64 * 1024)
+    except ValueError as error:
+        if "contain one object" in str(error):
+            raise typer.BadParameter(
+                "Read summary must contain one JSON object."
+            ) from error
+        raise typer.BadParameter(str(error)) from error
+    raw = source.read_bytes()
     try:
         payload = json.loads(raw)
     except (UnicodeError, json.JSONDecodeError) as error:
@@ -127,38 +139,50 @@ def record_read_command(
     if not isinstance(payload, dict):
         raise typer.BadParameter("Read summary must contain one JSON object.")
     summary = load_read_summary(plan, payload)
-    if summary_path.exists() and summary_path.read_bytes() != raw:
-        raise typer.BadParameter(
-            "read_id is already bound to different summary bytes"
-        )
     edition_root = resolve_edition_root(
-        PROGRAMS_ROOT,
+        programs_root,
         plan.program_id,
         plan.edition_id,
     )
-    if plan.purpose in {"intake-index", "intake-content"}:
-        intake_root = (
-            edition_root / "intake" / str(plan.target["list_id"])
+    lease = acquire_lease(
+        plan.program_id,
+        f"magazine-read-{uuid4()}",
+        programs_root=programs_root,
+    )
+    try:
+        if summary_path.exists() and summary_path.read_bytes() != raw:
+            raise typer.BadParameter(
+                "read_id is already bound to different summary bytes"
+            )
+        if plan.purpose in {"intake-index", "intake-content"}:
+            intake_root = (
+                edition_root / "intake" / str(plan.target["list_id"])
+            )
+            import_intake_read(
+                intake_root,
+                payload,
+            )
+            result = "imported"
+        else:
+            publish_binding = None
+            if plan.purpose == "publish":
+                if plan.issue is None:
+                    raise typer.BadParameter("Publish read plan is missing its issue.")
+                publish_binding = _publish_binding(edition_root, plan.issue)
+            records_path = record_read_summary(
+                plan,
+                summary,
+                edition_root=edition_root,
+                publish_binding=publish_binding,
+            )
+            result = records_path.name
+        _write_bytes_atomic(summary_path, raw)
+    finally:
+        release_lease(
+            lease,
+            programs_root=programs_root,
+            require_unchanged=True,
         )
-        import_intake_read(
-            intake_root,
-            payload,
-        )
-        result = "imported"
-    else:
-        publish_binding = None
-        if plan.purpose == "publish":
-            if plan.issue is None:
-                raise typer.BadParameter("Publish read plan is missing its issue.")
-            publish_binding = _publish_binding(edition_root, plan.issue)
-        records_path = record_read_summary(
-            plan,
-            summary,
-            edition_root=edition_root,
-            publish_binding=publish_binding,
-        )
-        result = records_path.name
-    summary_path.write_bytes(raw)
     if download is not None:
         download.unlink()
     typer.echo(f"{plan.purpose} {summary.read_id} {result}")
@@ -172,43 +196,67 @@ def record_draft_command(
     file: Path | None,
 ) -> None:
     """Validate and reconcile one Ved-run save download."""
-    edition_root = resolve_edition_root(PROGRAMS_ROOT, program, edition)
+    programs_root = _active_programs_root()
+    edition_root = resolve_edition_root(programs_root, program, edition)
     issue_root = edition_root / "issues" / f"issue_{issue:03d}"
     receipts_path = issue_root / "receipts.jsonl"
-    intent = _open_intent(receipts_path, intent_id)
-    download: Path | None = None
-    source = file
-    if source is None:
-        download = find_download(
-            downloads_dir=_downloads_dir(program, edition),
-            kind="save",
-            identifier=intent_id,
-            issued_at=_parse_time(intent.get("issued_at"), "intent issued_at"),
-            maximum_bytes=2 * 1024 * 1024,
-        )
-        source = download
-    if source.stat().st_size > 2 * 1024 * 1024:
-        raise typer.BadParameter("Save download exceeds the 2 MB maximum.")
-    raw = source.read_bytes()
-    try:
-        observation = json.loads(raw)
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise typer.BadParameter("Save download JSON is malformed.") from error
-    if not isinstance(observation, dict):
-        raise typer.BadParameter("Save download must contain one JSON object.")
-    render_digest, field_hashes = _expected_save_fields(issue_root)
-    if intent.get("render_digest") != render_digest:
-        raise typer.BadParameter("Approved render changed since the save intent.")
-    record = record_save_observation(
-        receipts_path=receipts_path,
-        intent=intent,
-        observation=observation,
-        download_bytes=raw,
-        expected_render_digest=render_digest,
-        expected_field_hashes=field_hashes,
+    lease = acquire_lease(
+        program,
+        f"magazine-draft-record-{uuid4()}",
+        programs_root=programs_root,
     )
-    if download is not None:
-        download.unlink()
+    try:
+        intent = _open_intent(receipts_path, intent_id)
+        download: Path | None = None
+        source = file
+        if source is None:
+            download = find_download(
+                downloads_dir=_downloads_dir(program, edition),
+                kind="save",
+                identifier=intent_id,
+                issued_at=_parse_time(intent.get("issued_at"), "intent issued_at"),
+                maximum_bytes=2 * 1024 * 1024,
+            )
+            source = download
+        if source.stat().st_size > 2 * 1024 * 1024:
+            raise typer.BadParameter("Save download exceeds the 2 MB maximum.")
+        try:
+            source = resolve_ingress_file(
+                source,
+                maximum_bytes=2 * 1024 * 1024,
+            )
+        except ValueError as error:
+            if "contain one object" in str(error):
+                raise typer.BadParameter(
+                    "Save download must contain one JSON object."
+                ) from error
+            raise typer.BadParameter(str(error)) from error
+        raw = source.read_bytes()
+        try:
+            observation = json.loads(raw)
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise typer.BadParameter("Save download JSON is malformed.") from error
+        if not isinstance(observation, dict):
+            raise typer.BadParameter("Save download must contain one JSON object.")
+        render_digest, field_hashes = _expected_save_fields(issue_root)
+        if intent.get("render_digest") != render_digest:
+            raise typer.BadParameter("Approved render changed since the save intent.")
+        record = record_save_observation(
+            receipts_path=receipts_path,
+            intent=intent,
+            observation=observation,
+            download_bytes=raw,
+            expected_render_digest=render_digest,
+            expected_field_hashes=field_hashes,
+        )
+        if download is not None:
+            download.unlink()
+    finally:
+        release_lease(
+            lease,
+            programs_root=programs_root,
+            require_unchanged=True,
+        )
     typer.echo(
         f"draft {intent_id} {record['outcome']} "
         f"{record.get('version') or ''}".rstrip()
@@ -218,7 +266,7 @@ def record_draft_command(
 def _find_plan(program: str, edition: str, read_id: str) -> Path:
     if not read_id or Path(read_id).name != read_id:
         raise typer.BadParameter("read_id must be one safe name component.")
-    edition_root = resolve_edition_root(PROGRAMS_ROOT, program, edition)
+    edition_root = resolve_edition_root(_active_programs_root(), program, edition)
     candidates = [
         path
         for path in (
@@ -234,8 +282,21 @@ def _find_plan(program: str, edition: str, read_id: str) -> Path:
     return candidates[0]
 
 
+def _write_bytes_atomic(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _downloads_dir(program: str, edition: str) -> Path:
-    edition_root = resolve_edition_root(PROGRAMS_ROOT, program, edition)
+    edition_root = resolve_edition_root(_active_programs_root(), program, edition)
     config = load_yaml_mapping(edition_root / "edition.yaml")
     magazine = config.get("magazine")
     configured = magazine.get("downloads_dir") if isinstance(magazine, dict) else None
@@ -273,6 +334,11 @@ def _downloads_dir(program: str, edition: str) -> Path:
         except (AttributeError, OSError):
             pass
     return (Path.home() / "Downloads").resolve()
+
+
+def _active_programs_root() -> Path:
+    configured = os.environ.get("VERTEX_PROGRAMS_ROOT")
+    return Path(configured).expanduser().resolve() if configured else PROGRAMS_ROOT
 
 
 def _open_intent(path: Path, intent_id: str) -> dict[str, object]:

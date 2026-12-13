@@ -9,11 +9,11 @@ import hmac
 import json
 from pathlib import Path
 import re
-import os
 from typing import Literal, cast
 from urllib.parse import quote, urlparse, urlunparse
 from uuid import uuid4
 
+from src.core.jsonl_utils import append_jsonl_line
 from src.core.magazine.paths import (
     resolve_edition_root,
     resolve_issue_root,
@@ -572,11 +572,7 @@ def _append_idempotent(
                 raise ValueError(
                     f"read record {identity!r} is already bound to different bytes"
                 )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line)
-        handle.flush()
-        os.fsync(handle.fileno())
+    append_jsonl_line(path, line)
 
 
 def _page_read_record(
@@ -1240,18 +1236,15 @@ def record_save_observation(
         return record
     if any(row.get("outcome") in {"match", "mismatch"} for row in existing):
         raise ValueError("intent_id is already closed by a different save download")
-    receipts_path.parent.mkdir(parents=True, exist_ok=True)
-    with receipts_path.open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(
-                record,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ) + "\n"
-        )
-        handle.flush()
-        os.fsync(handle.fileno())
+    append_jsonl_line(
+        receipts_path,
+        json.dumps(
+            record,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ) + "\n",
+    )
     return record
 
 
