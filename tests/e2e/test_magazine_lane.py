@@ -694,6 +694,16 @@ def test_approval_pty_inputs_cover_save_and_release() -> None:
     ]
     assert save[4:] == ["yes", "yes"]
     assert release == ["readers", "1", "yes", "yes", "yes"]
+    assert status_action_signature(
+        {
+            "kind": "handoff",
+            "handoff": {
+                "type": "run_script",
+                "artifact": "scripts/save-intent-1.js",
+                "expect": "vertex-save-intent-1.json",
+            },
+        }
+    ) == "handoff:save-script"
 
 
 @pytest.mark.xfail(

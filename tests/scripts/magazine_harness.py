@@ -152,7 +152,11 @@ def status_action_signature(action: Mapping[str, object]) -> str:
         handoff = action.get("handoff")
         if not isinstance(handoff, Mapping):
             raise AssertionError("handoff action payload is missing")
-        return f"handoff:{handoff.get('type', 'unknown')}"
+        handoff_type = str(handoff.get("type", "unknown"))
+        artifact = str(handoff.get("artifact") or "")
+        if handoff_type == "run_script" and artifact.startswith("scripts/save-"):
+            return "handoff:save-script"
+        return f"handoff:{handoff_type}"
     argv = action.get("argv")
     if not isinstance(argv, list):
         raise AssertionError("status command action argv is missing")
