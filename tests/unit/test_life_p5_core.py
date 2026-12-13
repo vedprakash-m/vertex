@@ -258,6 +258,38 @@ def test_status_routes_plan_with_accepted_intake_to_item_new(
     assert edit is not None
     assert edit.argv[2:4] == ("item", "edit")
     assert edit.argv[-2:] == ("--file", str(item_path.resolve()))
+    source["revision"] = 2
+    item_path.write_text(
+        yaml.safe_dump(source, sort_keys=False),
+        encoding="utf-8",
+    )
+    place = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        loaded,
+    )
+    assert place is not None
+    assert place.argv[2:4] == ("plan", "place")
+    assert place.argv[-4:-2] == ("--item", "itm-intake-1")
+
+    placed = records.LoadedIssueRecords(
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        plan={
+            "intake": "list",
+            "slots": {"featured": ["itm-intake-1"]},
+        },
+    )
+
+    lint = status._new_intake_item_action(
+        program_root,
+        "acme_wins",
+        placed,
+    )
+
+    assert lint is not None
+    assert lint.argv[2:4] == ("lint", "--program")
 
 
 def test_status_handler_renders_production_ved_action_card(

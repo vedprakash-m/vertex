@@ -265,8 +265,6 @@ def _new_intake_item_action(
         if isinstance(item_ids, (list, tuple))
         for item_id in item_ids
     }
-    if placed:
-        return None
     raw = load_yaml_mapping(
         program_root
         / "magazine"
@@ -313,6 +311,35 @@ def _new_intake_item_action(
         if item_path.exists():
             item_payload = load_yaml_mapping(item_path)
             revision = item_payload.get("revision")
+            if item_id in placed:
+                lint_path = (
+                    program_root
+                    / "magazine"
+                    / "editions"
+                    / edition_id
+                    / "issues"
+                    / f"issue_{records.issue:03d}"
+                    / "lint"
+                    / "proposals.yaml"
+                )
+                if not lint_path.is_file():
+                    return lifecycle.LifecycleNext(
+                        actor="agent",
+                        kind="command",
+                        argv=(
+                            "vertex",
+                            "magazine",
+                            "lint",
+                            "--program",
+                            records.program_id,
+                            "--edition",
+                            edition_id,
+                            "--issue",
+                            str(records.issue),
+                        ),
+                        why="Run authoring lint before issuing owner packets.",
+                    )
+                continue
             if revision == 1:
                 return lifecycle.LifecycleNext(
                     actor="agent",
@@ -334,6 +361,29 @@ def _new_intake_item_action(
                         str(item_path.resolve()),
                     ),
                     why=f"Review and confirm authored intake item {item_id!r}.",
+                )
+            if item_id not in placed:
+                section = _item_section(raw, kind)
+                return lifecycle.LifecycleNext(
+                    actor="agent",
+                    kind="command",
+                    argv=(
+                        "vertex",
+                        "magazine",
+                        "plan",
+                        "place",
+                        "--program",
+                        records.program_id,
+                        "--edition",
+                        edition_id,
+                        "--issue",
+                        str(records.issue),
+                        "--item",
+                        item_id,
+                        "--section",
+                        section,
+                    ),
+                    why=f"Place intake-derived item {item_id!r} in the issue.",
                 )
             continue
         return lifecycle.LifecycleNext(
@@ -361,6 +411,23 @@ def _new_intake_item_action(
             ),
         )
     return None
+
+
+def _item_section(edition: Mapping[str, object], kind: str) -> str:
+    sections = edition.get("sections")
+    if isinstance(sections, list):
+        for raw_section in sections:
+            if not isinstance(raw_section, Mapping):
+                continue
+            kinds = raw_section.get("kinds")
+            section_id = raw_section.get("id")
+            if (
+                isinstance(section_id, str)
+                and isinstance(kinds, (list, tuple))
+                and kind in kinds
+            ):
+                return section_id
+    raise ValueError(f"No section accepts intake item kind {kind!r}.")
 
 
 def _with_list_intake(
