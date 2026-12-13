@@ -84,6 +84,7 @@ from src.core.magazine.replies import (
 )
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
+from src.core.jsonl_utils import parse_jsonl_line
 from src.core.people_directory_schema import load_people_directory
 from src.core.people_namespace_bridge import normalize_email_for_lookup
 from src.core.workspace_lease import acquire_lease, release_lease
@@ -1213,7 +1214,7 @@ def _latest_qa(issue_root: Path) -> dict[str, object] | None:
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        row = json.loads(line)
+        row = parse_jsonl_line(line)
         if (
             not isinstance(row, dict)
             or row.get("schema_version") != "3.0"

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
 import os
@@ -13,8 +14,14 @@ from uuid import uuid4
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
+from src.core.jsonl_utils import parse_jsonl_line
 from src.core.magazine.intake import import_intake_read
-from src.core.magazine.paths import resolve_edition_root, resolve_ingress_file
+from src.core.magazine.paths import (
+    resolve_edition_root,
+    resolve_ingress_file,
+    resolve_program_root,
+)
+from src.core.magazine.records import load_issue
 from src.core.magazine.reads import (
     ReadRequest,
     ReadPurpose,
@@ -134,7 +141,7 @@ def record_read_command(
         raise typer.BadParameter(str(error)) from error
     raw = source.read_bytes()
     try:
-        payload = json.loads(raw)
+        payload = parse_jsonl_line(raw.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise typer.BadParameter("Read summary JSON is malformed.") from error
     if not isinstance(payload, dict):
@@ -212,7 +219,12 @@ def record_draft_command(
         programs_root=programs_root,
     )
     try:
-        intent = _open_intent(receipts_path, intent_id)
+        loaded = load_issue(
+            resolve_program_root(programs_root, program),
+            edition,
+            issue,
+        )
+        intent = _open_intent(loaded.receipts, intent_id)
         download: Path | None = None
         source = file
         if source is None:
@@ -239,7 +251,7 @@ def record_draft_command(
             raise typer.BadParameter(str(error)) from error
         raw = source.read_bytes()
         try:
-            observation = json.loads(raw)
+            observation = parse_jsonl_line(raw.decode("utf-8"))
         except (UnicodeError, json.JSONDecodeError) as error:
             raise typer.BadParameter("Save download JSON is malformed.") from error
         if not isinstance(observation, dict):
@@ -348,18 +360,19 @@ def _active_programs_root() -> Path:
     return Path(configured).expanduser().resolve() if configured else PROGRAMS_ROOT
 
 
-def _open_intent(path: Path, intent_id: str) -> dict[str, object]:
-    if not path.is_file():
+def _open_intent(
+    receipts: tuple[Mapping[str, object], ...],
+    intent_id: str,
+) -> dict[str, object]:
+    if not receipts:
         raise typer.BadParameter("No open save intent exists.")
     intents: list[dict[str, object]] = []
     closed: set[str] = set()
     legacy_seen = False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if not isinstance(row, dict):
+    for item in receipts:
+        if not isinstance(item, Mapping):
             raise typer.BadParameter("Receipt journal contains a non-object row.")
+        row = dict(item)
         if row.get("schema_version") != "3.0":
             legacy_seen = True
             continue

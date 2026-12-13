@@ -13,11 +13,16 @@ from typing import Literal, cast
 from urllib.parse import quote, urlparse, urlunparse
 from uuid import uuid4
 
-from src.core.jsonl_utils import append_jsonl_line
 from src.core.magazine.paths import (
     resolve_edition_root,
     resolve_issue_root,
     resolve_program_root,
+)
+from src.core.magazine.records import (
+    append_issue_record,
+    append_save_observation,
+    load_issue,
+    load_issue_records,
 )
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -162,8 +167,8 @@ def resolve_read_plan(
         issue_root = resolve_issue_root(
             programs_root, request.program_id, request.edition_id, request.issue or 0
         )
-        receipts_path = issue_root / "receipts.jsonl"
-        latest_pin = _latest_pin(receipts_path)
+        loaded = load_issue(program_root, request.edition_id, request.issue or 0)
+        latest_pin = _latest_pin(loaded.receipts)
         if request.purpose == "pin":
             if not request.page_url:
                 raise ValueError("page URL is required for pin reads")
@@ -544,43 +549,11 @@ def _required_string(value: object, name: str) -> str:
     return value
 
 
-def _append_idempotent(
-    path: Path,
-    record: Mapping[str, object],
-    *,
-    identity: tuple[object, ...],
-) -> None:
-    line = json.dumps(
-        record, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ) + "\n"
-    existing: list[Mapping[str, object]] = []
-    if path.exists():
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            if not raw.strip():
-                continue
-            parsed = json.loads(raw)
-            if not isinstance(parsed, Mapping):
-                raise ValueError("Record journal entry must be an object")
-            existing.append(parsed)
-            existing_identity = (
-                parsed.get("read_id"),
-                parsed.get("day"),
-                parsed.get("window"),
-            )
-            if existing_identity == identity:
-                if dict(parsed) == dict(record):
-                    return
-                raise ValueError(
-                    f"read record {identity!r} is already bound to different bytes"
-                )
-    append_jsonl_line(path, line)
-
-
 def _page_read_record(
     plan: ReadPlan,
     summary: ReadSummary,
     base: Mapping[str, object],
-    receipts_path: Path,
+    receipts: tuple[Mapping[str, object], ...],
 ) -> dict[str, object]:
     page = summary.fields.get("page")
     hashes = summary.fields.get("hashes")
@@ -607,7 +580,7 @@ def _page_read_record(
         record["result"] = "mismatch"
         record["reasons"] = ["checked out by another user"]
     if summary.purpose in {"check", "publish"}:
-        reference = _latest_reference_hashes(receipts_path)
+        reference = _latest_reference_hashes(receipts)
         if reference is None:
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
@@ -628,22 +601,42 @@ def _page_read_record(
     return record
 
 
-def _latest_reference_hashes(path: Path) -> dict[str, object] | None:
-    if not path.is_file():
-        return None
+def _latest_reference_hashes(
+    receipts: Path | tuple[Mapping[str, object], ...],
+) -> dict[str, object] | None:
+    if isinstance(receipts, Path):
+        receipts = load_issue_records(receipts, issue=1, kind="receipt")
     matches: list[dict[str, object]] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip():
-            continue
-        row = json.loads(raw)
+    for row in receipts:
+        field_hashes = row.get("field_hashes")
         if (
             isinstance(row, Mapping)
             and row.get("kind") == "draft"
             and row.get("outcome", row.get("result")) == "match"
-            and isinstance(row.get("field_hashes"), Mapping)
+            and isinstance(field_hashes, Mapping)
         ):
-            matches.append(dict(row["field_hashes"]))
+            matches.append(dict(field_hashes))
     return matches[-1] if matches else None
+
+
+def _load_issue_receipts(
+    edition_root: Path,
+    plan: ReadPlan,
+    issue: int,
+) -> tuple[Mapping[str, object], ...]:
+    receipts_path = (
+        edition_root / "issues" / f"issue_{issue:03d}" / "receipts.jsonl"
+    )
+    if (
+        edition_root.name == plan.edition_id
+        and edition_root.parent.name == "editions"
+    ):
+        return load_issue(
+            edition_root.parents[2],
+            plan.edition_id,
+            issue,
+        ).receipts
+    return load_issue_records(receipts_path, issue=issue, kind="receipt")
 
 
 def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
@@ -680,17 +673,16 @@ def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
 
 
 def _require_verified_publish(
-    receipts_path: Path,
+    receipts: Path | tuple[Mapping[str, object], ...],
     plan: ReadPlan,
     summary: ReadSummary,
 ) -> None:
-    if not receipts_path.is_file():
+    if isinstance(receipts, Path):
+        receipts = load_issue_records(receipts, issue=1, kind="receipt")
+    if not receipts:
         raise ValueError("Metrics require a verified publish observation")
     latest = None
-    for raw in receipts_path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip():
-            continue
-        row = json.loads(raw)
+    for row in receipts:
         if (
             isinstance(row, Mapping)
             and row.get("kind") == "publish"
@@ -799,14 +791,13 @@ def _page_urls(
     return tuple(rows)
 
 
-def _latest_pin(path: Path) -> tuple[int, dict[str, object]] | None:
-    if not path.is_file():
-        return None
+def _latest_pin(
+    receipts: Path | tuple[Mapping[str, object], ...],
+) -> tuple[int, dict[str, object]] | None:
+    if isinstance(receipts, Path):
+        receipts = load_issue_records(receipts, issue=1, kind="receipt")
     matches: list[tuple[int, dict[str, object]]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
+    for row in receipts:
         if not isinstance(row, Mapping):
             continue
         if (
@@ -1083,18 +1074,24 @@ def record_read_summary(
             archive_digest=archive_digest,
         )
     if summary.purpose == "metrics":
-        _require_verified_publish(issue_root / "receipts.jsonl", plan, summary)
+        receipts = _load_issue_receipts(edition_root, plan, issue)
+        _require_verified_publish(receipts, plan, summary)
         records_path = issue_root / "metrics.jsonl"
         records = _metric_records(summary)
     else:
         records_path = issue_root / "receipts.jsonl"
-        records = (_page_read_record(plan, summary, now_payload, records_path),)
+        receipts = _load_issue_receipts(edition_root, plan, issue)
+        records = (
+            _page_read_record(plan, summary, now_payload, receipts),
+        )
     issue_root.mkdir(parents=True, exist_ok=True)
     for record in records:
-        _append_idempotent(
+        append_issue_record(
             records_path,
             record,
-            identity=(record.get("read_id"), record.get("day"), record.get("window")),
+            issue=issue,
+            kind="metric" if summary.purpose == "metrics" else "receipt",
+            identity=("read_id", "day", "window"),
         )
     return records_path
 
@@ -1221,32 +1218,7 @@ def record_save_observation(
         "step": observation.get("step"),
         "provider_error_code": observation.get("provider_error_code"),
     }
-    existing: list[Mapping[str, object]] = []
-    if receipts_path.exists():
-        for raw in receipts_path.read_text(encoding="utf-8").splitlines():
-            if not raw.strip():
-                continue
-            row = json.loads(raw)
-            if (
-                isinstance(row, Mapping)
-                and row.get("record_type") == "observation"
-                and row.get("kind") == "draft"
-                and row.get("intent_id") == intent.get("intent_id")
-            ):
-                existing.append(row)
-    if any(dict(row) == record for row in existing):
-        return record
-    if any(row.get("outcome") in {"match", "mismatch"} for row in existing):
-        raise ValueError("intent_id is already closed by a different save download")
-    append_jsonl_line(
-        receipts_path,
-        json.dumps(
-            record,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ) + "\n",
-    )
+    append_save_observation(receipts_path, record)
     return record
 
 
