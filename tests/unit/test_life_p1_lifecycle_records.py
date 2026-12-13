@@ -2962,6 +2962,8 @@ def test_issue_status_advances_outstanding_page_read_plans(
     plan = {
         "schema_version": "3.0",
         "read_id": "read-pin",
+        "program_id": "acme",
+        "edition_id": "wins",
         "purpose": "pin",
         "pin_epoch": 1,
         "issued_at": "2026-12-12T12:00:00Z",
@@ -2973,7 +2975,8 @@ def test_issue_status_advances_outstanding_page_read_plans(
     (issue_plan_root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     if include_intake_plan:
         intake_plan_root = (
-            edition_root
+            tmp_path
+            / "magazine"
             / "intake"
             / "list-1"
             / "reads"
@@ -3015,7 +3018,19 @@ def test_issue_status_advances_outstanding_page_read_plans(
         magazine_status.lifecycle,
         "evaluate_edition",
         lambda *_args: magazine_lifecycle.lifecycle.EditionLifecycle(
-            {"intake": "status_written"}
+            {"intake": "status_written"},
+            next=magazine_lifecycle.lifecycle.LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=(
+                    "vertex",
+                    "magazine",
+                    "intake",
+                    "vet",
+                    "--propose",
+                ),
+                why="Prepare intake proposals.",
+            ),
         ),
     )
     monkeypatch.setattr(
@@ -3067,11 +3082,18 @@ def test_issue_status_records_completed_intake_before_approval(
         edition_root / "issues" / "issue_001" / "browser" / "read-pin"
     )
     intake_plan = (
-        edition_root / "intake" / "list-1" / "reads" / "read-intake"
+        tmp_path
+        / "magazine"
+        / "intake"
+        / "list-1"
+        / "reads"
+        / "read-intake"
     )
     payload = {
         "schema_version": "3.0",
         "read_id": "read-pin",
+        "program_id": "acme",
+        "edition_id": "wins",
         "purpose": "pin",
         "pin_epoch": 1,
         "issued_at": "2026-12-12T12:00:00Z",

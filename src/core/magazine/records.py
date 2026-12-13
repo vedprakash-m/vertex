@@ -749,18 +749,19 @@ def _validate_record(
         if purpose not in purpose_fields:
             raise ValueError("Invalid schema-v3 read purpose.")
         required += purpose_fields[str(purpose)]
-        signed_in = payload.get("signed_in")
-        if (
-            not isinstance(signed_in, Mapping)
-            or any(
-                not isinstance(signed_in.get(name), str)
-                or not signed_in[name].strip()
-                for name in ("id", "login", "email")
-            )
-        ):
-            raise ValueError(
-                "Read summary signed_in.id/login/email must be non-empty."
-            )
+        if purpose in {"pin", "check", "publish", "intake-index"}:
+            signed_in = payload.get("signed_in")
+            if (
+                not isinstance(signed_in, Mapping)
+                or any(
+                    not isinstance(signed_in.get(name), str)
+                    or not signed_in[name].strip()
+                    for name in ("id", "login", "email")
+                )
+            ):
+                raise ValueError(
+                    "Read summary signed_in.id/login/email must be non-empty."
+                )
     elif kind == "decision":
         required = (
             "decision", "reasoning", "note", "decided_fingerprint",

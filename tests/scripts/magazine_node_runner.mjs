@@ -62,6 +62,12 @@ try {
 }
 
 const mock = new SharePointMock(fixturesRoot);
+const planMatch = source.match(/^const PLAN = (.+);$/m);
+let generatedPlan = null;
+if (planMatch) {
+  generatedPlan = JSON.parse(planMatch[1]);
+  mock.configureGeneratedPlan(generatedPlan);
+}
 const document = mock.createDocument();
 const window = {
   _spPageContextInfo: {
@@ -75,6 +81,7 @@ const window = {
   }
 };
 const context = vm.createContext({
+  _spPageContextInfo: window._spPageContextInfo,
   Blob,
   console: {
     log: () => {},
@@ -94,7 +101,13 @@ const context = vm.createContext({
 });
 
 try {
-  const result = await vm.runInContext(`(async () => {\n${source}\n})()`, context, {
+  const executableSource = generatedPlan?.intent_id
+    ? source.replace(
+        "runPlan().catch((error) => {\n    console.error(error);\n  });",
+        "return runPlan();"
+      )
+    : source;
+  const result = await vm.runInContext(`(async () => {\n${executableSource}\n})()`, context, {
     filename: pathToFileURL(scriptPath).href,
     timeout: 10_000
   });

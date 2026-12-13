@@ -26,6 +26,7 @@ from src.core.magazine.metrics import (
     record_metric_summary,
     resolve_metric_anchor,
 )
+from src.core.magazine.records import load_issue
 from src.core.magazine.trend import render_engagement_trend
 
 ANCHOR = datetime(2027, 1, 1, 12, tzinfo=UTC)
@@ -131,6 +132,38 @@ def test_metrics_record_accepts_release_without_render_digest_and_is_idempotent(
     assert len(rows) == len(first)
     assert all(row["schema_version"] == "3.0" for row in rows)
     assert all("render_digest" not in row for row in rows)
+
+
+def test_issue_records_accept_metrics_read_without_signed_in(tmp_path: Path) -> None:
+    summary = {
+        "schema_version": "3.0",
+        "read_id": "metrics-1",
+        "purpose": "metrics",
+        "pin_epoch": 1,
+        "observed_at": ANCHOR.isoformat(),
+        "runner": "agent",
+        "calls": [],
+        "summary_digest": "a" * 64,
+        **_summary()["fields"],
+    }
+    path = (
+        tmp_path
+        / "program_a"
+        / "magazine"
+        / "editions"
+        / "edition_a"
+        / "issues"
+        / "issue_001"
+        / "browser"
+        / "metrics-1"
+        / "summary.json"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(summary), encoding="utf-8")
+
+    loaded = load_issue(tmp_path / "program_a", "edition_a", 1)
+
+    assert loaded.reads == (summary,)
 
 
 def test_metrics_record_refuses_withdrawn_release_or_wrong_page(tmp_path: Path) -> None:
