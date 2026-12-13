@@ -169,6 +169,57 @@ def _patch_programs_root(
         )
 
 
+def _execute_expected_action(
+    action: dict[str, object],
+    *,
+    expected_signature: str,
+    issue: int,
+    transcript: Path,
+    env: dict[str, str],
+) -> tuple[PtyResult, ...]:
+    signature = status_action_signature(action)
+    if signature == "handoff:reply_search":
+        assert expected_signature == "replies:add", (
+            f"expected {expected_signature}, received {signature}"
+        )
+        search = execute_next_action(
+            action,
+            issue=issue,
+            transcript=transcript,
+            cwd=REPO_ROOT,
+            runner=CliRunner(),
+            env=env,
+        )
+        if search.returncode != 0 or not search.commands:
+            return (search,)
+        results = [search]
+        for command in search.commands:
+            assert status_action_signature(command) == expected_signature
+            result = execute_next_action(
+                command,
+                issue=issue,
+                transcript=transcript,
+                cwd=REPO_ROOT,
+                runner=CliRunner(),
+                env=env,
+            )
+            results.append(result)
+        return tuple(results)
+    assert signature == expected_signature, (
+        f"expected {expected_signature}, received {signature}"
+    )
+    return (
+        execute_next_action(
+            action,
+            issue=issue,
+            transcript=transcript,
+            cwd=REPO_ROOT,
+            runner=CliRunner(),
+            env=env,
+        ),
+    )
+
+
 @pytest.mark.xfail(
     strict=True,
     reason="P6 stops at the first unimplemented golden-path row; failure names the owner",
@@ -197,6 +248,7 @@ def test_full_two_issue_lane_p6(
     }
 
     for issue in issues:
+        declared_handoffs: list[dict[str, object]] = []
         intake_root = program_root / "magazine" / "intake"
         intake_before = _snapshot(intake_root) if intake_root.exists() else {}
         for row in golden_rows:
@@ -208,57 +260,73 @@ def test_full_two_issue_lane_p6(
                 expected_actions,
                 start=1,
             ):
-                status = run_status_in_process(
-                    CliRunner(),
-                    [
-                        "status",
-                        "--program",
-                        program,
-                        "--edition",
-                        edition,
-                        "--issue",
-                        str(issue),
-                        "--json",
-                    ],
-                    env=env,
-                )
-                next_action = status.get("next")
-                if not isinstance(next_action, dict):
-                    pytest.fail(
-                        f"issue {issue} row {row_number} action {action_number}: "
-                        "status next is invalid"
+                if declared_handoffs:
+                    action = declared_handoffs.pop(0)
+                    next_action = action
+                else:
+                    status = run_status_in_process(
+                        CliRunner(),
+                        [
+                            "status",
+                            "--program",
+                            program,
+                            "--edition",
+                            edition,
+                            "--issue",
+                            str(issue),
+                            "--json",
+                        ],
+                        env=env,
                     )
-                assert next_action.get("argv") != ["none"], (
-                    f"issue {issue} stopped before golden row {row_number} "
-                    f"{row['name']} (owner {owner})"
-                )
-                action = validate_status_action(
-                    status,
-                    allowed_routes=frozenset(manifest["allowed_routes"]),
-                )
+                    next_action = status.get("next")
+                    if not isinstance(next_action, dict):
+                        pytest.fail(
+                            f"issue {issue} row {row_number} action "
+                            f"{action_number}: status next is invalid"
+                        )
+                    assert next_action.get("argv") != ["none"], (
+                        f"issue {issue} stopped before golden row {row_number} "
+                        f"{row['name']} (owner {owner})"
+                    )
+                    action = validate_status_action(
+                        status,
+                        allowed_routes=frozenset(manifest["allowed_routes"]),
+                    )
                 signature = status_action_signature(action)
-                assert signature == expected_signature, (
-                    f"issue {issue} row {row_number} "
-                    f"{row['name']}: expected {expected_signature}, "
-                    f"received {signature} (owner {owner})"
-                )
+                if signature != "handoff:reply_search":
+                    assert signature == expected_signature, (
+                        f"issue {issue} row {row_number} "
+                        f"{row['name']}: expected {expected_signature}, "
+                        f"received {signature} (owner {owner})"
+                    )
                 route = status_action_route(action)
                 route_owner = owners.get(route, owner)
                 before = _snapshot(program_root)
-                result = execute_next_action(
+                action_results = _execute_expected_action(
                     action,
+                    expected_signature=expected_signature,
                     issue=issue,
                     transcript=transcript,
-                    cwd=REPO_ROOT,
-                    runner=CliRunner(),
                     env=env,
                 )
-                assert result.returncode == 0, (
+                assert all(result.returncode == 0 for result in action_results), (
                     f"issue {issue} row {row_number} "
                     f"{expected_signature}: not implemented "
-                    f"(owner {route_owner})\n{result.output}"
+                    f"(owner {route_owner})\n"
+                    + "\n".join(result.output for result in action_results)
                 )
-                row_results.append(result)
+                declared_handoffs.extend(
+                    dict(handoff)
+                    for result in action_results
+                    for handoff in result.handoffs
+                )
+                declared_handoffs.extend(
+                    dict(command)
+                    for result in action_results
+                    for command in result.commands
+                    if status_action_signature(command) != "replies:add"
+                )
+                row_results.extend(action_results)
                 following = run_status_in_process(
                     CliRunner(),
                     [
@@ -608,49 +676,66 @@ def _assert_segment(
         f"{status_action_signature(first_action)}"
     )
     transcript = tmp_path / f"{segment}.tsv"
+    declared_handoffs: list[dict[str, object]] = []
     for row in golden_rows:
         row_number = int(row["number"])
         results: list[PtyResult] = []
         for expected_signature in row["actions"]:
-            status = run_status_in_process(
-                CliRunner(),
-                [
-                    "status",
-                    "--program",
-                    program,
-                    "--edition",
-                    edition,
-                    "--issue",
-                    str(issue),
-                    "--json",
-                ],
-                env=env,
-            )
-            action = validate_status_action(
-                status,
-                allowed_routes=frozenset(manifest["allowed_routes"]),
-            )
+            if declared_handoffs:
+                action = declared_handoffs.pop(0)
+            else:
+                status = run_status_in_process(
+                    CliRunner(),
+                    [
+                        "status",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--json",
+                    ],
+                    env=env,
+                )
+                action = validate_status_action(
+                    status,
+                    allowed_routes=frozenset(manifest["allowed_routes"]),
+                )
             signature = status_action_signature(action)
-            assert signature == expected_signature, (
-                f"segment {segment} row {row_number}: "
-                f"expected {expected_signature}, received {signature} "
-                f"(owner {row['owner']})"
-            )
+            if signature != "handoff:reply_search":
+                assert signature == expected_signature, (
+                    f"segment {segment} row {row_number}: "
+                    f"expected {expected_signature}, received {signature} "
+                    f"(owner {row['owner']})"
+                )
             before = _snapshot(program_root)
-            result = execute_next_action(
+            action_env = _lane_env(tmp_path, program_root.parent)
+            action_results = _execute_expected_action(
                 action,
+                expected_signature=expected_signature,
                 issue=issue,
                 transcript=transcript,
-                cwd=REPO_ROOT,
-                runner=CliRunner(),
-                env=env,
+                env=action_env,
             )
-            assert result.returncode == 0, (
+            assert all(result.returncode == 0 for result in action_results), (
                 f"segment {segment} row {row_number} "
                 f"{expected_signature}: not implemented "
-                f"(owner {row['owner']})\n{result.output}"
+                f"(owner {row['owner']})\n"
+                + "\n".join(result.output for result in action_results)
             )
-            results.append(result)
+            declared_handoffs.extend(
+                dict(handoff)
+                for result in action_results
+                for handoff in result.handoffs
+            )
+            declared_handoffs.extend(
+                dict(command)
+                for result in action_results
+                for command in result.commands
+                if status_action_signature(command) != "replies:add"
+            )
+            results.extend(action_results)
             following = run_status_in_process(
                 CliRunner(),
                 [
