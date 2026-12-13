@@ -313,7 +313,7 @@ def _seed_completed_authoring_rows(
                 owner_entity_id=packet.owner_entity_id,
                 verdict="yes",
                 sender=f"owner-{index}@example.invalid",
-                sender_not_owner=False,
+                sender_not_owner=True,
                 received_at=seeded_at,
                 message_id=f"seed-message-{index}",
                 recorded_at=seeded_at,
@@ -326,7 +326,6 @@ def _seed_completed_authoring_rows(
                 text="Approved for publication.",
             ),
         )
-    _set_jsonl_schema(issue_root / "packets.jsonl", "3.0")
     return packets
 
 
@@ -383,8 +382,11 @@ def _seed_completed_intake(
             "schema_version": "3.0",
             "read_id": "intake-index-seed",
             "purpose": "intake-index",
+            "pin_epoch": 0,
             "list_id": list_id,
             "observed_at": observed_at.isoformat(),
+            "runner": "agent",
+            "calls": [],
             "signed_in": {
                 "id": "operator",
                 "login": "operator@example.invalid",
@@ -392,6 +394,7 @@ def _seed_completed_intake(
             },
             "complete": True,
             "count": 1,
+            "summary_digest": "a" * 64,
             "rows": [
                 {
                     "id": "1",
@@ -408,8 +411,17 @@ def _seed_completed_intake(
             "schema_version": "3.0",
             "read_id": "intake-content-seed",
             "purpose": "intake-content",
+            "pin_epoch": 0,
             "list_id": list_id,
             "observed_at": observed_at.isoformat(),
+            "runner": "agent",
+            "calls": [],
+            "summary_digest": "b" * 64,
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
             "rows": [
                 {
                     "id": "1",
@@ -479,16 +491,6 @@ def _seed_completed_intake(
             ],
         },
     )
-
-
-def _set_jsonl_schema(path: Path, schema_version: str) -> None:
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            row = json.loads(line)
-            row["schema_version"] = schema_version
-            rows.append(json.dumps(row, sort_keys=True, separators=(",", ":")))
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
 def _seed_pinned_issue(
@@ -839,10 +841,10 @@ def execute_next_action(
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
         result = run_action_in_process(runner, resolved_argv, env=env)
-    if result.returncode == 0 and status_action_signature(action) == "read:intake-index":
-        _materialize_intake_index_summary(resolved_argv, env=env)
-    if result.returncode == 0 and status_action_signature(action) == "read:pin":
-        _materialize_pin_receipt(resolved_argv, env=env)
+    if status_action_route(action) == "read" and result.returncode == 0:
+        _write_read_summary(result.output)
+    if status_action_signature(action) == "read:pin" and result.returncode == 0:
+        _write_pin_receipt(result.output)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -855,49 +857,66 @@ def execute_next_action(
     return result
 
 
-def _materialize_intake_index_summary(
-    argv: Sequence[str],
-    *,
-    env: Mapping[str, str] | None,
-) -> None:
-    if env is None or "VERTEX_PROGRAMS_ROOT" not in env:
-        raise AssertionError("read handoff requires VERTEX_PROGRAMS_ROOT")
+def _write_read_summary(output: str) -> None:
     from datetime import datetime, timezone
 
-    from src.core.magazine.reads import _canonical_json, load_read_plan
+    from src.core.magazine.reads import (
+        _canonical_json,
+        load_read_plan,
+        load_read_summary,
+    )
 
-    program_id = argv[argv.index("--program") + 1]
-    edition_id = argv[argv.index("--edition") + 1]
-    edition_root = (
-        Path(env["VERTEX_PROGRAMS_ROOT"])
-        / program_id
-        / "magazine"
-        / "editions"
-        / edition_id
+    plan_path_text = next(
+        (
+            line.removeprefix("Plan ")
+            for line in output.splitlines()
+            if line.startswith("Plan ")
+        ),
+        None,
     )
-    plans = sorted(
-        (edition_root / "intake").glob("*/reads/*/plan.json"),
-        key=lambda path: path.stat().st_mtime_ns,
-    )
-    if not plans:
-        raise AssertionError("intake-index read did not create a plan")
-    plan_path = plans[-1]
+    if plan_path_text is None:
+        raise AssertionError("read action did not issue a plan path")
+    plan_path = Path(plan_path_text)
     plan = load_read_plan(plan_path)
+    if plan.purpose != "intake-index":
+        return
+    fixture_root = (
+        Path(__file__).resolve().parent.parent
+        / "fixtures"
+        / "magazine"
+        / "sharepoint"
+    )
+    intake_fixture = json.loads(
+        (fixture_root / "intake-index.json").read_text(encoding="utf-8")
+    )
+    signed_in = json.loads(
+        (fixture_root / "current-user.json").read_text(encoding="utf-8")
+    )
     intake_root = plan_path.parent.parent.parent
     index_path = intake_root / "index.json"
-    rows = []
-    signed_in = {
-        "id": "operator",
-        "login": "operator@example.invalid",
-        "email": "operator@example.invalid",
-    }
     if index_path.is_file():
         index = json.loads(index_path.read_text(encoding="utf-8"))
-        stored_rows = index.get("rows")
-        if isinstance(stored_rows, list):
-            rows = stored_rows
+        rows = index.get("rows")
+        if not isinstance(rows, list):
+            raise AssertionError("seeded intake index rows are invalid")
+    else:
+        rows = [
+            {
+                "id": str(row["id"]),
+                "etag": str(row["eTag"]),
+                "modified": str(row["lastModifiedDateTime"]),
+                "content_sha256": hashlib.sha256(
+                    json.dumps(
+                        row,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                ).hexdigest(),
+            }
+            for row in intake_fixture["value"]
+        ]
     observed_at = datetime.now(timezone.utc).replace(microsecond=0)
-    payload: dict[str, object] = {
+    payload = {
         "schema_version": "3.0",
         "read_id": plan.read_id,
         "purpose": plan.purpose,
@@ -905,31 +924,34 @@ def _materialize_intake_index_summary(
         "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
         "runner": plan.runner,
         "calls": [
-            {"url_key": key, "outcome": "ok", "code": None}
+            {
+                "url_key": key,
+                "outcome": "ok",
+                "code": None,
+            }
             for key, _url in plan.urls
         ],
-        "list_id": plan.target["list_id"],
+        "list_id": str(plan.target["list_id"]),
         "complete": True,
         "count": len(rows),
-        "signed_in": signed_in,
         "rows": rows,
+        "signed_in": {
+            "id": str(signed_in["Id"]),
+            "login": str(signed_in["LoginName"]),
+            "email": str(signed_in.get("Email") or "operator@example.invalid"),
+        },
     }
     payload["summary_digest"] = hashlib.sha256(
         _canonical_json(payload)
     ).hexdigest()
-    plan_path.with_name("summary.json").write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+    load_read_summary(plan, payload, now=observed_at)
+    (plan_path.parent / "summary.json").write_text(
+        json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
 
 
-def _materialize_pin_receipt(
-    argv: Sequence[str],
-    *,
-    env: Mapping[str, str] | None,
-) -> None:
-    if env is None or "VERTEX_PROGRAMS_ROOT" not in env:
-        raise AssertionError("read handoff requires VERTEX_PROGRAMS_ROOT")
+def _write_pin_receipt(output: str) -> None:
     from datetime import datetime, timezone
 
     from src.core.magazine.reads import (
@@ -939,32 +961,15 @@ def _materialize_pin_receipt(
         record_read_summary,
     )
 
-    program_id = argv[argv.index("--program") + 1]
-    edition_id = argv[argv.index("--edition") + 1]
-    issue = int(argv[argv.index("--issue") + 1])
-    issue_root = (
-        Path(env["VERTEX_PROGRAMS_ROOT"])
-        / program_id
-        / "magazine"
-        / "editions"
-        / edition_id
-        / "issues"
-        / f"issue_{issue:03d}"
+    plan_path = Path(
+        next(
+            line.removeprefix("Plan ")
+            for line in output.splitlines()
+            if line.startswith("Plan ")
+        )
     )
-    plans = sorted(
-        (issue_root / "browser").glob("*/plan.json"),
-        key=lambda path: path.stat().st_mtime_ns,
-    )
-    if not plans:
-        raise AssertionError("pin read did not create a plan")
-    plan_path = plans[-1]
     plan = load_read_plan(plan_path)
     observed_at = datetime.now(timezone.utc).replace(microsecond=0)
-    page = {
-        **dict(plan.target),
-        "item_id": "101",
-        "url": str(plan.target.get("page_url") or ""),
-    }
     payload: dict[str, object] = {
         "schema_version": "3.0",
         "read_id": plan.read_id,
@@ -976,7 +981,11 @@ def _materialize_pin_receipt(
             {"url_key": key, "outcome": "ok", "code": None}
             for key, _url in plan.urls
         ],
-        "page": page,
+        "page": {
+            **dict(plan.target),
+            "item_id": "101",
+            "url": str(plan.target.get("page_url") or ""),
+        },
         "version": "1.0",
         "versions": ["1.0"],
         "latest_published_version": "0.9",
@@ -999,15 +1008,14 @@ def _materialize_pin_receipt(
     payload["summary_digest"] = hashlib.sha256(
         _canonical_json(payload)
     ).hexdigest()
-    summary_path = plan_path.with_name("summary.json")
-    summary_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+    (plan_path.parent / "summary.json").write_text(
+        json.dumps(payload, sort_keys=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
     record_read_summary(
         plan,
         load_read_summary(plan, payload, now=observed_at),
-        edition_root=issue_root.parent.parent,
+        edition_root=plan_path.parents[4],
     )
 
 
