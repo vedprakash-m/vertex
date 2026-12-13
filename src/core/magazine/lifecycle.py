@@ -291,6 +291,35 @@ def evaluate_edition(
         raise ValueError("RECORD REFUSED: intake index is incomplete")
     rows = index.get("rows")
     row_list = list(rows) if isinstance(rows, (list, tuple)) else []
+    content = _latest_read(records.reads, "intake-content")
+    content_rows = content.get("rows") if content is not None else ()
+    content_ids = {
+        str(row.get("id"))
+        for row in content_rows
+        if isinstance(row, Mapping)
+    } if isinstance(content_rows, (list, tuple)) else set()
+    missing_content_ids = [
+        str(row.get("id"))
+        for row in row_list
+        if (
+            isinstance(row, Mapping)
+            and str(row.get("id")) not in content_ids
+        )
+    ]
+    if missing_content_ids:
+        next_content = LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex", "magazine", "read",
+                "--program", _config_value(config, "program_id"),
+                "--edition", _config_value(config, "edition_id"),
+                "--purpose", "intake-content",
+                "--items", ",".join(missing_content_ids),
+            ),
+            why="Read the complete content for indexed intake submissions.",
+        )
+        return EditionLifecycle({"intake": "indexed"}, next=next_content)
     decided = {
         (
             str(row.get("item_id", row.get("id"))),
@@ -305,14 +334,15 @@ def evaluate_edition(
     if not all_vetted:
         position = "read"
         next_action: LifecycleNext | None = LifecycleNext(
-            actor="ved",
+            actor="agent",
             kind="command",
             argv=(
                 "vertex", "magazine", "intake", "vet",
                 "--program", _config_value(config, "program_id"),
                 "--edition", _config_value(config, "edition_id"),
+                "--propose",
             ),
-            why="Decide the read intake submissions.",
+            why="Build the intake vetting proposals before the operator decision.",
         )
     else:
         status_result = _latest(

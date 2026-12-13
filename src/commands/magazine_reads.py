@@ -168,7 +168,11 @@ def record_read_command(
             )
         if plan.purpose in {"intake-index", "intake-content"}:
             intake_root = (
-                edition_root / "intake" / str(plan.target["list_id"])
+                programs_root
+                / plan.program_id
+                / "magazine"
+                / "intake"
+                / str(plan.target["list_id"])
             )
             import_intake_read(
                 intake_root,

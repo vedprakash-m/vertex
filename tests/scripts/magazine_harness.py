@@ -876,7 +876,7 @@ def _write_read_summary(output: str) -> None:
         raise AssertionError("read action did not issue a plan path")
     plan_path = Path(plan_path_text)
     plan = load_read_plan(plan_path)
-    if plan.purpose != "intake-index":
+    if plan.purpose not in {"intake-index", "intake-content"}:
         return
     fixture_root = (
         Path(__file__).resolve().parent.parent
@@ -884,20 +884,13 @@ def _write_read_summary(output: str) -> None:
         / "magazine"
         / "sharepoint"
     )
-    intake_fixture = json.loads(
-        (fixture_root / "intake-index.json").read_text(encoding="utf-8")
-    )
     signed_in = json.loads(
         (fixture_root / "current-user.json").read_text(encoding="utf-8")
     )
-    intake_root = plan_path.parent.parent.parent
-    index_path = intake_root / "index.json"
-    if index_path.is_file():
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-        rows = index.get("rows")
-        if not isinstance(rows, list):
-            raise AssertionError("seeded intake index rows are invalid")
-    else:
+    if plan.purpose == "intake-index":
+        intake_fixture = json.loads(
+            (fixture_root / "intake-index.json").read_text(encoding="utf-8")
+        )
         rows = [
             {
                 "id": str(row["id"]),
@@ -913,6 +906,44 @@ def _write_read_summary(output: str) -> None:
             }
             for row in intake_fixture["value"]
         ]
+    else:
+        intake_fixture = json.loads(
+            (fixture_root / "intake-item.json").read_text(encoding="utf-8")
+        )
+        content = {
+            **dict(intake_fixture["fields"]),
+            "Title": "Synthetic intake item",
+            "Owner": "person@example.invalid",
+            "Team": "Program B",
+            "Kind": "story",
+            "Problem": "Synthetic problem",
+            "What changed": "Synthetic change",
+            "Before and after": "Synthetic outcome",
+            "Evidence": "Synthetic evidence",
+            "Try it": "Synthetic practice",
+            "Restricted content": "no",
+        }
+        rows = []
+        for key, _url in plan.urls:
+            item_id = key.removeprefix("intake-item:")
+            digest = hashlib.sha256(
+                json.dumps(
+                    content,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            rows.append(
+                {
+                    "id": item_id,
+                    "etag": str(intake_fixture["eTag"]),
+                    "content": content,
+                    "content_sha256": digest,
+                    "status": "New",
+                    "status_note": "",
+                    "issue": "",
+                }
+            )
     observed_at = datetime.now(timezone.utc).replace(microsecond=0)
     payload = {
         "schema_version": "3.0",
@@ -939,6 +970,9 @@ def _write_read_summary(output: str) -> None:
             "email": str(signed_in.get("Email") or "operator@example.invalid"),
         },
     }
+    if plan.purpose == "intake-content":
+        payload["count"] = len(rows)
+        payload["complete"] = True
     payload["summary_digest"] = hashlib.sha256(
         _canonical_json(payload)
     ).hexdigest()

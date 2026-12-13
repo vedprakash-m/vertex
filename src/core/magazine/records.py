@@ -129,10 +129,13 @@ def load_edition(
     """Load and validate all schema-v3 records for one edition."""
     edition_id = _identity(edition_id)
     intake_root = program_root / "magazine" / "intake"
+    edition_summary_root = (
+        program_root / "magazine" / "editions" / edition_id / "intake"
+    )
     receipts: list[Mapping[str, object]] = []
     decisions: list[Mapping[str, object]] = []
     reads: list[Mapping[str, object]] = []
-    if intake_root.exists():
+    if intake_root.exists() or edition_summary_root.exists():
         for path in sorted(intake_root.glob("*/receipts.jsonl")):
             rows = _jsonl(path, issue=0, kind="receipt")
             receipts.extend(rows)
@@ -155,7 +158,11 @@ def load_edition(
             payload = load_yaml_mapping(path)
             _validate_record(payload, kind="decision", path=path, issue=0)
             decisions.append({**payload, "item_id": path.parent.name})
-        for path in sorted(intake_root.glob("*/reads/*/summary.json")):
+        summary_paths = {
+            *intake_root.glob("*/reads/*/summary.json"),
+            *edition_summary_root.glob("*/reads/*/summary.json"),
+        }
+        for path in sorted(summary_paths):
             summary = _json(path, issue=0, kind="read_summary")
             if not any(
                 row.get("read_id") == summary.get("read_id")

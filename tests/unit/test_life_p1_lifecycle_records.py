@@ -331,7 +331,16 @@ def test_load_edition_collects_read_decision_and_status_receipt(
 ) -> None:
     root = tmp_path / "acme"
     list_root = root / "magazine" / "intake" / "00000000-list"
-    read_root = list_root / "reads" / "read-1"
+    read_root = (
+        root
+        / "magazine"
+        / "editions"
+        / "wins"
+        / "intake"
+        / "00000000-list"
+        / "reads"
+        / "read-1"
+    )
     decision_root = list_root / "12"
     read_root.mkdir(parents=True)
     decision_root.mkdir(parents=True)
@@ -837,10 +846,15 @@ def test_evaluate_edition_derives_intake_track() -> None:
         "rows": [{"id": "12", "content_sha256": SHA}],
     }
     decision = {"item_id": "12", "decided_fingerprint": SHA}
-    read = EditionRecords(reads=(index,))
-    vetted = EditionRecords(reads=(index,), decisions=(decision,))
+    content = {
+        "schema_version": "3.0",
+        "purpose": "intake-content",
+        "rows": [{"id": "12"}],
+    }
+    read = EditionRecords(reads=(index, content))
+    vetted = EditionRecords(reads=(index, content), decisions=(decision,))
     written = EditionRecords(
-        reads=(index,),
+        reads=(index, content),
         decisions=(decision,),
         receipts=(
             {
@@ -851,9 +865,37 @@ def test_evaluate_edition_derives_intake_track() -> None:
         ),
     )
 
-    assert evaluate_edition(read, _config(), NOW).position["intake"] == "read"
+    read_state = evaluate_edition(read, _config(), NOW)
+    assert read_state.position["intake"] == "read"
+    assert read_state.next is not None
+    assert read_state.next.actor == "agent"
+    assert read_state.next.argv[-1] == "--propose"
     assert evaluate_edition(vetted, _config(), NOW).position["intake"] == "vetted"
     assert evaluate_edition(written, _config(), NOW).position["intake"] == "status_written"
+
+
+def test_evaluate_edition_reads_content_for_indexed_rows() -> None:
+    result = evaluate_edition(
+        EditionRecords(
+            reads=(
+                {
+                    "schema_version": "3.0",
+                    "purpose": "intake-index",
+                    "complete": True,
+                    "rows": [
+                        {"id": "12", "content_sha256": SHA},
+                        {"id": "13", "content_sha256": SHA},
+                    ],
+                },
+            )
+        ),
+        _config(),
+        NOW,
+    )
+
+    assert result.position == {"intake": "indexed"}
+    assert result.next is not None
+    assert result.next.argv[-2:] == ("--items", "12,13")
 
 
 def test_evaluate_edition_reads_first_and_refuses_incomplete_index() -> None:

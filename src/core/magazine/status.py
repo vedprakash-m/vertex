@@ -82,9 +82,13 @@ def issue_status(
         intake_mode not in {"none", "email"} and edition_list_intake
     )
     intake = None
+    edition_records = None
     if list_intake:
+        edition_records = lifecycle_records.load_edition(
+            program_root, edition_id
+        )
         intake = lifecycle.evaluate_edition(
-            lifecycle_records.load_edition(program_root, edition_id),
+            edition_records,
             edition,
             resolved_now,
         )
@@ -115,11 +119,24 @@ def issue_status(
         evaluated.next,
         list_intake=list_intake,
     )
+    intake_read_next = (
+        _intake_read_progress_action(
+            program_root,
+            edition,
+            edition_records=edition_records,
+        )
+        if edition_records is not None
+        else None
+    )
     selected_next = evaluated.next
     if not evaluated.blockers:
         candidates: list[tuple[int, int, lifecycle.LifecycleNext]] = []
         if intake is not None and intake.next is not None:
             candidates.append((_actor_rank(intake.next.actor), 0, intake.next))
+        if intake_read_next is not None:
+            candidates.append(
+                (_actor_rank(intake_read_next.actor), -1, intake_read_next)
+            )
         if read_next is not None:
             candidates.append((_actor_rank(read_next.actor), 1, read_next))
         if evaluated.next is not None:
@@ -156,6 +173,63 @@ def issue_status(
         tuple(evaluated.blockers),
         selected_next,
     )
+
+
+def _intake_read_progress_action(
+    program_root: Path,
+    edition: object,
+    *,
+    edition_records: lifecycle_records.LoadedEditionRecords,
+) -> lifecycle.LifecycleNext | None:
+    edition_id = str(getattr(edition, "edition_id", ""))
+    program_id = str(getattr(edition, "program_id", ""))
+    pending: dict[str, ReadPlan] = {}
+    for path in (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition_id
+        / "intake"
+    ).glob("*/reads/*/summary.json"):
+        plan = load_read_plan(path.parent / "plan.json")
+        pending[plan.purpose] = plan
+    imported = {
+        str(row.get("read_id"))
+        for row in edition_records.receipts
+        if row.get("record_type") == "intake_read"
+    }
+    content = pending.get("intake-content")
+    if content is not None and content.read_id not in imported:
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex", "magazine", "record",
+                "--program", program_id,
+                "--edition", edition_id,
+                "--read", content.read_id,
+            ),
+            why="Record the completed intake-content read before continuing.",
+        )
+    index = pending.get("intake-index")
+    if (
+        content is not None
+        and content.read_id in imported
+        and index is not None
+        and index.read_id not in imported
+    ):
+        return lifecycle.LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=(
+                "vertex", "magazine", "intake", "import",
+                "--program", program_id,
+                "--edition", edition_id,
+                "--read", index.read_id,
+            ),
+            why="Import the completed intake index after recording content.",
+        )
+    return None
 
 
 def _actor_rank(actor: str) -> int:

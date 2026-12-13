@@ -77,6 +77,15 @@ def intake_import(
         raise typer.BadParameter("Intake import requires --read or --status-result.")
     summary_path = intake_root / "reads" / read_id / "summary.json"
     if not summary_path.is_file():
+        summary_path = (
+            _edition_root
+            / "intake"
+            / intake_root.name
+            / "reads"
+            / read_id
+            / "summary.json"
+        )
+    if not summary_path.is_file():
         raise typer.BadParameter(f"Intake read summary {read_id!r} was not ingested.")
     lease = acquire_lease(
         program,
