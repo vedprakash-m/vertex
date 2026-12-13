@@ -209,6 +209,25 @@ def test_load_issue_refuses_pre_v3_records_with_exact_text(
     )
 
 
+def test_load_issue_reads_schema_v3_qa_records(tmp_path: Path) -> None:
+    root = tmp_path / "acme"
+    issue = root / "magazine" / "editions" / "wins" / "issues" / "issue_001"
+    qa = {
+        "schema_version": "3.0",
+        "record_type": "qa",
+        "observed_at": "2026-12-12T18:00:00+00:00",
+        "draft_observation_id": "draft-1",
+        "render_digest": SHA,
+        "pin_epoch": 1,
+        "result": "skipped",
+        "codes": [],
+        "note": "Not required.",
+    }
+    _write_jsonl(issue / "qa.jsonl", [qa])
+
+    assert load_issue(root, "wins", 1).qa == (qa,)
+
+
 @pytest.mark.parametrize(
     ("file_name", "row"),
     (

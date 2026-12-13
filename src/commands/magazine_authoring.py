@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import typer
 import yaml
@@ -58,6 +59,8 @@ from src.core.people_directory_schema import load_people_directory
 from src.core.people_namespace_bridge import normalize_email_for_lookup
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
+
+_INTAKE_ITEM_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def plan_new_command(
@@ -194,10 +197,16 @@ def item_new_command(
     """Create a valid item scaffold for the selected editorial kind."""
     if kind not in {"story", "practice", "update"}:
         raise ValueError("kind must be story, practice, or update.")
-    if from_intake is not None:
-        raise NotImplementedError("item --from-intake is not available yet.")
     program_root = resolve_program_root(PROGRAMS_ROOT, program)
     edition_config = load_edition(program_root, edition)
+    intake_content = (
+        _accepted_intake_content(program_root, edition, from_intake)
+        if from_intake is not None
+        else {}
+    )
+    intake_kind = str(intake_content.get("Kind", kind)).strip().casefold()
+    if from_intake is not None and intake_kind != kind:
+        raise ValueError("Intake kind does not match the requested item kind.")
     group = edition_config.groups[0] if edition_config.groups else None
     if group is None or not group.people:
         raise ValueError("Edition has no registered group owner for a scaffold.")
@@ -218,16 +227,27 @@ def item_new_command(
     }
     if kind == "story":
         payload.update(
-            title="Untitled story",
-            summary="Describe the change.",
-            team=None,
+            title=str(intake_content.get("Title") or "Untitled story"),
+            summary=str(
+                intake_content.get("Problem") or "Describe the change."
+            ),
+            team=str(intake_content["Team"]) if intake_content.get("Team") else None,
             workstream_ids=[],
             status=None,
             headline=[],
             kind_fields={
-                "before": "Describe the before state.",
-                "after": "Describe the after state.",
-                "how_it_works": "Describe how it works.",
+                "before": str(
+                    intake_content.get("Before and after")
+                    or "Describe the before state."
+                ),
+                "after": str(
+                    intake_content.get("What changed")
+                    or "Describe the after state."
+                ),
+                "how_it_works": str(
+                    intake_content.get("Try it")
+                    or "Describe how it works."
+                ),
             },
             facts=[],
             cta=None,
@@ -235,15 +255,26 @@ def item_new_command(
         )
     elif kind == "practice":
         payload.update(
-            title="Untitled practice",
-            summary="Describe the repeatable practice.",
-            steps=["First step.", "Second step.", "Third step."],
+            title=str(intake_content.get("Title") or "Untitled practice"),
+            summary=str(
+                intake_content.get("Problem")
+                or "Describe the repeatable practice."
+            ),
+            steps=[
+                str(intake_content.get("Problem") or "First step."),
+                str(intake_content.get("What changed") or "Second step."),
+                str(intake_content.get("Try it") or "Third step."),
+            ],
             help=None,
             cta=None,
         )
     else:
         payload.update(
-            summary="Describe the update.",
+            summary=str(
+                intake_content.get("What changed")
+                or intake_content.get("Problem")
+                or "Describe the update."
+            ),
             as_of=datetime.now(timezone.utc).date().isoformat(),
             row_label=None,
             cta=None,
@@ -260,6 +291,47 @@ def item_new_command(
         print(write_item(program_root, item_value))
     finally:
         release_lease(lease, programs_root=PROGRAMS_ROOT)
+
+
+def _accepted_intake_content(
+    program_root: Path,
+    edition: str,
+    intake_id: str,
+) -> dict[str, object]:
+    if not intake_id or _INTAKE_ITEM_ID.fullmatch(intake_id) is None:
+        raise ValueError("Intake item id has an invalid format.")
+    edition_payload = load_yaml_mapping(
+        program_root / "magazine" / "editions" / edition / "edition.yaml"
+    )
+    intake = edition_payload.get("intake")
+    if not isinstance(intake, dict) or intake.get("enabled") is not True:
+        raise ValueError("Edition list intake is not enabled.")
+    try:
+        list_id = str(UUID(str(intake.get("list_id"))))
+    except ValueError as error:
+        raise ValueError("Edition intake list_id is invalid.") from error
+    item_root = (
+        program_root / "magazine" / "intake" / list_id / intake_id
+    )
+    decision_path = item_root / "decision.yaml"
+    if not decision_path.is_file():
+        raise ValueError(f"Intake item {intake_id!r} has no decision.")
+    decision = load_yaml_mapping(decision_path)
+    fingerprint = decision.get("decided_fingerprint")
+    if decision.get("decision") != "Accepted" or not isinstance(
+        fingerprint, str
+    ):
+        raise ValueError(f"Intake item {intake_id!r} is not accepted.")
+    revision = load_yaml_mapping(item_root / f"{fingerprint}.yaml")
+    if (
+        revision.get("id") != intake_id
+        or revision.get("content_sha256") != fingerprint
+        or not isinstance(revision.get("content"), dict)
+    ):
+        raise ValueError(
+            f"Accepted intake item {intake_id!r} has no matching revision."
+        )
+    return dict(revision["content"])
 
 
 def item_edit_command(
