@@ -110,7 +110,11 @@ def evaluate(
     withdrawn = bool(
         newest_release is not None and newest_release.get("state") == "withdrawn"
     )
-    withdrawn_binding = newest_release.get("binding") if withdrawn else None
+    withdrawn_binding = (
+        newest_release.get("binding")
+        if withdrawn and newest_release is not None
+        else None
+    )
     withdrawn_epoch = (
         _positive_epoch(withdrawn_binding.get("pin_epoch"))
         if isinstance(withdrawn_binding, dict)
@@ -693,6 +697,7 @@ def _item_needing_edit(
             reply is not None
             and str(reply.get("verdict")) == "edit"
             and str(reply.get("reply_id")) in excerpt_ids
+            and revision is not None
         ):
             return item_id, int(revision)
     return None
@@ -718,7 +723,7 @@ def _issue_reads(
 def _has_current_metrics(records: IssueRecords, epoch: int) -> bool:
     read_ids = {
         str(row.get("read_id"))
-        for row in records.reads
+        for row in _issue_reads(records)
         if row.get("purpose") == "metrics"
         and _positive_epoch(row.get("pin_epoch")) == epoch
     }

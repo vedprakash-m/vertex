@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from src.core.exceptions import ConfigError
 from src.core.magazine import lifecycle, records as lifecycle_records
@@ -662,9 +662,10 @@ def _new_intake_item_action(
         return None
     if records.releases:
         return None
+    slots = cast(Mapping[str, object], plan.get("slots", {}))
     placed = {
         item_id
-        for item_ids in plan.get("slots", {}).values()
+        for item_ids in slots.values()
         if isinstance(item_ids, (list, tuple))
         for item_id in item_ids
     }
