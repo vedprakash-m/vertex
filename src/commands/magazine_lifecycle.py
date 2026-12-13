@@ -228,16 +228,16 @@ def _ved_minutes(
 ) -> dict[str, int]:
     elapsed: dict[str, int] = {}
     for row in receipts:
+        seconds = row.get("elapsed_seconds") if isinstance(row, dict) else None
         if (
             not isinstance(row, dict)
             or row.get("record_type") != "ved_minutes"
             or not isinstance(row.get("step"), str)
-            or isinstance(row.get("elapsed_seconds"), bool)
-            or not isinstance(row.get("elapsed_seconds"), int)
+            or isinstance(seconds, bool)
+            or not isinstance(seconds, int)
         ):
             continue
         step = str(row["step"])
-        seconds = int(row["elapsed_seconds"])
         elapsed[step] = elapsed.get(step, 0) + seconds
     return {
         step: round(seconds / 60)
@@ -488,7 +488,7 @@ def approve_command(
             )
             if script.is_file():
                 script.unlink()
-            result = dict(closure)
+            closure_result = dict(closure)
             _record_ved_time(
                 program_root,
                 edition,
@@ -498,7 +498,7 @@ def approve_command(
                 clock(),
                 now(),
             )
-            return result
+            return closure_result
         finally:
             release_lease(
                 lease,
@@ -525,7 +525,7 @@ def approve_command(
                 "SAVE NOT READY: "
                 + _first_blocker(derived, "content, page, and replies are not ready")
             )
-        result = approve_save(
+        approval_result = approve_save(
             program_root,
             program_id=program,
             edition_id=edition,
@@ -542,7 +542,7 @@ def approve_command(
             clock(),
             now(),
         )
-        return result
+        return approval_result
     if stage == "release":
         loaded, config, derived = _derive_issue(
             program_root, edition, issue, now()
@@ -552,7 +552,7 @@ def approve_command(
                 "RELEASE NOT READY: "
                 + _first_blocker(derived, "a verified draft is required")
             )
-        result = approve_release(
+        approval_result = approve_release(
             program_root,
             program_id=program,
             edition_id=edition,
@@ -569,7 +569,7 @@ def approve_command(
             clock(),
             now(),
         )
-        return result
+        return approval_result
     raise typer.BadParameter("Specify --stage save or --stage release.")
 
 
@@ -820,15 +820,15 @@ def _prepare_sent_intake_status(
     intake_root = program_root / "magazine" / "intake" / list_id.strip()
     receipts_path = intake_root / "receipts.jsonl"
     for row in read_jsonl_records(receipts_path, repair_corruption=False):
-        rows = row.get("rows")
+        receipt_rows = row.get("rows")
         if (
             row.get("record_type") == "intent"
             and row.get("operation") == "intake_status"
-            and isinstance(rows, list)
+            and isinstance(receipt_rows, list)
             and any(
                 isinstance(item, Mapping)
                 and str(item.get("issue", "")) == str(issue)
-                for item in rows
+                for item in receipt_rows
             )
         ):
             intent_id = row.get("intent_id")
@@ -845,7 +845,7 @@ def _prepare_sent_intake_status(
     login = signed_in.get("login")
     if not isinstance(login, str) or not login.strip():
         raise ValueError("Intake signed-in login is missing.")
-    rows: list[Mapping[str, object]] = []
+    accepted_rows: list[Mapping[str, object]] = []
     for item_root in sorted(path for path in intake_root.iterdir() if path.is_dir()):
         decision_path = item_root / "decision.yaml"
         if not decision_path.is_file():
@@ -853,14 +853,14 @@ def _prepare_sent_intake_status(
         decision = load_yaml_mapping(decision_path)
         if decision.get("decision") != "Accepted":
             continue
-        rows.append({
+        accepted_rows.append({
             "id": item_root.name,
             "etag": decision.get("etag"),
             "decision": decision.get("decision"),
             "status_note": decision.get("note", ""),
             "issue": str(issue),
         })
-    if not rows:
+    if not accepted_rows:
         return None
     identity = capture_operator_identity(
         "magazine-send-intake-status",
@@ -869,7 +869,7 @@ def _prepare_sent_intake_status(
     return write_intake_status_script(
         intake_root,
         config=config_raw,
-        rows=tuple(rows),
+        rows=tuple(accepted_rows),
         intent_id=uuid4().hex,
         login=login,
         os_principal=str(identity.principal),
