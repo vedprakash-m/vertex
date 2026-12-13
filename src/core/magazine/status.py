@@ -94,10 +94,7 @@ def issue_status(
             edition,
             resolved_now,
         )
-        intake_cycle_complete = any(
-            row.get("record_type") == "intake_status_result"
-            for row in edition_records.receipts
-        ) or (
+        intake_cycle_complete = (
             intake.next is None
             and intake.position.get("intake") == "status_written"
         )
@@ -167,6 +164,7 @@ def issue_status(
         },
     )
     draft_next = _draft_record_action(
+        program_root,
         loaded_records,
         program_id=edition.program_id,
         edition_id=edition_id,
@@ -283,16 +281,13 @@ def _actor_rank(actor: str) -> int:
 
 
 def _draft_record_action(
+    program_root: Path,
     records: lifecycle_records.LoadedIssueRecords,
     *,
     program_id: str,
     edition_id: str,
     issue: int,
 ) -> lifecycle.LifecycleNext | None:
-    downloads_raw = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
-    if not downloads_raw:
-        return None
-    downloads = Path(downloads_raw).expanduser().resolve()
     completed = {
         row.get("intent_id")
         for row in records.receipts
@@ -312,6 +307,29 @@ def _draft_record_action(
             or not isinstance(intent_id, str)
         ):
             continue
+        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+        if configured:
+            downloads = Path(configured).expanduser().resolve()
+        else:
+            raw = load_yaml_mapping(
+                program_root
+                / "magazine"
+                / "editions"
+                / edition_id
+                / "edition.yaml",
+                required=False,
+            )
+            magazine = raw.get("magazine")
+            configured = (
+                magazine.get("downloads_dir")
+                if isinstance(magazine, Mapping)
+                else None
+            )
+            downloads = (
+                Path(configured).expanduser().resolve()
+                if isinstance(configured, str) and configured.strip()
+                else (Path.home() / "Downloads").resolve()
+            )
         if not (downloads / f"vertex-save-{intent_id}.json").is_file():
             return None
         return lifecycle.LifecycleNext(
@@ -390,7 +408,11 @@ def _read_progress_action(
         default=None,
     )
     if page_plan is None:
-        return None
+        return (
+            issue_next
+            if purpose in {"pin", "check", "publish"}
+            else None
+        )
     program_id = str(getattr(edition, "program_id", ""))
     if list_intake and page_plan.purpose in {"pin", "check"}:
         intake_plans = _read_plans(
@@ -422,11 +444,11 @@ def _read_progress_action(
             read_id = latest_intake.read_id
         else:
             if page_plan.read_id in recorded:
-                return None
+                return issue_next
             read_id = page_plan.read_id
     else:
         if page_plan.read_id in recorded:
-            return None
+            return issue_next
         read_id = page_plan.read_id
     summary_paths = (
         issue_root / read_id / "summary.json",
@@ -918,13 +940,6 @@ def _pending_read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
         for path in paths
         if not (path.parent / "summary.json").exists()
         for plan in (load_read_plan(path),)
-    )
-
-
-def _read_plans(paths: Iterable[Path]) -> tuple[ReadPlan, ...]:
-    return tuple(
-        load_read_plan(path)
-        for path in paths
     )
 
 
