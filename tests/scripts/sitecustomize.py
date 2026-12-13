@@ -6,7 +6,7 @@ from pathlib import Path
 import socket
 
 
-if os.environ.get("VERTEX_MAGAZINE_LANE") == "1":
+if os.environ.get("VERTEX_MAGAZINE_TEST_HARNESS") == "1":
     from src.core import ado_client
 
     record_path = Path(os.environ["VERTEX_MAGAZINE_ADO_RECORD"])

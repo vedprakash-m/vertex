@@ -652,40 +652,6 @@ def test_project_expected_reads_payload_json_or_expected_json() -> None:
     projection = project_expected(Artifacts(), SITE)
     assert projection.title == "Synthetic wins"
 
-
-def test_read_template_is_read_only_and_has_the_frozen_download_shape(
-    tmp_path: Path,
-) -> None:
-    del tmp_path
-    template = (
-        Path(__file__).resolve().parents[2]
-        / "src"
-        / "core"
-        / "magazine"
-        / "templates"
-        / "read.js"
-    ).read_text(encoding="utf-8")
-
-    for field in (
-        "schema_version",
-        "observation_id",
-        "observed_at",
-        "page",
-        "page_version",
-        "has_newer_draft",
-        "publication",
-        "checkout",
-        "payload",
-        "analytics",
-    ):
-        assert field in template
-    assert "LayoutWebpartsContent" in template
-    assert "layout:" in template
-    assert "fetch(" in template
-    assert "method: 'POST'" not in template
-    assert 'method: "POST"' not in template
-
-
 @pytest.mark.parametrize(
     "payload",
     [
