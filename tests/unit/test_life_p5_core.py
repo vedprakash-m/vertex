@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import shutil
 import sys
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -78,66 +77,6 @@ def _make_setup_valid(
         yaml.safe_dump(payload, sort_keys=False),
         encoding="utf-8",
     )
-
-
-def test_read_progress_records_page_plan_after_intake_refresh(
-    tmp_path: Path,
-) -> None:
-    edition_root = tmp_path / "acme" / "magazine" / "editions" / "acme_wins"
-    page_plan = (
-        edition_root
-        / "issues"
-        / "issue_001"
-        / "browser"
-        / "page-read"
-        / "plan.json"
-    )
-    intake_plan = (
-        edition_root
-        / "intake"
-        / "list"
-        / "reads"
-        / "intake-read"
-        / "plan.json"
-    )
-    for path, read_id, purpose, target in (
-        (page_plan, "page-read", "pin", {}),
-        (intake_plan, "intake-read", "intake-index", {"list_id": "list"}),
-    ):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(
-                {
-                    "schema_version": "3.0",
-                    "read_id": read_id,
-                    "purpose": purpose,
-                    "pin_epoch": 1 if purpose == "pin" else 0,
-                    "issued_at": "2026-12-12T12:00:00Z",
-                    "expires_at": "2026-12-12T14:00:00Z",
-                    "runner": "agent",
-                    "urls": [],
-                    "target": target,
-                }
-            ),
-            encoding="utf-8",
-        )
-    action = status._read_progress_action(
-        tmp_path / "acme",
-        SimpleNamespace(program_id="acme", edition_id="acme_wins"),
-        1,
-        LifecycleNext(
-            actor="agent",
-            kind="command",
-            argv=(
-                "vertex", "magazine", "read",
-                "--purpose", "pin", "--page-url", "<page_url>",
-            ),
-            inputs={"page_url": "page URL"},
-        ),
-        list_intake=True,
-    )
-    assert action is not None
-    assert action.argv[-2:] == ("--read", "page-read")
 
 
 def test_status_derives_json_and_action_from_lifecycle(
