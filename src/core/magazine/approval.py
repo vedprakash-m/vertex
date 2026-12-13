@@ -1076,17 +1076,30 @@ def _new_save_intent(
     ):
         raise ValueError("The current pin lacks ADR-0025 epoch and layout binding.")
     created_at = approval.recorded_at
-    principal = operator.principal
-    if not principal:
+    os_principal = operator.principal
+    if not os_principal:
         raise ValueError("Save intent requires an OS principal.")
-    if approval.recorded.principal != principal:
+    if approval.recorded.principal != os_principal:
         raise ValueError(
             "Save intent principal differs from the approved principal."
         )
+    signed_in = getattr(expected, "signed_in", {})
+    if not isinstance(signed_in, Mapping):
+        signed_in = {}
+    login = signed_in.get("login")
+    pinned_user_id = signed_in.get("id")
+    schema_version = (
+        "3.0"
+        if isinstance(login, str)
+        and login
+        and isinstance(pinned_user_id, (str, int))
+        else "2.0"
+    )
     payload_fingerprint = _save_payload_fingerprint(artifacts)
     intent_id = "intent-" + _hash(
         approval.approval_id,
-        principal,
+        str(login) if schema_version == "3.0" else os_principal,
+        os_principal,
         pin_epoch,
         approval.expected_version,
         layout_fingerprint,
@@ -1094,13 +1107,15 @@ def _new_save_intent(
         artifacts.manifest.render_digest,
     )
     return SaveIntent(
-        schema_version="2.0",
+        schema_version=schema_version,
         record_type=ReceiptRecordType.INTENT.value,
         intent_id=intent_id,
         operation=IntentOperation.SAVE,
-        principal=principal,
+        principal=os_principal,
         created_at=created_at,
-        expires_at=created_at + timedelta(hours=24),
+        expires_at=created_at + timedelta(
+            hours=4 if schema_version == "3.0" else 24
+        ),
         page=approval.page_pin.identity,
         pin_epoch=pin_epoch,
         expected_version=approval.expected_version,
@@ -1108,6 +1123,16 @@ def _new_save_intent(
         payload_fingerprint=payload_fingerprint,
         render_digest=artifacts.manifest.render_digest,
         recorded=approval.recorded,
+        login=str(login) if schema_version == "3.0" else None,
+        os_principal=os_principal,
+        pinned_user_id=(
+            str(pinned_user_id) if schema_version == "3.0" else None
+        ),
+        field_hashes=(
+            getattr(expected, "field_hashes", {})
+            if schema_version == "3.0"
+            else {}
+        ),
     )
 
 
