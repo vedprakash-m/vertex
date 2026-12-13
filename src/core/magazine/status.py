@@ -192,7 +192,11 @@ def _read_progress_action(
         / "browser"
     )
     page_plans = _pending_read_plans(issue_root.glob("*/plan.json"))
-    if not any(plan.purpose == page_purpose for plan in page_plans):
+    page_plan = next(
+        (plan for plan in page_plans if plan.purpose == page_purpose),
+        None,
+    )
+    if page_plan is None:
         return None
     program_id = str(getattr(edition, "program_id", ""))
     if list_intake:
@@ -217,12 +221,6 @@ def _read_progress_action(
                 ),
                 why="Refresh the intake index before recording the page read.",
             )
-        read_id = pending_intake.read_id
-    else:
-        read_id = next(
-            plan.read_id for plan in page_plans
-            if plan.purpose == page_purpose
-        )
     return lifecycle.LifecycleNext(
         actor="agent",
         kind="command",
@@ -230,7 +228,7 @@ def _read_progress_action(
             "vertex", "magazine", "record",
             "--program", program_id,
             "--edition", edition_id,
-            "--read", read_id,
+            "--read", page_plan.read_id,
         ),
         why="Record the outstanding read plan before continuing.",
     )
