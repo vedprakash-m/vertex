@@ -313,7 +313,7 @@ def _seed_completed_authoring_rows(
                 owner_entity_id=packet.owner_entity_id,
                 verdict="yes",
                 sender=f"owner-{index}@example.invalid",
-                sender_not_owner=False,
+                sender_not_owner=True,
                 received_at=seeded_at,
                 message_id=f"seed-message-{index}",
                 recorded_at=seeded_at,
@@ -326,7 +326,6 @@ def _seed_completed_authoring_rows(
                 text="Approved for publication.",
             ),
         )
-    _set_jsonl_schema(issue_root / "packets.jsonl", "3.0")
     return packets
 
 
@@ -383,8 +382,11 @@ def _seed_completed_intake(
             "schema_version": "3.0",
             "read_id": "intake-index-seed",
             "purpose": "intake-index",
+            "pin_epoch": 0,
             "list_id": list_id,
             "observed_at": observed_at.isoformat(),
+            "runner": "agent",
+            "calls": [],
             "signed_in": {
                 "id": "operator",
                 "login": "operator@example.invalid",
@@ -392,6 +394,7 @@ def _seed_completed_intake(
             },
             "complete": True,
             "count": 1,
+            "summary_digest": "a" * 64,
             "rows": [
                 {
                     "id": "1",
@@ -408,8 +411,17 @@ def _seed_completed_intake(
             "schema_version": "3.0",
             "read_id": "intake-content-seed",
             "purpose": "intake-content",
+            "pin_epoch": 0,
             "list_id": list_id,
             "observed_at": observed_at.isoformat(),
+            "runner": "agent",
+            "calls": [],
+            "summary_digest": "b" * 64,
+            "signed_in": {
+                "id": "operator",
+                "login": "operator@example.invalid",
+                "email": "operator@example.invalid",
+            },
             "rows": [
                 {
                     "id": "1",
@@ -479,16 +491,6 @@ def _seed_completed_intake(
             ],
         },
     )
-
-
-def _set_jsonl_schema(path: Path, schema_version: str) -> None:
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            row = json.loads(line)
-            row["schema_version"] = schema_version
-            rows.append(json.dumps(row, sort_keys=True, separators=(",", ":")))
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
 def _seed_pinned_issue(
