@@ -104,6 +104,7 @@ def _stage_program(tmp_path: Path, issues: list[int]) -> Path:
     }
     for issue in issues:
         plan["issue"] = issue
+        plan["intake"] = "none" if issue == 2 else "list"
         plan_path = (
             program_root
             / "magazine"
@@ -197,6 +198,8 @@ def test_full_two_issue_lane_p6(
     }
 
     for issue in issues:
+        intake_root = program_root / "magazine" / "intake"
+        intake_before = _snapshot(intake_root) if intake_root.exists() else {}
         for row in golden_rows:
             row_number = int(row["number"])
             owner = str(row["owner"])
@@ -360,6 +363,9 @@ def test_full_two_issue_lane_p6(
                 issue=issue,
             )
             completed_exceptions[issue].add(exception_name)
+        if issue == 2:
+            intake_after = _snapshot(intake_root) if intake_root.exists() else {}
+            assert intake_after == intake_before
 
     _assert_p6_coverage(
         completed_rows,
@@ -581,6 +587,29 @@ def _assert_segment(
         for row in manifest["golden_path_rows"]
         if int(row["number"]) in row_numbers
     ]
+    first_signature = str(golden_rows[0]["actions"][0])
+    first_status = run_status_in_process(
+        CliRunner(),
+        [
+            "status",
+            "--program",
+            program,
+            "--edition",
+            edition,
+            "--issue",
+            str(issue),
+            "--json",
+        ],
+    )
+    first_action = validate_status_action(
+        first_status,
+        allowed_routes=frozenset(manifest["allowed_routes"]),
+    )
+    assert status_action_signature(first_action) == first_signature, (
+        f"segment {segment} did not start at its first golden action: "
+        f"expected {first_signature}, received "
+        f"{status_action_signature(first_action)}"
+    )
     transcript = tmp_path / f"{segment}.tsv"
     for row in golden_rows:
         row_number = int(row["number"])
@@ -826,7 +855,7 @@ def test_status_action_reachability_allowlist_matches_manifest() -> None:
     assert intake.exit_code == 0, intake.output
     assert all(
         token in intake.output
-        for token in ("--status-result", "--intent-id")
+        for token in ("--status-result", "--intent")
     )
 
 
