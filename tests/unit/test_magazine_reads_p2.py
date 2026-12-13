@@ -560,6 +560,72 @@ def test_save_download_reconciliation_closes_only_complete_results(
     assert json.loads(path.read_text(encoding="utf-8"))["outcome"] == expected_result
 
 
+def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipts.jsonl"
+    pinned_layout = "e" * 64
+    path.write_text(
+        json.dumps({
+            "record_type": "observation",
+            "schema_version": "3.0",
+            "kind": "pin",
+            "result": "match",
+            "read_id": "read-1",
+            "observed_at": "2026-12-12T18:00:00Z",
+            "reasons": [],
+            "pin_epoch": 1,
+            "layout_fingerprint": pinned_layout,
+        }) + "\n",
+        encoding="utf-8",
+    )
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "expected_version": "0.3",
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2026-12-12T22:00:00Z",
+        "login": "operator@example.invalid",
+        "pinned_user_id": "17",
+        "layout_hash": pinned_layout,
+    }
+    expected_hashes = {
+        "title": "a" * 64,
+        "topic": "b" * 64,
+        "banner": "c" * 64,
+        "description": "d" * 64,
+        "canvas": "f" * 64,
+        "layout": "0" * 64,
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "saved",
+        "step": "done",
+        "observed_at": "2026-12-12T20:05:00Z",
+        "page": {},
+        "version": "0.5",
+        "version_changed": True,
+        "field_hashes": expected_hashes,
+        "render_digest": "1" * 64,
+    }
+
+    record = record_save_observation(
+        receipts_path=path,
+        intent=intent,
+        observation=observation,
+        download_bytes=json.dumps(observation).encode(),
+        expected_render_digest="1" * 64,
+        expected_field_hashes=expected_hashes,
+    )
+
+    assert record["outcome"] == "match"
+    assert record["version"] == "0.5"
+    assert record["layout_fingerprint"] == pinned_layout
+
+
 def test_failed_save_download_does_not_prevent_later_success(
     tmp_path: Path,
 ) -> None:

@@ -13,6 +13,7 @@ from typing import Literal, cast
 from urllib.parse import quote, urlparse, urlunparse
 from uuid import uuid4
 
+from src.core.jsonl_utils import read_jsonl_records
 from src.core.magazine.paths import (
     resolve_edition_root,
     resolve_issue_root,
@@ -214,6 +215,14 @@ def resolve_read_plan(
                         f"{list_id}/items/{item_id}/driveItem/"
                         f"getActivitiesByInterval(startDateTime='{anchor}',"
                         f"endDateTime='{today}',interval='day')",
+                    ),
+                    (
+                        "analytics-window-7",
+                        f"{site}/_api/v2.1/sites/root/lists/"
+                        f"{list_id}/items/{item_id}/driveItem/"
+                        f"getActivitiesByInterval(startDateTime='"
+                        f"{(now.date() - timedelta(days=7)).isoformat()}',"
+                        f"endDateTime='{today}',interval='week')",
                     ),
                 )
         configured_runner = sharepoint.get("page_read_runner", "console")
@@ -441,6 +450,7 @@ def load_read_summary(
             "auth_redirect",
             "not_json",
             "provider_error",
+            "retryable_provider_error",
         }:
             raise ValueError("Read summary call outcome is invalid")
         code = call.get("code")
@@ -449,6 +459,13 @@ def load_read_summary(
             or re.fullmatch(r"[A-Za-z0-9._-]{1,80}", code) is None
         ):
             raise ValueError("Read summary call code is invalid")
+        retry_after = call.get("retry_after_seconds")
+        if retry_after is not None and (
+            isinstance(retry_after, bool)
+            or not isinstance(retry_after, int)
+            or retry_after <= 0
+        ):
+            raise ValueError("Read summary retry_after_seconds is invalid")
         calls.append(dict(call))
     _validate_call_outcomes(plan, calls)
     _validate_summary_target(plan, payload)
@@ -1213,6 +1230,25 @@ def record_save_observation(
         "layout_hash",
         intent.get("layout_fingerprint"),
     )
+    pinned_layout = None
+    if receipts_path.is_file():
+        pin_epoch = intent.get("pin_epoch")
+        for row in reversed(
+            read_jsonl_records(receipts_path, repair_corruption=False)
+        ):
+            if (
+                row.get("record_type") == "observation"
+                and row.get("kind") == "pin"
+                and row.get("result") == "match"
+                and row.get("pin_epoch") == pin_epoch
+            ):
+                pinned_layout = row.get("layout_fingerprint")
+                break
+    expected_intent_layout = (
+        pinned_layout
+        if isinstance(pinned_layout, str)
+        else expected_field_hashes.get("layout")
+    )
     if (
         not isinstance(login, str)
         or not login
@@ -1220,7 +1256,7 @@ def record_save_observation(
         or not isinstance(pinned_user_id, (str, int))
         or not isinstance(layout_fingerprint, str)
         or re.fullmatch(r"[0-9a-f]{64}", layout_fingerprint) is None
-        or layout_fingerprint != expected_field_hashes.get("layout")
+        or layout_fingerprint != expected_intent_layout
     ):
         raise ValueError("Save observation intent identity or layout is invalid")
     record: dict[str, object] = {

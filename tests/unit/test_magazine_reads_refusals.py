@@ -304,6 +304,7 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
     assert [key for key, _url in metrics.urls] == [
         "analytics-lifetime",
         "analytics-daily",
+        "analytics-window-7",
     ]
 
 

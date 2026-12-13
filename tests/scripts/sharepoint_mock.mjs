@@ -106,7 +106,11 @@ export class SharePointMock {
       return this.fixture("analytics-all-time.json") || {value: []};
     }
     if (target.includes("/getActivitiesByInterval")) {
-      return this.fixture("analytics-interval.json") || {value: []};
+      return this.fixture(
+        target.includes("interval='week'")
+          ? "analytics-window.json"
+          : "analytics-interval.json"
+      ) || {value: []};
     }
     return this.fixture("page-item-read.json") || this.capture;
   }
@@ -122,7 +126,11 @@ export class SharePointMock {
     } else if (path.includes("/analytics/allTime")) {
       body = this.fixture("analytics-all-time.json") || { value: [] };
     } else if (path.includes("/getActivitiesByInterval")) {
-      body = this.fixture("analytics-interval.json") || { value: [] };
+      body = this.fixture(
+        path.includes("interval='week'")
+          ? "analytics-window.json"
+          : "analytics-interval.json"
+      ) || { value: [] };
     } else if (path.includes("/currentuser")) {
       const current = this.currentUser();
       body = {...current, d: {...current}};
