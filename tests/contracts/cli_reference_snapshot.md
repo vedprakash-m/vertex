@@ -5999,8 +5999,8 @@ Create and verify SharePoint newsletter issues.
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --stage [save\|release] | choice | No |  | Approval stage. |
-| --abandon-save | boolean | No | False |  |
-| --reason TEXT | text | No |  |  |
+| --abandon-save | boolean | No | False | Close the current open save intent as abandoned. |
+| --reason TEXT | text | No |  | Reason for --abandon-save. |
 
 #### `vertex magazine send`
 
@@ -6080,9 +6080,9 @@ Create or revise an editorial item.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
-| --kind TEXT | text | Yes |  |  |
-| --id TEXT | text | Yes |  |  |
-| --from-intake TEXT | text | No |  |  |
+| --kind [story\|practice\|update] | choice | Yes |  | Item kind. |
+| --id TEXT | text | Yes |  | New item id. |
+| --from-intake TEXT | text | No |  | Optional intake item id. |
 
 #### `vertex magazine item edit`
 

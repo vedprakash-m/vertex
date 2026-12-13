@@ -213,35 +213,11 @@ def test_record_legacy_modes_are_removed(removed_option: str) -> None:
                 reason="intake vet TTY refusal is owned by AIN",
             ),
         ),
-        pytest.param(
-            ["approve", "--stage", "save"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="approve save TTY refusal is owned by LIFE",
-            ),
-        ),
-        pytest.param(
-            ["approve", "--stage", "release"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="approve release TTY refusal is owned by LIFE",
-            ),
-        ),
+        ["approve", "--stage", "save"],
+        ["approve", "--stage", "release"],
         ["approve", "--abandon-save", "--reason", "Superseded."],
-        pytest.param(
-            ["send"],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="send TTY refusal is owned by LIFE",
-            ),
-        ),
-        pytest.param(
-            ["withdraw", "--arev", "1", "--reason", "Correction."],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="withdraw TTY refusal is owned by LIFE",
-            ),
-        ),
+        ["send"],
+        ["withdraw", "--arev", "1", "--reason", "Correction."],
     ],
 )
 def test_human_only_commands_refuse_non_tty_real_cli(
@@ -273,8 +249,9 @@ def test_human_only_commands_refuse_non_tty_real_cli(
         timeout=30,
     )
 
-    assert completed.returncode != 0
-    assert "interactive terminal" in completed.stdout.lower()
+    assert completed.returncode == (1 if arguments[0] != "intake" else 0)
+    if arguments[0] != "intake":
+        assert "TERMINAL REQUIRED" in completed.stdout
 
 
 def test_magazine_cli_has_no_direct_network_seam() -> None:
@@ -314,8 +291,8 @@ def test_magazine_cli_routes_program_b_without_rebinding(monkeypatch) -> None:
     monkeypatch.setattr(
         magazine.magazine_lifecycle,
         "send_command",
-        lambda program, edition, issue: calls.append(
-            (program, edition, issue)
+        lambda program, edition, issue, **_kwargs: (
+            calls.append((program, edition, issue)) or {"ok": True}
         ),
     )
 

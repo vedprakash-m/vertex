@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
+import shutil
 from datetime import date
 from pathlib import Path
-import shutil
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -11,7 +13,6 @@ import src.commands.magazine_authoring as authoring
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.magazine.lint import run_lint
 from src.core.magazine.store import item_to_payload, load_item, load_plan
-
 
 FIXTURE_ROOT = (
     Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "acme"
@@ -215,3 +216,47 @@ def test_lint_does_not_propose_exempt_identifier_digits(
     assert replacements
     assert all("ADO 123" in replacement for replacement in replacements)
     assert any("{{fact:itm-featured-f1}}" in replacement for replacement in replacements)
+
+
+def test_qa_records_v3_issue_codes_after_verified_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    draft = SimpleNamespace(
+        result="match",
+        observation_id="draft-1",
+        render_digest="a" * 64,
+    )
+    monkeypatch.setattr(authoring, "load_receipts", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(
+        authoring,
+        "readiness",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            latest_draft=draft,
+            pin_epoch=1,
+        ),
+    )
+
+    authoring.qa_command(
+        "acme",
+        "acme_wins",
+        1,
+        "issues",
+        "link, text_mismatch",
+        "Two structural fixes.",
+    )
+
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "qa.jsonl"
+    )
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["schema_version"] == "3.0"
+    assert record["codes"] == ["link", "text_mismatch"]
+    assert record["draft_observation_id"] == "draft-1"

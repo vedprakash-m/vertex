@@ -69,10 +69,24 @@ Every field in every payload Vertex handles falls into exactly one of these clas
 | `runtime/run_telemetry.jsonl` *(ADF-W5.9)* | INTERNAL (per-gather channel performance telemetry, no PII) | 90 days | n/a (no PII) |
 | `_alerts/alerts.jsonl` *(ADF-W5.9)* | INTERNAL (no PII) | open-forever; 90 days after `resolved_at` | n/a (no PII); eligibility keyed on `resolved_at`, not `created_at` |
 | `runtime/context_manifests/` *(ADF-W5.9)* | INTERNAL (evidence ids/token counts/classification labels, no PII or raw content) | 90 days | n/a (no PII); content-addressed directory (one `<hash>.json` per compile), age-checked per-file via `compiled_at` inside each file, not filename |
-| `magazine/editions/<edition>/issues/<issue>/reply_excerpts.yaml` | PII (transient owner reply text) | 14 days, or deletion at save approval | full-file deletion |
+| `magazine/intake/<list>/<item>/*.yaml` | PII (contributor revision, decision and reasoning) | life of program | removal procedure |
+| `magazine/editions/<edition>/issues/<issue>/replies.jsonl` | PII (owner reply metadata) | life of program | n/a |
+| `magazine/editions/<edition>/issues/<issue>/approvals.jsonl` | PII (owner approval decisions) | life of program | n/a |
+| `magazine/editions/<edition>/issues/<issue>/receipts.jsonl` | CONFIDENTIAL (read, intent and delivery decisions) | life of program | n/a |
+| `magazine/editions/<edition>/issues/<issue>/metrics.jsonl` | CONFIDENTIAL (engagement counts) | life of program | n/a |
+| `magazine/archive/<edition>/<issue>/*` | CONFIDENTIAL (release evidence and tombstones) | life of program | n/a |
+| `magazine/editions/<edition>/engagement.md` | INTERNAL (aggregate engagement results) | life of program | n/a |
+| `magazine/editions/<edition>/issues/<issue>/reply_excerpts.jsonl` | PII (transient owner reply text) | 14 days, or deletion at draft match | full-file deletion |
 | `magazine/editions/<edition>/issues/<issue>/packets/*.eml` | PII (recipient and item content) | 90 days after send; 90 days after creation if not sent | full-file deletion |
-| `magazine/editions/<edition>/issues/<issue>/browser/*.json` | CONFIDENTIAL (page observation content) | 90 days after send; 90 days after creation if not sent | full-file deletion |
-| `magazine/editions/<edition>/issues/<issue>/screens/*.png` | CONFIDENTIAL (page review images) | 90 days after send; 90 days after creation if not sent | full-file deletion |
+| `magazine/editions/<edition>/issues/<issue>/scripts/*.js` | CONFIDENTIAL (issued save script and content) | deleted on close, cancellation or abandonment; 90-day fallback | full-file deletion |
+| `magazine/intake/<list>/scripts/*.js` | CONFIDENTIAL (issued status script) | deleted on close, cancellation or abandonment; 90-day fallback | full-file deletion |
+| `magazine/editions/<edition>/issues/<issue>/browser/downloads/*.json` | CONFIDENTIAL (script download content) | 90 days after send; 90 days after creation if not sent | full-file deletion |
+| `magazine/editions/<edition>/issues/<issue>/browser/*/plan.json` | CONFIDENTIAL (read identity and plan) | 90 days after send; 90 days after creation if not sent | full-file deletion |
+| `magazine/editions/<edition>/issues/<issue>/browser/*/summary.json` | CONFIDENTIAL (page hashes and read summary) | 90 days after send; 90 days after creation if not sent | full-file deletion |
+| `magazine/editions/<edition>/issues/<issue>/browser/*/*.js` | CONFIDENTIAL (generated read program) | 90 days after send; 90 days after creation if not sent | full-file deletion |
+| `magazine/intake/<list>/reads/*/plan.json` | CONFIDENTIAL (intake read plan) | 90 days after creation | full-file deletion |
+| `magazine/intake/<list>/reads/*/summary.json` | CONFIDENTIAL (intake read summary) | 90 days after creation | full-file deletion |
+| `magazine/intake/<list>/reads/*/*.js` | CONFIDENTIAL (generated intake read program) | 90 days after creation | full-file deletion |
 | `<workspace_root>/registry.yaml` *(specs/people.md PPL-W1.8)* | INTERNAL (workspace/customer identity, IDs only, no PII) | indefinite | n/a (no PII) |
 | `<workspace_root>/registry_manifest.json` *(PPL-W1.8)* | INTERNAL (generation/fencing/hash metadata only) | indefinite | n/a (no PII) |
 | `<workspace_root>/registry_capability_status.yaml` *(PPL-W1.8)* | INTERNAL (storage-class diagnostics only) | indefinite | n/a (no PII) |

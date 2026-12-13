@@ -56,3 +56,19 @@ def test_purge_json_format_is_valid_json(_programs_root: Path) -> None:
 def test_purge_rejects_bad_format(_programs_root: Path) -> None:
     result = runner.invoke(privacy_app, ["purge", "--program", "samplealpha", "--format", "xml"])
     assert result.exit_code != 0
+
+
+def test_purge_cli_rejects_program_escape_before_apply(_programs_root: Path) -> None:
+    outside = _programs_root.parent / "outside"
+    outside.mkdir()
+    artifact = outside / "keep.txt"
+    artifact.write_text("keep", encoding="utf-8")
+
+    result = runner.invoke(
+        privacy_app,
+        ["purge", "--program", "../outside", "--apply"],
+    )
+
+    assert result.exit_code != 0
+    assert "program id" in str(result.exception)
+    assert artifact.read_text(encoding="utf-8") == "keep"

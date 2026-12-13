@@ -130,10 +130,10 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         / "issue_001"
     )
     packet = issue / "packets" / "person_a.eml"
-    browser = issue / "browser" / "observation.json"
-    screen = issue / "screens" / "itm-featured-4.0-digest-1280.png"
-    excerpt = issue / "reply_excerpts.yaml"
-    for path in (packet, browser, screen, excerpt):
+    download = issue / "browser" / "downloads" / "save.json"
+    summary = issue / "browser" / "read-1" / "summary.json"
+    excerpt = issue / "reply_excerpts.jsonl"
+    for path in (packet, download, summary, excerpt):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"content")
     (issue / "receipts.jsonl").write_text(
@@ -165,7 +165,7 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         ),
     )
 
-    assert all(path.exists() for path in (packet, browser, screen, excerpt))
+    assert all(path.exists() for path in (packet, download, summary, excerpt))
     assert dry_run.total_rows_purged == 4
 
     applied = run_purge(
@@ -181,7 +181,7 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
     )
 
     assert applied.total_rows_purged == 4
-    assert all(not path.exists() for path in (packet, browser, screen, excerpt))
+    assert all(not path.exists() for path in (packet, download, summary, excerpt))
 
 
 def test_magazine_unsent_files_use_creation_age(
@@ -241,7 +241,7 @@ def test_magazine_purge_honors_selected_retention_rules(
         / "issue_001"
     )
     packet = issue / "packets" / "person_a.eml"
-    excerpt = issue / "reply_excerpts.yaml"
+    excerpt = issue / "reply_excerpts.jsonl"
     packet.parent.mkdir(parents=True, exist_ok=True)
     packet.write_bytes(b"packet")
     excerpt.write_bytes(b"excerpt")
@@ -253,7 +253,7 @@ def test_magazine_purge_honors_selected_retention_rules(
     excerpt_rule = next(
         rule
         for rule in SIDECAR_RETENTION
-        if rule.artifact_path.endswith("reply_excerpts.yaml")
+        if rule.artifact_path.endswith("reply_excerpts.jsonl")
     )
 
     report = run_purge(
@@ -588,7 +588,15 @@ def test_workspace_root_rule_resolves_against_shared_knowledge_root_not_program_
     _write_jsonl(
         sidecar,
         [
-            {"sequence": 1, "recorded_at": "2010-01-01T00:00:00Z", "entity_id": "person:1", "authenticated_principal": "ACME\\operator"},
+            {
+                "sequence": 1,
+                "recorded_at": "2010-01-01T00:00:00Z",
+                "entity_id": "person:1",
+                "authenticated_principal": "ACME\\operator",
+                "user_principal_name": "operator@example.test",
+                "upn": "operator@example.test",
+                "people_profiles": [{"alias": "operator"}],
+            },
             {"sequence": 2, "recorded_at": "2026-06-01T00:00:00Z", "entity_id": "person:2", "authenticated_principal": "ACME\\operator"},
         ],
     )
@@ -600,6 +608,12 @@ def test_workspace_root_rule_resolves_against_shared_knowledge_root_not_program_
     remaining = [json.loads(line) for line in sidecar.read_text().splitlines() if line]
     assert len(remaining) == 2
     assert remaining[0]["[EXCISED]"] is True
+    assert {
+        "authenticated_principal",
+        "user_principal_name",
+        "upn",
+        "people_profiles",
+    }.isdisjoint(remaining[0])
 
 
 def test_workspace_root_rule_with_year_placeholder_is_unresolvable(tmp_path: Path) -> None:

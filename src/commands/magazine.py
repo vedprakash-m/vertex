@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import date
+import json
 from pathlib import Path
+import sys
 from typing import Literal
 from uuid import uuid4
 
@@ -74,6 +76,10 @@ _MAGAZINE_LANE_MODULES = (
 )
 
 
+def _process_is_tty() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def _resolve_program_root(program_id: str) -> Path:
     from src.core.magazine.paths import resolve_program_root
 
@@ -104,9 +110,13 @@ def _resolve_magazine_program(
 def item_new_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
-    kind: str = typer.Option(..., "--kind"),
-    item_id: str = typer.Option(..., "--id"),
-    from_intake: str | None = typer.Option(None, "--from-intake"),
+    kind: Literal["story", "practice", "update"] = typer.Option(
+        ..., "--kind", help="Item kind."
+    ),
+    item_id: str = typer.Option(..., "--id", help="New item id."),
+    from_intake: str | None = typer.Option(
+        None, "--from-intake", help="Optional intake item id."
+    ),
 ) -> None:
     magazine_authoring.item_new_command(
         program,
@@ -422,27 +432,29 @@ def approve_command(
     stage: Literal["save", "release"] | None = typer.Option(
         None, "--stage", help="Approval stage."
     ),
-    abandon_save: bool = typer.Option(False, "--abandon-save"),
-    reason: str | None = typer.Option(None, "--reason"),
+    abandon_save: bool = typer.Option(
+        False,
+        "--abandon-save",
+        help="Close the current open save intent as abandoned.",
+    ),
+    reason: str | None = typer.Option(
+        None,
+        "--reason",
+        help="Reason for --abandon-save.",
+    ),
 ) -> None:
-    if abandon_save:
-        magazine_authoring.approve_command(
-            program,
-            edition,
-            issue,
-            stage,
-            abandon_save=True,
-            reason=reason,
-        )
-        return
-    magazine_lifecycle.approve_command(
-        program,
-        edition,
+    result = magazine_lifecycle.approve_command(
+        program.strip(),
+        edition.strip(),
         issue,
         stage,
-        abandon_save=False,
+        abandon_save,
         reason=reason,
+        programs_root=PROGRAMS_ROOT,
+        is_tty=_process_is_tty,
+        prompt=typer.prompt,
     )
+    typer.echo(json.dumps(dict(result), default=str, sort_keys=True))
 
 
 @app.command("send")
@@ -451,7 +463,15 @@ def send_command(
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
 ) -> None:
-    magazine_lifecycle.send_command(program, edition, issue)
+    result = magazine_lifecycle.send_command(
+        program.strip(),
+        edition.strip(),
+        issue,
+        programs_root=PROGRAMS_ROOT,
+        is_tty=_process_is_tty,
+        prompt=typer.prompt,
+    )
+    typer.echo(json.dumps(dict(result), default=str, sort_keys=True))
 
 
 @app.command("render")
@@ -505,10 +525,14 @@ def withdraw_command(
     arev: int = typer.Option(..., "--arev", min=1),
     reason: str = typer.Option(..., "--reason", help="Privacy withdrawal reason."),
 ) -> None:
-    magazine_lifecycle.withdraw_command(
-        program,
-        edition,
+    result = magazine_lifecycle.withdraw_command(
+        program.strip(),
+        edition.strip(),
         issue,
         arev,
-        reason,
+        reason.strip(),
+        programs_root=PROGRAMS_ROOT,
+        is_tty=_process_is_tty,
+        prompt=typer.prompt,
     )
+    typer.echo(json.dumps(dict(result), default=str, sort_keys=True))

@@ -27,9 +27,10 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 from src.core.knowledge_store import get_shared_knowledge_root
+from src.core.magazine.paths import resolve_program_root
 from src.core.privacy_matrix import (
     RETENTION_DAYS,
     SIDECAR_RETENTION,
@@ -172,10 +173,14 @@ def _tombstone_row(row: dict) -> dict:
     redacted.pop("email", None)
     redacted.pop("sender_email", None)
     redacted.pop("recipient_emails", None)
+    redacted.pop("user_principal_name", None)
+    redacted.pop("upn", None)
     redacted.pop("body", None)
     redacted.pop("preview", None)
     redacted.pop("person", None)
     redacted.pop("person_id", None)
+    redacted.pop("people_profiles", None)
+    redacted.pop("authenticated_principal", None)
     return redacted
 
 
@@ -372,7 +377,7 @@ def _process_gather_run_directories(directory: Path, *, cutoff: datetime, retent
 
 def _file_birth_time(path: Path) -> datetime:
     stat = path.stat()
-    timestamp = getattr(stat, "st_birthtime", stat.st_ctime)
+    timestamp = getattr(stat, "st_birthtime", stat.st_mtime)
     return datetime.fromtimestamp(timestamp, tz=timezone.utc)
 
 
@@ -387,13 +392,26 @@ def _latest_sent_at(receipts_path: Path) -> datetime | None:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if (
-            not isinstance(row, dict)
-            or row.get("mode") != "send"
-            or row.get("result") != "sent"
-        ):
+        if not isinstance(row, dict):
             continue
-        observed = _parse_iso(row.get("observed_at"))
+        sent = (
+            row.get("mode") == "send"
+            and row.get("result") == "sent"
+        ) or (
+            row.get("record_type") == "send_outcome"
+            and row.get("outcome") == "sent"
+        ) or (
+            row.get("record_type") == "send_attempt"
+            and row.get("status") == "sent"
+        )
+        if not sent:
+            continue
+        observed = _parse_iso(
+            row.get("resolved_at")
+            or row.get("observed_at")
+            or row.get("recorded_at")
+            or row.get("sent_at")
+        )
         if observed is None:
             continue
         if latest is None or observed >= latest[0]:
@@ -408,41 +426,6 @@ def _process_magazine_retention(
     apply: bool,
     selected_paths: set[str],
 ) -> tuple[PurgeRecord, ...]:
-    groups = {
-        "magazine/editions/<edition>/issues/<issue>/reply_excerpts.yaml": (
-            RetentionClass.FOURTEEN_DAYS,
-            lambda issue_root: (
-                (issue_root / "reply_excerpts.yaml",)
-                if (issue_root / "reply_excerpts.yaml").is_file()
-                else ()
-            ),
-            False,
-        ),
-        "magazine/editions/<edition>/issues/<issue>/packets/*.eml": (
-            RetentionClass.NINETY_DAYS,
-            lambda issue_root: tuple(
-                path for path in (issue_root / "packets").glob("*.eml")
-                if path.is_file()
-            ),
-            True,
-        ),
-        "magazine/editions/<edition>/issues/<issue>/browser/*.json": (
-            RetentionClass.NINETY_DAYS,
-            lambda issue_root: tuple(
-                path for path in (issue_root / "browser").glob("*.json")
-                if path.is_file()
-            ),
-            True,
-        ),
-        "magazine/editions/<edition>/issues/<issue>/screens/*.png": (
-            RetentionClass.NINETY_DAYS,
-            lambda issue_root: tuple(
-                path for path in (issue_root / "screens").glob("*.png")
-                if path.is_file()
-            ),
-            True,
-        ),
-    }
     issue_roots = tuple(
         path
         for path in (program_root / "magazine" / "editions").glob(
@@ -450,8 +433,83 @@ def _process_magazine_retention(
         )
         if path.is_dir()
     )
+    groups = (
+        (
+            "magazine/editions/<edition>/issues/<issue>/reply_excerpts.jsonl",
+            RetentionClass.FOURTEEN_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (
+                    issue_root / "reply_excerpts.jsonl",
+                    issue_root / "reply_excerpts.yaml",
+                )
+                if path.is_file()
+            ),
+            "excerpt",
+        ),
+        (
+            "magazine/editions/<edition>/issues/<issue>/packets/*.eml",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "packets").glob("*.eml")
+                if path.is_file()
+            ),
+            "send_or_creation",
+        ),
+        (
+            "magazine/editions/<edition>/issues/<issue>/scripts/*.js",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "scripts").glob("*.js")
+                if path.is_file()
+            ),
+            "closed_script",
+        ),
+        (
+            "magazine/editions/<edition>/issues/<issue>/browser/downloads/*.json",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "browser" / "downloads").glob("*.json")
+                if path.is_file()
+            ),
+            "send_or_creation",
+        ),
+        (
+            "magazine/editions/<edition>/issues/<issue>/browser/*/plan.json",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "browser").glob("*/plan.json")
+                if path.is_file()
+            ),
+            "send_or_creation",
+        ),
+        (
+            "magazine/editions/<edition>/issues/<issue>/browser/*/summary.json",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "browser").glob("*/summary.json")
+                if path.is_file()
+            ),
+            "send_or_creation",
+        ),
+        (
+            "magazine/editions/<edition>/issues/<issue>/browser/*/*.js",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "browser").glob("*/*.js")
+                if path.is_file()
+            ),
+            "send_or_creation",
+        ),
+    )
     records: list[PurgeRecord] = []
-    for artifact_path, (retention, paths_for_issue, sent_anchor) in groups.items():
+    for artifact_path, retention, paths_for_issue, strategy in groups:
         if artifact_path not in selected_paths:
             continue
         examined = purged = bytes_freed = 0
@@ -460,15 +518,26 @@ def _process_magazine_retention(
             tz=timezone.utc,
         )
         for issue_root in issue_roots:
-            send_time = (
-                _latest_sent_at(issue_root / "receipts.jsonl")
-                if sent_anchor
-                else None
-            )
+            send_time = _latest_sent_at(issue_root / "receipts.jsonl")
+            closed_ids = _closed_intent_ids(issue_root / "receipts.jsonl")
             for path in paths_for_issue(issue_root):
                 examined += 1
-                anchor = send_time or _file_birth_time(path)
-                if anchor >= cutoff:
+                if strategy == "closed_script":
+                    closed = any(
+                        closed_id in path.stem
+                        for closed_id in closed_ids
+                    )
+                    expired = closed or _file_birth_time(path) < cutoff
+                elif strategy == "excerpt":
+                    expired = (
+                        _current_draft_was_matched(
+                            issue_root / "receipts.jsonl"
+                        )
+                        or _file_birth_time(path) < cutoff
+                    )
+                else:
+                    expired = (send_time or _file_birth_time(path)) < cutoff
+                if not expired:
                     continue
                 bytes_freed += path.stat().st_size
                 if apply:
@@ -485,7 +554,144 @@ def _process_magazine_retention(
                 applied=apply,
             )
         )
+    intake_groups = (
+        (
+            "magazine/intake/<list>/scripts/*.js",
+            lambda list_root: tuple(
+                path
+                for path in (list_root / "scripts").glob("*.js")
+                if path.is_file()
+            ),
+            "closed_script",
+        ),
+        (
+            "magazine/intake/<list>/reads/*/plan.json",
+            lambda list_root: tuple(
+                path
+                for path in (list_root / "reads").glob("*/plan.json")
+                if path.is_file()
+            ),
+            "creation",
+        ),
+        (
+            "magazine/intake/<list>/reads/*/summary.json",
+            lambda list_root: tuple(
+                path
+                for path in (list_root / "reads").glob("*/summary.json")
+                if path.is_file()
+            ),
+            "creation",
+        ),
+        (
+            "magazine/intake/<list>/reads/*/*.js",
+            lambda list_root: tuple(
+                path
+                for path in (list_root / "reads").glob("*/*.js")
+                if path.is_file()
+            ),
+            "creation",
+        ),
+    )
+    list_roots = tuple(
+        path
+        for path in (program_root / "magazine" / "intake").glob("*")
+        if path.is_dir()
+    )
+    for artifact_path, paths_for_list, strategy in intake_groups:
+        if artifact_path not in selected_paths:
+            continue
+        examined = purged = bytes_freed = 0
+        cutoff = now.fromtimestamp(
+            now.timestamp()
+            - (RETENTION_DAYS[RetentionClass.NINETY_DAYS] or 0) * 86400,
+            tz=timezone.utc,
+        )
+        for list_root in list_roots:
+            closed_ids = _closed_intent_ids(list_root / "receipts.jsonl")
+            for path in paths_for_list(list_root):
+                examined += 1
+                if strategy == "closed_script":
+                    expired = any(value in path.stem for value in closed_ids)
+                else:
+                    expired = _file_birth_time(path) < cutoff
+                if not expired:
+                    continue
+                bytes_freed += path.stat().st_size
+                if apply:
+                    path.unlink()
+                purged += 1
+        records.append(
+            PurgeRecord(
+                artifact_path=artifact_path,
+                retention=RetentionClass.NINETY_DAYS,
+                rows_examined=examined,
+                rows_purged=purged,
+                rows_tombstoned=0,
+                bytes_freed=bytes_freed,
+                applied=apply,
+            )
+        )
     return tuple(records)
+
+
+def _magazine_rows(path: Path) -> tuple[dict[str, Any], ...]:
+    if not path.is_file():
+        return ()
+    rows: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return tuple(rows)
+
+
+def _closed_intent_ids(path: Path) -> tuple[str, ...]:
+    return tuple(
+        str(row["intent_id"])
+        for row in _magazine_rows(path)
+        if row.get("record_type") == "intent"
+        and row.get("outcome") in {"closed", "cancelled", "abandoned"}
+        and isinstance(row.get("intent_id"), str)
+    )
+
+
+def _current_draft_was_matched(path: Path) -> bool:
+    rows = _magazine_rows(path)
+    pin = next(
+        (
+            row
+            for row in reversed(rows)
+            if row.get("record_type") == "observation"
+            and row.get("kind") == "pin"
+        ),
+        None,
+    )
+    if pin is None:
+        return False
+    epoch = pin.get("pin_epoch")
+    return any(
+        (
+            row.get("pin_epoch") == epoch
+            and row.get("kind") == "draft"
+            and row.get("outcome") == "match"
+        )
+        or (
+            row.get("pin_epoch") == epoch
+            and row.get("mode") == "draft"
+            and row.get("result") == "match"
+        )
+        or (
+            row.get("pin_epoch") == epoch
+            and row.get("kind") == "draft"
+            and row.get("result") == "match"
+        )
+        for row in rows
+    )
 
 
 def run_purge(
@@ -504,6 +710,7 @@ def run_purge(
     sidecars in place.
     """
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    program_root = resolve_program_root(programs_root, program_id)
     selected_rules = tuple(rules) if rules is not None else SIDECAR_RETENTION
     records: list[PurgeRecord] = []
     skipped: list[str] = []
@@ -517,7 +724,9 @@ def run_purge(
             skipped.append(f"{rule.artifact_path}={rule.retention.value}")
             continue
         paths = _resolve_artifact_paths(
-            rule, program_id=program_id, programs_root=programs_root
+            rule,
+            program_id=program_root.name,
+            programs_root=program_root.parent,
         )
         if not paths:
             skipped.append(f"{rule.artifact_path}=<unresolved>")
@@ -565,7 +774,7 @@ def run_purge(
     ):
         records.extend(
             _process_magazine_retention(
-                programs_root / program_id,
+                program_root,
                 now=current,
                 apply=apply,
                 selected_paths={

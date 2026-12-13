@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import shutil
@@ -135,6 +135,42 @@ def test_item_new_and_edit_delegate_to_authoring(
     ]
 
 
+def test_plan_new_uses_spec_six_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        magazine.magazine_authoring,
+        "plan_new_command",
+        lambda *args: calls.append(args),
+    )
+
+    result = runner.invoke(
+        magazine.app,
+        [
+            "plan",
+            "new",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "2",
+            "--date",
+            "2026-12-15",
+            "--publication",
+            "manual",
+            "--intake",
+            "none",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        ("acme", "acme_wins", 2, date(2026, 12, 15), "manual", "none")
+    ]
+
+
 @pytest.mark.parametrize(
     ("command", "target", "extra"),
     [
@@ -240,9 +276,12 @@ def test_lifecycle_routes_delegate_directly(
     monkeypatch.setattr(
         magazine.magazine_lifecycle,
         target,
-        lambda *args: calls.append(args),
+        lambda *args, **kwargs: (
+            calls.append((*args, kwargs)) or {}
+        ),
     )
 
+    issue_args = () if command == "confirm" else ("--issue", "1")
     result = runner.invoke(
         magazine.app,
         [
@@ -251,8 +290,7 @@ def test_lifecycle_routes_delegate_directly(
             "acme",
             "--edition",
             "acme_wins",
-            "--issue",
-            "1",
+            *issue_args,
             *extra,
         ],
     )
@@ -261,20 +299,16 @@ def test_lifecycle_routes_delegate_directly(
     assert calls
 
 
-def test_approve_routes_save_and_release_to_lifecycle_and_abandon_to_authoring(
+def test_approve_routes_save_release_and_abandon_to_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lifecycle: list[tuple[object, ...]] = []
-    authoring: list[tuple[object, ...]] = []
     monkeypatch.setattr(
         magazine.magazine_lifecycle,
         "approve_command",
-        lambda *args, **kwargs: lifecycle.append((*args, kwargs)),
-    )
-    monkeypatch.setattr(
-        magazine.magazine_authoring,
-        "approve_command",
-        lambda *args, **kwargs: authoring.append((*args, kwargs)),
+        lambda *args, **kwargs: (
+            lifecycle.append((*args, kwargs)) or {"ok": True}
+        ),
     )
 
     save = runner.invoke(
@@ -310,11 +344,8 @@ def test_approve_routes_save_and_release_to_lifecycle_and_abandon_to_authoring(
     assert save.exit_code == 0, save.output
     assert abandon.exit_code == 0, abandon.output
     assert lifecycle[0][3] == "save"
-    assert lifecycle[0][-1] == {"abandon_save": False, "reason": None}
-    assert authoring[0][-1] == {
-        "abandon_save": True,
-        "reason": "Superseded.",
-    }
+    assert lifecycle[0][4] is False
+    assert lifecycle[1][4] is True
 
 
 @pytest.mark.parametrize(
