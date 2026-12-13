@@ -19,7 +19,6 @@ from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
 from src.core.magazine.packets import (
     generate_packets,
-    latest_packet,
 )
 from src.core.magazine.receipts import (
     latest_receipt,
@@ -53,6 +52,14 @@ _VERIFY_ADO_REVISIONS = approval._verify_ado_revisions
 
 @pytest.fixture(autouse=True)
 def _avoid_external_ado_release_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    approve_release = approval.approve_release
+    monkeypatch.setattr(
+        approval,
+        "approve_release",
+        lambda program_root, **kwargs: _approve_release_with_v3_receipts(
+            approve_release, program_root, **kwargs
+        ),
+    )
     monkeypatch.setattr(
         approval,
         "_verify_ado_revisions",
@@ -63,6 +70,63 @@ def _avoid_external_ado_release_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         "_utcnow",
         lambda: datetime(2026, 11, 3, 14, 31, tzinfo=timezone.utc),
     )
+
+
+def _approve_release_with_v3_receipts(
+    approve_release,
+    program_root: Path,
+    **kwargs,
+) -> object:
+    path = _issue_root(program_root) / "receipts.jsonl"
+    rows = (
+        [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if path.is_file()
+        else []
+    )
+    migrated = []
+    for row in rows:
+        if row.get("schema_version") == "3.0":
+            migrated.append(row)
+            continue
+        mode = str(row["mode"])
+        payload: dict[str, object] = {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": mode,
+            "observed_at": row["observed_at"],
+            "pin_epoch": row["pin_epoch"],
+            "result": row["outcome"],
+            "reasons": [],
+            "target": row["page"],
+            "version": row.get("page_version"),
+            "render_digest": row.get("render_digest"),
+            "recorded": row.get("recorded"),
+        }
+        if mode == "draft":
+            payload.update(
+                {
+                    "intent_id": row.get("intent_id")
+                    or str(row["observation_id"]),
+                    "outcome": row["outcome"],
+                    "field_hashes": {},
+                    "projection_match": row["outcome"] == "match",
+                    "download_sha256": row.get("render_digest")
+                    or "0" * 64,
+                }
+            )
+        else:
+            payload["read_id"] = row["observation_id"]
+        migrated.append(payload)
+    if path.is_file():
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in migrated),
+            encoding="utf-8",
+        )
+    return approve_release(program_root, **kwargs)
 
 
 def _copy_program(tmp_path: Path) -> Path:

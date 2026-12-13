@@ -115,6 +115,87 @@ def test_item_new_and_revision_checked_edit(
     assert load_item(program_root, "itm-scaffold").revision == 2
 
 
+def test_item_new_scaffolds_from_accepted_intake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["intake"] = {
+        "enabled": True,
+        "list_id": "11111111-1111-1111-1111-111111111111",
+    }
+    edition_path.write_text(
+        yaml.safe_dump(edition, sort_keys=False),
+        encoding="utf-8",
+    )
+    fingerprint = "a" * 64
+    content = {
+        "Title": "Release proof",
+        "Owner": "person@example.test",
+        "Team": "Evidence",
+        "Kind": "story",
+        "Problem": "Changes were hard to verify.",
+        "What changed": "Release proof is now captured.",
+        "Before and after": "Manual verification became deterministic.",
+        "Try it": "Run the proof command.",
+    }
+    intake_root = (
+        program_root
+        / "magazine"
+        / "intake"
+        / "11111111-1111-1111-1111-111111111111"
+        / "intake-1"
+    )
+    intake_root.mkdir(parents=True)
+    (intake_root / f"{fingerprint}.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "id": "intake-1",
+                "content_sha256": fingerprint,
+                "content": content,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (intake_root / "decision.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "3.0",
+                "decision": "Accepted",
+                "decided_fingerprint": fingerprint,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    authoring.item_new_command(
+        "acme",
+        "acme_wins",
+        "story",
+        "itm-intake",
+        from_intake="intake-1",
+    )
+
+    created = load_item(program_root, "itm-intake")
+    assert created.title == "Release proof"
+    assert created.summary == "Changes were hard to verify."
+    assert created.team == "Evidence"
+    assert created.kind_fields == {
+        "before": "Manual verification became deterministic.",
+        "after": "Release proof is now captured.",
+        "how_it_works": "Run the proof command.",
+    }
+
+
 def test_render_writes_preview_only_even_with_pending_owner_gate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
