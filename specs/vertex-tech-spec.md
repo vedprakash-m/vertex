@@ -5053,7 +5053,7 @@ The Typer group requires explicit `--program` and `--edition` on every command. 
 | `vertex magazine item new\|edit` | Create a typed item scaffold or revision-check an existing item. |
 | `vertex magazine lint --issue N` | Run preview gates and write bounded, source-safe proposals. |
 | `vertex magazine render --issue N [--check]` | Always write the review preview; `--check` evaluates release gates without writing. |
-| `vertex magazine packets --issue N [--reminders]` | Issue current owner packets or unanswered-owner reminders. |
+| `vertex magazine packets --issue N [--reminders]` | Issue current owner packets or unanswered-owner reminders and declare the next Owner Outlook handoff. |
 | `vertex magazine replies add ...` | Record one revision-bound owner reply with a required excerpt. |
 | `vertex magazine read` / `record` | Issue a bounded read plan and record a summary or save download. |
 | `vertex magazine qa --issue N ...` | Record structural QA with a result, code and optional note. |
@@ -5067,6 +5067,8 @@ The Typer group requires explicit `--program` and `--edition` on every command. 
 | `vertex magazine feedback list` | Render all valid feedback rows in retained order. |
 
 `confirm` and `attest` exit 2 with replacement guidance. `approve --stage release` is the only path that writes an archive revision and is the provider-read path for cited ADO revision verification. `approve --stage save` is the only route that records a save intent and issues `save.js`; no command executes provider JavaScript. `record` derives state only from the supplied read summary or observation; `record --sent` is removed in favor of interactive `send`. Approval stages, withdraw, `intake vet` in decision mode and send require a terminal and captured human identity. Intake, replies, read summaries, observations and script output are untrusted data. Removed-command behavior and approval-route reachability are contract-tested. The checked-in generated command reference remains authoritative for executable options.
+
+**C35-16 packet and reply handoffs.** `packets` and `packets --reminders` issue Outlook `.eml` drafts and declare one `ved` `outlook` handoff naming the generated packet files and the expected action, send the current drafts from Outlook. Issuing the files does not prove that they were sent. At lifecycle position `packets_out` with no admitted reply rows, `status` emits an `agent` handoff with `type: reply_search` whose expected evidence is the owner reply codes and source excerpts. The Outlook handoff ends only when `replies add` creates the corresponding revision-bound rows in `replies.jsonl` and `reply_excerpts.jsonl`; packet presence, an Outlook draft, command output or an unrecorded Owner statement is not closure evidence.
 
 Feedback `record` requires `--date`, `--from`, `--request`, `--disposition` and `--note`; it accepts enum values or their normalized names and returns `recorded` for a new row and `duplicate` for an exact repeat. `feedback list` is read-only. `vertex doctor --edition <magazine-edition> --magazine` resolves exactly one magazine program without requiring a status edition and reports references, replies and Owner approvals, archive integrity, publish/send/metrics state and edition-ID isolation independently.
 
