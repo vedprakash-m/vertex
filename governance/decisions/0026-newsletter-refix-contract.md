@@ -30,12 +30,12 @@ this ADR supersedes it below.
    provider versions, publication state, bounded field hashes and analytics.
    Full page bodies are not copied into the agent context; the save download is
    the source of the verified draft body.
-3. **One normalized byte basis.** Page reads and the save script use the same
+3. **One normalized summary basis.** Page reads and the save script use the same
    endpoint and normalized field model. The agent runner may receive Atom XML
    from v1 REST navigation and normalizes it to the same summary as console
-   JSON. D1 equality is defined on that normalized summary, not raw provider
-   serialization. The live equality result and runner selection remain
-   `TODO-VERIFY`.
+   JSON. D1 has no console-comparison qualification: it passes when the live
+   agent read succeeds and the XML/JSON parity unit test passes. This is not
+   evidence that an Owner-operated DevTools console path can run.
 4. **Identity is confirmed, not inferred.** Page and intake reads record the
    signed-in SharePoint identity. The Owner confirms that identity once per page
    pin and once for each intake status issuance. The intent records that answer,
