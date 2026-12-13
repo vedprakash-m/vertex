@@ -870,3 +870,9 @@ def render_reference_fixture(
         renderer_version=renderer_version,
         render_mode=RenderMode("reference_comparison"),
     )
+
+
+def render_payload(artifacts: RenderArtifacts) -> bytes:
+    """Return the exact serialized provider payload produced by the render."""
+
+    return artifacts.payload_json

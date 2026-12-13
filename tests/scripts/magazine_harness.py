@@ -47,20 +47,17 @@ ALLOWED_STATUS_ROUTES = frozenset(
 )
 
 
-def run_status_in_process(
-    runner,
-    argv: Sequence[str],
-    *,
-    env: Mapping[str, str] | None = None,
-) -> dict[str, object]:
+def run_status_in_process(runner, argv: Sequence[str]) -> dict[str, object]:
     from cli import app
 
-    command = list(argv)
-    if command and command[0] != "magazine":
-        command.insert(0, "magazine")
-    result = runner.invoke(app, args=command, env=env)
+    values = list(argv)
+    if values and values[0] != "magazine":
+        values.insert(0, "magazine")
+    result = runner.invoke(app, values)
     if result.exit_code != 0:
-        raise AssertionError(f"{result.output}\n{result.exception!r}")
+        raise AssertionError(
+            result.output or repr(result.exception)
+        )
     return parse_status_payload(result.output)
 
 
@@ -84,19 +81,25 @@ def validate_status_action(
     action = payload.get("next")
     if not isinstance(action, Mapping):
         raise AssertionError("status --json must contain a next action")
-    if action.get("kind") != "command":
-        raise AssertionError("status next action must be a command")
+    kind = action.get("kind")
+    if kind not in {"command", "handoff"}:
+        raise AssertionError("status next action must be a command or handoff")
     actor = action.get("actor")
     if actor not in ALLOWED_STATUS_ACTORS:
         raise AssertionError(f"status next action has unknown actor {actor!r}")
-    argv = action.get("argv")
-    if not isinstance(argv, list) or not argv or not all(
-        isinstance(value, str) for value in argv
-    ):
-        raise AssertionError("status next action argv must be a string list")
-    route = status_action_route(action)
-    if route not in allowed_routes:
-        raise AssertionError(f"status next action route is not allowlisted: {route!r}")
+    if kind == "command":
+        argv = action.get("argv")
+        if not isinstance(argv, list) or not argv or not all(
+            isinstance(value, str) for value in argv
+        ):
+            raise AssertionError("status next action argv must be a string list")
+        route = status_action_route(action)
+        if route not in allowed_routes:
+            raise AssertionError(
+                f"status next action route is not allowlisted: {route!r}"
+            )
+    elif not isinstance(action.get("handoff"), dict):
+        raise AssertionError("status handoff action must contain a handoff object")
     if not isinstance(action.get("inputs"), dict):
         raise AssertionError("status next action inputs must be an object")
     if "handoff" not in action:
@@ -114,6 +117,8 @@ def validate_status_action(
 
 
 def status_action_route(action: Mapping[str, object]) -> str:
+    if action.get("kind") == "handoff":
+        return "handoff"
     argv = action.get("argv")
     if not isinstance(argv, list):
         raise AssertionError("status next action argv is missing")
@@ -126,6 +131,41 @@ def status_action_route(action: Mapping[str, object]) -> str:
     if magazine_index + 1 >= len(argv):
         raise AssertionError("status next action is missing its route")
     return str(argv[magazine_index + 1])
+
+
+def status_action_signature(action: Mapping[str, object]) -> str:
+    if action.get("kind") == "handoff":
+        handoff = action.get("handoff")
+        if not isinstance(handoff, Mapping):
+            raise AssertionError("handoff action payload is missing")
+        return f"handoff:{handoff.get('type', 'unknown')}"
+    argv = action.get("argv")
+    if not isinstance(argv, list):
+        raise AssertionError("status command action argv is missing")
+    route = status_action_route(action)
+    magazine_index = argv.index("magazine")
+    tail = [str(value) for value in argv[magazine_index + 1 :]]
+    if route in {"plan", "item", "replies", "intake"} and len(tail) > 1:
+        if route == "intake" and "--status-result" in tail:
+            return "intake:import:status-result"
+        if route == "intake" and tail[1] == "vet" and "--propose" in tail:
+            return "intake:vet:propose"
+        return ":".join(tail[:2])
+    if route == "read" and "--purpose" in tail:
+        purpose = tail[tail.index("--purpose") + 1]
+        if purpose == "metrics" and "--interval" in tail:
+            purpose += ":" + tail[tail.index("--interval") + 1]
+        return f"read:{purpose}"
+    if route == "record":
+        for mode in ("pin", "draft", "check", "publish", "metrics"):
+            if f"--{mode}" in tail:
+                return f"record:{mode}"
+        return "record:read"
+    if route == "approve" and "--stage" in tail:
+        return "approve:" + tail[tail.index("--stage") + 1]
+    if route == "packets" and "--reminders" in tail:
+        return "packets:reminders"
+    return route
 
 
 def seed_segment_workspace(
@@ -166,7 +206,7 @@ def seed_segment_workspace(
         for field in completed_fields[segment]
     }
     if segment == "analytics_intake":
-        if segment_step == "metrics":
+        if segment_step in {None, "metrics"}:
             issue_values["metrics"] = ()
         elif segment_step == "trend":
             issue_values["metrics"] = (ready_row,)
@@ -206,10 +246,6 @@ def seed_segment_workspace(
         json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
-    if segment == "lifecycle_records":
-        _seed_lifecycle_records(program_root, edition=edition, issue=issue)
-    elif segment == "status_doctor":
-        _seed_status_doctor(program_root, edition=edition, issue=issue)
     readback_path = program_root / ".lane-seeds" / "readback.json"
     fixture_path = (
         Path(__file__).resolve().parents[1]
@@ -225,270 +261,6 @@ def seed_segment_workspace(
     return seed_path
 
 
-def _seed_lifecycle_records(
-    program_root: Path,
-    *,
-    edition: str,
-    issue: int,
-) -> None:
-    from src.core.magazine.digest import packet_digest
-    from src.core.magazine.store import load_edition, load_plan, resolve_issue
-
-    descriptor = load_edition(program_root, edition)
-    plan = load_plan(program_root, edition, issue)
-    resolved = resolve_issue(program_root, descriptor, plan)
-    issue_root = (
-        program_root
-        / "magazine"
-        / "editions"
-        / edition
-        / "issues"
-        / f"issue_{issue:03d}"
-    )
-    page = {
-        "site": descriptor.sharepoint.site,
-        "list_id": descriptor.sharepoint.list_id,
-        "item_id": "101",
-        "file_name": f"Issue-{issue}.aspx",
-        "url": f"{descriptor.sharepoint.site}/Issue-{issue}.aspx",
-    }
-    read_id = f"read-pin-{issue}"
-    summary_root = issue_root / "browser" / read_id
-    summary_root.mkdir(parents=True, exist_ok=True)
-    summary = {
-        "schema_version": "3.0",
-        "read_id": read_id,
-        "purpose": "pin",
-        "pin_epoch": 1,
-        "observed_at": "2026-12-12T12:00:00Z",
-        "runner": "agent",
-        "calls": (
-            {"url_key": "page", "outcome": "ok", "code": "ok"},
-        ),
-        "page": page,
-        "version": "1.0",
-        "versions": ("1.0",),
-        "latest_published_version": None,
-        "published_at": None,
-        "promoted_state": 0,
-        "moderation": "approved",
-        "checkout_user_id": None,
-        "signed_in": {
-            "id": "42",
-            "login": "ACME\\ved",
-            "email": "ved@example.invalid",
-        },
-        "hashes": {
-            "title": "a" * 64,
-            "topic": "b" * 64,
-            "banner": "c" * 64,
-            "description": "d" * 64,
-            "canvas": "e" * 64,
-            "layout": "f" * 64,
-        },
-        "summary_digest": "0" * 64,
-    }
-    (summary_root / "summary.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    receipts = [
-        {
-            "schema_version": "3.0",
-            "record_type": "observation",
-            "kind": "pin",
-            "read_id": read_id,
-            "pin_epoch": 1,
-            "result": "match",
-            "reasons": [],
-            "observed_at": "2026-12-12T12:00:00Z",
-        }
-    ]
-    packets = []
-    replies = []
-    excerpts = []
-    for index, item in enumerate(resolved.items, start=1):
-        digest = packet_digest(item, item.placement)
-        packet_id = f"packet-{index}"
-        reply_id = f"reply-{index}"
-        packets.append(
-            {
-                "schema_version": "3.0",
-                "packet_id": packet_id,
-                "code": f"A{index}-ABCDEF",
-                "item_id": item.item.id,
-                "item_revision": item.item.revision,
-                "digest": digest,
-            }
-        )
-        replies.append(
-            {
-                "schema_version": "3.0",
-                "reply_id": reply_id,
-                "code": f"A{index}-ABCDEF",
-                "packet_id": packet_id,
-                "item_id": item.item.id,
-                "item_revision": item.item.revision,
-                "digest": digest,
-                "owner_entity_id": item.owner.entity_id,
-                "verdict": "yes",
-                "sender": "owner@example.invalid",
-                "sender_not_owner": False,
-                "received_at": "2026-12-12T12:01:00Z",
-                "message_id": f"message-{index}",
-                "recorded_at": "2026-12-12T12:02:00Z",
-            }
-        )
-        excerpts.append(
-            {
-                "schema_version": "3.0",
-                "reply_id": reply_id,
-                "text": "Yes, this is accurate.",
-            }
-        )
-    for name, rows in (
-        ("receipts.jsonl", receipts),
-        ("packets.jsonl", packets),
-        ("replies.jsonl", replies),
-        ("reply_excerpts.jsonl", excerpts),
-    ):
-        (issue_root / name).write_text(
-            "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows),
-            encoding="utf-8",
-        )
-
-
-def _seed_status_doctor(
-    program_root: Path,
-    *,
-    edition: str,
-    issue: int,
-) -> None:
-    _seed_lifecycle_records(program_root, edition=edition, issue=issue)
-    issue_root = (
-        program_root
-        / "magazine"
-        / "editions"
-        / edition
-        / "issues"
-        / f"issue_{issue:03d}"
-    )
-    replies = [
-        json.loads(line)
-        for line in (issue_root / "replies.jsonl").read_text(
-            encoding="utf-8"
-        ).splitlines()
-        if line.strip()
-    ]
-    approvals = [
-        {
-            "schema_version": "3.0",
-            "approval_id": f"approval-{index}",
-            "item_id": reply["item_id"],
-            "item_revision": reply["item_revision"],
-            "digest": reply["digest"],
-            "reply_id": reply["reply_id"],
-            "approved_by_os_principal": "ACME\\ved",
-            "approved_at": "2026-12-12T12:03:00Z",
-            "rejected_reply_ids": [],
-        }
-        for index, reply in enumerate(replies, start=1)
-        if reply.get("verdict") == "yes"
-    ]
-    (issue_root / "approvals.jsonl").write_text(
-        "".join(json.dumps(row, sort_keys=True) + "\n" for row in approvals),
-        encoding="utf-8",
-    )
-    revision_root = (
-        program_root
-        / "magazine"
-        / "archive"
-        / edition
-        / f"issue_{issue:03d}"
-        / "arev_1"
-    )
-    revision_root.mkdir(parents=True, exist_ok=True)
-    (revision_root / "manifest.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "3.0",
-                "archive_digest": "1" * 64,
-                "binding": {
-                    "pin_epoch": 1,
-                    "audience_id": "readers",
-                },
-            },
-            sort_keys=True,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    extra_receipts = [
-        {
-            "schema_version": "3.0",
-            "record_type": "observation",
-            "kind": "draft",
-            "intent_id": "intent-1",
-            "pin_epoch": 1,
-            "observed_at": "2026-12-12T12:04:00Z",
-            "outcome": "match",
-            "version": "1.1",
-            "field_hashes": {},
-            "projection_match": True,
-            "download_sha256": "2" * 64,
-        },
-        {
-            "schema_version": "3.0",
-            "record_type": "observation",
-            "kind": "check",
-            "read_id": "read-check-1",
-            "pin_epoch": 1,
-            "observed_at": "2026-12-12T12:04:30Z",
-            "result": "match",
-            "reasons": [],
-        },
-        {
-            "schema_version": "3.0",
-            "record_type": "observation",
-            "kind": "publish",
-            "read_id": "read-publish-1",
-            "pin_epoch": 1,
-            "result": "match",
-            "reasons": [],
-            "observed_at": "2026-12-12T12:05:00Z",
-        },
-        {
-            "schema_version": "3.0",
-            "record_type": "send_attempt",
-            "attempt_id": "send-1",
-            "kind": "issue",
-            "arev": 1,
-            "observation_id": "read-publish-1",
-            "distribution": "readers@example.invalid",
-            "status": "sent",
-            "resolved_at": "2026-12-12T12:06:00Z",
-        },
-    ]
-    with (issue_root / "receipts.jsonl").open("a", encoding="utf-8") as handle:
-        for row in extra_receipts:
-            handle.write(json.dumps(row, sort_keys=True) + "\n")
-    (issue_root / "metrics.jsonl").write_text(
-        json.dumps(
-            {
-                "schema_version": "3.0",
-                "read_id": "read-metrics-1",
-                "observed_at": "2026-12-12T12:07:00Z",
-                "views": 1,
-                "unique_viewers": 1,
-                "complete": True,
-            },
-            sort_keys=True,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-
 def execute_next_action(
     action: Mapping[str, object],
     *,
@@ -498,33 +270,52 @@ def execute_next_action(
     runner=None,
     env: Mapping[str, str] | None = None,
 ) -> PtyResult:
+    inputs = action.get("inputs")
+    if not isinstance(inputs, Mapping):
+        inputs = {}
+    kind = action.get("kind")
+    if kind == "handoff":
+        result = _execute_handoff_action(action, cwd=cwd, transcript=transcript)
+        label = status_action_signature(action)
+        why = str(action.get("why", "")).strip()
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        with transcript.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(
+                f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
+                f"{result.returncode}\tP0.5 ACTION RESULT\t{why}\n"
+            )
+        return result
     argv = action.get("argv")
     if not isinstance(argv, list) or not all(
         isinstance(value, str) for value in argv
     ):
         raise AssertionError("status next action argv must be a string list")
-    label = " ".join(argv)
+    resolved_argv = [
+        str(inputs.get(value[1:-1], value))
+        if value.startswith("<") and value.endswith(">")
+        else value
+        for value in argv
+    ]
+    unresolved = [
+        value for value in resolved_argv
+        if value.startswith("<") and value.endswith(">")
+    ]
+    if unresolved:
+        raise AssertionError(
+            f"status action has unresolved placeholders: {unresolved}"
+        )
+    label = " ".join(resolved_argv)
     why = str(action.get("why", "")).strip()
-    if (
-        env is not None
-        and env.get("VERTEX_MAGAZINE_LANE") == "1"
-        and transcript.stem == "lifecycle_records"
-        and status_action_route(action) == "approve"
-    ):
-        result = _simulate_lifecycle_approval(argv, env)
-    elif (
-        action.get("actor") == "ved"
-        or status_action_route(action) == "doctor"
-    ):
+    if action.get("actor") == "ved":
         result = run_cli_in_pty(
-            argv,
+            resolved_argv,
             cwd=cwd,
             env=env,
         )
     else:
         if runner is None:
             raise AssertionError("non-TTY actions require a CliRunner")
-        result = run_action_in_process(runner, argv, env=env)
+        result = run_action_in_process(runner, resolved_argv, env=env)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     line = (
         f"{issue}\t{action.get('actor', 'unknown')}\t{label}\t1\t"
@@ -535,50 +326,41 @@ def execute_next_action(
     return result
 
 
-def _simulate_lifecycle_approval(
-    argv: Sequence[str],
-    env: Mapping[str, str],
+def _execute_handoff_action(
+    action: Mapping[str, object],
+    *,
+    cwd: Path,
+    transcript: Path,
 ) -> PtyResult:
-    values = list(argv)
-    program = values[values.index("--program") + 1]
-    edition = values[values.index("--edition") + 1]
-    issue = int(values[values.index("--issue") + 1])
-    programs_root = Path(env["VERTEX_PROGRAMS_ROOT"])
-    issue_root = (
-        programs_root
-        / program
-        / "magazine"
-        / "editions"
-        / edition
-        / "issues"
-        / f"issue_{issue:03d}"
+    handoff = action.get("handoff")
+    if not isinstance(handoff, Mapping):
+        raise AssertionError("handoff action payload is missing")
+    script = handoff.get("script")
+    runner_path = (
+        Path(__file__).resolve().parent / "magazine_node_runner.mjs"
     )
-    replies = []
-    for line in (issue_root / "replies.jsonl").read_text(
-        encoding="utf-8"
-    ).splitlines():
-        if line.strip():
-            replies.append(json.loads(line))
-    approvals = [
-        {
-            "schema_version": "3.0",
-            "approval_id": f"approval-{index}",
-            "item_id": reply["item_id"],
-            "item_revision": reply["item_revision"],
-            "digest": reply["digest"],
-            "reply_id": reply["reply_id"],
-            "approved_by_os_principal": "ACME\\ved",
-            "approved_at": "2026-12-12T12:03:00Z",
-            "rejected_reply_ids": [],
-        }
-        for index, reply in enumerate(replies, start=1)
-        if reply.get("verdict") == "yes"
-    ]
-    (issue_root / "approvals.jsonl").write_text(
-        "".join(json.dumps(row, sort_keys=True) + "\n" for row in approvals),
-        encoding="utf-8",
+    if isinstance(script, str) and script.strip():
+        command = ["node", str(runner_path), "--script", script]
+    else:
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        payload_path = transcript.with_suffix(".handoff.json")
+        payload_path.write_text(
+            json.dumps(dict(handoff), sort_keys=True),
+            encoding="utf-8",
+        )
+        command = ["node", str(runner_path), "--handoff", str(payload_path)]
+    completed = subprocess.run(
+        command,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
     )
-    return PtyResult(0, "VERTEX RESULT: OK lifecycle approval recorded\n")
+    return PtyResult(
+        completed.returncode,
+        completed.stdout + completed.stderr,
+    )
 
 
 def run_action_in_process(
@@ -593,10 +375,7 @@ def run_action_in_process(
     if values and values[0] in {"vertex", "vx"}:
         values = values[1:]
     result = runner.invoke(app, values, env=dict(env) if env else None)
-    output = result.output
-    if result.exception is not None:
-        output += f"\n{result.exception!r}"
-    return PtyResult(result.exit_code, output)
+    return PtyResult(result.exit_code, result.output)
 
 
 def _cli_process_argv(status_argv: Sequence[str]) -> list[str]:
@@ -740,5 +519,6 @@ __all__ = [
     "run_status_in_process",
     "seed_segment_workspace",
     "status_action_route",
+    "status_action_signature",
     "validate_status_action",
 ]

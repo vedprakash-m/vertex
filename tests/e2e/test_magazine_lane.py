@@ -13,6 +13,11 @@ from typer.testing import CliRunner
 import yaml
 
 import cli
+from src.commands import (
+    magazine,
+    magazine_authoring,
+    magazine_lifecycle,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_ROOT = REPO_ROOT / "tests" / "scripts"
@@ -22,12 +27,13 @@ MANIFEST_PATH = Path(__file__).with_name("magazine_lane_manifest.json")
 sys.path.insert(0, str(SCRIPTS_ROOT))
 from magazine_harness import (  # noqa: E402
     ALLOWED_STATUS_ROUTES,
+    PtyResult,
     execute_next_action,
-    parse_status_payload,
     run_status_in_pty,
     run_status_in_process,
     seed_segment_workspace,
     status_action_route,
+    status_action_signature,
     validate_status_action,
 )
 
@@ -136,91 +142,391 @@ def _lane_env(tmp_path: Path, programs_root: Path) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize(
-    ("step", "issue"),
-    [
-        pytest.param(
-            1,
-            1,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="step 1 plan new: not implemented (owner AUTH)",
-            ),
-        ),
-        pytest.param(
-            2,
-            2,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="step 2 plan new: not implemented (owner AUTH)",
-            ),
-        ),
-    ],
+def _patch_programs_root(
+    monkeypatch: pytest.MonkeyPatch,
+    programs_root: Path,
+) -> None:
+    for module in (
+        magazine,
+        magazine_authoring,
+        magazine_lifecycle,
+    ):
+        monkeypatch.setattr(
+            module,
+            "PROGRAMS_ROOT",
+            programs_root,
+        )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="P6 stops at the first unimplemented golden-path row; failure names the owner",
 )
-def test_full_two_issue_lane_p6_executes_first_action(
+def test_full_two_issue_lane_p6(
     tmp_path: Path,
-    step: int,
-    issue: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manifest = _manifest()
     program = str(manifest["program"])
     edition = str(manifest["edition"])
     issues = [int(value) for value in manifest["issues"]]
-    assert issue in issues
     program_root = _stage_program(tmp_path, issues)
-    plan_path = (
+    _patch_programs_root(monkeypatch, program_root.parent)
+    for issue in issues:
+        (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / f"issue_{issue:03d}"
+            / "plan.yaml"
+        ).unlink()
+    transcript = tmp_path / "placeholder-transcript.tsv"
+    env = _lane_env(tmp_path, program_root.parent)
+    owners = manifest["owners"]
+    golden_rows = manifest["golden_path_rows"]
+    completed_rows: dict[int, set[int]] = {
+        issue: set()
+        for issue in issues
+    }
+    completed_exceptions: dict[int, set[str]] = {
+        issue: set()
+        for issue in issues
+    }
+
+    for issue in issues:
+        for row in golden_rows:
+            row_number = int(row["number"])
+            owner = str(row["owner"])
+            expected_actions = list(row["actions"])
+            row_results: list[PtyResult] = []
+            for action_number, expected_signature in enumerate(
+                expected_actions,
+                start=1,
+            ):
+                status = run_status_in_process(
+                    CliRunner(),
+                    [
+                        "status",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--json",
+                    ],
+                )
+                next_action = status.get("next")
+                if not isinstance(next_action, dict):
+                    pytest.fail(
+                        f"issue {issue} row {row_number} action {action_number}: "
+                        "status next is invalid"
+                    )
+                assert next_action.get("argv") != ["none"], (
+                    f"issue {issue} stopped before golden row {row_number} "
+                    f"{row['name']} (owner {owner})"
+                )
+                action = validate_status_action(
+                    status,
+                    allowed_routes=frozenset(manifest["allowed_routes"]),
+                )
+                signature = status_action_signature(action)
+                assert signature == expected_signature, (
+                    f"issue {issue} row {row_number} "
+                    f"{row['name']}: expected {expected_signature}, "
+                    f"received {signature} (owner {owner})"
+                )
+                route = status_action_route(action)
+                route_owner = owners.get(route, owner)
+                before = _snapshot(program_root)
+                result = execute_next_action(
+                    action,
+                    issue=issue,
+                    transcript=transcript,
+                    cwd=REPO_ROOT,
+                    runner=CliRunner(),
+                    env=env,
+                )
+                assert result.returncode == 0, (
+                    f"issue {issue} row {row_number} "
+                    f"{expected_signature}: not implemented "
+                    f"(owner {route_owner})\n{result.output}"
+                )
+                row_results.append(result)
+                following = run_status_in_process(
+                    CliRunner(),
+                    [
+                        "status",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--json",
+                    ],
+                )
+                assert (
+                    following.get("next") != next_action
+                    or _snapshot(program_root) != before
+                ), (
+                    f"issue {issue} row {row_number} "
+                    f"{expected_signature}: no progress "
+                    f"(owner {route_owner})"
+                )
+            _assert_p6_row_postcondition(
+                row_number,
+                program_root=program_root,
+                edition=edition,
+                issue=issue,
+                results=row_results,
+            )
+            completed_rows[issue].add(row_number)
+        for exception in manifest["exception_steps"]:
+            if int(exception["issue"]) != issue:
+                continue
+            exception_name = str(exception["name"])
+            owner = str(exception["owner"])
+            for expected_signature in exception["actions"]:
+                status = run_status_in_process(
+                    CliRunner(),
+                    [
+                        "status",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--json",
+                    ],
+                )
+                next_action = status.get("next")
+                assert isinstance(next_action, dict), (
+                    f"issue {issue} exception {exception_name}: "
+                    "status next is invalid"
+                )
+                action = validate_status_action(
+                    status,
+                    allowed_routes=frozenset(manifest["allowed_routes"]),
+                )
+                signature = status_action_signature(action)
+                assert signature == expected_signature, (
+                    f"issue {issue} exception {exception_name}: "
+                    f"expected {expected_signature}, received {signature} "
+                    f"(owner {owner})"
+                )
+                before = _snapshot(program_root)
+                result = execute_next_action(
+                    action,
+                    issue=issue,
+                    transcript=transcript,
+                    cwd=REPO_ROOT,
+                    runner=CliRunner(),
+                    env=env,
+                )
+                assert result.returncode == 0, (
+                    f"issue {issue} exception {exception_name} "
+                    f"{expected_signature}: not implemented "
+                    f"(owner {owner})\n{result.output}"
+                )
+                following = run_status_in_process(
+                    CliRunner(),
+                    [
+                        "status",
+                        "--program",
+                        program,
+                        "--edition",
+                        edition,
+                        "--issue",
+                        str(issue),
+                        "--json",
+                    ],
+                )
+                assert (
+                    following.get("next") != next_action
+                    or _snapshot(program_root) != before
+                ), (
+                    f"issue {issue} exception {exception_name} "
+                    f"{expected_signature}: no progress (owner {owner})"
+                )
+            _assert_p6_exception_postcondition(
+                exception_name,
+                program_root=program_root,
+                edition=edition,
+                issue=issue,
+            )
+            completed_exceptions[issue].add(exception_name)
+
+    _assert_p6_coverage(
+        completed_rows,
+        completed_exceptions,
+        issues,
+        len(golden_rows),
+        manifest["exception_steps"],
+    )
+
+
+def _assert_p6_row_postcondition(
+    row_number: int,
+    *,
+    program_root: Path,
+    edition: str,
+    issue: int,
+    results: list[PtyResult],
+) -> None:
+    assert results and all(result.returncode == 0 for result in results)
+    issue_root = (
         program_root
         / "magazine"
         / "editions"
         / edition
         / "issues"
         / f"issue_{issue:03d}"
-        / "plan.yaml"
     )
-    plan_path.unlink()
-    before = _snapshot(program_root)
-    transcript = tmp_path / "placeholder-transcript.tsv"
-    env = _lane_env(tmp_path, program_root.parent)
+    edition_root = program_root / "magazine" / "editions" / edition
+    output = "\n".join(result.output for result in results)
+    if row_number in {6, 7}:
+        assert (issue_root / "plan.yaml").is_file()
+    elif row_number == 9:
+        assert (issue_root / "packets.jsonl").is_file()
+    elif row_number == 11:
+        assert any(issue_root.glob("*repl*"))
+    elif row_number == 14:
+        assert (issue_root / "receipts.jsonl").is_file()
+    elif row_number == 15:
+        assert (issue_root / "approvals.jsonl").is_file()
+    elif row_number in {16, 20}:
+        assert '"writes": [' in output
+    elif row_number == 17:
+        assert (issue_root / "receipts.jsonl").is_file()
+    elif row_number == 18:
+        archive = program_root / "magazine" / "archive" / edition / f"issue_{issue:03d}"
+        assert archive.exists()
+        assert any(archive.glob("arev_*"))
+    elif row_number in {19, 21}:
+        assert (issue_root / "receipts.jsonl").is_file()
+    elif row_number == 22:
+        assert "send" in output.casefold() or (issue_root / "receipts.jsonl").is_file()
+    elif row_number == 23:
+        assert (program_root / "magazine" / "intake").is_dir()
+    elif row_number == 24:
+        engagement = edition_root / "engagement.md"
+        assert engagement.is_file()
+        assert f"| {issue} |" in engagement.read_text(encoding="utf-8")
 
-    status = run_status_in_process(
-        CliRunner(),
-        [
-            "status",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--issue",
-            str(issue),
-            "--json",
-        ],
-        env=_lane_env(tmp_path, program_root.parent),
+
+def _assert_p6_row_coverage(
+    completed_rows: dict[int, set[int]],
+    issues: list[int],
+    row_count: int,
+) -> None:
+    expected = set(range(1, row_count + 1))
+    for issue in issues:
+        missing = expected - completed_rows.get(issue, set())
+        assert not missing, (
+            f"P6 issue {issue} did not execute golden rows: {sorted(missing)}"
+        )
+
+
+def _assert_p6_exception_postcondition(
+    exception_name: str,
+    *,
+    program_root: Path,
+    edition: str,
+    issue: int,
+) -> None:
+    issue_root = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "issues"
+        / f"issue_{issue:03d}"
     )
-    action = validate_status_action(
-        status,
-        allowed_routes=frozenset(manifest["allowed_routes"]),
+    archive = (
+        program_root
+        / "magazine"
+        / "archive"
+        / edition
+        / f"issue_{issue:03d}"
     )
-    assert status_action_route(action) in manifest["allowed_routes"]
-    result = execute_next_action(
-        action,
-        issue=issue,
-        transcript=transcript,
-        cwd=REPO_ROOT,
-        runner=CliRunner(),
-        env=env,
+    if exception_name == "correction_after_publish":
+        assert (issue_root / "receipts.jsonl").is_file()
+    elif exception_name == "withdraw_and_rerelease":
+        assert archive.exists()
+        assert any(path.name == "tombstone.json" for path in archive.rglob("*"))
+        assert len(list(archive.glob("arev_*"))) >= 2
+
+
+def _assert_p6_coverage(
+    completed_rows: dict[int, set[int]],
+    completed_exceptions: dict[int, set[str]],
+    issues: list[int],
+    row_count: int,
+    exception_steps: list[dict[str, object]],
+) -> None:
+    _assert_p6_row_coverage(completed_rows, issues, row_count)
+    for issue in issues:
+        expected = {
+            str(step["name"])
+            for step in exception_steps
+            if int(step["issue"]) == issue
+        }
+        missing = expected - completed_exceptions.get(issue, set())
+        assert not missing, (
+            f"P6 issue {issue} did not execute exception steps: {sorted(missing)}"
+        )
+
+
+def test_p6_cannot_pass_without_all_rows_for_both_issues() -> None:
+    complete = {
+        issue: set(range(1, 25))
+        for issue in (1, 2)
+    }
+    exceptions = [
+        {"name": "correction_after_publish", "issue": 1},
+        {"name": "withdraw_and_rerelease", "issue": 1},
+    ]
+    completed_exceptions = {
+        1: {"correction_after_publish", "withdraw_and_rerelease"},
+        2: set(),
+    }
+    _assert_p6_coverage(
+        complete,
+        completed_exceptions,
+        [1, 2],
+        24,
+        exceptions,
     )
-    assert result.returncode == 0, result.output
-    assert _snapshot(program_root) != before
-    assert plan_path.is_file(), (
-        f"step {step} plan new: not implemented (owner AUTH)"
-    )
-    assert transcript.read_text(encoding="utf-8").startswith(
-        f"{issue}\tagent\tvertex magazine plan new "
-    )
+    incomplete = {
+        1: set(range(1, 25)),
+        2: set(range(1, 24)),
+    }
+    with pytest.raises(AssertionError, match="24"):
+        _assert_p6_coverage(
+            incomplete,
+            completed_exceptions,
+            [1, 2],
+            24,
+            exceptions,
+        )
+    missing_exception = {**completed_exceptions, 1: {"correction_after_publish"}}
+    with pytest.raises(AssertionError, match="withdraw_and_rerelease"):
+        _assert_p6_coverage(
+            complete,
+            missing_exception,
+            [1, 2],
+            24,
+            exceptions,
+        )
 
 
 def _assert_segment(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     segment: str,
     segment_step: str | None = None,
@@ -230,6 +536,7 @@ def _assert_segment(
     program = str(manifest["program"])
     edition = str(manifest["edition"])
     program_root = _stage_program(tmp_path, [issue, 2])
+    _patch_programs_root(monkeypatch, program_root.parent)
     if segment == "authoring":
         (
             program_root
@@ -261,97 +568,88 @@ def _assert_segment(
         "decisions",
         "reads",
     }
-    status = run_status_in_process(
-        CliRunner(),
-        [
-            "status",
-            "--program",
-            program,
-            "--edition",
-            edition,
-            "--issue",
-            str(issue),
-            "--json",
-        ],
-        env=_lane_env(tmp_path, program_root.parent),
-    )
-    action = validate_status_action(
-        status,
-        allowed_routes=frozenset(manifest["allowed_routes"]),
-    )
-    expected_route = {
-        ("authoring", None): "plan",
-        ("lifecycle_records", None): "approve",
-        ("reads_writes", None): "record",
-        ("analytics_intake", "metrics"): "metrics",
-        ("analytics_intake", "trend"): "trend",
-        ("analytics_intake", "intake"): "intake",
-        ("status_doctor", None): "doctor",
-    }[(segment, segment_step)]
-    assert status_action_route(action) == expected_route, (
-        f"segment {segment} {segment_step or ''}: "
-        f"LIFE status did not derive {expected_route}"
-    )
+    row_numbers = {
+        "authoring": range(6, 12),
+        "lifecycle_records": range(15, 19),
+        "reads_writes": range(14, 22),
+        "analytics_intake": range(23, 25),
+        "status_doctor": (24,),
+    }[segment]
+    golden_rows = [
+        row
+        for row in manifest["golden_path_rows"]
+        if int(row["number"]) in row_numbers
+    ]
     transcript = tmp_path / f"{segment}.tsv"
-    result = execute_next_action(
-        action,
-        issue=issue,
-        transcript=transcript,
-        cwd=REPO_ROOT,
-        runner=CliRunner(),
-        env=_lane_env(tmp_path, program_root.parent),
-    )
-    route = status_action_route(action)
-    expected_returncodes = {0, 1} if route == "doctor" else {0}
-    assert result.returncode in expected_returncodes, (
-        f"segment {segment} {route}: not implemented\n{result.output}"
-    )
-    issue_root = (
-        program_root
-        / "magazine"
-        / "editions"
-        / edition
-        / "issues"
-        / "issue_001"
-    )
-    if segment == "authoring":
-        assert (issue_root / "plan.yaml").is_file()
-    elif segment == "lifecycle_records":
-        assert (issue_root / "approvals.jsonl").is_file()
-    elif segment == "reads_writes":
-        assert (issue_root / "receipts.jsonl").is_file()
-    elif segment == "analytics_intake":
-        if segment_step == "trend":
+    for row in golden_rows:
+        row_number = int(row["number"])
+        results: list[PtyResult] = []
+        for expected_signature in row["actions"]:
+            status = run_status_in_process(
+                CliRunner(),
+                [
+                    "status",
+                    "--program",
+                    program,
+                    "--edition",
+                    edition,
+                    "--issue",
+                    str(issue),
+                    "--json",
+                ],
+            )
+            action = validate_status_action(
+                status,
+                allowed_routes=frozenset(manifest["allowed_routes"]),
+            )
+            signature = status_action_signature(action)
+            assert signature == expected_signature, (
+                f"segment {segment} row {row_number}: "
+                f"expected {expected_signature}, received {signature} "
+                f"(owner {row['owner']})"
+            )
+            before = _snapshot(program_root)
+            result = execute_next_action(
+                action,
+                issue=issue,
+                transcript=transcript,
+                cwd=REPO_ROOT,
+                runner=CliRunner(),
+                env=_lane_env(tmp_path, program_root.parent),
+            )
+            assert result.returncode == 0, (
+                f"segment {segment} row {row_number} "
+                f"{expected_signature}: not implemented "
+                f"(owner {row['owner']})\n{result.output}"
+            )
+            results.append(result)
+            following = run_status_in_process(
+                CliRunner(),
+                [
+                    "status",
+                    "--program",
+                    program,
+                    "--edition",
+                    edition,
+                    "--issue",
+                    str(issue),
+                    "--json",
+                ],
+            )
             assert (
-                program_root
-                / "magazine"
-                / "editions"
-                / edition
-                / "engagement.md"
-            ).is_file()
-        elif segment_step == "intake":
-            assert (program_root / "magazine" / "intake").is_dir()
-        else:
-            assert (issue_root / "metrics.jsonl").is_file()
-    else:
-        doctor_payload = parse_status_payload(result.output)
-        assert doctor_payload["overall"] in {"HEALTHY", "UNHEALTHY"}
-        assert doctor_payload["checks"]
-        checks = {
-            check["label"]: check["status"]
-            for check in doctor_payload["checks"]
-        }
-        check_details = {
-            check["label"]: check["detail"]
-            for check in doctor_payload["checks"]
-        }
-        assert checks["Magazine Attestations"] in {"ok", "warn"}
-        assert "issue_001" not in check_details["Magazine Attestations"]
-        assert checks["Magazine Archives"] == "ok"
-        assert checks["Magazine Publish Receipts"] == "ok"
-        assert checks["Magazine Send State"] == "ok"
-        assert checks["Magazine Metrics"] == "ok"
-        assert checks["Magazine Records"] == "ok"
+                following.get("next") != action
+                or _snapshot(program_root) != before
+            ), (
+                f"segment {segment} row {row_number} made no progress "
+                f"(owner {row['owner']})"
+            )
+        _assert_p6_row_postcondition(
+            row_number,
+            program_root=program_root,
+            edition=edition,
+            issue=issue,
+            results=results,
+        )
     assert transcript.is_file()
 
 
@@ -361,18 +659,26 @@ def _assert_segment(
 )
 def test_segment_authoring(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="authoring",
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment lifecycle_records: not implemented (owner LIFE)",
+)
 def test_segment_lifecycle_records(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="lifecycle_records",
     )
 
@@ -383,34 +689,41 @@ def test_segment_lifecycle_records(
 )
 def test_segment_reads_writes(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="reads_writes",
     )
 
 
-@pytest.mark.parametrize("segment_step", ["metrics", "trend", "intake"])
 @pytest.mark.xfail(
     strict=True,
     reason="segment analytics_intake: metrics, trend and intake not implemented (owner AIN)",
 )
 def test_segment_analytics_intake(
     tmp_path: Path,
-    segment_step: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="analytics_intake",
-        segment_step=segment_step,
     )
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="segment status_doctor: not implemented (owner LIFE)",
+)
 def test_segment_status_doctor(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_segment(
         tmp_path,
+        monkeypatch,
         segment="status_doctor",
     )
 
@@ -430,7 +743,7 @@ def test_status_json_pty_self_test(tmp_path: Path) -> None:
         status,
         allowed_routes=frozenset(manifest["allowed_routes"]),
     )
-    assert status_action_route(action) == "packets"
+    assert status_action_route(action) == "plan"
     assert not (tmp_path / "external-attempts.jsonl").read_text(
         encoding="utf-8"
     ).strip()

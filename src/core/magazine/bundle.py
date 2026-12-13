@@ -94,6 +94,31 @@ def current_approval(
     )
 
 
+def issue_save_bundle(
+    artifacts: RenderArtifacts,
+    pin: PagePin,
+    expected_version: str,
+    render_digest: str,
+    approval: DraftVisibilityApproval,
+) -> bytes:
+    _validate_save_approval(artifacts, pin, expected_version, render_digest, approval)
+    blocked = {
+        "intent_id": "",
+        "operation": "blocked",
+        "principal": "",
+        "created_at": "",
+        "expires_at": "",
+        "pin_epoch": 0,
+        "expected_version": expected_version,
+        "layout_fingerprint": "",
+        "payload_fingerprint": "",
+        "render_digest": render_digest,
+    }
+    return _render_save_bundle(
+        pin, expected_version, render_digest, _payload(artifacts), blocked
+    )
+
+
 def _validate_save_approval(
     artifacts: RenderArtifacts,
     pin: PagePin,

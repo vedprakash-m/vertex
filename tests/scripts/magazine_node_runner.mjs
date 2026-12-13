@@ -25,6 +25,27 @@ if (args.includes("--self-test")) {
   process.exit(0);
 }
 
+const handoffIndex = args.indexOf("--handoff");
+if (handoffIndex >= 0 && args[handoffIndex + 1]) {
+  let handoff;
+  try {
+    handoff = JSON.parse(await fs.readFile(args[handoffIndex + 1], "utf8"));
+  } catch (error) {
+    console.error(`MOCK HANDOFF FAILED: ${error.message}`);
+    process.exit(1);
+  }
+  const mock = new SharePointMock(fixturesRoot);
+  const applied = mock.applyHandoff(handoff);
+  console.log(JSON.stringify({
+    provisional: mock.provisional,
+    requests: mock.requests,
+    writes: mock.writes,
+    downloads: mock.downloads,
+    applied
+  }));
+  process.exit(0);
+}
+
 const scriptIndex = args.indexOf("--script");
 if (scriptIndex < 0 || !args[scriptIndex + 1]) {
   console.error("P0.5 PLACEHOLDER: --script is required");
