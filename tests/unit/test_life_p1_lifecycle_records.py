@@ -3530,13 +3530,14 @@ def test_draft_record_action_uses_configured_downloads_without_env(
         ),
         encoding="utf-8",
     )
-    monkeypatch.delenv("MAGAZINE_DOWNLOADS_DIR", raising=False)
-
     action = magazine_status._draft_record_action(
         tmp_path,
         IssueRecords(receipts=(intent,)),
         program_id="acme",
         edition_id="wins",
+        edition=SimpleNamespace(
+            downloads_dir=downloads,
+        ),
         issue=1,
     )
 

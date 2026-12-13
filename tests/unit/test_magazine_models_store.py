@@ -78,6 +78,7 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert edition.page.title_web_part.banner_url == "{banner_url}"
     assert edition.typography.featured_stat == "fontSizeXxLargePlus"
     assert edition.packet_email["subject"].startswith("Review requested:")
+    assert edition.downloads_dir is None
 
 
 def test_practice_item_loads_and_round_trips_facts(program_root: Path) -> None:
@@ -137,6 +138,7 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
     assert edition.page.title_web_part.title == "{title}"
     assert edition.typography.grid_stat == "fontSizeXLargePlus"
     assert edition.packet_email == {}
+    assert edition.downloads_dir is None
 
 
 @pytest.mark.parametrize(
