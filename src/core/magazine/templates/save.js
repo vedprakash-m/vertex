@@ -3,6 +3,37 @@ const EXPECTED_VERSION = __VERTEX_EXPECTED_VERSION__;
 const RENDER_DIGEST = __VERTEX_RENDER_DIGEST__;
 const PAYLOAD = __VERTEX_PAYLOAD__;
 const INTENT = __VERTEX_INTENT__;
+let failureStep = "preflight";
+let latestState = null;
+let providerCode = "other";
+
+const downloadRecord = value => {
+  const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {
+    type: "application/json",
+  });
+  const link = document.createElement("a");
+  const objectUrl = URL.createObjectURL(blob);
+  link.href = objectUrl;
+  link.download = `vertex-save-${INTENT.intent_id}.json`;
+  document.body?.appendChild?.(link);
+  link.click();
+  URL.revokeObjectURL(objectUrl);
+  link.remove();
+};
+const sanitizeCode = value => (
+  typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value)
+    ? value
+    : "other"
+);
+const canonicalJson = value => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map(
+      key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`
+    ).join(",")}}`;
+  }
+  return JSON.stringify(value);
+};
 
 (async () => {
   const site = PIN.site.replace(/\/+$/, "");
@@ -19,7 +50,8 @@ const INTENT = __VERTEX_INTENT__;
     pageContext.webAbsoluteUrl?.replace(/\/+$/, "").toLowerCase() !== site.toLowerCase() ||
     normalizeGuid(pageContext.pageListId) !== normalizeGuid(PIN.list_id) ||
     String(pageContext.pageItemId) !== String(PIN.item_id) ||
-    !window.location.pathname.toLowerCase().includes(String(PIN.file_name).toLowerCase())
+    decodeURIComponent(window.location.pathname.split("/").at(-1)).toLowerCase() !==
+      String(PIN.file_name).toLowerCase()
   ) {
     throw new Error("SharePoint tab context differs from the pinned page.");
   }
@@ -41,6 +73,13 @@ const INTENT = __VERTEX_INTENT__;
       ...options,
     });
     if (!response.ok) {
+      try {
+        providerCode = sanitizeCode(
+          (await response.clone().json()).error?.code
+        );
+      } catch (_error) {
+        providerCode = "other";
+      }
       throw new Error(`SharePoint request failed: ${response.status}`);
     }
     return response;
@@ -61,14 +100,37 @@ const INTENT = __VERTEX_INTENT__;
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   };
+  const fieldHashes = async item => {
+    const values = {
+      title: item.Title,
+      topic: item.TopicHeader,
+      banner: item.BannerImageUrl,
+      description: item.Description,
+      canvas: item.CanvasContent1,
+      layout: item.LayoutWebpartsContent,
+    };
+    return Object.fromEntries(await Promise.all(
+      Object.entries(values).map(async ([key, value]) => [
+        key,
+        await fingerprint(
+          value == null
+            ? ""
+            : typeof value === "string"
+              ? value
+              : canonicalJson(value)
+        ),
+      ])
+    ));
+  };
   const pageEndpoint = `${site}/_api/sitepages/pages(${PIN.item_id})`;
   const listItemEndpoint =
     `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
   const readState = async () => {
     const [item, versionsResult] = await Promise.all([
       get(
-        `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,Description,FileRef,FileLeafRef,` +
-        "CanvasContent1,LayoutWebpartsContent,OData__UIVersionString," +
+        `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,TopicHeader,BannerImageUrl,` +
+        "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
+        "OData__UIVersionString,PromotedState," +
         "CheckoutUser/Id,CheckoutUser/Title,ModerationStatus,File/Name,File/CheckOutType"
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
@@ -83,72 +145,13 @@ const INTENT = __VERTEX_INTENT__;
       .filter(Boolean)
       .sort(compareVersions)
       .at(-1);
-    let analytics = {
-      views_daily: null,
-      unique_viewers_daily: null,
-      unique_viewers_lifetime: null,
-    };
-    try {
-      const [lifetime, interval] = await Promise.all([
-        get(
-          `${site}/_api/v2.1/sites/root/lists/${normalizeGuid(PIN.list_id)}/items/` +
-          `${PIN.item_id}/driveItem/analytics/allTime`
-        ),
-        get(
-          `${site}/_api/v2.1/sites/root/lists/${normalizeGuid(PIN.list_id)}/items/` +
-          `${PIN.item_id}/driveItem/getActivitiesByInterval`
-        ),
-      ]);
-      const rows = Array.isArray(interval?.value)
-        ? interval.value
-        : Array.isArray(interval?.intervals)
-          ? interval.intervals
-          : [];
-      const complete = row => row?.incompleteData !== true;
-      const daily = rows.map(row => ({
-        interval: String(row.startDateTime || row.intervalStart || row.date || "").slice(0, 10),
-        views: row.access?.actionCount,
-        unique_viewers: row.access?.actorCount,
-        complete: complete(row),
-      })).filter(row => row.interval);
-      const lifetimeRows = Array.isArray(lifetime?.value)
-        ? lifetime.value
-        : lifetime ? [lifetime] : [];
-      const lifetimeRow = lifetimeRows[lifetimeRows.length - 1];
-      analytics = {
-        views_daily: daily.filter(row => Number.isInteger(row.views)).map(row => ({
-          interval: row.interval, value: row.views, complete: row.complete,
-        })),
-        unique_viewers_daily: daily
-          .filter(row => Number.isInteger(row.unique_viewers))
-          .map(row => ({
-            interval: row.interval,
-            value: row.unique_viewers,
-            complete: row.complete,
-          })),
-        unique_viewers_lifetime: Number.isInteger(lifetimeRow?.access?.actorCount)
-          ? {
-              interval: "lifetime",
-              value: lifetimeRow.access.actorCount,
-              complete: complete(lifetimeRow),
-            }
-          : null,
-        errors: [],
-      };
-    } catch (_error) {
-      analytics = {
-        views_daily: null,
-        unique_viewers_daily: null,
-        unique_viewers_lifetime: null,
-        errors: ["analytics unavailable"],
-      };
-    }
-    return {
+    const state = {
       item,
       latestPublished,
       newestVersion,
-      analytics,
     };
+    latestState = state;
+    return state;
   };
   const assertIdentity = (state) => {
     const item = state.item;
@@ -169,30 +172,48 @@ const INTENT = __VERTEX_INTENT__;
       ? ""
       : String(item.LayoutWebpartsContent);
     if (await fingerprint(layout) !== INTENT.layout_fingerprint) {
+      failureStep = "layout";
       throw new Error("SharePoint layout differs from the pinned layout.");
+    }
+    if (INTENT.field_hashes) {
+      const liveHashes = await fieldHashes(item);
+      if (
+        Object.entries(INTENT.field_hashes).some(
+          ([key, value]) => liveHashes[key] !== value
+        )
+      ) {
+        failureStep = "field-hashes";
+        throw new Error("SharePoint page fields differ from the pinned page.");
+      }
     }
     return state;
   };
 
   const before = await assertTarget(await readState());
   if (before.item.CheckoutUser || before.item.File?.CheckOutType !== 2) {
+    failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
   }
 
   const currentUser = await request(
     `${site}/_api/web/currentuser?$select=Id,LoginName,Title,Email`
   ).then((response) => response.json());
-  const principal = String(INTENT.principal).toLowerCase();
+  failureStep = "principal";
+  const login = String(INTENT.login || "").toLowerCase();
+  if (!login || login !== String(currentUser.LoginName || "").toLowerCase()) {
+    throw new Error("SharePoint signed-in login differs from the save intent.");
+  }
   if (
-    principal !== String(currentUser.LoginName || "").toLowerCase() &&
-    principal !== String(currentUser.Email || "").toLowerCase()
+    INTENT.pinned_user_id != null &&
+    String(currentUser.Id) !== String(INTENT.pinned_user_id)
   ) {
-    throw new Error("SharePoint signed-in principal differs from the save intent.");
+    throw new Error("SharePoint signed-in user differs from the pinned user.");
   }
   if (
     INTENT.render_digest !== RENDER_DIGEST ||
     await fingerprint(JSON.stringify(PAYLOAD)) !== INTENT.payload_fingerprint
   ) {
+    failureStep = "payload";
     throw new Error("SharePoint save payload differs from the save intent.");
   }
   const context = await request(`${site}/_api/contextinfo`, {
@@ -206,6 +227,7 @@ const INTENT = __VERTEX_INTENT__;
     "X-RequestDigest": digest,
   };
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
+  failureStep = "checkout";
 
   const checkedOut = await assertTarget(await readState());
   if (
@@ -214,6 +236,7 @@ const INTENT = __VERTEX_INTENT__;
   ) {
     throw new Error("SharePoint checkout was not established.");
   }
+  failureStep = "save";
   await request(`${pageEndpoint}/savepageasdraft`, {
     method: "POST",
     headers: postHeaders,
@@ -232,14 +255,16 @@ const INTENT = __VERTEX_INTENT__;
     console.warn("SharePoint save reported as no change.");
   }
   const observation = {
-    schema_version: "1.0",
+    schema_version: "3.0",
+    record_type: "save_observation",
     intent_id: INTENT.intent_id,
     pin_epoch: INTENT.pin_epoch,
-    outcome,
-    observation_id: crypto.randomUUID(),
+    outcome: "saved",
+    step: "done",
+    provider_error_code: null,
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
-    page_version: currentVersion,
+    version: currentVersion,
     has_newer_draft: after.newestVersion
       ? compareVersions(after.newestVersion, currentVersion) > 0
       : false,
@@ -251,29 +276,70 @@ const INTENT = __VERTEX_INTENT__;
         ? null
         : after.item.ModerationStatus === 0,
     },
-    checkout: after.item.CheckoutUser?.Title ?? null,
-    payload: {
-      title: after.item.Title || "",
-      description: after.item.Description || "",
-      layout: after.item.LayoutWebpartsContent || "",
-      canvas: after.item.CanvasContent1 || "",
-    },
-    analytics: after.analytics,
+    checkout_user_id: after.item.CheckoutUser?.Id == null
+      ? null
+      : String(after.item.CheckoutUser.Id),
+    field_hashes: await fieldHashes(after.item),
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
     layout_fingerprint: await fingerprint(after.item.LayoutWebpartsContent || ""),
     render_digest: RENDER_DIGEST,
+    version_changed: outcome === "match",
   };
-  const blob = new Blob([JSON.stringify(observation, null, 2) + "\n"], {
-    type: "application/json",
-  });
-  const download = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = download;
-  link.download = `magazine-draft-${observation.observation_id}.json`;
-  link.click();
-  URL.revokeObjectURL(download);
+  downloadRecord(observation);
+  console.log(
+    `VERTEX RESULT: OK draft ${currentVersion}. Tell the agent: save done ${INTENT.intent_id}`
+  );
   return observation;
-})().catch((error) => {
+})().catch(async (error) => {
+  const item = latestState?.item;
+  downloadRecord({
+    schema_version: "3.0",
+    record_type: "save_observation",
+    intent_id: INTENT.intent_id,
+    pin_epoch: INTENT.pin_epoch,
+    outcome: "failed",
+    step: failureStep,
+    provider_error_code: sanitizeCode(providerCode),
+    observed_at: new Date().toISOString(),
+    page: {...PIN, item_id: String(PIN.item_id)},
+    version: item?.OData__UIVersionString == null
+      ? null
+      : String(item.OData__UIVersionString),
+    checkout_user_id: item?.CheckoutUser?.Id == null
+      ? null
+      : String(item.CheckoutUser.Id),
+    field_hashes: item ? await (async () => {
+      const values = {
+        title: item.Title,
+        topic: item.TopicHeader,
+        banner: item.BannerImageUrl,
+        description: item.Description,
+        canvas: item.CanvasContent1,
+        layout: item.LayoutWebpartsContent,
+      };
+      const result = {};
+      for (const [key, value] of Object.entries(values)) {
+        const bytes = new TextEncoder().encode(
+          value == null
+            ? ""
+            : typeof value === "string"
+              ? value
+              : canonicalJson(value)
+        );
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        result[key] = Array.from(
+          new Uint8Array(digest),
+          byte => byte.toString(16).padStart(2, "0")
+        ).join("");
+      }
+      return result;
+    })() : null,
+    render_digest: RENDER_DIGEST,
+  });
+  console.log(
+    `VERTEX RESULT: FAILED ${failureStep}. ` +
+    `Tell the agent: save failed ${INTENT.intent_id}`
+  );
   console.error(error);
   throw error;
 });

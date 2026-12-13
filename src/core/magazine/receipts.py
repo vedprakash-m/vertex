@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 import hashlib
@@ -37,6 +37,8 @@ class Receipt:
     intent_id: str | None = None
     payload_fingerprint: str | None = None
     layout_fingerprint: str | None = None
+    signed_in: Mapping[str, object] = field(default_factory=dict)
+    field_hashes: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def outcome(self) -> str:
@@ -87,6 +89,10 @@ class SaveIntent:
     render_digest: str
     recorded: OperatorAssertionRef
     record_type: str = "intent"
+    login: str | None = None
+    os_principal: str | None = None
+    pinned_user_id: str | None = None
+    field_hashes: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,10 +214,10 @@ def _receipt_payload(record: Receipt) -> dict[str, Any]:
 
 def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
     schema_version = payload.get("schema_version")
-    if schema_version not in {"1.0", "2.0"}:
+    if schema_version not in {"1.0", "2.0", "3.0"}:
         raise ValueError("Unsupported receipt schema version.")
-    if schema_version == "2.0" and payload.get("record_type") != "observation":
-        raise ValueError("Version 2 receipts require observation record_type.")
+    if schema_version in {"2.0", "3.0"} and payload.get("record_type") != "observation":
+        raise ValueError("Versioned receipts require observation record_type.")
     if "record_type" in payload and payload.get("record_type") != "observation":
         raise ValueError("Receipt record_type must be observation.")
     outcome = payload.get("outcome", payload.get("result"))
@@ -222,8 +228,25 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         payload.get("mode"), outcome,
         payload.get("page"), payload.get("recorded"),
     )
+    if schema_version == "3.0":
+        mode = payload.get("kind")
+        observation_id = payload.get("read_id", payload.get("intent_id"))
+        if observation_id is None:
+            raise ValueError("Invalid receipt observation identity.")
+        if not isinstance(page, Mapping):
+            page_payload = payload.get("target")
+            page = page_payload if isinstance(page_payload, Mapping) else None
+        recorded = recorded or {
+            "asserted_by": "magazine-read",
+            "asserted_at": payload.get("observed_at"),
+        }
+        page_version = payload.get("version", payload.get("page_version"))
+    else:
+        observation_id = payload.get("observation_id")
+        page_version = payload.get("page_version")
     if mode not in {"pin", "draft", "check", "publish", "send", "metrics"} or result not in {
-        "match", "fail", "no_change", "abandoned", "sent", "failed", "unknown",
+        "match", "mismatch", "fail", "no_change", "abandoned", "sent", "failed",
+        "unknown",
     }:
         raise ValueError("Invalid receipt mode or result.")
     if not isinstance(page, Mapping) or not all(
@@ -238,15 +261,16 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         isinstance(minutes, bool) or not isinstance(minutes, int)
     ):
         raise ValueError("Invalid receipt active_minutes.")
-    page_version = payload.get("page_version")
     if page_version is not None and not isinstance(page_version, str):
         raise ValueError("Invalid receipt page_version.")
     optional = lambda key: str(payload[key]) if payload.get(key) is not None else None
     epoch = payload.get("pin_epoch", 0)
     if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
         raise ValueError("Invalid receipt pin_epoch.")
+    signed_in = payload.get("signed_in")
+    field_hashes = payload.get("field_hashes")
     return Receipt(
-        str(mode), str(payload["observation_id"]),
+        str(mode), str(observation_id),
         _time(payload["observed_at"], "observed_at"),
         _identity({str(key): str(value) for key, value in page.items()}),
         page_version, str(result), optional("render_digest"), optional("archive_digest"),
@@ -266,17 +290,22 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         optional("intent_id"),
         optional("payload_fingerprint"),
         optional("layout_fingerprint"),
+        dict(signed_in) if isinstance(signed_in, Mapping) else {},
+        (
+            {str(key): str(value) for key, value in field_hashes.items()}
+            if isinstance(field_hashes, Mapping)
+            else {}
+        ),
     )
 
 
 def _intent_payload(intent: SaveIntent) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "record_type": "intent",
         "schema_version": intent.schema_version,
         "intent_id": intent.intent_id,
         "operation": intent.operation.value,
         "principal": intent.principal,
-        "created_at": _wire_time(intent.created_at),
         "expires_at": _wire_time(intent.expires_at),
         "page": {
             "site": intent.page.site,
@@ -291,12 +320,31 @@ def _intent_payload(intent: SaveIntent) -> dict[str, object]:
         "render_digest": intent.render_digest,
         "recorded": source_ref_to_dict(intent.recorded),
     }
+    if intent.schema_version == "3.0":
+        payload.update({
+            "login": intent.login or intent.principal,
+            "os_principal": intent.os_principal or intent.principal,
+            "pinned_user_id": intent.pinned_user_id,
+            "issued_at": _wire_time(intent.created_at),
+            "target": payload.pop("page"),
+            "layout_hash": payload.pop("layout_fingerprint"),
+            "field_hashes": dict(intent.field_hashes),
+            "outcome": "open",
+            "reason": None,
+        })
+    else:
+        payload["created_at"] = _wire_time(intent.created_at)
+    return payload
 
 
 def _intent_from_payload(payload: Mapping[str, object]) -> SaveIntent:
-    if payload.get("record_type") != "intent" or payload.get("schema_version") != "2.0":
+    if payload.get("record_type") != "intent" or payload.get("schema_version") not in {
+        "2.0",
+        "3.0",
+    }:
         raise ValueError("Invalid intent record.")
-    page, recorded = payload.get("page"), payload.get("recorded")
+    page = payload.get("target", payload.get("page"))
+    recorded = payload.get("recorded")
     if not isinstance(page, Mapping) or not isinstance(recorded, Mapping):
         raise ValueError("Invalid intent binding.")
     try:
@@ -308,21 +356,30 @@ def _intent_from_payload(payload: Mapping[str, object]) -> SaveIntent:
         raise ValueError("Intent pin_epoch must be positive.")
     fingerprint = tuple(
         payload.get(name)
-        for name in ("layout_fingerprint", "payload_fingerprint", "render_digest")
+        for name in (
+            "layout_hash" if payload.get("schema_version") == "3.0"
+            else "layout_fingerprint",
+            "payload_fingerprint",
+            "render_digest",
+        )
     )
     if not all(_is_sha256(value) for value in fingerprint):
         raise ValueError("Intent fingerprints must be SHA-256 values.")
     if not isinstance(recorded, Mapping):
         raise ValueError("Invalid intent operator assertion.")
-    created = _time(payload.get("created_at"), "created_at")
+    created = _time(
+        payload.get("issued_at", payload.get("created_at")),
+        "issued_at" if payload.get("schema_version") == "3.0" else "created_at",
+    )
     expires = _time(payload.get("expires_at"), "expires_at")
     if expires <= created:
         raise ValueError("Intent expiry must follow creation.")
+    field_hashes = payload.get("field_hashes")
     return SaveIntent(
-        "2.0",
+        str(payload["schema_version"]),
         str(payload["intent_id"]),
         operation,
-        str(payload["principal"]),
+        str(payload.get("principal", payload.get("login", ""))),
         created,
         expires,
         _identity({str(key): str(value) for key, value in page.items()}),
@@ -339,6 +396,15 @@ def _intent_from_payload(payload: Mapping[str, object]) -> SaveIntent:
             principal=str(recorded["principal"]) if isinstance(recorded.get("principal"), str) else None,
             machine=str(recorded["machine"]) if isinstance(recorded.get("machine"), str) else None,
             session=str(recorded["session"]) if isinstance(recorded.get("session"), str) else None,
+        ),
+        "intent",
+        str(payload["login"]) if payload.get("login") is not None else None,
+        str(payload["os_principal"]) if payload.get("os_principal") is not None else None,
+        str(payload["pinned_user_id"]) if payload.get("pinned_user_id") is not None else None,
+        (
+            {str(key): str(value) for key, value in field_hashes.items()}
+            if isinstance(field_hashes, Mapping)
+            else {}
         ),
     )
 
@@ -414,8 +480,8 @@ def _append(path: Path, receipt: Receipt) -> Receipt:
 
 
 def record_intent(path: Path, intent: SaveIntent) -> SaveIntent:
-    if intent.schema_version != "2.0" or intent.record_type != "intent":
-        raise ValueError("Intent must use receipt schema version 2.0.")
+    if intent.schema_version not in {"2.0", "3.0"} or intent.record_type != "intent":
+        raise ValueError("Intent must use receipt schema version 2.0 or 3.0.")
     if not isinstance(intent.operation, IntentOperation) or intent.operation != IntentOperation.SAVE:
         raise ValueError("Only save intents are supported.")
     if not intent.intent_id.strip():
