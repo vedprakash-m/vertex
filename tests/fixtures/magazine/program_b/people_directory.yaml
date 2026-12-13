@@ -3,3 +3,4 @@ people:
   - entity_id: person_c
     display_name: "Person C"
     aliases: [person_c]
+    email: person-c@example.invalid
