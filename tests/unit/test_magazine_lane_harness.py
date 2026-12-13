@@ -260,8 +260,7 @@ def test_exception_tty_inputs_cover_human_only_actions() -> None:
         }
         value = _approval_input(status_action_signature(action), 1)
         assert value.endswith("\n")
-        if signature != "withdraw":
-            assert "1" in value
+        assert "1" in value
 
 
 def test_save_handoff_yields_record_draft_command(tmp_path: Path) -> None:
