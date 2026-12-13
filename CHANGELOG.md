@@ -2,7 +2,7 @@
 
 ## 2026-12-12
 
-| v35 refix newsletter canonical contracts | Ratify one release command, bounded agent reads, confirmed SharePoint identity, excerpt-bound Owner reply approval, one derived lifecycle, explicit save reconciliation and no legacy-record migration in the canonical specs and ADR-0026. The integration branch contains partial command and read-path implementation, but the lifecycle route, removed-command behavior, byte equality and end-to-end lane remain `TODO-VERIFY`. No live SharePoint, intake, publish, distribution-list or send qualification is claimed. |
+| v35 refix newsletter canonical contracts | Ratify and implement one release command, bounded agent reads, confirmed SharePoint identity, excerpt-bound Owner reply approval, one derived lifecycle, explicit save reconciliation and no legacy-record migration in the canonical specs and ADR-0026. Removed-command behavior, command reachability, read summaries, approvals, lifecycle derivation and recovery are covered by integration contracts. No D1, D2, D3, D4, D5, D6 or Q live item has passed; those items remain `TODO-VERIFY`, and no live SharePoint, intake, publish, distribution-list or send qualification is claimed. |
 |---|---|
 
 Modified files: `governance/decisions/0026-newsletter-refix-contract.md`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`, and `.github/copilot-instructions.md`. Tests: documentation checks only; live D and Q qualification is pending in private operational evidence.

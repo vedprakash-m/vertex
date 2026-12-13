@@ -8,7 +8,7 @@
 ## Changelog
 
 - Last updated: 2026-12-12 - Replace screenshot-file review with an always-available preview banner, structural QA and the Owner's desktop and 390 px confirmation at release approval; live visual qualification remains `TODO-VERIFY`.
-- Last updated: 2026-12-12 - Add configured SharePoint typography, styled authoring preview and screenshot review for the human-run newsletter lane.
+- Last updated: 2026-12-12 - Add configured SharePoint typography and styled authoring preview for the human-run newsletter lane.
 - Last updated: 2026-12-10 - Add the SharePoint editorial-newsletter exception and deterministic UX contract: configured accent/group/status palette, five layout primitives, SharePoint-safe controls, readback normalization and WCAG rules.
 - Last updated: 2026-11-30 — Backfilled from the retired RELO specification (ADR-0021): §12.13 exception inbox signal set and WCAG 2.2 AA criteria; §12.14 operator readiness and remediation messaging.
 - Last updated: 2026-11-21 — Readiness, doctor and gather output distinguishes unknown, partial, quarantined, checkpoint-incomplete, cancelled and revoked evidence without treating it as full coverage.
@@ -737,7 +737,7 @@ This surface is configuration-driven and separate from the Outlook email archety
 
 **Typography:** `TypographyConfig` is configuration, not a kernel literal. It supplies the font stack plus `large`, `featured_stat`, `grid_stat`, `caption`, `marker` and `pill` SharePoint classes. The established font stack is `Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif`. Reader-visible classes and palette values remain edition data.
 
-**Preview and structural review:** Authoring preview renders the same SharePoint composition whenever content loads. It writes no save script, intent or send-ready artifact. A banner lists failing gates; failing items carry gate IDs; an item awaiting Owner review is marked `awaiting owner`; restricted content is marked `restricted, will not publish`. The agent's QA is structural and records pass, issue or skip with a bounded code and note. No screenshot files are generated or required.
+**Preview and structural review:** Authoring preview renders the same SharePoint composition whenever content loads. It writes no save script, intent or send-ready artifact. A banner lists failing gates; failing items carry gate IDs; an item awaiting Owner review is marked `awaiting owner`; restricted content is marked `restricted, will not publish`. MG-2 stays pending in preview, then requires a current `yes` reply and matching Owner approval at release. The agent's QA is structural and records pass, issue or skip with a bounded code and note. No screenshot files are generated or required.
 
 **Owner visual review:** At `approve --stage release`, the Owner confirms that the verified draft was viewed at desktop width and 390 px. The draft must preserve section order, labels, button access, heading hierarchy and no mobile overflow. Provider-specific normalization remains independent structural evidence: it ignores generated IDs but compares title, topic, description, banner, section order, layout factors, emphasis, web-part order, headings, visible text, links and allowed styles. Live SharePoint visual qualification remains `TODO-VERIFY`.
 

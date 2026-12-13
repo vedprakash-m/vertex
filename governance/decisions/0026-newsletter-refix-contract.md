@@ -31,9 +31,9 @@ this ADR supersedes it below.
    Full page bodies are not copied into the agent context; the save download is
    the source of the verified draft body.
 3. **One byte basis.** Page reads use the same REST item endpoint and field list
-   as the save script's final read. D1 must prove byte equality. Until that
-   private qualification exists, `page_read_runner` selects the browser or
-   console reader and the affected claim is `TODO-VERIFY`.
+   as the save script's final read. The implementation and integration lane use
+   one byte-basis design. D1 must prove live byte equality; runner selection
+   from that private qualification remains `TODO-VERIFY`.
 4. **Identity is confirmed, not inferred.** Page and intake reads record the
    signed-in SharePoint identity. The Owner confirms that identity once per page
    pin and once for each intake status issuance. The intent records that answer,
