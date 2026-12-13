@@ -19,9 +19,34 @@ export class SharePointMock {
       }
     };
     this.downloads = [];
+    this.expectedLogin = null;
+    this.itemFields = new Map();
     this.anchor = {
       click: () => this.downloads.push({name: this.anchor.download}),
       remove: () => {}
+    };
+  }
+
+  configureGeneratedPlan(plan) {
+    this.capture.page.site = String(plan?.site || plan?.target?.site || this.capture.page.site);
+    this.capture.page.listId = String(
+      plan?.list_id || plan?.target?.list_id || this.capture.page.listId
+    );
+    this.expectedLogin = plan?.login || null;
+  }
+
+  currentUser() {
+    const body = this.fixture("current-user.json") || {
+      Id: 7,
+      LoginName: "synthetic-operator",
+      Title: "Operator"
+    };
+    const loginName = this.expectedLogin || body.LoginName || "synthetic-operator";
+    return {
+      ...body,
+      Id: body.Id ?? "7",
+      LoginName: loginName,
+      Email: body.Email || `${loginName}@example.invalid`
     };
   }
 
@@ -54,7 +79,28 @@ export class SharePointMock {
       return this.fixture("page-versions.json") || {value: []};
     }
     if (target.includes("/currentuser")) {
-      return this.fixture("current-user.json") || this.capture;
+      return this.currentUser();
+    }
+    if (target.includes("/graph/next-page-1")) {
+      const page = this.fixture("intake-index.json") || {value: []};
+      const {"@odata.nextLink": _nextLink, ...lastPage} = page;
+      return lastPage;
+    }
+    if (target.includes("/items/") && target.includes("$expand=fields")) {
+      const item = this.fixture("intake-item.json") || this.capture;
+      const match = target.match(/\/items\/([^/?]+)/);
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        return {...item, id, fields: {...item.fields, id}};
+      }
+      return item;
+    }
+    if (target.includes("/items?")) {
+      const page = this.fixture("intake-index.json") || {value: []};
+      return {
+        ...page,
+        "@odata.nextLink": `${this.capture.page.site}/graph/next-page-1`
+      };
     }
     if (target.includes("/analytics/allTime")) {
       return this.fixture("analytics-all-time.json") || {value: []};
@@ -78,14 +124,24 @@ export class SharePointMock {
     } else if (path.includes("/getActivitiesByInterval")) {
       body = this.fixture("analytics-interval.json") || { value: [] };
     } else if (path.includes("/currentuser")) {
-      body = this.fixture("current-user.json") || {
-        Id: 7,
-        LoginName: "synthetic-operator",
-        Email: "synthetic-operator",
-        Title: "Operator"
-      };
+      const current = this.currentUser();
+      body = {...current, d: {...current}};
     } else if (path.includes("/contextinfo")) {
-      body = { FormDigestValue: "provisional-digest" };
+      body = {
+        FormDigestValue: "provisional-digest",
+        d: {
+          GetContextWebInformation: {
+            FormDigestValue: "provisional-digest"
+          }
+        }
+      };
+    } else if (method === "POST" && path.includes("/items(") && options.body) {
+      const fields = JSON.parse(options.body);
+      this.itemFields.set(path, fields);
+      body = {...fields, d: fields};
+    } else if (method === "GET" && path.includes("/items(")) {
+      const fields = this.itemFields.get(path.split("?")[0]) || {};
+      body = {d: fields, ...fields};
     } else {
       body = this.fixture("page-item-read.json") || {
         Title: "Provisional newsletter",

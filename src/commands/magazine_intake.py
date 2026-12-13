@@ -428,8 +428,14 @@ def _find_status_download(intake_root: Path, intent_id: str) -> Path:
             f"No issued intake-status intent {identifier!r} exists."
         )
     try:
+        configured = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
+        downloads_dir = (
+            Path(configured).expanduser().resolve()
+            if configured
+            else (Path.home() / "Downloads").resolve()
+        )
         return reads.find_download(
-            downloads_dir=Path.home() / "Downloads",
+            downloads_dir=downloads_dir,
             kind="intake",
             identifier=identifier,
             issued_at=issued_at,

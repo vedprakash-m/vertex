@@ -291,6 +291,13 @@ def evaluate_edition(
         raise ValueError("RECORD REFUSED: intake index is incomplete")
     rows = index.get("rows")
     row_list = list(rows) if isinstance(rows, (list, tuple)) else []
+    content = _latest_read(records.reads, "intake-content")
+    content_rows = content.get("rows") if content is not None else ()
+    content_hashes = {
+        str(row.get("id")): str(row.get("content_sha256", ""))
+        for row in content_rows
+        if isinstance(row, Mapping)
+    } if isinstance(content_rows, list) else {}
     decided = {
         (
             str(row.get("item_id", row.get("id"))),
@@ -299,20 +306,31 @@ def evaluate_edition(
         for row in records.decisions
     }
     all_vetted = bool(row_list) and all(
-        (str(row.get("id")), str(row.get("content_sha256", ""))) in decided
+        (
+            str(row.get("id")),
+            content_hashes.get(
+                str(row.get("id")),
+                str(row.get("content_sha256", "")),
+            ),
+        ) in decided
+        and (
+            content_hashes.get(str(row.get("id")))
+            or row.get("content_sha256")
+        )
         for row in row_list
     )
     if not all_vetted:
         position = "read"
         next_action: LifecycleNext | None = LifecycleNext(
-            actor="ved",
+            actor="agent",
             kind="command",
             argv=(
                 "vertex", "magazine", "intake", "vet",
                 "--program", _config_value(config, "program_id"),
                 "--edition", _config_value(config, "edition_id"),
+                "--propose",
             ),
-            why="Decide the read intake submissions.",
+            why="Prepare agent proposals for the intake decisions.",
         )
     else:
         status_result = _latest(
@@ -709,6 +727,43 @@ def _issue_command(
     return ("vertex", "magazine", *route, *identity, *issue_option, *options)
 
 
+def _unrecorded_read(records: IssueRecords) -> Mapping[str, object] | None:
+    recorded = {
+        str(row.get("read_id"))
+        for row in (*records.receipts, *records.metrics)
+        if row.get("read_id")
+    }
+    return next(
+        (
+            summary
+            for summary in reversed(_issue_reads(records))
+            if str(summary.get("read_id")) not in recorded
+        ),
+        None,
+    )
+
+
+def _record_read_command(
+    records: IssueRecords,
+    config: object,
+    read_id: str,
+) -> tuple[str, ...]:
+    program_id = (
+        str(getattr(records, "program_id", ""))
+        or _config_value(config, "program_id")
+    )
+    edition_id = (
+        str(getattr(records, "edition_id", ""))
+        or _config_value(config, "edition_id")
+    )
+    return (
+        "vertex", "magazine", "record",
+        "--program", program_id,
+        "--edition", edition_id,
+        "--read", read_id,
+    )
+
+
 def _next_issue_action(
     *,
     records: IssueRecords,
@@ -751,6 +806,15 @@ def _next_issue_action(
                 )
             },
             why="Re-pin after abandoning the save.",
+        )
+    pending_read = _unrecorded_read(records)
+    if pending_read is not None:
+        read_id = str(pending_read.get("read_id", ""))
+        return LifecycleNext(
+            actor="agent",
+            kind="command",
+            argv=_record_read_command(records, config, read_id),
+            why="Record the completed read summary before advancing.",
         )
     if pending_attempt is not None:
         return LifecycleNext(
