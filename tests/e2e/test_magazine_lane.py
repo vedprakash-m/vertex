@@ -277,6 +277,15 @@ def test_full_two_issue_lane_p6(
 
     for issue in issues:
         declared_handoffs: list[dict[str, object]] = []
+        (
+            program_root
+            / "magazine"
+            / "editions"
+            / edition
+            / "issues"
+            / f"issue_{issue:03d}"
+            / "plan.yaml"
+        ).unlink(missing_ok=True)
         intake_root = program_root / "magazine" / "intake"
         intake_before = _snapshot(intake_root) if intake_root.exists() else {}
         for row in golden_rows:
@@ -831,10 +840,6 @@ def _assert_segment(
     assert transcript.is_file()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="segment authoring: plan through replied not implemented (owner AUTH)",
-)
 def test_segment_authoring(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -118,7 +118,7 @@ def issue_status(
     )
     issue_next = _with_list_intake(
         evaluated.next,
-        list_intake=intake_mode in {"list", True},
+        list_intake=list_intake,
     )
     intake_item_next = (
         _new_intake_item_action(
