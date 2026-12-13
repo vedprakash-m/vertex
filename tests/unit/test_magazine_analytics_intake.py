@@ -1140,19 +1140,33 @@ def _program_context(
         programs_root / "acme" / "magazine" / "editions" / "acme_wins"
     )
     edition_root.mkdir(parents=True)
+    payload = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[1]
+            / "fixtures"
+            / "magazine"
+            / "acme"
+            / "magazine"
+            / "editions"
+            / "acme_wins"
+            / "edition.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    payload["intake"] = {
+        "enabled": True,
+        "site": "https://example.invalid",
+        "list_id": list_id,
+        "columns": {
+            "status": "Status",
+            "status_note": "StatusNote",
+            "issue": "Issue",
+        },
+    }
+    payload["magazine"] = {
+        "downloads_dir": str(tmp_path / "downloads"),
+    }
     (edition_root / "edition.yaml").write_text(
-        yaml.safe_dump({
-            "intake": {
-                "enabled": True,
-                "site": "https://example.invalid",
-                "list_id": list_id,
-                "columns": {
-                    "status": "Status",
-                    "status_note": "StatusNote",
-                    "issue": "Issue",
-                },
-            }
-        }),
+        yaml.safe_dump(payload, sort_keys=False),
         encoding="utf-8",
     )
     return programs_root / "acme" / "magazine" / "intake" / list_id, list_id

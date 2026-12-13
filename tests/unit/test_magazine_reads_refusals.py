@@ -11,9 +11,12 @@ import yaml
 from types import SimpleNamespace
 
 from src.commands import magazine_reads
+from src.core.magazine import downloads as magazine_downloads
 from src.core.magazine import reads
 from src.core.magazine import records as magazine_records
+from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.models import PageIdentity
+from src.core.magazine.store import load_edition
 from src.core.magazine.reads import (
     ReadPlan,
     ReadRequest,
@@ -811,7 +814,9 @@ def test_command_helpers_validate_plans_intents_and_downloads(
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     config["magazine"] = {"downloads_dir": str(tmp_path / "Downloads")}
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-    assert magazine_reads._downloads_dir("acme", "acme_wins") == (
+    assert downloads_dir(
+        load_edition(tmp_path / "programs" / "acme", "acme_wins")
+    ) == (
         tmp_path / "Downloads"
     ).resolve()
     receipts: tuple[dict[str, object], ...]
@@ -1433,7 +1438,7 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
     config["magazine"] = {"downloads_dir": ""}
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     with pytest.raises(ValueError, match="downloads_dir"):
-        magazine_reads._downloads_dir("acme", "acme_wins")
+        load_edition(programs / "acme", "acme_wins")
 
     receipts = tmp_path / "receipts.jsonl"
     with pytest.raises(Exception, match="non-object"):
@@ -1651,12 +1656,12 @@ def test_journals_publish_checks_and_download_fallbacks(
         )
 
     monkeypatch.setattr(
-        magazine_reads.os,
+        magazine_downloads.os,
         "name",
         "nt",
     )
     monkeypatch.setattr(
-        magazine_reads.ctypes,
+        magazine_downloads.ctypes,
         "windll",
         type(
             "Windll",
@@ -1673,10 +1678,10 @@ def test_journals_publish_checks_and_download_fallbacks(
         )(),
         raising=False,
     )
-    monkeypatch.setattr(magazine_reads.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(magazine_downloads.Path, "home", lambda: tmp_path)
     edition = _programs(tmp_path / "other")
     monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", edition)
-    assert magazine_reads._downloads_dir("acme", "acme_wins") == (
+    assert downloads_dir(load_edition(edition / "acme", "acme_wins")) == (
         tmp_path / "Downloads"
     ).resolve()
 

@@ -1,7 +1,6 @@
 """Command handlers for magazine read, record and draft-ingestion surfaces."""
 from __future__ import annotations
 
-import ctypes
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
@@ -15,6 +14,7 @@ import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import parse_jsonl_line, read_jsonl_records
+from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import (
     resolve_edition_root,
@@ -22,6 +22,7 @@ from src.core.magazine.paths import (
     resolve_program_root,
 )
 from src.core.magazine.records import load_issue
+from src.core.magazine.store import load_edition
 from src.core.magazine.reads import (
     ReadRequest,
     ReadPurpose,
@@ -118,7 +119,12 @@ def record_read_command(
         source = summary_path
     if source is None and plan.runner == "console":
         download = find_download(
-            downloads_dir=_downloads_dir(program.strip(), edition.strip()),
+            downloads_dir=downloads_dir(
+                load_edition(
+                    resolve_program_root(programs_root, plan.program_id),
+                    plan.edition_id,
+                )
+            ),
             kind="read",
             identifier=plan.read_id,
             issued_at=plan.issued_at,
@@ -240,7 +246,12 @@ def record_draft_command(
         source = file
         if source is None:
             download = find_download(
-                downloads_dir=_downloads_dir(program, edition),
+                downloads_dir=downloads_dir(
+                    load_edition(
+                        resolve_program_root(programs_root, program),
+                        edition,
+                    )
+                ),
                 kind="save",
                 identifier=intent_id,
                 issued_at=_parse_time(intent.get("issued_at"), "intent issued_at"),
@@ -327,50 +338,6 @@ def _write_bytes_atomic(path: Path, content: bytes) -> None:
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _downloads_dir(program: str, edition: str) -> Path:
-    configured_env = os.environ.get("MAGAZINE_DOWNLOADS_DIR")
-    if configured_env:
-        return Path(configured_env).expanduser().resolve()
-    edition_root = resolve_edition_root(_active_programs_root(), program, edition)
-    config = load_yaml_mapping(edition_root / "edition.yaml")
-    magazine = config.get("magazine")
-    configured = magazine.get("downloads_dir") if isinstance(magazine, dict) else None
-    if configured is not None:
-        if not isinstance(configured, str) or not configured.strip():
-            raise ValueError("magazine.downloads_dir must be a path")
-        return Path(configured).expanduser().resolve()
-    if os.name == "nt":
-        class Guid(ctypes.Structure):
-            _fields_ = [
-                ("data1", ctypes.c_ulong),
-                ("data2", ctypes.c_ushort),
-                ("data3", ctypes.c_ushort),
-                ("data4", ctypes.c_ubyte * 8),
-            ]
-
-        clsid = Guid(
-            0x374DE290,
-            0x123F,
-            0x4565,
-            (ctypes.c_ubyte * 8)(0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B),
-        )
-        pointer = ctypes.c_wchar_p()
-        try:
-            result = ctypes.windll.shell32.SHGetKnownFolderPath(
-                ctypes.byref(clsid),
-                0,
-                None,
-                ctypes.byref(pointer),
-            )
-            if result == 0 and pointer.value:
-                path = Path(pointer.value)
-                ctypes.windll.ole32.CoTaskMemFree(pointer)
-                return path
-        except (AttributeError, OSError):
-            pass
-    return (Path.home() / "Downloads").resolve()
 
 
 def _active_programs_root() -> Path:
