@@ -19,6 +19,7 @@ from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
 from src.core.magazine.packets import (
     generate_packets,
+    latest_packet,
 )
 from src.core.magazine.receipts import (
     latest_receipt,
@@ -1453,6 +1454,85 @@ def test_approval_admission_rejects_missing_packet_and_sender_flag(
             issue_root / "packets.jsonl",
         )
     assert packets
+
+
+def test_approval_admission_ignores_prior_reissued_packet_replies(
+    tmp_path: Path,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    packets, resolved = _prepare_save(program_root)
+    issue_root = _issue_root(program_root)
+    changed_item = resolved.items[0]
+    item_path = (
+        program_root
+        / "magazine"
+        / "items"
+        / f"{changed_item.item.id}.yaml"
+    )
+    payload = yaml.safe_load(item_path.read_text(encoding="utf-8"))
+    payload["revision"] = changed_item.item.revision + 1
+    item_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    edition = load_edition(program_root, "acme_wins")
+    reissued = resolve_issue(
+        program_root,
+        edition,
+        load_plan(program_root, "acme_wins", 1),
+    )
+    new_packets = generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=reissued.items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 3, 12, tzinfo=timezone.utc),
+        evidence_labels=edition.evidence_labels,
+    )
+    current_packet = next(
+        packet
+        for packet in new_packets
+        if packet.item_id == changed_item.item.id
+    )
+    append_reply(
+        issue_root / "replies.jsonl",
+        ReplyRecord(
+            reply_id="rpl-reissued",
+            code=current_packet.reply_code,
+            packet_id=current_packet.packet_id,
+            item_id=current_packet.item_id,
+            item_revision=current_packet.item_revision,
+            digest=current_packet.digest,
+            owner_entity_id=current_packet.owner_entity_id,
+            verdict="yes",
+            sender="person-a@example.test",
+            sender_not_owner=False,
+            received_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
+            message_id="message-reissued",
+            recorded_at=datetime(2026, 11, 3, 13, 1, tzinfo=timezone.utc),
+        ),
+    )
+
+    admitted = approval._admit_replies(
+        load_replies(issue_root / "replies.jsonl"),
+        program_root,
+        "acme",
+        "acme_wins",
+        1,
+        reissued,
+        issue_root / "packets.jsonl",
+    )
+
+    assert {packet.packet_id for _reply, packet in admitted} == {
+        latest_packet(
+            issue_root / "packets.jsonl",
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            item_id=item.item.id,
+        ).packet_id
+        for item in reissued.items
+    }
+    assert any(packet.packet_id != current_packet.packet_id for packet in packets)
 
 
 def test_approval_root_and_confirmations_are_typed(

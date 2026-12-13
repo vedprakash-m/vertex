@@ -694,9 +694,10 @@ def _admit_replies(
             issue=issue,
             item_id=packet.item_id,
         )
+        if current != packet:
+            continue
         if (
-            current != packet
-            or packet.reply_code != reply.code
+            packet.reply_code != reply.code
             or packet.digest
             != packet_digest(
                 item,
