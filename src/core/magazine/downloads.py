@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import ctypes
-import os
 from pathlib import Path
+import sys
 
 from src.core.magazine.models import EditionConfig
+
+_IS_WINDOWS = sys.platform == "win32"
 
 
 def downloads_dir(edition: EditionConfig) -> Path:
     if edition.downloads_dir is not None:
         return edition.downloads_dir.expanduser().resolve()
-    if os.name == "nt":
+    if _IS_WINDOWS:
         class Guid(ctypes.Structure):
             _fields_ = [
                 ("data1", ctypes.c_ulong),
@@ -36,7 +38,8 @@ def downloads_dir(edition: EditionConfig) -> Path:
         )
         pointer = ctypes.c_wchar_p()
         try:
-            result = ctypes.windll.shell32.SHGetKnownFolderPath(
+            windll = getattr(ctypes, "windll")
+            result = windll.shell32.SHGetKnownFolderPath(
                 ctypes.byref(folder),
                 0,
                 None,
@@ -44,7 +47,7 @@ def downloads_dir(edition: EditionConfig) -> Path:
             )
             if result == 0 and pointer.value:
                 resolved = Path(pointer.value)
-                ctypes.windll.ole32.CoTaskMemFree(pointer)
+                windll.ole32.CoTaskMemFree(pointer)
                 return resolved
         except (AttributeError, OSError):
             pass

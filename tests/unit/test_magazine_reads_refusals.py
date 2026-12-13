@@ -1684,9 +1684,9 @@ def test_journals_publish_checks_and_download_fallbacks(
         )
 
     monkeypatch.setattr(
-        magazine_downloads.os,
-        "name",
-        "nt",
+        magazine_downloads,
+        "_IS_WINDOWS",
+        True,
     )
     monkeypatch.setattr(
         magazine_downloads.ctypes,
