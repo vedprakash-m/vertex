@@ -1932,8 +1932,7 @@ def _simulate_save_script_handoff(
         issued_at = datetime.fromisoformat(
             issued_at_raw.replace("Z", "+00:00")
         )
-        observed_at = max(observed_at, issued_at + timedelta(seconds=1))
-    observed_at = observed_at.replace(microsecond=0)
+        observed_at = max(observed_at, issued_at)
     observation = {
         "schema_version": "3.0",
         "record_type": "save_observation",
