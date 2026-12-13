@@ -959,6 +959,9 @@ def _record_trail(
     qa = _latest_row(
         records.qa,
         lambda row: row.get("record_type") == "qa",
+    ) or _latest_row(
+        records.receipts,
+        lambda row: row.get("record_type") == "qa",
     )
     check = _latest_row(
         records.receipts,
