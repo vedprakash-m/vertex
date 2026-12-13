@@ -34,14 +34,61 @@ const canonicalJson = value => {
   }
   return JSON.stringify(value);
 };
-const titleAreaFields = item => {
-  let layout = item?.LayoutWebpartsContent;
-  if (typeof layout === "string") {
-    try {
-      layout = JSON.parse(layout);
-    } catch (_error) {
-      layout = null;
+const decodeNestedEntities = value => {
+  const decode = input => String(input).replace(
+    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
+    (match, code) => {
+      if (code[0] !== "#") {
+        return {
+          amp: "&",
+          lt: "<",
+          gt: ">",
+          quot: "\"",
+          apos: "'"
+        }[code.toLowerCase()] ?? match;
+      }
+      const radix = code[1]?.toLowerCase() === "x" ? 16 : 10;
+      const number = Number.parseInt(
+        code.slice(radix === 16 ? 2 : 1),
+        radix
+      );
+      return Number.isNaN(number) ? match : String.fromCodePoint(number);
     }
+  );
+  let decoded = String(value);
+  for (let count = 0; count < 4; count += 1) {
+    const next = decode(decoded);
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded;
+};
+const parseNestedJson = value => {
+  let parsed = value;
+  for (let count = 0; count < 4 && typeof parsed === "string"; count += 1) {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_error) {
+      return null;
+    }
+  }
+  return parsed;
+};
+const titleAreaFields = item => {
+  const controlData = layout => {
+    const controls = [];
+    const pattern = /data-sp-(?:controldata|webpartdata)\s*=\s*(["'])([\s\S]*?)\1/gi;
+    let match;
+    while ((match = pattern.exec(layout)) !== null) {
+      const parsed = parseNestedJson(decodeNestedEntities(match[2]));
+      if (parsed !== null) controls.push(parsed);
+    }
+    return controls;
+  };
+  let layout = item?.LayoutWebpartsContent;
+  let parsedLayout = parseNestedJson(layout);
+  if (parsedLayout === null && typeof layout === "string") {
+    parsedLayout = controlData(layout);
   }
   const findTitleProperties = value => {
     if (Array.isArray(value)) {
@@ -67,7 +114,7 @@ const titleAreaFields = item => {
     }
     return null;
   };
-  const properties = findTitleProperties(layout);
+  const properties = findTitleProperties(parsedLayout);
   return {
     title: properties?.title ?? item?.Title,
     topic: properties?.topicHeader ?? ""
