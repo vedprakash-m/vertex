@@ -14,6 +14,7 @@ import click
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
+from src.core.jsonl_utils import read_jsonl_records
 from src.core.operator_identity import capture_operator_identity
 from src.core.magazine import lifecycle, records as lifecycle_records
 from src.core.magazine.cards import (
@@ -28,6 +29,7 @@ from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.status import issue_status, next_action, status_json
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.workspace_lease import acquire_lease, release_lease
+from src.core.yaml_utils import load_yaml_mapping
 
 
 def status_command(
@@ -621,6 +623,13 @@ def send_command(
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
                 )
+            if outcome == "sent":
+                _prepare_sent_intake_status(
+                    program_root,
+                    edition,
+                    issue,
+                    current.plan,
+                )
             lifecycle_records.resolve_send_attempt(
                 receipts_path,
                 str(current_pending["attempt_id"]),
@@ -749,6 +758,13 @@ def send_command(
                 or current_pending.get("attempt_id") != attempt["attempt_id"]
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        if outcome == "sent":
+            _prepare_sent_intake_status(
+                program_root,
+                edition,
+                issue,
+                current.plan,
+            )
         lifecycle_records.resolve_send_attempt(
             receipts_path,
             str(attempt["attempt_id"]),
@@ -776,6 +792,88 @@ def send_command(
             programs_root=programs_root,
             require_unchanged=True,
         )
+
+
+def _prepare_sent_intake_status(
+    program_root: Path,
+    edition: str,
+    issue: int,
+    plan: Mapping[str, object],
+) -> Path | None:
+    if plan.get("intake") != "list":
+        return None
+    from src.commands.magazine_intake import write_intake_status_script
+
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / edition
+        / "edition.yaml"
+    )
+    config_raw = load_yaml_mapping(edition_path).get("intake")
+    if not isinstance(config_raw, Mapping) or config_raw.get("enabled") is not True:
+        return None
+    list_id = config_raw.get("list_id")
+    if not isinstance(list_id, str) or not list_id.strip():
+        raise ValueError("Intake list_id is missing.")
+    intake_root = program_root / "magazine" / "intake" / list_id.strip()
+    receipts_path = intake_root / "receipts.jsonl"
+    for row in read_jsonl_records(receipts_path, repair_corruption=False):
+        rows = row.get("rows")
+        if (
+            row.get("record_type") == "intent"
+            and row.get("operation") == "intake_status"
+            and isinstance(rows, list)
+            and any(
+                isinstance(item, Mapping)
+                and str(item.get("issue", "")) == str(issue)
+                for item in rows
+            )
+        ):
+            intent_id = row.get("intent_id")
+            if isinstance(intent_id, str) and intent_id:
+                return intake_root / "scripts" / f"intake-status-{intent_id}.js"
+    index = load_yaml_mapping(intake_root / "index.json", required=False)
+    if not index:
+        index = json.loads(
+            (intake_root / "index.json").read_text(encoding="utf-8")
+        )
+    signed_in = index.get("signed_in")
+    if not isinstance(signed_in, Mapping):
+        raise ValueError("Intake signed-in identity is missing.")
+    login = signed_in.get("login")
+    if not isinstance(login, str) or not login.strip():
+        raise ValueError("Intake signed-in login is missing.")
+    rows: list[Mapping[str, object]] = []
+    for item_root in sorted(path for path in intake_root.iterdir() if path.is_dir()):
+        decision_path = item_root / "decision.yaml"
+        if not decision_path.is_file():
+            continue
+        decision = load_yaml_mapping(decision_path)
+        if decision.get("decision") != "Accepted":
+            continue
+        rows.append({
+            "id": item_root.name,
+            "etag": decision.get("etag"),
+            "decision": decision.get("decision"),
+            "status_note": decision.get("note", ""),
+            "issue": str(issue),
+        })
+    if not rows:
+        return None
+    identity = capture_operator_identity(
+        "magazine-send-intake-status",
+        require_os_principal=True,
+    )
+    return write_intake_status_script(
+        intake_root,
+        config=config_raw,
+        rows=tuple(rows),
+        intent_id=uuid4().hex,
+        login=login,
+        os_principal=str(identity.principal),
+    )
 
 
 def withdraw_command(

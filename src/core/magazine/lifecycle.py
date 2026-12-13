@@ -333,6 +333,11 @@ def evaluate_edition(
             why="Prepare agent proposals for the intake decisions.",
         )
     else:
+        completed_intents = {
+            str(row.get("intent_id"))
+            for row in records.receipts
+            if row.get("record_type") == "intake_status_result"
+        }
         status_result = _latest(
             records.receipts,
             lambda row: (
@@ -342,16 +347,19 @@ def evaluate_edition(
             )
             or row.get("record_type") == "intake_status_result",
         )
-        position = "status_written" if status_result is not None else "vetted"
         open_status_intent = _latest(
             records.receipts,
             lambda row: row.get("record_type") == "intent"
             and row.get("operation") == "intake_status"
-            and row.get("outcome") == "open",
+            and row.get("outcome") == "open"
+            and str(row.get("intent_id")) not in completed_intents,
         )
-        if status_result is not None:
-            next_action = None
-        elif open_status_intent is not None:
+        position = (
+            "status_written"
+            if status_result is not None and open_status_intent is None
+            else "vetted"
+        )
+        if open_status_intent is not None:
             intent_id = str(open_status_intent.get("intent_id", ""))
             next_action = LifecycleNext(
                 actor="agent",
@@ -371,6 +379,8 @@ def evaluate_edition(
                 },
                 why="Import the issued intake status result before metrics.",
             )
+        elif status_result is not None:
+            next_action = None
         else:
             next_action = LifecycleNext(
                 actor="ved",
