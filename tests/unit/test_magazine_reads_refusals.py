@@ -828,6 +828,52 @@ def test_read_command_routes_agent_and_invalid_purposes(
         "1, 2",
     )
     assert "read_guest.js" in capsys.readouterr().out
+    captured: list[ReadPlan] = []
+    monkeypatch.setattr(
+        magazine_reads,
+        "write_read_program_pair",
+        lambda selected, **kwargs: (
+            captured.append(selected)
+            or tmp_path / "plan.json",
+            (
+                tmp_path / "read_guest.js",
+                tmp_path / "read_console.js",
+            ),
+        ),
+    )
+    magazine_reads.read_command(
+        "acme",
+        "acme_wins",
+        1,
+        "check",
+        None,
+        None,
+        runner="pair",
+        full_fields=True,
+    )
+    output = capsys.readouterr().out
+    assert "read_guest.js" in output and "read_console.js" in output
+    assert captured[0].full_fields is True
+    with pytest.raises(Exception, match="full-fields"):
+        magazine_reads.read_command(
+            "acme",
+            "acme_wins",
+            1,
+            "check",
+            None,
+            None,
+            full_fields=True,
+        )
+    with pytest.raises(Exception, match="runner"):
+        magazine_reads.read_command(
+            "acme",
+            "acme_wins",
+            1,
+            "check",
+            None,
+            None,
+            runner="other",
+        )
     with pytest.raises(Exception, match="purpose"):
         magazine_reads.read_command(
             "acme",

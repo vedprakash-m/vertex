@@ -47,6 +47,20 @@ const PLAN = __VERTEX_PLAN__;
     responses,
     new Date().toISOString()
   );
+  const download = (filename, value) => {
+    const bytes = JSON.stringify(value, null, 2) + "\n";
+    if (new Blob([bytes]).size > 256 * 1024) {
+      throw new Error("Read evidence exceeds the 256 KB download budget.");
+    }
+    const blob = new Blob([bytes], {type: "application/json"});
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    URL.revokeObjectURL(link.href);
+    link.remove();
+  };
   const blob = new Blob(
     [JSON.stringify(summary, null, 2) + "\n"],
     {type: "application/json"}
@@ -58,6 +72,16 @@ const PLAN = __VERTEX_PLAN__;
   link.click();
   URL.revokeObjectURL(link.href);
   link.remove();
+  if (PLAN.full_fields) {
+    download(
+      `vertex-read-${PLAN.read_id}-full.json`,
+      VERTEX_READ_CORE.fullFieldEvidence(
+        PLAN,
+        responses,
+        new Date().toISOString()
+      )
+    );
+  }
   console.log(
     `VERTEX RESULT: OK. Tell the agent: read ${PLAN.read_id} downloaded`
   );
