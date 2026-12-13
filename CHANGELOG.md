@@ -2,6 +2,11 @@
 
 ## 2026-12-12
 
+| v35 refix newsletter canonical contracts | Ratify and implement one release command, bounded agent reads, confirmed SharePoint identity, excerpt-bound Owner reply approval, one derived lifecycle, explicit save reconciliation and no legacy-record migration in the canonical specs and ADR-0026. Removed-command behavior, command reachability, read summaries, approvals, lifecycle derivation and recovery are covered by integration contracts. No D1, D2, D3, D4, D5, D6 or Q live item has passed; those items remain `TODO-VERIFY`, and no live SharePoint, intake, publish, distribution-list or send qualification is claimed. |
+|---|---|
+
+Modified files: `governance/decisions/0026-newsletter-refix-contract.md`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`, and `.github/copilot-instructions.md`. Tests: documentation checks only; live D and Q qualification is pending in private operational evidence.
+
 | Feature | Change |
 |---|---|
 | Interactive ADO write guard | Make `ADOClient` read-capable only, route task creation through one interactive operation-bound gateway, require a one-use hidden-prompt write PAT plus the exact eight-character SHA-256 prefix, consume approval before one non-retrying send, and append private outcome audit records. Add static IcM read tools, Kusto management-command refusal, and an AST ratchet for mutation and subprocess paths. |
