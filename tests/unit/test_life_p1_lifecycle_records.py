@@ -2544,6 +2544,84 @@ def test_interrupted_send_is_resolved_on_restart(
     assert message["X-Unsent"] == "1"
 
 
+def test_send_handler_rechecks_pending_attempt_after_lease(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        program_id="acme",
+        edition_id="wins",
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "release_lease",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "typer",
+        SimpleNamespace(echo=lambda _text: None),
+    )
+    concurrent_attempt = _pending_attempt(attempt_id="attempt-racing")
+
+    def acquire_after_preflight(*_args: object, **_kwargs: object) -> tuple[str]:
+        append_send_attempt(issue_root / "receipts.jsonl", concurrent_attempt)
+        return ("lease",)
+
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "acquire_lease",
+        acquire_after_preflight,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="resolve the pending send attempt",
+    ):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda question: (
+                "1"
+                if "Type issue number" in question
+                else "yes"
+                if "Page access" in question or "Open draft" in question
+                else "failed"
+            ),
+            now=lambda: NOW,
+        )
+
+    pending = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+        and row.get("status") == "pending"
+    ]
+    assert [row["attempt_id"] for row in pending] == ["attempt-racing"]
+
+
 def test_send_handler_requires_fresh_matching_publish(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

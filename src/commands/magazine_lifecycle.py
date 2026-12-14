@@ -793,6 +793,11 @@ def send_command(
         current_records = lifecycle_records.load_issue(
             program_root, edition, issue
         )
+        if _pending_send(current_records.receipts) is not None:
+            raise ValueError(
+                "SEND NOT READY: resolve the pending send attempt "
+                "before starting another send"
+            )
         _verify_send_draft_inputs(
             draft, current_records, load_edition(program_root, edition)
         )
