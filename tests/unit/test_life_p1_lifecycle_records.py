@@ -1180,6 +1180,7 @@ def test_evaluate_closes_intent_after_failed_draft_observation() -> None:
 
     result = evaluate(records, (_item(),), _config(), NOW)
 
+    # C35: the failed save observation closes the bound intent.
     assert result.position["release"] == "draft_failed"
     assert not any("save intent is open" in blocker for blocker in result.blockers)
     assert result.next is not None
