@@ -22,9 +22,11 @@ function normalizedGuid(value) {
 }
 
 async function assertPreWriteGuards(plan, fetchImpl = globalThis.fetch) {
-  const expectedOrigin = new URL(plan.site).origin;
+  const expectedOrigin = String(plan.site)
+    .match(/^(https?:\/\/[^/?#]+)/i)?.[1];
   if (typeof window === "undefined"
-      || window.location.origin !== expectedOrigin) {
+      || !expectedOrigin
+      || window.location.origin.toLowerCase() !== expectedOrigin.toLowerCase()) {
     throw new Error("VERTEX RESULT: FAILED ORIGIN_MISMATCH");
   }
   if (Date.now() >= Date.parse(plan.expires_at)) {
@@ -140,12 +142,14 @@ async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
   };
   console.log(`VERTEX INTAKE STATUS RESULT: ${JSON.stringify(result)}`);
   if (typeof document !== "undefined") {
-    const blob = new Blob([JSON.stringify(result)], {type: "application/json"});
     const anchor = document.createElement("a");
-    anchor.href = URL.createObjectURL(blob);
+    anchor.href = (
+      `data:application/json;charset=utf-8,${encodeURIComponent(
+        JSON.stringify(result)
+      )}`
+    );
     anchor.download = `vertex-intake-${plan.intent_id}.json`;
     anchor.click();
-    URL.revokeObjectURL(anchor.href);
   }
   return result;
 }

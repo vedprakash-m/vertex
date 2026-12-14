@@ -47,16 +47,14 @@ const PLAN = __VERTEX_PLAN__;
     responses,
     new Date().toISOString()
   );
-  const blob = new Blob(
-    [JSON.stringify(summary, null, 2) + "\n"],
-    {type: "application/json"}
-  );
+  const text = JSON.stringify(summary, null, 2) + "\n";
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
+  link.href = (
+    `data:application/json;charset=utf-8,${encodeURIComponent(text)}`
+  );
   link.download = `vertex-read-${PLAN.read_id}.json`;
   document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(link.href);
   link.remove();
   console.log(
     `VERTEX RESULT: OK. Tell the agent: read ${PLAN.read_id} downloaded`

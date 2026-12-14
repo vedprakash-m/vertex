@@ -8,16 +8,12 @@ let latestState = null;
 let providerCode = "other";
 
 const downloadRecord = value => {
-  const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {
-    type: "application/json",
-  });
+  const text = JSON.stringify(value, null, 2) + "\n";
   const link = document.createElement("a");
-  const objectUrl = URL.createObjectURL(blob);
-  link.href = objectUrl;
+  link.href = `data:application/json;charset=utf-8,${encodeURIComponent(text)}`;
   link.download = `vertex-save-${INTENT.intent_id}.json`;
   document.body?.appendChild?.(link);
   link.click();
-  URL.revokeObjectURL(objectUrl);
   link.remove();
 };
 const sanitizeCode = value => (
@@ -123,8 +119,8 @@ const titleAreaFields = item => {
 
 (async () => {
   const site = PIN.site.replace(/\/+$/, "");
-  const siteUrl = new URL(site);
-  if (window.location.origin !== siteUrl.origin) {
+  const siteOrigin = String(site).match(/^(https?:\/\/[^/?#]+)/i)?.[1];
+  if (!siteOrigin || window.location.origin.toLowerCase() !== siteOrigin.toLowerCase()) {
     throw new Error("SharePoint target origin differs from the active tab.");
   }
   const normalizeGuid = value => String(value || "").replace(/[{}]/g, "").toLowerCase();

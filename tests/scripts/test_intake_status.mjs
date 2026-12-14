@@ -107,6 +107,7 @@ test("intake status writes only configured status columns and preserves 412", as
   );
   assert.match(template, /vertex-intake-\$\{plan\.intent_id\}\.json/);
   assert.doesNotMatch(template, /vertex-intake-status-result-/);
+  assert.doesNotMatch(template, /\bURL\b/);
 });
 
 test("intake status refuses origin, list, and expired scripts before writes", async () => {
