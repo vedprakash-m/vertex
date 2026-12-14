@@ -1209,8 +1209,17 @@ def record_save_observation(
     ):
         result = "mismatch"
     intent_version = str(intent.get("expected_version") or "")
+    checkout_version = observation.get("checkout_version")
     version = observation.get("version")
     if outcome == "saved":
+        if (
+            not isinstance(checkout_version, str)
+            or _page_version_tuple(checkout_version)
+            <= _page_version_tuple(intent_version)
+            or _page_version_tuple(checkout_version)[0]
+            != _page_version_tuple(intent_version)[0]
+        ):
+            raise ValueError("Save observation checkout version is invalid")
         version_changed = observation.get("version_changed")
         if (
             version_changed is not None
@@ -1221,9 +1230,14 @@ def record_save_observation(
             raise ValueError("Save observation reports no version change")
         if (
             not isinstance(version, str)
-            or _page_version_tuple(version) <= _page_version_tuple(intent_version)
+            or _page_version_tuple(version) <= _page_version_tuple(checkout_version)
+            or _page_version_tuple(version)[0]
+            != _page_version_tuple(checkout_version)[0]
         ):
             raise ValueError("Save observation version did not advance")
+    discarded = observation.get("discarded")
+    if discarded is not None and not isinstance(discarded, bool):
+        raise ValueError("Save observation discarded is invalid")
     login = intent.get("login")
     pinned_user_id = intent.get("pinned_user_id")
     layout_fingerprint = intent.get(
@@ -1282,6 +1296,8 @@ def record_save_observation(
         "download_sha256": hashlib.sha256(download_bytes).hexdigest(),
         "step": observation.get("step"),
         "provider_error_code": observation.get("provider_error_code"),
+        "checkout_version": checkout_version,
+        "discarded": discarded,
     }
     append_save_observation(receipts_path, record)
     return record

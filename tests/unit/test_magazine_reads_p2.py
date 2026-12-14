@@ -535,7 +535,8 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "provider_error_code": None,
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
-        "version": "7.1" if outcome == "saved" else "7.0",
+        "checkout_version": "7.1" if outcome == "saved" else None,
+        "version": "7.2" if outcome == "saved" else "7.0",
         "field_hashes": observed,
         "render_digest": "1" * 64,
     }
@@ -608,6 +609,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
         "step": "done",
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
+        "checkout_version": "0.4",
         "version": "0.5",
         "version_changed": True,
         "field_hashes": expected_hashes,
@@ -625,6 +627,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
 
     assert record["outcome"] == "match"
     assert record["version"] == "0.5"
+    assert record["checkout_version"] == "0.4"
     assert record["layout_fingerprint"] == pinned_layout
 
 
@@ -653,12 +656,13 @@ def test_failed_save_download_does_not_prevent_later_success(
         "pin_epoch": 1,
         "outcome": "failed",
         "step": "save",
+        "discarded": True,
         "observed_at": "2026-12-12T20:00:00Z",
         "version": "7.0",
         "field_hashes": hashes,
         "render_digest": "b" * 64,
     }
-    record_save_observation(
+    failed_record = record_save_observation(
         receipts_path=path,
         intent=intent,
         observation=failed,
@@ -666,12 +670,14 @@ def test_failed_save_download_does_not_prevent_later_success(
         expected_render_digest="b" * 64,
         expected_field_hashes=hashes,
     )
+    assert failed_record["discarded"] is True
     saved = {
         **failed,
         "outcome": "saved",
         "step": "done",
         "observed_at": "2026-12-12T20:01:00Z",
-        "version": "7.1",
+        "checkout_version": "7.1",
+        "version": "7.2",
     }
     final = record_save_observation(
         receipts_path=path,
