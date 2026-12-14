@@ -875,12 +875,14 @@ setTimeout(() => {
         ("checkout-user", "checkout-user", True),
         ("checkout-layout", "layout", True),
         ("checkout-field-hashes", "field-hashes", True),
-        ("checkout-equal", None, False),
+        ("checkout-equal", "version", True),
         ("checkout-bumped", None, False),
+        ("save-stale", None, False),
         ("save-no-change", "save", True),
         ("save-version-missing-feed", "save", True),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
+        ("discard-423", "save", True),
         ("discard-failure", "save", False),
     ],
 )
@@ -907,6 +909,7 @@ let version = "7.0";
 let sitePageVersion = "7.0";
 let layout = "{\"sections\":[]}";
 let description = "Description";
+let savedStateReads = 0;
 const response = body => ({
   ok: true,
   status: 200,
@@ -949,8 +952,14 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
+    if (sitePageVersion === "7.2") savedStateReads += 1;
     return response({
-      Version: sitePageVersion,
+      Version:
+        scenario === "save-stale" &&
+        sitePageVersion === "7.2" &&
+        savedStateReads === 1
+          ? "7.1"
+          : sitePageVersion,
       IsPageCheckedOutToCurrentUser:
         scenario === "checkout-user" && checkedOut ? false : checkedOut
     });
@@ -964,6 +973,15 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/discardpage")) {
+    if (scenario === "discard-423") {
+      return {
+        ok: false,
+        status: 423,
+        clone: () => ({
+          json: async () => ({error: {code: "notCheckedOut"}})
+        })
+      };
+    }
     if (scenario === "discard-failure") return failure("discard.failed");
     checkedOut = false;
     sitePageVersion = "7.0";
@@ -974,7 +992,11 @@ const fetch = async (url, options = {}) => {
     if (Object.hasOwn(savePayload, "LayoutWebpartsContent")) {
       return failure("layout.notSupported");
     }
-    if (scenario === "save-failure" || scenario === "discard-failure") {
+    if (
+      scenario === "save-failure" ||
+      scenario === "discard-423" ||
+      scenario === "discard-failure"
+    ) {
       checkoutFailed = true;
       return failure("save.failed");
     }
@@ -1013,13 +1035,14 @@ const sandbox = {
   fetch,
   console: {log() {}, warn() {}, error() {}},
   TextEncoder,
-  crypto
+  crypto,
+  setTimeout
 };
 process.on("unhandledRejection", () => {});
 vm.runInNewContext(source, sandbox, {filename: "save.js"});
 setTimeout(() => {
   process.stdout.write(JSON.stringify({writes, downloads, checkoutFailed, savePayload}));
-}, 300);
+}, 1500);
 """
     completed = subprocess.run(
         ["node", "-e", script, source, scenario, json.dumps(_pin())],
@@ -1063,6 +1086,124 @@ setTimeout(() => {
             assert observation["error_message"].startswith("unsafe alpha beta ")
 
 
+def test_save_observation_hashes_sitepage_layout_not_list_html() -> None:
+    list_layout = (
+        '<div data-sp-controldata="{&quot;webPartData&quot;:'
+        '{&quot;properties&quot;:{&quot;title&quot;:&quot;Example&quot;,'
+        '&quot;topicHeader&quot;:&quot;Synthetic topic&quot;}}}"></div>'
+    )
+    source = _save_source("account-a", pinned_layout=list_layout)
+    script = r"""
+const vm = require("vm");
+const source = process.argv[1];
+const pin = JSON.parse(process.argv[2]);
+const listLayout = process.argv[3];
+const sitePageLayout = '{"sections":[]}';
+const downloads = [];
+let checkedOut = false;
+let saved = false;
+const response = body => ({
+  ok: true,
+  status: 200,
+  json: async () => body
+});
+const fetch = async (url, options = {}) => {
+  if (url.endsWith("/_api/web?$select=Url,Id")) {
+    return response({Url: pin.site, Id: "site-id"});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
+    return response({Id: pin.list_id});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
+  if (url.includes("/currentuser")) {
+    return response({Id: 17, LoginName: "account-a", Email: "account-a"});
+  }
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.includes("/_api/sitepages/pages(42)?")) {
+    return response({
+      Version: saved ? "7.2" : checkedOut ? "7.1" : "7.0",
+      IsPageCheckedOutToCurrentUser: checkedOut,
+      LayoutWebpartsContent: sitePageLayout
+    });
+  }
+  if (url.endsWith("/checkoutpage")) {
+    checkedOut = true;
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    saved = true;
+    return response({});
+  }
+  if (url.includes("/versions?")) {
+    return response({value: [{
+      VersionLabel: saved ? "7.2" : checkedOut ? "7.1" : "7.0",
+      Created: "2026-12-12T00:00:00Z"
+    }]});
+  }
+  if (url.includes("/items(42)?")) {
+    return response({
+      Title: "Example",
+      Description: "Description",
+      FileRef: "/sites/demo/SitePages/Example.aspx",
+      FileLeafRef: "Example.aspx",
+      CanvasContent1: "[]",
+      LayoutWebpartsContent: listLayout,
+      OData__UIVersionString: "7.0",
+      CheckoutUser: null,
+      File: {Name: "Example.aspx", CheckOutType: 2}
+    });
+  }
+  throw new Error("unexpected URL " + url);
+};
+vm.runInNewContext(source, {
+  window: {
+    location: {
+      origin: "https://example.test",
+      pathname: "/sites/demo/SitePages/Example.aspx"
+    }
+  },
+  document: {
+    createElement: () => ({
+      click() {
+        const text = decodeURIComponent(this.href.slice(this.href.indexOf(",") + 1));
+        downloads.push(JSON.parse(text));
+      },
+      remove() {}
+    })
+  },
+  fetch,
+  console: {log() {}, warn() {}, error() {}},
+  TextEncoder,
+  crypto,
+  setTimeout
+}, {filename: "save.js"});
+setTimeout(() => process.stdout.write(JSON.stringify(downloads)), 300);
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            source,
+            json.dumps(_pin()),
+            list_layout,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    observation = json.loads(completed.stdout)[0]
+    assert observation["outcome"] == "saved"
+    assert observation["field_hashes"]["layout"] == hashlib.sha256(
+        b'{"sections":[]}'
+    ).hexdigest()
+    assert observation["layout_fingerprint"] == hashlib.sha256(
+        b'{"sections":[]}'
+    ).hexdigest()
+
+
 def _pin() -> dict[str, str]:
     return {
         "site": "https://example.test/sites/demo",
@@ -1072,7 +1213,12 @@ def _pin() -> dict[str, str]:
     }
 
 
-def _save_source(live_login: str, *, include_field_hashes: bool = False) -> str:
+def _save_source(
+    live_login: str,
+    *,
+    include_field_hashes: bool = False,
+    pinned_layout: str | None = None,
+) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
     payload = {
@@ -1084,7 +1230,7 @@ def _save_source(live_login: str, *, include_field_hashes: bool = False) -> str:
         "LayoutWebpartsContent": '{"sections":[]}',
     }
     layout_fingerprint = hashlib.sha256(
-        payload["LayoutWebpartsContent"].encode()
+        (pinned_layout or payload["LayoutWebpartsContent"]).encode()
     ).hexdigest()
     payload_fingerprint = hashlib.sha256(_canonical_json(payload)).hexdigest()
     intent = {
