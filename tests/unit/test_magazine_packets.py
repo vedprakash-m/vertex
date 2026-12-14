@@ -481,7 +481,7 @@ def _packet_email() -> dict[str, str]:
         "from_display_name": "Newsletter Operator",
         "from_email": "operator@example.test",
         "intro": "Review each item below.",
-        "instructions": "Reply with the displayed code and your verdict.",
+        "instructions": "Reply with the code and Yes, Edit <changes>, or No.",
         "closing": "Thank you.",
     }
 
