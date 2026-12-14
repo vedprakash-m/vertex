@@ -292,6 +292,13 @@ def test_load_issue_reads_schema_v3_qa_records_only_from_receipts(
         (
             "receipts.jsonl",
             {
+                **_draft(),
+                "checked_out": True,
+            },
+        ),
+        (
+            "receipts.jsonl",
+            {
                 "schema_version": "3.0",
                 "record_type": "ved_minutes",
                 "step": "send",
@@ -642,6 +649,7 @@ def test_load_issue_reads_withdrawn_release_and_page_summary(
         "published_at": "2026-12-12T09:00:00Z",
         "promoted_state": 2,
         "moderation": "approved",
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": {"id": "1", "login": "acme\\ved", "email": "ved@example.test"},
         "hashes": {"canvas": SHA},
@@ -815,6 +823,7 @@ def test_load_issue_accepts_each_read_summary_purpose(
                 "published_at": "2026-12-12T09:00:00Z",
                 "promoted_state": 2,
                 "moderation": "approved",
+                "checked_out": False,
                 "checkout_user_id": None,
                 "hashes": {"canvas": SHA},
             }
@@ -833,6 +842,72 @@ def test_load_issue_accepts_each_read_summary_purpose(
     (read_root / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
 
     assert load_issue(root, "wins", 1).reads == (summary,)
+
+
+def test_load_issue_accepts_legacy_v3_sitepage_state_without_checkout_fields(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "acme"
+    issue_root = (
+        root
+        / "magazine"
+        / "editions"
+        / "wins"
+        / "issues"
+        / "issue_001"
+    )
+    issue_root.mkdir(parents=True)
+    (issue_root / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "observation",
+                "kind": "draft",
+                "intent_id": "legacy-intent",
+                "pin_epoch": 1,
+                "observed_at": "2026-12-12T10:00:00Z",
+                "outcome": "match",
+                "version": "1.1",
+                "field_hashes": {"layout": SHA},
+                "projection_match": True,
+                "download_sha256": SHA,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    read_root = issue_root / "browser" / "read-legacy"
+    read_root.mkdir(parents=True)
+    summary = {
+        "schema_version": "3.0",
+        "read_id": "read-legacy",
+        "purpose": "check",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T10:01:00Z",
+        "runner": "agent",
+        "calls": [],
+        "page": {},
+        "version": "1.1",
+        "versions": ["1.1"],
+        "latest_published_version": "1.0",
+        "published_at": "2026-12-12T09:00:00Z",
+        "promoted_state": 2,
+        "moderation": "approved",
+        "checkout_user_id": None,
+        "signed_in": {
+            "id": "1",
+            "login": "acme\\ved",
+            "email": "ved@example.test",
+        },
+        "hashes": {"layout": SHA},
+        "summary_digest": SHA,
+    }
+    (read_root / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+    loaded = load_issue(root, "wins", 1)
+
+    assert loaded.receipts[0]["outcome"] == "match"
+    assert loaded.reads == (summary,)
 
 
 def test_evaluate_derives_content_reply_revision_and_page_epoch() -> None:
@@ -1935,6 +2010,7 @@ def test_load_issue_rejects_malformed_read_identity(
         "published_at": "2026-12-12T09:00:00Z",
         "promoted_state": 2,
         "moderation": "approved",
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": signed_in,
         "hashes": {"canvas": SHA},

@@ -126,6 +126,7 @@ def _approve_release_with_v3_receipts(
                     "projection_match": row["outcome"] == "match",
                     "download_sha256": row.get("render_digest")
                     or "0" * 64,
+                    "checked_out": False,
                 }
             )
         else:

@@ -187,6 +187,7 @@ def resolve_read_plan(
                 list_id,
                 "{item}",
                 pin_path=urlparse(page_url).path,
+                file_path=urlparse(page_url).path,
             )
             pin_epoch = (latest_pin[0] + 1) if latest_pin else 1
         else:
@@ -199,7 +200,12 @@ def resolve_read_plan(
             if not page_url:
                 page_url = _page_url_from_identity(page)
                 target["page_url"] = page_url
-            urls = _page_urls(site, list_id, item_id)
+            urls = _page_urls(
+                site,
+                list_id,
+                item_id,
+                file_path=urlparse(page_url).path,
+            )
             if request.purpose == "metrics":
                 anchor = (now.date() - timedelta(days=30)).isoformat()
                 today = now.date().isoformat()
@@ -606,22 +612,16 @@ def _page_read_record(
         **base,
         "page": dict(page),
         "version": summary.fields.get("version"),
+        "checked_out": summary.fields.get("checked_out"),
         "field_hashes": dict(hashes),
         "layout_fingerprint": str(hashes["layout"]),
         "signed_in": dict(signed_in),
         "result": "match",
         "reasons": [],
     }
-    checkout_id = summary.fields.get("checkout_user_id")
-    if checkout_id is not None:
+    if summary.fields.get("checked_out") is not False:
         record["result"] = "mismatch"
-        record["reasons"] = [
-            (
-                "checked out by another user"
-                if str(checkout_id) != str(signed_in.get("id") or "")
-                else "PAGE CHECKED OUT"
-            )
-        ]
+        record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
         expected_version = plan.target.get("expected_version")
         if (
@@ -641,13 +641,12 @@ def _page_read_record(
             reasons = cast(list[object], record["reasons"])
             reasons.append("field hashes changed")
     if summary.purpose == "publish":
-        latest = summary.fields.get("latest_published_version")
         version = summary.fields.get("version")
-        if version is None or version != latest or not str(version).endswith(".0"):
+        if not _is_published_major_version(version):
             record["result"] = "mismatch"
             prior_reasons = record["reasons"]
             reasons = list(prior_reasons) if isinstance(prior_reasons, list) else []
-            reasons.append("page is not the latest published version")
+            reasons.append("page is not a published major SitePage version")
             record["reasons"] = reasons
     return record
 
@@ -784,6 +783,16 @@ def _next_major_version(version: str) -> str:
     return f"{_page_version_tuple(version)[0] + 1}.0"
 
 
+def _is_published_major_version(version: object) -> bool:
+    if not isinstance(version, str):
+        return False
+    try:
+        parsed = _page_version_tuple(version)
+    except ValueError:
+        return False
+    return all(component == 0 for component in parsed[1:])
+
+
 def _page_version_tuple(version: str) -> tuple[int, int, int]:
     parts = version.split(".")
     if (
@@ -822,6 +831,7 @@ def _page_urls(
     item_id: str,
     *,
     pin_path: str | None = None,
+    file_path: str | None = None,
 ) -> tuple[tuple[str, str], ...]:
     fields = (
         "Title,BannerImageUrl,Description,FileRef,FileLeafRef,"
@@ -847,6 +857,11 @@ def _page_urls(
             f"{site}/_api/sitepages/pages({item_id})",
         ),
         ("item", item),
+        (
+            "file-state",
+            f"{site}/_api/web/GetFileByServerRelativeUrl("
+            f"'{quote(file_path or '', safe='/-_.~')}')?$select=CheckOutType",
+        ),
         (
             "versions",
             f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})/"
@@ -976,6 +991,7 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
             "published_at",
             "promoted_state",
             "moderation",
+            "checked_out",
             "checkout_user_id",
             "signed_in",
             "hashes",
@@ -1013,6 +1029,8 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
         ):
             raise ValueError("Page read summary signed_in is invalid")
         page = summary.fields["page"]
+        if not isinstance(summary.fields.get("checked_out"), bool):
+            raise ValueError("Page read summary checked_out must be boolean")
         if (
             not isinstance(page, Mapping)
             or not isinstance(page.get("item_id"), str)
@@ -1276,11 +1294,15 @@ def record_save_observation(
             raise ValueError("Save observation reports no version change")
         if (
             not isinstance(version, str)
+            or _page_version_tuple(version)
+            < _page_version_tuple(checkout_version)
             or _page_version_tuple(version) <= _page_version_tuple(intent_version)
             or _page_version_tuple(version)[0]
             != _page_version_tuple(intent_version)[0]
         ):
             raise ValueError("Save observation version did not advance")
+        if observation.get("checked_out") is not False:
+            raise ValueError("Save observation requires a checked-in SitePage")
     discarded = observation.get("discarded")
     if discarded is not None and not isinstance(discarded, bool):
         raise ValueError("Save observation discarded is invalid")
@@ -1348,6 +1370,7 @@ def record_save_observation(
         "step": observation.get("step"),
         "provider_error_code": observation.get("provider_error_code"),
         "checkout_version": checkout_version,
+        "checked_out": observation.get("checked_out"),
         "discarded": discarded,
         "error_message": error_message,
     }

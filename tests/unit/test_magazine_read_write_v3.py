@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["site-page", "item", "versions", "current-user"]),
+        ("check", ["site-page", "item", "file-state", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -162,6 +162,7 @@ const pairs = purpose === "metrics"
   : [
       ["site-page", "page-item-read"],
       ["item", "page-item-read"],
+      ["file-state", null],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
@@ -170,8 +171,11 @@ const responses = pairs.map(([key, fixture]) => {
     ? JSON.stringify({
         OData__UIVersionString: "2.2",
         LatestPublishedVersion: "2.0",
-        PublishedAt: "2026-12-12T18:00:00Z"
+      PublishedAt: "2026-12-12T18:00:00Z",
+      IsPageCheckedOutToCurrentUser: false
       })
+    : key === "file-state"
+      ? JSON.stringify({CheckOutType: 2})
     : read(fixture);
   return sandbox.VERTEX_READ_CORE.parseResponse(
     key,
@@ -211,6 +215,7 @@ process.stdout.write(JSON.stringify(summary));
     if purpose == "check":
         assert summary_payload["page"]["file_name"] == "synthetic-newsletter.aspx"
         assert summary_payload["version"] == "2.2"
+        assert summary_payload["checked_out"] is False
         assert summary_payload["latest_published_version"] == "2.0"
         assert summary_payload["signed_in"]["login"] == (
         "i:0#.f|membership|account_a"
@@ -402,6 +407,67 @@ process.stdout.write(JSON.stringify({
     }
 
 
+def test_read_core_refuses_non_boolean_sitepage_checkout_state() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-checkout-type",
+  purpose: "check",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [],
+  target: {
+    site,
+    list_id: "list",
+    item_id: "42",
+    file_name: "Example.aspx",
+    page_url: site + "/SitePages/Example.aspx"
+  }
+};
+const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+const responses = [
+  parse("site-page", site, JSON.stringify({
+    Version: "2.1",
+    IsPageCheckedOutToCurrentUser: "false"
+  })),
+  parse("item", site, JSON.stringify({FileLeafRef: "Example.aspx"})),
+  parse("file-state", site, JSON.stringify({CheckOutType: 2}))
+];
+const summary = sandbox.VERTEX_READ_CORE.summarize(
+  "check",
+  plan,
+  responses,
+  "2026-12-12T20:01:00Z"
+);
+process.stdout.write(JSON.stringify({checked_out: summary.checked_out}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"checked_out": None}
+
+
 def test_sharepoint_mock_rejects_unknown_save_fields() -> None:
     script = r"""
 import {pathToFileURL} from "node:url";
@@ -489,6 +555,53 @@ process.stdout.write(JSON.stringify({
         "status": 400,
         "code": "InvalidClientQueryException",
     }
+
+
+def test_sharepoint_mock_fetch_tracks_sitepage_checkout_and_save_state() -> None:
+    script = r"""
+import {pathToFileURL} from "node:url";
+const {SharePointMock} = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const mock = new SharePointMock(null);
+const endpoint = "https://acme.invalid/_api/sitepages/pages(42)";
+const read = async () => (await mock.fetch(endpoint + "?$select=Version,IsPageCheckedOutToCurrentUser,Title")).json();
+const before = await read();
+await mock.fetch(endpoint + "/checkoutpage", {method: "POST"});
+const checkedOut = await read();
+await mock.fetch(endpoint + "/savepageasdraft", {
+  method: "POST",
+  body: JSON.stringify({Title: "Saved"})
+});
+const saved = await read();
+process.stdout.write(JSON.stringify({before, checkedOut, saved}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(
+                Path(__file__).resolve().parents[1]
+                / "scripts"
+                / "sharepoint_mock.mjs"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    state = json.loads(completed.stdout)
+    assert state["before"]["Version"] == "1.0"
+    assert state["before"]["IsPageCheckedOutToCurrentUser"] is False
+    assert state["checkedOut"]["Version"] == "1.1"
+    assert state["checkedOut"]["IsPageCheckedOutToCurrentUser"] is True
+    assert state["saved"]["Version"] == "1.2"
+    assert state["saved"]["IsPageCheckedOutToCurrentUser"] is False
+    assert state["saved"]["Title"] == "Saved"
 
 
 def test_read_core_atom_and_json_responses_have_identical_normalized_bytes() -> None:
@@ -926,6 +1039,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) {
     return response({ID: pin.item_id});
   }
@@ -1025,13 +1139,18 @@ setTimeout(() => {
         ("checkout-version", "version", True),
         ("checkout-user", "checkout-user", False),
         ("checkout-layout", None, False),
+        ("checkout-other", "checkout", False),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", None, False),
         ("live-checkout-save", None, False),
         ("checkout-bumped", None, False),
         ("save-stale", None, False),
+        ("list-version-drift", None, False),
+        ("save-equal-checkout", None, False),
+        ("sitepage-minor", "version", False),
+        ("sitepage-missing", "version", False),
         ("save-no-change", "save", False),
-        ("save-version-missing-feed", "save", False),
+        ("save-version-missing-feed", None, False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
         ("discard-423", "save", True),
@@ -1060,8 +1179,9 @@ const downloads = [];
 let savePayload = null;
 let checkedOut = false;
 let checkoutFailed = false;
-let version = expectedVersion;
-let sitePageVersion = expectedVersion;
+let version = scenario === "list-version-drift" ? "7.9" : expectedVersion;
+let sitePageVersion =
+  scenario === "sitepage-minor" ? "7.1" : expectedVersion;
 let layout = "{\"sections\":[]}";
 let title = "Example";
 let banner = undefined;
@@ -1090,7 +1210,7 @@ const item = () => ({
   CanvasContent1: canvas,
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
-  CheckoutUser: null,
+  CheckoutUser: scenario === "checkout-other" ? {Id: 18, Title: "Other"} : null,
   ModerationStatus: 0,
   File: {Name: "Example.aspx", CheckOutType: 2}
 });
@@ -1103,6 +1223,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
   if (url.includes("/currentuser")) {
     return response({
@@ -1118,6 +1239,7 @@ const fetch = async (url, options = {}) => {
       throw new Error("site page layout was not selected");
     }
     if (saveRequested) savedStateReads += 1;
+    if (scenario === "sitepage-missing") return response({});
     return response({
       Version: sitePageVersion,
       IsPageCheckedOutToCurrentUser:
@@ -1137,6 +1259,7 @@ const fetch = async (url, options = {}) => {
     });
   }
   if (url.endsWith("/checkoutpage")) {
+    if (scenario === "checkout-other") return failure("checkout.failed");
     checkedOut = true;
     if (scenario === "checkout-version") sitePageVersion = "6.9";
     else if (
@@ -1188,7 +1311,10 @@ const fetch = async (url, options = {}) => {
     canvas = savePayload.CanvasContent1;
     topic = savePayload.TopicHeader;
     sitePageLayout = '{"sections":[]}';
-    if (scenario !== "save-no-change") {
+    if (
+      scenario !== "save-no-change" &&
+      scenario !== "save-equal-checkout"
+    ) {
       sitePageVersion = scenario === "live-checkout-save" ? "0.6" : "7.2";
     }
     checkedOut = false;
@@ -1260,12 +1386,18 @@ setTimeout(() => {
         if scenario == "live-checkout-save":
             assert observation["checkout_version"] == "0.5"
             assert observation["version"] == "0.6"
+        elif scenario == "save-equal-checkout":
+            assert observation["checkout_version"] == "7.1"
+            assert observation["version"] == "7.1"
         else:
             assert observation["checkout_version"] in {"7.0", "7.1"}
+        assert observation["checked_out"] is False
     else:
         assert observation["outcome"] == "failed"
         assert observation["step"] == expected_step
         assert observation["discarded"] is expected_discarded
+        if scenario == "sitepage-missing":
+            assert observation["version"] is None
     assert observation["render_digest"] == "a" * 64
     assert observation["page"]["item_id"] == "42"
     if scenario in {"save-failure", "discard-failure"}:
@@ -1314,6 +1446,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: checkedOut ? 0 : 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
   if (url.includes("/currentuser")) {
     return response({Id: 17, LoginName: "account-a", Email: "account-a"});

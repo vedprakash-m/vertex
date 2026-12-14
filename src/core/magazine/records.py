@@ -313,6 +313,7 @@ def append_issue_record(
     """Append one validated v3 issue record with immutable identity binding."""
     row = dict(payload)
     _validate_record(row, kind=kind, path=path, issue=issue)
+    _validate_new_matching_checkout(row)
     for existing in _jsonl(path, issue=issue, kind=kind):
         if tuple(existing.get(key) for key in identity) != tuple(
             row.get(key) for key in identity
@@ -335,6 +336,7 @@ def append_save_observation(
     """Append one validated save observation or return its exact duplicate."""
     row = dict(payload)
     _validate_record(row, kind="receipt", path=path, issue=1)
+    _validate_new_matching_checkout(row)
     existing = tuple(
         item
         for item in _jsonl(path, issue=1, kind="receipt")
@@ -469,6 +471,21 @@ def _wire_time(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _validate_new_matching_checkout(payload: Mapping[str, object]) -> None:
+    if payload.get("record_type") != "observation":
+        return
+    kind = payload.get("kind")
+    matching = (
+        kind == "draft"
+        and payload.get("outcome") in {"match", "mismatch"}
+    ) or (
+        kind in {"pin", "check", "publish"}
+        and payload.get("result") == "match"
+    )
+    if matching and payload.get("checked_out") is not False:
+        raise ValueError("Matching observation requires a checked-in SitePage.")
+
+
 def _load_releases(
     archive_root: Path,
     issue: int,
@@ -588,6 +605,14 @@ def _validate_record(
                     "outcome", "version", "field_hashes", "projection_match",
                     "download_sha256",
                 )
+                if (
+                    payload.get("outcome") in {"match", "mismatch"}
+                    and "checked_out" in payload
+                    and payload.get("checked_out") is not False
+                ):
+                    raise ValueError(
+                        "Saved draft observation must report checked_in."
+                    )
             elif observation_kind in {"pin", "check", "publish"}:
                 required = (
                     "kind", "read_id", "pin_epoch", "observed_at", "result",

@@ -470,6 +470,8 @@
     const listedItem = listedBody.d ?? listedBody;
     const sitePageBody = responseBody(responses, "site-page") || {};
     const sitePage = sitePageBody.d ?? sitePageBody;
+    const fileStateBody = responseBody(responses, "file-state") || {};
+    const fileState = fileStateBody.d ?? fileStateBody;
     const item = {
       ...listedItem,
       ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
@@ -513,14 +515,18 @@
       version: (
         sitePage.OData__UIVersionString ??
         sitePage.UIVersionString ??
-        sitePage.Version ??
-        item.OData__UIVersionString
+        sitePage.Version
       ) == null ? null : String(
         sitePage.OData__UIVersionString ??
         sitePage.UIVersionString ??
-        sitePage.Version ??
-        item.OData__UIVersionString
+        sitePage.Version
       ),
+      checked_out:
+        typeof sitePage.IsPageCheckedOutToCurrentUser !== "boolean"
+          || typeof fileState.CheckOutType !== "number"
+          ? null
+          : sitePage.IsPageCheckedOutToCurrentUser ||
+            fileState.CheckOutType !== 2,
       versions,
       latest_published_version:
         sitePage.LatestPublishedVersion ??

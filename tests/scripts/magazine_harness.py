@@ -949,6 +949,7 @@ def _seed_pinned_issue(
         fields={
             "page": page,
             "version": "1.0",
+            "checked_out": False,
             "hashes": hashes,
             "signed_in": {
                 "id": "seed-user",
@@ -1022,7 +1023,8 @@ def _seed_sent_issue(
         "observed_at": "2026-12-12T12:02:00Z",
         "outcome": "saved",
         "checkout_version": "1.1",
-        "version": "1.2",
+        "version": "1.1",
+        "checked_out": False,
         "version_changed": True,
         "render_digest": render_digest,
         "field_hashes": hashes,
@@ -1063,6 +1065,8 @@ def _seed_sent_issue(
         fields: dict[str, object] = {
             "page": page,
             "version": version,
+            "checked_out": False,
+            "checkout_user_id": None,
             "hashes": hashes,
             "signed_in": {
                 "id": "seed-user",
@@ -1518,6 +1522,7 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
             "published_at": "2026-12-12T12:06:00Z",
             "promoted_state": 0,
             "moderation": "approved",
+            "checked_out": False,
             "checkout_user_id": None,
             "signed_in": {
                 "id": "operator",
@@ -1703,6 +1708,7 @@ def _write_page_read_receipt(output: str) -> None:
         "published_at": observed_at.isoformat().replace("+00:00", "Z"),
         "promoted_state": 0,
         "moderation": 0,
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": {
             "id": "17",
@@ -1933,7 +1939,7 @@ def _simulate_save_script_handoff(
     if Path(expected_download).name != expected_download:
         raise AssertionError("save handoff download name is unsafe")
     checkout_version = _next_page_version(expected_version)
-    version = _next_page_version(checkout_version)
+    version = checkout_version
     issued_at_raw = str(intent.get("issued_at") or intent.get("created_at") or "")
     observed_at = datetime.now(timezone.utc)
     if issued_at_raw:
@@ -1953,6 +1959,7 @@ def _simulate_save_script_handoff(
         "page": {**pin, "item_id": str(pin.get("item_id", ""))},
         "checkout_version": checkout_version,
         "version": version,
+        "checked_out": False,
         "has_newer_draft": False,
         "publication": {
             "published_version": None,
@@ -1960,7 +1967,7 @@ def _simulate_save_script_handoff(
             "published_at": None,
             "approved": True,
         },
-        "checkout_user_id": str(intent.get("pinned_user_id", "")),
+        "checkout_user_id": None,
         "field_hashes": field_hashes,
         "payload_fingerprint": intent.get("payload_fingerprint"),
         "layout_fingerprint": field_hashes["layout"],

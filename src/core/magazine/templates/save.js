@@ -238,7 +238,7 @@ const titleAreaFields = item => {
   const listItemEndpoint =
     `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
   const readState = async () => {
-    const [item, sitePageResult, versionsResult] = await Promise.all([
+    const [item, sitePageResult, fileState, versionsResult] = await Promise.all([
       get(
         `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
@@ -249,6 +249,10 @@ const titleAreaFields = item => {
         `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser,Title,` +
         "TopicHeader,BannerImageUrl,Description,CanvasContent1," +
         "LayoutWebpartsContent"
+      ),
+      get(
+        `${site}/_api/web/GetFileByServerRelativeUrl(` +
+        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType`
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
@@ -275,6 +279,7 @@ const titleAreaFields = item => {
       item: contentItem,
       listItem: item,
       sitePage,
+      fileState,
       versions,
       latestPublished,
       newestVersion,
@@ -342,7 +347,8 @@ const titleAreaFields = item => {
 
   const before = await assertTarget(await readState());
   if (
-    before.sitePage.IsPageCheckedOutToCurrentUser
+    before.sitePage.IsPageCheckedOutToCurrentUser !== false
+      || before.fileState.CheckOutType !== 2
   ) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
@@ -383,9 +389,9 @@ const titleAreaFields = item => {
     method: "POST",
     headers: postHeaders
   }, [423]);
+  failureStep = "checkout";
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
   checkoutEstablished = true;
-  failureStep = "checkout";
 
   const checkedOut = await assertTarget(
     await pollState(state =>
@@ -445,9 +451,10 @@ const titleAreaFields = item => {
   const outcome = (
     after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
+    compareVersions(currentVersion, checkoutVersion) >= 0 &&
     currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
-    after.versions.some(row => String(row.VersionLabel) === currentVersion) &&
-    after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
+    after.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    after.fileState.CheckOutType === 2 &&
     JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
   )
     ? "match"
@@ -469,6 +476,7 @@ const titleAreaFields = item => {
     page: {...PIN, item_id: String(PIN.item_id)},
     checkout_version: checkoutVersion,
     version: currentVersion,
+    checked_out: after.sitePage.IsPageCheckedOutToCurrentUser,
     has_newer_draft: after.newestVersion
       ? compareVersions(after.newestVersion, currentVersion) > 0
       : false,
@@ -528,11 +536,7 @@ const titleAreaFields = item => {
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
-    version: latestVersion == null
-      ? item?.OData__UIVersionString == null
-        ? null
-        : String(item.OData__UIVersionString)
-      : String(latestVersion),
+    version: latestVersion == null ? null : String(latestVersion),
     checkout_user_id:
       latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
         ? INTENT.pinned_user_id ?? null
