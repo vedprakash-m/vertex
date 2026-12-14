@@ -84,6 +84,12 @@ from src.core.magazine.replies import (
     load_replies,
     load_reply_excerpts,
 )
+from src.core.magazine.send_draft import (
+    resolve_send_draft_path,
+    send_draft_relative_path,
+    verify_send_draft,
+    write_send_draft,
+)
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
 from src.core.people_directory_schema import load_people_directory
@@ -516,7 +522,12 @@ def send_flow(
     if audience is None:
         raise ValueError("Release audience is not configured.")
     receipts_path = issue_root / "receipts.jsonl"
-    snapshots = _snapshot((receipts_path, release.path / "manifest.json"))
+    edition_path = (
+        program_root / "magazine" / "editions" / edition_id / "edition.yaml"
+    )
+    snapshots = _snapshot(
+        (edition_path, receipts_path, release.path / "manifest.json")
+    )
     journal = load_receipts(receipts_path, include_intents=True)
     receipts = tuple(row for row in journal if isinstance(row, Receipt))
     state = readiness(
@@ -531,8 +542,23 @@ def send_flow(
             )
         raise ValueError("Send is not ready: " + details)
     publish = _require_fresh_publish(receipts, release, manifest)
+    draft = write_send_draft(
+        issue_root,
+        release.path,
+        edition_title=edition.page.title,
+        issue=issue,
+        recipient=audience.distribution_list,
+        generated_at=datetime.now(timezone.utc),
+    )
+    resolved_draft = resolve_send_draft_path(
+        issue_root,
+        send_draft_relative_path(issue),
+        issue=issue,
+    )
+    if draft.path.resolve() != resolved_draft:
+        raise ValueError("Send draft resolved outside the issue root.")
     _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-    _confirm_audience(prompt, audience)
+    _confirm_audience(prompt, audience, draft_path=draft.path)
     outcome = str(
         prompt("Send now. Then type outcome: sent, failed, or unknown")
     ).strip()
@@ -557,6 +583,8 @@ def send_flow(
         current_publish = latest_receipt(load_receipts(receipts_path), "publish")
         if current_publish != publish:
             raise ValueError("Publish check changed during the send flow.")
+        if outcome == "sent":
+            verify_send_draft(draft)
         receipt = record_sent(
             receipts_path,
             outcome,
@@ -575,6 +603,7 @@ def send_flow(
             "archive_digest": release.archive_digest,
             "publish_observation_id": publish.observation_id,
             "audience_id": audience.id,
+            "draft_path": send_draft_relative_path(issue),
             "instruction": "send now",
         }
     finally:
@@ -1135,6 +1164,8 @@ def _require_fresh_publish(
 def _confirm_audience(
     prompt: Callable[[str], str],
     audience: Any,
+    *,
+    draft_path: Path | None = None,
 ) -> None:
     _require_exact(
         prompt,
@@ -1142,11 +1173,13 @@ def _confirm_audience(
         f"({audience.description})? Type yes",
         "yes",
     )
-    _require_exact(
-        prompt,
-        f"Recipient list matches {audience.distribution_list}? Type yes",
-        "yes",
+    recipient_question = (
+        f"Open draft {draft_path}. To is exactly "
+        f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes"
+        if draft_path is not None
+        else f"Recipient list matches {audience.distribution_list}? Type yes"
     )
+    _require_exact(prompt, recipient_question, "yes")
 
 
 def _confirm_reader_visible_audience(

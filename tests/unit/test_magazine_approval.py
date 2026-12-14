@@ -4,6 +4,8 @@ import json
 import shutil
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -1404,12 +1406,65 @@ def test_send_flow_requires_tty_and_latest_publish_match(
     )
 
     assert result["result"] == "sent"
+    assert result["draft_path"] == "send/issue_001.eml"
     send = latest_receipt(
         load_receipts(_issue_root(program_root) / "receipts.jsonl"),
         "send",
     )
     assert send is not None
     assert send.active_minutes == 4
+    draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
+    message = BytesParser(policy=policy.default).parsebytes(
+        draft_path.read_bytes()
+    )
+    assert str(message["To"]) == "example-audience"
+    assert message["Cc"] is None
+    assert message["Bcc"] is None
+    assert message["X-Unsent"] == "1"
+
+
+@pytest.mark.parametrize("outcome", ("failed", "unknown"))
+@pytest.mark.parametrize("draft_damage", ("damaged", "missing"))
+def test_send_flow_failed_or_unknown_allows_damaged_or_missing_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+    draft_damage: str,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    artifacts, release_result = _released(program_root, monkeypatch)
+    _publish(program_root, artifacts, release_result)
+    answers = iter(("1", "yes", "yes", outcome, "4"))
+    damaged = False
+
+    def prompt(question: str) -> str:
+        nonlocal damaged
+        answer = next(answers)
+        if "Active minutes" in question and not damaged:
+            damaged = True
+            draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
+            if draft_damage == "missing":
+                draft_path.unlink()
+            else:
+                draft_path.write_bytes(b"damaged")
+        return answer
+
+    result = approval.send_flow(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=prompt,
+    )
+
+    assert result["result"] == outcome
+    send = latest_receipt(
+        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
+        "send",
+    )
+    assert send is not None
+    assert send.result == outcome
 
 
 def test_send_flow_rejects_newer_draft_after_publish(
