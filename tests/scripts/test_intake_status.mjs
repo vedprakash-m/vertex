@@ -46,13 +46,19 @@ test("intake status writes only configured status columns and preserves 412", as
     ],
   });
   globalThis.window = {location: {origin: "https://example.invalid"}};
-  globalThis._spPageContextInfo = {
-    pageListId: "{11111111-1111-1111-1111-111111111111}",
-  };
   const requests = [];
   const readbacks = [];
   const updates = new Map();
   const result = await program.runPlan(undefined, async (url, request) => {
+    if (url.endsWith("/_api/web?$select=Url,Id")) {
+      return {status: 200, json: async () => ({d: {Url: "https://example.invalid"}})};
+    }
+    if (url.includes("/lists(guid'") && url.endsWith(")?$select=Id")) {
+      return {
+        status: 200,
+        json: async () => ({d: {Id: "11111111-1111-1111-1111-111111111111"}}),
+      };
+    }
     if (url.includes("/currentuser?")) {
       return {
         status: 200,
@@ -103,7 +109,7 @@ test("intake status writes only configured status columns and preserves 412", as
   assert.doesNotMatch(template, /vertex-intake-status-result-/);
 });
 
-test("intake status refuses origin, list, and expired scripts before writes", () => {
+test("intake status refuses origin, list, and expired scripts before writes", async () => {
   const plan = {
     site: "https://example.invalid",
     list_id: "11111111-1111-1111-1111-111111111111",
@@ -111,23 +117,34 @@ test("intake status refuses origin, list, and expired scripts before writes", ()
   };
   const program = loadProgram(plan);
   globalThis.window = {location: {origin: "https://wrong.invalid"}};
-  globalThis._spPageContextInfo = {pageListId: plan.list_id};
-  assert.throws(
-    () => program.assertPreWriteGuards(plan),
+  const fetchContext = async (url) => {
+    if (url.endsWith("/_api/web?$select=Url,Id")) {
+      return {status: 200, json: async () => ({d: {Url: plan.site}})};
+    }
+    return {status: 200, json: async () => ({d: {Id: plan.list_id}})};
+  };
+  await assert.rejects(
+    () => program.assertPreWriteGuards(plan, fetchContext),
     /ORIGIN_MISMATCH/,
   );
   globalThis.window = {location: {origin: "https://example.invalid"}};
-  globalThis._spPageContextInfo = {pageListId: "22222222-2222-2222-2222-222222222222"};
-  assert.throws(
-    () => program.assertPreWriteGuards(plan),
+  await assert.rejects(
+    () => program.assertPreWriteGuards(plan, async (url) => {
+      if (url.endsWith("/_api/web?$select=Url,Id")) {
+        return {status: 200, json: async () => ({d: {Url: plan.site}})};
+      }
+      return {
+        status: 200,
+        json: async () => ({d: {Id: "22222222-2222-2222-2222-222222222222"}}),
+      };
+    }),
     /LIST_MISMATCH/,
   );
-  globalThis._spPageContextInfo = {pageListId: plan.list_id};
-  assert.throws(
+  await assert.rejects(
     () => program.assertPreWriteGuards({
       ...plan,
       expires_at: "2000-01-01T00:00:00Z",
-    }),
+    }, fetchContext),
     /EXPIRED/,
   );
 });
