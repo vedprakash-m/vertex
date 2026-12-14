@@ -458,6 +458,16 @@ def _process_magazine_retention(
             "send_or_creation",
         ),
         (
+            "magazine/editions/<edition>/issues/<issue>/send/*.eml",
+            RetentionClass.NINETY_DAYS,
+            lambda issue_root: tuple(
+                path
+                for path in (issue_root / "send").glob("*.eml")
+                if path.is_file()
+            ),
+            "send_or_creation",
+        ),
+        (
             "magazine/editions/<edition>/issues/<issue>/scripts/*.js",
             RetentionClass.NINETY_DAYS,
             lambda issue_root: tuple(

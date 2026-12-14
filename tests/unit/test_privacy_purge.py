@@ -130,10 +130,11 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         / "issue_001"
     )
     packet = issue / "packets" / "person_a.eml"
+    send_draft = issue / "send" / "issue_001.eml"
     download = issue / "browser" / "downloads" / "save.json"
     summary = issue / "browser" / "read-1" / "summary.json"
     excerpt = issue / "reply_excerpts.jsonl"
-    for path in (packet, download, summary, excerpt):
+    for path in (packet, send_draft, download, summary, excerpt):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"content")
     (issue / "receipts.jsonl").write_text(
@@ -165,8 +166,11 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         ),
     )
 
-    assert all(path.exists() for path in (packet, download, summary, excerpt))
-    assert dry_run.total_rows_purged == 4
+    assert all(
+        path.exists()
+        for path in (packet, send_draft, download, summary, excerpt)
+    )
+    assert dry_run.total_rows_purged == 5
 
     applied = run_purge(
         "acme",
@@ -180,8 +184,11 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         ),
     )
 
-    assert applied.total_rows_purged == 4
-    assert all(not path.exists() for path in (packet, download, summary, excerpt))
+    assert applied.total_rows_purged == 5
+    assert all(
+        not path.exists()
+        for path in (packet, send_draft, download, summary, excerpt)
+    )
 
 
 def test_magazine_unsent_files_use_creation_age(
@@ -201,8 +208,11 @@ def test_magazine_unsent_files_use_creation_age(
         / "packets"
         / "person_a.eml"
     )
+    send_draft = packet.parents[1] / "send" / "issue_001.eml"
     packet.parent.mkdir(parents=True, exist_ok=True)
     packet.write_bytes(b"content")
+    send_draft.parent.mkdir(parents=True, exist_ok=True)
+    send_draft.write_bytes(b"content")
     monkeypatch.setattr(
         privacy_purge,
         "_file_birth_time",
@@ -222,6 +232,7 @@ def test_magazine_unsent_files_use_creation_age(
     )
 
     assert packet.exists()
+    assert send_draft.exists()
     assert report.total_rows_purged == 0
 
 
