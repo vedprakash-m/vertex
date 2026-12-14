@@ -306,6 +306,32 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
         "analytics-daily",
         "analytics-window-7",
     ]
+    with (issue / "receipts.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "observation",
+                    "read_id": "read-draft",
+                    "kind": "draft",
+                    "intent_id": "intent-draft",
+                    "pin_epoch": 4,
+                    "observed_at": "2026-12-12T21:01:00Z",
+                    "outcome": "match",
+                    "result": "match",
+                    "version": "7.2",
+                    "field_hashes": {},
+                    "projection_match": True,
+                    "download_sha256": "0" * 64,
+                }
+            ) + "\n"
+        )
+    publish = resolve_read_plan(
+        replace(request, purpose="publish"),
+        programs_root=programs,
+        now=NOW,
+    )
+    assert publish.target["expected_version"] == "8.0"
 
 
 def test_write_program_refuses_escape_and_missing_template_markers(
@@ -1422,6 +1448,20 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     assert "checked out by another user" in first["reasons"]
     assert "no verified draft reference" in first["reasons"]
+    checked_out_to_current_user = replace(
+        summary,
+        fields={
+            **summary.fields,
+            "checkout_user_id": str(summary.fields["signed_in"]["id"]),  # type: ignore[index]
+        },
+    )
+    checked = reads._page_read_record(
+        plan,
+        checked_out_to_current_user,
+        {},
+        (),
+    )
+    assert checked["reasons"][0] == "PAGE CHECKED OUT"
     record_path.write_text(
         json.dumps(
             {

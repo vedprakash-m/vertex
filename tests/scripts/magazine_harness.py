@@ -1554,12 +1554,14 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
                 "layout",
             )
         }
-        summary["version"] = "1.1"
-        summary["versions"] = ["1.0", "1.1"]
+        expected_version = plan.target.get("expected_version")
+        summary["version"] = (
+            str(expected_version) if isinstance(expected_version, str) else "1.1"
+        )
+        summary["versions"] = ["1.0", summary["version"]]
         if summary.get("purpose") == "publish":
-            summary["version"] = "2.0"
-            summary["versions"] = ["1.0", "1.1", "2.0"]
-            summary["latest_published_version"] = "2.0"
+            summary["versions"] = ["1.0", "1.1", str(summary["version"])]
+            summary["latest_published_version"] = str(summary["version"])
             summary["published_at"] = summary["observed_at"]
         summary.pop("summary_digest", None)
         summary["summary_digest"] = hashlib.sha256(
@@ -1670,7 +1672,11 @@ def _write_page_read_receipt(output: str) -> None:
     )
     version = {
         "pin": "1.0",
-        "check": "2.0",
+        "check": (
+            str(plan.target["expected_version"])
+            if isinstance(plan.target.get("expected_version"), str)
+            else "2.0"
+        ),
         "publish": (
             _next_major_version(str(publish_binding["page_version"]))
             if isinstance(publish_binding, Mapping)

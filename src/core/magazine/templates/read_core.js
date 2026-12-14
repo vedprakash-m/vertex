@@ -437,15 +437,18 @@
       topic: properties?.topicHeader ?? ""
     };
   };
-  const fieldHashes = item => {
-    const titleArea = titleAreaFields(item);
+  const fieldHashes = (item, sitePage) => {
+    const effectiveItem = sitePage?.LayoutWebpartsContent == null
+      ? item
+      : {...item, LayoutWebpartsContent: sitePage.LayoutWebpartsContent};
+    const titleArea = titleAreaFields(effectiveItem);
     const values = {
       title: titleArea.title,
       topic: titleArea.topic,
       banner: item?.BannerImageUrl,
       description: item?.Description,
       canvas: item?.CanvasContent1,
-      layout: item?.LayoutWebpartsContent
+      layout: effectiveItem?.LayoutWebpartsContent
     };
     return Object.fromEntries(
       Object.entries(values).map(([key, value]) => [
@@ -464,6 +467,8 @@
   );
   const pageSummary = (plan, responses) => {
     const item = responseBody(responses, "item") || {};
+    const sitePageBody = responseBody(responses, "site-page") || {};
+    const sitePage = sitePageBody.d || sitePageBody;
     const versionsBody = responseBody(responses, "versions") || {};
     const currentUser = responseBody(responses, "current-user") || {};
     const versions = (versionsBody.value || [])
@@ -496,23 +501,25 @@
     };
     return {
       page,
-      version: item.OData__UIVersionString == null
-        ? null
-        : String(item.OData__UIVersionString),
+      version: sitePage.Version == null
+        ? item.OData__UIVersionString == null
+          ? null
+          : String(item.OData__UIVersionString)
+        : String(sitePage.Version),
       versions,
       latest_published_version: latestPublished?.version ?? null,
       published_at: latestPublished?.created ?? null,
       promoted_state: item.PromotedState ?? null,
       moderation: item.ModerationStatus ?? null,
-      checkout_user_id: item.CheckoutUser?.Id == null
-        ? null
-        : String(item.CheckoutUser.Id),
+      checkout_user_id: sitePage.IsPageCheckedOutToCurrentUser === true
+        ? String(currentUser.Id ?? "")
+        : null,
       signed_in: {
         id: String(currentUser.Id ?? ""),
         login: String(currentUser.LoginName ?? ""),
         email: String(currentUser.Email ?? "")
       },
-      hashes: fieldHashes(item)
+      hashes: fieldHashes(item, sitePage)
     };
   };
   const compareVersions = (left, right) => {

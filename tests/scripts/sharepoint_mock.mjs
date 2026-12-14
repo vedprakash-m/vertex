@@ -81,6 +81,13 @@ export class SharePointMock {
     if (target.includes("/versions?")) {
       return this.fixture("page-versions.json") || {value: []};
     }
+    if (target.includes("/_api/sitepages/pages(")) {
+      return this.fixture("site-page-read.json") || {
+        Version: this.capture.page.version,
+        IsPageCheckedOutToCurrentUser: false,
+        LayoutWebpartsContent: "{}"
+      };
+    }
     if (target.includes("/currentuser")) {
       return this.currentUser();
     }
@@ -194,6 +201,12 @@ export class SharePointMock {
 
       this.itemFields.set("saved", fields);
       body = fields;
+    } else if (path.includes("/_api/sitepages/pages(")) {
+      body = this.fixture("site-page-read.json") || {
+        Version: this.capture.page.version,
+        IsPageCheckedOutToCurrentUser: false,
+        LayoutWebpartsContent: "{}"
+      };
     } else if (path.includes("/versions?")) {
       body = this.fixture("page-versions.json") || { value: [] };
     } else if (path.includes("/analytics/allTime")) {

@@ -225,6 +225,14 @@ def resolve_read_plan(
                         f"endDateTime='{today}',interval='week')",
                     ),
                 )
+            if request.purpose in {"check", "publish"}:
+                draft_version = _latest_draft_version(loaded.receipts)
+                if draft_version is not None:
+                    target["expected_version"] = (
+                        _next_major_version(draft_version)
+                        if request.purpose == "publish"
+                        else draft_version
+                    )
         configured_runner = sharepoint.get("page_read_runner", "console")
         if configured_runner not in {"agent", "console"}:
             raise ValueError("sharepoint.page_read_runner must be agent or console")
@@ -605,13 +613,24 @@ def _page_read_record(
         "reasons": [],
     }
     checkout_id = summary.fields.get("checkout_user_id")
-    if (
-        checkout_id is not None
-        and str(checkout_id) != str(signed_in.get("id") or "")
-    ):
+    if checkout_id is not None:
         record["result"] = "mismatch"
-        record["reasons"] = ["checked out by another user"]
+        record["reasons"] = [
+            (
+                "checked out by another user"
+                if str(checkout_id) != str(signed_in.get("id") or "")
+                else "PAGE CHECKED OUT"
+            )
+        ]
     if summary.purpose in {"check", "publish"}:
+        expected_version = plan.target.get("expected_version")
+        if (
+            isinstance(expected_version, str)
+            and summary.fields.get("version") != expected_version
+        ):
+            record["result"] = "mismatch"
+            reasons = cast(list[object], record["reasons"])
+            reasons.append("expected page version is not current")
         reference = _latest_reference_hashes(receipts)
         if reference is None:
             record["result"] = "mismatch"
@@ -825,6 +844,12 @@ def _page_urls(
     rows.extend((
         ("item", item),
         (
+            "site-page",
+            f"{site}/_api/sitepages/pages({item_id})"
+            "?$select=Version,IsPageCheckedOutToCurrentUser,"
+            "LayoutWebpartsContent",
+        ),
+        (
             "versions",
             f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})/"
             "versions?$select=VersionLabel,Created",
@@ -835,6 +860,24 @@ def _page_urls(
         ),
     ))
     return tuple(rows)
+
+
+def _latest_draft_version(
+    receipts: Path | tuple[Mapping[str, object], ...],
+) -> str | None:
+    if isinstance(receipts, Path):
+        receipts = load_issue_records(receipts, issue=1, kind="receipt")
+    for row in reversed(receipts):
+        version = row.get("version")
+        if (
+            row.get("record_type") == "observation"
+            and row.get("kind") == "draft"
+            and row.get("outcome", row.get("result")) == "match"
+            and isinstance(version, str)
+            and version
+        ):
+            return version
+    return None
 
 
 def _latest_pin(

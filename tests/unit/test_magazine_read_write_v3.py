@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["item", "versions", "current-user"]),
+        ("check", ["item", "site-page", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -161,6 +161,7 @@ const pairs = purpose === "metrics"
     ]
   : [
       ["item", "page-item-read"],
+      ["site-page", "site-page-read"],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
@@ -520,6 +521,7 @@ const normalize = extension => {
   const parse = sandbox.VERTEX_READ_CORE.parseResponse;
   const responses = [
     ["item", "page-item-read"],
+    ["site-page", "site-page-read"],
     ["versions", "page-versions"],
     ["current-user", "current-user"]
   ].map(([key, fixture]) =>
@@ -646,6 +648,130 @@ result.then(summary => process.stdout.write(JSON.stringify(summary)))
     assert summary["hashes"]["topic"] == hashlib.sha256(
         b"Synthetic topic"
     ).hexdigest()
+
+
+def test_publish_guest_polls_sitepage_until_major_version_is_checked_in() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const fixtures = process.argv[3] + "/";
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-publish",
+  purpose: "publish",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [
+    {url_key: "item", url: site + "/_api/item"},
+    {url_key: "site-page", url: site + "/_api/site-page"},
+    {url_key: "versions", url: site + "/_api/versions"},
+    {url_key: "current-user", url: site + "/_api/current-user"}
+  ],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx",
+    expected_version: "8.0"
+  }
+};
+let sitePageReads = 0;
+const delays = [];
+const tab = {
+  goto: async url => url,
+  locator: name => ({
+    innerText: async () => {
+      if (name && String(name) !== "pre") throw new Error("unexpected locator");
+      if (!name) throw new Error("locator is missing");
+      if (String(arguments[0]).includes("site-page")) {
+        throw new Error("unexpected");
+      }
+      if (sitePageReads >= 0 && this.url?.includes("/site-page")) {
+        throw new Error("unexpected");
+      }
+      return "";
+    }
+  })
+};
+let currentUrl = "";
+tab.goto = async url => {
+  currentUrl = String(url);
+  return currentUrl;
+};
+tab.locator = () => ({
+  innerText: async () => {
+    if (currentUrl.includes("/site-page")) {
+      sitePageReads += 1;
+      const states = [
+        {Version: "7.2", IsPageCheckedOutToCurrentUser: false},
+        {Version: "8.0", IsPageCheckedOutToCurrentUser: true},
+        {Version: "8.0", IsPageCheckedOutToCurrentUser: false}
+      ];
+      return JSON.stringify(states[sitePageReads - 1] || states.at(-1));
+    }
+    if (currentUrl.includes("/versions")) {
+      return JSON.stringify({
+        value: [
+          {VersionLabel: "7.2", Created: "2026-12-12T19:59:00Z"},
+          {VersionLabel: "8.0", Created: "2026-12-12T20:01:00Z"}
+        ]
+      });
+    }
+    const name = currentUrl.includes("/versions")
+      ? "page-versions.json"
+      : currentUrl.includes("/current-user")
+        ? "current-user.json"
+        : "page-item-read.json";
+    return fs.readFileSync(fixtures + name, "utf8");
+  }
+});
+const source = fs.readFileSync(process.argv[2], "utf8")
+  .replace("__VERTEX_READ_CORE__", fs.readFileSync(process.argv[1], "utf8"))
+  .replace("__VERTEX_PLAN__", JSON.stringify(plan));
+const result = vm.runInNewContext(
+  "(async function() {" + source + "\n})()",
+  {
+    tab,
+    setTimeout: (callback, delay) => {
+      delays.push(delay);
+      callback();
+    }
+  }
+);
+result.then(summary => process.stdout.write(JSON.stringify({
+  summary,
+  sitePageReads,
+  delays
+}))).catch(error => {
+  process.stderr.write(String(error));
+  process.exitCode = 1;
+});
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(TEMPLATE_ROOT / "read_guest.js"),
+            str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["sitePageReads"] == 3
+    assert result["delays"] == [250, 250]
+    assert result["summary"]["version"] == "8.0"
+    assert result["summary"]["latest_published_version"] == "8.0"
+    assert result["summary"]["checkout_user_id"] is None
 
 
 def test_guest_wrapper_retries_transient_sharepoint_analytics() -> None:

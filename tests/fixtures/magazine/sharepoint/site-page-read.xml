@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<entry xmlns:d="urn:synthetic:d" xmlns:m="urn:synthetic:m">
+  <content type="application/xml">
+    <m:properties>
+      <d:Version>2.1</d:Version>
+      <d:IsPageCheckedOutToCurrentUser m:type="Edm.Boolean">false</d:IsPageCheckedOutToCurrentUser>
+      <d:LayoutWebpartsContent>[{"id":"synthetic-title","webPartData":{"properties":{"title":"Synthetic Newsletter","topicHeader":"Synthetic topic","showTopicHeader":true,"imageSource":"https://acme.invalid/banner.png"}}}]</d:LayoutWebpartsContent>
+    </m:properties>
+  </content>
+</entry>

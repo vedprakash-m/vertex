@@ -101,6 +101,7 @@ def test_pin_plan_uses_console_default_and_writes_only_contained_program_files(
     assert [key for key, _url in plan.urls] == [
         "pin-resolve",
         "item",
+        "site-page",
         "versions",
         "current-user",
     ]
