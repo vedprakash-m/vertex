@@ -17,6 +17,7 @@ from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import read_jsonl_records
 from src.core.magazine import lifecycle
 from src.core.magazine import records as lifecycle_records
+from src.core.magazine.archive import load_release, verify_release
 from src.core.magazine.cards import (
     publish_card,
     render_card,
@@ -724,17 +725,20 @@ def send_command(
     )
     if audience is None:
         raise ValueError("SEND NOT READY: release audience is not configured")
-    release_root = (
-        program_root
-        / "magazine"
-        / "archive"
-        / edition
-        / f"issue_{issue:03d}"
-        / f"arev_{_positive_int(latest.get('arev'))}"
+    arev = _positive_int(latest.get("arev"))
+    revision = load_release(
+        program_root,
+        edition,
+        issue,
+        arev,
     )
+    if revision is None or not verify_release(revision):
+        raise ValueError(
+            "SEND NOT READY: archive revision is missing or corrupt"
+        )
     draft = write_send_draft(
         receipts_path.parent,
-        release_root,
+        revision.path,
         edition_title=edition,
         issue=issue,
         recipient=audience.distribution_list,

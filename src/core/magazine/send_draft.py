@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
-from html import escape
 from pathlib import Path
 
 from src.core.eml_writer import build_eml_bytes, write_eml_atomic
@@ -32,20 +31,12 @@ def write_send_draft(
     if generated_at.tzinfo is None:
         raise ValueError("Send draft time must include a timezone.")
     preview_path = release_root / "preview.html"
-    issue_preview_path = issue_root / "render" / "preview.html"
-    html_body = (
-        preview_path.read_text(encoding="utf-8")
-        if preview_path.is_file()
-        else (
-            issue_preview_path.read_text(encoding="utf-8")
-            if issue_preview_path.is_file()
-            else (
-                "<html><body><p>"
-                f"{escape(edition_title)} issue {issue:03d}"
-                "</p></body></html>\n"
-            )
-        )
-    )
+    try:
+        html_body = preview_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(
+            "Archived release preview is missing or unreadable."
+        ) from exc
     subject = f"{edition_title} issue {issue:03d}"
     eml_bytes = build_eml_bytes(
         to=(recipient,),

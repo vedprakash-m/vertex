@@ -2245,21 +2245,29 @@ def _write_release(
         / f"arev_{arev}"
     )
     archive.mkdir(parents=True)
-    (archive / "manifest.json").write_text(
+    preview = "<html><body>Release preview</body></html>\n".encode()
+    (archive / "preview.html").write_bytes(preview)
+    manifest: dict[str, object] = {
+        "schema_version": "3.0",
+        "binding": {
+            "pin_epoch": pin_epoch,
+            "audience_id": "readers",
+        },
+        "files": {
+            "preview.html": hashlib.sha256(preview).hexdigest(),
+        },
+    }
+    manifest["archive_digest"] = hashlib.sha256(
         json.dumps(
-            {
-                "schema_version": "3.0",
-                "archive_digest": SHA,
-                "binding": {
-                    "pin_epoch": pin_epoch,
-                    "audience_id": "readers",
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    (archive / "preview.html").write_text(
-        "<html><body>Release preview</body></html>\n",
+            manifest,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        + b"\n"
+    ).hexdigest()
+    (archive / "manifest.json").write_text(
+        json.dumps(manifest),
         encoding="utf-8",
     )
     return archive
@@ -2289,6 +2297,63 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ][-1]["status"] == "sent"
+
+
+@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+def test_send_handler_refuses_unverified_archive_preview_without_eml(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    if damage == "missing":
+        (archive / "preview.html").unlink()
+    else:
+        (archive / "preview.html").write_text(
+            "<html><body>Changed preview</body></html>\n",
+            encoding="utf-8",
+        )
+    (issue_root / "render").mkdir()
+    (issue_root / "render" / "preview.html").write_text(
+        "<html><body>Mutable issue preview</body></html>\n",
+        encoding="utf-8",
+    )
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    draft_path = issue_root / "send" / "issue_001.eml"
+
+    with pytest.raises(ValueError, match="verified release|archive revision"):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: (_ for _ in ()).throw(
+                AssertionError("prompted before archive verification")
+            ),
+            now=lambda: NOW,
+        )
+
+    assert not draft_path.exists()
 
 
 def test_send_handler_refuses_unknown_pending_outcome(
@@ -4028,7 +4093,8 @@ def test_send_handler_detects_input_changes_and_unknown_fresh_outcome(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _handler_config(monkeypatch)
-    programs_root, _ = _handler_root(tmp_path)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
     loaded = IssueRecords(
         releases=(_release(binding={"pin_epoch": 1, "audience_id": "readers"}),),
         receipts=(
