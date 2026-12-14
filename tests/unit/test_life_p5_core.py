@@ -70,7 +70,7 @@ def _make_setup_valid(
     payload["packet_email"] = {
         "subject": "Review requested",
         "intro": "Please review.",
-        "instructions": "Reply with the code.",
+        "instructions": "Reply with the code and Yes, Edit <changes>, or No.",
         "closing": "Thank you.",
     }
     payload["identifier_formats"] = ["ado_id"]
@@ -811,7 +811,7 @@ def test_doctor_fails_each_strict_615_configuration_error(
         "identifier_formats: [unknown]",
     )
     text = text.replace(
-        '  instructions: "Reply with the packet code and your decision."\n',
+        '  instructions: "Reply with the code and Yes, Edit <changes>, or No."\n',
         "",
     )
     edition_path.write_text(text, encoding="utf-8")

@@ -52,7 +52,7 @@ def _program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "from_display_name": "Newsletter Operator",
             "from_email": "operator@example.test",
             "intro": "Review the items.",
-            "instructions": "Reply with one code per line.",
+            "instructions": "Reply with the code and Yes, Edit <changes>, or No.",
             "closing": "Thank you.",
         },
         now=datetime(2027, 1, 10, 12, tzinfo=timezone.utc),
