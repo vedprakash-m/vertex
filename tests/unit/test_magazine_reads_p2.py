@@ -567,8 +567,15 @@ def test_save_download_reconciliation_closes_only_complete_results(
     assert json.loads(path.read_text(encoding="utf-8"))["outcome"] == expected_result
 
 
-def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
+@pytest.mark.parametrize(
+    ("intent_version", "checkout_version", "final_version"),
+    [("7.0", "7.0", "7.2"), ("0.3", "0.4", "0.5")],
+)
+def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     tmp_path: Path,
+    intent_version: str,
+    checkout_version: str,
+    final_version: str,
 ) -> None:
     path = tmp_path / "receipts.jsonl"
     pinned_layout = "e" * 64
@@ -589,7 +596,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
     intent = {
         "intent_id": "intent-1",
         "pin_epoch": 1,
-        "expected_version": "0.3",
+        "expected_version": intent_version,
         "issued_at": "2026-12-12T19:00:00Z",
         "expires_at": "2026-12-12T22:00:00Z",
         "login": "operator@example.invalid",
@@ -613,8 +620,8 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
         "step": "done",
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
-        "checkout_version": "0.4",
-        "version": "0.5",
+        "checkout_version": checkout_version,
+        "version": final_version,
         "version_changed": True,
         "field_hashes": expected_hashes,
         "render_digest": "1" * 64,
@@ -630,8 +637,8 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
     )
 
     assert record["outcome"] == "match"
-    assert record["version"] == "0.5"
-    assert record["checkout_version"] == "0.4"
+    assert record["version"] == final_version
+    assert record["checkout_version"] == checkout_version
     assert record["layout_fingerprint"] == pinned_layout
 
 

@@ -1220,7 +1220,7 @@ def record_save_observation(
         if (
             not isinstance(checkout_version, str)
             or _page_version_tuple(checkout_version)
-            <= _page_version_tuple(intent_version)
+            < _page_version_tuple(intent_version)
             or _page_version_tuple(checkout_version)[0]
             != _page_version_tuple(intent_version)[0]
         ):

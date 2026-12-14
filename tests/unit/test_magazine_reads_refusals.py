@@ -714,7 +714,7 @@ def test_save_download_refuses_nonadvancing_version(
 
 @pytest.mark.parametrize(
     "checkout_version",
-    [None, "not-a-version", "7.0", "8.1"],
+    [None, "not-a-version", "6.9", "8.1"],
 )
 def test_save_download_refuses_invalid_checkout_version(
     tmp_path: Path,
