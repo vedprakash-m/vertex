@@ -6,6 +6,9 @@ const INTENT = __VERTEX_INTENT__;
 let failureStep = "preflight";
 let latestState = null;
 let providerCode = "other";
+let checkoutEstablished = false;
+let discardRequest = null;
+let discarded = false;
 
 const downloadRecord = value => {
   const text = JSON.stringify(value, null, 2) + "\n";
@@ -257,10 +260,16 @@ const titleAreaFields = item => {
     }
     return state;
   };
-  const assertTarget = async (state) => {
+  const assertTarget = async (state, expectedVersion = EXPECTED_VERSION) => {
     assertIdentity(state);
     const item = state.item;
-    if (String(item.OData__UIVersionString) !== String(EXPECTED_VERSION)) {
+    const currentVersion = String(item.OData__UIVersionString);
+    if (
+      expectedVersion === null
+        ? compareVersions(currentVersion, EXPECTED_VERSION) <= 0
+          || currentVersion.split(".")[0] !== String(EXPECTED_VERSION).split(".")[0]
+        : currentVersion !== String(expectedVersion)
+    ) {
       throw new Error("SharePoint version differs from the expected version.");
     }
     const layout = item.LayoutWebpartsContent == null
@@ -321,10 +330,16 @@ const titleAreaFields = item => {
     "Content-Type": "application/json;odata=nometadata",
     "X-RequestDigest": digest,
   };
+  discardRequest = () => request(`${pageEndpoint}/discardpage`, {
+    method: "POST",
+    headers: postHeaders
+  });
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
+  checkoutEstablished = true;
   failureStep = "checkout";
 
-  const checkedOut = await assertTarget(await readState());
+  const checkedOut = await assertTarget(await readState(), null);
+  const checkoutVersion = String(checkedOut.item.OData__UIVersionString);
   if (
     String(checkedOut.item.CheckoutUser?.Id) !== String(currentUser.Id) ||
     checkedOut.item.File?.CheckOutType === 2
@@ -343,11 +358,14 @@ const titleAreaFields = item => {
 
   const after = assertIdentity(await readState());
   const currentVersion = String(after.item.OData__UIVersionString);
-  const outcome = compareVersions(currentVersion, EXPECTED_VERSION) > 0
+  const outcome = (
+    compareVersions(currentVersion, checkoutVersion) > 0 &&
+    currentVersion.split(".")[0] === checkoutVersion.split(".")[0]
+  )
     ? "match"
     : "no_change";
   if (outcome === "no_change") {
-    console.warn("SharePoint save reported as no change.");
+    throw new Error("SharePoint save did not advance the checkout version.");
   }
   const observation = {
     schema_version: "3.0",
@@ -359,6 +377,7 @@ const titleAreaFields = item => {
     provider_error_code: null,
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
+    checkout_version: checkoutVersion,
     version: currentVersion,
     has_newer_draft: after.newestVersion
       ? compareVersions(after.newestVersion, currentVersion) > 0
@@ -380,6 +399,7 @@ const titleAreaFields = item => {
     render_digest: RENDER_DIGEST,
     version_changed: outcome === "match",
   };
+  checkoutEstablished = false;
   downloadRecord(observation);
   console.log(
     `VERTEX RESULT: OK draft ${currentVersion}. Tell the agent: save done ${INTENT.intent_id}`
@@ -387,12 +407,23 @@ const titleAreaFields = item => {
   return observation;
 })().catch(async (error) => {
   const item = latestState?.item;
+  const originalProviderCode = providerCode;
+  if (checkoutEstablished && discardRequest) {
+    try {
+      await discardRequest();
+      discarded = true;
+    } catch (_discardError) {
+      discarded = false;
+    }
+  }
+  providerCode = originalProviderCode;
   downloadRecord({
     schema_version: "3.0",
     record_type: "save_observation",
     intent_id: INTENT.intent_id,
     pin_epoch: INTENT.pin_epoch,
     outcome: "failed",
+    discarded,
     step: failureStep,
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),

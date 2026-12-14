@@ -316,13 +316,18 @@ def test_issue_save_bundle_embeds_exact_pin_version_digest_and_payload(
     assert json.loads(_extract_json(source, "PAYLOAD")) == json.loads(payload)
     assert "__VERTEX_INTENT__" not in source
     assert '"operation":"blocked"' in source
-    for endpoint in ("/_api/contextinfo", "/checkoutpage", "/savepageasdraft"):
+    for endpoint in (
+        "/_api/contextinfo",
+        "/checkoutpage",
+        "/savepageasdraft",
+        "/discardpage",
+    ):
         assert endpoint in source
-    assert source.count('method: "POST"') == 3
+    assert source.count('method: "POST"') == 4
     assert 'method: "POST"' in source
     assert "/_api/web/currentuser" in source
     assert "/_api/sitepages/publish" not in source
-    assert "discard" not in source.lower()
+    assert "/discardpage" in source
 
 
 def test_issue_save_bundle_refuses_template_missing_required_marker(
