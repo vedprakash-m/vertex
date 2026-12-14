@@ -755,42 +755,6 @@ def send_command(
         raise ValueError(
             "SEND NOT READY: archive revision is missing or corrupt"
         )
-    draft = write_send_draft(
-        receipts_path.parent,
-        revision.path,
-        edition_title=edition,
-        issue=issue,
-        recipient=audience.distribution_list,
-        generated_at=send_now,
-    )
-    _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-    _require_exact(
-        prompt,
-        f"Page access matches audience {audience.id} "
-        f"({audience.description})? Type yes",
-        "yes",
-    )
-    _require_exact(
-        prompt,
-        f"Open draft {draft.path}. To is exactly "
-        f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
-        "yes",
-    )
-    attempt = {
-        "schema_version": "3.0",
-        "record_type": "send_attempt",
-        "attempt_id": "send-" + sha256(
-            f"{uuid4().hex}:{edition}:{issue}:{latest['arev']}".encode()
-        ).hexdigest()[:16],
-        "kind": "issue",
-        "arev": _positive_int(latest.get("arev")),
-        "observation_id": str(publish["read_id"]),
-        "distribution": audience.distribution_list,
-        "draft_path": send_draft_relative_path(issue),
-        "draft_sha256": draft.digest,
-        "status": "pending",
-        "resolved_at": None,
-    }
     lease = acquire_lease(
         program, f"magazine-send-pending-{uuid4()}",
         programs_root=programs_root,
@@ -804,9 +768,6 @@ def send_command(
                 "SEND NOT READY: resolve the pending send attempt "
                 "before starting another send"
             )
-        _verify_send_attempt_inputs(
-            attempt, current_records, load_edition(program_root, edition)
-        )
         current_latest = _latest_release(current_records.releases)
         current_publish = _latest_publish(
             current_records.receipts, pin_epoch
@@ -817,6 +778,81 @@ def send_command(
             or current_publish.get("read_id") != publish.get("read_id")
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        current_observed = _timestamp(current_publish.get("observed_at"))
+        current_now = now()
+        if (
+            current_observed is None
+            or current_now < current_observed
+            or (current_now - current_observed).total_seconds() > 7200
+        ):
+            raise ValueError(
+                "SEND NOT READY: matching publish must be 0 to 120 minutes old"
+            )
+        current_audience = next(
+            (
+                row
+                for row in load_edition(program_root, edition).audiences
+                if row.id == audience_id
+            ),
+            None,
+        )
+        if (
+            current_audience is None
+            or current_audience.distribution_list
+            != audience.distribution_list
+        ):
+            raise ValueError(
+                "INPUTS CHANGED: release audience changed during send"
+            )
+        current_revision = load_release(
+            program_root,
+            edition,
+            issue,
+            _positive_int(current_latest.get("arev")),
+        )
+        if current_revision is None or not verify_release(current_revision):
+            raise ValueError(
+                "SEND NOT READY: archive revision is missing or corrupt"
+            )
+        draft = write_send_draft(
+            receipts_path.parent,
+            current_revision.path,
+            edition_title=edition,
+            issue=issue,
+            recipient=audience.distribution_list,
+            generated_at=current_now,
+        )
+        _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
+        _require_exact(
+            prompt,
+            f"Page access matches audience {audience.id} "
+            f"({audience.description})? Type yes",
+            "yes",
+        )
+        _require_exact(
+            prompt,
+            f"Open draft {draft.path}. To is exactly "
+            f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
+            "yes",
+        )
+        attempt = {
+            "schema_version": "3.0",
+            "record_type": "send_attempt",
+            "attempt_id": "send-" + sha256(
+                f"{uuid4().hex}:{edition}:{issue}:{latest['arev']}".encode()
+            ).hexdigest()[:16],
+            "kind": "issue",
+            "arev": _positive_int(latest.get("arev")),
+            "observation_id": str(publish["read_id"]),
+            "distribution": audience.distribution_list,
+            "draft_path": send_draft_relative_path(issue),
+            "draft_sha256": draft.digest,
+            "status": "pending",
+            "resolved_at": None,
+        }
+        _verify_send_attempt_inputs(
+            attempt, current_records, load_edition(program_root, edition)
+        )
         lifecycle_records.append_send_attempt(receipts_path, attempt)
     finally:
         release_lease(

@@ -2785,6 +2785,13 @@ def test_send_handler_rechecks_pending_attempt_after_lease(
         "typer",
         SimpleNamespace(echo=lambda _text: None),
     )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "write_send_draft",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("pending attempt must be observed before draft write")
+        ),
+    )
     concurrent_attempt = _pending_attempt(attempt_id="attempt-racing")
 
     def acquire_after_preflight(*_args: object, **_kwargs: object) -> tuple[str]:
