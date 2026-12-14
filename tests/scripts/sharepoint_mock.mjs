@@ -84,6 +84,12 @@ export class SharePointMock {
     if (target.includes("/currentuser")) {
       return this.currentUser();
     }
+    if (target.includes("/_api/sitepages/pages(")) {
+      return {
+        Version: this.fixture("page-item-read.json")?.OData__UIVersionString || "1.0",
+        IsPageCheckedOutToCurrentUser: false
+      };
+    }
     if (target.includes("/graph/next-page-1")) {
       const page = this.fixture("intake-index.json") || {value: []};
       const {"@odata.nextLink": _nextLink, ...lastPage} = page;

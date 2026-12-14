@@ -238,8 +238,7 @@ const titleAreaFields = item => {
       get(
         `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
-        "OData__UIVersionString,PromotedState," +
-        "CheckoutUser/Id,CheckoutUser/Title,File/Name,File/CheckOutType"
+        "PromotedState,CheckoutUser/Id,CheckoutUser/Title,File/Name"
       ),
       get(
         `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser`
@@ -278,11 +277,7 @@ const titleAreaFields = item => {
   const assertTarget = async (state, expectedVersion = EXPECTED_VERSION) => {
     assertIdentity(state);
     const item = state.item;
-    const currentVersion = String(
-      expectedVersion === null
-        ? state.sitePage.Version
-        : item.OData__UIVersionString
-    );
+    const currentVersion = String(state.sitePage.Version);
     if (
       expectedVersion === null
         ? compareVersions(currentVersion, EXPECTED_VERSION) < 0
@@ -314,11 +309,7 @@ const titleAreaFields = item => {
   };
 
   const before = await assertTarget(await readState());
-  if (
-    before.item.CheckoutUser ||
-    before.item.File?.CheckOutType !== 2 ||
-    before.sitePage.IsPageCheckedOutToCurrentUser
-  ) {
+  if (before.sitePage.IsPageCheckedOutToCurrentUser !== false) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
   }
@@ -378,17 +369,23 @@ const titleAreaFields = item => {
 
   const after = assertIdentity(await readState());
   const currentVersion = String(after.sitePage.Version);
+  const savedHashes = await fieldHashes(after.item);
+  const expectedHashes = await fieldHashes(PAYLOAD);
+  const hashesMatch = Object.entries(expectedHashes).every(
+    ([key, value]) => savedHashes[key] === value
+  );
   const outcome = (
-    compareVersions(currentVersion, checkoutVersion) > 0 &&
+    compareVersions(currentVersion, checkoutVersion) >= 0 &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
     currentVersion.split(".")[0] === checkoutVersion.split(".")[0] &&
-    after.versions.some(row => String(row.VersionLabel) === currentVersion)
+    after.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    hashesMatch
   )
     ? "match"
     : "no_change";
   if (outcome === "no_change") {
     throw new Error(
-      "SharePoint save reported no change and did not advance the checkout version."
+      "SharePoint save reported no change satisfying the version, checkout, or field-state requirements."
     );
   }
   const observation = {
@@ -403,6 +400,7 @@ const titleAreaFields = item => {
     page: {...PIN, item_id: String(PIN.item_id)},
     checkout_version: checkoutVersion,
     version: currentVersion,
+    checked_out: after.sitePage.IsPageCheckedOutToCurrentUser,
     has_newer_draft: after.newestVersion
       ? compareVersions(after.newestVersion, currentVersion) > 0
       : false,
@@ -417,7 +415,7 @@ const titleAreaFields = item => {
     checkout_user_id: after.sitePage.IsPageCheckedOutToCurrentUser === true
       ? String(currentUser.Id)
       : null,
-    field_hashes: await fieldHashes(after.item),
+    field_hashes: savedHashes,
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
     layout_fingerprint: await fingerprint(after.item.LayoutWebpartsContent || ""),
     render_digest: RENDER_DIGEST,
@@ -455,9 +453,7 @@ const titleAreaFields = item => {
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
     version: latestVersion == null
-      ? item?.OData__UIVersionString == null
-        ? null
-        : String(item.OData__UIVersionString)
+      ? null
       : String(latestVersion),
     checkout_user_id: item?.CheckoutUser?.Id == null
       ? null

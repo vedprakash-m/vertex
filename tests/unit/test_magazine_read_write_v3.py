@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["item", "versions", "current-user"]),
+        ("check", ["item", "site-page", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -161,6 +161,7 @@ const pairs = purpose === "metrics"
     ]
   : [
       ["item", "page-item-read"],
+      ["site-page", null],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
@@ -168,7 +169,12 @@ const responses = pairs.map(([key, fixture]) =>
   sandbox.VERTEX_READ_CORE.parseResponse(
     key,
     site + "/_api/test",
-    read(fixture),
+    fixture === null
+      ? JSON.stringify({
+          Version: "2.2",
+          IsPageCheckedOutToCurrentUser: false
+        })
+      : read(fixture),
     site
   )
 );
@@ -202,7 +208,8 @@ process.stdout.write(JSON.stringify(summary));
     assert "provisional" not in json.dumps(summary_payload)
     if purpose == "check":
         assert summary_payload["page"]["file_name"] == "synthetic-newsletter.aspx"
-        assert summary_payload["version"] == "2.1"
+        assert summary_payload["version"] == "2.2"
+        assert summary_payload["checked_out"] is False
         assert summary_payload["latest_published_version"] == "2.0"
         assert summary_payload["signed_in"]["login"] == (
         "i:0#.f|membership|account_a"
@@ -758,14 +765,16 @@ const lines = [];
 let checkedOut = false;
 let version = "7.0";
 let sitePageVersion = "7.0";
+let savePayload = null;
 const liveLogin = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const item = () => ({
-  Title: "Example",
-  Description: "Description",
+  Title: savePayload?.Title || "Example",
+  BannerImageUrl: savePayload?.BannerImageUrl,
+  Description: savePayload?.Description || "Description",
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
-  CanvasContent1: "[]",
+  CanvasContent1: savePayload?.CanvasContent1 || "[]",
   LayoutWebpartsContent: "{\"sections\":[]}",
   OData__UIVersionString: version,
   CheckoutUser: null,
@@ -810,7 +819,9 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
+    savePayload = JSON.parse(options.body || "{}");
     sitePageVersion = "7.2";
+    checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
@@ -875,10 +886,14 @@ setTimeout(() => {
         ("checkout-user", "checkout-user", True),
         ("checkout-layout", "layout", True),
         ("checkout-field-hashes", "field-hashes", True),
+        ("sitepage-minor", "version", False),
+        ("list-version-drift", None, False),
         ("checkout-equal", None, False),
         ("checkout-bumped", None, False),
+        ("save-equal-checkout", None, False),
         ("save-no-change", "save", True),
-        ("save-version-missing-feed", "save", True),
+        ("save-hash-mismatch", "save", True),
+        ("save-version-missing-feed", None, False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
         ("discard-failure", "save", False),
@@ -903,8 +918,8 @@ const downloads = [];
 let savePayload = null;
 let checkedOut = false;
 let checkoutFailed = false;
-let version = "7.0";
-let sitePageVersion = "7.0";
+let version = scenario === "list-version-drift" ? "7.9" : "7.0";
+let sitePageVersion = scenario === "sitepage-minor" ? "7.1" : "7.0";
 let layout = "{\"sections\":[]}";
 let description = "Description";
 const response = body => ({
@@ -918,11 +933,16 @@ const failure = code => ({
   clone: () => ({json: async () => ({error: {code}})})
 });
 const item = () => ({
-  Title: "Example",
-  Description: description,
+  Title: savePayload?.Title || "Example",
+  BannerImageUrl: savePayload?.BannerImageUrl,
+  Description: savePayload
+    ? scenario === "save-hash-mismatch"
+      ? "Drifted"
+      : savePayload.Description
+    : description,
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
-  CanvasContent1: "[]",
+  CanvasContent1: savePayload?.CanvasContent1 || "[]",
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
   CheckoutUser: null,
@@ -981,7 +1001,12 @@ const fetch = async (url, options = {}) => {
     if (scenario === "message-sanitize") {
       throw new Error((" unsafe\u0000 alpha\nbeta " + "x".repeat(250)));
     }
-    if (scenario !== "save-no-change") sitePageVersion = "7.2";
+    checkedOut = false;
+    if (scenario === "save-no-change") sitePageVersion = "7.0";
+    if (
+      scenario !== "save-no-change" &&
+      scenario !== "save-equal-checkout"
+    ) sitePageVersion = scenario === "list-version-drift" ? "7.1" : "7.2";
     return response({});
   }
   if (url.includes("/versions?")) {
@@ -1032,6 +1057,8 @@ setTimeout(() => {
     outcome = json.loads(completed.stdout)
     if expected_step is None:
         assert not any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
+    elif scenario == "sitepage-minor":
+        assert not any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
     else:
         assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
     assert len(outcome["downloads"]) == 1, outcome
@@ -1039,6 +1066,9 @@ setTimeout(() => {
     if expected_step is None:
         assert observation["outcome"] == "saved"
         assert observation["checkout_version"] in {"7.0", "7.1"}
+        assert observation["checked_out"] is False
+        if scenario == "save-equal-checkout":
+            assert observation["version"] == observation["checkout_version"] == "7.1"
     else:
         assert observation["outcome"] == "failed"
         assert observation["step"] == expected_step

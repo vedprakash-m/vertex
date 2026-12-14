@@ -464,6 +464,7 @@
   );
   const pageSummary = (plan, responses) => {
     const item = responseBody(responses, "item") || {};
+    const sitePage = responseBody(responses, "site-page") || {};
     const versionsBody = responseBody(responses, "versions") || {};
     const currentUser = responseBody(responses, "current-user") || {};
     const versions = (versionsBody.value || [])
@@ -496,9 +497,12 @@
     };
     return {
       page,
-      version: item.OData__UIVersionString == null
+      version: sitePage.Version == null
         ? null
-        : String(item.OData__UIVersionString),
+        : String(sitePage.Version),
+      checked_out: sitePage.IsPageCheckedOutToCurrentUser == null
+        ? null
+        : sitePage.IsPageCheckedOutToCurrentUser === true,
       versions,
       latest_published_version: latestPublished?.version ?? null,
       published_at: latestPublished?.created ?? null,

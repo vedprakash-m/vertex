@@ -588,6 +588,13 @@ def _validate_record(
                     "outcome", "version", "field_hashes", "projection_match",
                     "download_sha256",
                 )
+                if (
+                    payload.get("outcome") in {"match", "mismatch"}
+                    and payload.get("checked_out") is not False
+                ):
+                    raise ValueError(
+                        "Saved draft observation must report checked_in."
+                    )
             elif observation_kind in {"pin", "check", "publish"}:
                 required = (
                     "kind", "read_id", "pin_epoch", "observed_at", "result",
@@ -738,17 +745,17 @@ def _validate_record(
             "pin": (
                 "page", "version", "versions", "latest_published_version",
                 "published_at", "promoted_state", "moderation",
-                "checkout_user_id", "signed_in", "hashes",
+                "checked_out", "checkout_user_id", "signed_in", "hashes",
             ),
             "check": (
                 "page", "version", "versions", "latest_published_version",
                 "published_at", "promoted_state", "moderation",
-                "checkout_user_id", "signed_in", "hashes",
+                "checked_out", "checkout_user_id", "signed_in", "hashes",
             ),
             "publish": (
                 "page", "version", "versions", "latest_published_version",
                 "published_at", "promoted_state", "moderation",
-                "checkout_user_id", "signed_in", "hashes",
+                "checked_out", "checkout_user_id", "signed_in", "hashes",
             ),
             "metrics": ("page", "lifetime", "daily", "window_aggregates"),
             "intake-index": (

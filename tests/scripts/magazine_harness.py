@@ -949,6 +949,7 @@ def _seed_pinned_issue(
         fields={
             "page": page,
             "version": "1.0",
+            "checked_out": False,
             "hashes": hashes,
             "signed_in": {
                 "id": "seed-user",
@@ -1023,6 +1024,7 @@ def _seed_sent_issue(
         "outcome": "saved",
         "checkout_version": "1.1",
         "version": "1.2",
+        "checked_out": False,
         "version_changed": True,
         "render_digest": render_digest,
         "field_hashes": hashes,
@@ -1697,6 +1699,7 @@ def _write_page_read_receipt(output: str) -> None:
         "published_at": observed_at.isoformat().replace("+00:00", "Z"),
         "promoted_state": 0,
         "moderation": 0,
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": {
             "id": "17",
@@ -1947,6 +1950,7 @@ def _simulate_save_script_handoff(
         "page": {**pin, "item_id": str(pin.get("item_id", ""))},
         "checkout_version": checkout_version,
         "version": version,
+        "checked_out": False,
         "has_newer_draft": False,
         "publication": {
             "published_version": None,

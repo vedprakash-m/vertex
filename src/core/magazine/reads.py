@@ -598,19 +598,17 @@ def _page_read_record(
         **base,
         "page": dict(page),
         "version": summary.fields.get("version"),
+        "checked_out": summary.fields.get("checked_out"),
+        "checkout_user_id": summary.fields.get("checkout_user_id"),
         "field_hashes": dict(hashes),
         "layout_fingerprint": str(hashes["layout"]),
         "signed_in": dict(signed_in),
         "result": "match",
         "reasons": [],
     }
-    checkout_id = summary.fields.get("checkout_user_id")
-    if (
-        checkout_id is not None
-        and str(checkout_id) != str(signed_in.get("id") or "")
-    ):
+    if summary.fields.get("checked_out") is not False:
         record["result"] = "mismatch"
-        record["reasons"] = ["checked out by another user"]
+        record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
         reference = _latest_reference_hashes(receipts)
         if reference is None:
@@ -622,13 +620,18 @@ def _page_read_record(
             reasons = cast(list[object], record["reasons"])
             reasons.append("field hashes changed")
     if summary.purpose == "publish":
-        latest = summary.fields.get("latest_published_version")
         version = summary.fields.get("version")
-        if version is None or version != latest or not str(version).endswith(".0"):
+        try:
+            parsed_version = (
+                _page_version_tuple(version) if isinstance(version, str) else None
+            )
+        except ValueError:
+            parsed_version = None
+        if parsed_version is None or parsed_version[1:] != (0, 0):
             record["result"] = "mismatch"
             prior_reasons = record["reasons"]
             reasons = list(prior_reasons) if isinstance(prior_reasons, list) else []
-            reasons.append("page is not the latest published version")
+            reasons.append("page is not a published major SitePage version")
             record["reasons"] = reasons
     return record
 
@@ -806,9 +809,8 @@ def _page_urls(
 ) -> tuple[tuple[str, str], ...]:
     fields = (
         "Title,BannerImageUrl,Description,FileRef,FileLeafRef,"
-        "CanvasContent1,LayoutWebpartsContent,OData__UIVersionString,"
-        "PromotedState,CheckoutUser/Id,CheckoutUser/Title,"
-        "File/Name,File/CheckOutType"
+        "CanvasContent1,LayoutWebpartsContent,PromotedState,"
+        "CheckoutUser/Id,CheckoutUser/Title,File/Name"
     )
     item = (
         f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})"
@@ -824,6 +826,11 @@ def _page_urls(
         ))
     rows.extend((
         ("item", item),
+        (
+            "site-page",
+            f"{site}/_api/sitepages/pages({item_id})"
+            "?$select=Version,IsPageCheckedOutToCurrentUser",
+        ),
         (
             "versions",
             f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})/"
@@ -935,6 +942,7 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
             "published_at",
             "promoted_state",
             "moderation",
+            "checked_out",
             "checkout_user_id",
             "signed_in",
             "hashes",
@@ -972,6 +980,8 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
         ):
             raise ValueError("Page read summary signed_in is invalid")
         page = summary.fields["page"]
+        if not isinstance(summary.fields["checked_out"], bool):
+            raise ValueError("Page read summary checked_out is invalid")
         if (
             not isinstance(page, Mapping)
             or not isinstance(page.get("item_id"), str)
@@ -1217,6 +1227,8 @@ def record_save_observation(
     checkout_version = observation.get("checkout_version")
     version = observation.get("version")
     if outcome == "saved":
+        if observation.get("checked_out") is not False:
+            raise ValueError("Saved observation must report a checked-in SitePage")
         if (
             not isinstance(checkout_version, str)
             or _page_version_tuple(checkout_version)
@@ -1235,7 +1247,8 @@ def record_save_observation(
             raise ValueError("Save observation reports no version change")
         if (
             not isinstance(version, str)
-            or _page_version_tuple(version) <= _page_version_tuple(checkout_version)
+            or _page_version_tuple(version) < _page_version_tuple(checkout_version)
+            or _page_version_tuple(version) <= _page_version_tuple(intent_version)
             or _page_version_tuple(version)[0]
             != _page_version_tuple(checkout_version)[0]
         ):
@@ -1307,6 +1320,7 @@ def record_save_observation(
         "step": observation.get("step"),
         "provider_error_code": observation.get("provider_error_code"),
         "checkout_version": checkout_version,
+        "checked_out": observation.get("checked_out"),
         "discarded": discarded,
         "error_message": error_message,
     }

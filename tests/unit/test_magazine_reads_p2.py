@@ -101,6 +101,7 @@ def test_pin_plan_uses_console_default_and_writes_only_contained_program_files(
     assert [key for key, _url in plan.urls] == [
         "pin-resolve",
         "item",
+        "site-page",
         "versions",
         "current-user",
     ]
@@ -263,6 +264,11 @@ const tab = {
   goto: async url => {
     if (url.includes("GetFileByServerRelativeUrl")) {
       body = fs.readFileSync(fixtures + "pin-by-url.json", "utf8");
+    } else if (url.includes("/sitepages/pages(")) {
+      body = JSON.stringify({
+        Version: "2.1",
+        IsPageCheckedOutToCurrentUser: false
+      });
     } else if (url.includes("/versions?")) {
       body = fs.readFileSync(fixtures + "page-versions.json", "utf8");
     } else if (url.includes("/currentuser")) {
@@ -538,6 +544,7 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "page": {},
         "checkout_version": "7.1" if outcome == "saved" else None,
         "version": "7.2" if outcome == "saved" else "7.0",
+        "checked_out": False if outcome == "saved" else None,
         "field_hashes": observed,
         "render_digest": "1" * 64,
         "payload_fingerprint": (
@@ -569,7 +576,11 @@ def test_save_download_reconciliation_closes_only_complete_results(
 
 @pytest.mark.parametrize(
     ("intent_version", "checkout_version", "final_version"),
-    [("7.0", "7.0", "7.2"), ("0.3", "0.4", "0.5")],
+    [
+        ("7.0", "7.0", "7.2"),
+        ("7.0", "7.1", "7.1"),
+        ("0.3", "0.4", "0.5"),
+    ],
 )
 def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     tmp_path: Path,
@@ -622,6 +633,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
         "page": {},
         "checkout_version": checkout_version,
         "version": final_version,
+        "checked_out": False,
         "version_changed": True,
         "field_hashes": expected_hashes,
         "render_digest": "1" * 64,
@@ -639,6 +651,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     assert record["outcome"] == "match"
     assert record["version"] == final_version
     assert record["checkout_version"] == checkout_version
+    assert record["checked_out"] is False
     assert record["layout_fingerprint"] == pinned_layout
 
 
@@ -693,6 +706,7 @@ def test_failed_save_download_closes_intent(
         "observed_at": "2026-12-12T20:01:00Z",
         "checkout_version": "7.1",
         "version": "7.2",
+        "checked_out": False,
         "payload_fingerprint": intent["payload_fingerprint"],
     }
     with pytest.raises(ValueError, match="already closed"):
@@ -754,6 +768,7 @@ def _summary_payload(plan: ReadPlan) -> dict[str, object]:
         "published_at": "2026-12-12T19:00:00Z",
         "promoted_state": 2,
         "moderation": 0,
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": {
             "id": "17",
