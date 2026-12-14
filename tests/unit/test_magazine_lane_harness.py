@@ -356,5 +356,8 @@ def test_save_handoff_yields_record_draft_command(tmp_path: Path) -> None:
     assert command["argv"][-2:] == ["--file", str(download)]
     observation = json.loads(download.read_text(encoding="utf-8"))
     assert observation["intent_id"] == "intent-save-1"
-    assert observation["version"] == "1.2"
+    assert observation["checkout_version"] == "1.1"
+    assert observation["version"] == "1.1"
+    assert observation["checked_out"] is False
+    assert observation["checkout_user_id"] is None
     assert '"writes": [' in result.output

@@ -1,0 +1,5 @@
+{
+  "Version": "2.1",
+  "IsPageCheckedOutToCurrentUser": false,
+  "LayoutWebpartsContent": "[{\"id\":\"synthetic-title\",\"webPartData\":{\"properties\":{\"title\":\"Synthetic Newsletter\",\"topicHeader\":\"Synthetic topic\",\"showTopicHeader\":true,\"imageSource\":\"https://acme.invalid/banner.png\"}}}]"
+}

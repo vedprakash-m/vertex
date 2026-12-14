@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["site-page", "item", "versions", "current-user"]),
+        ("check", ["site-page", "item", "file-state", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -162,6 +162,7 @@ const pairs = purpose === "metrics"
   : [
       ["site-page", "page-item-read"],
       ["item", "page-item-read"],
+      ["file-state", null],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
@@ -170,8 +171,11 @@ const responses = pairs.map(([key, fixture]) => {
     ? JSON.stringify({
         OData__UIVersionString: "2.2",
         LatestPublishedVersion: "2.0",
-        PublishedAt: "2026-12-12T18:00:00Z"
+      PublishedAt: "2026-12-12T18:00:00Z",
+      IsPageCheckedOutToCurrentUser: false
       })
+    : key === "file-state"
+      ? JSON.stringify({CheckOutType: 2})
     : read(fixture);
   return sandbox.VERTEX_READ_CORE.parseResponse(
     key,
@@ -211,6 +215,7 @@ process.stdout.write(JSON.stringify(summary));
     if purpose == "check":
         assert summary_payload["page"]["file_name"] == "synthetic-newsletter.aspx"
         assert summary_payload["version"] == "2.2"
+        assert summary_payload["checked_out"] is False
         assert summary_payload["latest_published_version"] == "2.0"
         assert summary_payload["signed_in"]["login"] == (
         "i:0#.f|membership|account_a"
@@ -402,6 +407,67 @@ process.stdout.write(JSON.stringify({
     }
 
 
+def test_read_core_refuses_non_boolean_sitepage_checkout_state() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-checkout-type",
+  purpose: "check",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [],
+  target: {
+    site,
+    list_id: "list",
+    item_id: "42",
+    file_name: "Example.aspx",
+    page_url: site + "/SitePages/Example.aspx"
+  }
+};
+const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+const responses = [
+  parse("site-page", site, JSON.stringify({
+    Version: "2.1",
+    IsPageCheckedOutToCurrentUser: "false"
+  })),
+  parse("item", site, JSON.stringify({FileLeafRef: "Example.aspx"})),
+  parse("file-state", site, JSON.stringify({CheckOutType: 2}))
+];
+const summary = sandbox.VERTEX_READ_CORE.summarize(
+  "check",
+  plan,
+  responses,
+  "2026-12-12T20:01:00Z"
+);
+process.stdout.write(JSON.stringify({checked_out: summary.checked_out}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"checked_out": None}
+
+
 def test_sharepoint_mock_rejects_unknown_save_fields() -> None:
     script = r"""
 import {pathToFileURL} from "node:url";
@@ -491,6 +557,53 @@ process.stdout.write(JSON.stringify({
     }
 
 
+def test_sharepoint_mock_fetch_tracks_sitepage_checkout_and_save_state() -> None:
+    script = r"""
+import {pathToFileURL} from "node:url";
+const {SharePointMock} = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const mock = new SharePointMock(null);
+const endpoint = "https://acme.invalid/_api/sitepages/pages(42)";
+const read = async () => (await mock.fetch(endpoint + "?$select=Version,IsPageCheckedOutToCurrentUser,Title")).json();
+const before = await read();
+await mock.fetch(endpoint + "/checkoutpage", {method: "POST"});
+const checkedOut = await read();
+await mock.fetch(endpoint + "/savepageasdraft", {
+  method: "POST",
+  body: JSON.stringify({Title: "Saved"})
+});
+const saved = await read();
+process.stdout.write(JSON.stringify({before, checkedOut, saved}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(
+                Path(__file__).resolve().parents[1]
+                / "scripts"
+                / "sharepoint_mock.mjs"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    state = json.loads(completed.stdout)
+    assert state["before"]["Version"] == "1.0"
+    assert state["before"]["IsPageCheckedOutToCurrentUser"] is False
+    assert state["checkedOut"]["Version"] == "1.1"
+    assert state["checkedOut"]["IsPageCheckedOutToCurrentUser"] is True
+    assert state["saved"]["Version"] == "1.2"
+    assert state["saved"]["IsPageCheckedOutToCurrentUser"] is False
+    assert state["saved"]["Title"] == "Saved"
+
+
 def test_read_core_atom_and_json_responses_have_identical_normalized_bytes() -> None:
     script = r"""
 const fs = require("fs");
@@ -528,6 +641,7 @@ const normalize = extension => {
   const parse = sandbox.VERTEX_READ_CORE.parseResponse;
   const responses = [
     ["item", "page-item-read"],
+    ["site-page", "site-page-read"],
     ["versions", "page-versions"],
     ["current-user", "current-user"]
   ].map(([key, fixture]) =>
@@ -654,6 +768,130 @@ result.then(summary => process.stdout.write(JSON.stringify(summary)))
     assert summary["hashes"]["topic"] == hashlib.sha256(
         b"Synthetic topic"
     ).hexdigest()
+
+
+def test_publish_guest_polls_sitepage_until_major_version_is_checked_in() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const fixtures = process.argv[3] + "/";
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-publish",
+  purpose: "publish",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [
+    {url_key: "item", url: site + "/_api/item"},
+    {url_key: "site-page", url: site + "/_api/site-page"},
+    {url_key: "versions", url: site + "/_api/versions"},
+    {url_key: "current-user", url: site + "/_api/current-user"}
+  ],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx",
+    expected_version: "8.0"
+  }
+};
+let sitePageReads = 0;
+const delays = [];
+const tab = {
+  goto: async url => url,
+  locator: name => ({
+    innerText: async () => {
+      if (name && String(name) !== "pre") throw new Error("unexpected locator");
+      if (!name) throw new Error("locator is missing");
+      if (String(arguments[0]).includes("site-page")) {
+        throw new Error("unexpected");
+      }
+      if (sitePageReads >= 0 && this.url?.includes("/site-page")) {
+        throw new Error("unexpected");
+      }
+      return "";
+    }
+  })
+};
+let currentUrl = "";
+tab.goto = async url => {
+  currentUrl = String(url);
+  return currentUrl;
+};
+tab.locator = () => ({
+  innerText: async () => {
+    if (currentUrl.includes("/site-page")) {
+      sitePageReads += 1;
+      const states = [
+        {Version: "7.2", IsPageCheckedOutToCurrentUser: false},
+        {Version: "8.0", IsPageCheckedOutToCurrentUser: true},
+        {Version: "8.0", IsPageCheckedOutToCurrentUser: false}
+      ];
+      return JSON.stringify(states[sitePageReads - 1] || states.at(-1));
+    }
+    if (currentUrl.includes("/versions")) {
+      return JSON.stringify({
+        value: [
+          {VersionLabel: "7.2", Created: "2026-12-12T19:59:00Z"},
+          {VersionLabel: "8.0", Created: "2026-12-12T20:01:00Z"}
+        ]
+      });
+    }
+    const name = currentUrl.includes("/versions")
+      ? "page-versions.json"
+      : currentUrl.includes("/current-user")
+        ? "current-user.json"
+        : "page-item-read.json";
+    return fs.readFileSync(fixtures + name, "utf8");
+  }
+});
+const source = fs.readFileSync(process.argv[2], "utf8")
+  .replace("__VERTEX_READ_CORE__", fs.readFileSync(process.argv[1], "utf8"))
+  .replace("__VERTEX_PLAN__", JSON.stringify(plan));
+const result = vm.runInNewContext(
+  "(async function() {" + source + "\n})()",
+  {
+    tab,
+    setTimeout: (callback, delay) => {
+      delays.push(delay);
+      callback();
+    }
+  }
+);
+result.then(summary => process.stdout.write(JSON.stringify({
+  summary,
+  sitePageReads,
+  delays
+}))).catch(error => {
+  process.stderr.write(String(error));
+  process.exitCode = 1;
+});
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(TEMPLATE_ROOT / "read_guest.js"),
+            str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["sitePageReads"] == 3
+    assert result["delays"] == [250, 250]
+    assert result["summary"]["version"] == "8.0"
+    assert result["summary"]["latest_published_version"] == "8.0"
+    assert result["summary"]["checkout_user_id"] is None
 
 
 def test_guest_wrapper_retries_transient_sharepoint_analytics() -> None:
@@ -801,6 +1039,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) {
     return response({ID: pin.item_id});
   }
@@ -816,7 +1055,8 @@ const fetch = async (url, options = {}) => {
       TopicHeader: topic,
       BannerImageUrl: banner,
       Description: description,
-      CanvasContent1: canvas
+      CanvasContent1: canvas,
+      LayoutWebpartsContent: "{\"sections\":[]}"
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -835,7 +1075,6 @@ const fetch = async (url, options = {}) => {
     description = body.Description;
     canvas = body.CanvasContent1;
     topic = body.TopicHeader;
-    sitePageVersion = "7.2";
     checkedOut = false;
     return response({});
   }
@@ -899,15 +1138,22 @@ setTimeout(() => {
     [
         ("checkout-version", "version", True),
         ("checkout-user", "checkout-user", False),
-        ("checkout-layout", "layout", True),
+        ("checkout-layout", None, False),
+        ("checkout-other", "checkout", False),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", None, False),
         ("live-checkout-save", None, False),
         ("checkout-bumped", None, False),
+        ("save-stale", None, False),
+        ("list-version-drift", None, False),
+        ("save-equal-checkout", None, False),
+        ("sitepage-minor", "version", False),
+        ("sitepage-missing", "version", False),
         ("save-no-change", "save", False),
-        ("save-version-missing-feed", "save", False),
+        ("save-version-missing-feed", None, False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
+        ("discard-423", "save", True),
         ("discard-failure", "save", False),
     ],
 )
@@ -933,14 +1179,18 @@ const downloads = [];
 let savePayload = null;
 let checkedOut = false;
 let checkoutFailed = false;
-let version = expectedVersion;
-let sitePageVersion = expectedVersion;
+let version = scenario === "list-version-drift" ? "7.9" : expectedVersion;
+let sitePageVersion =
+  scenario === "sitepage-minor" ? "7.1" : expectedVersion;
 let layout = "{\"sections\":[]}";
 let title = "Example";
 let banner = undefined;
 let description = "Description";
+let savedStateReads = 0;
+let saveRequested = false;
 let canvas = "[]";
 let topic = "";
+let sitePageLayout = layout;
 const response = body => ({
   ok: true,
   status: 200,
@@ -960,7 +1210,7 @@ const item = () => ({
   CanvasContent1: canvas,
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
-  CheckoutUser: null,
+  CheckoutUser: scenario === "checkout-other" ? {Id: 18, Title: "Other"} : null,
   ModerationStatus: 0,
   File: {Name: "Example.aspx", CheckOutType: 2}
 });
@@ -973,6 +1223,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
   if (url.includes("/currentuser")) {
     return response({
@@ -984,18 +1235,31 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
+    if (!url.includes("LayoutWebpartsContent")) {
+      throw new Error("site page layout was not selected");
+    }
+    if (saveRequested) savedStateReads += 1;
+    if (scenario === "sitepage-missing") return response({});
     return response({
       Version: sitePageVersion,
       IsPageCheckedOutToCurrentUser:
-        scenario === "checkout-user" && checkedOut ? false : checkedOut,
+        scenario === "checkout-user" && checkedOut
+          ? false
+          : scenario === "save-stale" &&
+              saveRequested &&
+              savedStateReads === 1
+            ? true
+            : checkedOut,
       Title: title,
       TopicHeader: topic,
       BannerImageUrl: banner,
       Description: description,
-      CanvasContent1: canvas
+      CanvasContent1: canvas,
+      LayoutWebpartsContent: sitePageLayout
     });
   }
   if (url.endsWith("/checkoutpage")) {
+    if (scenario === "checkout-other") return failure("checkout.failed");
     checkedOut = true;
     if (scenario === "checkout-version") sitePageVersion = "6.9";
     else if (
@@ -1010,6 +1274,15 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/discardpage")) {
+    if (scenario === "discard-423") {
+      return {
+        ok: false,
+        status: 423,
+        clone: () => ({
+          json: async () => ({error: {code: "notCheckedOut"}})
+        })
+      };
+    }
     if (scenario === "discard-failure") return failure("discard.failed");
     checkedOut = false;
     sitePageVersion = expectedVersion;
@@ -1020,19 +1293,28 @@ const fetch = async (url, options = {}) => {
     if (Object.hasOwn(savePayload, "LayoutWebpartsContent")) {
       return failure("layout.notSupported");
     }
-    if (scenario === "save-failure" || scenario === "discard-failure") {
+    if (
+      scenario === "save-failure" ||
+      scenario === "discard-423" ||
+      scenario === "discard-failure"
+    ) {
       checkoutFailed = true;
       return failure("save.failed");
     }
     if (scenario === "message-sanitize") {
       throw new Error((" unsafe\u0000 alpha\nbeta " + "x".repeat(250)));
     }
+    saveRequested = true;
     title = savePayload.Title;
     banner = savePayload.BannerImageUrl;
     description = savePayload.Description;
     canvas = savePayload.CanvasContent1;
     topic = savePayload.TopicHeader;
-    if (scenario !== "save-no-change") {
+    sitePageLayout = '{"sections":[]}';
+    if (
+      scenario !== "save-no-change" &&
+      scenario !== "save-equal-checkout"
+    ) {
       sitePageVersion = scenario === "live-checkout-save" ? "0.6" : "7.2";
     }
     checkedOut = false;
@@ -1067,13 +1349,14 @@ const sandbox = {
   fetch,
   console: {log() {}, warn() {}, error() {}},
   TextEncoder,
-  crypto
+  crypto,
+  setTimeout
 };
 process.on("unhandledRejection", () => {});
 vm.runInNewContext(source, sandbox, {filename: "save.js"});
 setTimeout(() => {
   process.stdout.write(JSON.stringify({writes, downloads, checkoutFailed, savePayload}));
-}, 300);
+}, 1500);
 """
     completed = subprocess.run(
         [
@@ -1103,12 +1386,18 @@ setTimeout(() => {
         if scenario == "live-checkout-save":
             assert observation["checkout_version"] == "0.5"
             assert observation["version"] == "0.6"
+        elif scenario == "save-equal-checkout":
+            assert observation["checkout_version"] == "7.1"
+            assert observation["version"] == "7.1"
         else:
             assert observation["checkout_version"] in {"7.0", "7.1"}
+        assert observation["checked_out"] is False
     else:
         assert observation["outcome"] == "failed"
         assert observation["step"] == expected_step
         assert observation["discarded"] is expected_discarded
+        if scenario == "sitepage-missing":
+            assert observation["version"] is None
     assert observation["render_digest"] == "a" * 64
     assert observation["page"]["item_id"] == "42"
     if scenario in {"save-failure", "discard-failure"}:
@@ -1129,6 +1418,131 @@ setTimeout(() => {
             assert observation["error_message"].startswith("unsafe alpha beta ")
 
 
+def test_save_observation_hashes_sitepage_layout_not_list_html() -> None:
+    list_layout = (
+        '<div data-sp-controldata="{&quot;webPartData&quot;:'
+        '{&quot;properties&quot;:{&quot;title&quot;:&quot;Example&quot;,'
+        '&quot;topicHeader&quot;:&quot;Synthetic topic&quot;}}}"></div>'
+    )
+    source = _save_source("account-a")
+    script = r"""
+const vm = require("vm");
+const source = process.argv[1];
+const pin = JSON.parse(process.argv[2]);
+const listLayout = process.argv[3];
+const sitePageLayout = '{"sections":[]}';
+const downloads = [];
+let checkedOut = false;
+let saved = false;
+const response = body => ({
+  ok: true,
+  status: 200,
+  json: async () => body
+});
+const fetch = async (url, options = {}) => {
+  if (url.endsWith("/_api/web?$select=Url,Id")) {
+    return response({Url: pin.site, Id: "site-id"});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
+    return response({Id: pin.list_id});
+  }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: checkedOut ? 0 : 2});
+  if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
+  if (url.includes("/currentuser")) {
+    return response({Id: 17, LoginName: "account-a", Email: "account-a"});
+  }
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.includes("/_api/sitepages/pages(42)?")) {
+    return response({
+      Version: saved || checkedOut ? "7.1" : "7.0",
+      IsPageCheckedOutToCurrentUser: checkedOut,
+      Title: "Example",
+      TopicHeader: "Synthetic topic",
+      BannerImageUrl: "/banner.png",
+      Description: "Description",
+      CanvasContent1: "[]",
+      LayoutWebpartsContent: sitePageLayout
+    });
+  }
+  if (url.endsWith("/checkoutpage")) {
+    checkedOut = true;
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    saved = true;
+    checkedOut = false;
+    return response({});
+  }
+  if (url.includes("/versions?")) {
+    return response({value: [{
+      VersionLabel: saved || checkedOut ? "7.1" : "7.0",
+      Created: "2026-12-12T00:00:00Z"
+    }]});
+  }
+  if (url.includes("/items(42)?")) {
+    return response({
+      Title: "Example",
+      Description: "Description",
+      FileRef: "/sites/demo/SitePages/Example.aspx",
+      FileLeafRef: "Example.aspx",
+      CanvasContent1: "[]",
+      LayoutWebpartsContent: listLayout,
+      OData__UIVersionString: "7.0",
+      CheckoutUser: null,
+      File: {Name: "Example.aspx", CheckOutType: 2}
+    });
+  }
+  throw new Error("unexpected URL " + url);
+};
+vm.runInNewContext(source, {
+  window: {
+    location: {
+      origin: "https://example.test",
+      pathname: "/sites/demo/SitePages/Example.aspx"
+    }
+  },
+  document: {
+    createElement: () => ({
+      click() {
+        const text = decodeURIComponent(this.href.slice(this.href.indexOf(",") + 1));
+        downloads.push(JSON.parse(text));
+      },
+      remove() {}
+    })
+  },
+  fetch,
+  console: {log() {}, warn() {}, error() {}},
+  TextEncoder,
+  crypto,
+  setTimeout
+}, {filename: "save.js"});
+setTimeout(() => process.stdout.write(JSON.stringify(downloads)), 300);
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            source,
+            json.dumps(_pin()),
+            list_layout,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    observation = json.loads(completed.stdout)[0]
+    assert observation["outcome"] == "saved"
+    assert observation["field_hashes"]["layout"] == hashlib.sha256(
+        b'{"sections":[]}'
+    ).hexdigest()
+    assert observation["layout_fingerprint"] == hashlib.sha256(
+        b'{"sections":[]}'
+    ).hexdigest()
+
+
 def _pin() -> dict[str, str]:
     return {
         "site": "https://example.test/sites/demo",
@@ -1141,8 +1555,9 @@ def _pin() -> dict[str, str]:
 def _save_source(
     live_login: str,
     *,
-    expected_version: str = "7.0",
     include_field_hashes: bool = False,
+    pinned_layout: str | None = None,
+    expected_version: str = "7.0",
 ) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
@@ -1155,7 +1570,7 @@ def _save_source(
         "LayoutWebpartsContent": '{"sections":[]}',
     }
     layout_fingerprint = hashlib.sha256(
-        payload["LayoutWebpartsContent"].encode()
+        (pinned_layout or payload["LayoutWebpartsContent"]).encode()
     ).hexdigest()
     payload_fingerprint = hashlib.sha256(_canonical_json(payload)).hexdigest()
     intent = {

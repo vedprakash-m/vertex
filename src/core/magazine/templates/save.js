@@ -151,7 +151,7 @@ const titleAreaFields = item => {
     throw new Error("SharePoint save intent has expired.");
   }
 
-  const request = async (url, options = {}) => {
+  const request = async (url, options = {}, allowedStatuses = []) => {
     const response = await fetch(url, {
       credentials: "same-origin",
       headers: {
@@ -161,7 +161,7 @@ const titleAreaFields = item => {
       },
       ...options,
     });
-    if (!response.ok) {
+    if (!response.ok && !allowedStatuses.includes(response.status)) {
       try {
         providerCode = sanitizeCode(
           (await response.clone().json()).error?.code
@@ -207,14 +207,19 @@ const titleAreaFields = item => {
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   };
-  const fieldHashes = async (item, titleArea = titleAreaFields(item)) => {
+  const fieldHashes = async (
+    item,
+    titleArea = titleAreaFields(item),
+    sitePage = null
+  ) => {
+    const effectiveItem = sitePage == null ? item : {...item, ...sitePage};
     const values = {
       title: titleArea.title,
       topic: titleArea.topic,
-      banner: item.BannerImageUrl,
-      description: item.Description,
-      canvas: item.CanvasContent1,
-      layout: item.LayoutWebpartsContent,
+      banner: effectiveItem.BannerImageUrl,
+      description: effectiveItem.Description,
+      canvas: effectiveItem.CanvasContent1,
+      layout: effectiveItem.LayoutWebpartsContent,
     };
     return Object.fromEntries(await Promise.all(
       Object.entries(values).map(async ([key, value]) => [
@@ -233,7 +238,7 @@ const titleAreaFields = item => {
   const listItemEndpoint =
     `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
   const readState = async () => {
-    const [item, sitePage, versionsResult] = await Promise.all([
+    const [item, sitePageResult, fileState, versionsResult] = await Promise.all([
       get(
         `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
@@ -245,8 +250,13 @@ const titleAreaFields = item => {
         "TopicHeader,BannerImageUrl,Description,CanvasContent1," +
         "LayoutWebpartsContent"
       ),
+      get(
+        `${site}/_api/web/GetFileByServerRelativeUrl(` +
+        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType`
+      ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
+    const sitePage = sitePageResult?.d || sitePageResult;
     const versions = versionsResult.value || [];
     const latestPublished = versions
       .filter((row) => String(row.VersionLabel).endsWith(".0"))
@@ -269,11 +279,22 @@ const titleAreaFields = item => {
       item: contentItem,
       listItem: item,
       sitePage,
+      fileState,
       versions,
       latestPublished,
       newestVersion,
     };
     latestState = state;
+    return state;
+  };
+  const pollState = async predicate => {
+    let state = await readState();
+    for (let attempt = 1; attempt < 5 && !predicate(state); attempt += 1) {
+      if (typeof setTimeout === "function") {
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      state = await readState();
+    }
     return state;
   };
   const assertIdentity = (state) => {
@@ -298,10 +319,11 @@ const titleAreaFields = item => {
       failureStep = "version";
       throw new Error("SharePoint version differs from the expected version.");
     }
-    const layout = item.LayoutWebpartsContent == null
-      ? ""
-      : String(item.LayoutWebpartsContent);
-    if (await fingerprint(layout) !== INTENT.layout_fingerprint) {
+    const layout = state.sitePage.LayoutWebpartsContent
+      ?? item.LayoutWebpartsContent
+      ?? "";
+    const layoutText = String(layout);
+    if (await fingerprint(layoutText) !== INTENT.layout_fingerprint) {
       failureStep = "layout";
       throw new Error("SharePoint layout differs from the pinned layout.");
     }
@@ -310,7 +332,7 @@ const titleAreaFields = item => {
       const liveHashes = await fieldHashes(item, {
         title: state.sitePage.Title ?? titleArea.title,
         topic: state.sitePage.TopicHeader ?? titleArea.topic,
-      });
+      }, state.sitePage);
       if (
         Object.entries(INTENT.field_hashes).some(
           ([key, value]) => liveHashes[key] !== value
@@ -325,7 +347,8 @@ const titleAreaFields = item => {
 
   const before = await assertTarget(await readState());
   if (
-    before.sitePage.IsPageCheckedOutToCurrentUser
+    before.sitePage.IsPageCheckedOutToCurrentUser !== false
+      || before.fileState.CheckOutType !== 2
   ) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
@@ -365,12 +388,18 @@ const titleAreaFields = item => {
   discardRequest = () => request(`${pageEndpoint}/discardpage`, {
     method: "POST",
     headers: postHeaders
-  });
+  }, [423]);
+  failureStep = "checkout";
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
   checkoutEstablished = true;
-  failureStep = "checkout";
 
-  const checkedOut = await assertTarget(await readState(), null);
+  const checkedOut = await assertTarget(
+    await pollState(state =>
+      state.sitePage.IsPageCheckedOutToCurrentUser === true &&
+      compareVersions(state.sitePage.Version, EXPECTED_VERSION) >= 0
+    ),
+    null
+  );
   const checkoutVersion = String(checkedOut.sitePage.Version);
   if (checkedOut.sitePage.IsPageCheckedOutToCurrentUser !== true) {
     failureStep = "checkout-user";
@@ -389,28 +418,43 @@ const titleAreaFields = item => {
     body: JSON.stringify(sitePagePayload),
   });
 
-  const after = assertIdentity(await readState());
+  const after = assertIdentity(
+    await pollState(state => (
+      state.sitePage.IsPageCheckedOutToCurrentUser !== true &&
+      compareVersions(state.sitePage.Version, EXPECTED_VERSION) > 0 &&
+      state.versions.some(
+        row => String(row.VersionLabel) === String(state.sitePage.Version)
+      )
+    ))
+  );
   const currentVersion = String(after.sitePage.Version);
   const itemTitleArea = titleAreaFields(after.item);
-  const liveFieldHashes = await fieldHashes(after.item, {
-    title: after.sitePage.Title ?? itemTitleArea.title,
-    topic: after.sitePage.TopicHeader ?? itemTitleArea.topic,
-  });
+  const liveFieldHashes = await fieldHashes(
+    after.item,
+    {
+      title: after.sitePage.Title ?? itemTitleArea.title,
+      topic: after.sitePage.TopicHeader ?? itemTitleArea.topic,
+    },
+    after.sitePage
+  );
   const expectedFieldHashes = await fieldHashes({
     ...checkedOut.item,
     Title: sitePagePayload.Title ?? checkedOut.item.Title,
     BannerImageUrl: sitePagePayload.BannerImageUrl ?? checkedOut.item.BannerImageUrl,
     Description: sitePagePayload.Description ?? checkedOut.item.Description,
     CanvasContent1: sitePagePayload.CanvasContent1 ?? checkedOut.item.CanvasContent1,
+    LayoutWebpartsContent: _listItemLayout,
   }, {
     title: sitePagePayload.Title ?? payloadTitleArea.title,
     topic: sitePagePayload.TopicHeader ?? payloadTitleArea.topic,
   });
   const outcome = (
-    compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
-    currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
-    after.versions.some(row => String(row.VersionLabel) === currentVersion) &&
     after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
+    compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
+    compareVersions(currentVersion, checkoutVersion) >= 0 &&
+    currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
+    after.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    after.fileState.CheckOutType === 2 &&
     JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
   )
     ? "match"
@@ -432,6 +476,7 @@ const titleAreaFields = item => {
     page: {...PIN, item_id: String(PIN.item_id)},
     checkout_version: checkoutVersion,
     version: currentVersion,
+    checked_out: after.sitePage.IsPageCheckedOutToCurrentUser,
     has_newer_draft: after.newestVersion
       ? compareVersions(after.newestVersion, currentVersion) > 0
       : false,
@@ -448,7 +493,11 @@ const titleAreaFields = item => {
       : null,
     field_hashes: liveFieldHashes,
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
-    layout_fingerprint: await fingerprint(after.item.LayoutWebpartsContent || ""),
+    layout_fingerprint: await fingerprint(
+      after.sitePage.LayoutWebpartsContent
+      ?? after.item.LayoutWebpartsContent
+      ?? ""
+    ),
     render_digest: RENDER_DIGEST,
     version_changed: true,
   };
@@ -468,8 +517,8 @@ const titleAreaFields = item => {
     latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
   ) {
     try {
-      await discardRequest();
-      discarded = true;
+      const response = await discardRequest();
+      discarded = response.ok || response.status === 423;
     } catch (_discardError) {
       discarded = false;
     }
@@ -487,24 +536,27 @@ const titleAreaFields = item => {
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
-    version: latestVersion == null
-      ? item?.OData__UIVersionString == null
-        ? null
-        : String(item.OData__UIVersionString)
-      : String(latestVersion),
+    version: latestVersion == null ? null : String(latestVersion),
     checkout_user_id:
       latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
         ? INTENT.pinned_user_id ?? null
         : null,
     field_hashes: item ? await (async () => {
-      const titleArea = titleAreaFields(item);
+      const effectiveItem = latestState?.sitePage?.LayoutWebpartsContent == null
+        ? item
+        : {
+            ...item,
+            LayoutWebpartsContent:
+              latestState.sitePage.LayoutWebpartsContent
+          };
+      const titleArea = titleAreaFields(effectiveItem);
       const values = {
         title: titleArea.title,
         topic: titleArea.topic,
         banner: item.BannerImageUrl,
         description: item.Description,
         canvas: item.CanvasContent1,
-        layout: item.LayoutWebpartsContent,
+        layout: effectiveItem.LayoutWebpartsContent,
       };
       const result = {};
       for (const [key, value] of Object.entries(values)) {

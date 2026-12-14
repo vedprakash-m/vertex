@@ -7,6 +7,7 @@ return (async () => {
   let operations = 0;
   const visit = async (urlKey, url) => {
     let retried = false;
+    let sitePagePolls = 0;
     while (true) {
       operations += 1;
       if (operations > 256) throw new Error("Read exceeds the 256-operation budget.");
@@ -29,6 +30,21 @@ return (async () => {
         await new Promise(resolve =>
           setTimeout(resolve, parsed.retry_after_seconds * 1000)
         );
+        continue;
+      }
+      const bodyValue = parsed.body?.d || parsed.body;
+      if (
+        parsed.outcome === "ok" &&
+        urlKey === "site-page" &&
+        typeof PLAN.target.expected_version === "string" &&
+        (
+          String(bodyValue?.Version ?? "") !== PLAN.target.expected_version ||
+          bodyValue?.IsPageCheckedOutToCurrentUser === true
+        ) &&
+        sitePagePolls < 4
+      ) {
+        sitePagePolls += 1;
+        await new Promise(resolve => setTimeout(resolve, 250));
         continue;
       }
       responses.push(parsed);

@@ -153,6 +153,7 @@ def _summary(plan: ReadPlan) -> dict[str, object]:
         "published_at": "2026-12-12T21:00:00Z",
         "promoted_state": 0,
         "moderation": 0,
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": {
             "id": "17",
@@ -306,6 +307,32 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
         "analytics-daily",
         "analytics-window-7",
     ]
+    with (issue / "receipts.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "observation",
+                    "read_id": "read-draft",
+                    "kind": "draft",
+                    "intent_id": "intent-draft",
+                    "pin_epoch": 4,
+                    "observed_at": "2026-12-12T21:01:00Z",
+                    "outcome": "match",
+                    "result": "match",
+                    "version": "7.2",
+                    "field_hashes": {},
+                    "projection_match": True,
+                    "download_sha256": "0" * 64,
+                }
+            ) + "\n"
+        )
+    publish = resolve_read_plan(
+        replace(request, purpose="publish"),
+        programs_root=programs,
+        now=NOW,
+    )
+    assert publish.target["expected_version"] == "8.0"
 
 
 def test_write_program_refuses_escape_and_missing_template_markers(
@@ -710,6 +737,69 @@ def test_save_download_refuses_nonadvancing_version(
             expected_render_digest="a" * 64,
             expected_field_hashes={},
         )
+
+
+@pytest.mark.parametrize("checked_out", [None, True])
+def test_save_download_requires_checked_in_sitepage(
+    tmp_path: Path,
+    checked_out: bool | None,
+) -> None:
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "expected_version": "7.0",
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2099-12-12T22:00:00Z",
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "saved",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "page": {},
+        "checkout_version": "7.1",
+        "version": "7.1",
+        "checked_out": checked_out,
+        "version_changed": True,
+        "field_hashes": {},
+    }
+    with pytest.raises(ValueError, match="checked-in SitePage"):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation=observation,
+            download_bytes=b"{}",
+            expected_render_digest="a" * 64,
+            expected_field_hashes={},
+        )
+
+
+def test_page_read_refuses_non_boolean_sitepage_checkout_state() -> None:
+    plan = replace(_plan(), purpose="publish")
+    payload = _summary(plan)
+    payload["checked_out"] = None
+    payload.pop("summary_digest")
+    payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
+
+    with pytest.raises(ValueError, match="checked_out.*boolean"):
+        load_read_summary(plan, payload)
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["8.1.0", "8.0.1.0", "malformed.0", "8.-1.0"],
+)
+def test_publish_refuses_non_major_sitepage_versions(version: str) -> None:
+    plan = replace(_plan(), purpose="publish")
+    summary = load_read_summary(plan, _summary(plan))
+    summary = replace(summary, fields={**summary.fields, "version": version})
+
+    record = reads._page_read_record(plan, summary, {}, ())
+
+    assert record["result"] == "mismatch"
+    assert "page is not a published major SitePage version" in record["reasons"]
 
 
 @pytest.mark.parametrize(
@@ -1415,12 +1505,32 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     record_path = tmp_path / "receipts.jsonl"
     first = reads._page_read_record(
-        replace(plan, purpose="publish"),
+        replace(
+            plan,
+            purpose="publish",
+            target={**plan.target, "expected_version": "7.2"},
+        ),
         mismatched,
         {},
         record_path,
     )
+    assert "checked out by another user" not in first["reasons"]
+    assert "expected page version is not current" in first["reasons"]
     assert "no verified draft reference" in first["reasons"]
+    checked_out_to_current_user = replace(
+        summary,
+        fields={
+            **summary.fields,
+            "checkout_user_id": str(summary.fields["signed_in"]["id"]),  # type: ignore[index]
+        },
+    )
+    checked = reads._page_read_record(
+        plan,
+        checked_out_to_current_user,
+        {},
+        (),
+    )
+    assert "PAGE CHECKED OUT" not in checked["reasons"]
     record_path.write_text(
         json.dumps(
             {
@@ -1442,6 +1552,70 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     changed = reads._page_read_record(plan, summary, {}, record_path)
     assert changed["reasons"] == ["field hashes changed"]
+    assert reads._latest_draft_version(record_path) == "7.1"
+
+
+def test_page_read_record_rejects_checked_out_sitepage() -> None:
+    plan = replace(_plan(), purpose="publish")
+    summary = load_read_summary(plan, _summary(plan))
+    checked_out = replace(
+        summary,
+        fields={**summary.fields, "checked_out": True},
+    )
+
+    record = reads._page_read_record(plan, checked_out, {}, ())
+
+    assert record["result"] == "mismatch"
+    assert "page is checked out" in record["reasons"]
+    assert record["checked_out"] is True
+
+
+def test_new_matching_page_receipt_requires_checked_in_sitepage(
+    tmp_path: Path,
+) -> None:
+    record = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "publish",
+        "read_id": "read-publish",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T22:01:00Z",
+        "result": "match",
+        "reasons": [],
+    }
+
+    with pytest.raises(ValueError, match="checked-in SitePage"):
+        magazine_records.append_issue_record(
+            tmp_path / "receipts.jsonl",
+            record,
+            issue=1,
+            kind="receipt",
+            identity=("read_id", "day", "window"),
+        )
+
+
+def test_new_matching_save_receipt_requires_checked_in_sitepage(
+    tmp_path: Path,
+) -> None:
+    record = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "draft",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T22:01:00Z",
+        "outcome": "match",
+        "version": "7.1",
+        "field_hashes": {},
+        "projection_match": True,
+        "download_sha256": "0" * 64,
+    }
+
+    with pytest.raises(ValueError, match="checked-in SitePage"):
+        magazine_records.append_save_observation(
+            tmp_path / "receipts.jsonl",
+            record,
+        )
 
 
 def test_read_record_ignores_list_checkout_columns_for_page_state(
@@ -1506,6 +1680,7 @@ def test_save_observation_covers_payload_codes_and_closed_id_binding(
         "observed_at": "2026-12-12T20:00:00Z",
         "checkout_version": "7.1",
         "version": "7.2",
+        "checked_out": False,
         "field_hashes": {"layout": "c" * 64},
         "render_digest": "b" * 64,
         "payload_fingerprint": "wrong",
@@ -1849,7 +2024,7 @@ def test_journals_publish_checks_and_download_fallbacks(
         {},
         Path("missing"),
     )
-    assert "page is not the latest published version" in record["reasons"]
+    assert "page is not a published major SitePage version" in record["reasons"]
     with pytest.raises(ValueError, match="missing page"):
         reads._page_read_record(
             plan,

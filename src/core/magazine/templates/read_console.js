@@ -6,24 +6,42 @@ const PLAN = __VERTEX_PLAN__;
   let resolvedItemId = String(PLAN.target.item_id || "");
   let operations = 0;
   const visit = async (urlKey, url) => {
-    operations += 1;
-    if (operations > 256) throw new Error("Read exceeds the 256-operation budget.");
-    const response = await fetch(url, {
-      method: "GET",
-      credentials: "same-origin",
-      headers: {
-        Accept: "application/json;odata=nometadata"
+    let sitePagePolls = 0;
+    while (true) {
+      operations += 1;
+      if (operations > 256) throw new Error("Read exceeds the 256-operation budget.");
+      const response = await fetch(url, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json;odata=nometadata"
+        }
+      });
+      const body = await response.text();
+      const parsed = VERTEX_READ_CORE.parseResponse(
+        urlKey,
+        response.url || window.location.href,
+        body,
+        PLAN.target.site
+      );
+      const bodyValue = parsed.body?.d || parsed.body;
+      if (
+        parsed.outcome === "ok" &&
+        urlKey === "site-page" &&
+        typeof PLAN.target.expected_version === "string" &&
+        (
+          String(bodyValue?.Version ?? "") !== PLAN.target.expected_version ||
+          bodyValue?.IsPageCheckedOutToCurrentUser === true
+        ) &&
+        sitePagePolls < 4
+      ) {
+        sitePagePolls += 1;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        continue;
       }
-    });
-    const body = await response.text();
-    const parsed = VERTEX_READ_CORE.parseResponse(
-      urlKey,
-      response.url || window.location.href,
-      body,
-      PLAN.target.site
-    );
-    responses.push(parsed);
-    return parsed;
+      responses.push(parsed);
+      return parsed;
+    }
   };
   for (const entry of PLAN.urls) {
     let parsed = await visit(

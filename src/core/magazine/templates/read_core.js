@@ -437,15 +437,18 @@
       topic: properties?.topicHeader ?? ""
     };
   };
-  const fieldHashes = item => {
-    const titleArea = titleAreaFields(item);
+  const fieldHashes = (item, sitePage) => {
+    const effectiveItem = sitePage?.LayoutWebpartsContent == null
+      ? item
+      : {...item, LayoutWebpartsContent: sitePage.LayoutWebpartsContent};
+    const titleArea = titleAreaFields(effectiveItem);
     const values = {
       title: titleArea.title,
       topic: titleArea.topic,
       banner: item?.BannerImageUrl,
       description: item?.Description,
       canvas: item?.CanvasContent1,
-      layout: item?.LayoutWebpartsContent
+      layout: effectiveItem?.LayoutWebpartsContent
     };
     return Object.fromEntries(
       Object.entries(values).map(([key, value]) => [
@@ -467,6 +470,8 @@
     const listedItem = listedBody.d ?? listedBody;
     const sitePageBody = responseBody(responses, "site-page") || {};
     const sitePage = sitePageBody.d ?? sitePageBody;
+    const fileStateBody = responseBody(responses, "file-state") || {};
+    const fileState = fileStateBody.d ?? fileStateBody;
     const item = {
       ...listedItem,
       ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
@@ -510,14 +515,18 @@
       version: (
         sitePage.OData__UIVersionString ??
         sitePage.UIVersionString ??
-        sitePage.Version ??
-        item.OData__UIVersionString
+        sitePage.Version
       ) == null ? null : String(
         sitePage.OData__UIVersionString ??
         sitePage.UIVersionString ??
-        sitePage.Version ??
-        item.OData__UIVersionString
+        sitePage.Version
       ),
+      checked_out:
+        typeof sitePage.IsPageCheckedOutToCurrentUser !== "boolean"
+          || typeof fileState.CheckOutType !== "number"
+          ? null
+          : sitePage.IsPageCheckedOutToCurrentUser ||
+            fileState.CheckOutType !== 2,
       versions,
       latest_published_version:
         sitePage.LatestPublishedVersion ??
@@ -531,15 +540,15 @@
         null,
       promoted_state: sitePage.PromotedState ?? item.PromotedState ?? null,
       moderation: sitePage.ModerationStatus ?? item.ModerationStatus ?? null,
-      checkout_user_id: listedItem.CheckoutUser?.Id == null
-        ? null
-        : String(listedItem.CheckoutUser.Id),
+      checkout_user_id: sitePage.IsPageCheckedOutToCurrentUser === true
+        ? String(currentUser.Id ?? "")
+        : null,
       signed_in: {
         id: String(currentUser.Id ?? ""),
         login: String(currentUser.LoginName ?? ""),
         email: String(currentUser.Email ?? "")
       },
-      hashes: fieldHashes(item)
+      hashes: fieldHashes(item, sitePage)
     };
   };
   const compareVersions = (left, right) => {
