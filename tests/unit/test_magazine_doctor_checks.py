@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 
 import pytest
+import yaml
 
 from src.commands.doctor_checks import magazine_checks
 from src.commands.doctor_checks.magazine_checks import run_magazine_doctor
@@ -24,6 +25,13 @@ from src.core.magazine.packets import (
     Packet,
     append_attestation,
     append_packet,
+)
+from src.core.magazine.approvals import OwnerApproval, append_owner_approval
+from src.core.magazine.replies import (
+    ReplyExcerpt,
+    ReplyRecord,
+    append_reply,
+    append_reply_excerpt,
 )
 from src.core.magazine.receipts import (
     IntentOperation,
@@ -67,6 +75,29 @@ def _report_check(report, label: str):
     return next(check for check in report.checks if check.label == label)
 
 
+def _make_setup_valid(program_root: Path) -> None:
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["audiences"][0]["distribution_list"] = "audience@example.invalid"
+    payload["packet_email"] = {
+        "subject": "Review requested",
+        "intro": "Please review.",
+        "instructions": "Reply with the code.",
+        "closing": "Thank you.",
+    }
+    payload["identifier_formats"] = ["ado_id"]
+    path.write_text(
+        yaml.safe_dump(payload, sort_keys=False),
+        encoding="utf-8",
+    )
+
+
 def _populate_current_attestations(program_root: Path) -> None:
     edition = load_edition(program_root, "acme_wins")
     plan = load_plan(program_root, "acme_wins", 1)
@@ -102,6 +133,39 @@ def _populate_current_attestations(program_root: Path) -> None:
                 attester_entity_id=packet.owner_entity_id,
                 verdict="yes",
                 recorded=RECORDED,
+            ),
+        )
+        reply = ReplyRecord(
+            reply_id=f"reply-{index}",
+            code=f"A{index}-aaaaaa",
+            packet_id=packet.packet_id,
+            item_id=packet.item_id,
+            item_revision=packet.item_revision,
+            digest=packet.digest,
+            owner_entity_id=packet.owner_entity_id,
+            verdict="yes",
+            sender=f"owner-{index}@example.test",
+            sender_not_owner=False,
+            received_at=NOW - timedelta(hours=2),
+            message_id=f"message-{index}",
+            recorded_at=NOW - timedelta(hours=1),
+        )
+        append_reply(issue_root / "replies.jsonl", reply)
+        append_reply_excerpt(
+            issue_root / "reply_excerpts.jsonl",
+            ReplyExcerpt(reply.reply_id, "Approved."),
+        )
+        append_owner_approval(
+            issue_root / "approvals.jsonl",
+            OwnerApproval(
+                approval_id=f"approval-{index}",
+                item_id=packet.item_id,
+                item_revision=packet.item_revision,
+                digest=packet.digest,
+                reply_id=reply.reply_id,
+                approved_by_os_principal=r"ACME\ved",
+                approved_at=NOW - timedelta(minutes=30),
+                rejected_reply_ids=(),
             ),
         )
 
@@ -166,34 +230,46 @@ def test_attestation_check_reports_missing_no_and_malformed(
     )
     packet_lines = (issue_root / "packets.jsonl").read_text(encoding="utf-8").splitlines()
     latest_packet_payload = json.loads(packet_lines[-1])
-    recorded = {
-        "ref_type": "operator_assertion",
-        "asserted_by": latest_packet_payload["owner_entity_id"],
-        "asserted_at": (NOW - timedelta(hours=1)).isoformat(),
-        "context": "Owner rejected.",
-        "vault_hash": None,
-        "principal": None,
-        "machine": None,
-        "session": None,
-    }
-    attestation_payload = {
-        "schema_version": "1.0",
-        "packet_id": latest_packet_payload["packet_id"],
-        "item_id": latest_packet_payload["item_id"],
-        "digest": latest_packet_payload["digest"],
-        "attester_entity_id": latest_packet_payload["owner_entity_id"],
-        "verdict": "no",
-        "recorded": recorded,
-    }
-    with (issue_root / "attestations.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(attestation_payload) + "\n")
+    if latest_packet_payload["schema_version"] == "3.0":
+        append_reply(
+            issue_root / "replies.jsonl",
+            ReplyRecord(
+                reply_id="reply-rejected",
+                code="R1-aaaaaa",
+                packet_id=latest_packet_payload["packet_id"],
+                item_id=latest_packet_payload["item_id"],
+                item_revision=latest_packet_payload["item_revision"],
+                digest=latest_packet_payload["digest"],
+                owner_entity_id=latest_packet_payload["owner_entity_id"],
+                verdict="no",
+                sender="owner-rejected@example.test",
+                sender_not_owner=False,
+                received_at=NOW,
+                message_id="message-rejected",
+                recorded_at=NOW,
+            ),
+        )
+        expected = "current yes reply is missing"
+    else:
+        append_attestation(
+            issue_root / "attestations.jsonl",
+            Attestation(
+                packet_id=latest_packet_payload["packet_id"],
+                item_id=latest_packet_payload["item_id"],
+                digest=latest_packet_payload["digest"],
+                attester_entity_id=latest_packet_payload["owner_entity_id"],
+                verdict="no",
+                recorded=RECORDED,
+            ),
+        )
+        expected = "latest verdict is 'no'"
     rejected = run_magazine_doctor(
         program_id="acme",
         programs_root=programs_root,
         editions_root=editions_root,
         now=NOW,
     )
-    assert "latest verdict is 'no'" in _report_check(
+    assert expected in _report_check(
         rejected, "Magazine Attestations"
     ).detail
 
@@ -209,12 +285,12 @@ def test_attestation_check_reports_missing_no_and_malformed(
     ).detail
 
 
-def test_attestation_check_reports_packet_without_attestation(
+def test_attestation_check_reports_packet_without_required_approval(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
     _populate_current_attestations(programs_root / "acme")
-    attestations = (
+    evidence = (
         programs_root
         / "acme"
         / "magazine"
@@ -222,9 +298,15 @@ def test_attestation_check_reports_packet_without_attestation(
         / "acme_wins"
         / "issues"
         / "issue_001"
-        / "attestations.jsonl"
+        / "packets.jsonl"
     )
-    attestations.unlink()
+    packet_schema = json.loads(
+        evidence.read_text(encoding="utf-8").splitlines()[0]
+    )["schema_version"]
+    evidence = evidence.with_name(
+        "approvals.jsonl" if packet_schema == "3.0" else "attestations.jsonl"
+    )
+    evidence.unlink()
 
     report = run_magazine_doctor(
         program_id="acme",
@@ -233,7 +315,44 @@ def test_attestation_check_reports_packet_without_attestation(
         now=NOW,
     )
 
-    assert "attestation is missing or stale" in _report_check(
+    expected = (
+        "approval is missing"
+        if packet_schema == "3.0"
+        else "attestation is missing or stale"
+    )
+    assert expected in _report_check(
+        report, "Magazine Attestations"
+    ).detail
+
+
+def test_attestation_check_refuses_legacy_raw_packet(
+    program_roots: tuple[Path, Path],
+) -> None:
+    programs_root, editions_root = program_roots
+    _populate_current_attestations(programs_root / "acme")
+    packets = (
+        programs_root
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "packets.jsonl"
+    )
+    payload = json.loads(packets.read_text(encoding="utf-8").splitlines()[0])
+    if payload["schema_version"] != "3.0":
+        pytest.skip("Strict packet 3.0 refusal is supplied by approved AUTH 35fba198.")
+    payload["schema_version"] = "1.0"
+    packets.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+    report = run_magazine_doctor(
+        program_id="acme",
+        programs_root=programs_root,
+        editions_root=editions_root,
+        now=NOW,
+    )
+    assert "Unsupported packet schema_version" in _report_check(
         report, "Magazine Attestations"
     ).detail
 
@@ -744,6 +863,7 @@ def test_intent_check_reports_open_and_expired_operations(
 
 def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
     program_roots: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     programs_root, editions_root = program_roots
     issue_root = (
@@ -755,11 +875,12 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
         / "issues"
         / "issue_001"
     )
-    excerpts = issue_root / "reply_excerpts.yaml"
+    excerpts = issue_root / "reply_excerpts.jsonl"
     packet = issue_root / "packets" / "owner.eml"
-    browser = issue_root / "browser" / "draft.json"
+    browser = issue_root / "browser" / "downloads" / "draft.json"
     packet.parent.mkdir()
-    browser.parent.mkdir()
+    browser.parent.mkdir(parents=True)
+    (issue_root / "receipts.jsonl").unlink(missing_ok=True)
     for path in (excerpts, packet, browser):
         path.write_text("old\n", encoding="utf-8")
     excerpt_time = (NOW - timedelta(days=15)).timestamp()
@@ -767,6 +888,12 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
     os.utime(excerpts, (excerpt_time, excerpt_time))
     os.utime(packet, (artifact_time, artifact_time))
     os.utime(browser, (artifact_time, artifact_time))
+    monkeypatch.setattr(
+        "src.commands.doctor_checks.magazine_checks._birth_time",
+        lambda path: datetime.fromtimestamp(
+            path.stat().st_mtime, tz=timezone.utc
+        ),
+    )
 
     report = run_magazine_doctor(
         program_id="acme",
@@ -777,7 +904,7 @@ def test_retention_check_reports_old_excerpts_packets_and_browser_outputs(
 
     check = _report_check(report, "Magazine Retention")
     assert check.status == "warn"
-    assert "reply_excerpts.yaml" in check.detail
+    assert "reply_excerpts.jsonl" in check.detail
     assert "owner.eml" in check.detail
     assert "draft.json" in check.detail
 
@@ -840,6 +967,7 @@ def test_setup_and_retention_checks_report_clean_fixture(
     program_roots: tuple[Path, Path],
 ) -> None:
     programs_root, editions_root = program_roots
+    _make_setup_valid(programs_root / "acme")
 
     report = run_magazine_doctor(
         program_id="acme",

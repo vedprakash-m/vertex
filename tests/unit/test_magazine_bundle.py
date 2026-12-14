@@ -15,11 +15,59 @@ from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.bundle import (
     DRAFT_VISIBILITY_ANSWER,
     DraftVisibilityApproval,
+    _sharepoint_payload,
+    _sharepoint_topic,
     append_approval,
     current_approval,
     issue_save_bundle,
 )
 from src.core.magazine.models import PageIdentity, PagePin
+
+
+def test_sharepoint_payload_projects_topic_from_layout_without_list_field() -> None:
+    layout = json.dumps([{
+        "webPartData": {
+            "properties": {
+                "title": "Synthetic newsletter",
+                "topicHeader": "Synthetic topic",
+                "showTopicHeader": True,
+            }
+        }
+    }])
+    projected = _sharepoint_payload({
+        "Title": "Synthetic newsletter",
+        "TopicHeader": "must not be posted",
+        "CanvasContent1": "[]",
+        "LayoutWebpartsContent": layout,
+    })
+
+    assert "TopicHeader" not in projected
+    assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == "Synthetic topic"
+
+
+def test_sharepoint_legacy_payload_omits_nonexistent_topic_field() -> None:
+    projected = _sharepoint_payload({
+        "title": "Synthetic newsletter",
+        "topic": "must not be posted",
+        "banner": {"url": "/banner.png"},
+        "canvas": [],
+        "layout": "",
+    })
+
+    assert "TopicHeader" not in projected
+    assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == ""
+
+
+def test_sharepoint_topic_decodes_double_encoded_title_area_html() -> None:
+    layout = (
+        '<div data-sp-controldata="{&amp;quot;webPartData&amp;quot;:'
+        '{&amp;quot;properties&amp;quot;:{&amp;quot;title&amp;quot;:'
+        '&amp;quot;Synthetic newsletter&amp;quot;,&amp;quot;topicHeader&amp;quot;:'
+        '&amp;quot;Synthetic topic&amp;quot;,&amp;quot;showTopicHeader&amp;quot;:'
+        'true}}}"></div>'
+    )
+
+    assert _sharepoint_topic(layout) == "Synthetic topic"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +113,9 @@ def test_append_approval_is_idempotent_and_binds_current_lookup(
     assert append_approval(path, approval) is True
     assert append_approval(path, approval) is False
     assert path.read_text(encoding="utf-8").count("\n") == 1
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["schema_version"] == "3.0"
+    assert payload["record_type"] == "draft_visibility"
     assert current_approval(
         path,
         page_pin=pin,
@@ -265,13 +316,18 @@ def test_issue_save_bundle_embeds_exact_pin_version_digest_and_payload(
     assert json.loads(_extract_json(source, "PAYLOAD")) == json.loads(payload)
     assert "__VERTEX_INTENT__" not in source
     assert '"operation":"blocked"' in source
-    for endpoint in ("/_api/contextinfo", "/checkoutpage", "/savepageasdraft"):
+    for endpoint in (
+        "/_api/contextinfo",
+        "/checkoutpage",
+        "/savepageasdraft",
+        "/discardpage",
+    ):
         assert endpoint in source
-    assert source.count('method: "POST"') == 3
+    assert source.count('method: "POST"') == 4
     assert 'method: "POST"' in source
     assert "/_api/web/currentuser" in source
     assert "/_api/sitepages/publish" not in source
-    assert "discard" not in source.lower()
+    assert "/discardpage" in source
 
 
 def test_issue_save_bundle_refuses_template_missing_required_marker(

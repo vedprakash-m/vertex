@@ -3,10 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from html import unescape
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any, Mapping
 
 import portalocker
@@ -34,7 +36,11 @@ class DraftVisibilityApproval:
 
 
 def append_approval(path: Path, approval: DraftVisibilityApproval) -> bool:
-    record = _to_jsonable(approval)
+    record = {
+        **_to_jsonable(approval),
+        "schema_version": "3.0",
+        "record_type": "draft_visibility",
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     with portalocker.Lock(str(path), mode="a+", timeout=5, encoding="utf-8") as handle:
         handle.seek(0)
@@ -105,6 +111,8 @@ def issue_save_bundle(
     blocked = {
         "intent_id": "",
         "operation": "blocked",
+        "login": "",
+        "os_principal": "",
         "principal": "",
         "created_at": "",
         "expires_at": "",
@@ -162,12 +170,17 @@ def issue_save_script(
     serialized = {
         "intent_id": intent.intent_id,
         "operation": intent.operation.value,
+        "login": getattr(intent, "login", intent.principal),
+        "os_principal": getattr(intent, "os_principal", intent.principal),
         "principal": intent.principal,
         "created_at": intent.created_at.isoformat(),
         "expires_at": intent.expires_at.isoformat(),
         "pin_epoch": intent.pin_epoch,
         "expected_version": intent.expected_version,
         "layout_fingerprint": intent.layout_fingerprint,
+        "layout_hash": intent.layout_fingerprint,
+        "field_hashes": getattr(intent, "field_hashes", {}),
+        "pinned_user_id": getattr(intent, "pinned_user_id", None),
         "payload_fingerprint": intent.payload_fingerprint,
         "render_digest": intent.render_digest,
     }
@@ -255,7 +268,9 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         key in payload
         for key in ("Title", "CanvasContent1", "LayoutWebpartsContent")
     ):
-        return dict(payload)
+        projected = dict(payload)
+        projected.pop("TopicHeader", None)
+        return projected
     canvas = payload.get("canvas")
     if canvas is None:
         raise ValueError("render payload does not contain a canvas")
@@ -267,7 +282,6 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     banner_url = banner.get("url") if isinstance(banner, Mapping) else None
     result: dict[str, Any] = {
         "Title": payload.get("title", ""),
-        "TopicHeader": payload.get("topic", ""),
         "BannerImageUrl": banner_url or "",
         "CanvasContent1": canvas_value,
         "LayoutWebpartsContent": payload.get("layout", ""),
@@ -276,6 +290,55 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(description, str):
         result["Description"] = description
     return result
+
+
+def _sharepoint_topic(layout: object) -> str:
+    if isinstance(layout, str):
+        values: list[object] = []
+        try:
+            values.append(json.loads(layout))
+        except json.JSONDecodeError:
+            pattern = re.compile(
+                r"data-sp-(?:controldata|webpartdata)\s*=\s*"
+                r"""(["'])(.*?)\1""",
+                re.IGNORECASE | re.DOTALL,
+            )
+            for match in pattern.finditer(layout):
+                encoded = match.group(2)
+                decoded = encoded
+                for _ in range(4):
+                    next_value = unescape(decoded)
+                    if next_value == decoded:
+                        break
+                    decoded = next_value
+                candidate: object = decoded
+                for _ in range(4):
+                    if not isinstance(candidate, str):
+                        break
+                    try:
+                        candidate = json.loads(candidate)
+                    except json.JSONDecodeError:
+                        candidate = None
+                        break
+                if candidate is not None:
+                    values.append(candidate)
+        layout = values
+    pending: list[object] = [layout]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(reversed(value))
+            continue
+        if not isinstance(value, Mapping):
+            continue
+        properties = value.get("properties")
+        if isinstance(properties, Mapping) and (
+            "topicHeader" in properties or "showTopicHeader" in properties
+        ):
+            topic = properties.get("topicHeader")
+            return str(topic) if topic is not None else ""
+        pending.extend(reversed(tuple(value.values())))
+    return ""
 
 
 def _compact_json(value: Any) -> str:

@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0",
+  "program": "program_b",
+  "edition": "program_b_notes",
+  "issues": [
+    1,
+    2
+  ],
+  "allowed_actors": [
+    "agent",
+    "ved"
+  ],
+  "allowed_routes": [
+    "approve",
+    "doctor",
+    "feedback",
+    "intake",
+    "item",
+    "lint",
+    "packets",
+    "plan",
+    "qa",
+    "read",
+    "record",
+    "render",
+    "replies",
+    "send",
+    "status",
+    "withdraw"
+  ],
+  "placeholder": "P0.5 PLACEHOLDER",
+  "golden_path_rows": [
+    {"number": 1, "name": "intake_reads", "owner": "AIN", "actions": ["read:intake-index", "read:intake-content", "record:read", "intake:import"]},
+    {"number": 2, "name": "propose_vetting", "owner": "AIN", "actions": ["intake:vet:propose"]},
+    {"number": 3, "name": "decide_submissions", "owner": "VED", "actions": ["handoff:intake-vet"]},
+    {"number": 4, "name": "intake_status_script", "owner": "VED", "actions": ["handoff:intake-status-script"]},
+    {"number": 5, "name": "record_status_results", "owner": "AIN", "actions": ["intake:import:status-result"]},
+    {"number": 6, "name": "author_issue", "owner": "AUTH", "actions": ["plan:new", "item:new", "item:edit", "plan:place", "lint"]},
+    {"number": 7, "name": "render_preview", "owner": "AUTH", "actions": ["render"]},
+    {"number": 8, "name": "review_preview", "owner": "VED", "actions": ["handoff:preview-review"]},
+    {"number": 9, "name": "generate_packets", "owner": "AUTH", "actions": ["packets"]},
+    {"number": 10, "name": "send_owner_drafts", "owner": "VED", "actions": ["handoff:outlook"]},
+    {"number": 11, "name": "replies_and_reissue", "owner": "AUTH", "actions": ["replies:add", "item:edit", "packets", "packets:reminders"]},
+    {"number": 12, "name": "send_reminders", "owner": "VED", "actions": ["handoff:outlook"]},
+    {"number": 13, "name": "copy_sharepoint_page", "owner": "VED", "actions": ["handoff:sharepoint-copy"]},
+    {"number": 14, "name": "pin_and_refresh_intake", "owner": "RW", "actions": ["read:pin", "read:intake-index", "record:read"]},
+    {"number": 15, "name": "approve_save", "owner": "VED", "actions": ["approve:save"]},
+    {"number": 16, "name": "run_save_script", "owner": "VED", "actions": ["handoff:save-script"]},
+    {"number": 17, "name": "record_draft_and_qa", "owner": "RW", "actions": ["record:draft", "qa"]},
+    {"number": 18, "name": "approve_release", "owner": "VED", "actions": ["approve:release"]},
+    {"number": 19, "name": "pre_publish_check", "owner": "RW", "actions": ["read:check", "read:intake-index", "record:read"]},
+    {"number": 20, "name": "publish", "owner": "VED", "actions": ["handoff:publish"]},
+    {"number": 21, "name": "record_publication", "owner": "RW", "actions": ["read:publish", "record:read"]},
+    {"number": 22, "name": "send_newsletter", "owner": "VED", "actions": ["send", "handoff:intake-status-script"]},
+    {"number": 23, "name": "record_final_status", "owner": "AIN", "actions": ["intake:import:status-result"]},
+    {"number": 24, "name": "metrics_and_trend", "owner": "AIN", "actions": ["read:metrics", "record:read"]}
+  ],
+  "exception_steps": [
+    {"name": "correction_after_publish", "owner": "AUTH", "issue": 1, "trigger": "item:edit", "end": "measured"},
+    {"name": "withdraw_and_rerelease", "owner": "LIFE", "issue": 1, "trigger": "withdraw", "end": "measured"}
+  ],
+  "owners": {
+    "approve": "LIFE",
+    "doctor": "LIFE",
+    "feedback": "LIFE",
+    "intake": "AIN",
+    "item": "AUTH",
+    "lint": "AUTH",
+    "packets": "AUTH",
+    "plan": "AUTH",
+    "qa": "AUTH",
+    "read": "RW",
+    "record": "RW",
+    "render": "AUTH",
+    "replies": "AUTH",
+    "send": "LIFE",
+    "status": "LIFE",
+    "withdraw": "LIFE"
+  },
+  "segments": {
+    "authoring": {
+      "owner": "AUTH",
+      "seed": "v3_issue_records"
+    },
+    "lifecycle_records": {
+      "owner": "LIFE",
+      "seed": "v3_issue_records"
+    },
+    "reads_writes": {
+      "owner": "RW",
+      "seed": "v3_issue_records"
+    },
+    "analytics_intake": {
+      "owner": "AIN",
+      "seed": "v3_issue_and_edition_records"
+    },
+    "status_doctor": {
+      "owner": "LIFE",
+      "seed": "v3_issue_and_edition_records"
+    }
+  },
+  "mail": {
+    "allowed_senders": [
+      "ved"
+    ]
+  }
+}

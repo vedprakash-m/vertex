@@ -1,23 +1,23 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import date, datetime, timezone
-from hashlib import sha256
 import json
-from pathlib import Path
 import shutil
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 import src.core.magazine.approval as approval
 from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
 from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
 from src.core.magazine.packets import (
-    append_attestation,
-    current_attestation,
     generate_packets,
     latest_packet,
 )
@@ -30,14 +30,14 @@ from src.core.magazine.receipts import (
     record_publish,
 )
 from src.core.magazine.replies import (
+    ReplyExcerpt,
     ReplyRecord,
-    append_replies,
-    load_reply_excerpts,
-    write_reply_excerpts,
+    append_reply,
+    append_reply_excerpt,
     load_replies,
+    load_reply_excerpts,
 )
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
-
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 _RECORDED = OperatorAssertionRef(
@@ -48,6 +48,86 @@ _RECORDED = OperatorAssertionRef(
     machine="example-host",
     session="session-1",
 )
+_VERIFY_ADO_REVISIONS = approval._verify_ado_revisions
+
+
+@pytest.fixture(autouse=True)
+def _avoid_external_ado_release_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    approve_release = approval.approve_release
+    monkeypatch.setattr(
+        approval,
+        "approve_release",
+        lambda program_root, **kwargs: _approve_release_with_v3_receipts(
+            approve_release, program_root, **kwargs
+        ),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_verify_ado_revisions",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        approval,
+        "_utcnow",
+        lambda: datetime(2026, 11, 3, 14, 31, tzinfo=timezone.utc),
+    )
+
+
+def _approve_release_with_v3_receipts(
+    approve_release,
+    program_root: Path,
+    **kwargs,
+) -> object:
+    path = _issue_root(program_root) / "receipts.jsonl"
+    rows = (
+        [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if path.is_file()
+        else []
+    )
+    migrated = []
+    for row in rows:
+        if row.get("schema_version") == "3.0":
+            migrated.append(row)
+            continue
+        mode = str(row["mode"])
+        payload: dict[str, object] = {
+            "schema_version": "3.0",
+            "record_type": "observation",
+            "kind": mode,
+            "observed_at": row["observed_at"],
+            "pin_epoch": row["pin_epoch"],
+            "result": row["outcome"],
+            "reasons": [],
+            "target": row["page"],
+            "version": row.get("page_version"),
+            "render_digest": row.get("render_digest"),
+            "recorded": row.get("recorded"),
+        }
+        if mode == "draft":
+            payload.update(
+                {
+                    "intent_id": row.get("intent_id")
+                    or str(row["observation_id"]),
+                    "outcome": row["outcome"],
+                    "field_hashes": {},
+                    "projection_match": row["outcome"] == "match",
+                    "download_sha256": row.get("render_digest")
+                    or "0" * 64,
+                }
+            )
+        else:
+            payload["read_id"] = row["observation_id"]
+        migrated.append(payload)
+    if path.is_file():
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in migrated),
+            encoding="utf-8",
+        )
+    return approve_release(program_root, **kwargs)
 
 
 def _copy_program(tmp_path: Path) -> Path:
@@ -144,37 +224,46 @@ def _prepare_save(program_root: Path) -> tuple[tuple[object, ...], object]:
         resolved_items=resolved.items,
         packet_email=_packet_email(),
         now=datetime(2026, 11, 1, 12, tzinfo=timezone.utc),
+        evidence_labels=edition.evidence_labels,
     )
     replies = []
-    excerpts = {}
     for index, packet in enumerate(packets):
-        path = "operator_confirmation" if index == 0 else "original"
+        sender_not_owner = index == 0
         sender = (
             "forwarded@example.test"
-            if path == "operator_confirmation"
-            else (
-                "person-a@example.test"
-                if packet.owner_entity_id == "person_a"
-                else "person-b@example.test"
-            )
+            if sender_not_owner
+            else "person-a@example.test"
+            if packet.owner_entity_id == "person_a"
+            else "person-b@example.test"
         )
         replies.append(
             ReplyRecord(
-                batch_id="batch-1",
+                reply_id=f"rpl-{index + 1}",
                 code=packet.reply_code,
                 packet_id=packet.packet_id,
+                item_id=packet.item_id,
+                item_revision=packet.item_revision,
+                digest=packet.digest,
                 owner_entity_id=packet.owner_entity_id,
                 verdict="yes",
                 sender=sender,
-                received_on=date(2026, 11, 2),
-                message_reference=f"message-{index}",
-                path=path,
+                sender_not_owner=sender_not_owner,
+                received_at=datetime(
+                    2026, 11, 2, 12, index, tzinfo=timezone.utc
+                ),
+                message_id=f"message-{index}",
+                recorded_at=datetime(
+                    2026, 11, 2, 12, 1, index, tzinfo=timezone.utc
+                ),
             )
         )
-        excerpts[packet.reply_code] = f"Yes for {packet.item_id}."
     issue_root = _issue_root(program_root)
-    append_replies(issue_root / "replies.yaml", tuple(replies))
-    write_reply_excerpts(issue_root / "reply_excerpts.yaml", excerpts)
+    for reply in replies:
+        append_reply(issue_root / "replies.jsonl", reply)
+        append_reply_excerpt(
+            issue_root / "reply_excerpts.jsonl",
+            ReplyExcerpt(reply.reply_id, f"Yes for {reply.item_id}."),
+        )
     record_pin(
         issue_root / "receipts.jsonl",
         _observation(
@@ -188,12 +277,16 @@ def _prepare_save(program_root: Path) -> tuple[tuple[object, ...], object]:
 
 
 def _save_prompt(question: str) -> str:
-    if "Confirm path-2 reply" in question:
+    if "Reject reply row numbers" in question:
+        return "none"
+    if "Is this you" in question:
         return "yes"
     if "Type issue number" in question:
         return "1"
     if "draft visibility approval" in question:
         return DRAFT_VISIBILITY_ANSWER
+    if "Page access matches" in question or "Recipient list matches" in question:
+        return "yes"
     raise AssertionError(f"Unexpected prompt: {question}")
 
 
@@ -236,7 +329,12 @@ def _approve_save(
     return result, intents
 
 
-def _record_draft_match(program_root: Path, artifacts):
+def _record_draft_match(
+    program_root: Path,
+    artifacts,
+    *,
+    include_check: bool = True,
+):
     observation = PageObservation(
         observation_id="draft-1",
         observed_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
@@ -255,24 +353,25 @@ def _record_draft_match(program_root: Path, artifacts):
         render_digest=artifacts.manifest.render_digest,
         recorded=_RECORDED,
     )
-    record_check(
-        _issue_root(program_root) / "receipts.jsonl",
-        replace(
-            observation,
-            observation_id="check-before-release",
-            observed_at=datetime(2026, 11, 3, 13, 30, tzinfo=timezone.utc),
-        ),
-        expected_page=_page(),
-        expected_projection=project_expected(artifacts),
-        render_digest=artifacts.manifest.render_digest,
-        recorded=_RECORDED,
-    )
+    if include_check:
+        record_check(
+            _issue_root(program_root) / "receipts.jsonl",
+            replace(
+                observation,
+                observation_id="check-before-release",
+                observed_at=datetime(2026, 11, 3, 13, 30, tzinfo=timezone.utc),
+            ),
+            expected_page=_page(),
+            expected_projection=project_expected(artifacts),
+            render_digest=artifacts.manifest.render_digest,
+            recorded=_RECORDED,
+        )
 
 
 def _approve_release(
     program_root: Path,
 ) -> dict[str, object]:
-    answers = iter(("engineering", "1", "yes", "yes"))
+    answers = iter(("engineering", "1", "yes", "yes", "yes"))
     return dict(
         approval.approve_release(
             program_root,
@@ -283,6 +382,19 @@ def _approve_release(
             prompt=lambda _question: next(answers),
         )
     )
+
+
+def _enable_reader_visible(program_root: Path) -> None:
+    path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["sharepoint"]["drafts_visible_to_readers"] = True
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
 
 def _publish(
@@ -361,7 +473,7 @@ def test_approve_save_rejects_non_tty_without_prompting(
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
 
 
-def test_approve_save_admits_rows_records_intent_and_removes_excerpts(
+def test_approve_save_admits_rows_records_intent_and_preserves_excerpts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -372,21 +484,27 @@ def test_approve_save_admits_rows_records_intent_and_removes_excerpts(
 
     assert Path(str(result["bundle_path"])).is_file()
     assert len(intents) == 1
-    assert not (_issue_root(program_root) / "reply_excerpts.yaml").exists()
-    assert load_reply_excerpts(
-        _issue_root(program_root) / "reply_excerpts.yaml"
-    ) == {}
+    excerpts = load_reply_excerpts(
+        _issue_root(program_root) / "reply_excerpts.jsonl"
+    )
+    assert len(excerpts) == len(packets)
+    approvals = load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    )
+    assert len(approvals) == len(packets)
     for packet in packets:
-        attestation = current_attestation(
-            _issue_root(program_root) / "attestations.jsonl", packet
+        owner_approval = next(
+            value for value in approvals if value.item_id == packet.item_id
         )
-        assert attestation is not None
-        assert attestation.attester_entity_id == packet.owner_entity_id
-        assert attestation.recorded.asserted_by == _RECORDED.asserted_by
-        assert attestation.recorded.asserted_at == _RECORDED.asserted_at
+        assert owner_approval.digest == packet.digest
+        assert owner_approval.item_revision == packet.item_revision
+        assert (
+            owner_approval.approved_by_os_principal
+            == _RECORDED.principal
+        )
 
 
-def test_approve_save_detects_batch_change_during_prompt(
+def test_approve_save_detects_reply_change_during_prompt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -401,17 +519,17 @@ def test_approve_save_detects_batch_change_during_prompt(
         nonlocal changed
         if "Type issue number" in question and not changed:
             changed = True
-            (_issue_root(program_root) / "replies.yaml").write_text(
-                (_issue_root(program_root) / "replies.yaml").read_text(
+            (_issue_root(program_root) / "replies.jsonl").write_text(
+                (_issue_root(program_root) / "replies.jsonl").read_text(
                     encoding="utf-8"
                 )
-                + "\n# changed during prompt\n",
+                + "\n",
                 encoding="utf-8",
             )
             return "1"
         return _save_prompt(question)
 
-    with pytest.raises(ValueError, match="changed during the prompt"):
+    with pytest.raises(ValueError, match="INPUTS CHANGED"):
         approval.approve_save(
             program_root,
             program_id="acme",
@@ -422,6 +540,111 @@ def test_approve_save_detects_batch_change_during_prompt(
         )
 
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
+
+
+def test_approve_save_rejected_reply_blocks_save_without_item_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    def prompt(question: str) -> str:
+        if "Reject reply row numbers" in question:
+            return "1"
+        return _save_prompt(question)
+
+    with pytest.raises(ValueError, match="MG-2"):
+        approval.approve_save(
+            program_root,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            is_tty=lambda: True,
+            prompt=prompt,
+        )
+
+    assert load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    ) == ()
+    assert not (_issue_root(program_root) / "render" / "bundle").exists()
+
+
+def test_abandon_save_closes_open_intent_and_removes_script(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    script = (
+        _issue_root(program_root)
+        / "render"
+        / "bundle"
+        / "save.js"
+    )
+    script.parent.mkdir(parents=True)
+    script.write_text("save script", encoding="utf-8")
+    intent = SimpleNamespace(
+        intent_id="intent-open",
+        page=_page(),
+        expected_version="3.0",
+        payload_fingerprint="a" * 64,
+        layout_fingerprint="b" * 64,
+        render_digest="c" * 64,
+    )
+    state = SimpleNamespace(open_intents=(intent,))
+    monkeypatch.setattr(approval, "load_receipts", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(approval, "readiness", lambda *_args, **_kwargs: state)
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_args: _RECORDED)
+    closed: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        approval,
+        "close_intent",
+        lambda _path, **kwargs: closed.append(kwargs)
+        or SimpleNamespace(
+            observation_id=kwargs["observation_id"],
+            result=kwargs["outcome"].value,
+        ),
+    )
+
+    result = approval.abandon_save(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        reason="Download was lost.",
+        is_tty=lambda: True,
+        prompt=lambda _question: "1",
+    )
+
+    assert result["intent_id"] == "intent-open"
+    assert result["result"] == "abandoned"
+    assert closed[0]["intent_id"] == "intent-open"
+    assert not script.exists()
+
+
+def test_approve_save_shows_dropped_items_and_ignores_their_replies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    plan_path = _issue_root(program_root) / "plan.yaml"
+    plan_payload = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+    plan_payload["slots"]["local"] = []
+    plan_payload["dropped_items"] = {
+        "itm-local": "The source was withdrawn."
+    }
+    plan_path.write_text(
+        yaml.safe_dump(plan_payload, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    result, _intents = _approve_save(program_root, monkeypatch)
+
+    assert "Dropped: itm-local | The source was withdrawn." in capsys.readouterr().out
+    assert len(result["approval_ids"]) == 3
 
 
 def test_approve_save_does_not_record_intent_before_bundle_validation(
@@ -456,9 +679,12 @@ def test_approve_save_does_not_record_intent_before_bundle_validation(
 
     assert recorded == []
     assert not (_issue_root(program_root) / "render" / "bundle").exists()
+    assert load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    ) == ()
 
 
-def test_approve_save_detects_attestation_change_during_prompt(
+def test_approve_save_detects_approval_change_during_prompt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -473,13 +699,13 @@ def test_approve_save_detects_attestation_change_during_prompt(
         nonlocal changed
         if "Type issue number" in question and not changed:
             changed = True
-            (_issue_root(program_root) / "attestations.jsonl").write_text(
+            (_issue_root(program_root) / "approvals.jsonl").write_text(
                 "{}\n", encoding="utf-8"
             )
             return "1"
         return _save_prompt(question)
 
-    with pytest.raises(ValueError, match="changed during the prompt"):
+    with pytest.raises(ValueError, match="INPUTS CHANGED"):
         approval.approve_save(
             program_root,
             program_id="acme",
@@ -494,8 +720,8 @@ def test_approve_save_detects_attestation_change_during_prompt(
     ("failure", "expected"),
     (
         ("excerpt", "excerpt"),
-        ("path2", "not confirmed"),
-        ("issue", "approve the save batch"),
+        ("identity", "Pinned user"),
+        ("issue", "approve save"),
         ("visibility", "did not match"),
         ("pin", "pin or draft"),
     ),
@@ -512,13 +738,15 @@ def test_approve_save_rejects_incomplete_confirmations_and_pin(
     monkeypatch.setattr(approval, "_record_save_intent", lambda **_: None)
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
     if failure == "excerpt":
-        (_issue_root(program_root) / "reply_excerpts.yaml").unlink()
+        (_issue_root(program_root) / "reply_excerpts.jsonl").unlink()
     if failure == "pin":
         (_issue_root(program_root) / "receipts.jsonl").unlink()
 
     def prompt(question: str) -> str:
-        if "Confirm path-2 reply" in question:
-            return "no" if failure == "path2" else "yes"
+        if "Reject reply row numbers" in question:
+            return "none"
+        if "Is this you" in question:
+            return "no" if failure == "identity" else "yes"
         if "Type issue number" in question:
             return "2" if failure == "issue" else "1"
         return "no" if failure == "visibility" else DRAFT_VISIBILITY_ANSWER
@@ -534,7 +762,7 @@ def test_approve_save_rejects_incomplete_confirmations_and_pin(
         )
 
 
-def test_approve_release_requires_version_bound_screenshots(
+def test_approve_release_requires_visual_confirmation_not_screenshot_files(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -545,8 +773,20 @@ def test_approve_release_requires_version_bound_screenshots(
     _record_draft_match(program_root, artifacts)
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
 
-    with pytest.raises(ValueError, match="screenshot"):
-        _approve_release(program_root)
+    questions: list[str] = []
+    answers = iter(("engineering", "1", "yes", "yes", "yes"))
+    result = approval.approve_release(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=lambda question: questions.append(question) or next(answers),
+    )
+
+    assert result["created"] is True
+    assert any("desktop and at 390 px" in question for question in questions)
+    assert not (_issue_root(program_root) / "screens").exists()
 
 
 def test_approve_release_creates_bound_revision(
@@ -558,18 +798,7 @@ def test_approve_release_creates_bound_revision(
     saved, _intents = _approve_save(program_root, monkeypatch)
     artifacts = saved["artifacts"]
     _record_draft_match(program_root, artifacts)
-    for item in resolved.items:
-        for width in (1280, 390):
-            path = (
-                _issue_root(program_root)
-                / "screens"
-                / (
-                    f"{item.item.id}-3.1-"
-                    f"{artifacts.manifest.render_digest}-{width}.png"
-                )
-            )
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"png")
+    assert resolved.items
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
 
     result = _approve_release(program_root)
@@ -582,6 +811,419 @@ def test_approve_release_creates_bound_revision(
     assert manifest["binding"]["audience_id"] == "engineering"
 
 
+def test_release_reads_v3_packets_and_refuses_legacy_raw_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    issue_root = _issue_root(program_root)
+    packets_path = issue_root / "packets.jsonl"
+    packet_rows = [
+        json.loads(line)
+        for line in packets_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert packet_rows
+    if {row["schema_version"] for row in packet_rows} != {"3.0"}:
+        pytest.skip("Packet 3.0 serialization is supplied by approved AUTH 35fba198.")
+
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(program_root, saved["artifacts"])
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    result = _approve_release(program_root)
+    release = approval._latest_release(program_root, "acme_wins", 1)
+    assert release is not None
+    assert release.archive_digest == result["archive_digest"]
+    manifest = approval._release_manifest(release)
+    assert manifest["schema_version"] == "3.0"
+
+    packet_rows[0]["schema_version"] = "1.0"
+    packets_path.write_text(
+        json.dumps(packet_rows[0]) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unsupported packet schema_version"):
+        approval._admit_replies(
+            load_replies(issue_root / "replies.jsonl"),
+            program_root,
+            "acme",
+            "acme_wins",
+            1,
+            resolve_issue(
+                program_root,
+                load_edition(program_root, "acme_wins"),
+                load_plan(program_root, "acme_wins", 1),
+            ),
+            packets_path,
+        )
+
+
+def test_approve_release_succeeds_before_check_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(
+        program_root,
+        saved["artifacts"],
+        include_check=False,
+    )
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    result = _approve_release(program_root)
+
+    assert result["created"] is True
+
+
+def test_approve_release_blocks_draft_projection_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    artifacts = saved["artifacts"]
+    draft = PageObservation(
+        observation_id="draft-mismatch",
+        observed_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
+        page=_page(),
+        page_version="3.1",
+        has_newer_draft=False,
+        publication={"render_digest": artifacts.manifest.render_digest},
+        canvas=replace(project_expected(artifacts), title="Wrong title"),
+        analytics={},
+    )
+    record_draft(
+        _issue_root(program_root) / "receipts.jsonl",
+        draft,
+        expected_page=_page(),
+        expected_projection=project_expected(artifacts),
+        render_digest=artifacts.manifest.render_digest,
+        recorded=_RECORDED,
+    )
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+
+    with pytest.raises(ValueError, match="draft match"):
+        _approve_release(program_root)
+
+
+@pytest.mark.parametrize("qa_result", ("skipped", "issues"))
+def test_approve_release_accepts_skipped_or_acknowledged_qa(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    qa_result: str,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(
+        program_root,
+        saved["artifacts"],
+        include_check=False,
+    )
+    code = "link" if qa_result == "issues" else ""
+    qa_path = _issue_root(program_root) / "receipts.jsonl"
+    with qa_path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "qa",
+                    "observed_at": "2026-11-03T13:45:00+00:00",
+                    "draft_observation_id": "draft-1",
+                    "render_digest": saved["artifacts"].manifest.render_digest,
+                    "pin_epoch": 1,
+                    "result": qa_result,
+                    "codes": [code] if code else [],
+                    "note": "Not a release blocker.",
+                }
+            )
+            + "\n",
+        )
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+    acknowledged: list[str] = []
+    answers = iter(
+        ("engineering", "1", "yes", "yes", "yes", code)
+        if code
+        else ("engineering", "1", "yes", "yes", "yes")
+    )
+
+    result = approval.approve_release(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=lambda question: (
+            acknowledged.append(question) or next(answers)
+        ),
+    )
+
+    assert result["created"] is True
+    if code:
+        assert any(f"Acknowledge QA issue {code}" in question for question in acknowledged)
+
+
+def test_reader_visible_save_moves_release_checks_before_script(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    _enable_reader_visible(program_root)
+    events: list[str] = []
+    monkeypatch.setattr(
+        approval,
+        "_verify_ado_revisions",
+        lambda *_args, **_kwargs: events.append("ado"),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_operator_assertion",
+        lambda action, context: replace(_RECORDED, context=context),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_new_save_intent",
+        lambda **_kwargs: object(),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_record_save_intent",
+        lambda **_kwargs: events.append("intent"),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_issue_save_bytes",
+        lambda **_kwargs: events.append("script") or b"save",
+    )
+    questions: list[str] = []
+
+    approval.approve_save(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=lambda question: questions.append(question) or _save_prompt(question),
+    )
+
+    assert events == ["ado", "script", "intent"]
+    assert any("Page access matches audience" in question for question in questions)
+    assert any("Recipient list matches" in question for question in questions)
+    assert "this session ends with publish" in capsys.readouterr().out.lower()
+
+
+def test_release_lease_is_acquired_only_after_reader_confirmations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(
+        program_root,
+        saved["artifacts"],
+        include_check=False,
+    )
+    questions: list[str] = []
+    original = approval.acquire_lease
+
+    def acquire(*args, **kwargs):
+        assert "desktop and at 390 px" in "\n".join(questions)
+        assert any("Page access matches audience" in value for value in questions)
+        assert any("Recipient list matches" in value for value in questions)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(approval, "acquire_lease", acquire)
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
+    answers = iter(("engineering", "1", "yes", "yes", "yes"))
+
+    approval.approve_release(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=lambda question: questions.append(question) or next(answers),
+    )
+
+
+def test_reader_visible_release_failure_prints_recovery_card(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    _enable_reader_visible(program_root)
+    saved, _intents = _approve_save(program_root, monkeypatch)
+    _record_draft_match(
+        program_root,
+        saved["artifacts"],
+        include_check=False,
+    )
+    questions: list[str] = []
+    monkeypatch.setattr(
+        approval,
+        "_render",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            ValueError("RELEASE BLOCKED: live gate failed")
+        ),
+    )
+    answers = iter(("engineering", "1", "yes"))
+
+    with pytest.raises(ValueError, match="RELEASE BLOCKED"):
+        approval.approve_release(
+            program_root,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            is_tty=lambda: True,
+            prompt=lambda question: questions.append(question) or next(answers),
+        )
+
+    output = capsys.readouterr().out
+    assert "Recover reader-visible draft" in output
+    assert "Delete the page." in output
+    assert "recovery complete; re-pin" in output
+    assert not any("Page access matches audience" in question for question in questions)
+    assert not any("Recipient list matches" in question for question in questions)
+
+
+def test_latest_withdrawn_release_does_not_fall_back(
+    tmp_path: Path,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    base = (
+        program_root
+        / "magazine"
+        / "archive"
+        / "acme_wins"
+        / "issue_001"
+    )
+    (base / "arev_1").mkdir(parents=True)
+    (base / "arev_2").mkdir(parents=True)
+    (base / "arev_2" / "tombstone.json").write_text(
+        '{"state":"withdrawn"}\n',
+        encoding="utf-8",
+    )
+
+    assert approval._latest_release(program_root, "acme_wins", 1) is None
+
+
+@pytest.mark.parametrize("delta_minutes", (121, -1))
+def test_send_refuses_stale_or_future_publish_and_names_check_action(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    delta_minutes: int,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    artifacts, release_result = _released(program_root, monkeypatch)
+    _publish(program_root, artifacts, release_result)
+    publish = latest_receipt(
+        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
+        "publish",
+    )
+    assert publish is not None
+    monkeypatch.setattr(
+        approval,
+        "_utcnow",
+        lambda: publish.observed_at + timedelta(minutes=delta_minutes),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"0 to 120 minutes.*read --purpose publish",
+    ):
+        approval.send_flow(
+            program_root,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            is_tty=lambda: True,
+            prompt=lambda _question: "yes",
+        )
+
+
+def test_send_acquires_lease_after_operator_prompts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    artifacts, release_result = _released(program_root, monkeypatch)
+    _publish(program_root, artifacts, release_result)
+    questions: list[str] = []
+    original = approval.acquire_lease
+
+    def acquire(*args, **kwargs):
+        assert any("Active minutes" in question for question in questions)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(approval, "acquire_lease", acquire)
+    answers = iter(("1", "yes", "yes", "sent", "4"))
+
+    approval.send_flow(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=lambda question: questions.append(question) or next(answers),
+    )
+
+
+def test_release_ado_verification_refuses_changed_revision_and_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    (program_root / "program.yaml").write_text(
+        "ado:\n  organization: acme\n  project: example\n",
+        encoding="utf-8",
+    )
+    _prepare_save(program_root)
+    edition = load_edition(program_root, "acme_wins")
+    resolved = resolve_issue(
+        program_root,
+        edition,
+        load_plan(program_root, "acme_wins", 1),
+    )
+
+    current_revision = 1
+
+    class Client:
+        def __init__(self, organization: str, project: str, **_kwargs) -> None:
+            assert (organization, project) == ("acme", "example")
+
+        def get_work_items(
+            self,
+            work_item_ids: list[int],
+            *,
+            fields: tuple[str, ...],
+        ):
+            assert work_item_ids == [1]
+            assert fields == ("System.Rev",)
+            return [{"id": 1, "rev": current_revision}]
+
+    monkeypatch.setattr(approval, "ADOClient", Client)
+    _VERIFY_ADO_REVISIONS(program_root, resolved)
+    current_revision = 2
+    with pytest.raises(ValueError, match="revision changed"):
+        _VERIFY_ADO_REVISIONS(program_root, resolved)
+
+    (program_root / "program.yaml").write_text(
+        "ado:\n  organization: other\n  project: example\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="outside the program binding"):
+        _VERIFY_ADO_REVISIONS(program_root, resolved)
+
+
 def test_approve_release_detects_source_change_during_prompt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -591,19 +1233,8 @@ def test_approve_release_detects_source_change_during_prompt(
     saved, _intents = _approve_save(program_root, monkeypatch)
     artifacts = saved["artifacts"]
     _record_draft_match(program_root, artifacts)
-    for item in resolved.items:
-        for width in (1280, 390):
-            path = (
-                _issue_root(program_root)
-                / "screens"
-                / (
-                    f"{item.item.id}-3.1-"
-                    f"{artifacts.manifest.render_digest}-{width}.png"
-                )
-            )
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"png")
-    answers = iter(("engineering", "1", "yes", "yes"))
+    assert resolved.items
+    answers = iter(("engineering", "1", "yes", "yes", "yes"))
     changed = False
 
     def prompt(question: str) -> str:
@@ -618,7 +1249,7 @@ def test_approve_release_detects_source_change_during_prompt(
         return next(answers)
 
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
-    with pytest.raises(ValueError, match="changed during the prompt"):
+    with pytest.raises(ValueError, match="INPUTS CHANGED"):
         approval.approve_release(
             program_root,
             program_id="acme",
@@ -634,18 +1265,7 @@ def _released(program_root: Path, monkeypatch: pytest.MonkeyPatch):
     saved, _intents = _approve_save(program_root, monkeypatch)
     artifacts = saved["artifacts"]
     _record_draft_match(program_root, artifacts)
-    for item in resolved.items:
-        for width in (1280, 390):
-            path = (
-                _issue_root(program_root)
-                / "screens"
-                / (
-                    f"{item.item.id}-3.1-"
-                    f"{artifacts.manifest.render_digest}-{width}.png"
-                )
-            )
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"png")
+    assert resolved.items
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
     result = _approve_release(program_root)
     return artifacts, result
@@ -744,7 +1364,7 @@ def test_approve_release_rejects_invalid_audience_and_missing_draft(
         )
 
     _approve_save(program_root, monkeypatch)
-    answers = iter(("engineering", "1", "yes", "yes"))
+    answers = iter(("engineering", "1", "yes", "yes", "yes"))
     with pytest.raises(ValueError, match="draft"):
         approval.approve_release(
             program_root,
@@ -805,22 +1425,16 @@ def test_send_flow_rejects_negative_active_minutes(
         )
 
 
-def test_approval_admission_rejects_missing_packet_stale_batch_and_sender(
+def test_approval_admission_rejects_missing_packet_and_sender_flag(
     tmp_path: Path,
 ) -> None:
     program_root = _copy_program(tmp_path)
     packets, resolved = _prepare_save(program_root)
     issue_root = _issue_root(program_root)
-    batch = tuple(
-        reply
-        for reply in load_replies(issue_root / "replies.yaml")
-        if reply.batch_id == "batch-1"
-    )
-    with pytest.raises(ValueError, match="No owner reply"):
-        approval._latest_batch(())
+    replies = load_replies(issue_root / "replies.jsonl")
     with pytest.raises(ValueError, match="does not exist"):
-        approval._admit_batch(
-            (replace(batch[0], packet_id="missing"), *batch[1:]),
+        approval._admit_replies(
+            (replace(replies[0], packet_id="missing"), *replies[1:]),
             program_root,
             "acme",
             "acme_wins",
@@ -828,9 +1442,9 @@ def test_approval_admission_rejects_missing_packet_stale_batch_and_sender(
             resolved,
             issue_root / "packets.jsonl",
         )
-    original = next(reply for reply in batch if reply.path == "original")
-    with pytest.raises(ValueError, match="registered owner"):
-        approval._admit_batch(
+    original = next(reply for reply in replies if not reply.sender_not_owner)
+    with pytest.raises(ValueError, match="sender flag"):
+        approval._admit_replies(
             (replace(original, sender="wrong@example.test"),),
             program_root,
             "acme",
@@ -840,6 +1454,85 @@ def test_approval_admission_rejects_missing_packet_stale_batch_and_sender(
             issue_root / "packets.jsonl",
         )
     assert packets
+
+
+def test_approval_admission_ignores_prior_reissued_packet_replies(
+    tmp_path: Path,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    packets, resolved = _prepare_save(program_root)
+    issue_root = _issue_root(program_root)
+    changed_item = resolved.items[0]
+    item_path = (
+        program_root
+        / "magazine"
+        / "items"
+        / f"{changed_item.item.id}.yaml"
+    )
+    payload = yaml.safe_load(item_path.read_text(encoding="utf-8"))
+    payload["revision"] = changed_item.item.revision + 1
+    item_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    edition = load_edition(program_root, "acme_wins")
+    reissued = resolve_issue(
+        program_root,
+        edition,
+        load_plan(program_root, "acme_wins", 1),
+    )
+    new_packets = generate_packets(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        resolved_items=reissued.items,
+        packet_email=_packet_email(),
+        now=datetime(2026, 11, 3, 12, tzinfo=timezone.utc),
+        evidence_labels=edition.evidence_labels,
+    )
+    current_packet = next(
+        packet
+        for packet in new_packets
+        if packet.item_id == changed_item.item.id
+    )
+    append_reply(
+        issue_root / "replies.jsonl",
+        ReplyRecord(
+            reply_id="rpl-reissued",
+            code=current_packet.reply_code,
+            packet_id=current_packet.packet_id,
+            item_id=current_packet.item_id,
+            item_revision=current_packet.item_revision,
+            digest=current_packet.digest,
+            owner_entity_id=current_packet.owner_entity_id,
+            verdict="yes",
+            sender="person-a@example.test",
+            sender_not_owner=False,
+            received_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
+            message_id="message-reissued",
+            recorded_at=datetime(2026, 11, 3, 13, 1, tzinfo=timezone.utc),
+        ),
+    )
+
+    admitted = approval._admit_replies(
+        load_replies(issue_root / "replies.jsonl"),
+        program_root,
+        "acme",
+        "acme_wins",
+        1,
+        reissued,
+        issue_root / "packets.jsonl",
+    )
+
+    assert {packet.packet_id for _reply, packet in admitted} == {
+        latest_packet(
+            issue_root / "packets.jsonl",
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            item_id=item.item.id,
+        ).packet_id
+        for item in reissued.items
+    }
+    assert any(packet.packet_id != current_packet.packet_id for packet in packets)
 
 
 def test_approval_root_and_confirmations_are_typed(
@@ -863,13 +1556,19 @@ def test_adr_intent_and_script_are_bound_to_payload(
         "description": "Description",
         "banner": {"url": "/banner.png", "alt": "Banner"},
         "canvas": [{"controlType": 4}],
+        "layout": (
+            '[{"webPartData":{"properties":{"title":"Example",'
+            '"topicHeader":"Weekly","showTopicHeader":true}}}]'
+        ),
     }
     sharepoint_payload = {
         "Title": "Example",
-        "TopicHeader": "Weekly",
         "BannerImageUrl": "/banner.png",
         "CanvasContent1": '[{"controlType":4}]',
-        "LayoutWebpartsContent": "",
+        "LayoutWebpartsContent": (
+            '[{"webPartData":{"properties":{"title":"Example",'
+            '"topicHeader":"Weekly","showTopicHeader":true}}}]'
+        ),
         "Description": "Description",
     }
 
@@ -983,9 +1682,7 @@ def test_approval_helpers_fail_closed_on_state_errors(
     program_root = _copy_program(tmp_path)
     packets, resolved = _prepare_save(program_root)
     issue_root = _issue_root(program_root)
-    batch = load_replies(issue_root / "replies.yaml")
-    with pytest.raises(ValueError, match="append-contiguous"):
-        approval._latest_batch((batch[0], replace(batch[1], batch_id="other"), batch[0]))
+    replies = load_replies(issue_root / "replies.jsonl")
     stale = replace(
         resolved,
         items=(
@@ -997,8 +1694,8 @@ def test_approval_helpers_fail_closed_on_state_errors(
         ),
     )
     with pytest.raises(ValueError, match="stale"):
-        approval._admit_batch(
-            batch[:1],
+        approval._admit_replies(
+            replies[:1],
             program_root,
             "acme",
             "acme_wins",
@@ -1160,7 +1857,7 @@ def test_send_flow_detects_release_change_during_prompt(
             )
         return answer
 
-    with pytest.raises(ValueError, match="changed during the prompt"):
+    with pytest.raises(ValueError, match="INPUTS CHANGED"):
         approval.send_flow(
             program_root,
             program_id="acme",

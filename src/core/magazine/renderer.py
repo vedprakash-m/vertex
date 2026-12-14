@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping, cast
 from src.core.magazine.primitives import (
     RenderBlock,
     RenderPart,
+    _replace_edition_references,
     render_about,
     render_featured_single,
     render_grid_2,
@@ -413,7 +414,7 @@ def _footer_html(issue: ResolvedIssue) -> str:
     small = escape(getattr(typography, "caption", "fontSizeSmall"), quote=True)
     result: list[str] = []
     for text in issue.edition.footer:
-        rendered = escape(text, quote=True)
+        rendered = _replace_edition_references(text, issue.registry_slice)
         for label in issue.edition.evidence_labels.values():
             rendered = rendered.replace(
                 label,

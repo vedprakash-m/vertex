@@ -199,13 +199,59 @@ def _card(issue: ResolvedIssue, html: str) -> str:
     )
 
 
-def _resolved_text(text: str | None, resolved: ResolvedItem) -> str:
+def _fact_text(
+    issue: ResolvedIssue,
+    resolved: ResolvedItem,
+    fact_id: str,
+) -> str:
+    fact = next(
+        (
+            value
+            for value in getattr(resolved.item, "facts", ())
+            if value.id == fact_id
+        ),
+        None,
+    )
+    if fact is None:
+        raise ValueError(
+            f"Item {resolved.item.id!r} references unknown fact {fact_id!r}."
+        )
+    label = issue.edition.evidence_labels.get(
+        _evidence_label_value(fact.label),
+        _evidence_label_value(fact.label),
+    )
+    date = (
+        f", {fact.label_date.strftime('%b')} {fact.label_date.day}"
+        if fact.label_date is not None
+        else ""
+    )
+    return f"{fact.display} ({label}{date})"
+
+
+def _resolved_plain_text(
+    issue: ResolvedIssue,
+    text: str | None,
+    resolved: ResolvedItem,
+) -> str:
     if text is None:
         return ""
-    rendered = escape(text, quote=True)
+    rendered = text
+
+    def replace_fact(match: re.Match[str]) -> str:
+        return _fact_text(issue, resolved, match.group(1))
+
+    rendered = _FACT_TOKEN_RE.sub(replace_fact, rendered)
     for token, display_name in resolved.references.items():
-        rendered = rendered.replace(token, escape(display_name, quote=True))
+        rendered = rendered.replace(token, display_name)
     return rendered
+
+
+def _resolved_text(
+    issue: ResolvedIssue,
+    text: str | None,
+    resolved: ResolvedItem,
+) -> str:
+    return escape(_resolved_plain_text(issue, text, resolved), quote=True)
 
 
 def _accent_link(
@@ -236,25 +282,7 @@ def _resolved_update_text(
     resolved: ResolvedItem,
     item: UpdateItem,
 ) -> str:
-    rendered = _resolved_text(item.summary, resolved)
-    facts = {fact.id: fact for fact in getattr(item, "facts", ())}
-
-    def replace_fact(match: re.Match[str]) -> str:
-        fact = facts.get(match.group(1))
-        if fact is None:
-            return match.group(0)
-        label = issue.edition.evidence_labels.get(
-            _evidence_label_value(fact.label),
-            _evidence_label_value(fact.label),
-        )
-        date = (
-            f", {fact.label_date.strftime('%b')} {fact.label_date.day}"
-            if fact.label_date is not None
-            else ""
-        )
-        return escape(f"{fact.display} ({label}{date})", quote=True)
-
-    return _FACT_TOKEN_RE.sub(replace_fact, rendered)
+    return _resolved_text(issue, item.summary, resolved)
 
 
 def _evidence_label_value(label: object) -> str:
@@ -318,6 +346,7 @@ def _fact_by_id(item: StoryItem, fact_id: str) -> ItemFact | None:
 
 def _headline_stat(
     issue: ResolvedIssue,
+    resolved: ResolvedItem,
     fact: ItemFact,
     *,
     featured: bool,
@@ -343,19 +372,20 @@ def _headline_stat(
         f"{escape(fact.display, quote=True)}</span></span><br>"
         f'<span class="{escape(caption_class, quote=True)}">'
         f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
-        f"{escape(fact.caption, quote=True)} · "
+        f"{_resolved_text(issue, fact.caption, resolved)} · "
         f"{escape(label, quote=True)}{escape(date, quote=True)}</span></span></p>"
     )
 
 
 def _headline_facts(
     issue: ResolvedIssue,
+    resolved: ResolvedItem,
     item: StoryItem,
     *,
     featured: bool,
 ) -> str:
     return "".join(
-        _headline_stat(issue, fact, featured=featured)
+        _headline_stat(issue, resolved, fact, featured=featured)
         for fact_id in item.headline
         if (fact := _fact_by_id(item, fact_id)) is not None
     )
@@ -381,9 +411,10 @@ def _status(
         f"background-color:{escape(background, quote=True)};"
         f"color:{escape(foreground, quote=True)};"
         '"><strong>●&nbsp;'
-        f"{escape(status.text, quote=True)}</strong></span>&nbsp;&nbsp;"
+        f"{_resolved_text(issue, status.text, resolved)}"
+        "</strong></span>&nbsp;&nbsp;"
         f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">'
-        f"{_resolved_text(owner_team, resolved)}</span></span></p>"
+        f"{_resolved_text(issue, owner_team, resolved)}</span></span></p>"
     )
 
 
@@ -408,18 +439,28 @@ def _contact(issue: ResolvedIssue, resolved: ResolvedItem, item: StoryItem) -> s
     )
 
 
-def _cta_controls(action: ActionLink | None) -> tuple[ButtonControl, ...]:
+def _cta_controls(
+    issue: ResolvedIssue,
+    resolved: ResolvedItem,
+    action: ActionLink | None,
+) -> tuple[ButtonControl, ...]:
     if action is None:
         return ()
-    return (_button_control(action.label, action.url),)
+    return (
+        _button_control(
+            _resolved_plain_text(issue, action.label, resolved),
+            action.url,
+        ),
+    )
 
 
 def _grid_cta_controls(
     issue: ResolvedIssue,
+    resolved: ResolvedItem,
     item: StoryItem,
 ) -> tuple[ButtonControl, ...]:
     if item.cta is None or item.contact is None:
-        return _cta_controls(item.cta)
+        return _cta_controls(issue, resolved, item.cta)
     contact_label = issue.edition.ui_labels.get("contact", "").rstrip(":").strip()
     if contact_label:
         action_label = item.cta.label.casefold().strip()
@@ -428,7 +469,7 @@ def _grid_cta_controls(
             contact_action + " "
         ):
             return ()
-    return _cta_controls(item.cta)
+    return _cta_controls(issue, resolved, item.cta)
 
 
 def _requires_html(
@@ -443,7 +484,7 @@ def _requires_html(
         text = item.kind_fields.get(field, "")
         rendered.append(
             f"<p><strong>{escape(label, quote=True)}</strong> "
-            f"{_resolved_text(text, resolved)}</p>"
+            f"{_resolved_text(issue, text, resolved)}</p>"
         )
     return "".join(rendered)
 
@@ -460,11 +501,11 @@ def render_featured_single(
         return RenderBlock(section.id, section.primitive, section.emphasis, ())
     resolved = placed[0]
     item = cast("StoryItem", resolved.item)
-    left = _headline_facts(issue, item, featured=True) + _status(
+    left = _headline_facts(issue, resolved, item, featured=True) + _status(
         issue, resolved, item
     )
     right = (
-        f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+        f"<h3>{_resolved_text(issue, item.title, resolved)}</h3>"
         f"{_marker(issue, item)}"
         f"{_requires_html(issue, resolved, item, section)}"
     )
@@ -473,7 +514,10 @@ def render_featured_single(
         section.primitive,
         section.emphasis,
         (
-            _part(4, (_text_control(left), *_cta_controls(item.cta))),
+            _part(
+                4,
+                (_text_control(left), *_cta_controls(issue, resolved, item.cta)),
+            ),
             _part(8, (_text_control(right),)),
         ),
     )
@@ -496,17 +540,20 @@ def render_grid_2(
         )
         item = cast("StoryItem", resolved.item)
         html = (
-            f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+            f"<h3>{_resolved_text(issue, item.title, resolved)}</h3>"
             f"{_marker(issue, item)}"
-            f"{_headline_facts(issue, item, featured=False)}"
-            f"<p>{_resolved_text(item.summary, resolved)}</p>"
+            f"{_headline_facts(issue, resolved, item, featured=False)}"
+            f"<p>{_resolved_text(issue, item.summary, resolved)}</p>"
             f"{_status(issue, resolved, item)}"
             f"{_contact(issue, resolved, item)}"
         )
         parts.append(
             _part(
                 factor,
-                (_text_control(html), *_grid_cta_controls(issue, item)),
+                (
+                    _text_control(html),
+                    *_grid_cta_controls(issue, resolved, item),
+                ),
                 row=index // 2,
             )
         )
@@ -528,13 +575,13 @@ def render_steps(
         f'<p><span class="{escape(large, quote=True)}">'
         f'<span style="color:{escape(issue.edition.palette.accent, quote=True)};">'
         f"<strong>{index}</strong></span></span>&nbsp;&nbsp;"
-        f"{_resolved_text(step, resolved)}</p>"
+        f"{_resolved_text(issue, step, resolved)}</p>"
         for index, step in enumerate(item.steps, start=1)
     )
     main = (
-        f"<h3>{_resolved_text(item.title, resolved)}</h3>"
+        f"<h3>{_resolved_text(issue, item.title, resolved)}</h3>"
         f"{_marker(issue, item)}"
-        f"<p>{_resolved_text(item.summary, resolved)}</p>"
+        f"<p>{_resolved_text(issue, item.summary, resolved)}</p>"
         f"{steps}"
     )
     help_html = ""
@@ -545,7 +592,7 @@ def render_steps(
         help_html = (
             f"<p><strong>{escape(issue.edition.ui_labels['get_help'], quote=True)}</strong></p>"
             f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
-            f"{_resolved_text(item.help.text, resolved)}</span></p>"
+            f"{_resolved_text(issue, item.help.text, resolved)}</span></p>"
             f'<p><span style="color:{escape(_palette_secondary(issue), quote=True)};">'
             f"{escape(issue.edition.ui_labels['contact_inline'], quote=True)} "
             f"{escape(resolved.help_contact.display_name, quote=True)}</span></p>"
@@ -559,7 +606,7 @@ def render_steps(
             _part(8, (_text_control(main),)),
             _part(
                 4,
-                (*help_controls, *_cta_controls(item.cta)),
+                (*help_controls, *_cta_controls(issue, resolved, item.cta)),
             ),
         ),
     )
@@ -579,7 +626,7 @@ def render_rows(
         if item.cta is not None:
             link = " " + _accent_link(
                 issue,
-                item.cta.label,
+                _resolved_plain_text(issue, item.cta.label, resolved),
                 item.cta.url,
                 text_decoration=getattr(
                     item.cta,
@@ -601,7 +648,7 @@ def render_rows(
         rows.append(
             f"<strong>{escape(line.label, quote=True)}</strong>"
             f'<span style="color:{escape(_palette_secondary(issue), quote=True)};">:</span>&nbsp;'
-            f"{escape(line.text, quote=True)}{link}"
+            f"{_replace_edition_references(line.text, getattr(issue, 'registry_slice', {}))}{link}"
         )
     return RenderBlock(
         section.id,

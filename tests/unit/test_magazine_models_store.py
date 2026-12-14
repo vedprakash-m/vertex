@@ -64,7 +64,9 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
         "about",
     )
     assert isinstance(load_item(program_root, "itm-featured"), StoryItem)
-    assert isinstance(load_item(program_root, "itm-practice"), PracticeItem)
+    practice = load_item(program_root, "itm-practice")
+    assert isinstance(practice, PracticeItem)
+    assert practice.facts == ()
     update = load_item(program_root, "itm-update")
     assert isinstance(update, UpdateItem)
     assert update.facts == ()
@@ -76,6 +78,48 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert edition.page.title_web_part.banner_url == "{banner_url}"
     assert edition.typography.featured_stat == "fontSizeXxLargePlus"
     assert edition.packet_email["subject"].startswith("Review requested:")
+    assert edition.downloads_dir is None
+
+
+def test_practice_item_loads_and_round_trips_facts(program_root: Path) -> None:
+    path = (
+        program_root / "magazine" / "items" / "itm-practice.yaml"
+    )
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload["facts"] = [
+        {
+            "id": "duration",
+            "display": "20 minutes",
+            "caption": "per review",
+            "label": "reported",
+            "label_date": None,
+            "period": {"from": "2026-11-01", "to": "2026-11-30"},
+            "sources": [
+                {
+                    "ref_type": "operator_assertion",
+                    "asserted_by": "person_a",
+                    "asserted_at": "2026-11-30T00:00:00Z",
+                    "context": "Owner confirmed the duration.",
+                }
+            ],
+            "locator": "Owner confirmation",
+            "cite_url": None,
+        }
+    ]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    item = load_item(program_root, "itm-practice")
+
+    assert isinstance(item, PracticeItem)
+    assert item.facts[0].display == "20 minutes"
+    assert item_from_payload(item_to_payload(item)) == item
+    _, _, issue = _load_issue(program_root)
+    assert any(
+        span.origin is TextOrigin.FACT
+        and span.path == "items.itm-practice.facts.duration.display"
+        and span.text == "20 minutes"
+        for span in iter_text_spans(issue)
+    )
 
 
 def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> None:
@@ -94,6 +138,7 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
     assert edition.page.title_web_part.title == "{title}"
     assert edition.typography.grid_stat == "fontSizeXLargePlus"
     assert edition.packet_email == {}
+    assert edition.downloads_dir is None
 
 
 @pytest.mark.parametrize(

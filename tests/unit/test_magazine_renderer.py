@@ -377,6 +377,23 @@ def test_reference_fixture_uses_non_publishable_mode() -> None:
     assert artifacts.render_mode.value == "reference_comparison"
 
 
+def test_render_resolves_person_references_in_footer() -> None:
+    issue = _issue()
+    issue.edition.footer = (
+        "Corrections or a win to share: "
+        "contact {{person:person_a}}.",
+    )
+
+    html = "".join(
+        control["innerHTML"]
+        for control in json.loads(render_issue(issue, (), "1.0.0").canvas_json)
+        if control.get("controlType") == 4
+    )
+
+    assert "contact Person A." in html
+    assert "{{person:person_a}}" not in html
+
+
 def test_canvas_contract_and_button_web_part_are_sharepoint_safe() -> None:
     artifacts = render_issue(_issue(), (), "1.0.0")
     canvas = json.loads(artifacts.canvas_json)

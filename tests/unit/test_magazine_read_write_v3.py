@@ -1,0 +1,1002 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from src.core.magazine.reads import (
+    ReadPlan,
+    ReadSummary,
+    load_read_summary,
+    verify_summary_digest,
+    _canonical_json as python_canonical_json,
+)
+
+
+FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
+TEMPLATE_ROOT = (
+    Path(__file__).resolve().parents[2] / "src" / "core" / "magazine" / "templates"
+)
+
+
+def _canonical_json(value: object) -> bytes:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def test_canonical_summary_digest_matches_python_and_javascript() -> None:
+    vectors = json.loads(
+        (FIXTURE_ROOT / "canonical_vectors.json").read_text(encoding="utf-8")
+    )["vectors"]
+    vector = vectors[0]
+    expected = hashlib.sha256(python_canonical_json(vector["value"])).hexdigest()
+
+    script = """
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const value = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const sandbox = {TextEncoder, crypto, console};
+vm.runInNewContext(source, sandbox, {filename: "read_core.js"});
+const digest = sandbox.VERTEX_READ_CORE.canonicalDigest(value);
+process.stdout.write(digest);
+"""
+    core = TEMPLATE_ROOT / "read_core.js"
+    value_file = Path(__file__).with_name("tmp-read-vector.json")
+    digests = []
+    for item in vectors:
+        value_file.write_text(json.dumps(item["value"]), encoding="utf-8")
+        completed = subprocess.run(
+            ["node", "-e", script, str(core), str(value_file)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout == hashlib.sha256(
+            python_canonical_json(item["value"])
+        ).hexdigest() == item["sha256"]
+        digests.append(completed.stdout)
+    value_file.unlink(missing_ok=True)
+
+    assert digests[0] == expected
+
+    fields = dict(vector["value"])
+    for key in (
+        "schema_version",
+        "read_id",
+        "purpose",
+        "pin_epoch",
+        "observed_at",
+        "runner",
+        "calls",
+    ):
+        fields.pop(key)
+    summary = ReadSummary(
+        read_id="read-1",
+        purpose="check",
+        pin_epoch=1,
+        observed_at=datetime.fromisoformat(vector["value"]["observed_at"].replace("Z", "+00:00")),
+        runner="agent",
+        calls=tuple(vector["value"]["calls"]),
+        fields=fields,
+        summary_digest=expected,
+    )
+    verify_summary_digest(summary)
+
+    with pytest.raises(ValueError, match="SUMMARY CORRUPT"):
+        verify_summary_digest(
+            replace(
+                summary,
+                summary_digest=(
+                    "0" if summary.summary_digest[0] != "0" else "1"
+                ) + summary.summary_digest[1:],
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("purpose", "expected_calls"),
+    [
+        ("check", ["item", "versions", "current-user"]),
+        (
+            "metrics",
+            [
+                "analytics-lifetime",
+                "analytics-daily",
+                "analytics-window-7",
+            ],
+        ),
+    ],
+)
+def test_read_core_builds_python_verifiable_v3_summaries_from_captures(
+    purpose: str,
+    expected_calls: list[str],
+) -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const corePath = process.argv[1];
+const fixtures = process.argv[2];
+const purpose = process.argv[3];
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-capture",
+  purpose,
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(corePath, "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const read = name => fs.readFileSync(fixtures + "/" + name + ".json", "utf8");
+const pairs = purpose === "metrics"
+  ? [
+      ["analytics-lifetime", "analytics-all-time"],
+      ["analytics-daily", "analytics-interval"],
+      ["analytics-window-7", "analytics-window"]
+    ]
+  : [
+      ["item", "page-item-read"],
+      ["versions", "page-versions"],
+      ["current-user", "current-user"]
+    ];
+const responses = pairs.map(([key, fixture]) =>
+  sandbox.VERTEX_READ_CORE.parseResponse(
+    key,
+    site + "/_api/test",
+    read(fixture),
+    site
+  )
+);
+const summary = sandbox.VERTEX_READ_CORE.summarize(
+  purpose,
+  plan,
+  responses,
+  "2026-12-12T20:01:00Z"
+);
+process.stdout.write(JSON.stringify(summary));
+"""
+    core = TEMPLATE_ROOT / "read_core.js"
+    completed = subprocess.run(
+        [
+        "node",
+        "-e",
+        script,
+        str(core),
+        str(FIXTURE_ROOT / "sharepoint"),
+        purpose,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    summary_payload = json.loads(completed.stdout)
+    assert [call["url_key"] for call in summary_payload["calls"]] == expected_calls
+    assert all(call["outcome"] == "ok" for call in summary_payload["calls"])
+    assert "provisional" not in json.dumps(summary_payload)
+    if purpose == "check":
+        assert summary_payload["page"]["file_name"] == "synthetic-newsletter.aspx"
+        assert summary_payload["version"] == "2.1"
+        assert summary_payload["latest_published_version"] == "2.0"
+        assert summary_payload["signed_in"]["login"] == (
+        "i:0#.f|membership|account_a"
+        )
+        assert summary_payload["hashes"]["canvas"] == hashlib.sha256(
+        (
+            '<div data-sp-canvascontrol=""><p>Synthetic page body.</p></div>'
+        ).encode()
+        ).hexdigest()
+        assert summary_payload["hashes"]["title"] == hashlib.sha256(
+            b"Synthetic Newsletter"
+        ).hexdigest()
+        assert summary_payload["hashes"]["topic"] == hashlib.sha256(
+            b"Synthetic topic"
+        ).hexdigest()
+    else:
+        assert summary_payload["lifetime"] == {
+        "views": 47,
+        "unique_viewers": 2,
+        "complete": True,
+        }
+        assert summary_payload["daily"][1]["complete"] is False
+        assert summary_payload["window_aggregates"]["7"] == {
+            "views": 13,
+            "unique_viewers": 2,
+            "complete": True,
+        }
+
+    plan = ReadPlan(
+        read_id="read-capture",
+        purpose=purpose,  # type: ignore[arg-type]
+        pin_epoch=1,
+        issued_at=datetime.fromisoformat("2026-12-12T20:00:00+00:00"),
+        expires_at=datetime(2099, 12, 12, 20, 10, tzinfo=timezone.utc),
+        runner="agent",
+        urls=(),
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        target={
+        "site": "https://acme.invalid/teams/example",
+        "list_id": "00000000-0000-0000-0000-000000000001",
+        "item_id": "42",
+        "file_name": "synthetic-newsletter.aspx",
+        "page_url": (
+            "https://acme.invalid/teams/example/SitePages/"
+            "synthetic-newsletter.aspx"
+        ),
+        },
+        root_relative=("issues", "issue_001", "browser", "read-capture"),
+    )
+    loaded = load_read_summary(
+        plan,
+        summary_payload,
+        now=datetime.fromisoformat("2026-12-12T20:01:00+00:00"),
+    )
+    assert loaded.summary_digest == summary_payload["summary_digest"]
+
+
+def test_read_core_sanitizes_provider_failures() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+const fixtures = process.argv[2] + "/";
+const provider = parse(
+  "item",
+  "https://acme.invalid/teams/example/_api/item",
+  fs.readFileSync(fixtures + "provider-error.json", "utf8"),
+  "https://acme.invalid/teams/example"
+);
+const redirected = parse(
+  "item",
+  "https://login.invalid/",
+  "{}",
+  "https://acme.invalid/teams/example"
+);
+const malformed = parse(
+  "item",
+  "https://acme.invalid/teams/example/_api/item",
+  "<html>not JSON</html>",
+  "https://acme.invalid/teams/example"
+);
+const retryable = parse(
+  "analytics-daily",
+  "https://acme.invalid/teams/example/_api/analytics",
+  JSON.stringify({
+    error: {
+      code: "serviceNotAvailable",
+      retryAfterSeconds: 120
+    }
+  }),
+  "https://acme.invalid/teams/example"
+);
+process.stdout.write(JSON.stringify({
+  provider,
+  redirected,
+  malformed,
+  retryable
+}));
+"""
+    completed = subprocess.run(
+        [
+        "node",
+        "-e",
+        script,
+        str(TEMPLATE_ROOT / "read_core.js"),
+        str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    results = json.loads(completed.stdout)
+    assert results["provider"]["outcome"] == "provider_error"
+    assert results["provider"]["code"] == "logicalPermissionAccessDenied"
+    assert "message" not in json.dumps(results)
+    assert results["redirected"] == {
+        "url_key": "item",
+        "outcome": "auth_redirect",
+        "code": "other",
+    }
+    assert results["malformed"] == {
+        "url_key": "item",
+        "outcome": "not_json",
+        "code": "other",
+    }
+    assert results["retryable"] == {
+        "url_key": "analytics-daily",
+        "outcome": "retryable_provider_error",
+        "code": "serviceNotAvailable",
+        "retry_after_seconds": 120,
+    }
+
+
+def test_sharepoint_mock_rejects_unknown_save_fields() -> None:
+    script = r"""
+import {pathToFileURL} from "node:url";
+const {SharePointMock} = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const mock = new SharePointMock(null);
+const response = await mock.fetch(
+  "https://acme.invalid/_api/sitepages/pages(42)/savepageasdraft",
+  {
+    method: "POST",
+    body: JSON.stringify({Title: "Valid", TopicHeader: "Invalid"})
+  }
+);
+const body = await response.json();
+process.stdout.write(JSON.stringify({
+  ok: response.ok,
+  status: response.status,
+  code: body.error.code
+}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(
+                Path(__file__).resolve().parents[1]
+                / "scripts"
+                / "sharepoint_mock.mjs"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {
+        "ok": False,
+        "status": 400,
+        "code": "UnknownField",
+    }
+
+
+def test_sharepoint_mock_rejects_unavailable_selected_fields() -> None:
+    script = r"""
+import {pathToFileURL} from "node:url";
+const {SharePointMock} = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const mock = new SharePointMock(null);
+const response = await mock.fetch(
+  "https://acme.invalid/_api/web/lists(guid'x')/items(42)" +
+  "?$select=Title,ModerationStatus&$expand=File"
+);
+const body = await response.json();
+process.stdout.write(JSON.stringify({
+  ok: response.ok,
+  status: response.status,
+  code: body.error.code
+}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(
+                Path(__file__).resolve().parents[1]
+                / "scripts"
+                / "sharepoint_mock.mjs"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {
+        "ok": False,
+        "status": 400,
+        "code": "InvalidClientQueryException",
+    }
+
+
+def test_read_core_atom_and_json_responses_have_identical_normalized_bytes() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const fixtures = process.argv[2] + "/";
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-parity",
+  purpose: "check",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+const normalize = extension => {
+  const read = name => fs.readFileSync(
+    fixtures + name + "." + extension,
+    "utf8"
+  );
+  const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+  const responses = [
+    ["item", "page-item-read"],
+    ["versions", "page-versions"],
+    ["current-user", "current-user"]
+  ].map(([key, fixture]) =>
+    parse(key, site + "/_api/test", read(fixture), site)
+  );
+  const summary = sandbox.VERTEX_READ_CORE.summarize(
+    plan.purpose,
+    plan,
+    responses,
+    "2026-12-12T20:01:00Z"
+  );
+  const error = parse(
+    "item",
+    site + "/_api/test",
+    read("provider-error"),
+    site
+  );
+  const errorSummary = sandbox.VERTEX_READ_CORE.summarize(
+    plan.purpose,
+    plan,
+    [error],
+    "2026-12-12T20:01:00Z"
+  );
+  return JSON.stringify({summary, errorSummary});
+};
+process.stdout.write(JSON.stringify({
+  json: normalize("json"),
+  xml: normalize("xml")
+}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    normalized = json.loads(completed.stdout)
+    assert normalized["xml"] == normalized["json"]
+
+
+def test_guest_wrapper_needs_only_tab_and_handles_atom_title_area_html() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const fixtures = process.argv[3] + "/";
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-guest",
+  purpose: "pin",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [
+    {url_key: "item", url: site + "/_api/item"},
+    {url_key: "versions", url: site + "/_api/versions"},
+    {url_key: "current-user", url: site + "/_api/current-user"}
+  ],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+let body = "";
+const tab = {
+  goto: async url => {
+    const name = url.includes("/versions")
+      ? "page-versions.xml"
+      : url.includes("/current-user")
+        ? "current-user.xml"
+        : "page-item-read.xml";
+    body = fs.readFileSync(fixtures + name, "utf8");
+    return url;
+  },
+  locator: () => ({
+    innerText: async () => body
+  })
+};
+const source = fs.readFileSync(process.argv[2], "utf8")
+  .replace("__VERTEX_READ_CORE__", fs.readFileSync(process.argv[1], "utf8"))
+  .replace("__VERTEX_PLAN__", JSON.stringify(plan));
+const result = vm.runInNewContext(
+  "(async function() {" + source + "\n})()",
+  {tab}
+);
+result.then(summary => process.stdout.write(JSON.stringify(summary)))
+  .catch(error => {
+    process.stderr.write(String(error));
+    process.exitCode = 1;
+  });
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(TEMPLATE_ROOT / "read_guest.js"),
+            str(FIXTURE_ROOT / "sharepoint"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    summary = json.loads(completed.stdout)
+    assert all(call["outcome"] == "ok" for call in summary["calls"])
+    assert summary["hashes"]["title"] == hashlib.sha256(
+        b"Synthetic Newsletter"
+    ).hexdigest()
+    assert summary["hashes"]["topic"] == hashlib.sha256(
+        b"Synthetic topic"
+    ).hexdigest()
+
+
+def test_guest_wrapper_retries_transient_sharepoint_analytics() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-guest-retry",
+  purpose: "metrics",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [
+    {url_key: "analytics-lifetime", url: site + "/_api/analytics"}
+  ],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+let attempts = 0;
+const delays = [];
+const tab = {
+  goto: async url => url,
+  locator: () => ({
+    innerText: async () => {
+      attempts += 1;
+      return attempts === 1
+        ? JSON.stringify({
+            error: {code: "serviceNotAvailable", retryAfterSeconds: 3}
+          })
+        : fs.readFileSync(process.argv[3], "utf8");
+    }
+  })
+};
+const source = fs.readFileSync(process.argv[2], "utf8")
+  .replace("__VERTEX_READ_CORE__", fs.readFileSync(process.argv[1], "utf8"))
+  .replace("__VERTEX_PLAN__", JSON.stringify(plan));
+const result = vm.runInNewContext(
+  "(async function() {" + source + "\n})()",
+  {
+    tab,
+    setTimeout: (callback, delay) => {
+      delays.push(delay);
+      callback();
+    }
+  }
+);
+result.then(summary => process.stdout.write(JSON.stringify({
+  summary,
+  attempts,
+  delays
+}))).catch(error => {
+  process.stderr.write(String(error));
+  process.exitCode = 1;
+});
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(TEMPLATE_ROOT / "read_guest.js"),
+            str(FIXTURE_ROOT / "sharepoint" / "analytics-all-time.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["attempts"] == 2
+    assert result["delays"] == [3000]
+    assert result["summary"]["calls"] == [
+        {
+            "url_key": "analytics-lifetime",
+            "outcome": "ok",
+            "code": None,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("live_login", "expected_writes"),
+    [
+        ("ACCOUNT-A", 3),
+        ("other-account", 0),
+    ],
+)
+def test_save_script_uses_sharepoint_login_not_os_principal(
+    live_login: str,
+    expected_writes: int,
+) -> None:
+    source = _save_source(live_login)
+    script = r"""
+const vm = require("vm");
+const source = process.argv[1];
+const writes = [];
+const reads = [];
+const downloads = [];
+const lines = [];
+let checkedOut = false;
+let version = "7.0";
+const liveLogin = process.argv[2];
+const pin = JSON.parse(process.argv[3]);
+const item = () => ({
+  Title: "Example",
+  Description: "Description",
+  FileRef: "/sites/demo/SitePages/Example.aspx",
+  FileLeafRef: "Example.aspx",
+  CanvasContent1: "[]",
+  LayoutWebpartsContent: "{\"sections\":[]}",
+  OData__UIVersionString: version,
+  CheckoutUser: checkedOut ? {Id: 17, Title: "Account A"} : null,
+  ModerationStatus: 0,
+  File: {Name: "Example.aspx", CheckOutType: checkedOut ? 0 : 2}
+});
+const response = body => ({
+  ok: true,
+  status: 200,
+  json: async () => body
+});
+const fetch = async (url, options = {}) => {
+  const method = String(options.method || "GET").toUpperCase();
+  reads.push(url);
+  if (method !== "GET") writes.push(method + " " + url);
+  if (url.endsWith("/_api/web?$select=Url,Id")) {
+    return response({Url: pin.site, Id: "site-id"});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
+    return response({Id: pin.list_id});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(")) {
+    return response({ID: pin.item_id});
+  }
+  if (url.includes("/currentuser")) {
+    return response({Id: 17, LoginName: liveLogin, Title: "Account A", Email: "account-a"});
+  }
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.endsWith("/checkoutpage")) {
+    checkedOut = true;
+    version = "7.1";
+    return response({});
+  }
+  if (url.endsWith("/discardpage")) {
+    checkedOut = false;
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    version = "7.2";
+    return response({});
+  }
+  if (url.includes("/versions?")) {
+    return response({value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]});
+  }
+  if (url.includes("/items(42)?")) return response(item());
+  if (url.includes("/driveItem/analytics") || url.includes("/getActivitiesByInterval")) {
+    throw new Error("analytics unavailable");
+  }
+  throw new Error("unexpected URL " + url);
+};
+const window = {
+  location: {
+    origin: "https://example.test",
+    pathname: "/sites/demo/SitePages/Example.aspx"
+  }
+};
+const document = {
+  createElement: () => ({
+    click() {downloads.push(this.download);},
+    remove() {}
+  })
+};
+const consoleMock = {
+  log: (...args) => lines.push("OK " + args.join(" ")),
+  warn: (...args) => lines.push("WARN " + args.join(" ")),
+  error: (...args) => lines.push("ERROR " + args.map(String).join(" "))
+};
+const sandbox = {
+  window, document, fetch, console: consoleMock,
+  Blob, TextEncoder, crypto
+};
+process.on("unhandledRejection", error => lines.push("REJECT " + String(error)));
+vm.runInNewContext(source, sandbox, {filename: "save.js"});
+setTimeout(() => {
+  process.stdout.write(JSON.stringify({writes, reads, downloads, lines}));
+}, 300);
+"""
+    completed = subprocess.run(
+        ["node", "-e", script, source, live_login, json.dumps(_pin())],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    outcome = json.loads(completed.stdout)
+    assert len(outcome["writes"]) == expected_writes, outcome
+    assert not any("analytics" in url or "getActivities" in url for url in outcome["reads"])
+    assert outcome["downloads"] == ["vertex-save-intent-1.json"], outcome
+    result = "\n".join(outcome["lines"])
+    if expected_writes:
+        assert "VERTEX RESULT: OK" in result
+    else:
+        assert "VERTEX RESULT: FAILED principal" in result
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_step", "expected_discarded"),
+    [
+        ("checkout-version", "checkout", True),
+        ("checkout-user", "checkout", True),
+        ("checkout-layout", "layout", True),
+        ("save-no-change", "save", True),
+        ("save-failure", "save", True),
+        ("discard-failure", "save", False),
+    ],
+)
+def test_save_script_discards_established_checkout_on_later_failure(
+    scenario: str,
+    expected_step: str,
+    expected_discarded: bool,
+) -> None:
+    source = _save_source("account-a")
+    script = r"""
+const vm = require("vm");
+const source = process.argv[1];
+const scenario = process.argv[2];
+const pin = JSON.parse(process.argv[3]);
+const writes = [];
+const downloads = [];
+let checkedOut = false;
+let checkoutFailed = false;
+let version = "7.0";
+let layout = "{\"sections\":[]}";
+const response = body => ({
+  ok: true,
+  status: 200,
+  json: async () => body
+});
+const failure = code => ({
+  ok: false,
+  status: 500,
+  clone: () => ({json: async () => ({error: {code}})})
+});
+const item = () => ({
+  Title: "Example",
+  Description: "Description",
+  FileRef: "/sites/demo/SitePages/Example.aspx",
+  FileLeafRef: "Example.aspx",
+  CanvasContent1: "[]",
+  LayoutWebpartsContent: layout,
+  OData__UIVersionString: version,
+  CheckoutUser: checkedOut ? {
+    Id: scenario === "checkout-user" ? 99 : 17,
+    Title: "Account A"
+  } : null,
+  ModerationStatus: 0,
+  File: {Name: "Example.aspx", CheckOutType: checkedOut ? 0 : 2}
+});
+const fetch = async (url, options = {}) => {
+  const method = String(options.method || "GET").toUpperCase();
+  if (method !== "GET") writes.push(method + " " + url);
+  if (url.endsWith("/_api/web?$select=Url,Id")) {
+    return response({Url: pin.site, Id: "site-id"});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
+    return response({Id: pin.list_id});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
+  if (url.includes("/currentuser")) {
+    return response({
+      Id: 17,
+      LoginName: "account-a",
+      Title: "Account A",
+      Email: "account-a"
+    });
+  }
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.endsWith("/checkoutpage")) {
+    checkedOut = true;
+    if (scenario !== "checkout-version") version = "7.1";
+    if (scenario === "checkout-layout") layout = "{\"sections\":[\"changed\"]}";
+    return response({});
+  }
+  if (url.endsWith("/discardpage")) {
+    if (scenario === "discard-failure") return failure("discard.failed");
+    checkedOut = false;
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    if (scenario === "save-failure" || scenario === "discard-failure") {
+      checkoutFailed = true;
+      return failure("save.failed");
+    }
+    if (scenario !== "save-no-change") version = "7.2";
+    return response({});
+  }
+  if (url.includes("/versions?")) {
+    return response({value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]});
+  }
+  if (url.includes("/items(42)?")) return response(item());
+  throw new Error("unexpected URL " + url);
+};
+const document = {
+  createElement: () => ({
+    click() {
+      const text = decodeURIComponent(this.href.slice(this.href.indexOf(",") + 1));
+      downloads.push(JSON.parse(text));
+    },
+    remove() {}
+  })
+};
+const sandbox = {
+  window: {
+    location: {
+      origin: "https://example.test",
+      pathname: "/sites/demo/SitePages/Example.aspx"
+    }
+  },
+  document,
+  fetch,
+  console: {log() {}, warn() {}, error() {}},
+  TextEncoder,
+  crypto
+};
+process.on("unhandledRejection", () => {});
+vm.runInNewContext(source, sandbox, {filename: "save.js"});
+setTimeout(() => {
+  process.stdout.write(JSON.stringify({writes, downloads, checkoutFailed}));
+}, 300);
+"""
+    completed = subprocess.run(
+        ["node", "-e", script, source, scenario, json.dumps(_pin())],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    outcome = json.loads(completed.stdout)
+    assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
+    assert len(outcome["downloads"]) == 1, outcome
+    observation = outcome["downloads"][0]
+    assert observation["outcome"] == "failed"
+    assert observation["step"] == expected_step
+    assert observation["discarded"] is expected_discarded
+    if scenario in {"save-failure", "discard-failure"}:
+        assert observation["provider_error_code"] == "save.failed"
+
+
+def _pin() -> dict[str, str]:
+    return {
+        "site": "https://example.test/sites/demo",
+        "list_id": "site-pages",
+        "item_id": "42",
+        "file_name": "Example.aspx",
+    }
+
+
+def _save_source(live_login: str) -> str:
+    del live_login
+    template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
+    payload = {
+        "Title": "Example",
+        "CanvasContent1": "[]",
+        "LayoutWebpartsContent": '{"sections":[]}',
+    }
+    layout_fingerprint = hashlib.sha256(
+        payload["LayoutWebpartsContent"].encode()
+    ).hexdigest()
+    payload_fingerprint = hashlib.sha256(_canonical_json(payload)).hexdigest()
+    intent = {
+        "intent_id": "intent-1",
+        "operation": "save",
+        "login": "account-a",
+        "os_principal": "CONTOSO\\ved",
+        "pin_epoch": 1,
+        "expected_version": "7.0",
+        "expires_at": "2099-12-12T00:00:00Z",
+        "layout_fingerprint": layout_fingerprint,
+        "payload_fingerprint": payload_fingerprint,
+        "render_digest": "a" * 64,
+    }
+    replacements = {
+        "__VERTEX_PIN__": json.dumps(_pin()),
+        "__VERTEX_EXPECTED_VERSION__": json.dumps("7.0"),
+        "__VERTEX_RENDER_DIGEST__": json.dumps("a" * 64),
+        "__VERTEX_PAYLOAD__": _canonical_json(payload).decode("utf-8"),
+        "__VERTEX_INTENT__": json.dumps(intent),
+    }
+    for marker, value in replacements.items():
+        template = template.replace(marker, value)
+    return template

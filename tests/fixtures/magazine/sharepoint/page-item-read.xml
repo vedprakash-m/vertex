@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<entry xmlns:d="urn:synthetic:d" xmlns:m="urn:synthetic:m">
+  <link rel="urn:synthetic:navigation" href="File" title="File">
+    <m:inline>
+      <entry>
+        <content type="application/xml">
+          <m:properties>
+            <d:Name>expanded-file-before-owner.aspx</d:Name>
+            <d:CheckOutType m:type="Edm.Int32">1</d:CheckOutType>
+          </m:properties>
+        </content>
+      </entry>
+    </m:inline>
+  </link>
+  <content type="application/xml">
+    <m:properties>
+      <d:Title>Stale list title</d:Title>
+      <d:BannerImageUrl m:null="true" />
+      <d:Description>Synthetic page description.</d:Description>
+      <d:FileRef>/sites/example/SitePages/synthetic-newsletter.aspx</d:FileRef>
+      <d:FileLeafRef>synthetic-newsletter.aspx</d:FileLeafRef>
+      <d:CanvasContent1>&lt;div data-sp-canvascontrol=""&gt;&lt;p&gt;Synthetic page body.&lt;/p&gt;&lt;/div&gt;</d:CanvasContent1>
+      <d:LayoutWebpartsContent>&lt;div data-sp-controldata="{&amp;amp;quot;webPartData&amp;amp;quot;:{&amp;amp;quot;properties&amp;amp;quot;:{&amp;amp;quot;title&amp;amp;quot;:&amp;amp;quot;Synthetic Newsletter&amp;amp;quot;,&amp;amp;quot;topicHeader&amp;amp;quot;:&amp;amp;quot;Synthetic topic&amp;amp;quot;,&amp;amp;quot;showTopicHeader&amp;amp;quot;:true,&amp;amp;quot;imageSource&amp;amp;quot;:&amp;amp;quot;https://acme.invalid/banner.png&amp;amp;quot;}}}"&gt;&lt;/div&gt;</d:LayoutWebpartsContent>
+      <d:OData__UIVersionString>2.1</d:OData__UIVersionString>
+      <d:CheckoutUser>
+        <d:Id m:type="Edm.Int32">101</d:Id>
+        <d:Title>person_a</d:Title>
+      </d:CheckoutUser>
+      <d:File>
+        <d:Name>synthetic-newsletter.aspx</d:Name>
+        <d:CheckOutType m:type="Edm.Int32">1</d:CheckOutType>
+      </d:File>
+    </m:properties>
+  </content>
+</entry>

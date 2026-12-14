@@ -289,10 +289,29 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         raise ValueError("evidence_labels must define measured, reported and estimated.")
     if len(set(labels.values())) != len(labels):
         raise ValueError("evidence label display text must be distinct.")
+    magazine_raw = raw.get("magazine")
+    magazine = (
+        {}
+        if magazine_raw is None
+        else _mapping(magazine_raw, "magazine")
+    )
+    configured_downloads = magazine.get("downloads_dir")
+    downloads_dir = (
+        None
+        if configured_downloads is None
+        else Path(_str(
+            configured_downloads,
+            "magazine.downloads_dir",
+        )).expanduser().resolve()
+    )
     return EditionConfig(
         version, edition_id, program_id,
         SharePointConfig(_str(sharepoint.get("site"), "sharepoint.site"),
-                         _str(sharepoint.get("list_id"), "sharepoint.list_id")),
+                         _str(sharepoint.get("list_id"), "sharepoint.list_id"),
+                         _bool(
+                             sharepoint.get("drafts_visible_to_readers", False),
+                             "sharepoint.drafts_visible_to_readers",
+                         )),
         audiences,
         PageConfig(
             _str(page.get("title"), "page.title"),
@@ -326,6 +345,7 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         _strings(raw.get("adoption_row_labels"), "adoption row label"),
         _typography(raw.get("typography")),
         _string_map(raw.get("packet_email") or {}, "packet_email"),
+        downloads_dir,
     )
 def _fact(value: object, index: int) -> ItemFact:
     raw = _mapping(value, f"facts[{index}]")
@@ -434,6 +454,10 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             steps=steps,
             help=help_value,
             cta=_optional_link(raw.get("cta"), "cta"),
+            facts=tuple(
+                _fact(fact, index)
+                for index, fact in enumerate(_list(raw.get("facts") or [], "facts"))
+            ),
         )
     if kind == "update":
         return UpdateItem(
@@ -741,6 +765,7 @@ def item_to_payload(item: MagazineItem) -> dict[str, Any]:
             "help": None if item.help is None else {
                 "text": item.help.text, "contact": item.help.contact},
             "cta": _link_payload(item.cta),
+            "facts": [_fact_payload(fact) for fact in item.facts],
         }
     return {
         **common, "kind": "update", "summary": item.summary,

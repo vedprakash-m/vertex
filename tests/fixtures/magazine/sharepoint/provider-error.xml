@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<m:error xmlns:m="urn:synthetic:m">
+  <m:code>logicalPermissionAccessDenied</m:code>
+  <m:message xml:lang="en-US">provider message omitted</m:message>
+</m:error>

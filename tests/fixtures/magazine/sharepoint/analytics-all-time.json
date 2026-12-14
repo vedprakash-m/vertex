@@ -1,0 +1,9 @@
+{
+  "provisional": true,
+  "source_note": "Synthetic drive-item analytics shape from the POC analytics observation and read template.",
+  "access": {
+    "actionCount": 47,
+    "actorCount": 2
+  },
+  "incompleteData": false
+}

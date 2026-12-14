@@ -234,6 +234,33 @@ def test_load_receipts_returns_empty_for_absent_and_empty_files(tmp_path: Path) 
     assert load_receipts(path) == ()
 
 
+def test_load_receipts_skips_known_non_receipt_journal_rows(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipts.jsonl"
+    receipt = record_pin(
+        path,
+        _readback("obs-pin"),
+        expected_page=PAGE,
+        recorded=RECORDED,
+    )
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "ved_minutes",
+                    "step": "approve-save",
+                    "elapsed_seconds": 1,
+                    "recorded_at": RECORDED.asserted_at.isoformat(),
+                }
+            )
+            + "\n"
+        )
+
+    assert load_receipts(path) == (receipt,)
+
+
 def test_load_receipts_preserves_append_order_for_equal_times(tmp_path: Path) -> None:
     path = tmp_path / "receipts.jsonl"
     first = record_pin(path, _readback("obs-first"), expected_page=PAGE, recorded=RECORDED)
@@ -241,6 +268,42 @@ def test_load_receipts_preserves_append_order_for_equal_times(tmp_path: Path) ->
 
     assert load_receipts(path) == (first, second)
     assert latest_receipt(load_receipts(path), "pin") == second
+
+
+def test_load_receipts_ignores_non_observation_lifecycle_rows(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "receipts.jsonl"
+    pin = record_pin(
+        path,
+        _readback("obs-pin"),
+        expected_page=PAGE,
+        recorded=RECORDED,
+    )
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "send_attempt",
+                    "attempt_id": "send-1",
+                }
+            )
+            + "\n"
+        )
+        handle.write(
+            json.dumps(
+                {
+                    "schema_version": "3.0",
+                    "record_type": "qa",
+                    "result": "pass",
+                }
+            )
+            + "\n"
+        )
+
+    assert load_receipts(path) == (pin,)
+    assert load_receipts(path, include_intents=True) == (pin,)
 
 
 def test_load_receipts_refuses_corrupt_jsonl_without_modification(tmp_path: Path) -> None:

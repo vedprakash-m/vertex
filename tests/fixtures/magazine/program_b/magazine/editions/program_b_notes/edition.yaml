@@ -4,10 +4,25 @@ program_id: program_b
 sharepoint:
   site: "https://program-b.invalid/teams/notes"
   list_id: "00000000-0000-0000-0000-000000000002"
+intake:
+  enabled: true
+  list_id: "11111111-1111-1111-1111-111111111111"
+  site: "https://program-b.invalid/teams/notes"
+  columns:
+    status: "Status"
+    status_note: "Status note"
+    issue: "Issue"
 audiences:
   - id: readers
     description: "Synthetic reader group"
     distribution_list: "program-b-readers"
+packet_email:
+  subject: "Review Program B Notes issue {issue}"
+  from_display_name: "Program B Notes"
+  from_email: "notes@example.invalid"
+  intro: "Please review the items assigned to you."
+  instructions: "Reply with the code for each item and your verdict."
+  closing: "Thank you."
 page:
   title: "Program B Notes"
   topic: "Issue {issue}"

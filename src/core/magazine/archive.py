@@ -49,6 +49,7 @@ class ReleaseBinding:
     render_digest: str
     page_pin: PagePin
     draft_observation_id: str
+    pin_epoch: int
     page_version: str
     audience_id: str
     approval_id: str
@@ -214,7 +215,7 @@ def withdraw_release(
             raise ValueError(f"archive revision arev_{request.arev} is corrupt")
 
         tombstone = ArchiveTombstone(
-            schema_version="1.0",
+            schema_version="3.0",
             state="withdrawn",
             withdrawn_at=datetime.now(timezone.utc),
             recorded=_to_jsonable(request.recorded),
@@ -360,22 +361,6 @@ def replay_release(revision: ArchiveRevision) -> RenderArtifacts:
     return replayed
 
 
-def is_confirmed(render_digest: str, *, edition_root: Path, issue: int) -> bool:
-    if issue <= 0 or not edition_root.is_absolute():
-        raise ValueError("invalid edition root or issue")
-    edition_id = edition_root.name
-    program_root = edition_root.parent.parent.parent
-    for arev in _revision_numbers(
-        program_root / "magazine" / "archive" / edition_id / f"issue_{issue:03d}"
-    ):
-        revision = load_release(program_root, edition_id, issue, arev)
-        if revision is None or not verify_release(revision):
-            continue
-        if str(_read_manifest(revision.path).get("binding", {}).get("render_digest")) == render_digest:
-            return True
-    return False
-
-
 def _write_revision(
     root: Path,
     request: ConfirmReleaseRequest,
@@ -398,7 +383,7 @@ def _write_revision(
 
     render_manifest = request.artifacts.manifest
     manifest: dict[str, Any] = {
-        "schema_version": "1.0",
+        "schema_version": "3.0",
         "program_id": request.program_id,
         "binding": _to_jsonable(request.binding),
         "render": {

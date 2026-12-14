@@ -3,25 +3,136 @@ const EXPECTED_VERSION = __VERTEX_EXPECTED_VERSION__;
 const RENDER_DIGEST = __VERTEX_RENDER_DIGEST__;
 const PAYLOAD = __VERTEX_PAYLOAD__;
 const INTENT = __VERTEX_INTENT__;
+let failureStep = "preflight";
+let latestState = null;
+let providerCode = "other";
+let checkoutEstablished = false;
+let discardRequest = null;
+let discarded = false;
+
+const downloadRecord = value => {
+  const text = JSON.stringify(value, null, 2) + "\n";
+  const link = document.createElement("a");
+  link.href = `data:application/json;charset=utf-8,${encodeURIComponent(text)}`;
+  link.download = `vertex-save-${INTENT.intent_id}.json`;
+  document.body?.appendChild?.(link);
+  link.click();
+  link.remove();
+};
+const sanitizeCode = value => (
+  typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value)
+    ? value
+    : "other"
+);
+const canonicalJson = value => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map(
+      key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`
+    ).join(",")}}`;
+  }
+  return JSON.stringify(value);
+};
+const decodeNestedEntities = value => {
+  const decode = input => String(input).replace(
+    /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
+    (match, code) => {
+      if (code[0] !== "#") {
+        return {
+          amp: "&",
+          lt: "<",
+          gt: ">",
+          quot: "\"",
+          apos: "'"
+        }[code.toLowerCase()] ?? match;
+      }
+      const radix = code[1]?.toLowerCase() === "x" ? 16 : 10;
+      const number = Number.parseInt(
+        code.slice(radix === 16 ? 2 : 1),
+        radix
+      );
+      return Number.isNaN(number) ? match : String.fromCodePoint(number);
+    }
+  );
+  let decoded = String(value);
+  for (let count = 0; count < 4; count += 1) {
+    const next = decode(decoded);
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded;
+};
+const parseNestedJson = value => {
+  let parsed = value;
+  for (let count = 0; count < 4 && typeof parsed === "string"; count += 1) {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (_error) {
+      return null;
+    }
+  }
+  return parsed;
+};
+const titleAreaFields = item => {
+  const controlData = layout => {
+    const controls = [];
+    const pattern = /data-sp-(?:controldata|webpartdata)\s*=\s*(["'])([\s\S]*?)\1/gi;
+    let match;
+    while ((match = pattern.exec(layout)) !== null) {
+      const parsed = parseNestedJson(decodeNestedEntities(match[2]));
+      if (parsed !== null) controls.push(parsed);
+    }
+    return controls;
+  };
+  let layout = item?.LayoutWebpartsContent;
+  let parsedLayout = parseNestedJson(layout);
+  if (parsedLayout === null && typeof layout === "string") {
+    parsedLayout = controlData(layout);
+  }
+  const findTitleProperties = value => {
+    if (Array.isArray(value)) {
+      for (const child of value) {
+        const found = findTitleProperties(child);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (!value || typeof value !== "object") return null;
+    if (
+      typeof value.title === "string" &&
+      (
+        Object.hasOwn(value, "topicHeader") ||
+        Object.hasOwn(value, "showTopicHeader")
+      )
+    ) {
+      return value;
+    }
+    for (const child of Object.values(value)) {
+      const found = findTitleProperties(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const properties = findTitleProperties(parsedLayout);
+  return {
+    title: properties?.title ?? item?.Title,
+    topic: properties?.topicHeader ?? ""
+  };
+};
 
 (async () => {
   const site = PIN.site.replace(/\/+$/, "");
-  const siteUrl = new URL(site);
-  if (window.location.origin !== siteUrl.origin) {
+  const siteOrigin = String(site).match(/^(https?:\/\/[^/?#]+)/i)?.[1];
+  if (!siteOrigin || window.location.origin.toLowerCase() !== siteOrigin.toLowerCase()) {
     throw new Error("SharePoint target origin differs from the active tab.");
   }
-  const pageContext = window._spPageContextInfo;
-  if (!pageContext) {
-    throw new Error("SharePoint page context is unavailable.");
-  }
   const normalizeGuid = value => String(value || "").replace(/[{}]/g, "").toLowerCase();
+  const pagePath = decodeURIComponent(window.location.pathname);
   if (
-    pageContext.webAbsoluteUrl?.replace(/\/+$/, "").toLowerCase() !== site.toLowerCase() ||
-    normalizeGuid(pageContext.pageListId) !== normalizeGuid(PIN.list_id) ||
-    String(pageContext.pageItemId) !== String(PIN.item_id) ||
-    !window.location.pathname.toLowerCase().includes(String(PIN.file_name).toLowerCase())
+    pagePath.split("/").at(-1).toLowerCase() !==
+    String(PIN.file_name).toLowerCase()
   ) {
-    throw new Error("SharePoint tab context differs from the pinned page.");
+    throw new Error("SharePoint file name differs from the pinned page.");
   }
   if (INTENT.operation !== "save" || INTENT.expected_version !== EXPECTED_VERSION) {
     throw new Error("SharePoint save intent differs from the expected operation.");
@@ -41,11 +152,36 @@ const INTENT = __VERTEX_INTENT__;
       ...options,
     });
     if (!response.ok) {
+      try {
+        providerCode = sanitizeCode(
+          (await response.clone().json()).error?.code
+        );
+      } catch (_error) {
+        providerCode = "other";
+      }
       throw new Error(`SharePoint request failed: ${response.status}`);
     }
     return response;
   };
   const get = async (url) => (await request(url)).json();
+  const responseValue = (payload, key) => payload?.d?.[key] ?? payload?.[key];
+  const pageItemPath =
+    `${site}/_api/web/GetFileByServerRelativeUrl(` +
+    `'${pagePath.replaceAll("'", "''")}')/ListItemAllFields`;
+  const [web, pageItem, parentList] = await Promise.all([
+    get(`${site}/_api/web?$select=Url,Id`),
+    get(`${pageItemPath}?$select=ID`),
+    get(`${pageItemPath}/ParentList?$select=Id`),
+  ]);
+  if (
+    String(responseValue(web, "Url") || "").replace(/\/+$/, "").toLowerCase() !==
+      site.toLowerCase() ||
+    normalizeGuid(responseValue(parentList, "Id")) !==
+      normalizeGuid(PIN.list_id) ||
+    String(responseValue(pageItem, "ID") ?? "") !== String(PIN.item_id)
+  ) {
+    throw new Error("SharePoint REST context differs from the pinned page.");
+  }
   const compareVersions = (left, right) => {
     const a = String(left || "").split(".").map(Number);
     const b = String(right || "").split(".").map(Number);
@@ -61,15 +197,39 @@ const INTENT = __VERTEX_INTENT__;
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   };
+  const fieldHashes = async item => {
+    const titleArea = titleAreaFields(item);
+    const values = {
+      title: titleArea.title,
+      topic: titleArea.topic,
+      banner: item.BannerImageUrl,
+      description: item.Description,
+      canvas: item.CanvasContent1,
+      layout: item.LayoutWebpartsContent,
+    };
+    return Object.fromEntries(await Promise.all(
+      Object.entries(values).map(async ([key, value]) => [
+        key,
+        await fingerprint(
+          value == null
+            ? ""
+            : typeof value === "string"
+              ? value
+              : canonicalJson(value)
+        ),
+      ])
+    ));
+  };
   const pageEndpoint = `${site}/_api/sitepages/pages(${PIN.item_id})`;
   const listItemEndpoint =
     `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
   const readState = async () => {
     const [item, versionsResult] = await Promise.all([
       get(
-        `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,Description,FileRef,FileLeafRef,` +
-        "CanvasContent1,LayoutWebpartsContent,OData__UIVersionString," +
-        "CheckoutUser/Id,CheckoutUser/Title,ModerationStatus,File/Name,File/CheckOutType"
+        `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
+        "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
+        "OData__UIVersionString,PromotedState," +
+        "CheckoutUser/Id,CheckoutUser/Title,File/Name,File/CheckOutType"
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
@@ -83,72 +243,13 @@ const INTENT = __VERTEX_INTENT__;
       .filter(Boolean)
       .sort(compareVersions)
       .at(-1);
-    let analytics = {
-      views_daily: null,
-      unique_viewers_daily: null,
-      unique_viewers_lifetime: null,
-    };
-    try {
-      const [lifetime, interval] = await Promise.all([
-        get(
-          `${site}/_api/v2.1/sites/root/lists/${normalizeGuid(PIN.list_id)}/items/` +
-          `${PIN.item_id}/driveItem/analytics/allTime`
-        ),
-        get(
-          `${site}/_api/v2.1/sites/root/lists/${normalizeGuid(PIN.list_id)}/items/` +
-          `${PIN.item_id}/driveItem/getActivitiesByInterval`
-        ),
-      ]);
-      const rows = Array.isArray(interval?.value)
-        ? interval.value
-        : Array.isArray(interval?.intervals)
-          ? interval.intervals
-          : [];
-      const complete = row => row?.incompleteData !== true;
-      const daily = rows.map(row => ({
-        interval: String(row.startDateTime || row.intervalStart || row.date || "").slice(0, 10),
-        views: row.access?.actionCount,
-        unique_viewers: row.access?.actorCount,
-        complete: complete(row),
-      })).filter(row => row.interval);
-      const lifetimeRows = Array.isArray(lifetime?.value)
-        ? lifetime.value
-        : lifetime ? [lifetime] : [];
-      const lifetimeRow = lifetimeRows[lifetimeRows.length - 1];
-      analytics = {
-        views_daily: daily.filter(row => Number.isInteger(row.views)).map(row => ({
-          interval: row.interval, value: row.views, complete: row.complete,
-        })),
-        unique_viewers_daily: daily
-          .filter(row => Number.isInteger(row.unique_viewers))
-          .map(row => ({
-            interval: row.interval,
-            value: row.unique_viewers,
-            complete: row.complete,
-          })),
-        unique_viewers_lifetime: Number.isInteger(lifetimeRow?.access?.actorCount)
-          ? {
-              interval: "lifetime",
-              value: lifetimeRow.access.actorCount,
-              complete: complete(lifetimeRow),
-            }
-          : null,
-        errors: [],
-      };
-    } catch (_error) {
-      analytics = {
-        views_daily: null,
-        unique_viewers_daily: null,
-        unique_viewers_lifetime: null,
-        errors: ["analytics unavailable"],
-      };
-    }
-    return {
+    const state = {
       item,
       latestPublished,
       newestVersion,
-      analytics,
     };
+    latestState = state;
+    return state;
   };
   const assertIdentity = (state) => {
     const item = state.item;
@@ -159,40 +260,64 @@ const INTENT = __VERTEX_INTENT__;
     }
     return state;
   };
-  const assertTarget = async (state) => {
+  const assertTarget = async (state, expectedVersion = EXPECTED_VERSION) => {
     assertIdentity(state);
     const item = state.item;
-    if (String(item.OData__UIVersionString) !== String(EXPECTED_VERSION)) {
+    const currentVersion = String(item.OData__UIVersionString);
+    if (
+      expectedVersion === null
+        ? compareVersions(currentVersion, EXPECTED_VERSION) <= 0
+          || currentVersion.split(".")[0] !== String(EXPECTED_VERSION).split(".")[0]
+        : currentVersion !== String(expectedVersion)
+    ) {
       throw new Error("SharePoint version differs from the expected version.");
     }
     const layout = item.LayoutWebpartsContent == null
       ? ""
       : String(item.LayoutWebpartsContent);
     if (await fingerprint(layout) !== INTENT.layout_fingerprint) {
+      failureStep = "layout";
       throw new Error("SharePoint layout differs from the pinned layout.");
+    }
+    if (INTENT.field_hashes) {
+      const liveHashes = await fieldHashes(item);
+      if (
+        Object.entries(INTENT.field_hashes).some(
+          ([key, value]) => liveHashes[key] !== value
+        )
+      ) {
+        failureStep = "field-hashes";
+        throw new Error("SharePoint page fields differ from the pinned page.");
+      }
     }
     return state;
   };
 
   const before = await assertTarget(await readState());
   if (before.item.CheckoutUser || before.item.File?.CheckOutType !== 2) {
+    failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
   }
 
   const currentUser = await request(
     `${site}/_api/web/currentuser?$select=Id,LoginName,Title,Email`
   ).then((response) => response.json());
-  const principal = String(INTENT.principal).toLowerCase();
+  failureStep = "principal";
+  const login = String(INTENT.login || "").toLowerCase();
+  if (!login || login !== String(currentUser.LoginName || "").toLowerCase()) {
+    throw new Error("SharePoint signed-in login differs from the save intent.");
+  }
   if (
-    principal !== String(currentUser.LoginName || "").toLowerCase() &&
-    principal !== String(currentUser.Email || "").toLowerCase()
+    INTENT.pinned_user_id != null &&
+    String(currentUser.Id) !== String(INTENT.pinned_user_id)
   ) {
-    throw new Error("SharePoint signed-in principal differs from the save intent.");
+    throw new Error("SharePoint signed-in user differs from the pinned user.");
   }
   if (
     INTENT.render_digest !== RENDER_DIGEST ||
     await fingerprint(JSON.stringify(PAYLOAD)) !== INTENT.payload_fingerprint
   ) {
+    failureStep = "payload";
     throw new Error("SharePoint save payload differs from the save intent.");
   }
   const context = await request(`${site}/_api/contextinfo`, {
@@ -205,15 +330,23 @@ const INTENT = __VERTEX_INTENT__;
     "Content-Type": "application/json;odata=nometadata",
     "X-RequestDigest": digest,
   };
+  discardRequest = () => request(`${pageEndpoint}/discardpage`, {
+    method: "POST",
+    headers: postHeaders
+  });
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
+  checkoutEstablished = true;
+  failureStep = "checkout";
 
-  const checkedOut = await assertTarget(await readState());
+  const checkedOut = await assertTarget(await readState(), null);
+  const checkoutVersion = String(checkedOut.item.OData__UIVersionString);
   if (
     String(checkedOut.item.CheckoutUser?.Id) !== String(currentUser.Id) ||
     checkedOut.item.File?.CheckOutType === 2
   ) {
     throw new Error("SharePoint checkout was not established.");
   }
+  failureStep = "save";
   await request(`${pageEndpoint}/savepageasdraft`, {
     method: "POST",
     headers: postHeaders,
@@ -225,21 +358,29 @@ const INTENT = __VERTEX_INTENT__;
 
   const after = assertIdentity(await readState());
   const currentVersion = String(after.item.OData__UIVersionString);
-  const outcome = compareVersions(currentVersion, EXPECTED_VERSION) > 0
+  const outcome = (
+    compareVersions(currentVersion, checkoutVersion) > 0 &&
+    currentVersion.split(".")[0] === checkoutVersion.split(".")[0]
+  )
     ? "match"
     : "no_change";
   if (outcome === "no_change") {
-    console.warn("SharePoint save reported as no change.");
+    throw new Error(
+      "SharePoint save reported no change and did not advance the checkout version."
+    );
   }
   const observation = {
-    schema_version: "1.0",
+    schema_version: "3.0",
+    record_type: "save_observation",
     intent_id: INTENT.intent_id,
     pin_epoch: INTENT.pin_epoch,
-    outcome,
-    observation_id: crypto.randomUUID(),
+    outcome: "saved",
+    step: "done",
+    provider_error_code: null,
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
-    page_version: currentVersion,
+    checkout_version: checkoutVersion,
+    version: currentVersion,
     has_newer_draft: after.newestVersion
       ? compareVersions(after.newestVersion, currentVersion) > 0
       : false,
@@ -251,29 +392,83 @@ const INTENT = __VERTEX_INTENT__;
         ? null
         : after.item.ModerationStatus === 0,
     },
-    checkout: after.item.CheckoutUser?.Title ?? null,
-    payload: {
-      title: after.item.Title || "",
-      description: after.item.Description || "",
-      layout: after.item.LayoutWebpartsContent || "",
-      canvas: after.item.CanvasContent1 || "",
-    },
-    analytics: after.analytics,
+    checkout_user_id: after.item.CheckoutUser?.Id == null
+      ? null
+      : String(after.item.CheckoutUser.Id),
+    field_hashes: await fieldHashes(after.item),
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
     layout_fingerprint: await fingerprint(after.item.LayoutWebpartsContent || ""),
     render_digest: RENDER_DIGEST,
+    version_changed: outcome === "match",
   };
-  const blob = new Blob([JSON.stringify(observation, null, 2) + "\n"], {
-    type: "application/json",
-  });
-  const download = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = download;
-  link.download = `magazine-draft-${observation.observation_id}.json`;
-  link.click();
-  URL.revokeObjectURL(download);
+  checkoutEstablished = false;
+  downloadRecord(observation);
+  console.log(
+    `VERTEX RESULT: OK draft ${currentVersion}. Tell the agent: save done ${INTENT.intent_id}`
+  );
   return observation;
-})().catch((error) => {
+})().catch(async (error) => {
+  const item = latestState?.item;
+  const originalProviderCode = providerCode;
+  if (checkoutEstablished && discardRequest) {
+    try {
+      await discardRequest();
+      discarded = true;
+    } catch (_discardError) {
+      discarded = false;
+    }
+  }
+  providerCode = originalProviderCode;
+  downloadRecord({
+    schema_version: "3.0",
+    record_type: "save_observation",
+    intent_id: INTENT.intent_id,
+    pin_epoch: INTENT.pin_epoch,
+    outcome: "failed",
+    discarded,
+    step: failureStep,
+    provider_error_code: sanitizeCode(providerCode),
+    observed_at: new Date().toISOString(),
+    page: {...PIN, item_id: String(PIN.item_id)},
+    version: item?.OData__UIVersionString == null
+      ? null
+      : String(item.OData__UIVersionString),
+    checkout_user_id: item?.CheckoutUser?.Id == null
+      ? null
+      : String(item.CheckoutUser.Id),
+    field_hashes: item ? await (async () => {
+      const titleArea = titleAreaFields(item);
+      const values = {
+        title: titleArea.title,
+        topic: titleArea.topic,
+        banner: item.BannerImageUrl,
+        description: item.Description,
+        canvas: item.CanvasContent1,
+        layout: item.LayoutWebpartsContent,
+      };
+      const result = {};
+      for (const [key, value] of Object.entries(values)) {
+        const bytes = new TextEncoder().encode(
+          value == null
+            ? ""
+            : typeof value === "string"
+              ? value
+              : canonicalJson(value)
+        );
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        result[key] = Array.from(
+          new Uint8Array(digest),
+          byte => byte.toString(16).padStart(2, "0")
+        ).join("");
+      }
+      return result;
+    })() : null,
+    render_digest: RENDER_DIGEST,
+  });
+  console.log(
+    `VERTEX RESULT: FAILED ${failureStep}. ` +
+    `Tell the agent: save failed ${INTENT.intent_id}`
+  );
   console.error(error);
   throw error;
 });
