@@ -709,6 +709,7 @@ const downloads = [];
 const lines = [];
 let checkedOut = false;
 let version = "7.0";
+let sitePageVersion = "7.0";
 const liveLogin = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const item = () => ({
@@ -719,9 +720,9 @@ const item = () => ({
   CanvasContent1: "[]",
   LayoutWebpartsContent: "{\"sections\":[]}",
   OData__UIVersionString: version,
-  CheckoutUser: checkedOut ? {Id: 17, Title: "Account A"} : null,
+  CheckoutUser: null,
   ModerationStatus: 0,
-  File: {Name: "Example.aspx", CheckOutType: checkedOut ? 0 : 2}
+  File: {Name: "Example.aspx", CheckOutType: 2}
 });
 const response = body => ({
   ok: true,
@@ -745,9 +746,15 @@ const fetch = async (url, options = {}) => {
     return response({Id: 17, LoginName: liveLogin, Title: "Account A", Email: "account-a"});
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.includes("/_api/sitepages/pages(42)?")) {
+    return response({
+      Version: sitePageVersion,
+      IsPageCheckedOutToCurrentUser: checkedOut
+    });
+  }
   if (url.endsWith("/checkoutpage")) {
     checkedOut = true;
-    version = "7.1";
+    sitePageVersion = "7.1";
     return response({});
   }
   if (url.endsWith("/discardpage")) {
@@ -755,11 +762,11 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
-    version = "7.2";
+    sitePageVersion = "7.2";
     return response({});
   }
   if (url.includes("/versions?")) {
-    return response({value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]});
+    return response({value: [{VersionLabel: sitePageVersion, Created: "2026-12-12T00:00:00Z"}]});
   }
   if (url.includes("/items(42)?")) return response(item());
   if (url.includes("/driveItem/analytics") || url.includes("/getActivitiesByInterval")) {
@@ -823,6 +830,7 @@ setTimeout(() => {
         ("checkout-equal", None, False),
         ("checkout-bumped", None, False),
         ("save-no-change", "save", True),
+        ("save-version-missing-feed", "save", True),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
         ("discard-failure", "save", False),
@@ -844,9 +852,11 @@ const scenario = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const writes = [];
 const downloads = [];
+let savePayload = null;
 let checkedOut = false;
 let checkoutFailed = false;
 let version = "7.0";
+let sitePageVersion = "7.0";
 let layout = "{\"sections\":[]}";
 let description = "Description";
 const response = body => ({
@@ -867,12 +877,9 @@ const item = () => ({
   CanvasContent1: "[]",
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
-  CheckoutUser: checkedOut ? {
-    Id: scenario === "checkout-user" ? 99 : 17,
-    Title: "Account A"
-  } : null,
+  CheckoutUser: null,
   ModerationStatus: 0,
-  File: {Name: "Example.aspx", CheckOutType: checkedOut ? 0 : 2}
+  File: {Name: "Example.aspx", CheckOutType: 2}
 });
 const fetch = async (url, options = {}) => {
   const method = String(options.method || "GET").toUpperCase();
@@ -893,10 +900,17 @@ const fetch = async (url, options = {}) => {
     });
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.includes("/_api/sitepages/pages(42)?")) {
+    return response({
+      Version: sitePageVersion,
+      IsPageCheckedOutToCurrentUser:
+        scenario === "checkout-user" && checkedOut ? false : checkedOut
+    });
+  }
   if (url.endsWith("/checkoutpage")) {
     checkedOut = true;
-    if (scenario === "checkout-version") version = "6.9";
-    else if (scenario !== "checkout-equal") version = "7.1";
+    if (scenario === "checkout-version") sitePageVersion = "6.9";
+    else if (scenario !== "checkout-equal") sitePageVersion = "7.1";
     if (scenario === "checkout-layout") layout = "{\"sections\":[\"changed\"]}";
     if (scenario === "checkout-field-hashes") description = "Changed";
     return response({});
@@ -904,9 +918,14 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/discardpage")) {
     if (scenario === "discard-failure") return failure("discard.failed");
     checkedOut = false;
+    sitePageVersion = "7.0";
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
+    savePayload = JSON.parse(options.body || "{}");
+    if (Object.hasOwn(savePayload, "LayoutWebpartsContent")) {
+      return failure("layout.notSupported");
+    }
     if (scenario === "save-failure" || scenario === "discard-failure") {
       checkoutFailed = true;
       return failure("save.failed");
@@ -914,11 +933,14 @@ const fetch = async (url, options = {}) => {
     if (scenario === "message-sanitize") {
       throw new Error((" unsafe\u0000 alpha\nbeta " + "x".repeat(250)));
     }
-    if (scenario !== "save-no-change") version = "7.2";
+    if (scenario !== "save-no-change") sitePageVersion = "7.2";
     return response({});
   }
   if (url.includes("/versions?")) {
-    return response({value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]});
+    if (scenario === "save-version-missing-feed" && sitePageVersion === "7.2") {
+      return response({value: [{VersionLabel: "7.1", Created: "2026-12-12T00:00:00Z"}]});
+    }
+    return response({value: [{VersionLabel: sitePageVersion, Created: "2026-12-12T00:00:00Z"}]});
   }
   if (url.includes("/items(42)?")) return response(item());
   throw new Error("unexpected URL " + url);
@@ -948,7 +970,7 @@ const sandbox = {
 process.on("unhandledRejection", () => {});
 vm.runInNewContext(source, sandbox, {filename: "save.js"});
 setTimeout(() => {
-  process.stdout.write(JSON.stringify({writes, downloads, checkoutFailed}));
+  process.stdout.write(JSON.stringify({writes, downloads, checkoutFailed, savePayload}));
 }, 300);
 """
     completed = subprocess.run(
@@ -977,6 +999,13 @@ setTimeout(() => {
     assert observation["page"]["item_id"] == "42"
     if scenario in {"save-failure", "discard-failure"}:
         assert observation["provider_error_code"] == "save.failed"
+    if outcome["savePayload"] is not None:
+        assert "LayoutWebpartsContent" not in outcome["savePayload"]
+        assert outcome["savePayload"]["Title"] == "Example"
+        assert outcome["savePayload"]["TopicHeader"] == "Synthetic topic"
+        assert outcome["savePayload"]["BannerImageUrl"] == "/banner.png"
+        assert outcome["savePayload"]["Description"] == "Description"
+        assert outcome["savePayload"]["CanvasContent1"] == "[]"
     if expected_step is not None:
         assert isinstance(observation.get("error_message"), str)
         assert len(observation["error_message"]) <= 200
@@ -1000,6 +1029,9 @@ def _save_source(live_login: str, *, include_field_hashes: bool = False) -> str:
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
     payload = {
         "Title": "Example",
+        "TopicHeader": "Synthetic topic",
+        "BannerImageUrl": "/banner.png",
+        "Description": "Description",
         "CanvasContent1": "[]",
         "LayoutWebpartsContent": '{"sections":[]}',
     }
