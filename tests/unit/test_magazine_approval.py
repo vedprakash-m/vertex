@@ -4,6 +4,8 @@ import json
 import shutil
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -1296,6 +1298,14 @@ def test_send_flow_requires_tty_and_latest_publish_match(
     )
     assert send is not None
     assert send.active_minutes == 4
+    draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
+    message = BytesParser(policy=policy.default).parsebytes(
+        draft_path.read_bytes()
+    )
+    assert str(message["To"]) == "example-audience"
+    assert message["Cc"] is None
+    assert message["Bcc"] is None
+    assert message["X-Unsent"] == "1"
 
 
 def test_send_flow_rejects_newer_draft_after_publish(

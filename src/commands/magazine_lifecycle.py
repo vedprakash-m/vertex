@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from hashlib import sha256
-import json
-import os
 from pathlib import Path
 from time import monotonic
 from typing import Callable, Literal
@@ -15,8 +15,8 @@ import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import read_jsonl_records
-from src.core.operator_identity import capture_operator_identity
-from src.core.magazine import lifecycle, records as lifecycle_records
+from src.core.magazine import lifecycle
+from src.core.magazine import records as lifecycle_records
 from src.core.magazine.cards import (
     publish_card,
     render_card,
@@ -26,8 +26,14 @@ from src.core.magazine.cards import (
 )
 from src.core.magazine.models import EditionConfig
 from src.core.magazine.paths import resolve_program_root
+from src.core.magazine.send_draft import (
+    SendDraft,
+    verify_send_draft,
+    write_send_draft,
+)
 from src.core.magazine.status import issue_status, next_action, status_json
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
+from src.core.operator_identity import capture_operator_identity
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -192,13 +198,29 @@ def _ved_action_card(
         and isinstance(argv, list)
         and "send" in argv
     ):
-        distribution_lists = [
-            audience.distribution_list
-            for audience in config.audiences
-        ]
-        if distribution_lists:
+        releases = tuple(getattr(records, "releases", ()))
+        latest_release = _latest_release(releases)
+        binding = (
+            latest_release.get("binding")
+            if isinstance(latest_release, Mapping)
+            else None
+        )
+        audience_id = (
+            binding.get("audience_id")
+            if isinstance(binding, Mapping)
+            else None
+        )
+        distribution_list = next(
+            (
+                audience.distribution_list
+                for audience in config.audiences
+                if audience.id == audience_id
+            ),
+            None,
+        )
+        if distribution_list is not None:
             return render_card(
-                send_card(distribution_list=", ".join(distribution_lists))
+                send_card(distribution_list=distribution_list)
             )
     return None
 
@@ -602,6 +624,9 @@ def send_command(
     )
     pending = _pending_send(loaded.receipts)
     if pending is not None:
+        pending_draft = _recorded_send_draft(pending)
+        if pending_draft is not None:
+            verify_send_draft(pending_draft)
         outcome = str(
             prompt("Resolve interrupted send: sent or failed")
         ).strip()
@@ -622,6 +647,12 @@ def send_command(
             ):
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
+                )
+            if pending_draft is not None:
+                _verify_send_draft_inputs(
+                    pending_draft,
+                    current,
+                    load_edition(program_root, edition),
                 )
             if outcome == "sent":
                 _prepare_sent_intake_status(
@@ -693,6 +724,22 @@ def send_command(
     )
     if audience is None:
         raise ValueError("SEND NOT READY: release audience is not configured")
+    release_root = (
+        program_root
+        / "magazine"
+        / "archive"
+        / edition
+        / f"issue_{issue:03d}"
+        / f"arev_{_positive_int(latest.get('arev'))}"
+    )
+    draft = write_send_draft(
+        receipts_path.parent,
+        release_root,
+        edition_title=edition,
+        issue=issue,
+        recipient=audience.distribution_list,
+        generated_at=send_now,
+    )
     _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
     _require_exact(
         prompt,
@@ -702,7 +749,8 @@ def send_command(
     )
     _require_exact(
         prompt,
-        f"Recipient list matches {audience.distribution_list}? Type yes",
+        f"Open draft {draft.path}. To is exactly "
+        f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
         "yes",
     )
     attempt = {
@@ -715,6 +763,8 @@ def send_command(
         "arev": _positive_int(latest.get("arev")),
         "observation_id": str(publish["read_id"]),
         "distribution": audience.distribution_list,
+        "draft_path": str(draft.path),
+        "draft_sha256": draft.digest,
         "status": "pending",
         "resolved_at": None,
     }
@@ -725,6 +775,9 @@ def send_command(
     try:
         current_records = lifecycle_records.load_issue(
             program_root, edition, issue
+        )
+        _verify_send_draft_inputs(
+            draft, current_records, load_edition(program_root, edition)
         )
         current_latest = _latest_release(current_records.releases)
         current_publish = _latest_publish(
@@ -752,6 +805,9 @@ def send_command(
     )
     try:
         current = lifecycle_records.load_issue(program_root, edition, issue)
+        _verify_send_draft_inputs(
+            draft, current, load_edition(program_root, edition)
+        )
         current_pending = _pending_send(current.receipts)
         if (
             current_pending is None
@@ -792,6 +848,38 @@ def send_command(
             programs_root=programs_root,
             require_unchanged=True,
         )
+
+
+def _recorded_send_draft(record: Mapping[str, object]) -> SendDraft | None:
+    path = record.get("draft_path")
+    digest = record.get("draft_sha256")
+    recipient = record.get("distribution")
+    if not isinstance(path, str) or not isinstance(digest, str):
+        return None
+    if not isinstance(recipient, str):
+        raise ValueError("SEND NOT READY: pending draft recipient is invalid")
+    return SendDraft(path=Path(path), recipient=recipient, digest=digest)
+
+
+def _verify_send_draft_inputs(
+    draft: SendDraft,
+    records: lifecycle_records.LoadedIssueRecords,
+    config: EditionConfig,
+) -> None:
+    verify_send_draft(draft)
+    latest = _latest_release(records.releases)
+    binding = latest.get("binding") if isinstance(latest, Mapping) else None
+    audience_id = (
+        binding.get("audience_id")
+        if isinstance(binding, Mapping)
+        else None
+    )
+    audience = next(
+        (row for row in config.audiences if row.id == audience_id),
+        None,
+    )
+    if audience is None or audience.distribution_list != draft.recipient:
+        raise ValueError("INPUTS CHANGED: release audience changed during send")
 
 
 def _prepare_sent_intake_status(

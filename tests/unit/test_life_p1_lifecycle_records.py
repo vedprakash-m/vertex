@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
 from types import SimpleNamespace
 
 import click
@@ -16,18 +18,17 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands import magazine_lifecycle
-from src.commands.magazine_lifecycle import attest_command, confirm_command
 from src.commands.magazine_intake import write_intake_status_script
+from src.commands.magazine_lifecycle import attest_command, confirm_command
+from src.core.magazine import status as magazine_status
 from src.core.magazine.intake import (
     decide_intake_rows,
     import_intake_read,
     import_intake_status_result,
 )
 from src.core.magazine.lifecycle import evaluate, evaluate_edition
-from src.core.magazine import status as magazine_status
 from src.core.magazine.records import (
     EditionRecords,
-    LoadedIssueRecords as IssueRecords,
     append_send_attempt,
     close_save_intent,
     load_edition,
@@ -35,7 +36,9 @@ from src.core.magazine.records import (
     resolve_send_attempt,
     write_release_tombstone,
 )
-
+from src.core.magazine.records import (
+    LoadedIssueRecords as IssueRecords,
+)
 
 NOW = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
 SHA = "a" * 64
@@ -2255,6 +2258,10 @@ def _write_release(
         ),
         encoding="utf-8",
     )
+    (archive / "preview.html").write_text(
+        "<html><body>Release preview</body></html>\n",
+        encoding="utf-8",
+    )
     return archive
 
 
@@ -2371,6 +2378,14 @@ def test_interrupted_send_is_resolved_on_restart(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ] == ["pending", "sent"]
+    draft_path = issue_root / "send" / "issue_001.eml"
+    message = BytesParser(policy=policy.default).parsebytes(
+        draft_path.read_bytes()
+    )
+    assert str(message["To"]) == "readers@example.test"
+    assert message["Cc"] is None
+    assert message["Bcc"] is None
+    assert message["X-Unsent"] == "1"
 
 
 def test_send_handler_requires_fresh_matching_publish(
