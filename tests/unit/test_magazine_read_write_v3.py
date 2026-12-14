@@ -1026,10 +1026,11 @@ setTimeout(() => {
         ("checkout-user", "checkout-user", False),
         ("checkout-layout", None, False),
         ("checkout-field-hashes", "field-hashes", True),
-        ("checkout-equal", "version", True),
+        ("checkout-equal", None, False),
+        ("live-checkout-save", None, False),
         ("checkout-bumped", None, False),
         ("save-stale", None, False),
-        ("save-no-change", "save", True),
+        ("save-no-change", "save", False),
         ("save-version-missing-feed", "save", False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
@@ -1042,7 +1043,7 @@ def test_save_script_discards_established_checkout_on_later_failure(
     expected_step: str | None,
     expected_discarded: bool,
 ) -> None:
-    expected_version = "7.0"
+    expected_version = "0.5" if scenario == "live-checkout-save" else "7.0"
     source = _save_source(
         "account-a",
         expected_version=expected_version,
@@ -1113,6 +1114,9 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
+    if (!url.includes("LayoutWebpartsContent")) {
+      throw new Error("site page layout was not selected");
+    }
     if (saveRequested) savedStateReads += 1;
     return response({
       Version: sitePageVersion,
@@ -1136,7 +1140,9 @@ const fetch = async (url, options = {}) => {
     checkedOut = true;
     if (scenario === "checkout-version") sitePageVersion = "6.9";
     else if (
-      scenario !== "checkout-equal"
+      scenario !== "checkout-equal" &&
+      scenario !== "live-checkout-save" &&
+      scenario !== "save-no-change"
     ) {
       sitePageVersion = "7.1";
     }
@@ -1182,12 +1188,15 @@ const fetch = async (url, options = {}) => {
     canvas = savePayload.CanvasContent1;
     topic = savePayload.TopicHeader;
     sitePageLayout = '{"sections":[]}';
-    if (scenario !== "save-no-change") checkedOut = false;
+    if (scenario !== "save-no-change") {
+      sitePageVersion = scenario === "live-checkout-save" ? "0.6" : "7.2";
+    }
+    checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
-    if (scenario === "save-version-missing-feed" && saveRequested) {
-      return response({value: []});
+    if (scenario === "save-version-missing-feed" && sitePageVersion === "7.2") {
+      return response({value: [{VersionLabel: "7.1", Created: "2026-12-12T00:00:00Z"}]});
     }
     return response({value: [{VersionLabel: sitePageVersion, Created: "2026-12-12T00:00:00Z"}]});
   }
