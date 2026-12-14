@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
 from types import SimpleNamespace
 
 import click
@@ -16,18 +18,17 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands import magazine_lifecycle
-from src.commands.magazine_lifecycle import attest_command, confirm_command
 from src.commands.magazine_intake import write_intake_status_script
+from src.commands.magazine_lifecycle import attest_command, confirm_command
+from src.core.magazine import status as magazine_status
 from src.core.magazine.intake import (
     decide_intake_rows,
     import_intake_read,
     import_intake_status_result,
 )
 from src.core.magazine.lifecycle import evaluate, evaluate_edition
-from src.core.magazine import status as magazine_status
 from src.core.magazine.records import (
     EditionRecords,
-    LoadedIssueRecords as IssueRecords,
     append_send_attempt,
     close_save_intent,
     load_edition,
@@ -35,7 +36,9 @@ from src.core.magazine.records import (
     resolve_send_attempt,
     write_release_tombstone,
 )
-
+from src.core.magazine.records import (
+    LoadedIssueRecords as IssueRecords,
+)
 
 NOW = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
 SHA = "a" * 64
@@ -1197,7 +1200,7 @@ def test_evaluate_closes_abandoned_intent_before_repin() -> None:
         ),
     )
 
-    result = evaluate(records, (), _config(), NOW)
+    result = evaluate(records, (_item(),), _config(), NOW)
 
     assert result.position["release"] == "none"
     assert not any("save intent is open" in blocker for blocker in result.blockers)
@@ -1480,7 +1483,7 @@ def test_evaluate_reports_unclassified_pin_refusal_and_naive_publish() -> None:
     ("outcome", "position", "prefix"),
     (
         ("mismatch", "draft_failed", "RELEASE NOT READY:"),
-        ("failed", "save_issued", "RELEASE NOT READY:"),
+        ("failed", "draft_failed", "RELEASE NOT READY:"),
     ),
 )
 def test_evaluate_refuses_failed_draft_record(
@@ -2262,17 +2265,29 @@ def _write_release(
         / f"arev_{arev}"
     )
     archive.mkdir(parents=True)
-    (archive / "manifest.json").write_text(
+    preview = "<html><body>Release preview</body></html>\n".encode()
+    (archive / "preview.html").write_bytes(preview)
+    manifest: dict[str, object] = {
+        "schema_version": "3.0",
+        "binding": {
+            "pin_epoch": pin_epoch,
+            "audience_id": "readers",
+        },
+        "files": {
+            "preview.html": hashlib.sha256(preview).hexdigest(),
+        },
+    }
+    manifest["archive_digest"] = hashlib.sha256(
         json.dumps(
-            {
-                "schema_version": "3.0",
-                "archive_digest": SHA,
-                "binding": {
-                    "pin_epoch": pin_epoch,
-                    "audience_id": "readers",
-                },
-            }
-        ),
+            manifest,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        + b"\n"
+    ).hexdigest()
+    (archive / "manifest.json").write_text(
+        json.dumps(manifest),
         encoding="utf-8",
     )
     return archive
@@ -2284,7 +2299,25 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
 ) -> None:
     _handler_config(monkeypatch)
     programs_root, issue_root = _handler_root(tmp_path)
-    _write_jsonl(issue_root / "receipts.jsonl", [_pending_attempt()])
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _pending_attempt(
+                draft_path="send/issue_001.eml",
+                draft_sha256=SHA,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "verify_send_draft",
+        lambda _draft: None,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_verify_send_draft_inputs",
+        lambda *_args, **_kwargs: None,
+    )
 
     result = magazine_lifecycle.send_command(
         "acme",
@@ -2302,6 +2335,463 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ][-1]["status"] == "sent"
+
+
+def test_send_attempt_persists_relative_draft_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "typer",
+        SimpleNamespace(echo=lambda _text: None),
+    )
+    answers = iter(("1", "yes", "yes", "sent"))
+
+    magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=lambda _question: next(answers),
+        now=lambda: NOW,
+    )
+
+    pending = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+        and row.get("status") == "pending"
+    ]
+    assert pending[-1]["draft_path"] == "send/issue_001.eml"
+
+
+@pytest.mark.parametrize(
+    "draft_ref",
+    (
+        "../outside.eml",
+        "send/../../outside.eml",
+        str(Path("Q:/machine/specific/send/issue_001.eml")),
+    ),
+)
+def test_recorded_send_draft_rejects_traversal_and_absolute_paths(
+    tmp_path: Path,
+    draft_ref: str,
+) -> None:
+    issue_root = tmp_path / "programs" / "acme" / "magazine" / "issue_001"
+    issue_root.mkdir(parents=True)
+    record = _pending_attempt(
+        draft_path=draft_ref,
+        draft_sha256=SHA,
+    )
+
+    with pytest.raises(ValueError, match="stable draft path|send/issue_001.eml"):
+        magazine_lifecycle._recorded_send_draft(record, issue_root=issue_root)
+
+
+def test_send_draft_rejects_path_resolving_outside_issue_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issue_root = tmp_path / "issue_001"
+    issue_root.mkdir()
+    monkeypatch.setattr(Path, "is_relative_to", lambda *_args: False)
+
+    with pytest.raises(ValueError, match="remain under the issue root"):
+        magazine_lifecycle.resolve_send_draft_path(
+            issue_root,
+            "send/issue_001.eml",
+            issue=1,
+        )
+
+
+@pytest.mark.parametrize("recipient", ("", " readers@example.test"))
+def test_write_send_draft_rejects_invalid_audience(
+    tmp_path: Path,
+    recipient: str,
+) -> None:
+    issue_root = tmp_path / "issue_001"
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    (release_root / "preview.html").write_text(
+        "<html>preview</html>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="distribution_list is invalid"):
+        magazine_lifecycle.write_send_draft(
+            issue_root,
+            release_root,
+            edition_title="wins",
+            issue=1,
+            recipient=recipient,
+            generated_at=NOW,
+        )
+
+
+def test_write_send_draft_requires_timezone(
+    tmp_path: Path,
+) -> None:
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    (release_root / "preview.html").write_text(
+        "<html>preview</html>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="include a timezone"):
+        magazine_lifecycle.write_send_draft(
+            tmp_path / "issue_001",
+            release_root,
+            edition_title="wins",
+            issue=1,
+            recipient="readers@example.test",
+            generated_at=NOW.replace(tzinfo=None),
+        )
+
+
+@pytest.mark.parametrize("preview", ("missing", "unreadable"))
+def test_write_send_draft_requires_readable_preview(
+    tmp_path: Path,
+    preview: str,
+) -> None:
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    if preview == "unreadable":
+        (release_root / "preview.html").write_bytes(b"\xff")
+
+    with pytest.raises(ValueError, match="preview is missing or unreadable"):
+        magazine_lifecycle.write_send_draft(
+            tmp_path / "issue_001",
+            release_root,
+            edition_title="wins",
+            issue=1,
+            recipient="readers@example.test",
+            generated_at=NOW,
+        )
+
+
+def test_verify_send_draft_rejects_missing_file(
+    tmp_path: Path,
+) -> None:
+    draft = magazine_lifecycle.SendDraft(
+        path=tmp_path / "missing.eml",
+        recipient="readers@example.test",
+        digest=SHA,
+    )
+
+    with pytest.raises(ValueError, match="missing or unreadable"):
+        magazine_lifecycle.verify_send_draft(draft)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    (
+        ("digest", "changed after its recipient confirmation"),
+        ("recipient", "To header does not match"),
+        ("cc", "Cc and Bcc headers must be empty"),
+        ("bcc", "Cc and Bcc headers must be empty"),
+        ("unsent", "not marked unsent"),
+    ),
+)
+def test_verify_send_draft_rejects_invalid_eml(
+    tmp_path: Path,
+    mutation: str,
+    message: str,
+) -> None:
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    (release_root / "preview.html").write_text(
+        "<html>preview</html>",
+        encoding="utf-8",
+    )
+    draft = magazine_lifecycle.write_send_draft(
+        tmp_path / "issue_001",
+        release_root,
+        edition_title="wins",
+        issue=1,
+        recipient="readers@example.test",
+        generated_at=NOW,
+    )
+    parsed = BytesParser(policy=policy.default).parsebytes(draft.path.read_bytes())
+    recipient = draft.recipient
+    digest = draft.digest
+    if mutation == "digest":
+        digest = "b" * 64
+    elif mutation == "recipient":
+        recipient = "other@example.test"
+    elif mutation == "cc":
+        parsed["Cc"] = "copy@example.test"
+        draft.path.write_bytes(parsed.as_bytes(policy=policy.default))
+        digest = hashlib.sha256(draft.path.read_bytes()).hexdigest()
+    elif mutation == "bcc":
+        parsed["Bcc"] = "blind@example.test"
+        draft.path.write_bytes(parsed.as_bytes(policy=policy.default))
+        digest = hashlib.sha256(draft.path.read_bytes()).hexdigest()
+    else:
+        parsed.replace_header("X-Unsent", "0")
+        draft.path.write_bytes(parsed.as_bytes(policy=policy.default))
+        digest = hashlib.sha256(draft.path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match=message):
+        magazine_lifecycle.verify_send_draft(
+            replace(draft, recipient=recipient, digest=digest)
+        )
+
+
+def test_recorded_send_draft_rejects_missing_recipient(
+    tmp_path: Path,
+) -> None:
+    issue_root = tmp_path / "issue_001"
+    issue_root.mkdir()
+    record = _pending_attempt(
+        draft_path="send/issue_001.eml",
+        draft_sha256=SHA,
+        distribution=123,
+    )
+
+    with pytest.raises(ValueError, match="pending draft recipient is invalid"):
+        magazine_lifecycle._recorded_send_draft(record, issue_root=issue_root)
+
+
+@pytest.mark.parametrize(
+    ("attempt_changes", "config_distribution", "message"),
+    (
+        ({"arev": 2}, "readers@example.test", "release revision changed"),
+        (
+            {"observation_id": "read-old"},
+            "readers@example.test",
+            "publish check changed",
+        ),
+        (
+            {"distribution": 123},
+            "readers@example.test",
+            "pending draft recipient is invalid",
+        ),
+        (
+            {"distribution": "readers@example.test"},
+            "changed@example.test",
+            "release audience changed",
+        ),
+    ),
+)
+def test_verify_send_attempt_inputs_rejects_drift(
+    attempt_changes: dict[str, object],
+    config_distribution: str,
+    message: str,
+) -> None:
+    release = _release(binding={"pin_epoch": 1, "audience_id": "readers"})
+    records = IssueRecords(
+        receipts=(_observation("publish", read_id="read-publish"),),
+        releases=(release,),
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                distribution_list=config_distribution,
+            ),
+        ),
+    )
+    attempt: dict[str, object] = {
+        "arev": 1,
+        "observation_id": "read-publish",
+        "distribution": "readers@example.test",
+    }
+    attempt.update(attempt_changes)
+
+    with pytest.raises(ValueError, match=message):
+        magazine_lifecycle._verify_send_attempt_inputs(
+            attempt,
+            records,
+            config,
+        )
+
+
+def test_ved_send_action_card_uses_release_audience() -> None:
+    records = SimpleNamespace(
+        reads=(),
+        releases=(
+            _release(
+                binding={"pin_epoch": 1, "audience_id": "readers"}
+            ),
+        ),
+    )
+    config = SimpleNamespace(
+        sharepoint=SimpleNamespace(site="https://acme.invalid"),
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+
+    card = magazine_lifecycle._ved_action_card(
+        {
+            "actor": "ved",
+            "kind": "command",
+            "argv": ["vertex", "magazine", "send"],
+            "handoff": None,
+        },
+        records,
+        config,
+    )
+
+    assert card is not None
+    assert "Confirm To is readers@example.test" in card
+
+
+def test_send_handler_refuses_unbound_pending_attempt_as_sent_without_eml(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_jsonl(issue_root / "receipts.jsonl", [_pending_attempt()])
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "write_send_draft",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("recovery must not generate an EML")
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "verify_send_draft",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("recovery must not consume an unbound EML")
+        ),
+    )
+    prompt = iter(("sent",))
+
+    with pytest.raises(click.ClickException, match="TERMINAL REQUIRED"):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: False,
+            prompt=lambda _question: next(prompt),
+            now=lambda: NOW,
+        )
+    with pytest.raises(
+        ValueError,
+        match="bound verified draft.*rerun send",
+    ):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: next(prompt),
+            now=lambda: NOW,
+        )
+
+    assert not (issue_root / "send" / "issue_001.eml").exists()
+    assert [
+        row["status"]
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ] == ["pending"]
+
+    result = magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=lambda _question: "failed",
+        now=lambda: NOW,
+    )
+
+    assert result["status"] == "failed"
+    assert [
+        row["status"]
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ] == ["pending", "failed"]
+    assert not (issue_root / "send" / "issue_001.eml").exists()
+
+
+@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+def test_send_handler_refuses_unverified_archive_preview_without_eml(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    if damage == "missing":
+        (archive / "preview.html").unlink()
+    else:
+        (archive / "preview.html").write_text(
+            "<html><body>Changed preview</body></html>\n",
+            encoding="utf-8",
+        )
+    (issue_root / "render").mkdir()
+    (issue_root / "render" / "preview.html").write_text(
+        "<html><body>Mutable issue preview</body></html>\n",
+        encoding="utf-8",
+    )
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    draft_path = issue_root / "send" / "issue_001.eml"
+
+    with pytest.raises(ValueError, match="verified release|archive revision"):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: (_ for _ in ()).throw(
+                AssertionError("prompted before archive verification")
+            ),
+            now=lambda: NOW,
+        )
+
+    assert not draft_path.exists()
 
 
 def test_send_handler_refuses_unknown_pending_outcome(
@@ -2391,6 +2881,317 @@ def test_interrupted_send_is_resolved_on_restart(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ] == ["pending", "sent"]
+    draft_path = issue_root / "send" / "issue_001.eml"
+    message = BytesParser(policy=policy.default).parsebytes(
+        draft_path.read_bytes()
+    )
+    assert str(message["To"]) == "readers@example.test"
+    assert message["Cc"] is None
+    assert message["Bcc"] is None
+    assert message["X-Unsent"] == "1"
+
+
+@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+def test_interrupted_failed_send_closes_after_eml_damage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    draft = magazine_lifecycle.write_send_draft(
+        issue_root,
+        archive,
+        edition_title="wins",
+        issue=1,
+        recipient="readers@example.test",
+        generated_at=NOW,
+    )
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+            _pending_attempt(
+                attempt_id="interrupted-damaged",
+                draft_path="send/issue_001.eml",
+                draft_sha256=draft.digest,
+            ),
+        ],
+    )
+    if damage == "missing":
+        draft.path.unlink()
+    else:
+        draft.path.write_bytes(b"damaged eml")
+
+    result = magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=lambda _question: "failed",
+        now=lambda: NOW,
+    )
+
+    assert result["status"] == "failed"
+    rows = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert [row["status"] for row in rows] == ["pending", "failed"]
+
+
+@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+def test_fresh_failed_send_closes_after_eml_damage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    answers = iter(("1", "yes", "yes"))
+    draft_path = issue_root / "send" / "issue_001.eml"
+
+    def fresh_prompt(question: str) -> str:
+        if question.startswith("Send outcome:"):
+            if damage == "missing":
+                draft_path.unlink()
+            else:
+                draft_path.write_bytes(b"damaged eml")
+            return "failed"
+        return next(answers)
+
+    result = magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=fresh_prompt,
+        now=lambda: NOW,
+    )
+
+    assert result["status"] == "failed"
+    rows = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert [row["status"] for row in rows] == ["pending", "failed"]
+
+
+def test_send_handler_rechecks_pending_attempt_after_lease(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        program_id="acme",
+        edition_id="wins",
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "release_lease",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "typer",
+        SimpleNamespace(echo=lambda _text: None),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "write_send_draft",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("pending attempt must be observed before draft write")
+        ),
+    )
+    concurrent_attempt = _pending_attempt(attempt_id="attempt-racing")
+    original_acquire = magazine_lifecycle.acquire_lease
+
+    def acquire_after_preflight(
+        *_args: object, **_kwargs: object
+    ) -> object:
+        lease = original_acquire(*_args, **_kwargs)
+        append_send_attempt(issue_root / "receipts.jsonl", concurrent_attempt)
+        return lease
+
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "acquire_lease",
+        acquire_after_preflight,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="resolve the pending send attempt",
+    ):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda question: (
+                "1"
+                if "Type issue number" in question
+                else "yes"
+                if "Page access" in question or "Open draft" in question
+                else "failed"
+            ),
+            now=lambda: NOW,
+        )
+
+    pending = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+        and row.get("status") == "pending"
+    ]
+    assert [row["attempt_id"] for row in pending] == ["attempt-racing"]
+
+
+def test_send_handler_blocks_append_when_lease_renewal_is_stale(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.workspace_lease import LeaseFencingTokenStale
+
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "typer",
+        SimpleNamespace(echo=lambda _text: None),
+    )
+    events: list[str] = []
+
+    class StaleHeartbeat:
+        def __init__(self, handle: object, **_kwargs: object) -> None:
+            self.handle = handle
+
+        def start(self) -> None:
+            events.append("started")
+
+        def stop(self) -> None:
+            events.append("stopped")
+
+        def renew_now(self) -> object:
+            events.append("renewed")
+            raise LeaseFencingTokenStale(1, 2)
+
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "LeaseRenewalHeartbeat",
+        StaleHeartbeat,
+    )
+    original_release = magazine_lifecycle.release_lease
+
+    def release(handle: object, **kwargs: object) -> None:
+        events.append("released")
+        assert handle is not None
+        original_release(handle, **kwargs)
+
+    monkeypatch.setattr(magazine_lifecycle, "release_lease", release)
+    answers = iter(("1", "yes", "yes"))
+
+    with pytest.raises(LeaseFencingTokenStale):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: next(answers),
+            now=lambda: NOW,
+        )
+
+    send_rows = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert send_rows == []
+    assert (issue_root / "send" / "issue_001.eml").is_file()
+    assert events == ["started", "renewed", "stopped", "released"]
 
 
 def test_send_handler_requires_fresh_matching_publish(
@@ -2637,7 +3438,7 @@ def test_every_state_changing_handler_evaluates_lifecycle(
         "acme", "wins", 1,
         programs_root=programs_root,
         is_tty=lambda: True,
-        prompt=lambda _question: "sent",
+        prompt=lambda _question: "failed",
         now=lambda: NOW,
     )
     _write_release(issue_root)
@@ -4033,7 +4834,8 @@ def test_send_handler_detects_input_changes_and_unknown_fresh_outcome(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _handler_config(monkeypatch)
-    programs_root, _ = _handler_root(tmp_path)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
     loaded = IssueRecords(
         releases=(_release(binding={"pin_epoch": 1, "audience_id": "readers"}),),
         receipts=(

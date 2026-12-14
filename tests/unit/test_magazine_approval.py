@@ -4,6 +4,8 @@ import json
 import shutil
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +24,8 @@ from src.core.magazine.packets import (
     latest_packet,
 )
 from src.core.magazine.receipts import (
+    IntentOperation,
+    SaveIntent,
     ObservationOutcome,
     close_intent,
     latest_receipt,
@@ -29,9 +33,11 @@ from src.core.magazine.receipts import (
     load_receipts,
     record_check,
     record_draft,
+    record_intent,
     record_pin,
     record_publish,
 )
+from src.core.magazine.reads import record_save_observation
 from src.core.magazine.replies import (
     ReplyExcerpt,
     ReplyRecord,
@@ -158,7 +164,7 @@ def _packet_email() -> dict[str, str]:
         "from_display_name": "Newsletter Operator",
         "from_email": "operator@example.test",
         "intro": "Review these items.",
-        "instructions": "Reply with each code.",
+        "instructions": "Reply with the code and Yes, Edit <changes>, or No.",
         "closing": "Thank you.",
     }
 
@@ -615,18 +621,96 @@ def test_approve_save_rebinds_after_expired_open_intent(
     expired_intent = load_intents(receipts_path)[0]
     now = expired_intent.expires_at + timedelta(seconds=1)
 
-    class FutureDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now if tz is not None else now.replace(tzinfo=None)
-
-    monkeypatch.setattr(approval, "datetime", FutureDateTime)
+    monkeypatch.setattr(approval, "_utcnow", lambda: now)
     second = _approve_save_with_receipts(program_root, monkeypatch)
 
     intents = load_intents(receipts_path)
     assert second["approval_id"] != first["approval_id"]
     assert intents[-1].intent_id != expired_intent.intent_id
     assert len(intents) == 2
+
+
+def test_approve_save_reissues_intent_from_current_issuance_clock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    receipts_path = _issue_root(program_root) / "receipts.jsonl"
+    pin = load_receipts(receipts_path)[0]
+    layout_fingerprint = "d" * 64
+    receipts_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "3.0",
+                "record_type": "observation",
+                "kind": "pin",
+                "read_id": pin.observation_id,
+                "pin_epoch": pin.pin_epoch,
+                "observed_at": pin.observed_at.isoformat(),
+                "result": "match",
+                "reasons": [],
+                "target": {
+                    "site": pin.page.site,
+                    "list_id": pin.page.list_id,
+                    "item_id": pin.page.item_id,
+                    "file_name": pin.page.file_name,
+                },
+                "version": pin.page_version,
+                "layout_fingerprint": layout_fingerprint,
+                "field_hashes": {"layout": layout_fingerprint},
+                "signed_in": {
+                    "id": "17",
+                    "login": "account-a@example.invalid",
+                    "email": "account-a@example.invalid",
+                },
+                "recorded": {
+                    "asserted_by": pin.recorded.asserted_by,
+                    "asserted_at": pin.recorded.asserted_at.isoformat(),
+                },
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    first_issued_at = datetime(2026, 11, 3, 9, tzinfo=timezone.utc)
+    second_issued_at = first_issued_at + timedelta(hours=5)
+    issuance_times = iter((first_issued_at, second_issued_at))
+    intents: list[SaveIntent] = []
+    monkeypatch.setattr(approval, "_utcnow", lambda: next(issuance_times))
+    monkeypatch.setattr(
+        approval,
+        "_operator_assertion",
+        lambda action, context: replace(_RECORDED, context=context),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_record_save_intent",
+        lambda **kwargs: intents.append(kwargs["intent"]),
+    )
+    monkeypatch.setattr(
+        approval,
+        "_issue_save_bytes",
+        lambda **_kwargs: b"// intent-bound save bundle\n",
+    )
+
+    for _ in range(2):
+        approval.approve_save(
+            program_root,
+            program_id="acme",
+            edition_id="acme_wins",
+            issue=1,
+            is_tty=lambda: True,
+            prompt=_save_prompt,
+        )
+
+    assert len(intents) == 2
+    assert intents[0].created_at == first_issued_at
+    assert intents[0].expires_at == first_issued_at + timedelta(hours=4)
+    assert intents[1].created_at == second_issued_at
+    assert intents[1].expires_at == second_issued_at + timedelta(hours=4)
+    assert intents[1].expires_at > second_issued_at
 
 
 def test_approve_save_detects_reply_change_during_prompt(
@@ -746,6 +830,116 @@ def test_abandon_save_closes_open_intent_and_removes_script(
     assert result["result"] == "abandoned"
     assert closed[0]["intent_id"] == "intent-open"
     assert not script.exists()
+
+
+def test_approve_save_retries_after_failed_save_observation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    first, _intents = _approve_save(program_root, monkeypatch)
+    issue_root = _issue_root(program_root)
+    receipts_path = issue_root / "receipts.jsonl"
+    pin = load_receipts(receipts_path)[0]
+    render_digest = str(first["render_digest"])
+    layout_fingerprint = "d" * 64
+    field_hashes = {"layout": layout_fingerprint}
+    pin_payload = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "pin",
+        "read_id": pin.observation_id,
+        "pin_epoch": pin.pin_epoch,
+        "observed_at": pin.observed_at.isoformat(),
+        "result": "match",
+        "reasons": [],
+        "target": {
+            "site": pin.page.site,
+            "list_id": pin.page.list_id,
+            "item_id": pin.page.item_id,
+            "file_name": pin.page.file_name,
+        },
+        "version": pin.page_version,
+        "layout_fingerprint": layout_fingerprint,
+        "field_hashes": field_hashes,
+        "recorded": {
+            "asserted_by": pin.recorded.asserted_by,
+            "asserted_at": pin.recorded.asserted_at.isoformat(),
+        },
+    }
+    receipts_path.write_text(
+        json.dumps(pin_payload, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    pin = load_receipts(receipts_path)[0]
+    intent = SaveIntent(
+        schema_version="3.0",
+        intent_id="intent-failed",
+        operation=IntentOperation.SAVE,
+        principal=_RECORDED.principal or "",
+        created_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc),
+        expires_at=datetime(2026, 11, 3, 18, 30, tzinfo=timezone.utc),
+        page=pin.page,
+        pin_epoch=pin.pin_epoch,
+        expected_version=pin.page_version or "",
+        layout_fingerprint=layout_fingerprint,
+        payload_fingerprint="c" * 64,
+        render_digest=render_digest,
+        recorded=_RECORDED,
+        login="account-a@example.invalid",
+        os_principal=_RECORDED.principal,
+        pinned_user_id="17",
+        field_hashes=field_hashes,
+    )
+    record_intent(receipts_path, intent)
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": intent.intent_id,
+        "pin_epoch": intent.pin_epoch,
+        "outcome": "failed",
+        "step": "save",
+        "discarded": True,
+        "observed_at": "2026-11-03T14:31:00Z",
+        "page": {
+            "site": intent.page.site,
+            "list_id": intent.page.list_id,
+            "item_id": intent.page.item_id,
+            "file_name": intent.page.file_name,
+        },
+        "version": intent.expected_version,
+        "field_hashes": field_hashes,
+        "render_digest": render_digest,
+        "provider_error_code": "save.failed",
+    }
+    failed = record_save_observation(
+        receipts_path=receipts_path,
+        intent={
+            "schema_version": intent.schema_version,
+            "intent_id": intent.intent_id,
+            "pin_epoch": intent.pin_epoch,
+            "expected_version": intent.expected_version,
+            "issued_at": intent.created_at.isoformat(),
+            "expires_at": intent.expires_at.isoformat(),
+            "target": observation["page"],
+            "payload_fingerprint": intent.payload_fingerprint,
+            "login": intent.login,
+            "pinned_user_id": intent.pinned_user_id,
+            "layout_hash": intent.layout_fingerprint,
+        },
+        observation=observation,
+        download_bytes=json.dumps(observation).encode(),
+        expected_render_digest=render_digest,
+        expected_field_hashes=field_hashes,
+        now=datetime(2026, 11, 3, 14, 32, tzinfo=timezone.utc),
+    )
+
+    assert failed["outcome"] == "failed"
+    assert first["render_digest"] == render_digest
+    second, second_intents = _approve_save(program_root, monkeypatch)
+    assert second["render_digest"] == render_digest
+    assert len(second_intents) == 1
 
 
 def test_approve_save_shows_dropped_items_and_ignores_their_replies(
@@ -1415,12 +1609,65 @@ def test_send_flow_requires_tty_and_latest_publish_match(
     )
 
     assert result["result"] == "sent"
+    assert result["draft_path"] == "send/issue_001.eml"
     send = latest_receipt(
         load_receipts(_issue_root(program_root) / "receipts.jsonl"),
         "send",
     )
     assert send is not None
     assert send.active_minutes == 4
+    draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
+    message = BytesParser(policy=policy.default).parsebytes(
+        draft_path.read_bytes()
+    )
+    assert str(message["To"]) == "example-audience"
+    assert message["Cc"] is None
+    assert message["Bcc"] is None
+    assert message["X-Unsent"] == "1"
+
+
+@pytest.mark.parametrize("outcome", ("failed", "unknown"))
+@pytest.mark.parametrize("draft_damage", ("damaged", "missing"))
+def test_send_flow_failed_or_unknown_allows_damaged_or_missing_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+    draft_damage: str,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    artifacts, release_result = _released(program_root, monkeypatch)
+    _publish(program_root, artifacts, release_result)
+    answers = iter(("1", "yes", "yes", outcome, "4"))
+    damaged = False
+
+    def prompt(question: str) -> str:
+        nonlocal damaged
+        answer = next(answers)
+        if "Active minutes" in question and not damaged:
+            damaged = True
+            draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
+            if draft_damage == "missing":
+                draft_path.unlink()
+            else:
+                draft_path.write_bytes(b"damaged")
+        return answer
+
+    result = approval.send_flow(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=prompt,
+    )
+
+    assert result["result"] == outcome
+    send = latest_receipt(
+        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
+        "send",
+    )
+    assert send is not None
+    assert send.result == outcome
 
 
 def test_send_flow_rejects_newer_draft_after_publish(
@@ -1742,6 +1989,7 @@ def test_adr_intent_and_script_are_bound_to_payload(
         artifacts=artifacts,
         operator=_RECORDED,
         expected=expected,
+        issued_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc),
     )
     repeated = approval._new_save_intent(
         approval=visible,
@@ -1751,6 +1999,7 @@ def test_adr_intent_and_script_are_bound_to_payload(
             asserted_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
         ),
         expected=expected,
+        issued_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc),
     )
 
     assert intent.payload_fingerprint == sha256(
@@ -1763,11 +2012,15 @@ def test_adr_intent_and_script_are_bound_to_payload(
     ).hexdigest()
     assert intent.pin_epoch == 2
     assert repeated.intent_id == intent.intent_id
-    assert repeated.created_at == datetime(
-        2026, 11, 3, 13, tzinfo=timezone.utc
+    assert intent.created_at == datetime(
+        2026, 11, 3, 14, 30, tzinfo=timezone.utc
     )
-    assert intent.created_at == _RECORDED.asserted_at
-    assert intent.created_at != visible.recorded_at
+    assert repeated.created_at == intent.created_at
+    assert repeated.recorded != intent.recorded
+    assert repeated.recorded == replace(
+        _RECORDED,
+        asserted_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
+    )
     assert intent.recorded == _RECORDED
     assert approval._record_save_intent(
         issue_root=tmp_path,
@@ -1967,6 +2220,7 @@ def test_intent_refuses_missing_epoch_or_principal() -> None:
             artifacts=artifacts,
             operator=_RECORDED,
             expected=SimpleNamespace(),
+            issued_at=_RECORDED.asserted_at,
         )
     with pytest.raises(ValueError, match="OS principal"):
         approval._new_save_intent(
@@ -1977,6 +2231,7 @@ def test_intent_refuses_missing_epoch_or_principal() -> None:
                 pin_epoch=1,
                 layout_fingerprint="b" * 64,
             ),
+            issued_at=_RECORDED.asserted_at,
         )
 
 

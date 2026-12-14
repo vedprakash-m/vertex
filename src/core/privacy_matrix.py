@@ -347,6 +347,12 @@ SIDECAR_RETENTION: tuple[SidecarRetentionRule, ...] = (
         supports_excise=False,
     ),
     SidecarRetentionRule(
+        artifact_path="magazine/editions/<edition>/issues/<issue>/send/*.eml",
+        classification=DataClassification.PII,
+        retention=RetentionClass.NINETY_DAYS,
+        supports_excise=False,
+    ),
+    SidecarRetentionRule(
         artifact_path="magazine/editions/<edition>/issues/<issue>/scripts/*.js",
         classification=DataClassification.CONFIDENTIAL,
         retention=RetentionClass.NINETY_DAYS,

@@ -648,6 +648,7 @@ def readiness(
     )
     ready_for_save = (
         base_ready
+        and (draft is None or draft.result in {"match", "failed"})
         and (publish is None or publish.result != "match")
     )
     ready_to_publish = (

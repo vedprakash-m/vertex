@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from hashlib import sha256
-import json
-import os
 from pathlib import Path
 from time import monotonic
 from typing import Callable, Literal
@@ -15,8 +15,9 @@ import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import read_jsonl_records
-from src.core.operator_identity import capture_operator_identity
-from src.core.magazine import lifecycle, records as lifecycle_records
+from src.core.magazine import lifecycle
+from src.core.magazine import records as lifecycle_records
+from src.core.magazine.archive import load_release, verify_release
 from src.core.magazine.cards import (
     publish_card,
     render_card,
@@ -26,9 +27,21 @@ from src.core.magazine.cards import (
 )
 from src.core.magazine.models import EditionConfig
 from src.core.magazine.paths import resolve_program_root
+from src.core.magazine.send_draft import (
+    SendDraft,
+    resolve_send_draft_path,
+    send_draft_relative_path,
+    verify_send_draft,
+    write_send_draft,
+)
 from src.core.magazine.status import issue_status, next_action, status_json
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
-from src.core.workspace_lease import acquire_lease, release_lease
+from src.core.operator_identity import capture_operator_identity
+from src.core.workspace_lease import (
+    LeaseRenewalHeartbeat,
+    acquire_lease,
+    release_lease,
+)
 from src.core.yaml_utils import load_yaml_mapping
 
 
@@ -192,13 +205,29 @@ def _ved_action_card(
         and isinstance(argv, list)
         and "send" in argv
     ):
-        distribution_lists = [
-            audience.distribution_list
-            for audience in config.audiences
-        ]
-        if distribution_lists:
+        releases = tuple(getattr(records, "releases", ()))
+        latest_release = _latest_release(releases)
+        binding = (
+            latest_release.get("binding")
+            if isinstance(latest_release, Mapping)
+            else None
+        )
+        audience_id = (
+            binding.get("audience_id")
+            if isinstance(binding, Mapping)
+            else None
+        )
+        distribution_list = next(
+            (
+                audience.distribution_list
+                for audience in config.audiences
+                if audience.id == audience_id
+            ),
+            None,
+        )
+        if distribution_list is not None:
             return render_card(
-                send_card(distribution_list=", ".join(distribution_lists))
+                send_card(distribution_list=distribution_list)
             )
     return None
 
@@ -602,6 +631,10 @@ def send_command(
     )
     pending = _pending_send(loaded.receipts)
     if pending is not None:
+        pending_draft = _recorded_send_draft(
+            pending,
+            issue_root=receipts_path.parent,
+        )
         outcome = str(
             prompt("Resolve interrupted send: sent or failed")
         ).strip()
@@ -622,6 +655,28 @@ def send_command(
             ):
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
+                )
+            current_draft = _recorded_send_draft(
+                current_pending,
+                issue_root=receipts_path.parent,
+            )
+            if outcome == "sent" and current_draft is None:
+                raise ValueError(
+                    "SEND NOT READY: pending send has no bound verified "
+                    "draft; record failed if no send occurred, then rerun send"
+                )
+            if outcome == "sent":
+                assert current_draft is not None
+                _verify_send_draft_inputs(
+                    current_draft,
+                    current,
+                    load_edition(program_root, edition),
+                )
+            else:
+                _verify_send_attempt_inputs(
+                    current_pending,
+                    current,
+                    load_edition(program_root, edition),
                 )
             if outcome == "sent":
                 _prepare_sent_intake_status(
@@ -693,39 +748,35 @@ def send_command(
     )
     if audience is None:
         raise ValueError("SEND NOT READY: release audience is not configured")
-    _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-    _require_exact(
-        prompt,
-        f"Page access matches audience {audience.id} "
-        f"({audience.description})? Type yes",
-        "yes",
+    arev = _positive_int(latest.get("arev"))
+    revision = load_release(
+        program_root,
+        edition,
+        issue,
+        arev,
     )
-    _require_exact(
-        prompt,
-        f"Recipient list matches {audience.distribution_list}? Type yes",
-        "yes",
-    )
-    attempt = {
-        "schema_version": "3.0",
-        "record_type": "send_attempt",
-        "attempt_id": "send-" + sha256(
-            f"{uuid4().hex}:{edition}:{issue}:{latest['arev']}".encode()
-        ).hexdigest()[:16],
-        "kind": "issue",
-        "arev": _positive_int(latest.get("arev")),
-        "observation_id": str(publish["read_id"]),
-        "distribution": audience.distribution_list,
-        "status": "pending",
-        "resolved_at": None,
-    }
+    if revision is None or not verify_release(revision):
+        raise ValueError(
+            "SEND NOT READY: archive revision is missing or corrupt"
+        )
     lease = acquire_lease(
         program, f"magazine-send-pending-{uuid4()}",
         programs_root=programs_root,
     )
+    lease_heartbeat: LeaseRenewalHeartbeat | None = None
     try:
+        lease_heartbeat = LeaseRenewalHeartbeat(
+            lease, programs_root=programs_root
+        )
+        lease_heartbeat.start()
         current_records = lifecycle_records.load_issue(
             program_root, edition, issue
         )
+        if _pending_send(current_records.receipts) is not None:
+            raise ValueError(
+                "SEND NOT READY: resolve the pending send attempt "
+                "before starting another send"
+            )
         current_latest = _latest_release(current_records.releases)
         current_publish = _latest_publish(
             current_records.receipts, pin_epoch
@@ -736,12 +787,133 @@ def send_command(
             or current_publish.get("read_id") != publish.get("read_id")
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        current_observed = _timestamp(current_publish.get("observed_at"))
+        current_now = now()
+        if (
+            current_observed is None
+            or current_now < current_observed
+            or (current_now - current_observed).total_seconds() > 7200
+        ):
+            raise ValueError(
+                "SEND NOT READY: matching publish must be 0 to 120 minutes old"
+            )
+        current_revision = load_release(
+            program_root,
+            edition,
+            issue,
+            _positive_int(current_latest.get("arev")),
+        )
+        if current_revision is None or not verify_release(current_revision):
+            raise ValueError(
+                "SEND NOT READY: archive revision is missing or corrupt"
+            )
+        draft = write_send_draft(
+            receipts_path.parent,
+            current_revision.path,
+            edition_title=edition,
+            issue=issue,
+            recipient=audience.distribution_list,
+            generated_at=current_now,
+        )
+        _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
+        _require_exact(
+            prompt,
+            f"Page access matches audience {audience.id} "
+            f"({audience.description})? Type yes",
+            "yes",
+        )
+        _require_exact(
+            prompt,
+            f"Open draft {draft.path}. To is exactly "
+            f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
+            "yes",
+        )
+        lease_heartbeat.renew_now()
+        current_records = lifecycle_records.load_issue(
+            program_root, edition, issue
+        )
+        if _pending_send(current_records.receipts) is not None:
+            raise ValueError(
+                "SEND NOT READY: resolve the pending send attempt "
+                "before starting another send"
+            )
+        current_latest = _latest_release(current_records.releases)
+        current_publish = _latest_publish(
+            current_records.receipts, pin_epoch
+        )
+        if (
+            current_latest != latest
+            or current_publish is None
+            or current_publish.get("read_id") != publish.get("read_id")
+        ):
+            raise ValueError("INPUTS CHANGED: rerun send")
+        current_observed = _timestamp(current_publish.get("observed_at"))
+        current_now = now()
+        if (
+            current_observed is None
+            or current_now < current_observed
+            or (current_now - current_observed).total_seconds() > 7200
+        ):
+            raise ValueError(
+                "SEND NOT READY: matching publish must be 0 to 120 minutes old"
+            )
+        current_audience = next(
+            (
+                row
+                for row in load_edition(program_root, edition).audiences
+                if row.id == audience_id
+            ),
+            None,
+        )
+        if (
+            current_audience is None
+            or current_audience.distribution_list
+            != audience.distribution_list
+        ):
+            raise ValueError(
+                "INPUTS CHANGED: release audience changed during send"
+            )
+        current_revision = load_release(
+            program_root,
+            edition,
+            issue,
+            _positive_int(current_latest.get("arev")),
+        )
+        if current_revision is None or not verify_release(current_revision):
+            raise ValueError(
+                "SEND NOT READY: archive revision is missing or corrupt"
+            )
+        attempt = {
+            "schema_version": "3.0",
+            "record_type": "send_attempt",
+            "attempt_id": "send-" + sha256(
+                f"{uuid4().hex}:{edition}:{issue}:{latest['arev']}".encode()
+            ).hexdigest()[:16],
+            "kind": "issue",
+            "arev": _positive_int(latest.get("arev")),
+            "observation_id": str(publish["read_id"]),
+            "distribution": audience.distribution_list,
+            "draft_path": send_draft_relative_path(issue),
+            "draft_sha256": draft.digest,
+            "status": "pending",
+            "resolved_at": None,
+        }
+        _verify_send_attempt_inputs(
+            attempt, current_records, load_edition(program_root, edition)
+        )
         lifecycle_records.append_send_attempt(receipts_path, attempt)
     finally:
-        release_lease(
-            lease, programs_root=programs_root,
-            require_unchanged=True,
-        )
+        try:
+            if lease_heartbeat is not None:
+                lease_heartbeat.stop()
+        finally:
+            release_lease(
+                lease_heartbeat.handle
+                if lease_heartbeat is not None
+                else lease,
+                programs_root=programs_root,
+                require_unchanged=True,
+            )
     typer.echo("SEND CARD: send the issue, then report sent or failed.")
     outcome = str(prompt("Send outcome: sent or failed")).strip()
     if outcome not in {"sent", "failed"}:
@@ -759,11 +931,18 @@ def send_command(
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
         if outcome == "sent":
+            _verify_send_draft_inputs(
+                draft, current, load_edition(program_root, edition)
+            )
             _prepare_sent_intake_status(
                 program_root,
                 edition,
                 issue,
                 current.plan,
+            )
+        else:
+            _verify_send_attempt_inputs(
+                attempt, current, load_edition(program_root, edition)
             )
         lifecycle_records.resolve_send_attempt(
             receipts_path,
@@ -792,6 +971,101 @@ def send_command(
             programs_root=programs_root,
             require_unchanged=True,
         )
+
+
+def _recorded_send_draft(
+    record: Mapping[str, object],
+    *,
+    issue_root: Path,
+) -> SendDraft | None:
+    path = record.get("draft_path")
+    digest = record.get("draft_sha256")
+    recipient = record.get("distribution")
+    if not isinstance(path, str) or not isinstance(digest, str):
+        return None
+    if not isinstance(recipient, str):
+        raise ValueError("SEND NOT READY: pending draft recipient is invalid")
+    issue_number = int(
+        issue_root.name.removeprefix("issue_")
+    ) if issue_root.name.startswith("issue_") else 0
+    return SendDraft(
+        path=resolve_send_draft_path(
+            issue_root,
+            path,
+            issue=issue_number,
+        ),
+        recipient=recipient,
+        digest=digest,
+    )
+
+
+def _verify_send_draft_inputs(
+    draft: SendDraft,
+    records: lifecycle_records.LoadedIssueRecords,
+    config: EditionConfig,
+) -> None:
+    verify_send_draft(draft)
+    _verify_send_release_audience(
+        records,
+        config,
+        distribution=draft.recipient,
+    )
+
+
+def _verify_send_attempt_inputs(
+    attempt: Mapping[str, object],
+    records: lifecycle_records.LoadedIssueRecords,
+    config: EditionConfig,
+) -> None:
+    latest = _latest_release(records.releases)
+    if latest is None:
+        return
+    arev = _positive_int(latest.get("arev"))
+    attempt_arev = attempt.get("arev")
+    if isinstance(attempt_arev, int) and attempt_arev != arev:
+        raise ValueError("INPUTS CHANGED: release revision changed during send")
+    binding = latest.get("binding")
+    if isinstance(binding, Mapping):
+        pin_epoch = _positive_int(binding.get("pin_epoch"))
+        observation_id = attempt.get("observation_id")
+        publish = _latest_publish(records.receipts, pin_epoch)
+        if (
+            isinstance(observation_id, str)
+            and publish is not None
+            and publish.get("read_id") != observation_id
+        ):
+            raise ValueError("INPUTS CHANGED: publish check changed during send")
+    distribution = attempt.get("distribution")
+    if not isinstance(distribution, str):
+        raise ValueError("SEND NOT READY: pending draft recipient is invalid")
+    _verify_send_release_audience(
+        records,
+        config,
+        distribution=distribution,
+    )
+
+
+def _verify_send_release_audience(
+    records: lifecycle_records.LoadedIssueRecords,
+    config: EditionConfig,
+    *,
+    distribution: str,
+) -> None:
+    latest = _latest_release(records.releases)
+    if latest is None:
+        return
+    binding = latest.get("binding") if isinstance(latest, Mapping) else None
+    audience_id = (
+        binding.get("audience_id")
+        if isinstance(binding, Mapping)
+        else None
+    )
+    audience = next(
+        (row for row in config.audiences if row.id == audience_id),
+        None,
+    )
+    if audience is None or audience.distribution_list != distribution:
+        raise ValueError("INPUTS CHANGED: release audience changed during send")
 
 
 def _prepare_sent_intake_status(

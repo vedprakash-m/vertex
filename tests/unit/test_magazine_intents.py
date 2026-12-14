@@ -370,7 +370,7 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
     assert "CheckoutUser/Id,CheckoutUser/Title" in source
     assert "/driveItem/analytics/allTime" not in source
     assert "getActivitiesByInterval" not in source
-    assert "did not advance the page version" in source
+    assert "did not verify the pinned version and fields" in source
     assert hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 

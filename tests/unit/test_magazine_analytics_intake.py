@@ -779,6 +779,24 @@ def test_intake_content_rejects_mismatch_only_refuses_large_reads_and_large_inde
             ),
             "boolean",
         ),
+        (
+            lambda summary: summary["fields"].update(
+                lifetime={"views": 1.5, "unique_viewers": 1, "complete": True}
+            ),
+            "integer",
+        ),
+        (
+            lambda summary: summary["fields"].update(
+                lifetime={"views": 1, "unique_viewers": "2", "complete": True}
+            ),
+            "integer",
+        ),
+        (
+            lambda summary: summary["fields"].update(
+                lifetime={"views": True, "unique_viewers": 1, "complete": True}
+            ),
+            "integer",
+        ),
     ],
 )
 def test_metrics_reject_invalid_summary_shapes(

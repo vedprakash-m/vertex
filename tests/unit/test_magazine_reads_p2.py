@@ -524,6 +524,7 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "expires_at": "2026-12-12T22:00:00Z",
         "login": "i:0#.f|membership|account_a@example.com",
         "pinned_user_id": "17",
+        "payload_fingerprint": "c" * 64,
         "layout_hash": field_hashes["layout"],
     }
     payload = {
@@ -536,9 +537,13 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "provider_error_code": None,
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
-        "version": "7.1" if outcome == "saved" else "7.0",
+        "checkout_version": "7.1" if outcome == "saved" else None,
+        "version": "7.2" if outcome == "saved" else "7.0",
         "field_hashes": observed,
         "render_digest": "1" * 64,
+        "payload_fingerprint": (
+            intent["payload_fingerprint"] if outcome == "saved" else None
+        ),
     }
     raw = json.dumps(payload).encode()
 
@@ -563,8 +568,19 @@ def test_save_download_reconciliation_closes_only_complete_results(
     assert json.loads(path.read_text(encoding="utf-8"))["outcome"] == expected_result
 
 
-def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
+@pytest.mark.parametrize(
+    ("intent_version", "checkout_version", "final_version"),
+    [
+        ("7.0", "7.0", "7.2"),
+        ("7.0", "7.1", "7.1"),
+        ("0.3", "0.4", "0.5"),
+    ],
+)
+def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     tmp_path: Path,
+    intent_version: str,
+    checkout_version: str,
+    final_version: str,
 ) -> None:
     path = tmp_path / "receipts.jsonl"
     pinned_layout = "e" * 64
@@ -585,7 +601,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
     intent = {
         "intent_id": "intent-1",
         "pin_epoch": 1,
-        "expected_version": "0.3",
+        "expected_version": intent_version,
         "issued_at": "2026-12-12T19:00:00Z",
         "expires_at": "2026-12-12T22:00:00Z",
         "login": "operator@example.invalid",
@@ -609,7 +625,8 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
         "step": "done",
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
-        "version": "0.5",
+        "checkout_version": checkout_version,
+        "version": final_version,
         "version_changed": True,
         "field_hashes": expected_hashes,
         "render_digest": "1" * 64,
@@ -625,11 +642,12 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
     )
 
     assert record["outcome"] == "match"
-    assert record["version"] == "0.5"
+    assert record["version"] == final_version
+    assert record["checkout_version"] == checkout_version
     assert record["layout_fingerprint"] == pinned_layout
 
 
-def test_failed_save_download_does_not_prevent_later_success(
+def test_failed_save_download_closes_intent(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "receipts.jsonl"
@@ -641,6 +659,7 @@ def test_failed_save_download_does_not_prevent_later_success(
         "expires_at": "2026-12-12T22:00:00Z",
         "login": "i:0#.f|membership|account_a@example.com",
         "pinned_user_id": "17",
+        "payload_fingerprint": "c" * 64,
     }
     hashes = {
         "canvas": "a" * 64,
@@ -654,12 +673,14 @@ def test_failed_save_download_does_not_prevent_later_success(
         "pin_epoch": 1,
         "outcome": "failed",
         "step": "save",
+        "error_message": "SharePoint request failed: 500",
+        "discarded": True,
         "observed_at": "2026-12-12T20:00:00Z",
         "version": "7.0",
         "field_hashes": hashes,
         "render_digest": "b" * 64,
     }
-    record_save_observation(
+    failed_record = record_save_observation(
         receipts_path=path,
         intent=intent,
         observation=failed,
@@ -667,24 +688,28 @@ def test_failed_save_download_does_not_prevent_later_success(
         expected_render_digest="b" * 64,
         expected_field_hashes=hashes,
     )
+    assert failed_record["discarded"] is True
+    assert failed_record["outcome"] == "failed"
+    assert failed_record["error_message"] == "SharePoint request failed: 500"
     saved = {
         **failed,
         "outcome": "saved",
         "step": "done",
         "observed_at": "2026-12-12T20:01:00Z",
-        "version": "7.1",
+        "checkout_version": "7.1",
+        "version": "7.2",
+        "payload_fingerprint": intent["payload_fingerprint"],
     }
-    final = record_save_observation(
-        receipts_path=path,
-        intent=intent,
-        observation=saved,
-        download_bytes=b"saved",
-        expected_render_digest="b" * 64,
-        expected_field_hashes=hashes,
-    )
-
-    assert final["outcome"] == "match"
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
+    with pytest.raises(ValueError, match="already closed"):
+        record_save_observation(
+            receipts_path=path,
+            intent=intent,
+            observation=saved,
+            download_bytes=b"saved",
+            expected_render_digest="b" * 64,
+            expected_field_hashes=hashes,
+        )
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def _plan() -> ReadPlan:

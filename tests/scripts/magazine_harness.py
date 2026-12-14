@@ -1021,7 +1021,8 @@ def _seed_sent_issue(
         "page": page,
         "observed_at": "2026-12-12T12:02:00Z",
         "outcome": "saved",
-        "version": "2.0",
+        "checkout_version": "1.1",
+        "version": "1.2",
         "version_changed": True,
         "render_digest": render_digest,
         "field_hashes": hashes,
@@ -1925,7 +1926,8 @@ def _simulate_save_script_handoff(
     downloads.mkdir(parents=True, exist_ok=True)
     if Path(expected_download).name != expected_download:
         raise AssertionError("save handoff download name is unsafe")
-    version = _next_page_version(expected_version)
+    checkout_version = _next_page_version(expected_version)
+    version = _next_page_version(checkout_version)
     issued_at_raw = str(intent.get("issued_at") or intent.get("created_at") or "")
     observed_at = datetime.now(timezone.utc)
     if issued_at_raw:
@@ -1943,6 +1945,7 @@ def _simulate_save_script_handoff(
         "provider_error_code": None,
         "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
         "page": {**pin, "item_id": str(pin.get("item_id", ""))},
+        "checkout_version": checkout_version,
         "version": version,
         "has_newer_draft": False,
         "publication": {
@@ -2030,7 +2033,7 @@ def _next_page_version(value: str) -> str:
         raise AssertionError(f"save page version {value!r} is invalid") from error
     if not numeric:
         raise AssertionError("save page version is empty")
-    numeric[-1] += 2
+    numeric[-1] += 1
     return ".".join(str(component) for component in numeric)
 
 
