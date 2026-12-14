@@ -661,6 +661,7 @@ def test_failed_save_download_closes_intent(
         "pin_epoch": 1,
         "outcome": "failed",
         "step": "save",
+        "error_message": "SharePoint request failed: 500",
         "discarded": True,
         "observed_at": "2026-12-12T20:00:00Z",
         "version": "7.0",
@@ -677,6 +678,7 @@ def test_failed_save_download_closes_intent(
     )
     assert failed_record["discarded"] is True
     assert failed_record["outcome"] == "failed"
+    assert failed_record["error_message"] == "SharePoint request failed: 500"
     saved = {
         **failed,
         "outcome": "saved",

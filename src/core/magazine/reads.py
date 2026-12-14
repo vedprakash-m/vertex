@@ -1243,6 +1243,11 @@ def record_save_observation(
     discarded = observation.get("discarded")
     if discarded is not None and not isinstance(discarded, bool):
         raise ValueError("Save observation discarded is invalid")
+    error_message = observation.get("error_message")
+    if error_message is not None and (
+        not isinstance(error_message, str) or len(error_message) > 200
+    ):
+        raise ValueError("Save observation error_message is invalid")
     login = intent.get("login")
     pinned_user_id = intent.get("pinned_user_id")
     layout_fingerprint = intent.get(
@@ -1303,6 +1308,7 @@ def record_save_observation(
         "provider_error_code": observation.get("provider_error_code"),
         "checkout_version": checkout_version,
         "discarded": discarded,
+        "error_message": error_message,
     }
     append_save_observation(receipts_path, record)
     return record
