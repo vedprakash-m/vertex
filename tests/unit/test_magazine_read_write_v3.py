@@ -648,6 +648,94 @@ result.then(summary => process.stdout.write(JSON.stringify(summary)))
     ).hexdigest()
 
 
+def test_guest_wrapper_retries_transient_sharepoint_analytics() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-guest-retry",
+  purpose: "metrics",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [
+    {url_key: "analytics-lifetime", url: site + "/_api/analytics"}
+  ],
+  target: {
+    site,
+    list_id: "00000000-0000-0000-0000-000000000001",
+    item_id: "42",
+    file_name: "synthetic-newsletter.aspx",
+    page_url: site + "/SitePages/synthetic-newsletter.aspx"
+  }
+};
+let attempts = 0;
+const delays = [];
+const tab = {
+  goto: async url => url,
+  locator: () => ({
+    innerText: async () => {
+      attempts += 1;
+      return attempts === 1
+        ? JSON.stringify({
+            error: {code: "serviceNotAvailable", retryAfterSeconds: 3}
+          })
+        : fs.readFileSync(process.argv[3], "utf8");
+    }
+  })
+};
+const source = fs.readFileSync(process.argv[2], "utf8")
+  .replace("__VERTEX_READ_CORE__", fs.readFileSync(process.argv[1], "utf8"))
+  .replace("__VERTEX_PLAN__", JSON.stringify(plan));
+const result = vm.runInNewContext(
+  "(async function() {" + source + "\n})()",
+  {
+    tab,
+    setTimeout: (callback, delay) => {
+      delays.push(delay);
+      callback();
+    }
+  }
+);
+result.then(summary => process.stdout.write(JSON.stringify({
+  summary,
+  attempts,
+  delays
+}))).catch(error => {
+  process.stderr.write(String(error));
+  process.exitCode = 1;
+});
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+            str(TEMPLATE_ROOT / "read_guest.js"),
+            str(FIXTURE_ROOT / "sharepoint" / "analytics-all-time.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["attempts"] == 2
+    assert result["delays"] == [3000]
+    assert result["summary"]["calls"] == [
+        {
+            "url_key": "analytics-lifetime",
+            "outcome": "ok",
+            "code": None,
+        }
+    ]
+
+
 @pytest.mark.parametrize(
     ("live_login", "expected_writes"),
     [

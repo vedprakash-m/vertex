@@ -245,6 +245,10 @@ def approve_save(
             "render_digest": artifacts.manifest.render_digest,
             "approval_id": approval.approval_id,
             "page_version": expected.page_version,
+            "page_url": (
+                f"{pin.identity.site.rstrip('/')}/SitePages/"
+                f"{pin.identity.file_name}"
+            ),
             "approval_ids": tuple(value.approval_id for value in proposed),
             "rejected_reply_ids": rejected_reply_ids,
             "artifacts": artifacts,
