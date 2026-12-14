@@ -2283,7 +2283,7 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
         issue_root / "receipts.jsonl",
         [
             _pending_attempt(
-                draft_path=str(issue_root / "send" / "issue_001.eml"),
+                draft_path="send/issue_001.eml",
                 draft_sha256=SHA,
             )
         ],
@@ -2315,6 +2315,80 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ][-1]["status"] == "sent"
+
+
+def test_send_attempt_persists_relative_draft_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "typer",
+        SimpleNamespace(echo=lambda _text: None),
+    )
+    answers = iter(("1", "yes", "yes", "sent"))
+
+    magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=lambda _question: next(answers),
+        now=lambda: NOW,
+    )
+
+    pending = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+        and row.get("status") == "pending"
+    ]
+    assert pending[-1]["draft_path"] == "send/issue_001.eml"
+
+
+@pytest.mark.parametrize(
+    "draft_ref",
+    (
+        "../outside.eml",
+        "send/../../outside.eml",
+        str(Path("Q:/machine/specific/send/issue_001.eml")),
+    ),
+)
+def test_recorded_send_draft_rejects_traversal_and_absolute_paths(
+    tmp_path: Path,
+    draft_ref: str,
+) -> None:
+    issue_root = tmp_path / "programs" / "acme" / "magazine" / "issue_001"
+    issue_root.mkdir(parents=True)
+    record = _pending_attempt(
+        draft_path=draft_ref,
+        draft_sha256=SHA,
+    )
+
+    with pytest.raises(ValueError, match="stable draft path|send/issue_001.eml"):
+        magazine_lifecycle._recorded_send_draft(record, issue_root=issue_root)
 
 
 def test_send_handler_refuses_unbound_pending_attempt_as_sent_without_eml(

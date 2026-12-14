@@ -84,7 +84,12 @@ from src.core.magazine.replies import (
     load_replies,
     load_reply_excerpts,
 )
-from src.core.magazine.send_draft import verify_send_draft, write_send_draft
+from src.core.magazine.send_draft import (
+    resolve_send_draft_path,
+    send_draft_relative_path,
+    verify_send_draft,
+    write_send_draft,
+)
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
 from src.core.people_directory_schema import load_people_directory
@@ -545,6 +550,13 @@ def send_flow(
         recipient=audience.distribution_list,
         generated_at=datetime.now(timezone.utc),
     )
+    resolved_draft = resolve_send_draft_path(
+        issue_root,
+        send_draft_relative_path(issue),
+        issue=issue,
+    )
+    if draft.path.resolve() != resolved_draft:
+        raise ValueError("Send draft resolved outside the issue root.")
     _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
     _confirm_audience(prompt, audience, draft_path=draft.path)
     outcome = str(
@@ -590,7 +602,7 @@ def send_flow(
             "archive_digest": release.archive_digest,
             "publish_observation_id": publish.observation_id,
             "audience_id": audience.id,
-            "draft_path": str(draft.path),
+            "draft_path": send_draft_relative_path(issue),
             "instruction": "send now",
         }
     finally:

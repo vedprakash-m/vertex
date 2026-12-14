@@ -1292,6 +1292,7 @@ def test_send_flow_requires_tty_and_latest_publish_match(
     )
 
     assert result["result"] == "sent"
+    assert result["draft_path"] == "send/issue_001.eml"
     send = latest_receipt(
         load_receipts(_issue_root(program_root) / "receipts.jsonl"),
         "send",

@@ -29,6 +29,8 @@ from src.core.magazine.models import EditionConfig
 from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.send_draft import (
     SendDraft,
+    resolve_send_draft_path,
+    send_draft_relative_path,
     verify_send_draft,
     write_send_draft,
 )
@@ -625,7 +627,10 @@ def send_command(
     )
     pending = _pending_send(loaded.receipts)
     if pending is not None:
-        pending_draft = _recorded_send_draft(pending)
+        pending_draft = _recorded_send_draft(
+            pending,
+            issue_root=receipts_path.parent,
+        )
         if pending_draft is not None:
             verify_send_draft(pending_draft)
         outcome = str(
@@ -649,7 +654,10 @@ def send_command(
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
                 )
-            current_draft = _recorded_send_draft(current_pending)
+            current_draft = _recorded_send_draft(
+                current_pending,
+                issue_root=receipts_path.parent,
+            )
             if outcome == "sent" and current_draft is None:
                 raise ValueError(
                     "SEND NOT READY: pending send has no bound verified "
@@ -780,7 +788,7 @@ def send_command(
         "arev": _positive_int(latest.get("arev")),
         "observation_id": str(publish["read_id"]),
         "distribution": audience.distribution_list,
-        "draft_path": str(draft.path),
+        "draft_path": send_draft_relative_path(issue),
         "draft_sha256": draft.digest,
         "status": "pending",
         "resolved_at": None,
@@ -872,7 +880,11 @@ def send_command(
         )
 
 
-def _recorded_send_draft(record: Mapping[str, object]) -> SendDraft | None:
+def _recorded_send_draft(
+    record: Mapping[str, object],
+    *,
+    issue_root: Path,
+) -> SendDraft | None:
     path = record.get("draft_path")
     digest = record.get("draft_sha256")
     recipient = record.get("distribution")
@@ -880,7 +892,18 @@ def _recorded_send_draft(record: Mapping[str, object]) -> SendDraft | None:
         return None
     if not isinstance(recipient, str):
         raise ValueError("SEND NOT READY: pending draft recipient is invalid")
-    return SendDraft(path=Path(path), recipient=recipient, digest=digest)
+    issue_number = int(
+        issue_root.name.removeprefix("issue_")
+    ) if issue_root.name.startswith("issue_") else 0
+    return SendDraft(
+        path=resolve_send_draft_path(
+            issue_root,
+            path,
+            issue=issue_number,
+        ),
+        recipient=recipient,
+        digest=digest,
+    )
 
 
 def _verify_send_draft_inputs(
