@@ -691,13 +691,9 @@ const consoleMock = {
   warn: (...args) => lines.push("WARN " + args.join(" ")),
   error: (...args) => lines.push("ERROR " + args.map(String).join(" "))
 };
-const URLStatic = {
-  createObjectURL: () => "blob:test",
-  revokeObjectURL: () => {}
-};
 const sandbox = {
   window, document, fetch, console: consoleMock,
-  URL: URLStatic, Blob, TextEncoder, crypto
+  Blob, TextEncoder, crypto
 };
 process.on("unhandledRejection", error => lines.push("REJECT " + String(error)));
 vm.runInNewContext(source, sandbox, {filename: "save.js"});

@@ -142,12 +142,14 @@ async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
   };
   console.log(`VERTEX INTAKE STATUS RESULT: ${JSON.stringify(result)}`);
   if (typeof document !== "undefined") {
-    const blob = new Blob([JSON.stringify(result)], {type: "application/json"});
     const anchor = document.createElement("a");
-    anchor.href = URL.createObjectURL(blob);
+    anchor.href = (
+      `data:application/json;charset=utf-8,${encodeURIComponent(
+        JSON.stringify(result)
+      )}`
+    );
     anchor.download = `vertex-intake-${plan.intent_id}.json`;
     anchor.click();
-    URL.revokeObjectURL(anchor.href);
   }
   return result;
 }

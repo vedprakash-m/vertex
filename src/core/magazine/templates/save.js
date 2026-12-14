@@ -8,16 +8,12 @@ let latestState = null;
 let providerCode = "other";
 
 const downloadRecord = value => {
-  const blob = new Blob([JSON.stringify(value, null, 2) + "\n"], {
-    type: "application/json",
-  });
+  const text = JSON.stringify(value, null, 2) + "\n";
   const link = document.createElement("a");
-  const objectUrl = URL.createObjectURL(blob);
-  link.href = objectUrl;
+  link.href = `data:application/json;charset=utf-8,${encodeURIComponent(text)}`;
   link.download = `vertex-save-${INTENT.intent_id}.json`;
   document.body?.appendChild?.(link);
   link.click();
-  URL.revokeObjectURL(objectUrl);
   link.remove();
 };
 const sanitizeCode = value => (
