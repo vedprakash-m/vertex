@@ -1477,8 +1477,14 @@ def test_summary_purpose_fields_cover_intake_and_metrics_failures() -> None:
             )
 
 
+@pytest.mark.parametrize(
+    ("checked_out", "checkout_user_id"),
+    ((True, None), (False, "18")),
+)
 def test_read_records_cover_mismatch_and_idempotence_branches(
     tmp_path: Path,
+    checked_out: bool,
+    checkout_user_id: str | None,
 ) -> None:
     plan = _plan()
     payload = _summary(plan)
@@ -1487,8 +1493,8 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
         summary,
         fields={
             **summary.fields,
-            "checkout_user_id": "18",
-            "checked_out": True,
+            "checkout_user_id": checkout_user_id,
+            "checked_out": checked_out,
             "latest_published_version": "7.1",
         },
     )

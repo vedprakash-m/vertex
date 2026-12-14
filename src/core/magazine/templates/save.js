@@ -311,7 +311,8 @@ const titleAreaFields = item => {
 
   const before = await assertTarget(await readState());
   if (
-    before.sitePage.IsPageCheckedOutToCurrentUser !== false
+    before.sitePage.IsPageCheckedOutToCurrentUser !== false ||
+    before.item.CheckoutUser != null
   ) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
@@ -397,6 +398,7 @@ const titleAreaFields = item => {
     compareVersions(currentVersion, checkoutVersion) >= 0 &&
     currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
     after.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    after.item.CheckoutUser == null &&
     JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
   )
     ? "match"

@@ -898,6 +898,7 @@ setTimeout(() => {
     [
         ("checkout-version", "version", True),
         ("checkout-user", "checkout-user", False),
+        ("checkout-other", "checkout", False),
         ("checkout-layout", "layout", True),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", None, False),
@@ -964,7 +965,7 @@ const item = () => ({
   CanvasContent1: canvas,
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
-  CheckoutUser: null,
+  CheckoutUser: scenario === "checkout-other" ? {Id: 18, Title: "Other"} : null,
   ModerationStatus: 0,
   File: {Name: "Example.aspx", CheckOutType: 2}
 });

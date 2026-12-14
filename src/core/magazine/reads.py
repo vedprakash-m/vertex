@@ -604,7 +604,11 @@ def _page_read_record(
         "result": "match",
         "reasons": [],
     }
-    if summary.fields.get("checked_out") is not False:
+    checkout_id = summary.fields.get("checkout_user_id")
+    if (
+        summary.fields.get("checked_out") is not False
+        or checkout_id is not None
+    ):
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
