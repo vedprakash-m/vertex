@@ -953,6 +953,8 @@ setTimeout(() => {
     assert observation["outcome"] == "failed"
     assert observation["step"] == expected_step
     assert observation["discarded"] is expected_discarded
+    assert observation["render_digest"] == "a" * 64
+    assert observation["page"]["item_id"] == "42"
     if scenario in {"save-failure", "discard-failure"}:
         assert observation["provider_error_code"] == "save.failed"
 

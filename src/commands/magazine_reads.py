@@ -370,7 +370,7 @@ def _open_intent(
         if (
             row.get("record_type") == "observation"
             and row.get("kind") == "draft"
-            and row.get("outcome") in {"match", "mismatch"}
+            and row.get("outcome") in {"match", "mismatch", "failed"}
             and row.get("intent_id") == intent_id
         ):
             closed.add(intent_id)

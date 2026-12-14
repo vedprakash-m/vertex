@@ -1030,7 +1030,12 @@ def _expected_save_receipt(receipts: tuple[Receipt, ...]) -> Receipt | None:
     latest = max(
         current_epoch, key=lambda item: (item[1].observed_at, item[0])
     )[1]
-    return latest if latest.result == "match" else None
+    if latest.result == "match":
+        return latest
+    if latest.result != "failed":
+        return None
+    matched = tuple(row for _, row in current_epoch if row.result == "match")
+    return matched[-1] if matched else None
 
 
 def _require_retryable_intents(

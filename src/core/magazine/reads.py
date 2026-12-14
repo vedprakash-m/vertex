@@ -1170,8 +1170,12 @@ def record_save_observation(
         for key in ("site", "list_id", "item_id", "file_name"):
             if expected_page.get(key) != observed_page.get(key):
                 raise ValueError("Save download page does not match the open intent")
+    outcome = observation.get("outcome")
+    if outcome not in {"saved", "failed"}:
+        raise ValueError("Save download outcome is invalid")
     if (
-        intent.get("payload_fingerprint") is not None
+        outcome == "saved"
+        and intent.get("payload_fingerprint") is not None
         and observation.get("payload_fingerprint") != intent.get(
             "payload_fingerprint"
         )
@@ -1197,11 +1201,12 @@ def record_save_observation(
         raise ValueError("Save observation predates intent issuance")
     if observed_at > expires_at:
         raise ValueError("Save observation exceeds intent expiry")
-    outcome = observation.get("outcome")
-    if outcome not in {"saved", "failed"}:
-        raise ValueError("Save download outcome is invalid")
     result = "match"
     if outcome == "failed":
+        if observation.get("render_digest") != expected_render_digest:
+            raise ValueError(
+                "Save download render digest does not match the open intent"
+            )
         result = "failed"
     elif (
         dict(field_hashes or {}) != dict(expected_field_hashes)

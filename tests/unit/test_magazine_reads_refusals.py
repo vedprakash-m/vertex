@@ -769,8 +769,42 @@ def test_save_download_refuses_invalid_discarded_flag(tmp_path: Path) -> None:
         "page": {},
         "version": "7.1",
         "field_hashes": {},
+        "render_digest": "a" * 64,
     }
     with pytest.raises(ValueError, match="discarded"):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation=observation,
+            download_bytes=b"{}",
+            expected_render_digest="a" * 64,
+            expected_field_hashes={},
+        )
+
+
+def test_failed_save_download_refuses_mismatched_render_digest(
+    tmp_path: Path,
+) -> None:
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2099-12-12T22:00:00Z",
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "failed",
+        "step": "save",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "page": {},
+        "version": "7.1",
+        "field_hashes": {},
+        "render_digest": "b" * 64,
+    }
+    with pytest.raises(ValueError, match="render digest"):
         record_save_observation(
             receipts_path=tmp_path / "receipts.jsonl",
             intent=intent,

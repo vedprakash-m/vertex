@@ -507,7 +507,7 @@ def _open_intents(
         elif (
             row.get("record_type") == "observation"
             and row.get("kind") == "draft"
-            and row.get("outcome") in {"match", "mismatch"}
+            and row.get("outcome") in {"match", "mismatch", "failed"}
         ):
             draft_closed.add(intent_id)
     opened: list[Mapping[str, object]] = []

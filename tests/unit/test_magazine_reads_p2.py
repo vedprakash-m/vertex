@@ -523,6 +523,7 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "expires_at": "2026-12-12T22:00:00Z",
         "login": "i:0#.f|membership|account_a@example.com",
         "pinned_user_id": "17",
+        "payload_fingerprint": "c" * 64,
         "layout_hash": field_hashes["layout"],
     }
     payload = {
@@ -539,6 +540,9 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "version": "7.2" if outcome == "saved" else "7.0",
         "field_hashes": observed,
         "render_digest": "1" * 64,
+        "payload_fingerprint": (
+            intent["payload_fingerprint"] if outcome == "saved" else None
+        ),
     }
     raw = json.dumps(payload).encode()
 
@@ -631,7 +635,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_multi_minor_advance(
     assert record["layout_fingerprint"] == pinned_layout
 
 
-def test_failed_save_download_does_not_prevent_later_success(
+def test_failed_save_download_closes_intent(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "receipts.jsonl"
@@ -643,6 +647,7 @@ def test_failed_save_download_does_not_prevent_later_success(
         "expires_at": "2026-12-12T22:00:00Z",
         "login": "i:0#.f|membership|account_a@example.com",
         "pinned_user_id": "17",
+        "payload_fingerprint": "c" * 64,
     }
     hashes = {
         "canvas": "a" * 64,
@@ -671,6 +676,7 @@ def test_failed_save_download_does_not_prevent_later_success(
         expected_field_hashes=hashes,
     )
     assert failed_record["discarded"] is True
+    assert failed_record["outcome"] == "failed"
     saved = {
         **failed,
         "outcome": "saved",
@@ -678,18 +684,18 @@ def test_failed_save_download_does_not_prevent_later_success(
         "observed_at": "2026-12-12T20:01:00Z",
         "checkout_version": "7.1",
         "version": "7.2",
+        "payload_fingerprint": intent["payload_fingerprint"],
     }
-    final = record_save_observation(
-        receipts_path=path,
-        intent=intent,
-        observation=saved,
-        download_bytes=b"saved",
-        expected_render_digest="b" * 64,
-        expected_field_hashes=hashes,
-    )
-
-    assert final["outcome"] == "match"
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
+    with pytest.raises(ValueError, match="already closed"):
+        record_save_observation(
+            receipts_path=path,
+            intent=intent,
+            observation=saved,
+            download_bytes=b"saved",
+            expected_render_digest="b" * 64,
+            expected_field_hashes=hashes,
+        )
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 def _plan() -> ReadPlan:
