@@ -1441,11 +1441,17 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     record_path = tmp_path / "receipts.jsonl"
     first = reads._page_read_record(
-        replace(plan, purpose="publish"),
+        replace(
+            plan,
+            purpose="publish",
+            target={**plan.target, "expected_version": "7.2"},
+        ),
         mismatched,
         {},
         record_path,
     )
+    assert "checked out by another user" in first["reasons"]
+    assert "expected page version is not current" in first["reasons"]
     assert "no verified draft reference" in first["reasons"]
     checked_out_to_current_user = replace(
         summary,
@@ -1482,9 +1488,10 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     changed = reads._page_read_record(plan, summary, {}, record_path)
     assert changed["reasons"] == ["field hashes changed"]
+    assert reads._latest_draft_version(record_path) == "7.1"
 
 
-def test_read_record_ignores_list_checkout_columns_for_page_state(
+def test_read_record_uses_site_page_checkout_state(
     tmp_path: Path,
 ) -> None:
     plan = replace(_plan(), purpose="publish")
@@ -1519,8 +1526,8 @@ def test_read_record_ignores_list_checkout_columns_for_page_state(
 
     record = reads._page_read_record(plan, checkout_only, {}, (draft,))
 
-    assert record["result"] == "match"
-    assert record["reasons"] == []
+    assert record["result"] == "mismatch"
+    assert record["reasons"] == ["checked out by another user"]
 
 
 def test_save_observation_covers_payload_codes_and_closed_id_binding(
