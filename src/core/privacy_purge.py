@@ -419,6 +419,27 @@ def _latest_sent_at(receipts_path: Path) -> datetime | None:
     return latest[0] if latest is not None else None
 
 
+def _pending_send_draft(issue_root: Path, draft_path: Path) -> bool:
+    receipts_path = issue_root / "receipts.jsonl"
+    if not receipts_path.is_file():
+        return False
+    try:
+        relative_draft = draft_path.relative_to(issue_root).as_posix()
+    except ValueError:
+        return False
+    for row in _magazine_rows(receipts_path):
+        if row.get("record_type") != "send_attempt":
+            continue
+        if row.get("status") != "pending":
+            continue
+        bound_path = row.get("draft_path")
+        if not isinstance(bound_path, str):
+            return True
+        if bound_path.replace("\\", "/").lstrip("./") == relative_draft:
+            return True
+    return False
+
+
 def _process_magazine_retention(
     program_root: Path,
     *,
@@ -545,6 +566,17 @@ def _process_magazine_retention(
                         )
                         or _file_birth_time(path) < cutoff
                     )
+                elif artifact_path.endswith("/send/*.eml"):
+                    if _pending_send_draft(issue_root, path):
+                        expired = False
+                    else:
+                        birth_time = _file_birth_time(path)
+                        retention_anchor = (
+                            birth_time
+                            if send_time is None or birth_time > send_time
+                            else send_time
+                        )
+                        expired = retention_anchor < cutoff
                 else:
                     expired = (send_time or _file_birth_time(path)) < cutoff
                 if not expired:

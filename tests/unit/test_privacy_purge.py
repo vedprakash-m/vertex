@@ -170,7 +170,7 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         path.exists()
         for path in (packet, send_draft, download, summary, excerpt)
     )
-    assert dry_run.total_rows_purged == 5
+    assert dry_run.total_rows_purged == 4
 
     applied = run_purge(
         "acme",
@@ -184,11 +184,8 @@ def test_run_purge_applies_magazine_send_and_excerpt_retention(
         ),
     )
 
-    assert applied.total_rows_purged == 5
-    assert all(
-        not path.exists()
-        for path in (packet, send_draft, download, summary, excerpt)
-    )
+    assert applied.total_rows_purged == 4
+    assert send_draft.exists()
 
 
 def test_magazine_unsent_files_use_creation_age(
@@ -232,6 +229,112 @@ def test_magazine_unsent_files_use_creation_age(
     )
 
     assert packet.exists()
+    assert send_draft.exists()
+    assert report.total_rows_purged == 0
+
+
+def test_magazine_pending_attempt_draft_is_never_purged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    programs = tmp_path / "programs"
+    issue = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    send_draft = issue / "send" / "issue_001.eml"
+    send_draft.parent.mkdir(parents=True)
+    send_draft.write_bytes(b"pending draft")
+    (issue / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "send-pending",
+                "status": "pending",
+                "draft_path": "send/issue_001.eml",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        privacy_purge,
+        "_file_birth_time",
+        lambda _path: now - timedelta(days=500),
+    )
+
+    rule = next(
+        rule
+        for rule in SIDECAR_RETENTION
+        if rule.artifact_path == "magazine/editions/<edition>/issues/<issue>/send/*.eml"
+    )
+    report = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=True,
+        rules=(rule,),
+    )
+
+    assert send_draft.exists()
+    assert report.total_rows_purged == 0
+
+
+def test_magazine_corrected_draft_after_old_send_uses_draft_age(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    programs = tmp_path / "programs"
+    issue = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    send_draft = issue / "send" / "issue_001.eml"
+    send_draft.parent.mkdir(parents=True)
+    send_draft.write_bytes(b"corrected draft")
+    (issue / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "send-old",
+                "status": "sent",
+                "resolved_at": "2026-09-01T12:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        privacy_purge,
+        "_file_birth_time",
+        lambda _path: now - timedelta(days=89),
+    )
+
+    rule = next(
+        rule
+        for rule in SIDECAR_RETENTION
+        if rule.artifact_path == "magazine/editions/<edition>/issues/<issue>/send/*.eml"
+    )
+    report = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=True,
+        rules=(rule,),
+    )
+
     assert send_draft.exists()
     assert report.total_rows_purged == 0
 
