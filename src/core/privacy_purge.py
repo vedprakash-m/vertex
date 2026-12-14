@@ -427,12 +427,23 @@ def _pending_send_draft(issue_root: Path, draft_path: Path) -> bool:
         relative_draft = draft_path.relative_to(issue_root).as_posix()
     except ValueError:
         return False
+    latest_attempts: dict[str, dict[str, object]] = {}
+    legacy_pending = False
     for row in _magazine_rows(receipts_path):
         if row.get("record_type") != "send_attempt":
             continue
-        if row.get("status") != "pending":
+        attempt_id = row.get("attempt_id")
+        if not isinstance(attempt_id, str):
+            if row.get("status") == "pending":
+                legacy_pending = True
             continue
-        bound_path = row.get("draft_path")
+        latest_attempts[attempt_id] = row
+    if legacy_pending:
+        return True
+    for attempt in latest_attempts.values():
+        if attempt.get("status") != "pending":
+            continue
+        bound_path = attempt.get("draft_path")
         if not isinstance(bound_path, str):
             return True
         if bound_path.replace("\\", "/").lstrip("./") == relative_draft:

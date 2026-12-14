@@ -286,6 +286,74 @@ def test_magazine_pending_attempt_draft_is_never_purged(
     assert report.total_rows_purged == 0
 
 
+@pytest.mark.parametrize(
+    ("terminal_status", "resolved_at"),
+    (
+        ("sent", "2026-09-01T12:00:00Z"),
+        ("failed", "2026-09-01T12:00:00Z"),
+    ),
+)
+def test_magazine_resolved_append_only_attempt_draft_expires(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_status: str,
+    resolved_at: str,
+) -> None:
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    programs = tmp_path / "programs"
+    issue = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+    )
+    send_draft = issue / "send" / "issue_001.eml"
+    send_draft.parent.mkdir(parents=True)
+    send_draft.write_bytes(b"resolved draft")
+    _write_jsonl(
+        issue / "receipts.jsonl",
+        [
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "send-resolved",
+                "status": "pending",
+                "draft_path": "send/issue_001.eml",
+            },
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "send-resolved",
+                "status": terminal_status,
+                "draft_path": "send/issue_001.eml",
+                "resolved_at": resolved_at,
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        privacy_purge,
+        "_file_birth_time",
+        lambda _path: now - timedelta(days=500),
+    )
+
+    rule = next(
+        rule
+        for rule in SIDECAR_RETENTION
+        if rule.artifact_path == "magazine/editions/<edition>/issues/<issue>/send/*.eml"
+    )
+    report = run_purge(
+        "acme",
+        programs_root=programs,
+        now=now,
+        apply=True,
+        rules=(rule,),
+    )
+
+    assert not send_draft.exists()
+    assert report.total_rows_purged == 1
+
+
 def test_magazine_corrected_draft_after_old_send_uses_draft_age(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
