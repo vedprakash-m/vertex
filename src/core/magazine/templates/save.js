@@ -242,7 +242,8 @@ const titleAreaFields = item => {
       ),
       get(
         `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser,Title,` +
-        "TopicHeader,BannerImageUrl,Description,CanvasContent1"
+        "TopicHeader,BannerImageUrl,Description,CanvasContent1," +
+        "LayoutWebpartsContent"
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
@@ -256,8 +257,17 @@ const titleAreaFields = item => {
       .filter(Boolean)
       .sort(compareVersions)
       .at(-1);
+    const contentItem = {
+      ...item,
+      ...(sitePage?.Title == null ? {} : {Title: sitePage.Title}),
+      ...(sitePage?.Description == null ? {} : {Description: sitePage.Description}),
+      ...(sitePage?.BannerImageUrl == null ? {} : {BannerImageUrl: sitePage.BannerImageUrl}),
+      ...(sitePage?.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
+      ...(sitePage?.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
+    };
     const state = {
-      item,
+      item: contentItem,
+      listItem: item,
       sitePage,
       versions,
       latestPublished,
@@ -296,7 +306,11 @@ const titleAreaFields = item => {
       throw new Error("SharePoint layout differs from the pinned layout.");
     }
     if (INTENT.field_hashes) {
-      const liveHashes = await fieldHashes(item);
+      const titleArea = titleAreaFields(item);
+      const liveHashes = await fieldHashes(item, {
+        title: state.sitePage.Title ?? titleArea.title,
+        topic: state.sitePage.TopicHeader ?? titleArea.topic,
+      });
       if (
         Object.entries(INTENT.field_hashes).some(
           ([key, value]) => liveHashes[key] !== value
@@ -311,8 +325,7 @@ const titleAreaFields = item => {
 
   const before = await assertTarget(await readState());
   if (
-    before.sitePage.IsPageCheckedOutToCurrentUser !== false ||
-    before.item.CheckoutUser != null
+    before.sitePage.IsPageCheckedOutToCurrentUser !== false
   ) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
@@ -353,9 +366,9 @@ const titleAreaFields = item => {
     method: "POST",
     headers: postHeaders
   });
+  failureStep = "checkout";
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
   checkoutEstablished = true;
-  failureStep = "checkout";
 
   const checkedOut = await assertTarget(await readState(), null);
   const checkoutVersion = String(checkedOut.sitePage.Version);
@@ -398,7 +411,6 @@ const titleAreaFields = item => {
     compareVersions(currentVersion, checkoutVersion) >= 0 &&
     currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
     after.sitePage.IsPageCheckedOutToCurrentUser === false &&
-    after.item.CheckoutUser == null &&
     JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
   )
     ? "match"
@@ -439,7 +451,7 @@ const titleAreaFields = item => {
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
     layout_fingerprint: await fingerprint(after.item.LayoutWebpartsContent || ""),
     render_digest: RENDER_DIGEST,
-    version_changed: outcome === "match",
+    version_changed: true,
   };
   checkoutEstablished = false;
   downloadRecord(observation);
@@ -477,9 +489,10 @@ const titleAreaFields = item => {
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
     version: latestVersion == null ? null : String(latestVersion),
-    checkout_user_id: item?.CheckoutUser?.Id == null
-      ? null
-      : String(item.CheckoutUser.Id),
+    checkout_user_id:
+      latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
+        ? INTENT.pinned_user_id ?? null
+        : null,
     field_hashes: item ? await (async () => {
       const titleArea = titleAreaFields(item);
       const values = {

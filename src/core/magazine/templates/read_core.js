@@ -463,8 +463,18 @@
     )
   );
   const pageSummary = (plan, responses) => {
-    const item = responseBody(responses, "item") || {};
-    const sitePage = responseBody(responses, "site-page") || {};
+    const listedBody = responseBody(responses, "item") || {};
+    const listedItem = listedBody.d ?? listedBody;
+    const sitePageBody = responseBody(responses, "site-page") || {};
+    const sitePage = sitePageBody.d ?? sitePageBody;
+    const item = {
+      ...listedItem,
+      ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
+      ...(sitePage.Description == null ? {} : {Description: sitePage.Description}),
+      ...(sitePage.BannerImageUrl == null ? {} : {BannerImageUrl: sitePage.BannerImageUrl}),
+      ...(sitePage.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
+      ...(sitePage.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
+    };
     const versionsBody = responseBody(responses, "versions") || {};
     const currentUser = responseBody(responses, "current-user") || {};
     const versions = (versionsBody.value || [])
@@ -497,20 +507,35 @@
     };
     return {
       page,
-      version: sitePage.Version == null
-        ? null
-        : String(sitePage.Version),
-      checked_out: sitePage.IsPageCheckedOutToCurrentUser == null
-        ? null
-        : sitePage.IsPageCheckedOutToCurrentUser === true,
+      version: (
+        sitePage.OData__UIVersionString ??
+        sitePage.UIVersionString ??
+        sitePage.Version
+      ) == null ? null : String(
+        sitePage.OData__UIVersionString ??
+        sitePage.UIVersionString ??
+        sitePage.Version
+      ),
+      checked_out:
+        sitePage.IsPageCheckedOutToCurrentUser == null
+          ? null
+          : sitePage.IsPageCheckedOutToCurrentUser === true,
       versions,
-      latest_published_version: latestPublished?.version ?? null,
-      published_at: latestPublished?.created ?? null,
-      promoted_state: item.PromotedState ?? null,
-      moderation: item.ModerationStatus ?? null,
-      checkout_user_id: item.CheckoutUser?.Id == null
+      latest_published_version:
+        sitePage.LatestPublishedVersion ??
+        sitePage.PublishedVersion ??
+        latestPublished?.version ??
+        null,
+      published_at:
+        sitePage.PublishedAt ??
+        sitePage.LastPublishedAt ??
+        latestPublished?.created ??
+        null,
+      promoted_state: sitePage.PromotedState ?? item.PromotedState ?? null,
+      moderation: sitePage.ModerationStatus ?? item.ModerationStatus ?? null,
+      checkout_user_id: listedItem.CheckoutUser?.Id == null
         ? null
-        : String(item.CheckoutUser.Id),
+        : String(listedItem.CheckoutUser.Id),
       signed_in: {
         id: String(currentUser.Id ?? ""),
         login: String(currentUser.LoginName ?? ""),

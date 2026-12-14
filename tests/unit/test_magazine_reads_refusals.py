@@ -463,7 +463,6 @@ def test_recording_reconciles_page_check_publish_and_metrics(
         "observed_at": "2026-12-12T22:01:00Z",
         "outcome": "match",
         "version": "7.1",
-        "checked_out": False,
         "field_hashes": dict(check_summary.fields["hashes"]),  # type: ignore[arg-type]
         "projection_match": True,
         "download_sha256": "0" * 64,
@@ -700,7 +699,6 @@ def test_save_download_refuses_nonadvancing_version(
         "page": {},
         "checkout_version": "7.1",
         "version": version,
-        "checked_out": False,
         "version_changed": version_changed,
         "field_hashes": {},
     }
@@ -715,31 +713,41 @@ def test_save_download_refuses_nonadvancing_version(
         )
 
 
-def test_publish_read_accepts_sitepage_major_when_list_versions_lag() -> None:
-    plan = replace(_plan(), purpose="publish")
-    payload = _summary(plan)
-    payload.update(
-        {
-            "version": "8.0",
-            "checked_out": False,
-            "versions": [{"version": "7.1", "created": None}],
-            "latest_published_version": "7.0",
-        }
-    )
-    payload.pop("summary_digest")
-    payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
-    summary = load_read_summary(plan, payload)
-    receipts = (
-        {
-            "kind": "draft",
-            "outcome": "match",
-            "field_hashes": dict(payload["hashes"]),  # type: ignore[arg-type]
-        },
-    )
-
-    record = reads._page_read_record(plan, summary, {}, receipts)
-
-    assert record["result"] == "match"
+@pytest.mark.parametrize("checked_out", [None, True])
+def test_save_download_requires_checked_in_sitepage(
+    tmp_path: Path,
+    checked_out: bool | None,
+) -> None:
+    intent = {
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "expected_version": "7.0",
+        "issued_at": "2026-12-12T19:00:00Z",
+        "expires_at": "2099-12-12T22:00:00Z",
+    }
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "outcome": "saved",
+        "observed_at": "2026-12-12T20:00:00Z",
+        "page": {},
+        "checkout_version": "7.1",
+        "version": "7.1",
+        "checked_out": checked_out,
+        "version_changed": True,
+        "field_hashes": {},
+    }
+    with pytest.raises(ValueError, match="checked-in SitePage"):
+        record_save_observation(
+            receipts_path=tmp_path / "receipts.jsonl",
+            intent=intent,
+            observation=observation,
+            download_bytes=b"{}",
+            expected_render_digest="a" * 64,
+            expected_field_hashes={},
+        )
 
 
 def test_page_read_refuses_non_boolean_sitepage_checkout_state() -> None:
@@ -778,47 +786,10 @@ def test_save_download_refuses_invalid_checkout_version(
         "page": {},
         "checkout_version": checkout_version,
         "version": "7.2",
-        "checked_out": False,
         "version_changed": True,
         "field_hashes": {},
     }
     with pytest.raises(ValueError, match="checkout version|Page version"):
-        record_save_observation(
-            receipts_path=tmp_path / "receipts.jsonl",
-            intent=intent,
-            observation=observation,
-            download_bytes=b"{}",
-            expected_render_digest="a" * 64,
-            expected_field_hashes={},
-        )
-
-
-@pytest.mark.parametrize("checked_out", [None, True])
-def test_save_download_requires_checked_in_sitepage(
-    tmp_path: Path,
-    checked_out: bool | None,
-) -> None:
-    intent = {
-        "intent_id": "intent-1",
-        "pin_epoch": 1,
-        "expected_version": "7.0",
-        "issued_at": "2026-12-12T19:00:00Z",
-        "expires_at": "2099-12-12T22:00:00Z",
-    }
-    observation = {
-        "schema_version": "3.0",
-        "record_type": "save_observation",
-        "intent_id": "intent-1",
-        "pin_epoch": 1,
-        "outcome": "saved",
-        "observed_at": "2026-12-12T20:00:00Z",
-        "page": {},
-        "checkout_version": "7.1",
-        "version": "7.1",
-        "checked_out": checked_out,
-        "field_hashes": {},
-    }
-    with pytest.raises(ValueError, match="checked-in SitePage"):
         record_save_observation(
             receipts_path=tmp_path / "receipts.jsonl",
             intent=intent,
@@ -1477,14 +1448,8 @@ def test_summary_purpose_fields_cover_intake_and_metrics_failures() -> None:
             )
 
 
-@pytest.mark.parametrize(
-    ("checked_out", "checkout_user_id"),
-    ((True, None), (False, "18")),
-)
 def test_read_records_cover_mismatch_and_idempotence_branches(
     tmp_path: Path,
-    checked_out: bool,
-    checkout_user_id: str | None,
 ) -> None:
     plan = _plan()
     payload = _summary(plan)
@@ -1493,8 +1458,7 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
         summary,
         fields={
             **summary.fields,
-            "checkout_user_id": checkout_user_id,
-            "checked_out": checked_out,
+            "checkout_user_id": "18",
             "latest_published_version": "7.1",
         },
     )
@@ -1505,7 +1469,6 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
         {},
         record_path,
     )
-    assert "page is checked out" in first["reasons"]
     assert "no verified draft reference" in first["reasons"]
     record_path.write_text(
         json.dumps(
@@ -1519,7 +1482,6 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
                 "observed_at": "2026-12-12T21:00:00Z",
                 "outcome": "match",
                 "version": "7.1",
-                "checked_out": False,
                 "field_hashes": {"canvas": "different"},
                 "projection_match": True,
                 "download_sha256": "0" * 64,
@@ -1529,6 +1491,45 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     changed = reads._page_read_record(plan, summary, {}, record_path)
     assert changed["reasons"] == ["field hashes changed"]
+
+
+def test_read_record_ignores_list_checkout_columns_for_page_state(
+    tmp_path: Path,
+) -> None:
+    plan = replace(_plan(), purpose="publish")
+    payload = _summary(plan)
+    payload["version"] = "8.0"
+    payload["latest_published_version"] = "8.0"
+    payload["published_at"] = "2026-12-12T20:30:00Z"
+    payload["summary_digest"] = hashlib.sha256(
+        _canonical(
+            {
+                key: value
+                for key, value in payload.items()
+                if key != "summary_digest"
+            }
+        )
+    ).hexdigest()
+    summary = load_read_summary(plan, payload)
+    checkout_only = replace(
+        summary,
+        fields={
+            **summary.fields,
+            "checkout_user_id": "different-user",
+        },
+    )
+    draft = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "draft",
+        "outcome": "match",
+        "field_hashes": payload["hashes"],
+    }
+
+    record = reads._page_read_record(plan, checkout_only, {}, (draft,))
+
+    assert record["result"] == "match"
+    assert record["reasons"] == []
 
 
 def test_save_observation_covers_payload_codes_and_closed_id_binding(

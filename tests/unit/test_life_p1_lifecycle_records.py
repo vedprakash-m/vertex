@@ -1216,7 +1216,7 @@ def test_lifecycle_actions_match_registered_magazine_cli_flags() -> None:
         )
 
 
-def test_evaluate_blocks_open_intent_even_after_expiry() -> None:
+def test_evaluate_allows_new_save_after_intent_expiry() -> None:
     records = IssueRecords(issue=1, receipts=(_observation("pin"), _intent()))
 
     result = evaluate(
@@ -1227,8 +1227,8 @@ def test_evaluate_blocks_open_intent_even_after_expiry() -> None:
     )
 
     assert result.position["page"] == "pinned"
-    assert result.position["release"] == "save_issued"
-    assert any(blocker.startswith("SAVE NOT READY:") for blocker in result.blockers)
+    assert result.position["release"] == "none"
+    assert not any(blocker.startswith("SAVE NOT READY:") for blocker in result.blockers)
 
 
 def test_evaluate_closes_intent_only_when_matching_draft_is_recorded() -> None:
@@ -1243,26 +1243,42 @@ def test_evaluate_closes_intent_only_when_matching_draft_is_recorded() -> None:
     assert not any("open save intent" in blocker for blocker in result.blockers)
 
 
-def test_evaluate_closes_intent_after_failed_draft_observation() -> None:
+@pytest.mark.parametrize("outcome", ("failed", "fail", "no_change"))
+def test_evaluate_allows_retry_after_failed_draft_observation(
+    outcome: str,
+) -> None:
     records = replace(
         _replied_records(),
         receipts=(
             _observation("pin"),
             _intent(),
-            _draft(outcome="failed", projection_match=False),
+            _draft(outcome=outcome, projection_match=False),
         ),
     )
 
     result = evaluate(records, (_item(),), _config(), NOW)
 
-    # C35: the failed save observation closes the bound intent.
-    assert result.position["release"] == "draft_failed"
+    assert result.position["release"] == "none"
     assert not any("save intent is open" in blocker for blocker in result.blockers)
     assert result.next is not None
-    assert result.next.kind == "handoff"
-    assert result.next.handoff is not None
-    assert result.next.handoff["type"] == "external_input"
-    assert "re-pin" in result.next.why.casefold()
+    assert result.next.kind == "command"
+    assert result.next.argv[-2:] == ("--stage", "save")
+
+
+def test_evaluate_closes_abandoned_intent_before_repin() -> None:
+    records = IssueRecords(
+        issue=1,
+        receipts=(
+            _observation("pin"),
+            _intent(),
+            _draft(outcome="abandoned", projection_match=False),
+        ),
+    )
+
+    result = evaluate(records, (_item(),), _config(), NOW)
+
+    assert result.position["release"] == "none"
+    assert not any("save intent is open" in blocker for blocker in result.blockers)
 
 
 @pytest.mark.parametrize(
@@ -1303,9 +1319,9 @@ def test_evaluate_closes_intent_after_failed_draft_observation() -> None:
                     _draft(outcome="failed", projection_match=False),
                 ),
             ),
-            "external_input",
+            "approve",
             "ved",
-            "handoff",
+            "command",
         ),
         (
             replace(
@@ -1561,8 +1577,11 @@ def test_evaluate_refuses_failed_draft_record(
 
     result = evaluate(records, (), _config(), NOW)
 
-    assert result.position["release"] == position
-    assert any(blocker.startswith(prefix) for blocker in result.blockers)
+    assert result.position["release"] == ("none" if outcome == "failed" else position)
+    if outcome == "failed":
+        assert not any(blocker.startswith(prefix) for blocker in result.blockers)
+    else:
+        assert any(blocker.startswith(prefix) for blocker in result.blockers)
 
 
 def test_evaluate_advances_release_check_publish_and_pending_send_in_order() -> None:

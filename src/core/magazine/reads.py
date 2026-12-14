@@ -604,11 +604,7 @@ def _page_read_record(
         "result": "match",
         "reasons": [],
     }
-    checkout_id = summary.fields.get("checkout_user_id")
-    if (
-        summary.fields.get("checked_out") is not False
-        or checkout_id is not None
-    ):
+    if summary.fields.get("checked_out") is not False:
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
@@ -822,12 +818,11 @@ def _page_urls(
             f"'{encoded_path}')/ListItemAllFields?$select=ID",
         ))
     rows.extend((
-        ("item", item),
         (
             "site-page",
-            f"{site}/_api/sitepages/pages({item_id})"
-            "?$select=Version,IsPageCheckedOutToCurrentUser",
+            f"{site}/_api/sitepages/pages({item_id})",
         ),
+        ("item", item),
         (
             "versions",
             f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})/"
@@ -1240,8 +1235,6 @@ def record_save_observation(
             raise ValueError("Save observation version_changed is invalid")
         if version_changed is False:
             raise ValueError("Save observation reports no version change")
-        if observation.get("checked_out") is not False:
-            raise ValueError("Save observation requires a checked-in SitePage")
         if (
             not isinstance(version, str)
             or _page_version_tuple(version)
@@ -1251,6 +1244,8 @@ def record_save_observation(
             != _page_version_tuple(intent_version)[0]
         ):
             raise ValueError("Save observation version did not advance")
+        if observation.get("checked_out") is not False:
+            raise ValueError("Save observation requires a checked-in SitePage")
     discarded = observation.get("discarded")
     if discarded is not None and not isinstance(discarded, bool):
         raise ValueError("Save observation discarded is invalid")

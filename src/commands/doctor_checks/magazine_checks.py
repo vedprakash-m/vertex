@@ -20,10 +20,11 @@ from src.core.magazine import records as lifecycle_records
 from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.receipts import (
     ObservationMode,
+    Receipt,
+    SaveIntent,
     load_metric_observations,
     latest_observation,
     load_receipts,
-    readiness,
 )
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
@@ -803,14 +804,20 @@ def _intent_check(
                     expired.append(label)
             continue
         try:
-            state = readiness(
-                load_receipts(path, include_intents=True),
-                now=now,
-            )
+            journal_rows = load_receipts(path, include_intents=True)
         except (OSError, ValueError, json.JSONDecodeError) as error:
             malformed.append(f"{resolved.issue.edition.edition_id}: {error}")
             continue
-        for intent in state.open_intents:
+        closed = {
+            row.intent_id
+            for row in journal_rows
+            if isinstance(row, Receipt) and row.intent_id is not None
+        }
+        for intent in (
+            row
+            for row in journal_rows
+            if isinstance(row, SaveIntent) and row.intent_id not in closed
+        ):
             label = (
                 f"{resolved.issue.edition.edition_id}/"
                 f"issue_{resolved.issue.plan.issue:03d}/{intent.intent_id}"
