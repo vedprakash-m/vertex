@@ -70,18 +70,12 @@ if (planMatch) {
 }
 const document = mock.createDocument();
 const window = {
-  _spPageContextInfo: {
-    webAbsoluteUrl: mock.capture.page.site,
-    pageListId: mock.capture.page.listId,
-    pageItemId: mock.capture.page.itemId
-  },
   location: {
     origin: new URL(mock.capture.page.site).origin,
     pathname: `/SitePages/${mock.capture.page.fileName}`
   }
 };
 const context = vm.createContext({
-  _spPageContextInfo: window._spPageContextInfo,
   Blob,
   console: {
     log: () => {},

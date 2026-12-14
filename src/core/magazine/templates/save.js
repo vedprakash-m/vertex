@@ -127,19 +127,13 @@ const titleAreaFields = item => {
   if (window.location.origin !== siteUrl.origin) {
     throw new Error("SharePoint target origin differs from the active tab.");
   }
-  const pageContext = window._spPageContextInfo;
-  if (!pageContext) {
-    throw new Error("SharePoint page context is unavailable.");
-  }
   const normalizeGuid = value => String(value || "").replace(/[{}]/g, "").toLowerCase();
+  const pagePath = decodeURIComponent(window.location.pathname);
   if (
-    pageContext.webAbsoluteUrl?.replace(/\/+$/, "").toLowerCase() !== site.toLowerCase() ||
-    normalizeGuid(pageContext.pageListId) !== normalizeGuid(PIN.list_id) ||
-    String(pageContext.pageItemId) !== String(PIN.item_id) ||
-    decodeURIComponent(window.location.pathname.split("/").at(-1)).toLowerCase() !==
-      String(PIN.file_name).toLowerCase()
+    pagePath.split("/").at(-1).toLowerCase() !==
+    String(PIN.file_name).toLowerCase()
   ) {
-    throw new Error("SharePoint tab context differs from the pinned page.");
+    throw new Error("SharePoint file name differs from the pinned page.");
   }
   if (INTENT.operation !== "save" || INTENT.expected_version !== EXPECTED_VERSION) {
     throw new Error("SharePoint save intent differs from the expected operation.");
@@ -171,6 +165,24 @@ const titleAreaFields = item => {
     return response;
   };
   const get = async (url) => (await request(url)).json();
+  const responseValue = (payload, key) => payload?.d?.[key] ?? payload?.[key];
+  const pageItemPath =
+    `${site}/_api/web/GetFileByServerRelativeUrl(` +
+    `'${pagePath.replaceAll("'", "''")}')/ListItemAllFields`;
+  const [web, pageItem, parentList] = await Promise.all([
+    get(`${site}/_api/web?$select=Url,Id`),
+    get(`${pageItemPath}?$select=ID`),
+    get(`${pageItemPath}/ParentList?$select=Id`),
+  ]);
+  if (
+    String(responseValue(web, "Url") || "").replace(/\/+$/, "").toLowerCase() !==
+      site.toLowerCase() ||
+    normalizeGuid(responseValue(parentList, "Id")) !==
+      normalizeGuid(PIN.list_id) ||
+    String(responseValue(pageItem, "ID") ?? "") !== String(PIN.item_id)
+  ) {
+    throw new Error("SharePoint REST context differs from the pinned page.");
+  }
   const compareVersions = (left, right) => {
     const a = String(left || "").split(".").map(Number);
     const b = String(right || "").split(".").map(Number);
