@@ -207,17 +207,18 @@ const titleAreaFields = item => {
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   };
-  const fieldHashes = async (item, sitePage = null) => {
-    const effectiveItem = sitePage?.LayoutWebpartsContent == null
-      ? item
-      : {...item, LayoutWebpartsContent: sitePage.LayoutWebpartsContent};
-    const titleArea = titleAreaFields(effectiveItem);
+  const fieldHashes = async (
+    item,
+    titleArea = titleAreaFields(item),
+    sitePage = null
+  ) => {
+    const effectiveItem = sitePage == null ? item : {...item, ...sitePage};
     const values = {
       title: titleArea.title,
       topic: titleArea.topic,
-      banner: item.BannerImageUrl,
-      description: item.Description,
-      canvas: item.CanvasContent1,
+      banner: effectiveItem.BannerImageUrl,
+      description: effectiveItem.Description,
+      canvas: effectiveItem.CanvasContent1,
       layout: effectiveItem.LayoutWebpartsContent,
     };
     return Object.fromEntries(await Promise.all(
@@ -245,7 +246,8 @@ const titleAreaFields = item => {
         "CheckoutUser/Id,CheckoutUser/Title,File/Name,File/CheckOutType"
       ),
       get(
-        `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser,` +
+        `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser,Title,` +
+        "TopicHeader,BannerImageUrl,Description,CanvasContent1," +
         "LayoutWebpartsContent"
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
@@ -383,6 +385,11 @@ const titleAreaFields = item => {
   }
   failureStep = "save";
   const {LayoutWebpartsContent: _listItemLayout, ...sitePagePayload} = PAYLOAD;
+  const payloadTitleArea = titleAreaFields({
+    LayoutWebpartsContent: _listItemLayout,
+    Title: PAYLOAD.Title,
+  });
+  sitePagePayload.TopicHeader = sitePagePayload.TopicHeader ?? payloadTitleArea.topic;
   await request(`${pageEndpoint}/savepageasdraft`, {
     method: "POST",
     headers: postHeaders,
@@ -399,18 +406,40 @@ const titleAreaFields = item => {
     ))
   );
   const currentVersion = String(after.sitePage.Version);
+  const itemTitleArea = titleAreaFields(after.item);
+  const liveFieldHashes = await fieldHashes(
+    after.item,
+    {
+      title: after.sitePage.Title ?? itemTitleArea.title,
+      topic: after.sitePage.TopicHeader ?? itemTitleArea.topic,
+    },
+    after.sitePage
+  );
+  const expectedFieldHashes = await fieldHashes({
+    ...checkedOut.item,
+    Title: sitePagePayload.Title ?? checkedOut.item.Title,
+    BannerImageUrl: sitePagePayload.BannerImageUrl ?? checkedOut.item.BannerImageUrl,
+    Description: sitePagePayload.Description ?? checkedOut.item.Description,
+    CanvasContent1: sitePagePayload.CanvasContent1 ?? checkedOut.item.CanvasContent1,
+    LayoutWebpartsContent: _listItemLayout,
+  }, {
+    title: sitePagePayload.Title ?? payloadTitleArea.title,
+    topic: sitePagePayload.TopicHeader ?? payloadTitleArea.topic,
+  });
   const outcome = (
     after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
     compareVersions(currentVersion, checkoutVersion) === 0 &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
-    currentVersion.split(".")[0] === checkoutVersion.split(".")[0] &&
-    after.versions.some(row => String(row.VersionLabel) === currentVersion)
+    currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
+    after.versions.some(row => String(row.VersionLabel) === currentVersion) &&
+    after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
+    JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
   )
     ? "match"
     : "no_change";
   if (outcome === "no_change") {
     throw new Error(
-      "SharePoint save reported no change and did not advance the checkout version."
+      "SharePoint save reported no change or did not verify the pinned version and fields."
     );
   }
   const observation = {
@@ -439,7 +468,7 @@ const titleAreaFields = item => {
     checkout_user_id: after.sitePage.IsPageCheckedOutToCurrentUser === true
       ? String(currentUser.Id)
       : null,
-    field_hashes: await fieldHashes(after.item, after.sitePage),
+    field_hashes: liveFieldHashes,
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
     layout_fingerprint: await fingerprint(
       after.sitePage.LayoutWebpartsContent
@@ -459,7 +488,11 @@ const titleAreaFields = item => {
   const item = latestState?.item;
   const latestVersion = latestState?.sitePage?.Version;
   const originalProviderCode = providerCode;
-  if (checkoutEstablished && discardRequest) {
+  if (
+    checkoutEstablished &&
+    discardRequest &&
+    latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
+  ) {
     try {
       const response = await discardRequest();
       discarded = response.ok || response.status === 423;

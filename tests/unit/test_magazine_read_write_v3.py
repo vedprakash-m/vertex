@@ -758,14 +758,20 @@ const lines = [];
 let checkedOut = false;
 let version = "7.0";
 let sitePageVersion = "7.0";
+let title = "Example";
+let banner = undefined;
+let description = "Description";
+let canvas = "[]";
+let topic = "";
 const liveLogin = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const item = () => ({
-  Title: "Example",
-  Description: "Description",
+  Title: title,
+  BannerImageUrl: banner,
+  Description: description,
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
-  CanvasContent1: "[]",
+  CanvasContent1: canvas,
   LayoutWebpartsContent: "{\"sections\":[]}",
   OData__UIVersionString: version,
   CheckoutUser: null,
@@ -797,7 +803,13 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/_api/sitepages/pages(42)?")) {
     return response({
       Version: sitePageVersion,
-      IsPageCheckedOutToCurrentUser: checkedOut
+      IsPageCheckedOutToCurrentUser: checkedOut,
+      Title: title,
+      TopicHeader: topic,
+      BannerImageUrl: banner,
+      Description: description,
+      CanvasContent1: canvas,
+      LayoutWebpartsContent: "{\"sections\":[]}"
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -810,6 +822,12 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
+    const body = JSON.parse(options.body || "{}");
+    title = body.Title;
+    banner = body.BannerImageUrl;
+    description = body.Description;
+    canvas = body.CanvasContent1;
+    topic = body.TopicHeader;
     checkedOut = false;
     return response({});
   }
@@ -872,14 +890,14 @@ setTimeout(() => {
     ("scenario", "expected_step", "expected_discarded"),
     [
         ("checkout-version", "version", True),
-        ("checkout-user", "checkout-user", True),
+        ("checkout-user", "checkout-user", False),
         ("checkout-layout", "layout", True),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", "version", True),
         ("checkout-bumped", None, False),
         ("save-stale", None, False),
         ("save-no-change", "save", True),
-        ("save-version-missing-feed", "save", True),
+        ("save-version-missing-feed", "save", False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
         ("discard-423", "save", True),
@@ -891,8 +909,10 @@ def test_save_script_discards_established_checkout_on_later_failure(
     expected_step: str | None,
     expected_discarded: bool,
 ) -> None:
+    expected_version = "7.0"
     source = _save_source(
         "account-a",
+        expected_version=expected_version,
         include_field_hashes=scenario == "checkout-field-hashes",
     )
     script = r"""
@@ -900,17 +920,23 @@ const vm = require("vm");
 const source = process.argv[1];
 const scenario = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
+const expectedVersion = process.argv[4];
 const writes = [];
 const downloads = [];
 let savePayload = null;
 let checkedOut = false;
 let checkoutFailed = false;
-let version = "7.0";
-let sitePageVersion = "7.0";
+let version = expectedVersion;
+let sitePageVersion = expectedVersion;
 let layout = "{\"sections\":[]}";
+let title = "Example";
+let banner = undefined;
 let description = "Description";
 let savedStateReads = 0;
 let saveRequested = false;
+let canvas = "[]";
+let topic = "";
+let sitePageLayout = layout;
 const response = body => ({
   ok: true,
   status: 200,
@@ -922,11 +948,12 @@ const failure = code => ({
   clone: () => ({json: async () => ({error: {code}})})
 });
 const item = () => ({
-  Title: "Example",
+  Title: title,
+  BannerImageUrl: banner,
   Description: description,
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
-  CanvasContent1: "[]",
+  CanvasContent1: canvas,
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
   CheckoutUser: null,
@@ -963,13 +990,23 @@ const fetch = async (url, options = {}) => {
               saveRequested &&
               savedStateReads === 1
             ? true
-            : checkedOut
+            : checkedOut,
+      Title: title,
+      TopicHeader: topic,
+      BannerImageUrl: banner,
+      Description: description,
+      CanvasContent1: canvas,
+      LayoutWebpartsContent: sitePageLayout
     });
   }
   if (url.endsWith("/checkoutpage")) {
     checkedOut = true;
     if (scenario === "checkout-version") sitePageVersion = "6.9";
-    else if (scenario !== "checkout-equal") sitePageVersion = "7.1";
+    else if (
+      scenario !== "checkout-equal"
+    ) {
+      sitePageVersion = "7.1";
+    }
     if (scenario === "checkout-layout") layout = "{\"sections\":[\"changed\"]}";
     if (scenario === "checkout-field-hashes") description = "Changed";
     return response({});
@@ -986,7 +1023,7 @@ const fetch = async (url, options = {}) => {
     }
     if (scenario === "discard-failure") return failure("discard.failed");
     checkedOut = false;
-    sitePageVersion = "7.0";
+    sitePageVersion = expectedVersion;
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
@@ -1006,6 +1043,12 @@ const fetch = async (url, options = {}) => {
       throw new Error((" unsafe\u0000 alpha\nbeta " + "x".repeat(250)));
     }
     saveRequested = true;
+    title = savePayload.Title;
+    banner = savePayload.BannerImageUrl;
+    description = savePayload.Description;
+    canvas = savePayload.CanvasContent1;
+    topic = savePayload.TopicHeader;
+    sitePageLayout = '{"sections":[]}';
     if (scenario !== "save-no-change") checkedOut = false;
     return response({});
   }
@@ -1048,7 +1091,15 @@ setTimeout(() => {
 }, 1500);
 """
     completed = subprocess.run(
-        ["node", "-e", script, source, scenario, json.dumps(_pin())],
+        [
+            "node",
+            "-e",
+            script,
+            source,
+            scenario,
+            json.dumps(_pin()),
+            expected_version,
+        ],
         check=False,
         capture_output=True,
         text=True,
@@ -1056,7 +1107,7 @@ setTimeout(() => {
 
     assert completed.returncode == 0, completed.stderr
     outcome = json.loads(completed.stdout)
-    if expected_step is None:
+    if not expected_discarded and scenario != "discard-failure":
         assert not any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
     else:
         assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
@@ -1064,7 +1115,11 @@ setTimeout(() => {
     observation = outcome["downloads"][0]
     if expected_step is None:
         assert observation["outcome"] == "saved"
-        assert observation["checkout_version"] in {"7.0", "7.1"}
+        if scenario == "live-checkout-save":
+            assert observation["checkout_version"] == "0.5"
+            assert observation["version"] == "0.6"
+        else:
+            assert observation["checkout_version"] in {"7.0", "7.1"}
     else:
         assert observation["outcome"] == "failed"
         assert observation["step"] == expected_step
@@ -1126,6 +1181,11 @@ const fetch = async (url, options = {}) => {
     return response({
       Version: saved || checkedOut ? "7.1" : "7.0",
       IsPageCheckedOutToCurrentUser: checkedOut,
+      Title: "Example",
+      TopicHeader: "Synthetic topic",
+      BannerImageUrl: "/banner.png",
+      Description: "Description",
+      CanvasContent1: "[]",
       LayoutWebpartsContent: sitePageLayout
     });
   }
@@ -1222,6 +1282,7 @@ def _save_source(
     *,
     include_field_hashes: bool = False,
     pinned_layout: str | None = None,
+    expected_version: str = "7.0",
 ) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
@@ -1243,7 +1304,7 @@ def _save_source(
         "login": "account-a",
         "os_principal": "CONTOSO\\ved",
         "pin_epoch": 1,
-        "expected_version": "7.0",
+        "expected_version": expected_version,
         "expires_at": "2099-12-12T00:00:00Z",
         "layout_fingerprint": layout_fingerprint,
         "payload_fingerprint": payload_fingerprint,
@@ -1264,7 +1325,7 @@ def _save_source(
         }
     replacements = {
         "__VERTEX_PIN__": json.dumps(_pin()),
-        "__VERTEX_EXPECTED_VERSION__": json.dumps("7.0"),
+        "__VERTEX_EXPECTED_VERSION__": json.dumps(expected_version),
         "__VERTEX_RENDER_DIGEST__": json.dumps("a" * 64),
         "__VERTEX_PAYLOAD__": _canonical_json(payload).decode("utf-8"),
         "__VERTEX_INTENT__": json.dumps(intent),
