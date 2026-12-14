@@ -2279,7 +2279,25 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
 ) -> None:
     _handler_config(monkeypatch)
     programs_root, issue_root = _handler_root(tmp_path)
-    _write_jsonl(issue_root / "receipts.jsonl", [_pending_attempt()])
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _pending_attempt(
+                draft_path=str(issue_root / "send" / "issue_001.eml"),
+                draft_sha256=SHA,
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "verify_send_draft",
+        lambda _draft: None,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "_verify_send_draft_inputs",
+        lambda *_args, **_kwargs: None,
+    )
 
     result = magazine_lifecycle.send_command(
         "acme",
@@ -2297,6 +2315,79 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ][-1]["status"] == "sent"
+
+
+def test_send_handler_refuses_unbound_pending_attempt_as_sent_without_eml(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_jsonl(issue_root / "receipts.jsonl", [_pending_attempt()])
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "write_send_draft",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("recovery must not generate an EML")
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "verify_send_draft",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("recovery must not consume an unbound EML")
+        ),
+    )
+    prompt = iter(("sent",))
+
+    with pytest.raises(click.ClickException, match="TERMINAL REQUIRED"):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: False,
+            prompt=lambda _question: next(prompt),
+            now=lambda: NOW,
+        )
+    with pytest.raises(
+        ValueError,
+        match="bound verified draft.*rerun send",
+    ):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: next(prompt),
+            now=lambda: NOW,
+        )
+
+    assert not (issue_root / "send" / "issue_001.eml").exists()
+    assert [
+        row["status"]
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ] == ["pending"]
+
+    result = magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=lambda _question: "failed",
+        now=lambda: NOW,
+    )
+
+    assert result["status"] == "failed"
+    assert [
+        row["status"]
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ] == ["pending", "failed"]
+    assert not (issue_root / "send" / "issue_001.eml").exists()
 
 
 @pytest.mark.parametrize("damage", ("missing", "corrupt"))
@@ -2697,7 +2788,7 @@ def test_every_state_changing_handler_evaluates_lifecycle(
         "acme", "wins", 1,
         programs_root=programs_root,
         is_tty=lambda: True,
-        prompt=lambda _question: "sent",
+        prompt=lambda _question: "failed",
         now=lambda: NOW,
     )
     _write_release(issue_root)

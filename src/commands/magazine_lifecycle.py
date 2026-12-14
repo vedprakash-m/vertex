@@ -649,7 +649,20 @@ def send_command(
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
                 )
-            if pending_draft is not None:
+            current_draft = _recorded_send_draft(current_pending)
+            if outcome == "sent" and current_draft is None:
+                raise ValueError(
+                    "SEND NOT READY: pending send has no bound verified "
+                    "draft; record failed if no send occurred, then rerun send"
+                )
+            if outcome == "sent":
+                assert current_draft is not None
+                _verify_send_draft_inputs(
+                    current_draft,
+                    current,
+                    load_edition(program_root, edition),
+                )
+            elif pending_draft is not None:
                 _verify_send_draft_inputs(
                     pending_draft,
                     current,
