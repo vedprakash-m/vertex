@@ -1023,7 +1023,7 @@ def _seed_sent_issue(
         "observed_at": "2026-12-12T12:02:00Z",
         "outcome": "saved",
         "checkout_version": "1.1",
-        "version": "1.2",
+        "version": "1.1",
         "checked_out": False,
         "version_changed": True,
         "render_digest": render_digest,
@@ -1520,6 +1520,7 @@ def _materialize_read_summary(output: str, *, cwd: Path) -> None:
             "published_at": "2026-12-12T12:06:00Z",
             "promoted_state": 0,
             "moderation": "approved",
+            "checked_out": False,
             "checkout_user_id": None,
             "signed_in": {
                 "id": "operator",
@@ -1930,7 +1931,7 @@ def _simulate_save_script_handoff(
     if Path(expected_download).name != expected_download:
         raise AssertionError("save handoff download name is unsafe")
     checkout_version = _next_page_version(expected_version)
-    version = _next_page_version(checkout_version)
+    version = checkout_version
     issued_at_raw = str(intent.get("issued_at") or intent.get("created_at") or "")
     observed_at = datetime.now(timezone.utc)
     if issued_at_raw:
@@ -1958,7 +1959,7 @@ def _simulate_save_script_handoff(
             "published_at": None,
             "approved": True,
         },
-        "checkout_user_id": str(intent.get("pinned_user_id", "")),
+        "checkout_user_id": None,
         "field_hashes": field_hashes,
         "payload_fingerprint": intent.get("payload_fingerprint"),
         "layout_fingerprint": field_hashes["layout"],
