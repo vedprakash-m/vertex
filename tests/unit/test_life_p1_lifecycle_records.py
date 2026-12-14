@@ -1165,9 +1165,9 @@ def test_evaluate_closes_intent_only_when_matching_draft_is_recorded() -> None:
     assert not any("open save intent" in blocker for blocker in result.blockers)
 
 
-def test_evaluate_keeps_intent_open_after_failed_draft_observation() -> None:
-    records = IssueRecords(
-        issue=1,
+def test_evaluate_closes_intent_after_failed_draft_observation() -> None:
+    records = replace(
+        _replied_records(),
         receipts=(
             _observation("pin"),
             _intent(),
@@ -1175,10 +1175,11 @@ def test_evaluate_keeps_intent_open_after_failed_draft_observation() -> None:
         ),
     )
 
-    result = evaluate(records, (), _config(), NOW)
+    result = evaluate(records, (_item(),), _config(), NOW)
 
-    assert result.position["release"] == "save_issued"
-    assert any("save intent is open" in blocker for blocker in result.blockers)
+    # C35: the failed save observation closes the bound intent.
+    assert result.position["release"] == "draft_failed"
+    assert not any("save intent is open" in blocker for blocker in result.blockers)
     assert result.next is not None
     assert result.next.kind == "handoff"
     assert result.next.handoff is not None
@@ -1463,7 +1464,7 @@ def test_evaluate_reports_unclassified_pin_refusal_and_naive_publish() -> None:
     ("outcome", "position", "prefix"),
     (
         ("mismatch", "draft_failed", "RELEASE NOT READY:"),
-        ("failed", "save_issued", "RELEASE NOT READY:"),
+        ("failed", "draft_failed", "RELEASE NOT READY:"),
     ),
 )
 def test_evaluate_refuses_failed_draft_record(
