@@ -569,7 +569,11 @@ def test_save_download_reconciliation_closes_only_complete_results(
 
 @pytest.mark.parametrize(
     ("intent_version", "checkout_version", "final_version"),
-    [("7.0", "7.0", "7.2"), ("0.3", "0.4", "0.5")],
+    [
+        ("7.0", "7.0", "7.2"),
+        ("7.0", "7.1", "7.1"),
+        ("0.3", "0.4", "0.5"),
+    ],
 )
 def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     tmp_path: Path,

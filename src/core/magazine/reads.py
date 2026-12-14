@@ -1235,9 +1235,9 @@ def record_save_observation(
             raise ValueError("Save observation reports no version change")
         if (
             not isinstance(version, str)
-            or _page_version_tuple(version) <= _page_version_tuple(checkout_version)
+            or _page_version_tuple(version) <= _page_version_tuple(intent_version)
             or _page_version_tuple(version)[0]
-            != _page_version_tuple(checkout_version)[0]
+            != _page_version_tuple(intent_version)[0]
         ):
             raise ValueError("Save observation version did not advance")
     discarded = observation.get("discarded")

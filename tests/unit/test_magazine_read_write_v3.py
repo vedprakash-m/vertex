@@ -219,12 +219,60 @@ process.stdout.write(JSON.stringify(summary));
             b"Synthetic topic"
         ).hexdigest()
     else:
+        all_time = json.loads(
+            (FIXTURE_ROOT / "sharepoint" / "analytics-all-time.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert all_time["access"] == {
+            "actionCount": 47,
+            "actorCount": 2,
+        }
+        assert all_time["incompleteData"] is False
+
+        interval = json.loads(
+            (FIXTURE_ROOT / "sharepoint" / "analytics-interval.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert [row["aggregationInterval"] for row in interval["value"]] == ["day", "day"]
+        assert interval["value"][0]["startDateTime"] == "2026-01-02T00:00:00Z"
+        assert interval["value"][0]["access"] == {
+            "actionCount": 5,
+            "actorCount": 1,
+            "timeSpentInSeconds": 120,
+        }
+        assert interval["value"][1]["incompleteData"]["resultsPending"] is True
+
+        window = json.loads(
+            (FIXTURE_ROOT / "sharepoint" / "analytics-window.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert window["value"][0]["aggregationInterval"] == "week"
+        assert window["value"][0]["startDateTime"] == "2026-01-02T00:00:00Z"
+        assert window["value"][0]["access"]["actionCount"] == 13
+        assert window["value"][0]["access"]["actorCount"] == 2
+
         assert summary_payload["lifetime"] == {
         "views": 47,
         "unique_viewers": 2,
         "complete": True,
         }
-        assert summary_payload["daily"][1]["complete"] is False
+        assert summary_payload["daily"] == [
+            {
+                "date": "2026-01-02",
+                "views": 5,
+                "unique_viewers": 1,
+                "complete": True,
+            },
+            {
+                "date": "2026-01-03",
+                "views": 8,
+                "unique_viewers": 2,
+                "complete": False,
+            },
+        ]
         assert summary_payload["window_aggregates"]["7"] == {
             "views": 13,
             "unique_viewers": 2,
@@ -710,14 +758,20 @@ const lines = [];
 let checkedOut = false;
 let version = "7.0";
 let sitePageVersion = "7.0";
+let title = "Example";
+let banner = undefined;
+let description = "Description";
+let canvas = "[]";
+let topic = "";
 const liveLogin = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const item = () => ({
-  Title: "Example",
-  Description: "Description",
+  Title: title,
+  BannerImageUrl: banner,
+  Description: description,
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
-  CanvasContent1: "[]",
+  CanvasContent1: canvas,
   LayoutWebpartsContent: "{\"sections\":[]}",
   OData__UIVersionString: version,
   CheckoutUser: null,
@@ -749,7 +803,12 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/_api/sitepages/pages(42)?")) {
     return response({
       Version: sitePageVersion,
-      IsPageCheckedOutToCurrentUser: checkedOut
+      IsPageCheckedOutToCurrentUser: checkedOut,
+      Title: title,
+      TopicHeader: topic,
+      BannerImageUrl: banner,
+      Description: description,
+      CanvasContent1: canvas
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -762,7 +821,14 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
+    const body = JSON.parse(options.body || "{}");
+    title = body.Title;
+    banner = body.BannerImageUrl;
+    description = body.Description;
+    canvas = body.CanvasContent1;
+    topic = body.TopicHeader;
     sitePageVersion = "7.2";
+    checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
@@ -824,13 +890,14 @@ setTimeout(() => {
     ("scenario", "expected_step", "expected_discarded"),
     [
         ("checkout-version", "version", True),
-        ("checkout-user", "checkout-user", True),
+        ("checkout-user", "checkout-user", False),
         ("checkout-layout", "layout", True),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", None, False),
+        ("live-checkout-save", None, False),
         ("checkout-bumped", None, False),
-        ("save-no-change", "save", True),
-        ("save-version-missing-feed", "save", True),
+        ("save-no-change", "save", False),
+        ("save-version-missing-feed", "save", False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
         ("discard-failure", "save", False),
@@ -841,8 +908,10 @@ def test_save_script_discards_established_checkout_on_later_failure(
     expected_step: str | None,
     expected_discarded: bool,
 ) -> None:
+    expected_version = "0.5" if scenario == "live-checkout-save" else "7.0"
     source = _save_source(
         "account-a",
+        expected_version=expected_version,
         include_field_hashes=scenario == "checkout-field-hashes",
     )
     script = r"""
@@ -850,15 +919,20 @@ const vm = require("vm");
 const source = process.argv[1];
 const scenario = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
+const expectedVersion = process.argv[4];
 const writes = [];
 const downloads = [];
 let savePayload = null;
 let checkedOut = false;
 let checkoutFailed = false;
-let version = "7.0";
-let sitePageVersion = "7.0";
+let version = expectedVersion;
+let sitePageVersion = expectedVersion;
 let layout = "{\"sections\":[]}";
+let title = "Example";
+let banner = undefined;
 let description = "Description";
+let canvas = "[]";
+let topic = "";
 const response = body => ({
   ok: true,
   status: 200,
@@ -870,11 +944,12 @@ const failure = code => ({
   clone: () => ({json: async () => ({error: {code}})})
 });
 const item = () => ({
-  Title: "Example",
+  Title: title,
+  BannerImageUrl: banner,
   Description: description,
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
-  CanvasContent1: "[]",
+  CanvasContent1: canvas,
   LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
   CheckoutUser: null,
@@ -904,13 +979,24 @@ const fetch = async (url, options = {}) => {
     return response({
       Version: sitePageVersion,
       IsPageCheckedOutToCurrentUser:
-        scenario === "checkout-user" && checkedOut ? false : checkedOut
+        scenario === "checkout-user" && checkedOut ? false : checkedOut,
+      Title: title,
+      TopicHeader: topic,
+      BannerImageUrl: banner,
+      Description: description,
+      CanvasContent1: canvas
     });
   }
   if (url.endsWith("/checkoutpage")) {
     checkedOut = true;
     if (scenario === "checkout-version") sitePageVersion = "6.9";
-    else if (scenario !== "checkout-equal") sitePageVersion = "7.1";
+    else if (
+      scenario !== "checkout-equal" &&
+      scenario !== "live-checkout-save" &&
+      scenario !== "save-no-change"
+    ) {
+      sitePageVersion = "7.1";
+    }
     if (scenario === "checkout-layout") layout = "{\"sections\":[\"changed\"]}";
     if (scenario === "checkout-field-hashes") description = "Changed";
     return response({});
@@ -918,7 +1004,7 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/discardpage")) {
     if (scenario === "discard-failure") return failure("discard.failed");
     checkedOut = false;
-    sitePageVersion = "7.0";
+    sitePageVersion = expectedVersion;
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
@@ -933,7 +1019,15 @@ const fetch = async (url, options = {}) => {
     if (scenario === "message-sanitize") {
       throw new Error((" unsafe\u0000 alpha\nbeta " + "x".repeat(250)));
     }
-    if (scenario !== "save-no-change") sitePageVersion = "7.2";
+    title = savePayload.Title;
+    banner = savePayload.BannerImageUrl;
+    description = savePayload.Description;
+    canvas = savePayload.CanvasContent1;
+    topic = savePayload.TopicHeader;
+    if (scenario !== "save-no-change") {
+      sitePageVersion = scenario === "live-checkout-save" ? "0.6" : "7.2";
+    }
+    checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
@@ -974,7 +1068,15 @@ setTimeout(() => {
 }, 300);
 """
     completed = subprocess.run(
-        ["node", "-e", script, source, scenario, json.dumps(_pin())],
+        [
+            "node",
+            "-e",
+            script,
+            source,
+            scenario,
+            json.dumps(_pin()),
+            expected_version,
+        ],
         check=False,
         capture_output=True,
         text=True,
@@ -982,7 +1084,7 @@ setTimeout(() => {
 
     assert completed.returncode == 0, completed.stderr
     outcome = json.loads(completed.stdout)
-    if expected_step is None:
+    if not expected_discarded and scenario != "discard-failure":
         assert not any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
     else:
         assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
@@ -990,7 +1092,11 @@ setTimeout(() => {
     observation = outcome["downloads"][0]
     if expected_step is None:
         assert observation["outcome"] == "saved"
-        assert observation["checkout_version"] in {"7.0", "7.1"}
+        if scenario == "live-checkout-save":
+            assert observation["checkout_version"] == "0.5"
+            assert observation["version"] == "0.6"
+        else:
+            assert observation["checkout_version"] in {"7.0", "7.1"}
     else:
         assert observation["outcome"] == "failed"
         assert observation["step"] == expected_step
@@ -1024,7 +1130,12 @@ def _pin() -> dict[str, str]:
     }
 
 
-def _save_source(live_login: str, *, include_field_hashes: bool = False) -> str:
+def _save_source(
+    live_login: str,
+    *,
+    expected_version: str = "7.0",
+    include_field_hashes: bool = False,
+) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
     payload = {
@@ -1045,7 +1156,7 @@ def _save_source(live_login: str, *, include_field_hashes: bool = False) -> str:
         "login": "account-a",
         "os_principal": "CONTOSO\\ved",
         "pin_epoch": 1,
-        "expected_version": "7.0",
+        "expected_version": expected_version,
         "expires_at": "2099-12-12T00:00:00Z",
         "layout_fingerprint": layout_fingerprint,
         "payload_fingerprint": payload_fingerprint,
@@ -1066,7 +1177,7 @@ def _save_source(live_login: str, *, include_field_hashes: bool = False) -> str:
         }
     replacements = {
         "__VERTEX_PIN__": json.dumps(_pin()),
-        "__VERTEX_EXPECTED_VERSION__": json.dumps("7.0"),
+        "__VERTEX_EXPECTED_VERSION__": json.dumps(expected_version),
         "__VERTEX_RENDER_DIGEST__": json.dumps("a" * 64),
         "__VERTEX_PAYLOAD__": _canonical_json(payload).decode("utf-8"),
         "__VERTEX_INTENT__": json.dumps(intent),
