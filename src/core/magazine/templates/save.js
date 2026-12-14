@@ -123,8 +123,8 @@ const titleAreaFields = item => {
 
 (async () => {
   const site = PIN.site.replace(/\/+$/, "");
-  const siteUrl = new URL(site);
-  if (window.location.origin !== siteUrl.origin) {
+  const siteOrigin = String(site).match(/^(https?:\/\/[^/?#]+)/i)?.[1];
+  if (!siteOrigin || window.location.origin.toLowerCase() !== siteOrigin.toLowerCase()) {
     throw new Error("SharePoint target origin differs from the active tab.");
   }
   const normalizeGuid = value => String(value || "").replace(/[{}]/g, "").toLowerCase();

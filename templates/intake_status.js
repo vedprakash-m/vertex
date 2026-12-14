@@ -22,9 +22,11 @@ function normalizedGuid(value) {
 }
 
 async function assertPreWriteGuards(plan, fetchImpl = globalThis.fetch) {
-  const expectedOrigin = new URL(plan.site).origin;
+  const expectedOrigin = String(plan.site)
+    .match(/^(https?:\/\/[^/?#]+)/i)?.[1];
   if (typeof window === "undefined"
-      || window.location.origin !== expectedOrigin) {
+      || !expectedOrigin
+      || window.location.origin.toLowerCase() !== expectedOrigin.toLowerCase()) {
     throw new Error("VERTEX RESULT: FAILED ORIGIN_MISMATCH");
   }
   if (Date.now() >= Date.parse(plan.expires_at)) {
