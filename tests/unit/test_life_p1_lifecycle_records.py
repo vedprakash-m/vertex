@@ -292,6 +292,13 @@ def test_load_issue_reads_schema_v3_qa_records_only_from_receipts(
         (
             "receipts.jsonl",
             {
+                **_draft(),
+                "checked_out": True,
+            },
+        ),
+        (
+            "receipts.jsonl",
+            {
                 "schema_version": "3.0",
                 "record_type": "ved_minutes",
                 "step": "send",
