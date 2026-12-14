@@ -1493,6 +1493,20 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     assert changed["reasons"] == ["field hashes changed"]
 
 
+def test_page_read_record_rejects_checked_out_sitepage() -> None:
+    plan = replace(_plan(), purpose="publish")
+    summary = load_read_summary(plan, _summary(plan))
+    checked_out = replace(
+        summary,
+        fields={**summary.fields, "checked_out": True},
+    )
+
+    record = reads._page_read_record(plan, checked_out, {}, ())
+
+    assert record["result"] == "mismatch"
+    assert "page is checked out" in record["reasons"]
+
+
 def test_read_record_ignores_list_checkout_columns_for_page_state(
     tmp_path: Path,
 ) -> None:
