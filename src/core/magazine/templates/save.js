@@ -391,7 +391,8 @@ const titleAreaFields = item => {
 
   const after = assertIdentity(
     await pollState(state => (
-      compareVersions(state.sitePage.Version, checkoutVersion) > 0 &&
+      state.sitePage.IsPageCheckedOutToCurrentUser !== true &&
+      compareVersions(state.sitePage.Version, checkoutVersion) === 0 &&
       state.versions.some(
         row => String(row.VersionLabel) === String(state.sitePage.Version)
       )
@@ -399,7 +400,8 @@ const titleAreaFields = item => {
   );
   const currentVersion = String(after.sitePage.Version);
   const outcome = (
-    compareVersions(currentVersion, checkoutVersion) > 0 &&
+    after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
+    compareVersions(currentVersion, checkoutVersion) === 0 &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
     currentVersion.split(".")[0] === checkoutVersion.split(".")[0] &&
     after.versions.some(row => String(row.VersionLabel) === currentVersion)

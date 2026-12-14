@@ -810,7 +810,7 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
-    sitePageVersion = "7.2";
+    checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
@@ -910,6 +910,7 @@ let sitePageVersion = "7.0";
 let layout = "{\"sections\":[]}";
 let description = "Description";
 let savedStateReads = 0;
+let saveRequested = false;
 const response = body => ({
   ok: true,
   status: 200,
@@ -952,16 +953,17 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
-    if (sitePageVersion === "7.2") savedStateReads += 1;
+    if (saveRequested) savedStateReads += 1;
     return response({
-      Version:
-        scenario === "save-stale" &&
-        sitePageVersion === "7.2" &&
-        savedStateReads === 1
-          ? "7.1"
-          : sitePageVersion,
+      Version: sitePageVersion,
       IsPageCheckedOutToCurrentUser:
-        scenario === "checkout-user" && checkedOut ? false : checkedOut
+        scenario === "checkout-user" && checkedOut
+          ? false
+          : scenario === "save-stale" &&
+              saveRequested &&
+              savedStateReads === 1
+            ? true
+            : checkedOut
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -1003,12 +1005,13 @@ const fetch = async (url, options = {}) => {
     if (scenario === "message-sanitize") {
       throw new Error((" unsafe\u0000 alpha\nbeta " + "x".repeat(250)));
     }
-    if (scenario !== "save-no-change") sitePageVersion = "7.2";
+    saveRequested = true;
+    if (scenario !== "save-no-change") checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
-    if (scenario === "save-version-missing-feed" && sitePageVersion === "7.2") {
-      return response({value: [{VersionLabel: "7.1", Created: "2026-12-12T00:00:00Z"}]});
+    if (scenario === "save-version-missing-feed" && saveRequested) {
+      return response({value: []});
     }
     return response({value: [{VersionLabel: sitePageVersion, Created: "2026-12-12T00:00:00Z"}]});
   }
@@ -1121,7 +1124,7 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
     return response({
-      Version: saved ? "7.2" : checkedOut ? "7.1" : "7.0",
+      Version: saved || checkedOut ? "7.1" : "7.0",
       IsPageCheckedOutToCurrentUser: checkedOut,
       LayoutWebpartsContent: sitePageLayout
     });
@@ -1132,11 +1135,12 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/savepageasdraft")) {
     saved = true;
+    checkedOut = false;
     return response({});
   }
   if (url.includes("/versions?")) {
     return response({value: [{
-      VersionLabel: saved ? "7.2" : checkedOut ? "7.1" : "7.0",
+      VersionLabel: saved || checkedOut ? "7.1" : "7.0",
       Created: "2026-12-12T00:00:00Z"
     }]});
   }
