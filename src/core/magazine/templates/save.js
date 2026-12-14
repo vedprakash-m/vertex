@@ -365,7 +365,9 @@ const titleAreaFields = item => {
     ? "match"
     : "no_change";
   if (outcome === "no_change") {
-    throw new Error("SharePoint save did not advance the checkout version.");
+    throw new Error(
+      "SharePoint save reported no change and did not advance the checkout version."
+    );
   }
   const observation = {
     schema_version: "3.0",
