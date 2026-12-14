@@ -672,7 +672,7 @@ def test_save_download_refuses_mismatched_binding(
     [
         ("not-a-version", True),
         ("6.9", True),
-        ("7.1", True),
+        ("7.0", True),
         ("7.2", False),
     ],
 )
