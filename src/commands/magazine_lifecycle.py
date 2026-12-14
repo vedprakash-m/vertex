@@ -631,8 +631,6 @@ def send_command(
             pending,
             issue_root=receipts_path.parent,
         )
-        if pending_draft is not None:
-            verify_send_draft(pending_draft)
         outcome = str(
             prompt("Resolve interrupted send: sent or failed")
         ).strip()
@@ -670,9 +668,9 @@ def send_command(
                     current,
                     load_edition(program_root, edition),
                 )
-            elif pending_draft is not None:
-                _verify_send_draft_inputs(
-                    pending_draft,
+            else:
+                _verify_send_attempt_inputs(
+                    current_pending,
                     current,
                     load_edition(program_root, edition),
                 )
@@ -806,8 +804,8 @@ def send_command(
                 "SEND NOT READY: resolve the pending send attempt "
                 "before starting another send"
             )
-        _verify_send_draft_inputs(
-            draft, current_records, load_edition(program_root, edition)
+        _verify_send_attempt_inputs(
+            attempt, current_records, load_edition(program_root, edition)
         )
         current_latest = _latest_release(current_records.releases)
         current_publish = _latest_publish(
@@ -835,9 +833,6 @@ def send_command(
     )
     try:
         current = lifecycle_records.load_issue(program_root, edition, issue)
-        _verify_send_draft_inputs(
-            draft, current, load_edition(program_root, edition)
-        )
         current_pending = _pending_send(current.receipts)
         if (
             current_pending is None
@@ -845,11 +840,18 @@ def send_command(
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
         if outcome == "sent":
+            _verify_send_draft_inputs(
+                draft, current, load_edition(program_root, edition)
+            )
             _prepare_sent_intake_status(
                 program_root,
                 edition,
                 issue,
                 current.plan,
+            )
+        else:
+            _verify_send_attempt_inputs(
+                attempt, current, load_edition(program_root, edition)
             )
         lifecycle_records.resolve_send_attempt(
             receipts_path,
@@ -912,7 +914,55 @@ def _verify_send_draft_inputs(
     config: EditionConfig,
 ) -> None:
     verify_send_draft(draft)
+    _verify_send_release_audience(
+        records,
+        config,
+        distribution=draft.recipient,
+    )
+
+
+def _verify_send_attempt_inputs(
+    attempt: Mapping[str, object],
+    records: lifecycle_records.LoadedIssueRecords,
+    config: EditionConfig,
+) -> None:
     latest = _latest_release(records.releases)
+    if latest is None:
+        return
+    arev = _positive_int(latest.get("arev"))
+    attempt_arev = attempt.get("arev")
+    if isinstance(attempt_arev, int) and attempt_arev != arev:
+        raise ValueError("INPUTS CHANGED: release revision changed during send")
+    binding = latest.get("binding")
+    if isinstance(binding, Mapping):
+        pin_epoch = _positive_int(binding.get("pin_epoch"))
+        observation_id = attempt.get("observation_id")
+        publish = _latest_publish(records.receipts, pin_epoch)
+        if (
+            isinstance(observation_id, str)
+            and publish is not None
+            and publish.get("read_id") != observation_id
+        ):
+            raise ValueError("INPUTS CHANGED: publish check changed during send")
+    distribution = attempt.get("distribution")
+    if not isinstance(distribution, str):
+        raise ValueError("SEND NOT READY: pending draft recipient is invalid")
+    _verify_send_release_audience(
+        records,
+        config,
+        distribution=distribution,
+    )
+
+
+def _verify_send_release_audience(
+    records: lifecycle_records.LoadedIssueRecords,
+    config: EditionConfig,
+    *,
+    distribution: str,
+) -> None:
+    latest = _latest_release(records.releases)
+    if latest is None:
+        return
     binding = latest.get("binding") if isinstance(latest, Mapping) else None
     audience_id = (
         binding.get("audience_id")
@@ -923,7 +973,7 @@ def _verify_send_draft_inputs(
         (row for row in config.audiences if row.id == audience_id),
         None,
     )
-    if audience is None or audience.distribution_list != draft.recipient:
+    if audience is None or audience.distribution_list != distribution:
         raise ValueError("INPUTS CHANGED: release audience changed during send")
 
 

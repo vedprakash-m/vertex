@@ -2618,6 +2618,136 @@ def test_interrupted_send_is_resolved_on_restart(
     assert message["X-Unsent"] == "1"
 
 
+@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+def test_interrupted_failed_send_closes_after_eml_damage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    draft = magazine_lifecycle.write_send_draft(
+        issue_root,
+        archive,
+        edition_title="wins",
+        issue=1,
+        recipient="readers@example.test",
+        generated_at=NOW,
+    )
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+            _pending_attempt(
+                attempt_id="interrupted-damaged",
+                draft_path="send/issue_001.eml",
+                draft_sha256=draft.digest,
+            ),
+        ],
+    )
+    if damage == "missing":
+        draft.path.unlink()
+    else:
+        draft.path.write_bytes(b"damaged eml")
+
+    result = magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=lambda _question: "failed",
+        now=lambda: NOW,
+    )
+
+    assert result["status"] == "failed"
+    rows = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert [row["status"] for row in rows] == ["pending", "failed"]
+
+
+@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+def test_fresh_failed_send_closes_after_eml_damage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    answers = iter(("1", "yes", "yes"))
+    draft_path = issue_root / "send" / "issue_001.eml"
+
+    def fresh_prompt(question: str) -> str:
+        if question.startswith("Send outcome:"):
+            if damage == "missing":
+                draft_path.unlink()
+            else:
+                draft_path.write_bytes(b"damaged eml")
+            return "failed"
+        return next(answers)
+
+    result = magazine_lifecycle.send_command(
+        "acme",
+        "wins",
+        1,
+        programs_root=programs_root,
+        is_tty=lambda: True,
+        prompt=fresh_prompt,
+        now=lambda: NOW,
+    )
+
+    assert result["status"] == "failed"
+    rows = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert [row["status"] for row in rows] == ["pending", "failed"]
+
+
 def test_send_handler_rechecks_pending_attempt_after_lease(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
