@@ -573,7 +573,6 @@ def send_flow(
     )
     try:
         _require_unchanged(snapshots)
-        verify_send_draft(draft)
         current_release = _latest_release(program_root, edition_id, issue)
         if (
             current_release is None
@@ -584,6 +583,8 @@ def send_flow(
         current_publish = latest_receipt(load_receipts(receipts_path), "publish")
         if current_publish != publish:
             raise ValueError("Publish check changed during the send flow.")
+        if outcome == "sent":
+            verify_send_draft(draft)
         receipt = record_sent(
             receipts_path,
             outcome,
