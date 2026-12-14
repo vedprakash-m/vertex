@@ -20,6 +20,12 @@ export class SharePointMock {
     };
     this.downloads = [];
     this.expectedLogin = null;
+    this.pageState = {
+      version: this.fixture("page-item-read.json")?.OData__UIVersionString || "1.0",
+      checkedOut: false,
+      fields: {}
+    };
+    this.preCheckoutVersion = null;
     this.itemFields = new Map();
     this.anchor = {
       click: () => this.downloads.push({name: this.anchor.download}),
@@ -57,6 +63,30 @@ export class SharePointMock {
     );
   }
 
+  advancePageVersion() {
+    const [major, minor = 0] = String(this.pageState.version)
+      .split(".")
+      .map(value => Number.parseInt(value, 10));
+    this.pageState.version = `${major}.${minor + 1}`;
+    this.capture.page.version = this.pageState.version;
+  }
+
+  sitePageBody() {
+    const fixture = this.fixture("page-item-read.json") || {};
+    const fields = this.pageState.fields;
+    return {
+      Version: this.pageState.version,
+      IsPageCheckedOutToCurrentUser: this.pageState.checkedOut,
+      Title: fields.Title ?? fixture.Title ?? "Provisional newsletter",
+      TopicHeader: fields.TopicHeader ?? fixture.TopicHeader ?? "",
+      BannerImageUrl: fields.BannerImageUrl ?? fixture.BannerImageUrl,
+      Description: fields.Description ?? fixture.Description,
+      CanvasContent1: fields.CanvasContent1 ?? fixture.CanvasContent1,
+      LayoutWebpartsContent:
+        fields.LayoutWebpartsContent ?? fixture.LayoutWebpartsContent
+    };
+  }
+
   async goto(url) {
     this.requests.push({ method: "GET", url });
     this.body = this.bodyFor(url);
@@ -79,7 +109,7 @@ export class SharePointMock {
       target.includes("GetFileByServerRelativeUrl") &&
       target.includes("$select=CheckOutType")
     ) {
-      return {CheckOutType: 2};
+      return {CheckOutType: this.pageState.checkedOut ? 0 : 2};
     }
     if (target.includes("GetFileByServerRelativeUrl")) {
       return this.fixture("pin-by-url.json") || {ID: 7};
@@ -91,10 +121,7 @@ export class SharePointMock {
       return this.currentUser();
     }
     if (target.includes("/_api/sitepages/pages(")) {
-      return {
-        Version: this.fixture("page-item-read.json")?.OData__UIVersionString || "1.0",
-        IsPageCheckedOutToCurrentUser: false
-      };
+      return this.sitePageBody();
     }
     if (target.includes("/graph/next-page-1")) {
       const page = this.fixture("intake-index.json") || {value: []};
@@ -142,7 +169,7 @@ export class SharePointMock {
       path.includes("GetFileByServerRelativeUrl") &&
       path.includes("$select=CheckOutType")
     ) {
-      body = {CheckOutType: 2};
+      body = {CheckOutType: this.pageState.checkedOut ? 0 : 2};
     } else if (
       path.includes("GetFileByServerRelativeUrl") &&
       path.includes("/ParentList?")
@@ -191,7 +218,20 @@ export class SharePointMock {
       "LayoutWebpartsContent"
     ]);
     const saveWrite = method === "POST" && path.includes("/savepageasdraft");
-    if (saveWrite) {
+    const checkoutWrite = method === "POST" && path.includes("/checkoutpage");
+    const discardWrite = method === "POST" && path.includes("/discardpage");
+    if (checkoutWrite) {
+      this.preCheckoutVersion = this.pageState.version;
+      this.advancePageVersion();
+      this.pageState.checkedOut = true;
+      body = {};
+    } else if (discardWrite) {
+      if (this.preCheckoutVersion !== null) {
+        this.pageState.version = this.preCheckoutVersion;
+      }
+      this.pageState.checkedOut = false;
+      body = {};
+    } else if (saveWrite) {
       const fields = JSON.parse(options.body || "{}");
       const unknown = Object.keys(fields).filter(name => !saveFields.has(name));
       if (unknown.length) {
@@ -210,7 +250,12 @@ export class SharePointMock {
       }
 
       this.itemFields.set("saved", fields);
+      this.pageState.fields = {...this.pageState.fields, ...fields};
+      this.advancePageVersion();
+      this.pageState.checkedOut = false;
       body = fields;
+    } else if (path.includes("/_api/sitepages/pages(")) {
+      body = this.sitePageBody();
     } else if (path.includes("/versions?")) {
       body = this.fixture("page-versions.json") || { value: [] };
     } else if (path.includes("/analytics/allTime")) {

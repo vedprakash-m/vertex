@@ -519,10 +519,10 @@
         sitePage.Version
       ),
       checked_out:
-        sitePage.IsPageCheckedOutToCurrentUser == null
-          || fileState.CheckOutType == null
+        typeof sitePage.IsPageCheckedOutToCurrentUser !== "boolean"
+          || typeof fileState.CheckOutType !== "number"
           ? null
-          : sitePage.IsPageCheckedOutToCurrentUser === true ||
+          : sitePage.IsPageCheckedOutToCurrentUser ||
             fileState.CheckOutType !== 2,
       versions,
       latest_published_version:

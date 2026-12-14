@@ -604,6 +604,7 @@ def _page_read_record(
         **base,
         "page": dict(page),
         "version": summary.fields.get("version"),
+        "checked_out": summary.fields.get("checked_out"),
         "field_hashes": dict(hashes),
         "layout_fingerprint": str(hashes["layout"]),
         "signed_in": dict(signed_in),
@@ -625,7 +626,7 @@ def _page_read_record(
             reasons.append("field hashes changed")
     if summary.purpose == "publish":
         version = summary.fields.get("version")
-        if version is None or not str(version).endswith(".0"):
+        if not _is_published_major_version(version):
             record["result"] = "mismatch"
             prior_reasons = record["reasons"]
             reasons = list(prior_reasons) if isinstance(prior_reasons, list) else []
@@ -764,6 +765,16 @@ def _valid_metric(row: Mapping[str, object]) -> bool:
 
 def _next_major_version(version: str) -> str:
     return f"{_page_version_tuple(version)[0] + 1}.0"
+
+
+def _is_published_major_version(version: object) -> bool:
+    if not isinstance(version, str):
+        return False
+    try:
+        parsed = _page_version_tuple(version)
+    except ValueError:
+        return False
+    return all(component == 0 for component in parsed[1:])
 
 
 def _page_version_tuple(version: str) -> tuple[int, int, int]:

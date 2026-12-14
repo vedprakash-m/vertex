@@ -762,6 +762,21 @@ def test_page_read_refuses_non_boolean_sitepage_checkout_state() -> None:
 
 
 @pytest.mark.parametrize(
+    "version",
+    ["8.1.0", "8.0.1.0", "malformed.0", "8.-1.0"],
+)
+def test_publish_refuses_non_major_sitepage_versions(version: str) -> None:
+    plan = replace(_plan(), purpose="publish")
+    summary = load_read_summary(plan, _summary(plan))
+    summary = replace(summary, fields={**summary.fields, "version": version})
+
+    record = reads._page_read_record(plan, summary, {}, ())
+
+    assert record["result"] == "mismatch"
+    assert "page is not a published major SitePage version" in record["reasons"]
+
+
+@pytest.mark.parametrize(
     "checkout_version",
     [None, "not-a-version", "6.9", "8.1"],
 )
@@ -1505,6 +1520,55 @@ def test_page_read_record_rejects_checked_out_sitepage() -> None:
 
     assert record["result"] == "mismatch"
     assert "page is checked out" in record["reasons"]
+    assert record["checked_out"] is True
+
+
+def test_new_matching_page_receipt_requires_checked_in_sitepage(
+    tmp_path: Path,
+) -> None:
+    record = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "publish",
+        "read_id": "read-publish",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T22:01:00Z",
+        "result": "match",
+        "reasons": [],
+    }
+
+    with pytest.raises(ValueError, match="checked-in SitePage"):
+        magazine_records.append_issue_record(
+            tmp_path / "receipts.jsonl",
+            record,
+            issue=1,
+            kind="receipt",
+            identity=("read_id", "day", "window"),
+        )
+
+
+def test_new_matching_save_receipt_requires_checked_in_sitepage(
+    tmp_path: Path,
+) -> None:
+    record = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "draft",
+        "intent_id": "intent-1",
+        "pin_epoch": 1,
+        "observed_at": "2026-12-12T22:01:00Z",
+        "outcome": "match",
+        "version": "7.1",
+        "field_hashes": {},
+        "projection_match": True,
+        "download_sha256": "0" * 64,
+    }
+
+    with pytest.raises(ValueError, match="checked-in SitePage"):
+        magazine_records.append_save_observation(
+            tmp_path / "receipts.jsonl",
+            record,
+        )
 
 
 def test_read_record_ignores_list_checkout_columns_for_page_state(

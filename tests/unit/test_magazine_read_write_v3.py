@@ -407,6 +407,67 @@ process.stdout.write(JSON.stringify({
     }
 
 
+def test_read_core_refuses_non_boolean_sitepage_checkout_state() -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const site = "https://acme.invalid/teams/example";
+const plan = {
+  schema_version: "3.0",
+  read_id: "read-checkout-type",
+  purpose: "check",
+  pin_epoch: 1,
+  issued_at: "2026-12-12T20:00:00Z",
+  expires_at: "2099-12-12T20:10:00Z",
+  runner: "agent",
+  urls: [],
+  target: {
+    site,
+    list_id: "list",
+    item_id: "42",
+    file_name: "Example.aspx",
+    page_url: site + "/SitePages/Example.aspx"
+  }
+};
+const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+const responses = [
+  parse("site-page", site, JSON.stringify({
+    Version: "2.1",
+    IsPageCheckedOutToCurrentUser: "false"
+  })),
+  parse("item", site, JSON.stringify({FileLeafRef: "Example.aspx"})),
+  parse("file-state", site, JSON.stringify({CheckOutType: 2}))
+];
+const summary = sandbox.VERTEX_READ_CORE.summarize(
+  "check",
+  plan,
+  responses,
+  "2026-12-12T20:01:00Z"
+);
+process.stdout.write(JSON.stringify({checked_out: summary.checked_out}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "-e",
+            script,
+            str(TEMPLATE_ROOT / "read_core.js"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == {"checked_out": None}
+
+
 def test_sharepoint_mock_rejects_unknown_save_fields() -> None:
     script = r"""
 import {pathToFileURL} from "node:url";
@@ -494,6 +555,53 @@ process.stdout.write(JSON.stringify({
         "status": 400,
         "code": "InvalidClientQueryException",
     }
+
+
+def test_sharepoint_mock_fetch_tracks_sitepage_checkout_and_save_state() -> None:
+    script = r"""
+import {pathToFileURL} from "node:url";
+const {SharePointMock} = await import(
+  pathToFileURL(process.argv[1]).href
+);
+const mock = new SharePointMock(null);
+const endpoint = "https://acme.invalid/_api/sitepages/pages(42)";
+const read = async () => (await mock.fetch(endpoint + "?$select=Version,IsPageCheckedOutToCurrentUser,Title")).json();
+const before = await read();
+await mock.fetch(endpoint + "/checkoutpage", {method: "POST"});
+const checkedOut = await read();
+await mock.fetch(endpoint + "/savepageasdraft", {
+  method: "POST",
+  body: JSON.stringify({Title: "Saved"})
+});
+const saved = await read();
+process.stdout.write(JSON.stringify({before, checkedOut, saved}));
+"""
+    completed = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            str(
+                Path(__file__).resolve().parents[1]
+                / "scripts"
+                / "sharepoint_mock.mjs"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    state = json.loads(completed.stdout)
+    assert state["before"]["Version"] == "1.0"
+    assert state["before"]["IsPageCheckedOutToCurrentUser"] is False
+    assert state["checkedOut"]["Version"] == "1.1"
+    assert state["checkedOut"]["IsPageCheckedOutToCurrentUser"] is True
+    assert state["saved"]["Version"] == "1.2"
+    assert state["saved"]["IsPageCheckedOutToCurrentUser"] is False
+    assert state["saved"]["Title"] == "Saved"
 
 
 def test_read_core_atom_and_json_responses_have_identical_normalized_bytes() -> None:
