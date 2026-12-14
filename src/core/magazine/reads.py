@@ -598,15 +598,13 @@ def _page_read_record(
         **base,
         "page": dict(page),
         "version": summary.fields.get("version"),
-        "checked_out": summary.fields.get("checked_out"),
-        "checkout_user_id": summary.fields.get("checkout_user_id"),
         "field_hashes": dict(hashes),
         "layout_fingerprint": str(hashes["layout"]),
         "signed_in": dict(signed_in),
         "result": "match",
         "reasons": [],
     }
-    if summary.fields.get("checked_out") is not False:
+    if summary.fields.get("checked_out") is True:
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
@@ -621,13 +619,7 @@ def _page_read_record(
             reasons.append("field hashes changed")
     if summary.purpose == "publish":
         version = summary.fields.get("version")
-        try:
-            parsed_version = (
-                _page_version_tuple(version) if isinstance(version, str) else None
-            )
-        except ValueError:
-            parsed_version = None
-        if parsed_version is None or parsed_version[1:] != (0, 0):
+        if version is None or not str(version).endswith(".0"):
             record["result"] = "mismatch"
             prior_reasons = record["reasons"]
             reasons = list(prior_reasons) if isinstance(prior_reasons, list) else []
@@ -809,8 +801,9 @@ def _page_urls(
 ) -> tuple[tuple[str, str], ...]:
     fields = (
         "Title,BannerImageUrl,Description,FileRef,FileLeafRef,"
-        "CanvasContent1,LayoutWebpartsContent,PromotedState,"
-        "CheckoutUser/Id,CheckoutUser/Title,File/Name"
+        "CanvasContent1,LayoutWebpartsContent,OData__UIVersionString,"
+        "PromotedState,CheckoutUser/Id,CheckoutUser/Title,"
+        "File/Name,File/CheckOutType"
     )
     item = (
         f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})"
@@ -980,8 +973,6 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
         ):
             raise ValueError("Page read summary signed_in is invalid")
         page = summary.fields["page"]
-        if not isinstance(summary.fields["checked_out"], bool):
-            raise ValueError("Page read summary checked_out is invalid")
         if (
             not isinstance(page, Mapping)
             or not isinstance(page.get("item_id"), str)
@@ -1227,8 +1218,6 @@ def record_save_observation(
     checkout_version = observation.get("checkout_version")
     version = observation.get("version")
     if outcome == "saved":
-        if observation.get("checked_out") is not False:
-            raise ValueError("Saved observation must report a checked-in SitePage")
         if (
             not isinstance(checkout_version, str)
             or _page_version_tuple(checkout_version)
@@ -1245,12 +1234,15 @@ def record_save_observation(
             raise ValueError("Save observation version_changed is invalid")
         if version_changed is False:
             raise ValueError("Save observation reports no version change")
+        if observation.get("checked_out") is not False:
+            raise ValueError("Save observation requires a checked-in SitePage")
         if (
             not isinstance(version, str)
-            or _page_version_tuple(version) < _page_version_tuple(checkout_version)
+            or _page_version_tuple(version)
+            < _page_version_tuple(checkout_version)
             or _page_version_tuple(version) <= _page_version_tuple(intent_version)
             or _page_version_tuple(version)[0]
-            != _page_version_tuple(checkout_version)[0]
+            != _page_version_tuple(intent_version)[0]
         ):
             raise ValueError("Save observation version did not advance")
     discarded = observation.get("discarded")

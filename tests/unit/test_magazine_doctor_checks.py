@@ -88,7 +88,7 @@ def _make_setup_valid(program_root: Path) -> None:
     payload["packet_email"] = {
         "subject": "Review requested",
         "intro": "Please review.",
-        "instructions": "Reply with the code.",
+        "instructions": "Reply with the code and Yes, Edit <changes>, or No.",
         "closing": "Thank you.",
     }
     payload["identifier_formats"] = ["ado_id"]

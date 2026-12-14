@@ -642,6 +642,7 @@ def test_load_issue_reads_withdrawn_release_and_page_summary(
         "published_at": "2026-12-12T09:00:00Z",
         "promoted_state": 2,
         "moderation": "approved",
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": {"id": "1", "login": "acme\\ved", "email": "ved@example.test"},
         "hashes": {"canvas": SHA},
@@ -815,6 +816,7 @@ def test_load_issue_accepts_each_read_summary_purpose(
                 "published_at": "2026-12-12T09:00:00Z",
                 "promoted_state": 2,
                 "moderation": "approved",
+                "checked_out": False,
                 "checkout_user_id": None,
                 "hashes": {"canvas": SHA},
             }
@@ -1180,6 +1182,7 @@ def test_evaluate_closes_intent_after_failed_draft_observation() -> None:
 
     result = evaluate(records, (_item(),), _config(), NOW)
 
+    # C35: the failed save observation closes the bound intent.
     assert result.position["release"] == "draft_failed"
     assert not any("save intent is open" in blocker for blocker in result.blockers)
     assert result.next is not None
@@ -1915,6 +1918,7 @@ def test_load_issue_rejects_malformed_read_identity(
         "published_at": "2026-12-12T09:00:00Z",
         "promoted_state": 2,
         "moderation": "approved",
+        "checked_out": False,
         "checkout_user_id": None,
         "signed_in": signed_in,
         "hashes": {"canvas": SHA},

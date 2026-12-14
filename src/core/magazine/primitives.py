@@ -199,24 +199,11 @@ def _card(issue: ResolvedIssue, html: str) -> str:
     )
 
 
-def _fact_text(
-    issue: ResolvedIssue,
-    resolved: ResolvedItem,
-    fact_id: str,
+def resolve_fact_text(
+    evidence_labels: Mapping[str, str],
+    fact: ItemFact,
 ) -> str:
-    fact = next(
-        (
-            value
-            for value in getattr(resolved.item, "facts", ())
-            if value.id == fact_id
-        ),
-        None,
-    )
-    if fact is None:
-        raise ValueError(
-            f"Item {resolved.item.id!r} references unknown fact {fact_id!r}."
-        )
-    label = issue.edition.evidence_labels.get(
+    label = evidence_labels.get(
         _evidence_label_value(fact.label),
         _evidence_label_value(fact.label),
     )
@@ -228,22 +215,48 @@ def _fact_text(
     return f"{fact.display} ({label}{date})"
 
 
-def _resolved_plain_text(
-    issue: ResolvedIssue,
+def resolve_item_plain_text(
     text: str | None,
     resolved: ResolvedItem,
+    evidence_labels: Mapping[str, str],
 ) -> str:
     if text is None:
         return ""
     rendered = text
 
     def replace_fact(match: re.Match[str]) -> str:
-        return _fact_text(issue, resolved, match.group(1))
+        fact_id = match.group(1)
+        fact = next(
+            (
+                value
+                for value in getattr(resolved.item, "facts", ())
+                if value.id == fact_id
+            ),
+            None,
+        )
+        if fact is None:
+            raise ValueError(
+                f"Item {resolved.item.id!r} references unknown fact "
+                f"{fact_id!r}."
+            )
+        return resolve_fact_text(evidence_labels, fact)
 
     rendered = _FACT_TOKEN_RE.sub(replace_fact, rendered)
     for token, display_name in resolved.references.items():
         rendered = rendered.replace(token, display_name)
     return rendered
+
+
+def _resolved_plain_text(
+    issue: ResolvedIssue,
+    text: str | None,
+    resolved: ResolvedItem,
+) -> str:
+    return resolve_item_plain_text(
+        text,
+        resolved,
+        issue.edition.evidence_labels,
+    )
 
 
 def _resolved_text(
