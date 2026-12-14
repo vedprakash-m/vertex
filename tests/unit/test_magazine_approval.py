@@ -24,13 +24,17 @@ from src.core.magazine.packets import (
     latest_packet,
 )
 from src.core.magazine.receipts import (
+    IntentOperation,
+    SaveIntent,
     latest_receipt,
     load_receipts,
     record_check,
     record_draft,
+    record_intent,
     record_pin,
     record_publish,
 )
+from src.core.magazine.reads import record_save_observation
 from src.core.magazine.replies import (
     ReplyExcerpt,
     ReplyRecord,
@@ -623,6 +627,116 @@ def test_abandon_save_closes_open_intent_and_removes_script(
     assert result["result"] == "abandoned"
     assert closed[0]["intent_id"] == "intent-open"
     assert not script.exists()
+
+
+def test_approve_save_retries_after_failed_save_observation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    first, _intents = _approve_save(program_root, monkeypatch)
+    issue_root = _issue_root(program_root)
+    receipts_path = issue_root / "receipts.jsonl"
+    pin = load_receipts(receipts_path)[0]
+    render_digest = str(first["render_digest"])
+    layout_fingerprint = "d" * 64
+    field_hashes = {"layout": layout_fingerprint}
+    pin_payload = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "pin",
+        "read_id": pin.observation_id,
+        "pin_epoch": pin.pin_epoch,
+        "observed_at": pin.observed_at.isoformat(),
+        "result": "match",
+        "reasons": [],
+        "target": {
+            "site": pin.page.site,
+            "list_id": pin.page.list_id,
+            "item_id": pin.page.item_id,
+            "file_name": pin.page.file_name,
+        },
+        "version": pin.page_version,
+        "layout_fingerprint": layout_fingerprint,
+        "field_hashes": field_hashes,
+        "recorded": {
+            "asserted_by": pin.recorded.asserted_by,
+            "asserted_at": pin.recorded.asserted_at.isoformat(),
+        },
+    }
+    receipts_path.write_text(
+        json.dumps(pin_payload, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    pin = load_receipts(receipts_path)[0]
+    intent = SaveIntent(
+        schema_version="3.0",
+        intent_id="intent-failed",
+        operation=IntentOperation.SAVE,
+        principal=_RECORDED.principal or "",
+        created_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc),
+        expires_at=datetime(2026, 11, 3, 18, 30, tzinfo=timezone.utc),
+        page=pin.page,
+        pin_epoch=pin.pin_epoch,
+        expected_version=pin.page_version or "",
+        layout_fingerprint=layout_fingerprint,
+        payload_fingerprint="c" * 64,
+        render_digest=render_digest,
+        recorded=_RECORDED,
+        login="account-a@example.invalid",
+        os_principal=_RECORDED.principal,
+        pinned_user_id="17",
+        field_hashes=field_hashes,
+    )
+    record_intent(receipts_path, intent)
+    observation = {
+        "schema_version": "3.0",
+        "record_type": "save_observation",
+        "intent_id": intent.intent_id,
+        "pin_epoch": intent.pin_epoch,
+        "outcome": "failed",
+        "step": "save",
+        "discarded": True,
+        "observed_at": "2026-11-03T14:31:00Z",
+        "page": {
+            "site": intent.page.site,
+            "list_id": intent.page.list_id,
+            "item_id": intent.page.item_id,
+            "file_name": intent.page.file_name,
+        },
+        "version": intent.expected_version,
+        "field_hashes": field_hashes,
+        "render_digest": render_digest,
+        "provider_error_code": "save.failed",
+    }
+    failed = record_save_observation(
+        receipts_path=receipts_path,
+        intent={
+            "schema_version": intent.schema_version,
+            "intent_id": intent.intent_id,
+            "pin_epoch": intent.pin_epoch,
+            "expected_version": intent.expected_version,
+            "issued_at": intent.created_at.isoformat(),
+            "expires_at": intent.expires_at.isoformat(),
+            "target": observation["page"],
+            "payload_fingerprint": intent.payload_fingerprint,
+            "login": intent.login,
+            "pinned_user_id": intent.pinned_user_id,
+            "layout_hash": intent.layout_fingerprint,
+        },
+        observation=observation,
+        download_bytes=json.dumps(observation).encode(),
+        expected_render_digest=render_digest,
+        expected_field_hashes=field_hashes,
+        now=datetime(2026, 11, 3, 14, 32, tzinfo=timezone.utc),
+    )
+
+    assert failed["outcome"] == "failed"
+    assert first["render_digest"] == render_digest
+    second, second_intents = _approve_save(program_root, monkeypatch)
+    assert second["render_digest"] == render_digest
+    assert len(second_intents) == 1
 
 
 def test_approve_save_shows_dropped_items_and_ignores_their_replies(

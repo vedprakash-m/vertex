@@ -344,7 +344,10 @@ def append_save_observation(
     )
     if any(item == row for item in existing):
         return False
-    if any(item.get("outcome") in {"match", "mismatch"} for item in existing):
+    if any(
+        item.get("outcome") in {"match", "mismatch", "failed"}
+        for item in existing
+    ):
         raise ValueError(
             "intent_id is already closed by a different save download"
         )
