@@ -286,6 +286,59 @@ def test_magazine_pending_attempt_draft_is_never_purged(
     assert report.total_rows_purged == 0
 
 
+def test_pending_send_draft_handles_missing_legacy_outside_and_invalid_records(
+    tmp_path: Path,
+) -> None:
+    issue = tmp_path / "issue_001"
+    send_draft = issue / "send" / "issue_001.eml"
+    send_draft.parent.mkdir(parents=True)
+    send_draft.write_bytes(b"draft")
+
+    assert privacy_purge._pending_send_draft(issue, send_draft) is False
+
+    (issue / "receipts.jsonl").write_text(
+        json.dumps(
+            {
+                "record_type": "send_attempt",
+                "status": "pending",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert (
+        privacy_purge._pending_send_draft(issue, tmp_path / "outside.eml")
+        is False
+    )
+    assert privacy_purge._pending_send_draft(issue, send_draft) is True
+
+    _write_jsonl(
+        issue / "receipts.jsonl",
+        [
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "send-invalid-path",
+                "status": "pending",
+                "draft_path": 42,
+            }
+        ],
+    )
+    assert privacy_purge._pending_send_draft(issue, send_draft) is True
+
+    _write_jsonl(
+        issue / "receipts.jsonl",
+        [
+            {
+                "record_type": "send_attempt",
+                "attempt_id": "send-other",
+                "status": "pending",
+                "draft_path": "send/other.eml",
+            }
+        ],
+    )
+    assert privacy_purge._pending_send_draft(issue, send_draft) is False
+
+
 @pytest.mark.parametrize(
     ("terminal_status", "resolved_at"),
     (

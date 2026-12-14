@@ -2391,6 +2391,259 @@ def test_recorded_send_draft_rejects_traversal_and_absolute_paths(
         magazine_lifecycle._recorded_send_draft(record, issue_root=issue_root)
 
 
+def test_send_draft_rejects_path_resolving_outside_issue_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    issue_root = tmp_path / "issue_001"
+    issue_root.mkdir()
+    monkeypatch.setattr(Path, "is_relative_to", lambda *_args: False)
+
+    with pytest.raises(ValueError, match="remain under the issue root"):
+        magazine_lifecycle.resolve_send_draft_path(
+            issue_root,
+            "send/issue_001.eml",
+            issue=1,
+        )
+
+
+@pytest.mark.parametrize("recipient", ("", " readers@example.test"))
+def test_write_send_draft_rejects_invalid_audience(
+    tmp_path: Path,
+    recipient: str,
+) -> None:
+    issue_root = tmp_path / "issue_001"
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    (release_root / "preview.html").write_text(
+        "<html>preview</html>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="distribution_list is invalid"):
+        magazine_lifecycle.write_send_draft(
+            issue_root,
+            release_root,
+            edition_title="wins",
+            issue=1,
+            recipient=recipient,
+            generated_at=NOW,
+        )
+
+
+def test_write_send_draft_requires_timezone(
+    tmp_path: Path,
+) -> None:
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    (release_root / "preview.html").write_text(
+        "<html>preview</html>",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="include a timezone"):
+        magazine_lifecycle.write_send_draft(
+            tmp_path / "issue_001",
+            release_root,
+            edition_title="wins",
+            issue=1,
+            recipient="readers@example.test",
+            generated_at=NOW.replace(tzinfo=None),
+        )
+
+
+@pytest.mark.parametrize("preview", ("missing", "unreadable"))
+def test_write_send_draft_requires_readable_preview(
+    tmp_path: Path,
+    preview: str,
+) -> None:
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    if preview == "unreadable":
+        (release_root / "preview.html").write_bytes(b"\xff")
+
+    with pytest.raises(ValueError, match="preview is missing or unreadable"):
+        magazine_lifecycle.write_send_draft(
+            tmp_path / "issue_001",
+            release_root,
+            edition_title="wins",
+            issue=1,
+            recipient="readers@example.test",
+            generated_at=NOW,
+        )
+
+
+def test_verify_send_draft_rejects_missing_file(
+    tmp_path: Path,
+) -> None:
+    draft = magazine_lifecycle.SendDraft(
+        path=tmp_path / "missing.eml",
+        recipient="readers@example.test",
+        digest=SHA,
+    )
+
+    with pytest.raises(ValueError, match="missing or unreadable"):
+        magazine_lifecycle.verify_send_draft(draft)
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    (
+        ("digest", "changed after its recipient confirmation"),
+        ("recipient", "To header does not match"),
+        ("cc", "Cc and Bcc headers must be empty"),
+        ("bcc", "Cc and Bcc headers must be empty"),
+        ("unsent", "not marked unsent"),
+    ),
+)
+def test_verify_send_draft_rejects_invalid_eml(
+    tmp_path: Path,
+    mutation: str,
+    message: str,
+) -> None:
+    release_root = tmp_path / "release"
+    release_root.mkdir()
+    (release_root / "preview.html").write_text(
+        "<html>preview</html>",
+        encoding="utf-8",
+    )
+    draft = magazine_lifecycle.write_send_draft(
+        tmp_path / "issue_001",
+        release_root,
+        edition_title="wins",
+        issue=1,
+        recipient="readers@example.test",
+        generated_at=NOW,
+    )
+    parsed = BytesParser(policy=policy.default).parsebytes(draft.path.read_bytes())
+    recipient = draft.recipient
+    digest = draft.digest
+    if mutation == "digest":
+        digest = "b" * 64
+    elif mutation == "recipient":
+        recipient = "other@example.test"
+    elif mutation == "cc":
+        parsed["Cc"] = "copy@example.test"
+        draft.path.write_bytes(parsed.as_bytes(policy=policy.default))
+        digest = hashlib.sha256(draft.path.read_bytes()).hexdigest()
+    elif mutation == "bcc":
+        parsed["Bcc"] = "blind@example.test"
+        draft.path.write_bytes(parsed.as_bytes(policy=policy.default))
+        digest = hashlib.sha256(draft.path.read_bytes()).hexdigest()
+    else:
+        parsed.replace_header("X-Unsent", "0")
+        draft.path.write_bytes(parsed.as_bytes(policy=policy.default))
+        digest = hashlib.sha256(draft.path.read_bytes()).hexdigest()
+
+    with pytest.raises(ValueError, match=message):
+        magazine_lifecycle.verify_send_draft(
+            replace(draft, recipient=recipient, digest=digest)
+        )
+
+
+def test_recorded_send_draft_rejects_missing_recipient(
+    tmp_path: Path,
+) -> None:
+    issue_root = tmp_path / "issue_001"
+    issue_root.mkdir()
+    record = _pending_attempt(
+        draft_path="send/issue_001.eml",
+        draft_sha256=SHA,
+        distribution=123,
+    )
+
+    with pytest.raises(ValueError, match="pending draft recipient is invalid"):
+        magazine_lifecycle._recorded_send_draft(record, issue_root=issue_root)
+
+
+@pytest.mark.parametrize(
+    ("attempt_changes", "config_distribution", "message"),
+    (
+        ({"arev": 2}, "readers@example.test", "release revision changed"),
+        (
+            {"observation_id": "read-old"},
+            "readers@example.test",
+            "publish check changed",
+        ),
+        (
+            {"distribution": 123},
+            "readers@example.test",
+            "pending draft recipient is invalid",
+        ),
+        (
+            {"distribution": "readers@example.test"},
+            "changed@example.test",
+            "release audience changed",
+        ),
+    ),
+)
+def test_verify_send_attempt_inputs_rejects_drift(
+    attempt_changes: dict[str, object],
+    config_distribution: str,
+    message: str,
+) -> None:
+    release = _release(binding={"pin_epoch": 1, "audience_id": "readers"})
+    records = IssueRecords(
+        receipts=(_observation("publish", read_id="read-publish"),),
+        releases=(release,),
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                distribution_list=config_distribution,
+            ),
+        ),
+    )
+    attempt: dict[str, object] = {
+        "arev": 1,
+        "observation_id": "read-publish",
+        "distribution": "readers@example.test",
+    }
+    attempt.update(attempt_changes)
+
+    with pytest.raises(ValueError, match=message):
+        magazine_lifecycle._verify_send_attempt_inputs(
+            attempt,
+            records,
+            config,
+        )
+
+
+def test_ved_send_action_card_uses_release_audience() -> None:
+    records = SimpleNamespace(
+        reads=(),
+        releases=(
+            _release(
+                binding={"pin_epoch": 1, "audience_id": "readers"}
+            ),
+        ),
+    )
+    config = SimpleNamespace(
+        sharepoint=SimpleNamespace(site="https://acme.invalid"),
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+
+    card = magazine_lifecycle._ved_action_card(
+        {
+            "actor": "ved",
+            "kind": "command",
+            "argv": ["vertex", "magazine", "send"],
+            "handoff": None,
+        },
+        records,
+        config,
+    )
+
+    assert card is not None
+    assert "Confirm To is readers@example.test" in card
+
+
 def test_send_handler_refuses_unbound_pending_attempt_as_sent_without_eml(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
