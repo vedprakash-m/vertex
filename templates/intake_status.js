@@ -21,24 +21,46 @@ function normalizedGuid(value) {
     .replaceAll("-", "").toLowerCase();
 }
 
-function assertPreWriteGuards(plan) {
+async function assertPreWriteGuards(plan, fetchImpl = globalThis.fetch) {
   const expectedOrigin = new URL(plan.site).origin;
   if (typeof window === "undefined"
       || window.location.origin !== expectedOrigin) {
     throw new Error("VERTEX RESULT: FAILED ORIGIN_MISMATCH");
   }
-  const pageListId = globalThis._spPageContextInfo?.pageListId;
-  if (!pageListId
-      || normalizedGuid(pageListId) !== normalizedGuid(plan.list_id)) {
-    throw new Error("VERTEX RESULT: FAILED LIST_MISMATCH");
-  }
   if (Date.now() >= Date.parse(plan.expires_at)) {
     throw new Error("VERTEX RESULT: FAILED EXPIRED");
+  }
+  const response = await fetchImpl(
+    `${plan.site}/_api/web?$select=Url,Id`,
+    {method: "GET", headers: {"Accept": "application/json;odata=verbose"}},
+  );
+  const list = await fetchImpl(
+    `${plan.site}/_api/web/lists(guid'${plan.list_id}')?$select=Id`,
+    {method: "GET", headers: {"Accept": "application/json;odata=verbose"}},
+  );
+  if (
+    response.status < 200
+    || response.status >= 300
+    || list.status < 200
+    || list.status >= 300
+  ) {
+    throw new Error("VERTEX RESULT: FAILED CONTEXT_CHECK");
+  }
+  const webPayload = await response.json();
+  const listPayload = await list.json();
+  const webUrl = webPayload?.d?.Url || webPayload?.Url || "";
+  const listId = listPayload?.d?.Id || listPayload?.Id;
+  if (
+    String(webUrl).replace(/\/+$/, "").toLowerCase()
+      !== plan.site.replace(/\/+$/, "").toLowerCase()
+    || normalizedGuid(listId) !== normalizedGuid(plan.list_id)
+  ) {
+    throw new Error("VERTEX RESULT: FAILED LIST_MISMATCH");
   }
 }
 
 async function runPlan(plan = PLAN, fetchImpl = globalThis.fetch) {
-  assertPreWriteGuards(plan);
+  await assertPreWriteGuards(plan, fetchImpl);
   const loginResponse = await fetchImpl(
     `${plan.site}/_api/web/currentuser?$select=Id,LoginName,Email`,
     {headers: {"Accept": "application/json;odata=verbose"}},

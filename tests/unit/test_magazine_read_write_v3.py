@@ -644,6 +644,15 @@ const fetch = async (url, options = {}) => {
   const method = String(options.method || "GET").toUpperCase();
   reads.push(url);
   if (method !== "GET") writes.push(method + " " + url);
+  if (url.endsWith("/_api/web?$select=Url,Id")) {
+    return response({Url: pin.site, Id: "site-id"});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
+    return response({Id: pin.list_id});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(")) {
+    return response({ID: pin.item_id});
+  }
   if (url.includes("/currentuser")) {
     return response({Id: 17, LoginName: liveLogin, Title: "Account A", Email: "account-a"});
   }
@@ -669,11 +678,6 @@ const window = {
   location: {
     origin: "https://example.test",
     pathname: "/sites/demo/SitePages/Example.aspx"
-  },
-  _spPageContextInfo: {
-    webAbsoluteUrl: pin.site,
-    pageListId: pin.list_id,
-    pageItemId: pin.item_id
   }
 };
 const document = {

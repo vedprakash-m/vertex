@@ -124,7 +124,22 @@ export class SharePointMock {
     if (method !== "GET") this.writes.push({ method, url });
     const path = String(url);
     let body;
-    if (this.unavailableSelectedFields(path).length) {
+    if (path.includes("/_api/web?$select=Url,Id")) {
+      body = {Url: this.capture.page.site, Id: "synthetic-site"};
+    } else if (
+      path.includes("GetFileByServerRelativeUrl") &&
+      path.includes("/ParentList?")
+    ) {
+      body = {Id: this.capture.page.listId};
+    } else if (path.includes("GetFileByServerRelativeUrl")) {
+      body = {ID: this.capture.page.itemId};
+    } else if (
+      path.includes("/lists(guid'") &&
+      path.endsWith("?$select=Id")
+    ) {
+      const match = path.match(/lists\(guid'([^']+)'\)\?/i);
+      body = {Id: match?.[1] || this.capture.page.listId};
+    } else if (this.unavailableSelectedFields(path).length) {
       return {
         ok: false,
         status: 400,
@@ -140,6 +155,15 @@ export class SharePointMock {
         text: async () => JSON.stringify({
           error: {code: "InvalidClientQueryException"}
         })
+      };
+    }
+    if (body !== undefined) {
+      return {
+        ok: true,
+        status: 200,
+        url,
+        json: async () => body,
+        text: async () => JSON.stringify(body)
       };
     }
     const saveFields = new Set([
