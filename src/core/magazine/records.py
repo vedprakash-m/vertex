@@ -590,6 +590,7 @@ def _validate_record(
                 )
                 if (
                     payload.get("outcome") in {"match", "mismatch"}
+                    and "checked_out" in payload
                     and payload.get("checked_out") is not False
                 ):
                     raise ValueError(
@@ -745,17 +746,17 @@ def _validate_record(
             "pin": (
                 "page", "version", "versions", "latest_published_version",
                 "published_at", "promoted_state", "moderation",
-                "checked_out", "checkout_user_id", "signed_in", "hashes",
+                "checkout_user_id", "signed_in", "hashes",
             ),
             "check": (
                 "page", "version", "versions", "latest_published_version",
                 "published_at", "promoted_state", "moderation",
-                "checked_out", "checkout_user_id", "signed_in", "hashes",
+                "checkout_user_id", "signed_in", "hashes",
             ),
             "publish": (
                 "page", "version", "versions", "latest_published_version",
                 "published_at", "promoted_state", "moderation",
-                "checked_out", "checkout_user_id", "signed_in", "hashes",
+                "checkout_user_id", "signed_in", "hashes",
             ),
             "metrics": ("page", "lifetime", "daily", "window_aggregates"),
             "intake-index": (

@@ -1065,6 +1065,8 @@ def _seed_sent_issue(
         fields: dict[str, object] = {
             "page": page,
             "version": version,
+            "checked_out": False,
+            "checkout_user_id": None,
             "hashes": hashes,
             "signed_in": {
                 "id": "seed-user",
