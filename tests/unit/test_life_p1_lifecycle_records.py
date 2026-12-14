@@ -2793,10 +2793,14 @@ def test_send_handler_rechecks_pending_attempt_after_lease(
         ),
     )
     concurrent_attempt = _pending_attempt(attempt_id="attempt-racing")
+    original_acquire = magazine_lifecycle.acquire_lease
 
-    def acquire_after_preflight(*_args: object, **_kwargs: object) -> tuple[str]:
+    def acquire_after_preflight(
+        *_args: object, **_kwargs: object
+    ) -> object:
+        lease = original_acquire(*_args, **_kwargs)
         append_send_attempt(issue_root / "receipts.jsonl", concurrent_attempt)
-        return ("lease",)
+        return lease
 
     monkeypatch.setattr(
         magazine_lifecycle,
@@ -2831,6 +2835,90 @@ def test_send_handler_rechecks_pending_attempt_after_lease(
         and row.get("status") == "pending"
     ]
     assert [row["attempt_id"] for row in pending] == ["attempt-racing"]
+
+
+def test_send_handler_blocks_append_when_lease_renewal_is_stale(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.workspace_lease import LeaseFencingTokenStale
+
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"),
+            _observation("check"),
+            _observation("publish", read_id="read-publish"),
+        ],
+    )
+    config = SimpleNamespace(
+        audiences=(
+            SimpleNamespace(
+                id="readers",
+                description="Readers",
+                distribution_list="readers@example.test",
+            ),
+        ),
+    )
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "typer",
+        SimpleNamespace(echo=lambda _text: None),
+    )
+    events: list[str] = []
+
+    class StaleHeartbeat:
+        def __init__(self, handle: object, **_kwargs: object) -> None:
+            self.handle = handle
+
+        def start(self) -> None:
+            events.append("started")
+
+        def stop(self) -> None:
+            events.append("stopped")
+
+        def renew_now(self) -> object:
+            events.append("renewed")
+            raise LeaseFencingTokenStale(1, 2)
+
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "LeaseRenewalHeartbeat",
+        StaleHeartbeat,
+    )
+    original_release = magazine_lifecycle.release_lease
+
+    def release(handle: object, **kwargs: object) -> None:
+        events.append("released")
+        assert handle is not None
+        original_release(handle, **kwargs)
+
+    monkeypatch.setattr(magazine_lifecycle, "release_lease", release)
+    answers = iter(("1", "yes", "yes"))
+
+    with pytest.raises(LeaseFencingTokenStale):
+        magazine_lifecycle.send_command(
+            "acme",
+            "wins",
+            1,
+            programs_root=programs_root,
+            is_tty=lambda: True,
+            prompt=lambda _question: next(answers),
+            now=lambda: NOW,
+        )
+
+    send_rows = [
+        row
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert send_rows == []
+    assert (issue_root / "send" / "issue_001.eml").is_file()
+    assert events == ["started", "renewed", "stopped", "released"]
 
 
 def test_send_handler_requires_fresh_matching_publish(

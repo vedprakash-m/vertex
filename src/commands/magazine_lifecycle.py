@@ -37,7 +37,11 @@ from src.core.magazine.send_draft import (
 from src.core.magazine.status import issue_status, next_action, status_json
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
-from src.core.workspace_lease import acquire_lease, release_lease
+from src.core.workspace_lease import (
+    LeaseRenewalHeartbeat,
+    acquire_lease,
+    release_lease,
+)
 from src.core.yaml_utils import load_yaml_mapping
 
 
@@ -759,7 +763,72 @@ def send_command(
         program, f"magazine-send-pending-{uuid4()}",
         programs_root=programs_root,
     )
+    lease_heartbeat: LeaseRenewalHeartbeat | None = None
     try:
+        lease_heartbeat = LeaseRenewalHeartbeat(
+            lease, programs_root=programs_root
+        )
+        lease_heartbeat.start()
+        current_records = lifecycle_records.load_issue(
+            program_root, edition, issue
+        )
+        if _pending_send(current_records.receipts) is not None:
+            raise ValueError(
+                "SEND NOT READY: resolve the pending send attempt "
+                "before starting another send"
+            )
+        current_latest = _latest_release(current_records.releases)
+        current_publish = _latest_publish(
+            current_records.receipts, pin_epoch
+        )
+        if (
+            current_latest != latest
+            or current_publish is None
+            or current_publish.get("read_id") != publish.get("read_id")
+        ):
+            raise ValueError("INPUTS CHANGED: rerun send")
+        current_observed = _timestamp(current_publish.get("observed_at"))
+        current_now = now()
+        if (
+            current_observed is None
+            or current_now < current_observed
+            or (current_now - current_observed).total_seconds() > 7200
+        ):
+            raise ValueError(
+                "SEND NOT READY: matching publish must be 0 to 120 minutes old"
+            )
+        current_revision = load_release(
+            program_root,
+            edition,
+            issue,
+            _positive_int(current_latest.get("arev")),
+        )
+        if current_revision is None or not verify_release(current_revision):
+            raise ValueError(
+                "SEND NOT READY: archive revision is missing or corrupt"
+            )
+        draft = write_send_draft(
+            receipts_path.parent,
+            current_revision.path,
+            edition_title=edition,
+            issue=issue,
+            recipient=audience.distribution_list,
+            generated_at=current_now,
+        )
+        _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
+        _require_exact(
+            prompt,
+            f"Page access matches audience {audience.id} "
+            f"({audience.description})? Type yes",
+            "yes",
+        )
+        _require_exact(
+            prompt,
+            f"Open draft {draft.path}. To is exactly "
+            f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
+            "yes",
+        )
+        lease_heartbeat.renew_now()
         current_records = lifecycle_records.load_issue(
             program_root, edition, issue
         )
@@ -814,27 +883,6 @@ def send_command(
             raise ValueError(
                 "SEND NOT READY: archive revision is missing or corrupt"
             )
-        draft = write_send_draft(
-            receipts_path.parent,
-            current_revision.path,
-            edition_title=edition,
-            issue=issue,
-            recipient=audience.distribution_list,
-            generated_at=current_now,
-        )
-        _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-        _require_exact(
-            prompt,
-            f"Page access matches audience {audience.id} "
-            f"({audience.description})? Type yes",
-            "yes",
-        )
-        _require_exact(
-            prompt,
-            f"Open draft {draft.path}. To is exactly "
-            f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
-            "yes",
-        )
         attempt = {
             "schema_version": "3.0",
             "record_type": "send_attempt",
@@ -855,10 +903,17 @@ def send_command(
         )
         lifecycle_records.append_send_attempt(receipts_path, attempt)
     finally:
-        release_lease(
-            lease, programs_root=programs_root,
-            require_unchanged=True,
-        )
+        try:
+            if lease_heartbeat is not None:
+                lease_heartbeat.stop()
+        finally:
+            release_lease(
+                lease_heartbeat.handle
+                if lease_heartbeat is not None
+                else lease,
+                programs_root=programs_root,
+                require_unchanged=True,
+            )
     typer.echo("SEND CARD: send the issue, then report sent or failed.")
     outcome = str(prompt("Send outcome: sent or failed")).strip()
     if outcome not in {"sent", "failed"}:
