@@ -454,9 +454,34 @@ def approve_command(
         is_tty=_process_is_tty,
         prompt=typer.prompt,
     )
+    payload = dict(cast(Mapping[str, object], result))
+    save_card_fields = {
+        "approval_id",
+        "bundle_path",
+        "page_url",
+        "page_version",
+    }
+    if (
+        stage == "save"
+        and not abandon_save
+        and save_card_fields <= payload.keys()
+    ):
+        typer.echo(
+            "\n".join(
+                (
+                    "SAVE APPROVED",
+                    f"Approval: {payload['approval_id']}",
+                    f"Script: {payload['bundle_path']}",
+                    f"Target: {payload['page_url']}",
+                    f"Expected version: {payload['page_version']}",
+                    "Next: Run the issued save script, then record its result.",
+                )
+            )
+        )
+        return
     typer.echo(
         json.dumps(
-            dict(cast(Mapping[str, object], result)),
+            payload,
             default=str,
             sort_keys=True,
         )
