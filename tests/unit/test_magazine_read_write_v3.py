@@ -906,6 +906,7 @@ setTimeout(() => {
         ("list-version-drift", None, False),
         ("save-equal-checkout", None, False),
         ("sitepage-minor", "version", False),
+        ("sitepage-missing", "version", False),
         ("save-no-change", "save", False),
         ("save-version-missing-feed", None, False),
         ("save-failure", "save", True),
@@ -987,6 +988,7 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
+    if (scenario === "sitepage-missing") return response({});
     return response({
       Version: sitePageVersion,
       IsPageCheckedOutToCurrentUser:
@@ -1119,6 +1121,8 @@ setTimeout(() => {
         assert observation["outcome"] == "failed"
         assert observation["step"] == expected_step
         assert observation["discarded"] is expected_discarded
+        if scenario == "sitepage-missing":
+            assert observation["version"] is None
     assert observation["render_digest"] == "a" * 64
     assert observation["page"]["item_id"] == "42"
     if scenario in {"save-failure", "discard-failure"}:

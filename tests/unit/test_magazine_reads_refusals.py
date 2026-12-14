@@ -742,6 +742,17 @@ def test_publish_read_accepts_sitepage_major_when_list_versions_lag() -> None:
     assert record["result"] == "match"
 
 
+def test_page_read_refuses_non_boolean_sitepage_checkout_state() -> None:
+    plan = replace(_plan(), purpose="publish")
+    payload = _summary(plan)
+    payload["checked_out"] = None
+    payload.pop("summary_digest")
+    payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
+
+    with pytest.raises(ValueError, match="checked_out.*boolean"):
+        load_read_summary(plan, payload)
+
+
 @pytest.mark.parametrize(
     "checkout_version",
     [None, "not-a-version", "6.9", "8.1"],

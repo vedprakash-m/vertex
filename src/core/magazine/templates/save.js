@@ -474,11 +474,7 @@ const titleAreaFields = item => {
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
-    version: latestVersion == null
-      ? item?.OData__UIVersionString == null
-        ? null
-        : String(item.OData__UIVersionString)
-      : String(latestVersion),
+    version: latestVersion == null ? null : String(latestVersion),
     checkout_user_id: item?.CheckoutUser?.Id == null
       ? null
       : String(item.CheckoutUser.Id),

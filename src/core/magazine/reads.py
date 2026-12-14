@@ -604,7 +604,7 @@ def _page_read_record(
         "result": "match",
         "reasons": [],
     }
-    if summary.fields.get("checked_out") is True:
+    if summary.fields.get("checked_out") is not False:
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
@@ -973,6 +973,8 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
         ):
             raise ValueError("Page read summary signed_in is invalid")
         page = summary.fields["page"]
+        if not isinstance(summary.fields.get("checked_out"), bool):
+            raise ValueError("Page read summary checked_out must be boolean")
         if (
             not isinstance(page, Mapping)
             or not isinstance(page.get("item_id"), str)
