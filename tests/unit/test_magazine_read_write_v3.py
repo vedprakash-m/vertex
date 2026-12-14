@@ -219,12 +219,60 @@ process.stdout.write(JSON.stringify(summary));
             b"Synthetic topic"
         ).hexdigest()
     else:
+        all_time = json.loads(
+            (FIXTURE_ROOT / "sharepoint" / "analytics-all-time.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert all_time["access"] == {
+            "actionCount": 47,
+            "actorCount": 2,
+        }
+        assert all_time["incompleteData"] is False
+
+        interval = json.loads(
+            (FIXTURE_ROOT / "sharepoint" / "analytics-interval.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert [row["aggregationInterval"] for row in interval["value"]] == ["day", "day"]
+        assert interval["value"][0]["startDateTime"] == "2026-01-02T00:00:00Z"
+        assert interval["value"][0]["access"] == {
+            "actionCount": 5,
+            "actorCount": 1,
+            "timeSpentInSeconds": 120,
+        }
+        assert interval["value"][1]["incompleteData"]["resultsPending"] is True
+
+        window = json.loads(
+            (FIXTURE_ROOT / "sharepoint" / "analytics-window.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert window["value"][0]["aggregationInterval"] == "week"
+        assert window["value"][0]["startDateTime"] == "2026-01-02T00:00:00Z"
+        assert window["value"][0]["access"]["actionCount"] == 13
+        assert window["value"][0]["access"]["actorCount"] == 2
+
         assert summary_payload["lifetime"] == {
         "views": 47,
         "unique_viewers": 2,
         "complete": True,
         }
-        assert summary_payload["daily"][1]["complete"] is False
+        assert summary_payload["daily"] == [
+            {
+                "date": "2026-01-02",
+                "views": 5,
+                "unique_viewers": 1,
+                "complete": True,
+            },
+            {
+                "date": "2026-01-03",
+                "views": 8,
+                "unique_viewers": 2,
+                "complete": False,
+            },
+        ]
         assert summary_payload["window_aggregates"]["7"] == {
             "views": 13,
             "unique_viewers": 2,
