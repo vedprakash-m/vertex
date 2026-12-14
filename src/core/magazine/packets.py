@@ -29,6 +29,7 @@ from src.core.magazine.models import (
     ResolvedItem,
     validate_placement_section_id,
 )
+from src.core.magazine.primitives import resolve_item_plain_text
 from src.core.magazine.replies import current_replies, load_replies
 from src.core.magazine.store import resolved_item_from_payload, resolved_item_to_payload
 from src.core.people_directory_schema import (
@@ -40,6 +41,11 @@ from src.core.people_namespace_bridge import reject_header_injection_risk
 
 _SCHEMA_VERSION = "3.0"
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_DRAFT_REVIEW_PREFIX_RE = re.compile(
+    r"DRAFT FOR VED REVIEW:\s*",
+    re.IGNORECASE,
+)
+REPLY_INSTRUCTION = "Reply with the code and Yes, Edit <changes>, or No."
 _PACKET_EMAIL_KEYS = frozenset(
     {
         "subject",
@@ -300,6 +306,7 @@ def generate_packets(
             intro=email_config["intro"],
             instructions=email_config["instructions"],
             closing=email_config["closing"],
+            evidence_labels=evidence_labels or {},
         )
         if editorial_rules is not None:
             violations = find_ban_list_violations(
@@ -703,24 +710,44 @@ def _packet_email_config(
             raise ValueError(f"packet_email.{key} must be non-empty text.")
         return raw.strip()
 
-    subject = str(value("subject")).format(
+    subject = _packet_text(str(value("subject")).format(
         edition_title=edition_id,
         issue=issue,
-    )
+    ))
     from_email = value("from_email", optional=True)
     if from_email:
         reject_header_injection_risk(from_email, field_name="from_email")
     return {
         "subject": subject,
-        "from_display_name": value("from_display_name", optional=True),
+        "from_display_name": (
+            _packet_text(str(display_name))
+            if (display_name := value("from_display_name", optional=True))
+            else None
+        ),
         "from_email": from_email,
-        "intro": str(
+        "intro": _packet_text(str(
             value("intro", optional=True)
             or value("introduction")
+        )),
+        "instructions": _packet_reply_instruction(
+            value("instructions", optional=True)
         ),
-        "instructions": value("instructions", optional=True),
-        "closing": str(value("closing")),
+        "closing": _packet_text(str(value("closing"))),
     }
+
+
+def _packet_text(value: str) -> str:
+    return _DRAFT_REVIEW_PREFIX_RE.sub("", value).replace("—", "-")
+
+
+def _packet_reply_instruction(value: str | None) -> str:
+    instruction = _packet_text(value or REPLY_INSTRUCTION)
+    if instruction != REPLY_INSTRUCTION:
+        raise ValueError(
+            "packet_email.instructions must be "
+            f"{REPLY_INSTRUCTION!r}."
+        )
+    return instruction
 
 
 def _render_owner_packet(
@@ -730,32 +757,53 @@ def _render_owner_packet(
     intro: str | None,
     instructions: str | None,
     closing: str | None,
+    evidence_labels: Mapping[str, str],
 ) -> tuple[str, str]:
     sections = [text for text in (intro, instructions) if text]
     html_sections = [f"<p>{escape(text)}</p>" for text in sections]
     for packet in packets:
         resolved = resolved_by_item[packet.item_id]
-        title = getattr(resolved.item, "title", resolved.item.summary)
-        facts = [
-            (
-                f"{fact.display} ({fact.label.value})"
-                f" - {fact.caption}; {fact.locator}; "
-                + json.dumps(
-                    [source_ref_to_dict(source) for source in fact.sources],
-                    ensure_ascii=False,
-                    sort_keys=True,
-                )
+        title = _packet_text(
+            resolve_item_plain_text(
+                getattr(resolved.item, "title", resolved.item.summary),
+                resolved,
+                evidence_labels,
             )
-            for fact in resolved.item.facts
-        ] if hasattr(resolved.item, "facts") else []
+        )
+        summary = _packet_text(
+            resolve_item_plain_text(
+                resolved.item.summary,
+                resolved,
+                evidence_labels,
+            )
+        )
+        facts = []
+        for fact in getattr(resolved.item, "facts", ()):
+            rendered_fact = resolve_item_plain_text(
+                f"{{{{fact:{fact.id}}}}}",
+                resolved,
+                evidence_labels,
+            )
+            caption = resolve_item_plain_text(
+                fact.caption,
+                resolved,
+                evidence_labels,
+            )
+            locator = resolve_item_plain_text(
+                fact.locator,
+                resolved,
+                evidence_labels,
+            )
+            facts.append(
+                f"{_packet_text(rendered_fact)} - "
+                f"{_packet_text(caption)}; Source: {_packet_text(locator)}"
+            )
         lines = [
-            f"{packet.reply_code} - {title}",
-            f"Owner: {resolved.owner.display_name}",
-            f"Digest: {packet.digest}",
-            f"Reply {packet.reply_code}: Yes, Edit <changes>, or No.",
+            f"{packet.reply_code}: {title}",
+            f"Owner: {_packet_text(resolved.owner.display_name)}",
         ]
-        if resolved.item.summary:
-            lines.append(f"Summary: {resolved.item.summary}")
+        if summary:
+            lines.append(f"Summary: {summary}")
         lines.extend(f"Evidence: {fact}" for fact in facts)
         sections.append("\n".join(lines))
         html_sections.append(

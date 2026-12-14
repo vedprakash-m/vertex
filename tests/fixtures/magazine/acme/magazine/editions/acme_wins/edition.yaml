@@ -126,7 +126,8 @@ typography:
 packet_email:
   subject: "Review requested: {edition_title} issue {issue}"
   introduction: "Please review the item text below."
-  closing: "Reply with the code and your decision."
+  instructions: "Reply with the code and Yes, Edit <changes>, or No."
+  closing: "Thank you."
 style_literals: ["\u2014", "\u0053ponsors:", "Acme Signature"]
 identifier_formats: [workstream_id, version, pr_number, ado_id, t_plus]
 adoption_row_labels: ["Reused"]
