@@ -113,6 +113,7 @@ SPEC_SIDECAR_PATHS: tuple[str, ...] = (
     "magazine/editions/<edition>/engagement.md",
     "magazine/editions/<edition>/issues/<issue>/reply_excerpts.jsonl",
     "magazine/editions/<edition>/issues/<issue>/packets/*.eml",
+    "magazine/editions/<edition>/issues/<issue>/send/*.eml",
     "magazine/editions/<edition>/issues/<issue>/scripts/*.js",
     "magazine/intake/<list>/scripts/*.js",
     "magazine/editions/<edition>/issues/<issue>/browser/downloads/*.json",
@@ -169,6 +170,23 @@ def test_spec_sidecar_paths_match_runtime() -> None:
         f"sidecar path drift — runtime has {runtime_paths - spec_paths}, "
         f"spec has {spec_paths - runtime_paths}"
     )
+
+
+def test_magazine_send_eml_privacy_rule_matches_packet_eml() -> None:
+    packet_rule = next(
+        rule
+        for rule in SIDECAR_RETENTION
+        if rule.artifact_path.endswith("/packets/*.eml")
+    )
+    send_rule = next(
+        rule
+        for rule in SIDECAR_RETENTION
+        if rule.artifact_path.endswith("/send/*.eml")
+    )
+
+    assert send_rule.classification == packet_rule.classification
+    assert send_rule.retention == packet_rule.retention
+    assert send_rule.supports_excise is packet_rule.supports_excise
 
 
 def test_spec_channels_match_runtime() -> None:

@@ -78,6 +78,7 @@ Every field in every payload Vertex handles falls into exactly one of these clas
 | `magazine/editions/<edition>/engagement.md` | INTERNAL (aggregate engagement results) | life of program | n/a |
 | `magazine/editions/<edition>/issues/<issue>/reply_excerpts.jsonl` | PII (transient owner reply text) | 14 days, or deletion at draft match | full-file deletion |
 | `magazine/editions/<edition>/issues/<issue>/packets/*.eml` | PII (recipient and item content) | 90 days after send; 90 days after creation if not sent | full-file deletion |
+| `magazine/editions/<edition>/issues/<issue>/send/*.eml` | PII (recipient and full newsletter body) | 90 days after send; 90 days after creation if not sent | full-file deletion |
 | `magazine/editions/<edition>/issues/<issue>/scripts/*.js` | CONFIDENTIAL (issued save script and content) | deleted on close, cancellation or abandonment; 90-day fallback | full-file deletion |
 | `magazine/intake/<list>/scripts/*.js` | CONFIDENTIAL (issued status script) | deleted on close, cancellation or abandonment; 90-day fallback | full-file deletion |
 | `magazine/editions/<edition>/issues/<issue>/browser/downloads/*.json` | CONFIDENTIAL (script download content) | 90 days after send; 90 days after creation if not sent | full-file deletion |

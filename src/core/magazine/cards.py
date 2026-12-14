@@ -124,14 +124,15 @@ def send_card(*, distribution_list: str) -> VedCard:
     return VedCard(
         "Send",
         (
-            "Open the published page.",
-            f"Send it by email to {distribution_list}.",
+            "Run the send command and open the draft EML it names.",
+            f"Confirm To is {distribution_list} and Cc and Bcc are empty.",
+            "Send the draft manually.",
         ),
-        f"The message is sent to {distribution_list}.",
+        f"The unsent draft is sent from Outlook to {distribution_list}.",
         "sent",
         (
-            ("Send by email missing", "publish first"),
-            ("Wrong recipients", "cancel and type failed"),
+            ("Draft missing", "rerun send and report the error"),
+            ("Wrong envelope", "cancel and type failed"),
         ),
     )
 

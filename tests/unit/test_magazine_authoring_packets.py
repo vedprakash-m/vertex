@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
+from html import unescape
 import json
 from pathlib import Path
+import re
 import shutil
 
 import pytest
@@ -111,6 +113,75 @@ def test_packets_command_calls_generator_and_writes_unsent_owner_drafts(
         "expect": "owner replies arrive",
     }
     assert handoff["inputs"] == {}
+
+
+def test_rendered_packet_is_reader_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _program(tmp_path, monkeypatch)
+    item_path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    item = yaml.safe_load(item_path.read_text(encoding="utf-8"))
+    item["title"] = "DRAFT FOR VED REVIEW: {{fact:first-pass-time}}"
+    item["summary"] = "Use {{fact:first-pass-time}} in the reader copy."
+    item_path.write_text(yaml.safe_dump(item, sort_keys=False), encoding="utf-8")
+    edition_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    edition_payload = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition_payload["packet_email"]["subject"] = (
+        "DRAFT FOR VED REVIEW: Review Acme Wins"
+    )
+    edition_path.write_text(
+        yaml.safe_dump(edition_payload, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    authoring.packets_command(
+        program="acme",
+        edition="acme_wins",
+        issue=1,
+    )
+
+    packet_path = (
+        program_root
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "issues"
+        / "issue_001"
+        / "packets"
+        / "person_a.eml"
+    )
+    message = BytesParser(policy=policy.default).parsebytes(
+        packet_path.read_bytes()
+    )
+    bodies = (
+        str(message.get_body(preferencelist=("plain",)).get_content()),
+        str(message.get_body(preferencelist=("html",)).get_content()),
+    )
+
+    assert "DRAFT FOR VED REVIEW:" not in str(message["Subject"])
+    for body in bodies:
+        readable_body = unescape(body)
+        assert "{{" not in body
+        assert "DRAFT FOR VED REVIEW:" not in body
+        assert "90-130 sec (reported)" in body
+        assert "vault_hash" not in body
+        assert "asserted_by" not in body
+        assert "asserted_at" not in body
+        assert "ref_type" not in body
+        assert re.search(r"\b[0-9a-f]{64}\b", body) is None
+        assert readable_body.count(
+            "Reply with the code and Yes, Edit <changes>, or No."
+        ) == 1
+        assert "—" not in body
+        assert "Validation note, result summary" in body
+        assert "Digest:" not in body
 
 
 def test_packet_reminders_include_only_unanswered_current_codes(

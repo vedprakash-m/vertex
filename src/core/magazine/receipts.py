@@ -512,7 +512,7 @@ def record_intent(path: Path, intent: SaveIntent) -> SaveIntent:
         None,
     )
     if duplicate is not None:
-        if duplicate == intent:
+        if _intent_payload(duplicate) == _intent_payload(intent):
             return duplicate
         raise ValueError(f"intent_id {intent.intent_id!r} is already bound.")
     line = json.dumps(
@@ -597,7 +597,11 @@ def readiness(
     observations = tuple(row for row in rows if isinstance(row, Receipt))
     intents = tuple(row for row in rows if isinstance(row, SaveIntent))
     closed = {row.intent_id for row in observations if row.intent_id is not None}
-    open_intents = tuple(intent for intent in intents if intent.intent_id not in closed)
+    open_intents = tuple(
+        intent
+        for intent in intents
+        if intent.intent_id not in closed and intent.expires_at > now
+    )
     pin = latest_observation(observations, ObservationMode.PIN)
     epoch = (
         pin.pin_epoch
@@ -614,9 +618,18 @@ def readiness(
         else None
     )
     blocked: list[str] = []
+    retryable_draft = (
+        draft is not None
+        and draft.intent_id is not None
+        and draft.result in {"fail", "no_change", "failed"}
+    )
     if pin is None or pin.result != "match":
         blocked.append("no matching pin")
-    if draft is not None and draft.result in {"fail", "no_change"}:
+    if (
+        draft is not None
+        and draft.result in {"fail", "no_change", "failed"}
+        and not retryable_draft
+    ):
         blocked.append(f"latest draft {draft.result} failed readiness")
     if open_intents:
         expired = any(intent.expires_at <= now for intent in open_intents)
@@ -628,11 +641,14 @@ def readiness(
         and expected_version is not None
         and not open_intents
         and not (
-        draft is not None and draft.result != "match"
+            draft is not None
+            and draft.result != "match"
+            and not retryable_draft
         )
     )
     ready_for_save = (
         base_ready
+        and (draft is None or draft.result in {"match", "failed"})
         and (publish is None or publish.result != "match")
     )
     ready_to_publish = (

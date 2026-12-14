@@ -21,7 +21,7 @@ packet_email:
   from_display_name: "Program B Notes"
   from_email: "notes@example.invalid"
   intro: "Please review the items assigned to you."
-  instructions: "Reply with the code for each item and your verdict."
+  instructions: "Reply with the code and Yes, Edit <changes>, or No."
   closing: "Thank you."
 page:
   title: "Program B Notes"

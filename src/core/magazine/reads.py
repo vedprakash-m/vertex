@@ -604,13 +604,6 @@ def _page_read_record(
         "result": "match",
         "reasons": [],
     }
-    checkout_id = summary.fields.get("checkout_user_id")
-    if (
-        checkout_id is not None
-        and str(checkout_id) != str(signed_in.get("id") or "")
-    ):
-        record["result"] = "mismatch"
-        record["reasons"] = ["checked out by another user"]
     if summary.purpose in {"check", "publish"}:
         reference = _latest_reference_hashes(receipts)
         if reference is None:
@@ -823,6 +816,10 @@ def _page_urls(
             f"'{encoded_path}')/ListItemAllFields?$select=ID",
         ))
     rows.extend((
+        (
+            "site-page",
+            f"{site}/_api/sitepages/pages({item_id})",
+        ),
         ("item", item),
         (
             "versions",
@@ -1170,8 +1167,12 @@ def record_save_observation(
         for key in ("site", "list_id", "item_id", "file_name"):
             if expected_page.get(key) != observed_page.get(key):
                 raise ValueError("Save download page does not match the open intent")
+    outcome = observation.get("outcome")
+    if outcome not in {"saved", "failed"}:
+        raise ValueError("Save download outcome is invalid")
     if (
-        intent.get("payload_fingerprint") is not None
+        outcome == "saved"
+        and intent.get("payload_fingerprint") is not None
         and observation.get("payload_fingerprint") != intent.get(
             "payload_fingerprint"
         )
@@ -1197,11 +1198,12 @@ def record_save_observation(
         raise ValueError("Save observation predates intent issuance")
     if observed_at > expires_at:
         raise ValueError("Save observation exceeds intent expiry")
-    outcome = observation.get("outcome")
-    if outcome not in {"saved", "failed"}:
-        raise ValueError("Save download outcome is invalid")
     result = "match"
     if outcome == "failed":
+        if observation.get("render_digest") != expected_render_digest:
+            raise ValueError(
+                "Save download render digest does not match the open intent"
+            )
         result = "failed"
     elif (
         dict(field_hashes or {}) != dict(expected_field_hashes)
@@ -1215,7 +1217,7 @@ def record_save_observation(
         if (
             not isinstance(checkout_version, str)
             or _page_version_tuple(checkout_version)
-            <= _page_version_tuple(intent_version)
+            < _page_version_tuple(intent_version)
             or _page_version_tuple(checkout_version)[0]
             != _page_version_tuple(intent_version)[0]
         ):
@@ -1230,14 +1232,19 @@ def record_save_observation(
             raise ValueError("Save observation reports no version change")
         if (
             not isinstance(version, str)
-            or _page_version_tuple(version) <= _page_version_tuple(checkout_version)
+            or _page_version_tuple(version) <= _page_version_tuple(intent_version)
             or _page_version_tuple(version)[0]
-            != _page_version_tuple(checkout_version)[0]
+            != _page_version_tuple(intent_version)[0]
         ):
             raise ValueError("Save observation version did not advance")
     discarded = observation.get("discarded")
     if discarded is not None and not isinstance(discarded, bool):
         raise ValueError("Save observation discarded is invalid")
+    error_message = observation.get("error_message")
+    if error_message is not None and (
+        not isinstance(error_message, str) or len(error_message) > 200
+    ):
+        raise ValueError("Save observation error_message is invalid")
     login = intent.get("login")
     pinned_user_id = intent.get("pinned_user_id")
     layout_fingerprint = intent.get(
@@ -1298,6 +1305,7 @@ def record_save_observation(
         "provider_error_code": observation.get("provider_error_code"),
         "checkout_version": checkout_version,
         "discarded": discarded,
+        "error_message": error_message,
     }
     append_save_observation(receipts_path, record)
     return record

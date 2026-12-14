@@ -233,10 +233,11 @@ def test_latest_observation_filters_old_epochs_and_readiness_reports_expiry(
     state = readiness(load_receipts(path), now=NOW + timedelta(hours=25))
     assert older.pin_epoch == current.pin_epoch == 1
     assert state.ready_for_save is False
-    assert "failed" in " ".join(state.blocked_by)
+    assert state.open_intents == ()
+    assert "failed" not in " ".join(state.blocked_by)
 
 
-def test_readiness_marks_expired_open_intent_without_claiming_save(
+def test_readiness_releases_expired_open_intent_for_retry(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "receipts.jsonl"
@@ -246,9 +247,9 @@ def test_readiness_marks_expired_open_intent_without_claiming_save(
         load_receipts(path, include_intents=True),
         now=NOW + timedelta(hours=25),
     )
-    assert state.open_intents == (intent,)
+    assert state.open_intents == ()
     assert state.ready_for_save is False
-    assert any("expired" in reason for reason in state.blocked_by)
+    assert all("expired save intent" not in reason for reason in state.blocked_by)
 
 
 def test_latest_pin_epoch_wins_over_delayed_observation_time(
@@ -369,7 +370,7 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
     assert "CheckoutUser/Id,CheckoutUser/Title" in source
     assert "/driveItem/analytics/allTime" not in source
     assert "getActivitiesByInterval" not in source
-    assert "no change" in source.lower()
+    assert "did not verify the pinned version and fields" in source
     assert hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
