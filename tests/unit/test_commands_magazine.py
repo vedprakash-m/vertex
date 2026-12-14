@@ -348,6 +348,48 @@ def test_approve_routes_save_release_and_abandon_to_lifecycle(
     assert lifecycle[1][4] is True
 
 
+def test_approve_save_prints_compact_action_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        magazine.magazine_lifecycle,
+        "approve_command",
+        lambda *_args, **_kwargs: {
+            "approval_id": "save-1",
+            "bundle_path": "/issue/render/bundle/save.js",
+            "page_url": "https://example.test/teams/news/SitePages/issue.aspx",
+            "page_version": "2.0",
+            "artifacts": "RenderArtifacts(huge)",
+        },
+    )
+
+    result = runner.invoke(
+        magazine.app,
+        [
+            "approve",
+            "--program",
+            "acme",
+            "--edition",
+            "acme_wins",
+            "--issue",
+            "1",
+            "--stage",
+            "save",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output == (
+        "SAVE APPROVED\n"
+        "Approval: save-1\n"
+        "Script: /issue/render/bundle/save.js\n"
+        "Target: https://example.test/teams/news/SitePages/issue.aspx\n"
+        "Expected version: 2.0\n"
+        "Next: Run the issued save script, then record its result.\n"
+    )
+    assert "RenderArtifacts" not in result.output
+
+
 @pytest.mark.parametrize(
     ("command", "message"),
     [
