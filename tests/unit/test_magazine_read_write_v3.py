@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["item", "versions", "current-user"]),
+        ("check", ["site-page", "item", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -160,18 +160,26 @@ const pairs = purpose === "metrics"
       ["analytics-window-7", "analytics-window"]
     ]
   : [
+      ["site-page", "page-item-read"],
       ["item", "page-item-read"],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
-const responses = pairs.map(([key, fixture]) =>
-  sandbox.VERTEX_READ_CORE.parseResponse(
+const responses = pairs.map(([key, fixture]) => {
+  const body = key === "site-page"
+    ? JSON.stringify({
+        OData__UIVersionString: "2.2",
+        LatestPublishedVersion: "2.0",
+        PublishedAt: "2026-12-12T18:00:00Z"
+      })
+    : read(fixture);
+  return sandbox.VERTEX_READ_CORE.parseResponse(
     key,
     site + "/_api/test",
-    read(fixture),
+    body,
     site
-  )
-);
+  );
+});
 const summary = sandbox.VERTEX_READ_CORE.summarize(
   purpose,
   plan,
@@ -202,7 +210,7 @@ process.stdout.write(JSON.stringify(summary));
     assert "provisional" not in json.dumps(summary_payload)
     if purpose == "check":
         assert summary_payload["page"]["file_name"] == "synthetic-newsletter.aspx"
-        assert summary_payload["version"] == "2.1"
+        assert summary_payload["version"] == "2.2"
         assert summary_payload["latest_published_version"] == "2.0"
         assert summary_payload["signed_in"]["login"] == (
         "i:0#.f|membership|account_a"
@@ -747,11 +755,15 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.endsWith("/checkoutpage")) {
     checkedOut = true;
+    version = "7.1";
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
-    version = "7.1";
+    checkedOut = false;
     return response({});
+  }
+  if (url.endsWith("/sitepages/pages(42)")) {
+    return response({OData__UIVersionString: version});
   }
   if (url.includes("/versions?")) {
     return response({value: [{VersionLabel: "7.0", Created: "2026-12-12T00:00:00Z"}]});
@@ -808,6 +820,99 @@ setTimeout(() => {
         assert "VERTEX RESULT: FAILED principal" in result
 
 
+def test_save_script_refuses_success_when_post_save_hashes_differ() -> None:
+    source = _save_source("ACCOUNT-A", field_hashes=True)
+    script = r"""
+const vm = require("vm");
+const source = process.argv[1];
+const pin = JSON.parse(process.argv[2]);
+const downloads = [];
+const lines = [];
+let checkedOut = false;
+let version = "7.0";
+let siteDescription = "Description";
+const item = () => ({
+  Title: "Stale list title",
+  Description: "Stale list description",
+  FileRef: "/sites/demo/SitePages/Example.aspx",
+  FileLeafRef: "Example.aspx",
+  CanvasContent1: "[]",
+  LayoutWebpartsContent: "{\"sections\":[]}",
+  OData__UIVersionString: version,
+  CheckoutUser: checkedOut ? {Id: 17} : null,
+  ModerationStatus: 0,
+  File: {Name: "Example.aspx", CheckOutType: checkedOut ? 0 : 2}
+});
+const response = body => ({ok: true, status: 200, json: async () => body});
+const fetch = async (url, options = {}) => {
+  if (url.endsWith("/_api/web?$select=Url,Id")) return response({Url: pin.site});
+  if (url.includes("/ParentList?")) return response({Id: pin.list_id});
+  if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
+  if (url.includes("/currentuser")) return response({Id: 17, LoginName: "ACCOUNT-A"});
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.endsWith("/checkoutpage")) {
+    checkedOut = true;
+    version = "7.1";
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    checkedOut = false;
+    siteDescription = "Changed";
+    return response({});
+  }
+  if (url.endsWith("/sitepages/pages(42)")) {
+    return response({
+      OData__UIVersionString: version,
+      Title: "Example",
+      Description: siteDescription
+    });
+  }
+  if (url.includes("/versions?")) return response({value: [{VersionLabel: version}]});
+  if (url.includes("/items(42)?")) return response(item());
+  throw new Error("unexpected URL " + url);
+};
+const document = {
+  createElement: () => ({
+    set href(value) { this.value = value; },
+    click() { downloads.push(this.value); },
+    remove() {}
+  })
+};
+const console = {
+  log: (...args) => lines.push(args.join(" ")),
+  warn: (...args) => lines.push(args.join(" ")),
+  error: (...args) => lines.push(args.map(String).join(" "))
+};
+process.on("unhandledRejection", error => lines.push("REJECT " + String(error)));
+vm.runInNewContext(source, {
+  window: {
+    location: {
+      origin: "https://example.test",
+      pathname: "/sites/demo/SitePages/Example.aspx"
+    }
+  },
+  document,
+  fetch,
+  console,
+  Blob,
+  TextEncoder,
+  crypto
+});
+setTimeout(() => process.stdout.write(JSON.stringify({lines, downloads})), 300);
+"""
+    completed = subprocess.run(
+        ["node", "-e", script, source, json.dumps(_pin())],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert "VERTEX RESULT: FAILED field-hashes" in "\n".join(result["lines"])
+    assert len(result["downloads"]) == 1
+
+
 def _pin() -> dict[str, str]:
     return {
         "site": "https://example.test/sites/demo",
@@ -817,7 +922,7 @@ def _pin() -> dict[str, str]:
     }
 
 
-def _save_source(live_login: str) -> str:
+def _save_source(live_login: str, *, field_hashes: bool = False) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
     payload = {
@@ -841,6 +946,21 @@ def _save_source(live_login: str) -> str:
         "payload_fingerprint": payload_fingerprint,
         "render_digest": "a" * 64,
     }
+    if field_hashes:
+        values = {
+            "title": "Example",
+            "topic": "",
+            "banner": None,
+            "description": "Description",
+            "canvas": "[]",
+            "layout": '{"sections":[]}',
+        }
+        intent["field_hashes"] = {
+            key: hashlib.sha256(
+                b"" if value is None else str(value).encode()
+            ).hexdigest()
+            for key, value in values.items()
+        }
     replacements = {
         "__VERTEX_PIN__": json.dumps(_pin()),
         "__VERTEX_EXPECTED_VERSION__": json.dumps("7.0"),

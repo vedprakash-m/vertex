@@ -221,7 +221,7 @@ const titleAreaFields = item => {
   const listItemEndpoint =
     `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
   const readState = async () => {
-    const [item, versionsResult] = await Promise.all([
+    const [item, versionsResult, sitePage] = await Promise.all([
       get(
         `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
@@ -229,6 +229,7 @@ const titleAreaFields = item => {
         "CheckoutUser/Id,CheckoutUser/Title,File/Name,File/CheckOutType"
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
+      get(pageEndpoint).then(payload => payload?.d ?? payload),
     ]);
     const versions = versionsResult.value || [];
     const latestPublished = versions
@@ -240,8 +241,24 @@ const titleAreaFields = item => {
       .filter(Boolean)
       .sort(compareVersions)
       .at(-1);
+    const contentItem = {
+      ...item,
+      ...(sitePage?.Title == null ? {} : {Title: sitePage.Title}),
+      ...(sitePage?.Description == null ? {} : {Description: sitePage.Description}),
+      ...(sitePage?.BannerImageUrl == null ? {} : {BannerImageUrl: sitePage.BannerImageUrl}),
+      ...(sitePage?.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
+      ...(sitePage?.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
+    };
     const state = {
-      item,
+      item: contentItem,
+      listItem: item,
+      sitePage,
+      version: String(
+        sitePage?.OData__UIVersionString ??
+        sitePage?.UIVersionString ??
+        sitePage?.Version ??
+        item.OData__UIVersionString
+      ),
       latestPublished,
       newestVersion,
     };
@@ -257,12 +274,9 @@ const titleAreaFields = item => {
     }
     return state;
   };
-  const assertTarget = async (state) => {
+  const assertPageFields = async (state) => {
     assertIdentity(state);
     const item = state.item;
-    if (String(item.OData__UIVersionString) !== String(EXPECTED_VERSION)) {
-      throw new Error("SharePoint version differs from the expected version.");
-    }
     const layout = item.LayoutWebpartsContent == null
       ? ""
       : String(item.LayoutWebpartsContent);
@@ -283,12 +297,16 @@ const titleAreaFields = item => {
     }
     return state;
   };
+  const assertTarget = async (state) => {
+    await assertPageFields(state);
+    if (state.version !== String(EXPECTED_VERSION)) {
+      throw new Error("SharePoint version differs from the expected version.");
+    }
+    return state;
+  };
 
   const before = await assertTarget(await readState());
-  if (before.item.CheckoutUser || before.item.File?.CheckOutType !== 2) {
-    failureStep = "checkout";
-    throw new Error("SharePoint page is already checked out.");
-  }
+  const preCheckoutVersion = before.version;
 
   const currentUser = await request(
     `${site}/_api/web/currentuser?$select=Id,LoginName,Title,Email`
@@ -324,13 +342,7 @@ const titleAreaFields = item => {
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
   failureStep = "checkout";
 
-  const checkedOut = await assertTarget(await readState());
-  if (
-    String(checkedOut.item.CheckoutUser?.Id) !== String(currentUser.Id) ||
-    checkedOut.item.File?.CheckOutType === 2
-  ) {
-    throw new Error("SharePoint checkout was not established.");
-  }
+  const checkedOut = await assertPageFields(await readState());
   failureStep = "save";
   await request(`${pageEndpoint}/savepageasdraft`, {
     method: "POST",
@@ -341,13 +353,10 @@ const titleAreaFields = item => {
     }),
   });
 
-  const after = assertIdentity(await readState());
-  const currentVersion = String(after.item.OData__UIVersionString);
-  const outcome = compareVersions(currentVersion, EXPECTED_VERSION) > 0
-    ? "match"
-    : "no_change";
-  if (outcome === "no_change") {
-    console.warn("SharePoint save reported as no change.");
+  const after = await assertPageFields(await readState());
+  const currentVersion = after.version;
+  if (compareVersions(currentVersion, preCheckoutVersion) <= 0) {
+    throw new Error("SharePoint save did not advance the page version.");
   }
   const observation = {
     schema_version: "3.0",
@@ -378,7 +387,7 @@ const titleAreaFields = item => {
     payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
     layout_fingerprint: await fingerprint(after.item.LayoutWebpartsContent || ""),
     render_digest: RENDER_DIGEST,
-    version_changed: outcome === "match",
+    version_changed: true,
   };
   downloadRecord(observation);
   console.log(
@@ -397,12 +406,13 @@ const titleAreaFields = item => {
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
-    version: item?.OData__UIVersionString == null
+    version: latestState?.version ??
+      (item?.OData__UIVersionString == null
+        ? null
+        : String(item.OData__UIVersionString)),
+    checkout_user_id: latestState?.listItem?.CheckoutUser?.Id == null
       ? null
-      : String(item.OData__UIVersionString),
-    checkout_user_id: item?.CheckoutUser?.Id == null
-      ? null
-      : String(item.CheckoutUser.Id),
+      : String(latestState.listItem.CheckoutUser.Id),
     field_hashes: item ? await (async () => {
       const titleArea = titleAreaFields(item);
       const values = {

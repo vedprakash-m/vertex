@@ -165,11 +165,16 @@ def approve_save(
         rejected_reply_ids = tuple(
             admitted[index - 1][0].reply_id for index in sorted(rejected)
         )
+        journal = load_receipts(paths["receipts"], include_intents=True)
+        state = readiness(journal, now=datetime.now(timezone.utc))
+        retry_binding = _save_retry_binding(journal, now=datetime.now(timezone.utc))
         proposed = _owner_approvals(
             admitted,
             rejected_rows=rejected,
             rejected_reply_ids=rejected_reply_ids,
             recorded=recorded,
+            approval_binding=retry_binding,
+            existing=load_owner_approvals(paths["approvals"]),
         )
         gate_results, artifacts = _render(
             program_root,
@@ -181,9 +186,7 @@ def approve_save(
             replies=replies,
             approvals=proposed,
         )
-        journal = load_receipts(paths["receipts"], include_intents=True)
         observations = tuple(row for row in journal if isinstance(row, Receipt))
-        state = readiness(journal, now=datetime.now(timezone.utc))
         expected = _expected_save_receipt(observations)
         if expected is None or expected.page_version is None:
             raise ValueError("A successful pin or draft receipt is required.")
@@ -194,17 +197,19 @@ def approve_save(
             expected_version=expected.page_version,
             render_digest=artifacts.manifest.render_digest,
         )
-        if approval is None:
+        approval_id = "save-" + _hash(
+            recorded.principal or recorded.asserted_by,
+            expected.page_version,
+            artifacts.manifest.render_digest,
+            pin.identity.site,
+            pin.identity.list_id,
+            pin.identity.item_id,
+            pin.identity.file_name,
+            *(() if retry_binding is None else (retry_binding,)),
+        )
+        if approval is None or approval.approval_id != approval_id:
             approval = DraftVisibilityApproval(
-                approval_id="save-" + _hash(
-                    recorded.principal or recorded.asserted_by,
-                    expected.page_version,
-                    artifacts.manifest.render_digest,
-                    pin.identity.site,
-                    pin.identity.list_id,
-                    pin.identity.item_id,
-                    pin.identity.file_name,
-                ),
+                approval_id=approval_id,
                 page_pin=pin,
                 expected_version=expected.page_version,
                 render_digest=artifacts.manifest.render_digest,
@@ -223,6 +228,11 @@ def approve_save(
             intent,
             now=datetime.now(timezone.utc),
         )
+        if (
+            len(state.open_intents) == 1
+            and state.open_intents[0].intent_id == intent.intent_id
+        ):
+            intent = state.open_intents[0]
         script = _issue_save_bytes(
             artifacts=artifacts,
             pin=pin,
@@ -763,31 +773,62 @@ def _owner_approvals(
     rejected_rows: frozenset[int],
     rejected_reply_ids: tuple[str, ...],
     recorded: OperatorAssertionRef,
+    approval_binding: str | None = None,
+    existing: tuple[OwnerApproval, ...] = (),
 ) -> tuple[OwnerApproval, ...]:
     principal = recorded.principal
     if not principal:
         raise ValueError("Owner approval requires an OS principal.")
-    return tuple(
-        OwnerApproval(
-            approval_id="apv-"
-            + _hash(
-                reply.reply_id,
-                packet.item_id,
-                packet.item_revision,
-                packet.digest,
-                principal,
-            ),
-            item_id=packet.item_id,
-            item_revision=packet.item_revision,
-            digest=packet.digest,
-            reply_id=reply.reply_id,
-            approved_by_os_principal=principal,
-            approved_at=recorded.asserted_at,
-            rejected_reply_ids=rejected_reply_ids,
+    approvals: list[OwnerApproval] = []
+    existing_by_id = {row.approval_id: row for row in existing}
+    for row, (reply, packet) in enumerate(admitted, 1):
+        if row in rejected_rows or reply.verdict != "yes":
+            continue
+        approval_id = "apv-" + _hash(
+            reply.reply_id,
+            packet.item_id,
+            packet.item_revision,
+            packet.digest,
+            principal,
+            *(() if approval_binding is None else (approval_binding,)),
         )
-        for row, (reply, packet) in enumerate(admitted, 1)
-        if row not in rejected_rows and reply.verdict == "yes"
-    )
+        approval = existing_by_id.get(approval_id)
+        if approval is None:
+            approval = OwnerApproval(
+                approval_id=approval_id,
+                item_id=packet.item_id,
+                item_revision=packet.item_revision,
+                digest=packet.digest,
+                reply_id=reply.reply_id,
+                approved_by_os_principal=principal,
+                approved_at=recorded.asserted_at,
+                rejected_reply_ids=rejected_reply_ids,
+            )
+        approvals.append(approval)
+    return tuple(approvals)
+
+
+def _save_retry_binding(
+    journal: tuple[Receipt | SaveIntent, ...],
+    *,
+    now: datetime,
+) -> str | None:
+    observations = tuple(row for row in journal if isinstance(row, Receipt))
+    intents = tuple(row for row in journal if isinstance(row, SaveIntent))
+    for index, intent in reversed(tuple(enumerate(intents, start=1))):
+        closed = tuple(
+            row
+            for row in observations
+            if row.intent_id == intent.intent_id
+        )
+        if (
+            not closed
+            and intent.expires_at <= now
+        ) or any(
+            row.result in {"fail", "no_change", "failed"} for row in closed
+        ):
+            return f"{index}:{intent.intent_id}"
+    return None
 
 
 def _render(
@@ -1027,10 +1068,29 @@ def _expected_save_receipt(receipts: tuple[Receipt, ...]) -> Receipt | None:
         for index, row in page_rows
         if getattr(row, "pin_epoch", 0) == epoch
     )
+    if not current_epoch:
+        return None
     latest = max(
         current_epoch, key=lambda item: (item[1].observed_at, item[0])
     )[1]
-    return latest if latest.result == "match" else None
+    if latest.result == "match":
+        return latest
+    if (
+        latest.mode != "draft"
+        or latest.result not in {"fail", "no_change", "failed"}
+        or getattr(latest, "intent_id", None) is None
+    ):
+        return None
+    matching = tuple(
+        item
+        for item in current_epoch
+        if item[1].result == "match"
+    )
+    return (
+        max(matching, key=lambda item: (item[1].observed_at, item[0]))[1]
+        if matching
+        else None
+    )
 
 
 def _require_retryable_intents(
@@ -1043,7 +1103,7 @@ def _require_retryable_intents(
         return
     if (
         len(open_intents) == 1
-        and open_intents[0] == requested
+        and open_intents[0].intent_id == requested.intent_id
         and requested.expires_at > now
     ):
         return
@@ -1245,7 +1305,7 @@ def _new_save_intent(
         or not layout_fingerprint
     ):
         raise ValueError("The current pin lacks ADR-0025 epoch and layout binding.")
-    created_at = approval.recorded_at
+    created_at = operator.asserted_at
     os_principal = operator.principal
     if not os_principal:
         raise ValueError("Save intent requires an OS principal.")
@@ -1292,7 +1352,7 @@ def _new_save_intent(
         layout_fingerprint=layout_fingerprint,
         payload_fingerprint=payload_fingerprint,
         render_digest=artifacts.manifest.render_digest,
-        recorded=approval.recorded,
+        recorded=operator,
         login=str(login) if schema_version == "3.0" else None,
         os_principal=os_principal,
         pinned_user_id=(

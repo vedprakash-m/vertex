@@ -604,13 +604,6 @@ def _page_read_record(
         "result": "match",
         "reasons": [],
     }
-    checkout_id = summary.fields.get("checkout_user_id")
-    if (
-        checkout_id is not None
-        and str(checkout_id) != str(signed_in.get("id") or "")
-    ):
-        record["result"] = "mismatch"
-        record["reasons"] = ["checked out by another user"]
     if summary.purpose in {"check", "publish"}:
         reference = _latest_reference_hashes(receipts)
         if reference is None:
@@ -823,6 +816,10 @@ def _page_urls(
             f"'{encoded_path}')/ListItemAllFields?$select=ID",
         ))
     rows.extend((
+        (
+            "site-page",
+            f"{site}/_api/sitepages/pages({item_id})",
+        ),
         ("item", item),
         (
             "versions",
