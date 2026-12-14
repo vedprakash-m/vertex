@@ -795,14 +795,19 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.endsWith("/checkoutpage")) {
     checkedOut = true;
-    return response({});
-  }
-  if (url.endsWith("/savepageasdraft")) {
     version = "7.1";
     return response({});
   }
+  if (url.endsWith("/discardpage")) {
+    checkedOut = false;
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    version = "7.2";
+    return response({});
+  }
   if (url.includes("/versions?")) {
-    return response({value: [{VersionLabel: "7.0", Created: "2026-12-12T00:00:00Z"}]});
+    return response({value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]});
   }
   if (url.includes("/items(42)?")) return response(item());
   if (url.includes("/driveItem/analytics") || url.includes("/getActivitiesByInterval")) {
@@ -854,6 +859,150 @@ setTimeout(() => {
         assert "VERTEX RESULT: OK" in result
     else:
         assert "VERTEX RESULT: FAILED principal" in result
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_step", "expected_discarded"),
+    [
+        ("checkout-version", "checkout", True),
+        ("checkout-user", "checkout", True),
+        ("checkout-layout", "layout", True),
+        ("save-no-change", "save", True),
+        ("save-failure", "save", True),
+        ("discard-failure", "save", False),
+    ],
+)
+def test_save_script_discards_established_checkout_on_later_failure(
+    scenario: str,
+    expected_step: str,
+    expected_discarded: bool,
+) -> None:
+    source = _save_source("account-a")
+    script = r"""
+const vm = require("vm");
+const source = process.argv[1];
+const scenario = process.argv[2];
+const pin = JSON.parse(process.argv[3]);
+const writes = [];
+const downloads = [];
+let checkedOut = false;
+let checkoutFailed = false;
+let version = "7.0";
+let layout = "{\"sections\":[]}";
+const response = body => ({
+  ok: true,
+  status: 200,
+  json: async () => body
+});
+const failure = code => ({
+  ok: false,
+  status: 500,
+  clone: () => ({json: async () => ({error: {code}})})
+});
+const item = () => ({
+  Title: "Example",
+  Description: "Description",
+  FileRef: "/sites/demo/SitePages/Example.aspx",
+  FileLeafRef: "Example.aspx",
+  CanvasContent1: "[]",
+  LayoutWebpartsContent: layout,
+  OData__UIVersionString: version,
+  CheckoutUser: checkedOut ? {
+    Id: scenario === "checkout-user" ? 99 : 17,
+    Title: "Account A"
+  } : null,
+  ModerationStatus: 0,
+  File: {Name: "Example.aspx", CheckOutType: checkedOut ? 0 : 2}
+});
+const fetch = async (url, options = {}) => {
+  const method = String(options.method || "GET").toUpperCase();
+  if (method !== "GET") writes.push(method + " " + url);
+  if (url.endsWith("/_api/web?$select=Url,Id")) {
+    return response({Url: pin.site, Id: "site-id"});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
+    return response({Id: pin.list_id});
+  }
+  if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
+  if (url.includes("/currentuser")) {
+    return response({
+      Id: 17,
+      LoginName: "account-a",
+      Title: "Account A",
+      Email: "account-a"
+    });
+  }
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.endsWith("/checkoutpage")) {
+    checkedOut = true;
+    if (scenario !== "checkout-version") version = "7.1";
+    if (scenario === "checkout-layout") layout = "{\"sections\":[\"changed\"]}";
+    return response({});
+  }
+  if (url.endsWith("/discardpage")) {
+    if (scenario === "discard-failure") return failure("discard.failed");
+    checkedOut = false;
+    return response({});
+  }
+  if (url.endsWith("/savepageasdraft")) {
+    if (scenario === "save-failure" || scenario === "discard-failure") {
+      checkoutFailed = true;
+      return failure("save.failed");
+    }
+    if (scenario !== "save-no-change") version = "7.2";
+    return response({});
+  }
+  if (url.includes("/versions?")) {
+    return response({value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]});
+  }
+  if (url.includes("/items(42)?")) return response(item());
+  throw new Error("unexpected URL " + url);
+};
+const document = {
+  createElement: () => ({
+    click() {
+      const text = decodeURIComponent(this.href.slice(this.href.indexOf(",") + 1));
+      downloads.push(JSON.parse(text));
+    },
+    remove() {}
+  })
+};
+const sandbox = {
+  window: {
+    location: {
+      origin: "https://example.test",
+      pathname: "/sites/demo/SitePages/Example.aspx"
+    }
+  },
+  document,
+  fetch,
+  console: {log() {}, warn() {}, error() {}},
+  TextEncoder,
+  crypto
+};
+process.on("unhandledRejection", () => {});
+vm.runInNewContext(source, sandbox, {filename: "save.js"});
+setTimeout(() => {
+  process.stdout.write(JSON.stringify({writes, downloads, checkoutFailed}));
+}, 300);
+"""
+    completed = subprocess.run(
+        ["node", "-e", script, source, scenario, json.dumps(_pin())],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    outcome = json.loads(completed.stdout)
+    assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
+    assert len(outcome["downloads"]) == 1, outcome
+    observation = outcome["downloads"][0]
+    assert observation["outcome"] == "failed"
+    assert observation["step"] == expected_step
+    assert observation["discarded"] is expected_discarded
+    if scenario in {"save-failure", "discard-failure"}:
+        assert observation["provider_error_code"] == "save.failed"
 
 
 def _pin() -> dict[str, str]:
