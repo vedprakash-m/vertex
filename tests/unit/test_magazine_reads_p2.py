@@ -102,6 +102,7 @@ def test_pin_plan_uses_console_default_and_writes_only_contained_program_files(
         "pin-resolve",
         "site-page",
         "item",
+        "file-state",
         "versions",
         "current-user",
     ]
@@ -262,7 +263,12 @@ const fixtures = process.argv[2] + "/";
 let body = "";
 const tab = {
   goto: async url => {
-    if (url.includes("GetFileByServerRelativeUrl")) {
+    if (
+      url.includes("GetFileByServerRelativeUrl") &&
+      url.includes("$select=CheckOutType")
+    ) {
+      body = JSON.stringify({CheckOutType: 2});
+    } else if (url.includes("GetFileByServerRelativeUrl")) {
       body = fs.readFileSync(fixtures + "pin-by-url.json", "utf8");
     } else if (url.includes("/sitepages/pages(")) {
       body = JSON.stringify({

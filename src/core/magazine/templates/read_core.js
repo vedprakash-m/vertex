@@ -467,6 +467,8 @@
     const listedItem = listedBody.d ?? listedBody;
     const sitePageBody = responseBody(responses, "site-page") || {};
     const sitePage = sitePageBody.d ?? sitePageBody;
+    const fileStateBody = responseBody(responses, "file-state") || {};
+    const fileState = fileStateBody.d ?? fileStateBody;
     const item = {
       ...listedItem,
       ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
@@ -518,8 +520,10 @@
       ),
       checked_out:
         sitePage.IsPageCheckedOutToCurrentUser == null
+          || fileState.CheckOutType == null
           ? null
-          : sitePage.IsPageCheckedOutToCurrentUser === true,
+          : sitePage.IsPageCheckedOutToCurrentUser === true ||
+            fileState.CheckOutType !== 2,
       versions,
       latest_published_version:
         sitePage.LatestPublishedVersion ??

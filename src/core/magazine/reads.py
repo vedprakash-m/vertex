@@ -187,6 +187,7 @@ def resolve_read_plan(
                 list_id,
                 "{item}",
                 pin_path=urlparse(page_url).path,
+                file_path=urlparse(page_url).path,
             )
             pin_epoch = (latest_pin[0] + 1) if latest_pin else 1
         else:
@@ -199,7 +200,12 @@ def resolve_read_plan(
             if not page_url:
                 page_url = _page_url_from_identity(page)
                 target["page_url"] = page_url
-            urls = _page_urls(site, list_id, item_id)
+            urls = _page_urls(
+                site,
+                list_id,
+                item_id,
+                file_path=urlparse(page_url).path,
+            )
             if request.purpose == "metrics":
                 anchor = (now.date() - timedelta(days=30)).isoformat()
                 today = now.date().isoformat()
@@ -798,6 +804,7 @@ def _page_urls(
     item_id: str,
     *,
     pin_path: str | None = None,
+    file_path: str | None = None,
 ) -> tuple[tuple[str, str], ...]:
     fields = (
         "Title,BannerImageUrl,Description,FileRef,FileLeafRef,"
@@ -823,6 +830,11 @@ def _page_urls(
             f"{site}/_api/sitepages/pages({item_id})",
         ),
         ("item", item),
+        (
+            "file-state",
+            f"{site}/_api/web/GetFileByServerRelativeUrl("
+            f"'{quote(file_path or '', safe='/-_.~')}')?$select=CheckOutType",
+        ),
         (
             "versions",
             f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})/"

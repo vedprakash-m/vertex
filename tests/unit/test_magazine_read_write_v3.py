@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["site-page", "item", "versions", "current-user"]),
+        ("check", ["site-page", "item", "file-state", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -162,6 +162,7 @@ const pairs = purpose === "metrics"
   : [
       ["site-page", "page-item-read"],
       ["item", "page-item-read"],
+      ["file-state", null],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
@@ -173,6 +174,8 @@ const responses = pairs.map(([key, fixture]) => {
       PublishedAt: "2026-12-12T18:00:00Z",
       IsPageCheckedOutToCurrentUser: false
       })
+    : key === "file-state"
+      ? JSON.stringify({CheckOutType: 2})
     : read(fixture);
   return sandbox.VERTEX_READ_CORE.parseResponse(
     key,
@@ -803,6 +806,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) {
     return response({ID: pin.item_id});
   }
@@ -981,6 +985,7 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("/ParentList?")) {
     return response({Id: pin.list_id});
   }
+  if (url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
   if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
   if (url.includes("/currentuser")) {
     return response({

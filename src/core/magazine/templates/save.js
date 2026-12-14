@@ -233,7 +233,7 @@ const titleAreaFields = item => {
   const listItemEndpoint =
     `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
   const readState = async () => {
-    const [item, sitePage, versionsResult] = await Promise.all([
+    const [item, sitePage, fileState, versionsResult] = await Promise.all([
       get(
         `${listItemEndpoint}?$expand=CheckoutUser,File&$select=Title,BannerImageUrl,` +
         "Description,FileRef,FileLeafRef,CanvasContent1,LayoutWebpartsContent," +
@@ -244,6 +244,10 @@ const titleAreaFields = item => {
         `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser,Title,` +
         "TopicHeader,BannerImageUrl,Description,CanvasContent1," +
         "LayoutWebpartsContent"
+      ),
+      get(
+        `${site}/_api/web/GetFileByServerRelativeUrl(` +
+        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType`
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
@@ -269,6 +273,7 @@ const titleAreaFields = item => {
       item: contentItem,
       listItem: item,
       sitePage,
+      fileState,
       versions,
       latestPublished,
       newestVersion,
@@ -326,6 +331,7 @@ const titleAreaFields = item => {
   const before = await assertTarget(await readState());
   if (
     before.sitePage.IsPageCheckedOutToCurrentUser !== false
+      || before.fileState.CheckOutType !== 2
   ) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
@@ -411,6 +417,7 @@ const titleAreaFields = item => {
     compareVersions(currentVersion, checkoutVersion) >= 0 &&
     currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
     after.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    after.fileState.CheckOutType === 2 &&
     JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
   )
     ? "match"

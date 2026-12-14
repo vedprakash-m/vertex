@@ -75,6 +75,12 @@ export class SharePointMock {
     if (this.unavailableSelectedFields(target).length) {
       return {error: {code: "InvalidClientQueryException"}};
     }
+    if (
+      target.includes("GetFileByServerRelativeUrl") &&
+      target.includes("$select=CheckOutType")
+    ) {
+      return {CheckOutType: 2};
+    }
     if (target.includes("GetFileByServerRelativeUrl")) {
       return this.fixture("pin-by-url.json") || {ID: 7};
     }
@@ -132,6 +138,11 @@ export class SharePointMock {
     let body;
     if (path.includes("/_api/web?$select=Url,Id")) {
       body = {Url: this.capture.page.site, Id: "synthetic-site"};
+    } else if (
+      path.includes("GetFileByServerRelativeUrl") &&
+      path.includes("$select=CheckOutType")
+    ) {
+      body = {CheckOutType: 2};
     } else if (
       path.includes("GetFileByServerRelativeUrl") &&
       path.includes("/ParentList?")
