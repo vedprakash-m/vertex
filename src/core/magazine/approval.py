@@ -189,7 +189,8 @@ def approve_save(
         )
         journal = load_receipts(paths["receipts"], include_intents=True)
         observations = tuple(row for row in journal if isinstance(row, Receipt))
-        state = readiness(journal, now=datetime.now(timezone.utc))
+        issued_at = _utcnow()
+        state = readiness(journal, now=issued_at)
         expected = _expected_save_receipt(observations)
         if expected is None or expected.page_version is None:
             raise ValueError("A successful pin or draft receipt is required.")
@@ -215,7 +216,7 @@ def approve_save(
                 expected_version=expected.page_version,
                 render_digest=artifacts.manifest.render_digest,
                 answer=answer,
-                recorded_at=datetime.now(timezone.utc),
+                recorded_at=issued_at,
                 recorded=recorded,
             )
         intent = _new_save_intent(
@@ -223,11 +224,12 @@ def approve_save(
             artifacts=artifacts,
             operator=recorded,
             expected=expected,
+            issued_at=issued_at,
         )
         _require_retryable_intents(
             state.open_intents,
             intent,
-            now=datetime.now(timezone.utc),
+            now=issued_at,
         )
         script = _issue_save_bytes(
             artifacts=artifacts,
@@ -1273,6 +1275,7 @@ def _new_save_intent(
     artifacts: RenderArtifacts,
     operator: OperatorAssertionRef,
     expected: Receipt,
+    issued_at: datetime,
 ) -> SaveIntent:
     pin_epoch = getattr(expected, "pin_epoch", None)
     layout_fingerprint = getattr(expected, "layout_fingerprint", None)
@@ -1283,7 +1286,6 @@ def _new_save_intent(
         or not layout_fingerprint
     ):
         raise ValueError("The current pin lacks ADR-0025 epoch and layout binding.")
-    created_at = approval.recorded_at
     os_principal = operator.principal
     if not os_principal:
         raise ValueError("Save intent requires an OS principal.")
@@ -1320,10 +1322,8 @@ def _new_save_intent(
         intent_id=intent_id,
         operation=IntentOperation.SAVE,
         principal=os_principal,
-        created_at=created_at,
-        expires_at=created_at + timedelta(
-            hours=4 if schema_version == "3.0" else 24
-        ),
+        created_at=issued_at,
+        expires_at=issued_at + timedelta(hours=4),
         page=approval.page_pin.identity,
         pin_epoch=pin_epoch,
         expected_version=approval.expected_version,
