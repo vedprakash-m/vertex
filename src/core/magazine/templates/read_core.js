@@ -466,9 +466,18 @@
     )
   );
   const pageSummary = (plan, responses) => {
-    const item = responseBody(responses, "item") || {};
+    const listedBody = responseBody(responses, "item") || {};
+    const listedItem = listedBody.d ?? listedBody;
     const sitePageBody = responseBody(responses, "site-page") || {};
-    const sitePage = sitePageBody.d || sitePageBody;
+    const sitePage = sitePageBody.d ?? sitePageBody;
+    const item = {
+      ...listedItem,
+      ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
+      ...(sitePage.Description == null ? {} : {Description: sitePage.Description}),
+      ...(sitePage.BannerImageUrl == null ? {} : {BannerImageUrl: sitePage.BannerImageUrl}),
+      ...(sitePage.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
+      ...(sitePage.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
+    };
     const versionsBody = responseBody(responses, "versions") || {};
     const currentUser = responseBody(responses, "current-user") || {};
     const versions = (versionsBody.value || [])
@@ -501,16 +510,30 @@
     };
     return {
       page,
-      version: sitePage.Version == null
-        ? item.OData__UIVersionString == null
-          ? null
-          : String(item.OData__UIVersionString)
-        : String(sitePage.Version),
+      version: (
+        sitePage.OData__UIVersionString ??
+        sitePage.UIVersionString ??
+        sitePage.Version ??
+        item.OData__UIVersionString
+      ) == null ? null : String(
+        sitePage.OData__UIVersionString ??
+        sitePage.UIVersionString ??
+        sitePage.Version ??
+        item.OData__UIVersionString
+      ),
       versions,
-      latest_published_version: latestPublished?.version ?? null,
-      published_at: latestPublished?.created ?? null,
-      promoted_state: item.PromotedState ?? null,
-      moderation: item.ModerationStatus ?? null,
+      latest_published_version:
+        sitePage.LatestPublishedVersion ??
+        sitePage.PublishedVersion ??
+        latestPublished?.version ??
+        null,
+      published_at:
+        sitePage.PublishedAt ??
+        sitePage.LastPublishedAt ??
+        latestPublished?.created ??
+        null,
+      promoted_state: sitePage.PromotedState ?? item.PromotedState ?? null,
+      moderation: sitePage.ModerationStatus ?? item.ModerationStatus ?? null,
       checkout_user_id: sitePage.IsPageCheckedOutToCurrentUser === true
         ? String(currentUser.Id ?? "")
         : null,

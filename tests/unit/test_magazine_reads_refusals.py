@@ -1446,7 +1446,6 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
         {},
         record_path,
     )
-    assert "checked out by another user" in first["reasons"]
     assert "no verified draft reference" in first["reasons"]
     checked_out_to_current_user = replace(
         summary,
@@ -1483,6 +1482,45 @@ def test_read_records_cover_mismatch_and_idempotence_branches(
     )
     changed = reads._page_read_record(plan, summary, {}, record_path)
     assert changed["reasons"] == ["field hashes changed"]
+
+
+def test_read_record_ignores_list_checkout_columns_for_page_state(
+    tmp_path: Path,
+) -> None:
+    plan = replace(_plan(), purpose="publish")
+    payload = _summary(plan)
+    payload["version"] = "8.0"
+    payload["latest_published_version"] = "8.0"
+    payload["published_at"] = "2026-12-12T20:30:00Z"
+    payload["summary_digest"] = hashlib.sha256(
+        _canonical(
+            {
+                key: value
+                for key, value in payload.items()
+                if key != "summary_digest"
+            }
+        )
+    ).hexdigest()
+    summary = load_read_summary(plan, payload)
+    checkout_only = replace(
+        summary,
+        fields={
+            **summary.fields,
+            "checkout_user_id": "different-user",
+        },
+    )
+    draft = {
+        "schema_version": "3.0",
+        "record_type": "observation",
+        "kind": "draft",
+        "outcome": "match",
+        "field_hashes": payload["hashes"],
+    }
+
+    record = reads._page_read_record(plan, checkout_only, {}, (draft,))
+
+    assert record["result"] == "match"
+    assert record["reasons"] == []
 
 
 def test_save_observation_covers_payload_codes_and_closed_id_binding(

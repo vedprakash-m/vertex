@@ -98,11 +98,13 @@ def evaluate(
         intent
         for intent in unresolved_intents
         if _positive_epoch(intent.get("pin_epoch")) == epoch
+        and not _expired(intent, now)
     )
     old_intents = tuple(
         intent
         for intent in unresolved_intents
         if _positive_epoch(intent.get("pin_epoch")) < epoch
+        and not _expired(intent, now)
     )
     pending_attempt = _pending_send_attempt(records.receipts)
     newest_release = _latest_release(records.releases)
@@ -129,8 +131,12 @@ def evaluate(
     failed_draft = bool(
         current_draft is not None
         and (
-            current_draft.get("outcome") in {"mismatch", "failed", "fail"}
-            or current_draft.get("projection_match") is False
+            current_draft.get("outcome") == "mismatch"
+            or (
+                current_draft.get("projection_match") is False
+                and current_draft.get("outcome")
+                not in {"failed", "fail", "no_change", "abandoned"}
+            )
         )
     )
     verified_draft = bool(
@@ -200,14 +206,14 @@ def evaluate(
             if expired
             else "SAVE NOT READY: a save intent is open"
         )
-    if failed_draft:
-        blockers.append(
-            "RELEASE NOT READY: save observation failed or did not match"
-        )
     if old_intents:
         blockers.append(
             "SAVE NOT READY: unreconciled old-epoch save intent requires "
             "re-pin or abandon-save"
+        )
+    if failed_draft:
+        blockers.append(
+            "RELEASE NOT READY: save observation failed or did not match"
         )
     abandoned = _abandoned_without_repin(records.receipts, epoch)
     if abandoned:
@@ -507,7 +513,15 @@ def _open_intents(
         elif (
             row.get("record_type") == "observation"
             and row.get("kind") == "draft"
-            and row.get("outcome") in {"match", "mismatch", "failed"}
+            and row.get("outcome")
+            in {
+                "match",
+                "mismatch",
+                "failed",
+                "fail",
+                "no_change",
+                "abandoned",
+            }
         ):
             draft_closed.add(intent_id)
     opened: list[Mapping[str, object]] = []

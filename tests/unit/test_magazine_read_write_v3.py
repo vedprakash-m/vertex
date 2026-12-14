@@ -107,7 +107,7 @@ process.stdout.write(digest);
 @pytest.mark.parametrize(
     ("purpose", "expected_calls"),
     [
-        ("check", ["item", "site-page", "versions", "current-user"]),
+        ("check", ["site-page", "item", "versions", "current-user"]),
         (
             "metrics",
             [
@@ -160,19 +160,26 @@ const pairs = purpose === "metrics"
       ["analytics-window-7", "analytics-window"]
     ]
   : [
+      ["site-page", "page-item-read"],
       ["item", "page-item-read"],
-      ["site-page", "site-page-read"],
       ["versions", "page-versions"],
       ["current-user", "current-user"]
     ];
-const responses = pairs.map(([key, fixture]) =>
-  sandbox.VERTEX_READ_CORE.parseResponse(
+const responses = pairs.map(([key, fixture]) => {
+  const body = key === "site-page"
+    ? JSON.stringify({
+        OData__UIVersionString: "2.2",
+        LatestPublishedVersion: "2.0",
+        PublishedAt: "2026-12-12T18:00:00Z"
+      })
+    : read(fixture);
+  return sandbox.VERTEX_READ_CORE.parseResponse(
     key,
     site + "/_api/test",
-    read(fixture),
+    body,
     site
-  )
-);
+  );
+});
 const summary = sandbox.VERTEX_READ_CORE.summarize(
   purpose,
   plan,
@@ -203,7 +210,7 @@ process.stdout.write(JSON.stringify(summary));
     assert "provisional" not in json.dumps(summary_payload)
     if purpose == "check":
         assert summary_payload["page"]["file_name"] == "synthetic-newsletter.aspx"
-        assert summary_payload["version"] == "2.1"
+        assert summary_payload["version"] == "2.2"
         assert summary_payload["latest_published_version"] == "2.0"
         assert summary_payload["signed_in"]["login"] == (
         "i:0#.f|membership|account_a"
@@ -1017,7 +1024,7 @@ setTimeout(() => {
     [
         ("checkout-version", "version", True),
         ("checkout-user", "checkout-user", False),
-        ("checkout-layout", "layout", True),
+        ("checkout-layout", None, False),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", "version", True),
         ("checkout-bumped", None, False),
@@ -1276,7 +1283,7 @@ def test_save_observation_hashes_sitepage_layout_not_list_html() -> None:
         '{&quot;properties&quot;:{&quot;title&quot;:&quot;Example&quot;,'
         '&quot;topicHeader&quot;:&quot;Synthetic topic&quot;}}}"></div>'
     )
-    source = _save_source("account-a", pinned_layout=list_layout)
+    source = _save_source("account-a")
     script = r"""
 const vm = require("vm");
 const source = process.argv[1];

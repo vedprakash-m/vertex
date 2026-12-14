@@ -842,13 +842,11 @@ def _page_urls(
             f"'{encoded_path}')/ListItemAllFields?$select=ID",
         ))
     rows.extend((
-        ("item", item),
         (
             "site-page",
-            f"{site}/_api/sitepages/pages({item_id})"
-            "?$select=Version,IsPageCheckedOutToCurrentUser,"
-            "LayoutWebpartsContent",
+            f"{site}/_api/sitepages/pages({item_id})",
         ),
+        ("item", item),
         (
             "versions",
             f"{site}/_api/web/lists(guid'{list_id}')/items({item_id})/"

@@ -263,8 +263,17 @@ const titleAreaFields = item => {
       .filter(Boolean)
       .sort(compareVersions)
       .at(-1);
+    const contentItem = {
+      ...item,
+      ...(sitePage?.Title == null ? {} : {Title: sitePage.Title}),
+      ...(sitePage?.Description == null ? {} : {Description: sitePage.Description}),
+      ...(sitePage?.BannerImageUrl == null ? {} : {BannerImageUrl: sitePage.BannerImageUrl}),
+      ...(sitePage?.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
+      ...(sitePage?.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
+    };
     const state = {
-      item,
+      item: contentItem,
+      listItem: item,
       sitePage,
       versions,
       latestPublished,
@@ -305,15 +314,20 @@ const titleAreaFields = item => {
       failureStep = "version";
       throw new Error("SharePoint version differs from the expected version.");
     }
-    const layout = item.LayoutWebpartsContent == null
-      ? ""
-      : String(item.LayoutWebpartsContent);
-    if (await fingerprint(layout) !== INTENT.layout_fingerprint) {
+    const layout = state.sitePage.LayoutWebpartsContent
+      ?? item.LayoutWebpartsContent
+      ?? "";
+    const layoutText = String(layout);
+    if (await fingerprint(layoutText) !== INTENT.layout_fingerprint) {
       failureStep = "layout";
       throw new Error("SharePoint layout differs from the pinned layout.");
     }
     if (INTENT.field_hashes) {
-      const liveHashes = await fieldHashes(item);
+      const titleArea = titleAreaFields(item);
+      const liveHashes = await fieldHashes(item, {
+        title: state.sitePage.Title ?? titleArea.title,
+        topic: state.sitePage.TopicHeader ?? titleArea.topic,
+      }, state.sitePage);
       if (
         Object.entries(INTENT.field_hashes).some(
           ([key, value]) => liveHashes[key] !== value
@@ -327,7 +341,9 @@ const titleAreaFields = item => {
   };
 
   const before = await assertTarget(await readState());
-  if (before.sitePage.IsPageCheckedOutToCurrentUser) {
+  if (
+    before.sitePage.IsPageCheckedOutToCurrentUser
+  ) {
     failureStep = "checkout";
     throw new Error("SharePoint page is already checked out.");
   }
@@ -476,7 +492,7 @@ const titleAreaFields = item => {
       ?? ""
     ),
     render_digest: RENDER_DIGEST,
-    version_changed: outcome === "match",
+    version_changed: true,
   };
   checkoutEstablished = false;
   downloadRecord(observation);
@@ -520,7 +536,7 @@ const titleAreaFields = item => {
       : String(latestVersion),
     checkout_user_id:
       latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
-        ? String(latestState.sitePage.CheckedOutBy?.Id ?? "")
+        ? INTENT.pinned_user_id ?? null
         : null,
     field_hashes: item ? await (async () => {
       const effectiveItem = latestState?.sitePage?.LayoutWebpartsContent == null

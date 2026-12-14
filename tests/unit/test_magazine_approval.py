@@ -26,7 +26,10 @@ from src.core.magazine.packets import (
 from src.core.magazine.receipts import (
     IntentOperation,
     SaveIntent,
+    ObservationOutcome,
+    close_intent,
     latest_receipt,
+    load_intents,
     load_receipts,
     record_check,
     record_draft,
@@ -335,6 +338,49 @@ def _approve_save(
     return result, intents
 
 
+def _approve_save_with_receipts(
+    program_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    new_save_intent = approval._new_save_intent
+
+    def bound_save_intent(**kwargs):
+        expected = kwargs["expected"]
+        return new_save_intent(
+            **{
+                **kwargs,
+                "expected": replace(
+                    expected,
+                    layout_fingerprint="a" * 64,
+                ),
+            }
+        )
+
+    monkeypatch.setattr(
+        approval,
+        "_operator_assertion",
+        lambda action, context: replace(
+            _RECORDED,
+            asserted_at=approval.datetime.now(timezone.utc),
+            context=context,
+        ),
+    )
+    monkeypatch.setattr(approval, "_new_save_intent", bound_save_intent)
+    monkeypatch.setattr(
+        approval,
+        "_issue_save_bytes",
+        lambda **kwargs: b"// intent-bound save bundle\n",
+    )
+    return approval.approve_save(
+        program_root,
+        program_id="acme",
+        edition_id="acme_wins",
+        issue=1,
+        is_tty=lambda: True,
+        prompt=_save_prompt,
+    )
+
+
 def _record_draft_match(
     program_root: Path,
     artifacts,
@@ -508,6 +554,80 @@ def test_approve_save_admits_rows_records_intent_and_preserves_excerpts(
             owner_approval.approved_by_os_principal
             == _RECORDED.principal
         )
+
+
+def test_approve_save_reuses_exact_live_intent_binding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    packets, _resolved = _prepare_save(program_root)
+
+    first = _approve_save_with_receipts(program_root, monkeypatch)
+    second = _approve_save_with_receipts(program_root, monkeypatch)
+
+    receipts_path = _issue_root(program_root) / "receipts.jsonl"
+    approvals_path = _issue_root(program_root) / "approvals.jsonl"
+    assert first["approval_id"] == second["approval_id"]
+    assert len(load_intents(receipts_path)) == 1
+    assert len(load_owner_approvals(approvals_path)) == len(packets)
+
+
+def test_approve_save_rebinds_after_failed_intent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    packets, _resolved = _prepare_save(program_root)
+    first = _approve_save_with_receipts(program_root, monkeypatch)
+    receipts_path = _issue_root(program_root) / "receipts.jsonl"
+    failed_intent = load_intents(receipts_path)[0]
+    close_intent(
+        receipts_path,
+        intent_id=failed_intent.intent_id,
+        observation_id="failed-save-1",
+        outcome=ObservationOutcome.FAILED,
+        observed_at=failed_intent.created_at + timedelta(seconds=1),
+        page=failed_intent.page,
+        page_version=failed_intent.expected_version,
+        payload_fingerprint=failed_intent.payload_fingerprint,
+        layout_fingerprint=failed_intent.layout_fingerprint,
+        render_digest=failed_intent.render_digest,
+        recorded=_RECORDED,
+    )
+
+    second = _approve_save_with_receipts(program_root, monkeypatch)
+    third = _approve_save_with_receipts(program_root, monkeypatch)
+
+    intents = load_intents(receipts_path)
+    approvals = load_owner_approvals(
+        _issue_root(program_root) / "approvals.jsonl"
+    )
+    assert second["approval_id"] != first["approval_id"]
+    assert third["approval_id"] == second["approval_id"]
+    assert intents[-1].intent_id != failed_intent.intent_id
+    assert len(intents) == 2
+    assert len(approvals) == len(packets) * 2
+
+
+def test_approve_save_rebinds_after_expired_open_intent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    first = _approve_save_with_receipts(program_root, monkeypatch)
+    receipts_path = _issue_root(program_root) / "receipts.jsonl"
+    expired_intent = load_intents(receipts_path)[0]
+    now = expired_intent.expires_at + timedelta(seconds=1)
+
+    monkeypatch.setattr(approval, "_utcnow", lambda: now)
+    second = _approve_save_with_receipts(program_root, monkeypatch)
+
+    intents = load_intents(receipts_path)
+    assert second["approval_id"] != first["approval_id"]
+    assert intents[-1].intent_id != expired_intent.intent_id
+    assert len(intents) == 2
 
 
 def test_approve_save_reissues_intent_from_current_issuance_clock(
@@ -1848,8 +1968,11 @@ def test_adr_intent_and_script_are_bound_to_payload(
     visible = SimpleNamespace(
         page_pin=pin,
         expected_version="3.0",
-        recorded_at=_RECORDED.asserted_at,
-        recorded=_RECORDED,
+        recorded_at=_RECORDED.asserted_at - timedelta(hours=1),
+        recorded=replace(
+            _RECORDED,
+            asserted_at=_RECORDED.asserted_at - timedelta(hours=1),
+        ),
         approval_id="approval-1",
     )
     artifacts = SimpleNamespace(
@@ -1888,10 +2011,17 @@ def test_adr_intent_and_script_are_bound_to_payload(
         ).encode("utf-8")
     ).hexdigest()
     assert intent.pin_epoch == 2
-    assert vars(repeated) == vars(intent)
+    assert repeated.intent_id == intent.intent_id
     assert intent.created_at == datetime(
         2026, 11, 3, 14, 30, tzinfo=timezone.utc
     )
+    assert repeated.created_at == intent.created_at
+    assert repeated.recorded != intent.recorded
+    assert repeated.recorded == replace(
+        _RECORDED,
+        asserted_at=datetime(2026, 11, 3, 13, tzinfo=timezone.utc),
+    )
+    assert intent.recorded == _RECORDED
     assert approval._record_save_intent(
         issue_root=tmp_path,
         intent=intent,
@@ -1999,8 +2129,22 @@ def test_approval_helpers_validate_receipts_release_and_identity(
         result="fail",
         observed_at=datetime(2026, 11, 3, 15, tzinfo=timezone.utc),
         pin_epoch=2,
+        intent_id="intent-1",
     )
-    assert approval._expected_save_receipt((pin, failed_draft)) is None
+    assert approval._expected_save_receipt((pin, failed_draft)) == pin
+    mismatch = SimpleNamespace(
+        **{**vars(failed_draft), "result": "mismatch"},
+    )
+    assert approval._expected_save_receipt((pin, mismatch)) is None
+    abandoned = SimpleNamespace(**{**vars(failed_draft), "result": "abandoned"})
+    assert approval._expected_save_receipt((pin, abandoned)) is None
+    failed_pin = SimpleNamespace(
+        mode="pin",
+        result="fail",
+        observed_at=datetime(2026, 11, 3, 16, tzinfo=timezone.utc),
+        pin_epoch=2,
+    )
+    assert approval._expected_save_receipt((pin, failed_pin)) is None
 
     invalid_release_dir = (
         tmp_path
