@@ -1940,6 +1940,14 @@ def _simulate_save_script_handoff(
         raise AssertionError("save handoff download name is unsafe")
     checkout_version = _next_page_version(expected_version)
     version = checkout_version
+    layout_hash = intent.get("layout_hash", intent.get("layout_fingerprint"))
+    if (
+        not isinstance(layout_hash, str)
+        or len(layout_hash) != 64
+    ):
+        raise AssertionError("issued save script is missing its pinned layout hash")
+    saved_field_hashes = dict(field_hashes)
+    saved_field_hashes["layout"] = layout_hash
     issued_at_raw = str(intent.get("issued_at") or intent.get("created_at") or "")
     observed_at = datetime.now(timezone.utc)
     if issued_at_raw:
@@ -1968,9 +1976,9 @@ def _simulate_save_script_handoff(
             "approved": True,
         },
         "checkout_user_id": None,
-        "field_hashes": field_hashes,
+        "field_hashes": saved_field_hashes,
         "payload_fingerprint": intent.get("payload_fingerprint"),
-        "layout_fingerprint": field_hashes["layout"],
+        "layout_fingerprint": layout_hash,
         "render_digest": render_digest,
         "version_changed": True,
     }

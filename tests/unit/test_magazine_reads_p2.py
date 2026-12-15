@@ -588,11 +588,13 @@ def test_save_download_reconciliation_closes_only_complete_results(
         ("0.3", "0.4", "0.5"),
     ],
 )
+@pytest.mark.parametrize("observed_layout_matches_pin", (True, False))
 def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     tmp_path: Path,
     intent_version: str,
     checkout_version: str,
     final_version: str,
+    observed_layout_matches_pin: bool,
 ) -> None:
     path = tmp_path / "receipts.jsonl"
     pinned_layout = "e" * 64
@@ -628,6 +630,10 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
         "canvas": "f" * 64,
         "layout": "0" * 64,
     }
+    observed_hashes = dict(expected_hashes)
+    observed_hashes["layout"] = (
+        pinned_layout if observed_layout_matches_pin else "9" * 64
+    )
     observation = {
         "schema_version": "3.0",
         "record_type": "save_observation",
@@ -641,7 +647,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
         "version": final_version,
         "checked_out": False,
         "version_changed": True,
-        "field_hashes": expected_hashes,
+        "field_hashes": observed_hashes,
         "render_digest": "1" * 64,
     }
 
@@ -654,7 +660,10 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
         expected_field_hashes=expected_hashes,
     )
 
-    assert record["outcome"] == "match"
+    assert record["outcome"] == (
+        "match" if observed_layout_matches_pin else "mismatch"
+    )
+    assert record["field_hashes"]["layout"] == observed_hashes["layout"]
     assert record["version"] == final_version
     assert record["checkout_version"] == checkout_version
     assert record["checked_out"] is False

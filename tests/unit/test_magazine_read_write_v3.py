@@ -1139,6 +1139,8 @@ setTimeout(() => {
         ("checkout-version", "version", True),
         ("checkout-user", "checkout-user", False),
         ("checkout-layout", None, False),
+        ("checkout-sitepage-layout", "layout", True),
+        ("preflight-layout", "layout", False),
         ("checkout-other", "checkout", False),
         ("checkout-field-hashes", "field-hashes", True),
         ("checkout-equal", None, False),
@@ -1190,7 +1192,8 @@ let savedStateReads = 0;
 let saveRequested = false;
 let canvas = "[]";
 let topic = "";
-let sitePageLayout = layout;
+let sitePageLayout =
+  scenario === "preflight-layout" ? '{"sections":["changed"]}' : layout;
 const response = body => ({
   ok: true,
   status: 200,
@@ -1270,6 +1273,9 @@ const fetch = async (url, options = {}) => {
       sitePageVersion = "7.1";
     }
     if (scenario === "checkout-layout") layout = "{\"sections\":[\"changed\"]}";
+    if (scenario === "checkout-sitepage-layout") {
+      sitePageLayout = "{\"sections\":[\"changed\"]}";
+    }
     if (scenario === "checkout-field-hashes") description = "Changed";
     return response({});
   }
@@ -1310,7 +1316,6 @@ const fetch = async (url, options = {}) => {
     description = savePayload.Description;
     canvas = savePayload.CanvasContent1;
     topic = savePayload.TopicHeader;
-    sitePageLayout = '{"sections":[]}';
     if (
       scenario !== "save-no-change" &&
       scenario !== "save-equal-checkout"
@@ -1409,6 +1414,10 @@ setTimeout(() => {
         assert outcome["savePayload"]["BannerImageUrl"] == "/banner.png"
         assert outcome["savePayload"]["Description"] == "Description"
         assert outcome["savePayload"]["CanvasContent1"] == "[]"
+    if scenario in {"checkout-sitepage-layout", "preflight-layout"}:
+        assert not any(
+            url.endswith("/savepageasdraft") for url in outcome["writes"]
+        )
     if expected_step is not None:
         assert isinstance(observation.get("error_message"), str)
         assert len(observation["error_message"]) <= 200
@@ -1418,20 +1427,29 @@ setTimeout(() => {
             assert observation["error_message"].startswith("unsafe alpha beta ")
 
 
-def test_save_observation_hashes_sitepage_layout_not_list_html() -> None:
+@pytest.mark.parametrize("changed_after_save", (False, True))
+def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting_it(
+    changed_after_save: bool,
+) -> None:
     list_layout = (
         '<div data-sp-controldata="{&quot;webPartData&quot;:'
         '{&quot;properties&quot;:{&quot;title&quot;:&quot;Example&quot;,'
         '&quot;topicHeader&quot;:&quot;Synthetic topic&quot;}}}"></div>'
     )
-    source = _save_source("account-a")
+    site_page_layout = (
+        '<div data-sp-webpartdata="{&quot;id&quot;:&quot;layout-one&quot;}">'
+        "</div>"
+    )
+    source = _save_source("account-a", pinned_layout=site_page_layout)
     script = r"""
 const vm = require("vm");
 const source = process.argv[1];
 const pin = JSON.parse(process.argv[2]);
 const listLayout = process.argv[3];
-const sitePageLayout = '{"sections":[]}';
+const sitePageLayout = process.argv[4];
+const changedAfterSave = process.argv[5] === "true";
 const downloads = [];
+let savePayload = null;
 let checkedOut = false;
 let saved = false;
 const response = body => ({
@@ -1461,7 +1479,8 @@ const fetch = async (url, options = {}) => {
       BannerImageUrl: "/banner.png",
       Description: "Description",
       CanvasContent1: "[]",
-      LayoutWebpartsContent: sitePageLayout
+      LayoutWebpartsContent:
+        saved && changedAfterSave ? sitePageLayout + "changed" : sitePageLayout
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -1469,6 +1488,16 @@ const fetch = async (url, options = {}) => {
     return response({});
   }
   if (url.endsWith("/savepageasdraft")) {
+    savePayload = JSON.parse(options.body || "{}");
+    if (Object.hasOwn(savePayload, "LayoutWebpartsContent")) {
+      return {
+        ok: false,
+        status: 500,
+        clone: () => ({
+          json: async () => ({error: {code: "layout.notSupported"}})
+        })
+      };
+    }
     saved = true;
     checkedOut = false;
     return response({});
@@ -1494,6 +1523,7 @@ const fetch = async (url, options = {}) => {
   }
   throw new Error("unexpected URL " + url);
 };
+process.on("unhandledRejection", () => {});
 vm.runInNewContext(source, {
   window: {
     location: {
@@ -1516,7 +1546,7 @@ vm.runInNewContext(source, {
   crypto,
   setTimeout
 }, {filename: "save.js"});
-setTimeout(() => process.stdout.write(JSON.stringify(downloads)), 300);
+setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})), 300);
 """
     completed = subprocess.run(
         [
@@ -1526,6 +1556,8 @@ setTimeout(() => process.stdout.write(JSON.stringify(downloads)), 300);
             source,
             json.dumps(_pin()),
             list_layout,
+            site_page_layout,
+            str(changed_after_save).lower(),
         ],
         check=False,
         capture_output=True,
@@ -1533,14 +1565,20 @@ setTimeout(() => process.stdout.write(JSON.stringify(downloads)), 300);
     )
 
     assert completed.returncode == 0, completed.stderr
-    observation = json.loads(completed.stdout)[0]
-    assert observation["outcome"] == "saved"
-    assert observation["field_hashes"]["layout"] == hashlib.sha256(
-        b'{"sections":[]}'
-    ).hexdigest()
-    assert observation["layout_fingerprint"] == hashlib.sha256(
-        b'{"sections":[]}'
-    ).hexdigest()
+    result = json.loads(completed.stdout)
+    observation = result["downloads"][0]
+    assert "LayoutWebpartsContent" not in result["savePayload"]
+    if changed_after_save:
+        assert observation["outcome"] == "failed"
+        assert observation["step"] == "save"
+    else:
+        assert observation["outcome"] == "saved"
+        assert observation["field_hashes"]["layout"] == hashlib.sha256(
+            site_page_layout.encode()
+        ).hexdigest()
+        assert observation["layout_fingerprint"] == hashlib.sha256(
+            site_page_layout.encode()
+        ).hexdigest()
 
 
 def _pin() -> dict[str, str]:

@@ -12,6 +12,11 @@ from src.core.exceptions import ConfigError
 from src.core.magazine import lifecycle, records as lifecycle_records
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.downloads import downloads_dir
+from src.core.magazine.intent_state import (
+    latest_closing_draft_observation,
+    open_save_intents,
+    save_intent_outcome,
+)
 from src.core.magazine.models import EditionConfig
 from src.core.magazine.reads import ReadPlan, load_read_plan
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
@@ -147,7 +152,11 @@ def issue_status(
     )
     lifecycle_trail = (
         _lifecycle_trail(evaluated.position)
-        + _record_trail(loaded_records, resolved_items)
+        + _record_trail(
+            loaded_records,
+            resolved_items,
+            evidence_labels=getattr(edition, "evidence_labels", None),
+        )
     )
     if evaluated.blockers:
         lifecycle_trail += tuple(
@@ -312,22 +321,11 @@ def _draft_record_action(
     edition: EditionConfig,
     issue: int,
 ) -> lifecycle.LifecycleNext | None:
-    completed = {
-        row.get("intent_id")
-        for row in records.receipts
-        if (
-            row.get("record_type") == "observation"
-            and row.get("kind") == "draft"
-            and row.get("intent_id")
-        )
-    }
-    for intent in reversed(records.receipts):
+    for intent in reversed(open_save_intents(records.receipts)):
         intent_id = intent.get("intent_id")
         if (
             intent.get("record_type") != "intent"
             or intent.get("operation") != "save"
-            or intent.get("outcome") != "open"
-            or intent_id in completed
             or not isinstance(intent_id, str)
         ):
             continue
@@ -998,12 +996,18 @@ def _latest_row(
 def _record_trail(
     records: lifecycle_records.IssueRecords,
     items: tuple[Any, ...],
+    *,
+    evidence_labels: Mapping[str, str] | None = None,
 ) -> tuple[StatusTrail, ...]:
     rows: list[StatusTrail] = []
     for resolved in items:
         item_id = resolved.item.id
         revision = resolved.item.revision
-        digest = packet_digest(resolved, resolved.placement)
+        digest = packet_digest(
+            resolved,
+            resolved.placement,
+            evidence_labels=evidence_labels,
+        )
         packet = _latest_row(
             _record_packets(records),
             lambda row: row.get("item_id") == item_id,
@@ -1119,6 +1123,17 @@ def _record_trail(
         records.receipts,
         lambda row: row.get("record_type") == "intent",
     )
+    intent_id = str(intent.get("intent_id")) if intent else ""
+    intent_state = (
+        save_intent_outcome(records.receipts, intent)
+        if intent
+        else "none"
+    )
+    intent_observation = (
+        latest_closing_draft_observation(records.receipts, intent_id)
+        if intent
+        else None
+    )
     draft = _latest_row(
         records.receipts,
         lambda row: row.get("record_type") == "observation"
@@ -1153,8 +1168,13 @@ def _record_trail(
         StatusTrail(
             None,
             "intents",
-            str(intent.get("outcome", "missing")) if intent else "none",
-            json.dumps(intent, default=str, sort_keys=True)
+            intent_state,
+            (
+                f"Intent {intent_id} is closed by draft observation outcome "
+                f"{intent_observation.get('outcome', intent_observation.get('result', 'unknown'))!r}."
+                if isinstance(intent_observation, Mapping)
+                else json.dumps(intent, default=str, sort_keys=True)
+            )
             if intent
             else "No intent is recorded.",
         ),

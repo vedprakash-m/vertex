@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import re
 from typing import Any
 
+from src.core.magazine.intent_state import open_save_intents
 from src.core.magazine.models import EditionConfig
 from src.core.magazine.records import EditionRecords, IssueRecords
 
@@ -502,35 +503,7 @@ def _row_index(
 def _open_intents(
     rows: tuple[Mapping[str, object], ...],
 ) -> tuple[Mapping[str, object], ...]:
-    states: dict[str, tuple[int, Mapping[str, object]]] = {}
-    draft_closed: set[str] = set()
-    for index, row in enumerate(rows):
-        intent_id = row.get("intent_id")
-        if not isinstance(intent_id, str) or not intent_id:
-            continue
-        if row.get("record_type") == "intent":
-            states[intent_id] = (index, row)
-        elif (
-            row.get("record_type") == "observation"
-            and row.get("kind") == "draft"
-            and row.get("outcome")
-            in {
-                "match",
-                "mismatch",
-                "failed",
-                "fail",
-                "no_change",
-                "abandoned",
-            }
-        ):
-            draft_closed.add(intent_id)
-    opened: list[Mapping[str, object]] = []
-    for intent_id, (_, row) in states.items():
-        if intent_id in draft_closed:
-            continue
-        if str(row.get("outcome", "open")) not in {"closed", "cancelled", "abandoned"}:
-            opened.append(row)
-    return tuple(opened)
+    return open_save_intents(rows)
 
 
 def _pending_send_attempt(
