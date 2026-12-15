@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import yaml
@@ -14,13 +14,13 @@ from src.commands.doctor_checks.models import DoctorCheck, DoctorReport
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.magazine.archive import ArchiveRevision, load_release, verify_release
 from src.core.magazine.digest import packet_digest
+from src.core.magazine.intent_state import open_save_intents
 from src.core.magazine.models import ResolvedIssue
 from src.core.magazine.packets import current_attestation, latest_packet
 from src.core.magazine import records as lifecycle_records
 from src.core.magazine.paths import resolve_program_root
 from src.core.magazine.receipts import (
     ObservationMode,
-    Receipt,
     SaveIntent,
     load_metric_observations,
     latest_observation,
@@ -316,7 +316,13 @@ def _attestation_check(
                 if packet is None:
                     stale.append(f"{identity}: packet is missing")
                     continue
-                digest = packet_digest(resolved, resolved.placement)
+                digest = packet_digest(
+                    resolved,
+                    resolved.placement,
+                    evidence_labels=(
+                        resolved_issue.issue.edition.evidence_labels
+                    ),
+                )
                 if packet.get("digest") != digest:
                     stale.append(f"{identity}: packet is stale")
                     continue
@@ -368,7 +374,11 @@ def _attestation_check(
                 if (
                     packet.item_revision != resolved.item.revision
                     or packet.owner_entity_id != resolved.owner.entity_id
-                    or packet.digest != packet_digest(resolved, resolved.placement)
+                    or packet.digest
+                    != packet_digest(
+                        resolved,
+                        resolved.placement,
+                    )
                 ):
                     stale.append(f"{identity}: packet is stale")
                     continue
@@ -771,6 +781,10 @@ def _intent_check(
                     and isinstance(row.get("intent_id"), str)
                 ):
                     states[str(row["intent_id"])] = dict(row)
+            open_ids = {
+                str(row.get("intent_id"))
+                for row in open_save_intents(loaded.receipts)
+            }
             for intent_id, row in states.items():
                 if row.get("outcome") not in {
                     "open",
@@ -783,7 +797,7 @@ def _intent_check(
                         "invalid intent state"
                     )
                     continue
-                if row.get("outcome") != "open":
+                if intent_id not in open_ids:
                     continue
                 label = (
                     f"{resolved.issue.edition.edition_id}/"
@@ -808,22 +822,14 @@ def _intent_check(
         except (OSError, ValueError, json.JSONDecodeError) as error:
             malformed.append(f"{resolved.issue.edition.edition_id}: {error}")
             continue
-        closed = {
-            row.intent_id
-            for row in journal_rows
-            if isinstance(row, Receipt) and row.intent_id is not None
-        }
-        for intent in (
-            row
-            for row in journal_rows
-            if isinstance(row, SaveIntent) and row.intent_id not in closed
-        ):
+        for intent in open_save_intents(journal_rows):
+            save_intent = cast(SaveIntent, intent)
             label = (
                 f"{resolved.issue.edition.edition_id}/"
-                f"issue_{resolved.issue.plan.issue:03d}/{intent.intent_id}"
+                f"issue_{resolved.issue.plan.issue:03d}/{save_intent.intent_id}"
             )
             open_intents.append(label)
-            if intent.expires_at <= now:
+            if save_intent.expires_at <= now:
                 expired.append(label)
     if malformed:
         return DoctorCheck(

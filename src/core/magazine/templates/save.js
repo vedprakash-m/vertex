@@ -406,11 +406,16 @@ const titleAreaFields = item => {
     throw new Error("SharePoint checkout was not established.");
   }
   failureStep = "save";
-  const {LayoutWebpartsContent: _listItemLayout, ...sitePagePayload} = PAYLOAD;
+  const {LayoutWebpartsContent: payloadLayout, ...sitePagePayload} = PAYLOAD;
   const payloadTitleArea = titleAreaFields({
-    LayoutWebpartsContent: _listItemLayout,
+    LayoutWebpartsContent: payloadLayout,
     Title: PAYLOAD.Title,
   });
+  const verifiedLayout = String(
+    checkedOut.sitePage.LayoutWebpartsContent
+      ?? checkedOut.item.LayoutWebpartsContent
+      ?? ""
+  );
   sitePagePayload.TopicHeader = sitePagePayload.TopicHeader ?? payloadTitleArea.topic;
   await request(`${pageEndpoint}/savepageasdraft`, {
     method: "POST",
@@ -443,7 +448,7 @@ const titleAreaFields = item => {
     BannerImageUrl: sitePagePayload.BannerImageUrl ?? checkedOut.item.BannerImageUrl,
     Description: sitePagePayload.Description ?? checkedOut.item.Description,
     CanvasContent1: sitePagePayload.CanvasContent1 ?? checkedOut.item.CanvasContent1,
-    LayoutWebpartsContent: _listItemLayout,
+    LayoutWebpartsContent: verifiedLayout,
   }, {
     title: sitePagePayload.Title ?? payloadTitleArea.title,
     topic: sitePagePayload.TopicHeader ?? payloadTitleArea.topic,

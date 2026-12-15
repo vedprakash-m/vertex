@@ -13,6 +13,7 @@ import warnings
 
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
 from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_to_dict
+from src.core.magazine.intent_state import open_save_intents
 from src.core.magazine.normalize import PageObservation, Projection, compare_projection, normalize_observation
 from src.core.magazine.models import PageIdentity, PagePin
 
@@ -596,11 +597,10 @@ def readiness(
     rows = tuple(receipts)
     observations = tuple(row for row in rows if isinstance(row, Receipt))
     intents = tuple(row for row in rows if isinstance(row, SaveIntent))
-    closed = {row.intent_id for row in observations if row.intent_id is not None}
     open_intents = tuple(
         intent
-        for intent in intents
-        if intent.intent_id not in closed and intent.expires_at > now
+        for intent in open_save_intents(rows)
+        if isinstance(intent, SaveIntent) and intent.expires_at > now
     )
     pin = latest_observation(observations, ObservationMode.PIN)
     epoch = (

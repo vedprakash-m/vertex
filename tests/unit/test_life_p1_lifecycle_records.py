@@ -3693,7 +3693,14 @@ def test_status_record_trail_covers_current_stale_and_missing_records(
         item=item,
         placement=object(),
     )
-    monkeypatch.setattr(magazine_status, "packet_digest", lambda *_args: SHA)
+    labels = {"measured": "observed", "reported": "reported", "estimated": "estimated"}
+    digest_calls: list[dict[str, object]] = []
+
+    def _packet_digest(*_args: object, **kwargs: object) -> str:
+        digest_calls.append(kwargs)
+        return SHA
+
+    monkeypatch.setattr(magazine_status, "packet_digest", _packet_digest)
     records = IssueRecords(
         plan={"intake": "list"},
         packets=(
@@ -3730,17 +3737,37 @@ def test_status_record_trail_covers_current_stale_and_missing_records(
         metrics=({"views": 1},),
     )
 
-    rows = magazine_status._record_trail(records, (resolved,))
+    rows = magazine_status._record_trail(
+        records, (resolved,), evidence_labels=labels
+    )
     by_step = {row.step: row for row in rows}
     assert by_step["packet_code"].state == "A1-a1b2c3"
     assert "(sender mismatch)" in by_step["reply"].detail
     assert by_step["approval"].state == "approved"
     assert by_step["intake_binding"].state == "bound"
     assert by_step["metrics"].state == "recorded"
+    assert by_step["intents"].state == "closed"
+    assert "failed" not in by_step["intents"].detail
+    assert all(call == {"evidence_labels": labels} for call in digest_calls)
 
     stale = replace(records, replies=(), approvals=())
-    stale_rows = magazine_status._record_trail(stale, (resolved,))
+    stale_rows = magazine_status._record_trail(
+        stale, (resolved,), evidence_labels=labels
+    )
     assert {row.step: row.state for row in stale_rows}["reply"] == "missing"
+
+    failed = replace(
+        records,
+        receipts=(_intent(), _draft(outcome="failed")),
+    )
+    failed_rows = magazine_status._record_trail(
+        failed, (resolved,), evidence_labels=labels
+    )
+    failed_intent = next(
+        row for row in failed_rows if row.step == "intents"
+    )
+    assert failed_intent.state == "closed"
+    assert "failed" in failed_intent.detail
 
 
 def test_issue_status_uses_single_lifecycle_derivation(

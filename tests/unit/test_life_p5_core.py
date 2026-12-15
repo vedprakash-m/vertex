@@ -890,7 +890,11 @@ def test_doctor_v3_attestation_check_covers_stale_and_missing_bindings(
         replace(resolved_issue, items=(item,)),
         issue_root,
     )
-    digest = packet_digest(item, item.placement)
+    digest = packet_digest(
+        item,
+        item.placement,
+        evidence_labels=resolved_issue.edition.evidence_labels,
+    )
     packets = issue_root / "packets.jsonl"
     replies = issue_root / "replies.jsonl"
     excerpts = issue_root / "reply_excerpts.jsonl"
@@ -958,6 +962,25 @@ def test_doctor_v3_attestation_check_covers_stale_and_missing_bindings(
         encoding="utf-8",
     )
     assert magazine_checks._attestation_check((wrapped,)).status == "ok"
+
+    changed_labels = dict(resolved_issue.edition.evidence_labels)
+    changed_labels["measured"] = "Observed by label change"
+    changed_issue = replace(
+        resolved_issue,
+        edition=replace(
+            resolved_issue.edition,
+            evidence_labels=changed_labels,
+        ),
+    )
+    stale = magazine_checks._attestation_check(
+        (
+            magazine_checks._ResolvedMagazineIssue(
+                replace(changed_issue, items=(item,)),
+                issue_root,
+            ),
+        )
+    )
+    assert "packet is stale" in stale.detail
 
 
 def test_doctor_rejects_person_email_as_distribution_list(

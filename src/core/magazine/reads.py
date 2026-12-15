@@ -1260,6 +1260,35 @@ def record_save_observation(
         raise ValueError("Save observation predates intent issuance")
     if observed_at > expires_at:
         raise ValueError("Save observation exceeds intent expiry")
+    layout_fingerprint = intent.get(
+        "layout_hash",
+        intent.get("layout_fingerprint"),
+    )
+    pinned_layout = None
+    if receipts_path.is_file():
+        pin_epoch = intent.get("pin_epoch")
+        for row in reversed(
+            read_jsonl_records(receipts_path, repair_corruption=False)
+        ):
+            if (
+                row.get("record_type") == "observation"
+                and row.get("kind") == "pin"
+                and row.get("result") == "match"
+                and row.get("pin_epoch") == pin_epoch
+            ):
+                pinned_layout = row.get("layout_fingerprint")
+                break
+    expected_intent_layout = (
+        pinned_layout
+        if isinstance(pinned_layout, str)
+        else expected_field_hashes.get("layout")
+    )
+    expected_saved_field_hashes = dict(expected_field_hashes)
+    if (
+        isinstance(layout_fingerprint, str)
+        and re.fullmatch(r"[0-9a-f]{64}", layout_fingerprint) is not None
+    ):
+        expected_saved_field_hashes["layout"] = layout_fingerprint
     result = "match"
     if outcome == "failed":
         if observation.get("render_digest") != expected_render_digest:
@@ -1268,7 +1297,7 @@ def record_save_observation(
             )
         result = "failed"
     elif (
-        dict(field_hashes or {}) != dict(expected_field_hashes)
+        dict(field_hashes or {}) != expected_saved_field_hashes
         or observation.get("render_digest") != expected_render_digest
     ):
         result = "mismatch"
@@ -1313,29 +1342,6 @@ def record_save_observation(
         raise ValueError("Save observation error_message is invalid")
     login = intent.get("login")
     pinned_user_id = intent.get("pinned_user_id")
-    layout_fingerprint = intent.get(
-        "layout_hash",
-        intent.get("layout_fingerprint"),
-    )
-    pinned_layout = None
-    if receipts_path.is_file():
-        pin_epoch = intent.get("pin_epoch")
-        for row in reversed(
-            read_jsonl_records(receipts_path, repair_corruption=False)
-        ):
-            if (
-                row.get("record_type") == "observation"
-                and row.get("kind") == "pin"
-                and row.get("result") == "match"
-                and row.get("pin_epoch") == pin_epoch
-            ):
-                pinned_layout = row.get("layout_fingerprint")
-                break
-    expected_intent_layout = (
-        pinned_layout
-        if isinstance(pinned_layout, str)
-        else expected_field_hashes.get("layout")
-    )
     if (
         not isinstance(login, str)
         or not login
