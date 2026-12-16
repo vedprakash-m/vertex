@@ -328,9 +328,8 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
     sharepoint_payload = {
         "Title": payload["title"],
         "BannerImageUrl": payload["banner"]["url"],  # type: ignore[index]
-        "CanvasContent1": json.dumps(
-            payload["canvas"], separators=(",", ":"), sort_keys=True
-        ),
+        "TopicHeader": "Synthetic topic",
+        "CanvasContent1": '[{"controlType":4},{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
         "LayoutWebpartsContent": payload["layout"],
         "Description": payload["description"],
     }
@@ -362,7 +361,7 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
 
     assert "const INTENT = " in source
     assert '"Title":"Synthetic title"' in source
-    assert '"TopicHeader"' not in source
+    assert '"TopicHeader":"Synthetic topic"' in source
     assert '"BannerImageUrl":"/banner.png"' in source
     assert '"CanvasContent1":' in source
     assert '"Description":"Synthetic description"' in source
@@ -422,8 +421,12 @@ def test_sharepoint_payload_rejects_missing_canvas_and_preserves_api_shape() -> 
         "Title": "Title",
         "CanvasContent1": "[]",
         "LayoutWebpartsContent": "",
+        "BannerImageUrl": "/banner.png",
     }
-    assert magazine_bundle._sharepoint_payload(api_payload) == api_payload
+    assert magazine_bundle._sharepoint_payload(api_payload) == {
+        **api_payload, "TopicHeader": "", "Description": "",
+        "CanvasContent1": '[{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
+    }
     with pytest.raises(ValueError, match="canvas"):
         magazine_bundle._sharepoint_payload({"title": "Title"})
 

@@ -414,12 +414,16 @@ def _expected_save_fields(
         render = intent.get("render_digest") if intent is not None else None
     if not isinstance(render, str):
         raise typer.BadParameter("Render manifest is missing render_digest.")
+    if "BannerImageUrl" not in payload or payload["BannerImageUrl"] is None:
+        raise typer.BadParameter("Approved save payload is missing banner.")
+    from src.core.magazine.canvas import with_description_settings
+
     values = {
         "title": payload.get("Title"),
-        "topic": _sharepoint_topic(payload.get("LayoutWebpartsContent")),
+        "topic": payload.get("TopicHeader", _sharepoint_topic(payload.get("LayoutWebpartsContent"))),
         "banner": payload.get("BannerImageUrl"),
-        "description": payload.get("Description"),
-        "canvas": payload.get("CanvasContent1"),
+        "description": payload.get("Description", ""),
+        "canvas": with_description_settings(payload.get("CanvasContent1")),
         "layout": payload.get("LayoutWebpartsContent"),
     }
     hashes = {
@@ -487,14 +491,14 @@ def _latest_render_revision(issue_root: Path) -> Path | None:
 def _expected_canvas_hashes(
     payload: Mapping[str, object] | None, intent: Mapping[str, object],
 ) -> tuple[str, ...]:
-    from src.core.magazine.canvas import predicted_canvas_hash
+    from src.core.magazine.canvas import predicted_canvas_hash, with_description_settings
 
     if payload is None or "CanvasContent1" not in payload:
         return ()
     target = intent.get("target", intent.get("page"))
     if not isinstance(target, Mapping) or not isinstance(target.get("site"), str):
         return ()
-    canvas = payload["CanvasContent1"]
+    canvas = with_description_settings(payload["CanvasContent1"])
     raw = hashlib.sha256(_field_text(canvas)).hexdigest()
     return tuple(dict.fromkeys((raw, predicted_canvas_hash(canvas, target["site"]))))
 

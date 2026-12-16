@@ -36,25 +36,34 @@ def test_sharepoint_payload_projects_topic_from_layout_without_list_field() -> N
     }])
     projected = _sharepoint_payload({
         "Title": "Synthetic newsletter",
-        "TopicHeader": "must not be posted",
+        "TopicHeader": "Synthetic topic",
+        "BannerImageUrl": "/banner.png",
         "CanvasContent1": "[]",
         "LayoutWebpartsContent": layout,
     })
 
-    assert "TopicHeader" not in projected
+    assert projected["TopicHeader"] == "Synthetic topic"
+    assert projected["Description"] == ""
+    assert json.loads(projected["CanvasContent1"])[-1]["pageSettingsSlice"] == {
+        "isDefaultDescription": False,
+    }
     assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == "Synthetic topic"
+    with pytest.raises(ValueError, match="banner"):
+        _sharepoint_payload({
+            "Title": "Synthetic newsletter", "CanvasContent1": "[]", "LayoutWebpartsContent": layout,
+        })
 
 
 def test_sharepoint_legacy_payload_omits_nonexistent_topic_field() -> None:
     projected = _sharepoint_payload({
         "title": "Synthetic newsletter",
-        "topic": "must not be posted",
+        "topic": "Synthetic topic",
         "banner": {"url": "/banner.png"},
         "canvas": [],
         "layout": "",
     })
 
-    assert "TopicHeader" not in projected
+    assert projected["TopicHeader"] == "Synthetic topic"
     assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == ""
 
 

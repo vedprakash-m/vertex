@@ -264,12 +264,21 @@ def _render_mode(artifacts: object) -> str | None:
 
 
 def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    from src.core.magazine.canvas import with_description_settings
+
     if all(
         key in payload
         for key in ("Title", "CanvasContent1", "LayoutWebpartsContent")
     ):
         projected = dict(payload)
-        projected.pop("TopicHeader", None)
+        if "BannerImageUrl" not in projected or projected["BannerImageUrl"] is None:
+            raise ValueError("approved save payload is missing banner")
+        projected["TopicHeader"] = (
+            projected["TopicHeader"] if "TopicHeader" in projected
+            else _sharepoint_topic(projected["LayoutWebpartsContent"])
+        )
+        projected["Description"] = projected.get("Description", "")
+        projected["CanvasContent1"] = with_description_settings(projected["CanvasContent1"])
         return projected
     canvas = payload.get("canvas")
     if canvas is None:
@@ -280,15 +289,16 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     )
     banner = payload.get("banner")
     banner_url = banner.get("url") if isinstance(banner, Mapping) else None
+    if not isinstance(banner_url, str):
+        raise ValueError("approved save payload is missing banner")
     result: dict[str, Any] = {
         "Title": payload.get("title", ""),
-        "BannerImageUrl": banner_url or "",
-        "CanvasContent1": canvas_value,
+        "BannerImageUrl": banner_url,
+        "TopicHeader": payload.get("topic", _sharepoint_topic(payload.get("layout", ""))),
+        "CanvasContent1": with_description_settings(canvas_value),
         "LayoutWebpartsContent": payload.get("layout", ""),
+        "Description": payload.get("description") or "",
     }
-    description = payload.get("description")
-    if isinstance(description, str):
-        result["Description"] = description
     return result
 
 

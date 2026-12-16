@@ -1879,6 +1879,7 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
         json.dumps(
             {
                 "Title": "x",
+                "BannerImageUrl": "/banner.png",
                 "CanvasContent1": "[]",
                 "LayoutWebpartsContent": "",
             }
@@ -1903,7 +1904,8 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
     render.joinpath("payload.json").write_text(
         json.dumps({
             "Title": "x",
-            "TopicHeader": "must not be hashed",
+            "TopicHeader": "Synthetic topic",
+            "BannerImageUrl": "/banner.png",
             "CanvasContent1": "[]",
             "LayoutWebpartsContent": layout,
         }),

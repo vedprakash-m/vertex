@@ -152,16 +152,16 @@ def test_expected_canvas_hash_uses_latest_render_and_target_site(tmp_path: Path)
         root = tmp_path / "render" / f"rev_{revision}"
         root.mkdir(parents=True)
         root.joinpath("payload.json").write_text(json.dumps({
-            "Title": "Title", "CanvasContent1": _encode(_controls()),
+            "Title": "Title", "BannerImageUrl": BANNER, "CanvasContent1": _encode(_controls()),
             "LayoutWebpartsContent": "",
         }), encoding="utf-8")
     root.joinpath("payload.json").write_text(json.dumps({
-        "Title": "Title", "CanvasContent1": _encode(_provider(_controls())),
+        "Title": "Title", "BannerImageUrl": BANNER, "CanvasContent1": _encode(_provider(_controls())),
         "LayoutWebpartsContent": "",
     }), encoding="utf-8")
     payload = magazine_reads._approved_save_payload(tmp_path, None)
     assert magazine_reads._expected_canvas_hashes(payload, {"target": {"site": SITE}}) == (
-        hashlib.sha256(_encode(_provider(_controls())).encode()).hexdigest(),
+        hashlib.sha256(canvas.with_description_settings(_encode(_provider(_controls()))).encode()).hexdigest(),
     )
 
 
@@ -181,7 +181,7 @@ def test_approved_bundle_bindings_and_revision_fingerprints_are_required(tmp_pat
     root = tmp_path / "render" / "rev_1"
     root.mkdir()
     root.joinpath("payload.json").write_text(json.dumps({
-        "Title": "Title", "CanvasContent1": "[]", "LayoutWebpartsContent": "",
+        "Title": "Title", "BannerImageUrl": BANNER, "CanvasContent1": "[]", "LayoutWebpartsContent": "",
     }), encoding="utf-8")
     root.joinpath("manifest.json").write_text(json.dumps({"render_digest": "d" * 64}), encoding="utf-8")
     with pytest.raises(Exception, match="payload does not match"):
@@ -244,3 +244,38 @@ process.stdout.write(JSON.stringify(summary.hashes));
     hashes = json.loads(completed.stdout)
     assert hashes["title"] == hashlib.sha256(b"layout title").hexdigest()
     assert hashes["topic"] == hashlib.sha256(b"layout topic").hexdigest()
+
+
+def test_description_settings_are_exact_and_never_duplicated() -> None:
+    raw = '[{"controlType":4,"id":"body"}]'
+    configured = canvas.with_description_settings(raw)
+    assert configured.startswith(raw[:-1] + ",")
+    assert json.loads(configured)[-1] == {
+        "controlType": 0, "htmlAttributes": ["modifiedDescription"],
+        "pageSettingsSlice": {"isDefaultDescription": False},
+    }
+    assert canvas.with_description_settings(configured) == configured
+    settings = json.loads(configured)[-1]
+    for rows in (
+        [settings, {"controlType": 4}],
+        [settings, settings],
+        [{"controlType": 4}, {**settings, "pageSettingsSlice": {"isDefaultDescription": True}}],
+        [{"controlType": 4}, {**settings, "htmlAttributes": []}],
+    ):
+        with pytest.raises(ValueError, match="description settings"):
+            canvas.with_description_settings(_encode(rows))
+    assert canvas.with_description_settings([]) == _encode([settings])
+    assert canvas.predicted_canvas_hash(raw, SITE) != canvas.predicted_canvas_hash(configured, SITE)
+
+
+def test_approved_canvas_hashes_reject_missing_or_duplicate_settings() -> None:
+    raw = _encode(_controls())
+    configured = canvas.with_description_settings(raw)
+    hashes = magazine_reads._expected_canvas_hashes(
+        {"CanvasContent1": raw}, {"target": {"site": SITE}},
+    )
+    assert hashlib.sha256(configured.encode()).hexdigest() in hashes
+    assert hashlib.sha256(raw.encode()).hexdigest() not in hashes
+    rows = json.loads(configured)
+    rows.append(rows[-1])
+    assert hashlib.sha256(_encode(rows).encode()).hexdigest() not in hashes

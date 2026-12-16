@@ -449,7 +449,7 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
         "render_digest": result["render_digest"], "payload_fingerprint": intent["payload_fingerprint"],
         "field_hashes": {
             "title": sha256(payload["Title"].encode()).hexdigest(),
-            "topic": sha256(b"").hexdigest(),
+            "topic": sha256(payload["TopicHeader"].encode()).hexdigest(),
             "banner": sha256(payload["BannerImageUrl"].encode()).hexdigest(),
             "description": sha256((payload["Description"] if scenario != "description" else "wrong").encode()).hexdigest(),
             "canvas": canvas,
@@ -2035,7 +2035,8 @@ def test_adr_intent_and_script_are_bound_to_payload(
     sharepoint_payload = {
         "Title": "Example",
         "BannerImageUrl": "/banner.png",
-        "CanvasContent1": '[{"controlType":4}]',
+        "TopicHeader": "Weekly",
+        "CanvasContent1": '[{"controlType":4},{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
         "LayoutWebpartsContent": (
             '[{"webPartData":{"properties":{"title":"Example",'
             '"topicHeader":"Weekly","showTopicHeader":true}}}]'
@@ -2141,6 +2142,7 @@ def test_save_payload_fingerprint_validates_and_preserves_api_shape() -> None:
         "Title": "Example",
         "CanvasContent1": "[]",
         "LayoutWebpartsContent": "<div />",
+        "BannerImageUrl": "/banner.png",
     }
     encoded = json.dumps(api_payload).encode("utf-8")
 
@@ -2148,7 +2150,10 @@ def test_save_payload_fingerprint_validates_and_preserves_api_shape() -> None:
         SimpleNamespace(payload_json=encoded)
     ) == sha256(
         json.dumps(
-            api_payload,
+            {
+                **api_payload, "TopicHeader": "", "Description": "",
+                "CanvasContent1": '[{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
+            },
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,

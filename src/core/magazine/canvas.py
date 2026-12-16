@@ -9,6 +9,45 @@ from urllib.parse import SplitResult, urlsplit
 _TITLE_ID = "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788"
 _CONTROL_LAST = ("innerHTML", "webPartData")
 _PROCESSED = ("htmlStrings", "searchablePlainTexts", "imageSources", "links")
+_DESCRIPTION_SETTINGS = {
+    "controlType": 0,
+    "htmlAttributes": ["modifiedDescription"],
+    "pageSettingsSlice": {"isDefaultDescription": False},
+}
+
+
+def with_description_settings(value: object) -> str:
+    """Append the exact custom-description settings control once."""
+    if isinstance(value, str):
+        try:
+            rows = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise ValueError("approved canvas is not valid JSON") from error
+    else:
+        rows = value
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("approved canvas must contain control objects")
+    marked = [
+        index for index, row in enumerate(rows)
+        if (isinstance(row.get("htmlAttributes"), list)
+            and "modifiedDescription" in row["htmlAttributes"])
+        or (row.get("controlType") == 0 and isinstance(row.get("pageSettingsSlice"), dict)
+            and "isDefaultDescription" in row["pageSettingsSlice"])
+    ]
+    if marked:
+        if len(marked) != 1 or marked[0] != len(rows) - 1 or (
+            rows[-1].get("controlType") != 0
+            or rows[-1] != _DESCRIPTION_SETTINGS
+        ):
+            raise ValueError("invalid description settings control")
+        return value if isinstance(value, str) else json.dumps(
+            rows, ensure_ascii=False, separators=(",", ":"),
+        )
+    encoded = json.dumps(_DESCRIPTION_SETTINGS, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, str):
+        closing = value.rfind("]")
+        return value[:closing] + ("," if rows else "") + encoded + value[closing:]
+    return json.dumps([*rows, _DESCRIPTION_SETTINGS], ensure_ascii=False, separators=(",", ":"))
 
 
 def predicted_canvas_hash(value: object, site: str) -> str:

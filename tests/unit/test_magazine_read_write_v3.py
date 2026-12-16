@@ -996,7 +996,7 @@ def test_save_script_uses_sharepoint_login_not_os_principal(
     source = _save_source(live_login)
     script = r"""
 const vm = require("vm");
-const source = process.argv[1];
+const source = require("fs").readFileSync(0, "utf8");
 const writes = [];
 const reads = [];
 const downloads = [];
@@ -1115,10 +1115,11 @@ setTimeout(() => {
 }, 300);
 """
     completed = subprocess.run(
-        ["node", "-e", script, source, live_login, json.dumps(_pin())],
+        ["node", "-e", script, "source", live_login, json.dumps(_pin())],
         check=False,
         capture_output=True,
         text=True,
+        input=source,
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -1172,7 +1173,7 @@ def test_save_script_discards_established_checkout_on_later_failure(
     )
     script = r"""
 const vm = require("vm");
-const source = process.argv[1];
+const source = require("fs").readFileSync(0, "utf8");
 const scenario = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const expectedVersion = process.argv[4];
@@ -1368,7 +1369,7 @@ setTimeout(() => {
             "node",
             "-e",
             script,
-            source,
+            "source",
             scenario,
             json.dumps(_pin()),
             expected_version,
@@ -1376,6 +1377,7 @@ setTimeout(() => {
         check=False,
         capture_output=True,
         text=True,
+        input=source,
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -1408,12 +1410,17 @@ setTimeout(() => {
     if scenario in {"save-failure", "discard-failure"}:
         assert observation["provider_error_code"] == "save.failed"
     if outcome["savePayload"] is not None:
-        assert "LayoutWebpartsContent" not in outcome["savePayload"]
+        assert set(outcome["savePayload"]) == {
+            "Title", "BannerImageUrl", "TopicHeader", "Description", "CanvasContent1",
+        }
         assert outcome["savePayload"]["Title"] == "Example"
         assert outcome["savePayload"]["TopicHeader"] == "Synthetic topic"
         assert outcome["savePayload"]["BannerImageUrl"] == "/banner.png"
         assert outcome["savePayload"]["Description"] == "Description"
-        assert outcome["savePayload"]["CanvasContent1"] == "[]"
+        assert json.loads(outcome["savePayload"]["CanvasContent1"]) == [{
+            "controlType": 0, "htmlAttributes": ["modifiedDescription"],
+            "pageSettingsSlice": {"isDefaultDescription": False},
+        }]
     if scenario in {"checkout-sitepage-layout", "preflight-layout"}:
         assert not any(
             url.endswith("/savepageasdraft") for url in outcome["writes"]
@@ -1430,7 +1437,9 @@ setTimeout(() => {
 @pytest.mark.parametrize(
     ("changed_after_save", "canvas_mode"),
     [(False, "same"), (False, "order"), (False, "other-order"), (False, "content"),
-     (False, "description"), (True, "same")],
+     (False, "description"), (False, "missing-settings"), (False, "duplicate-settings"),
+     (False, "wrong-settings"), (False, "banner"), (False, "topic"), (False, "empty-topic"),
+     (False, "approved-settings"), (True, "same")],
 )
 def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting_it(
     changed_after_save: bool,
@@ -1445,20 +1454,30 @@ def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting
         '<div data-sp-webpartdata="{&quot;id&quot;:&quot;layout-one&quot;}">'
         "</div>"
     )
+    settings = '{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}'
     approved_canvas = '{"controlType":4,"id":"body","innerHTML":"<p>Text</p>","position":{"zoneIndex":1}}'
-    approved_canvas = "[" + approved_canvas + "]"
+    approved_canvas = "[" + approved_canvas + ("," + settings if canvas_mode == "approved-settings" else "") + "]"
+    with_settings = "[" + approved_canvas[1:-1].rstrip(",") + (
+        "" if canvas_mode == "approved-settings" else "," + settings
+    ) + "]"
     live_canvas = (
-        '[{"controlType":4,"id":"body","position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"}]'
+        '[{"controlType":4,"id":"body","position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"},' + settings + ']'
         if canvas_mode == "order" else
-        '[{"id":"body","controlType":4,"position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"}]'
+        '[{"id":"body","controlType":4,"position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"},' + settings + ']'
         if canvas_mode == "other-order" else
-        approved_canvas.replace("Text", "Changed") if canvas_mode == "content" else
-        approved_canvas
+        with_settings.replace("Text", "Changed") if canvas_mode == "content" else
+        approved_canvas if canvas_mode == "missing-settings" else
+        with_settings[:-1] + "," + settings + "]" if canvas_mode == "duplicate-settings" else
+        with_settings.replace('"isDefaultDescription":false', '"isDefaultDescription":true')
+        if canvas_mode == "wrong-settings" else with_settings
     )
-    source = _save_source("account-a", pinned_layout=site_page_layout, canvas=approved_canvas)
+    source = _save_source(
+        "account-a", pinned_layout=site_page_layout, canvas=approved_canvas,
+        topic="" if canvas_mode == "empty-topic" else "Synthetic topic",
+    )
     script = r"""
 const vm = require("vm");
-const source = process.argv[1];
+const source = require("fs").readFileSync(0, "utf8");
 const pin = JSON.parse(process.argv[2]);
 const listLayout = process.argv[3];
 const sitePageLayout = process.argv[4];
@@ -1491,8 +1510,8 @@ const fetch = async (url, options = {}) => {
       Version: saved || checkedOut ? "7.1" : "7.0",
       IsPageCheckedOutToCurrentUser: checkedOut,
       Title: "Example",
-      TopicHeader: "Synthetic topic",
-      BannerImageUrl: "/banner.png",
+      TopicHeader: mode === "empty-topic" ? (saved ? null : "") : mode === "topic" && saved ? "" : "Synthetic topic",
+      BannerImageUrl: mode === "banner" && saved ? null : "/banner.png",
       Description: saved && mode === "description" ? "Changed" : "Description",
       CanvasContent1: saved ? liveCanvas : canvas,
       LayoutWebpartsContent:
@@ -1569,7 +1588,7 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
             "node",
             "-e",
             script,
-            source,
+            "source",
             json.dumps(_pin()),
             list_layout,
             site_page_layout,
@@ -1581,13 +1600,20 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
         check=False,
         capture_output=True,
         text=True,
+        input=source,
     )
 
     assert completed.returncode == 0, completed.stderr
     result = json.loads(completed.stdout)
     observation = result["downloads"][0]
-    assert "LayoutWebpartsContent" not in result["savePayload"]
-    if changed_after_save or canvas_mode in {"other-order", "content", "description"}:
+    assert set(result["savePayload"]) == {
+        "Title", "BannerImageUrl", "TopicHeader", "Description", "CanvasContent1",
+    }
+    assert json.loads(result["savePayload"]["CanvasContent1"])[-1] == json.loads(settings)
+    if changed_after_save or canvas_mode in {
+        "other-order", "content", "description", "missing-settings", "duplicate-settings",
+        "wrong-settings", "banner", "topic",
+    }:
         assert observation["outcome"] == "failed"
         assert observation["step"] == "save"
     else:
@@ -1620,12 +1646,13 @@ def _save_source(
     pinned_layout: str | None = None,
     expected_version: str = "7.0",
     canvas: str = "[]",
+    topic: str = "Synthetic topic",
 ) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
     payload = {
         "Title": "Example",
-        "TopicHeader": "Synthetic topic",
+        "TopicHeader": topic,
         "BannerImageUrl": "/banner.png",
         "Description": "Description",
         "CanvasContent1": canvas,
