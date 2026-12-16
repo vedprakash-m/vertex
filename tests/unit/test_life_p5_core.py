@@ -819,7 +819,7 @@ def test_doctor_fails_each_strict_615_configuration_error(
     plan_path.write_text(
         plan_path.read_text(encoding="utf-8").replace(
             "target_send_date: 2026-11-17",
-            "target_send_date: 2026-11-18",
+            "target_send_date: 2026-11-21",
         ),
         encoding="utf-8",
     )
@@ -835,8 +835,36 @@ def test_doctor_fails_each_strict_615_configuration_error(
     assert "list ID" in detail
     assert "distribution list" in detail
     assert "packet_email" in detail
-    assert "Tuesday" in detail
+    assert "target send date is not a weekday" in detail
     assert "identifier format" in detail
+
+
+@pytest.mark.parametrize(
+    ("target_date", "expected_status"),
+    [("2026-12-17", "ok"), ("2026-12-19", "fail"), ("2026-12-20", "fail")],
+)
+def test_doctor_setup_accepts_weekday_send_dates_only(
+    tmp_path: Path, target_date: str, expected_status: str,
+) -> None:
+    program_root = _program_root(tmp_path)
+    plan_path = (
+        program_root / "magazine" / "editions" / "acme_wins"
+        / "issues" / "issue_001" / "plan.yaml"
+    )
+    plan_path.write_text(
+        plan_path.read_text(encoding="utf-8").replace(
+            "target_send_date: 2026-11-17", f"target_send_date: {target_date}",
+        ),
+        encoding="utf-8",
+    )
+    _make_setup_valid(program_root, distribution_list="audience@example.test")
+    report = run_magazine_doctor(
+        program_id="acme", programs_root=tmp_path / "programs",
+        editions_root=tmp_path / "editions", now=NOW,
+    )
+    check = _check(report, "Magazine Setup")
+    assert check.status == expected_status, check.detail
+    assert ("target send date is not a weekday" in check.detail) == (expected_status == "fail")
 
 
 def test_doctor_setup_rejects_incomplete_intake_config(
