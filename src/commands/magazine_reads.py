@@ -1,12 +1,12 @@
 """Command handlers for magazine read, record and draft-ingestion surfaces."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime, timezone
+import hashlib
 import json
 import os
+from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
-import hashlib
 from typing import cast
 from uuid import uuid4
 
@@ -14,6 +14,7 @@ import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import parse_jsonl_line
+from src.core.magazine.canvas import with_description_settings
 from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import (
@@ -21,11 +22,9 @@ from src.core.magazine.paths import (
     resolve_ingress_file,
     resolve_program_root,
 )
-from src.core.magazine.records import load_issue
-from src.core.magazine.store import load_edition
 from src.core.magazine.reads import (
-    ReadRequest,
     ReadPurpose,
+    ReadRequest,
     find_download,
     load_read_plan,
     load_read_summary,
@@ -34,6 +33,8 @@ from src.core.magazine.reads import (
     resolve_read_plan,
     write_read_program,
 )
+from src.core.magazine.records import load_issue
+from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -416,8 +417,6 @@ def _expected_save_fields(
         raise typer.BadParameter("Render manifest is missing render_digest.")
     if "BannerImageUrl" not in payload or payload["BannerImageUrl"] is None:
         raise typer.BadParameter("Approved save payload is missing banner.")
-    from src.core.magazine.canvas import with_description_settings
-
     values = {
         "title": payload.get("Title"),
         "topic": payload.get("TopicHeader", _sharepoint_topic(payload.get("LayoutWebpartsContent"))),
@@ -491,7 +490,7 @@ def _latest_render_revision(issue_root: Path) -> Path | None:
 def _expected_canvas_hashes(
     payload: Mapping[str, object] | None, intent: Mapping[str, object],
 ) -> tuple[str, ...]:
-    from src.core.magazine.canvas import predicted_canvas_hash, with_description_settings
+    from src.core.magazine.canvas import predicted_canvas_hash
 
     if payload is None or "CanvasContent1" not in payload:
         return ()

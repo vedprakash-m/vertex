@@ -289,8 +289,10 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     )
     banner = payload.get("banner")
     banner_url = banner.get("url") if isinstance(banner, Mapping) else None
-    if not isinstance(banner_url, str):
+    if banner_url is None:
         raise ValueError("approved save payload is missing banner")
+    if not isinstance(banner_url, str):
+        raise TypeError("approved save banner must be a string")
     result: dict[str, Any] = {
         "Title": payload.get("title", ""),
         "BannerImageUrl": banner_url,
