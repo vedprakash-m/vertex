@@ -499,7 +499,7 @@ const titleAreaFields = item => {
   const sitePagePayload = {
     Title: PAYLOAD.Title,
     BannerImageUrl: PAYLOAD.BannerImageUrl,
-    TopicHeader: Object.hasOwn(PAYLOAD, "TopicHeader") ? PAYLOAD.TopicHeader : payloadTitleArea.topic,
+    TopicHeader: Object.hasOwn(PAYLOAD, "TopicHeader") ? PAYLOAD.TopicHeader ?? "" : payloadTitleArea.topic,
     Description: PAYLOAD.Description ?? "",
     CanvasContent1: withDescriptionSettings(PAYLOAD.CanvasContent1),
   };
@@ -548,7 +548,13 @@ const titleAreaFields = item => {
     ? await fingerprint(predictedCanvasText(sitePagePayload.CanvasContent1, site))
     : null;
   const fieldsMatch = hasDescriptionSettings(after.sitePage.CanvasContent1) &&
-    (sitePagePayload.TopicHeader === "" ? Object.hasOwn(after.sitePage, "TopicHeader") || itemTitleArea.topic === "" : true) &&
+    Object.hasOwn(after.sitePage, "BannerImageUrl") &&
+    after.sitePage.BannerImageUrl === sitePagePayload.BannerImageUrl &&
+    Object.hasOwn(after.sitePage, "Description") &&
+    after.sitePage.Description === sitePagePayload.Description &&
+    Object.hasOwn(after.sitePage, "TopicHeader") &&
+    (after.sitePage.TopicHeader === sitePagePayload.TopicHeader ||
+      (sitePagePayload.TopicHeader === "" && after.sitePage.TopicHeader === null)) &&
     Object.entries(expectedFieldHashes).every(([key, value]) =>
     liveFieldHashes[key] === value ||
     (key === "canvas" && liveFieldHashes[key] === predictedCanvasHash)

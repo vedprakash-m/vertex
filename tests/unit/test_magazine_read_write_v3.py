@@ -1439,7 +1439,7 @@ setTimeout(() => {
     [(False, "same"), (False, "order"), (False, "other-order"), (False, "content"),
      (False, "description"), (False, "missing-settings"), (False, "duplicate-settings"),
      (False, "wrong-settings"), (False, "banner"), (False, "topic"), (False, "empty-topic"),
-     (False, "approved-settings"), (True, "same")],
+     (False, "missing-banner"), (False, "missing-topic"), (False, "approved-settings"), (True, "same")],
 )
 def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting_it(
     changed_after_save: bool,
@@ -1510,8 +1510,8 @@ const fetch = async (url, options = {}) => {
       Version: saved || checkedOut ? "7.1" : "7.0",
       IsPageCheckedOutToCurrentUser: checkedOut,
       Title: "Example",
-      TopicHeader: mode === "empty-topic" ? (saved ? null : "") : mode === "topic" && saved ? "" : "Synthetic topic",
-      BannerImageUrl: mode === "banner" && saved ? null : "/banner.png",
+      ...(mode === "missing-topic" && saved ? {} : {TopicHeader: mode === "empty-topic" ? (saved ? null : "") : mode === "topic" && saved ? "" : "Synthetic topic"}),
+      ...(mode === "missing-banner" && saved ? {} : {BannerImageUrl: mode === "banner" && saved ? null : "/banner.png"}),
       Description: saved && mode === "description" ? "Changed" : "Description",
       CanvasContent1: saved ? liveCanvas : canvas,
       LayoutWebpartsContent:
@@ -1612,7 +1612,7 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
     assert json.loads(result["savePayload"]["CanvasContent1"])[-1] == json.loads(settings)
     if changed_after_save or canvas_mode in {
         "other-order", "content", "description", "missing-settings", "duplicate-settings",
-        "wrong-settings", "banner", "topic",
+        "wrong-settings", "banner", "topic", "missing-banner", "missing-topic",
     }:
         assert observation["outcome"] == "failed"
         assert observation["step"] == "save"

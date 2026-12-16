@@ -276,8 +276,8 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         projected["TopicHeader"] = (
             projected["TopicHeader"] if "TopicHeader" in projected
             else _sharepoint_topic(projected["LayoutWebpartsContent"])
-        )
-        projected["Description"] = projected.get("Description", "")
+        ) or ""
+        projected["Description"] = projected.get("Description") or ""
         projected["CanvasContent1"] = with_description_settings(projected["CanvasContent1"])
         return projected
     canvas = payload.get("canvas")
@@ -296,7 +296,7 @@ def _sharepoint_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {
         "Title": payload.get("title", ""),
         "BannerImageUrl": banner_url,
-        "TopicHeader": payload.get("topic", _sharepoint_topic(payload.get("layout", ""))),
+        "TopicHeader": payload.get("topic", _sharepoint_topic(payload.get("layout", ""))) or "",
         "CanvasContent1": with_description_settings(canvas_value),
         "LayoutWebpartsContent": payload.get("layout", ""),
         "Description": payload.get("description") or "",
