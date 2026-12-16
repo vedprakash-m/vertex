@@ -285,7 +285,8 @@ def test_save_handoff_yields_record_draft_command(tmp_path: Path) -> None:
         json.dumps(
             {
                 "Title": "Synthetic newsletter",
-                "CanvasContent1": "<p>Saved draft</p>",
+                "BannerImageUrl": "/banner.png",
+                "CanvasContent1": '[{"controlType":4,"innerHTML":"<p>Saved draft</p>"}]',
                 "LayoutWebpartsContent": "<div>saved</div>",
             }
         ),
