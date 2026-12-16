@@ -582,7 +582,7 @@
       ...listedItem,
       ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
       ...(sitePage.Description == null ? {} : {Description: sitePage.Description}),
-      ...(sitePage.BannerImageUrl == null ? {} : {BannerImageUrl: sitePage.BannerImageUrl}),
+      ...(Object.hasOwn(sitePage, "BannerImageUrl") ? {BannerImageUrl: sitePage.BannerImageUrl} : {}),
       ...(sitePage.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
       ...(sitePage.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
     };

@@ -468,6 +468,129 @@ process.stdout.write(JSON.stringify({checked_out: summary.checked_out}));
     assert json.loads(completed.stdout) == {"checked_out": None}
 
 
+@pytest.mark.parametrize(
+    ("site_banner", "site_ok", "expected"),
+    [
+        (None, True, ""),
+        ("", True, ""),
+        ("/site.png", True, "/site.png"),
+        ("missing", True, "/list.png"),
+        (None, False, "/list.png"),
+    ],
+)
+def test_pin_banner_agrees_with_save_precheck(
+    site_banner: str | None, site_ok: bool, expected: str,
+) -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const core = {console, URL};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), core, {filename: "read_core.js"});
+const site = "https://example.test/sites/demo";
+const plan = {read_id: "pin", pin_epoch: 1, runner: "agent",
+  target: {site, list_id: "site-pages", item_id: "42", file_name: "Example.aspx"}};
+const siteBanner = JSON.parse(process.argv[2]);
+const siteOk = process.argv[3] === "true";
+const parse = core.VERTEX_READ_CORE.parseResponse;
+const siteFields = {
+  Version: "7.0", IsPageCheckedOutToCurrentUser: false, Title: "Example",
+  TopicHeader: "", Description: "Description", CanvasContent1: "[]",
+  LayoutWebpartsContent: '{"sections":[]}'
+};
+if (siteBanner !== "missing") siteFields.BannerImageUrl = siteBanner;
+const responses = [
+  parse("item", site, JSON.stringify({
+    Title: "List title", BannerImageUrl: "/list.png", Description: "List description",
+    CanvasContent1: "[]", LayoutWebpartsContent: '{"sections":[]}',
+    FileLeafRef: "Example.aspx"
+  })),
+  parse("site-page", site, JSON.stringify(siteOk ? siteFields : {error: {code: "failure"}})),
+  parse("file-state", site, JSON.stringify({CheckOutType: 2}))
+];
+const summary = core.VERTEX_READ_CORE.summarize("pin", plan, responses, "2026-12-12T20:01:00Z");
+process.stdout.write(JSON.stringify(summary));
+"""
+    completed = subprocess.run(
+        ["node", "-e", script, str(TEMPLATE_ROOT / "read_core.js"),
+         json.dumps(site_banner), str(site_ok).lower()],
+        check=False, capture_output=True, text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    summary = json.loads(completed.stdout)
+    hashes = summary["hashes"]
+    assert hashes["banner"] == hashlib.sha256(expected.encode()).hexdigest()
+    assert hashes["title"] == hashlib.sha256(b"Example" if site_ok else b"List title").hexdigest()
+    assert hashes["description"] == hashlib.sha256(
+        b"Description" if site_ok else b"List description"
+    ).hexdigest()
+    if not site_ok:
+        return
+
+    source = _save_source("account-a", include_field_hashes=True)
+    bindings = [
+        line for line in source.splitlines() if line.startswith("const INTENT = ")
+    ]
+    assert len(bindings) == 1
+    intent = json.loads(bindings[0].removeprefix("const INTENT = ").removesuffix(";"))
+    intent["field_hashes"] = hashes
+    source = source.replace(bindings[0], f"const INTENT = {json.dumps(intent)};")
+    save_script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(0, "utf8");
+const pin = JSON.parse(process.argv[1]);
+const siteBanner = JSON.parse(process.argv[2]);
+let checkedOut = false;
+const downloads = [];
+const writes = [];
+const response = body => ({ok: true, status: 200, json: async () => body});
+const fetch = async (url, options = {}) => {
+  if (url.endsWith("/_api/web?$select=Url,Id")) return response({Url: pin.site, Id: "site-id"});
+  if (url.includes("/ParentList?")) return response({Id: pin.list_id});
+  if (url.includes("/GetFileByServerRelativeUrl(") && url.includes("$select=CheckOutType")) return response({CheckOutType: 2});
+  if (url.includes("/GetFileByServerRelativeUrl(")) return response({ID: pin.item_id});
+  if (url.includes("/currentuser")) return response({Id: 17, LoginName: "account-a"});
+  if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
+  if (url.includes("/_api/sitepages/pages(42)?")) {
+    const site = {Version: "7.0", IsPageCheckedOutToCurrentUser: checkedOut, Title: "Example",
+      TopicHeader: "", Description: "Description", CanvasContent1: "[]",
+      LayoutWebpartsContent: '{"sections":[]}'};
+    if (siteBanner !== "missing") site.BannerImageUrl = siteBanner;
+    return response(site);
+  }
+  if (url.includes("/versions?")) return response({value: []});
+  if (url.includes("/items(42)?")) return response({
+    Title: "List title", BannerImageUrl: "/list.png", Description: "List description",
+    CanvasContent1: "[]", LayoutWebpartsContent: '{"sections":[]}',
+    FileLeafRef: "Example.aspx", File: {Name: "Example.aspx", CheckOutType: 2}
+  });
+  if (url.endsWith("/checkoutpage")) {
+    writes.push("checkout");
+    return {ok: false, status: 409, clone: () => ({json: async () => ({error: {code: "stop"}})})};
+  }
+  throw new Error("unexpected URL " + url);
+};
+const document = {createElement: () => ({
+  click() {downloads.push(JSON.parse(decodeURIComponent(this.href.slice(this.href.indexOf(",") + 1))));},
+  remove() {}
+})};
+vm.runInNewContext(source, {window: {location: {origin: "https://example.test",
+  pathname: "/sites/demo/SitePages/Example.aspx"}}, document, fetch,
+  console: {log() {}, warn() {}, error() {}}, TextEncoder, crypto},
+  {filename: "save.js"});
+process.on("unhandledRejection", () => {});
+setTimeout(() => process.stdout.write(JSON.stringify({downloads, writes})), 300);
+"""
+    completed = subprocess.run(
+        ["node", "-e", save_script, json.dumps(_pin()), json.dumps(site_banner)],
+        check=False, capture_output=True, text=True, input=source,
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["writes"] == ["checkout"], result
+    assert result["downloads"][0]["step"] == "checkout", result
+
+
 def test_sharepoint_mock_rejects_unknown_save_fields() -> None:
     script = r"""
 import {pathToFileURL} from "node:url";
