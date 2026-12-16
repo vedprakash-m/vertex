@@ -1427,9 +1427,14 @@ setTimeout(() => {
             assert observation["error_message"].startswith("unsafe alpha beta ")
 
 
-@pytest.mark.parametrize("changed_after_save", (False, True))
+@pytest.mark.parametrize(
+    ("changed_after_save", "canvas_mode"),
+    [(False, "same"), (False, "order"), (False, "other-order"), (False, "content"),
+     (False, "description"), (True, "same")],
+)
 def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting_it(
     changed_after_save: bool,
+    canvas_mode: str,
 ) -> None:
     list_layout = (
         '<div data-sp-controldata="{&quot;webPartData&quot;:'
@@ -1440,7 +1445,17 @@ def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting
         '<div data-sp-webpartdata="{&quot;id&quot;:&quot;layout-one&quot;}">'
         "</div>"
     )
-    source = _save_source("account-a", pinned_layout=site_page_layout)
+    approved_canvas = '{"controlType":4,"id":"body","innerHTML":"<p>Text</p>","position":{"zoneIndex":1}}'
+    approved_canvas = "[" + approved_canvas + "]"
+    live_canvas = (
+        '[{"controlType":4,"id":"body","position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"}]'
+        if canvas_mode == "order" else
+        '[{"id":"body","controlType":4,"position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"}]'
+        if canvas_mode == "other-order" else
+        approved_canvas.replace("Text", "Changed") if canvas_mode == "content" else
+        approved_canvas
+    )
+    source = _save_source("account-a", pinned_layout=site_page_layout, canvas=approved_canvas)
     script = r"""
 const vm = require("vm");
 const source = process.argv[1];
@@ -1448,6 +1463,7 @@ const pin = JSON.parse(process.argv[2]);
 const listLayout = process.argv[3];
 const sitePageLayout = process.argv[4];
 const changedAfterSave = process.argv[5] === "true";
+const canvas = process.argv[6], liveCanvas = process.argv[7], mode = process.argv[8];
 const downloads = [];
 let savePayload = null;
 let checkedOut = false;
@@ -1477,8 +1493,8 @@ const fetch = async (url, options = {}) => {
       Title: "Example",
       TopicHeader: "Synthetic topic",
       BannerImageUrl: "/banner.png",
-      Description: "Description",
-      CanvasContent1: "[]",
+      Description: saved && mode === "description" ? "Changed" : "Description",
+      CanvasContent1: saved ? liveCanvas : canvas,
       LayoutWebpartsContent:
         saved && changedAfterSave ? sitePageLayout + "changed" : sitePageLayout
     });
@@ -1514,7 +1530,7 @@ const fetch = async (url, options = {}) => {
       Description: "Description",
       FileRef: "/sites/demo/SitePages/Example.aspx",
       FileLeafRef: "Example.aspx",
-      CanvasContent1: "[]",
+      CanvasContent1: canvas,
       LayoutWebpartsContent: listLayout,
       OData__UIVersionString: "7.0",
       CheckoutUser: null,
@@ -1558,6 +1574,9 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
             list_layout,
             site_page_layout,
             str(changed_after_save).lower(),
+            approved_canvas,
+            live_canvas,
+            canvas_mode,
         ],
         check=False,
         capture_output=True,
@@ -1568,11 +1587,15 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
     result = json.loads(completed.stdout)
     observation = result["downloads"][0]
     assert "LayoutWebpartsContent" not in result["savePayload"]
-    if changed_after_save:
+    if changed_after_save or canvas_mode in {"other-order", "content", "description"}:
         assert observation["outcome"] == "failed"
         assert observation["step"] == "save"
     else:
         assert observation["outcome"] == "saved"
+        assert observation["field_hashes"]["canvas"] == hashlib.sha256(live_canvas.encode()).hexdigest()
+        assert "canvas_comparison_hash" not in observation
+        if canvas_mode == "order":
+            assert observation["field_hashes"]["canvas"] != hashlib.sha256(approved_canvas.encode()).hexdigest()
         assert observation["field_hashes"]["layout"] == hashlib.sha256(
             site_page_layout.encode()
         ).hexdigest()
@@ -1596,6 +1619,7 @@ def _save_source(
     include_field_hashes: bool = False,
     pinned_layout: str | None = None,
     expected_version: str = "7.0",
+    canvas: str = "[]",
 ) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
@@ -1604,7 +1628,7 @@ def _save_source(
         "TopicHeader": "Synthetic topic",
         "BannerImageUrl": "/banner.png",
         "Description": "Description",
-        "CanvasContent1": "[]",
+        "CanvasContent1": canvas,
         "LayoutWebpartsContent": '{"sections":[]}',
     }
     layout_fingerprint = hashlib.sha256(

@@ -1210,6 +1210,7 @@ def record_save_observation(
     expected_render_digest: str,
     expected_field_hashes: Mapping[str, str],
     now: datetime,
+    expected_canvas_hashes: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Reconcile one bounded save download against its open intent."""
     if (
@@ -1298,6 +1299,12 @@ def record_save_observation(
         result = "failed"
     elif (
         dict(field_hashes or {}) != expected_saved_field_hashes
+        and not (
+            isinstance(field_hashes, Mapping)
+            and field_hashes.get("canvas") in expected_canvas_hashes
+            and {key: value for key, value in field_hashes.items() if key != "canvas"}
+            == {key: value for key, value in expected_saved_field_hashes.items() if key != "canvas"}
+        )
         or observation.get("render_digest") != expected_render_digest
     ):
         result = "mismatch"

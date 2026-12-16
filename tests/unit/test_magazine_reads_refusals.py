@@ -1254,7 +1254,7 @@ def test_record_draft_command_reconciles_download_and_refuses_changed_render(
     monkeypatch.setattr(
         magazine_reads,
         "_expected_save_fields",
-        lambda _root: ("a" * 64, {}),
+        lambda *_args, **_kwargs: ("a" * 64, {}),
     )
     monkeypatch.setattr(
         magazine_reads,
@@ -1268,7 +1268,7 @@ def test_record_draft_command_reconciles_download_and_refuses_changed_render(
     monkeypatch.setattr(
         magazine_reads,
         "_expected_save_fields",
-        lambda _root: ("b" * 64, {}),
+        lambda *_args, **_kwargs: ("b" * 64, {}),
     )
     explicit = tmp_path / "save.json"
     explicit.write_text("{}", encoding="utf-8")
@@ -1655,6 +1655,66 @@ def test_read_record_ignores_list_checkout_columns_for_page_state(
 
     assert record["result"] == "match"
     assert record["reasons"] == []
+
+
+@pytest.mark.parametrize("purpose", ("check", "publish"))
+def test_page_read_keeps_raw_hashes_and_strict_fields(purpose: str) -> None:
+    plan = replace(_plan(), purpose=purpose)
+    payload = _summary(plan)
+    if purpose == "publish":
+        payload["version"] = "8.0"
+        payload["latest_published_version"] = "8.0"
+    summary = load_read_summary(plan, {
+        **payload, "summary_digest": hashlib.sha256(_canonical({
+            key: value for key, value in payload.items() if key != "summary_digest"
+        })).hexdigest(),
+    })
+    hashes = dict(payload["hashes"])
+    draft = {
+        "kind": "draft", "outcome": "match",
+        "field_hashes": {**hashes, "canvas": "a" * 64},
+    }
+    assert reads._page_read_record(plan, summary, {}, (draft,))["result"] == "mismatch"
+    assert reads._page_read_record(plan, summary, {}, (draft,))["field_hashes"] == hashes
+    draft["field_hashes"] = hashes
+    assert reads._page_read_record(plan, summary, {}, (draft,))["result"] == "match"
+    for change in ({"checked_out": True},
+                   {"hashes": {**hashes, "description": "d" * 64}}):
+        changed = replace(summary, fields={**summary.fields, **change})
+        assert reads._page_read_record(plan, changed, {}, (draft,))["result"] == "mismatch"
+
+
+def test_save_recording_keeps_raw_hashes_and_rejects_unproven_canvas(tmp_path: Path) -> None:
+    hashes = {key: hashlib.sha256(key.encode()).hexdigest()
+              for key in ("title", "topic", "banner", "description", "canvas", "layout")}
+    intent = {
+        "intent_id": "intent-1", "pin_epoch": 1, "expected_version": "7.0",
+        "issued_at": "2026-12-12T19:00:00Z", "expires_at": "2026-12-12T22:00:00Z",
+        "login": "account", "pinned_user_id": "17", "layout_hash": hashes["layout"],
+    }
+    observation = {
+        "schema_version": "3.0", "record_type": "save_observation",
+        "intent_id": "intent-1", "pin_epoch": 1, "outcome": "saved",
+        "observed_at": "2026-12-12T20:00:00Z", "checkout_version": "7.1",
+        "version": "7.2", "checked_out": False, "field_hashes": {**hashes, "canvas": "a" * 64},
+        "render_digest": "b" * 64,
+    }
+    kwargs = {
+        "receipts_path": tmp_path / "receipts.jsonl", "intent": intent,
+        "download_bytes": b"{}", "expected_render_digest": "b" * 64,
+        "expected_field_hashes": hashes, "expected_canvas_hashes": ("a" * 64,),
+    }
+    record = record_save_observation(observation=observation, **kwargs)
+    assert record["outcome"] == "match"
+    assert record["field_hashes"]["canvas"] == "a" * 64
+    for change in (
+        {"field_hashes": {**observation["field_hashes"], "canvas": "f" * 64}},
+        {"field_hashes": {**observation["field_hashes"], "description": "e" * 64}},
+        {"field_hashes": {**observation["field_hashes"], "layout": "e" * 64}},
+    ):
+        kwargs["receipts_path"] = tmp_path / ("receipts-" + str(len(list(tmp_path.iterdir()))) + ".jsonl")
+        result = record_save_observation(observation={**observation, **change}, **kwargs)
+        assert result["outcome"] == "mismatch"
 
 
 def test_save_observation_covers_payload_codes_and_closed_id_binding(

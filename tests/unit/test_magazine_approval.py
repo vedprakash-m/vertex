@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 import src.core.magazine.approval as approval
+from src.commands import magazine_reads
 from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.approvals import load_owner_approvals
 from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
@@ -380,6 +381,103 @@ def _approve_save_with_receipts(
         is_tty=lambda: True,
         prompt=_save_prompt,
     )
+
+
+@pytest.mark.parametrize("scenario", ("raw", "provider", "canvas", "description", "tampered", "missing"))
+def test_approval_bundle_without_revision_records_changed_description_and_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str,
+) -> None:
+    from src.core.magazine.canvas import predicted_canvas_hash
+
+    program_root = _copy_program(tmp_path)
+    _prepare_save(program_root)
+    issue_root = _issue_root(program_root)
+    receipts = issue_root / "receipts.jsonl"
+    pin = json.loads(receipts.read_text(encoding="utf-8").splitlines()[0])
+    old_hashes = {key: sha256(value.encode()).hexdigest() for key, value in {
+        "title": "old title", "topic": "", "banner": "/old.png",
+        "description": "old description", "canvas": "old body", "layout": "live layout",
+    }.items()}
+    pin.update({
+        "schema_version": "3.0", "record_type": "observation", "kind": "pin",
+        "read_id": "pin-1", "pin_epoch": 1, "version": "3.0",
+        "result": "match", "reasons": [], "layout_fingerprint": old_hashes["layout"],
+        "field_hashes": old_hashes, "signed_in": {"id": "17", "login": "account@example.test",
+        "email": "account@example.test"}, "checked_out": False,
+    })
+    receipts.write_text(json.dumps(pin) + "\n", encoding="utf-8")
+    monkeypatch.setattr(approval, "_operator_assertion", lambda action, context: replace(
+        _RECORDED, asserted_at=approval.datetime.now(UTC), context=context,
+    ))
+    result = approval.approve_save(
+        program_root, program_id="acme", edition_id="acme_wins", issue=1,
+        is_tty=lambda: True, prompt=_save_prompt,
+    )
+    assert not list((issue_root / "render").glob("rev_*"))
+    script_path = Path(result["bundle_path"])
+    script = script_path.read_text(encoding="utf-8")
+    payload = json.loads(next(line.removeprefix("const PAYLOAD = ").removesuffix(";")
+                             for line in script.splitlines() if line.startswith("const PAYLOAD = ")))
+    intent = next(json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()
+                  if json.loads(line).get("record_type") == "intent")
+    assert intent["field_hashes"] == old_hashes
+    assert payload["Description"] != "old description"
+    assert payload["CanvasContent1"] != "old body"
+    monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", program_root.parent)
+    canvas = sha256(payload["CanvasContent1"].encode()).hexdigest()
+    if scenario == "provider":
+        canvas = predicted_canvas_hash(payload["CanvasContent1"], intent["target"]["site"])
+    if scenario == "canvas":
+        controls = json.loads(payload["CanvasContent1"])
+        for row in controls:
+            if not isinstance(row, dict):
+                continue
+            entries = list(reversed(list(row.items())))
+            for key in ("innerHTML", "webPartData"):
+                if key in row:
+                    entries = [(key, row[key]), *(entry for entry in entries if entry[0] != key)]
+            row.clear()
+            row.update(entries)
+        arbitrary = json.dumps(controls, ensure_ascii=False, separators=(",", ":"))
+        assert arbitrary != payload["CanvasContent1"]
+        canvas = sha256(arbitrary.encode()).hexdigest()
+    observation = {
+        "schema_version": "3.0", "record_type": "save_observation", "intent_id": intent["intent_id"],
+        "pin_epoch": 1, "outcome": "saved", "observed_at": "2026-11-03T14:32:00Z",
+        "checkout_version": "3.1", "version": "3.2", "checked_out": False,
+        "page": intent["target"],
+        "render_digest": result["render_digest"], "payload_fingerprint": intent["payload_fingerprint"],
+        "field_hashes": {
+            "title": sha256(payload["Title"].encode()).hexdigest(),
+            "topic": sha256(b"").hexdigest(),
+            "banner": sha256(payload["BannerImageUrl"].encode()).hexdigest(),
+            "description": sha256((payload["Description"] if scenario != "description" else "wrong").encode()).hexdigest(),
+            "canvas": canvas,
+            "layout": old_hashes["layout"],
+        },
+    }
+    download = tmp_path / "save.json"
+    download.write_text(json.dumps(observation), encoding="utf-8")
+    if scenario == "tampered":
+        script_path.write_text(script.replace(payload["Description"], "tampered"), encoding="utf-8")
+    if scenario == "missing":
+        script_path.unlink()
+    if scenario in {"tampered", "missing"}:
+        with pytest.raises(Exception, match="does not match|No approved render revision"):
+            magazine_reads.record_draft_command(
+                "acme", "acme_wins", 1, intent["intent_id"], download,
+                now=datetime(2026, 11, 3, 14, 33, tzinfo=UTC),
+            )
+        return
+    magazine_reads.record_draft_command(
+        "acme", "acme_wins", 1, intent["intent_id"], download,
+        now=datetime(2026, 11, 3, 14, 33, tzinfo=UTC),
+    )
+    recorded = json.loads(receipts.read_text(encoding="utf-8").splitlines()[-1])
+    assert recorded["kind"] == "draft"
+    assert recorded["outcome"] == ("mismatch" if scenario in {"canvas", "description"} else "match")
+    assert recorded["field_hashes"] == observation["field_hashes"]
+    assert json.loads(receipts.read_text(encoding="utf-8").splitlines()[0])["field_hashes"] == old_hashes
 
 
 def _record_draft_match(

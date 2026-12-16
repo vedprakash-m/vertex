@@ -43,6 +43,60 @@ const canonicalJson = value => {
   }
   return JSON.stringify(value);
 };
+const predictedCanvasText = (value, site) => {
+  if (typeof value !== "string") return value == null ? "" : canonicalJson(value);
+  let controls;
+  try { controls = JSON.parse(value); } catch (_error) { return value; }
+  if (!Array.isArray(controls) || controls.some(row => !row || typeof row !== "object" || Array.isArray(row))) return value;
+  const hasFloat = row => typeof row === "number" ? !Number.isInteger(row) :
+    Array.isArray(row) ? row.some(hasFloat) :
+    row && typeof row === "object" ? Object.values(row).some(hasFloat) : false;
+  if (hasFloat(controls)) return value;
+  const titleId = "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788";
+  const relative = input => {
+    try {
+      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(input) || input.includes("\\")) return input;
+      const target = new URL(input), origin = new URL(site);
+      if (target.username || target.password || origin.username || origin.password ||
+          target.origin !== origin.origin || target.pathname.split("/").some(part => part === "." || part === "..")) return input;
+      const rawPath = input.match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]+(\/[^?#]*)?/i)?.[1] || "/";
+      if (rawPath.split("/").some(part => part === "." || part === "..")) return input;
+      return rawPath + (target.search || "") + (target.hash || "");
+    } catch (_error) { return input; }
+  };
+  const order = (object, preferred, slots = false) => {
+    const ordered = preferred.filter(key => Object.hasOwn(object, key));
+    const keys = Object.keys(object);
+    const result = Object.create(null);
+    if (!slots) {
+      for (const key of keys.filter(key => !preferred.includes(key))) result[key] = object[key];
+      for (const key of ordered) result[key] = object[key];
+    } else {
+      let index = 0;
+      for (const key of keys) {
+        const selected = preferred.includes(key) ? ordered[index++] : key;
+        result[selected] = object[selected];
+      }
+    }
+    return result;
+  };
+  for (const [index, row] of controls.entries()) {
+    const data = row.webPartData;
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      const processed = data.serverProcessedContent;
+      if (processed && typeof processed === "object" && !Array.isArray(processed)) {
+        const id = data.id ?? row.webPartId;
+        if (row.controlType === 3 && typeof id === "string" && id.toLowerCase() === titleId) {
+          const images = processed.imageSources;
+          if (images && typeof images.imageSource === "string") images.imageSource = relative(images.imageSource);
+        }
+        data.serverProcessedContent = order(processed, ["htmlStrings", "searchablePlainTexts", "imageSources", "links"], true);
+      }
+    }
+    controls[index] = order(row, ["innerHTML", "webPartData"]);
+  }
+  return JSON.stringify(controls);
+};
 const decodeNestedEntities = value => {
   const decode = input => String(input).replace(
     /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi,
@@ -453,6 +507,13 @@ const titleAreaFields = item => {
     title: sitePagePayload.Title ?? payloadTitleArea.title,
     topic: sitePagePayload.TopicHeader ?? payloadTitleArea.topic,
   });
+  const predictedCanvasHash = Object.hasOwn(sitePagePayload, "CanvasContent1")
+    ? await fingerprint(predictedCanvasText(sitePagePayload.CanvasContent1, site))
+    : null;
+  const fieldsMatch = Object.entries(expectedFieldHashes).every(([key, value]) =>
+    liveFieldHashes[key] === value ||
+    (key === "canvas" && liveFieldHashes[key] === predictedCanvasHash)
+  ) && Object.keys(liveFieldHashes).length === Object.keys(expectedFieldHashes).length;
   const outcome = (
     after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
@@ -460,7 +521,7 @@ const titleAreaFields = item => {
     currentVersion.split(".")[0] === String(EXPECTED_VERSION).split(".")[0] &&
     after.sitePage.IsPageCheckedOutToCurrentUser === false &&
     after.fileState.CheckOutType === 2 &&
-    JSON.stringify(liveFieldHashes) === JSON.stringify(expectedFieldHashes)
+    fieldsMatch
   )
     ? "match"
     : "no_change";
