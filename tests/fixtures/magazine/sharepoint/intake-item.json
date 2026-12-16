@@ -1,15 +1,24 @@
 {
   "provisional": true,
   "source_note": "Synthetic Graph list item content shape from the qualification plan.",
-  "id": "9001",
+  "id": "1",
   "eTag": "\"synthetic-etag-1,1\"",
   "fields": {
-    "id": "9001",
-    "Title": "Synthetic submission",
+    "id": "1",
+    "Title": "Synthetic intake item",
     "Status": "New",
     "StatusNote": null,
     "Issue": null,
-    "Owner": "Example Contributor",
-    "Kind": "story"
+    "Owner": {
+      "Email": "person@example.invalid"
+    },
+    "Team": "Program B",
+    "Kind": "story",
+    "Problem": "Synthetic problem",
+    "What_x0020_changed": "Synthetic change",
+    "Before_x0020_and_x0020_after": "Synthetic outcome",
+    "Evidence": "Synthetic evidence",
+    "Try_x0020_it": "Synthetic practice",
+    "RestrictedContent": "no"
   }
 }

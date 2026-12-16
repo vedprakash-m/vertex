@@ -9,8 +9,18 @@ intake:
   list_id: "11111111-1111-1111-1111-111111111111"
   site: "https://program-b.invalid/teams/notes"
   columns:
+    title: "Title"
+    owner: "Owner"
+    team: "Team"
+    kind: "Kind"
+    problem: "Problem"
+    what_changed: "What_x0020_changed"
+    before_and_after: "Before_x0020_and_x0020_after"
+    evidence: "Evidence"
+    try_it: "Try_x0020_it"
+    restricted_content: "RestrictedContent"
     status: "Status"
-    status_note: "Status note"
+    status_note: "StatusNote"
     issue: "Issue"
 audiences:
   - id: readers

@@ -206,10 +206,10 @@ def _setup_check(
                 f"{edition.edition_id}: unknown identifier format "
                 + ", ".join(unknown_formats)
             )
-        if resolved.issue.plan.target_send_date.weekday() != 1:
+        if resolved.issue.plan.target_send_date.weekday() >= 5:
             missing.append(
                 f"{edition.edition_id}/issue_{resolved.issue.plan.issue:03d}: "
-                "target send date is not a Tuesday"
+                "target send date is not a weekday"
             )
         raw_edition = _load_yaml_mapping(
             program_root

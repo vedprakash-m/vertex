@@ -134,16 +134,41 @@ def resolve_read_plan(
         intake_list = _required_string(
             intake.get("list_id"), "intake.list_id"
         )
+        columns_raw = intake.get("columns")
+        if not isinstance(columns_raw, Mapping):
+            raise ValueError("intake.columns is missing")
+        columns = {
+            name: _required_string(
+                columns_raw.get(name),
+                f"intake.columns.{name}",
+            )
+            for name in (
+                "title",
+                "owner",
+                "team",
+                "kind",
+                "problem",
+                "what_changed",
+                "before_and_after",
+                "evidence",
+                "try_it",
+                "restricted_content",
+                "status",
+                "status_note",
+                "issue",
+            )
+        }
         target: dict[str, object] = {
             "site": site,
             "list_id": intake_list,
+            "columns": columns,
         }
         if request.purpose == "intake-index":
             urls = (
                 (
                     "intake-index",
                     f"{site}/_api/v2.1/sites/root/lists/{intake_list}/items"
-                    "?$select=id,eTag,lastModifiedDateTime&$top=500",
+                    "?$select=id,eTag,lastModifiedDateTime&$expand=fields&$top=500",
                 ),
                 (
                     "current-user",
@@ -1210,6 +1235,7 @@ def record_save_observation(
     expected_render_digest: str,
     expected_field_hashes: Mapping[str, str],
     now: datetime,
+    expected_canvas_hashes: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Reconcile one bounded save download against its open intent."""
     if (
@@ -1298,6 +1324,12 @@ def record_save_observation(
         result = "failed"
     elif (
         dict(field_hashes or {}) != expected_saved_field_hashes
+        and not (
+            isinstance(field_hashes, Mapping)
+            and field_hashes.get("canvas") in expected_canvas_hashes
+            and {key: value for key, value in field_hashes.items() if key != "canvas"}
+            == {key: value for key, value in expected_saved_field_hashes.items() if key != "canvas"}
+        )
         or observation.get("render_digest") != expected_render_digest
     ):
         result = "mismatch"

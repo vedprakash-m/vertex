@@ -16,6 +16,18 @@ _DECISIONS = {"Accepted", "Needs info", "Declined"}
 _MAX_INDEX_ROWS = 500
 _MAX_INDEX_ROW_BYTES = 200
 _MAX_CONTENT_ROWS = 15
+_CONTRIBUTOR_FIELDS = (
+    "Title",
+    "Owner",
+    "Team",
+    "Kind",
+    "Problem",
+    "What changed",
+    "Before and after",
+    "Evidence",
+    "Try it",
+    "Restricted content",
+)
 
 
 def import_intake_read(
@@ -615,7 +627,13 @@ def _import_content(
     for position, value in enumerate(rows):
         row = _mapping(value, f"rows[{position}]")
         item_id = _item_id(row.get("id"))
-        content = _mapping(row.get("content"), f"rows[{position}].content")
+        try:
+            content = _normalized_content(
+                _mapping(row.get("content"), f"rows[{position}].content")
+            )
+        except ValueError:
+            rejected.append(item_id)
+            continue
         actual = _sha256(content)
         expected = row.get("content_sha256")
         if actual != expected:
@@ -658,6 +676,26 @@ def _sha256_text(value: object, field: str) -> str:
     if len(raw) != 64 or any(char not in "0123456789abcdef" for char in raw):
         raise ValueError(f"{field} must be a lowercase SHA-256 value.")
     return raw
+
+
+def _normalized_content(content: Mapping[str, object]) -> dict[str, str]:
+    if set(content) != set(_CONTRIBUTOR_FIELDS):
+        raise ValueError("Normalized intake content fields are invalid.")
+    normalized: dict[str, str] = {}
+    for name in _CONTRIBUTOR_FIELDS:
+        value = content[name]
+        if not isinstance(value, str):
+            raise ValueError(  # noqa: TRY004
+                "Normalized intake content values must be text."
+            )
+        normalized[name] = value
+    if not normalized["Title"].strip():
+        raise ValueError("Normalized intake Title must be non-empty.")
+    if normalized["Restricted content"].strip().casefold() not in {"yes", "no"}:
+        raise ValueError(
+            "Normalized intake Restricted content must be Yes or No."
+        )
+    return normalized
 
 
 def _latest_revision(item_dir: Path) -> Mapping[str, object] | None:

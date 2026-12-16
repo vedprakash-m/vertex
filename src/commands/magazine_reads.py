@@ -1,19 +1,20 @@
 """Command handlers for magazine read, record and draft-ingestion surfaces."""
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime, timezone
+import hashlib
 import json
 import os
+from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
-import hashlib
 from typing import cast
 from uuid import uuid4
 
 import typer
 
 from src.core.journal import PROGRAMS_ROOT
-from src.core.jsonl_utils import parse_jsonl_line, read_jsonl_records
+from src.core.jsonl_utils import parse_jsonl_line
+from src.core.magazine.canvas import with_description_settings
 from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import (
@@ -21,11 +22,9 @@ from src.core.magazine.paths import (
     resolve_ingress_file,
     resolve_program_root,
 )
-from src.core.magazine.records import load_issue
-from src.core.magazine.store import load_edition
 from src.core.magazine.reads import (
-    ReadRequest,
     ReadPurpose,
+    ReadRequest,
     find_download,
     load_read_plan,
     load_read_summary,
@@ -34,6 +33,8 @@ from src.core.magazine.reads import (
     resolve_read_plan,
     write_read_program,
 )
+from src.core.magazine.records import load_issue
+from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -278,7 +279,10 @@ def record_draft_command(
             raise typer.BadParameter("Save download JSON is malformed.") from error
         if not isinstance(observation, dict):
             raise typer.BadParameter("Save download must contain one JSON object.")
-        render_digest, field_hashes = _expected_save_fields(issue_root)
+        payload = _approved_save_payload(issue_root, intent)
+        render_digest, field_hashes = _expected_save_fields(
+            issue_root, intent, payload=payload,
+        )
         if intent.get("render_digest") != render_digest:
             raise typer.BadParameter("Approved render changed since the save intent.")
         record = record_save_observation(
@@ -289,6 +293,7 @@ def record_draft_command(
             expected_render_digest=render_digest,
             expected_field_hashes=field_hashes,
             now=now or datetime.now(timezone.utc),
+            expected_canvas_hashes=_expected_canvas_hashes(payload, intent),
         )
         if download is not None:
             download.unlink()
@@ -383,10 +388,94 @@ def _open_intent(
     return intents[-1]
 
 
-def _expected_save_fields(issue_root: Path) -> tuple[str, dict[str, str]]:
-    from src.core.magazine.bundle import _sharepoint_payload, _sharepoint_topic
+def _expected_save_fields(
+    issue_root: Path,
+    intent: Mapping[str, object] | None = None,
+    *,
+    payload: Mapping[str, object] | None = None,
+) -> tuple[str, dict[str, str]]:
+    from src.core.magazine.bundle import _sharepoint_topic
 
-    revisions = sorted(
+    if payload is None:
+        payload = _approved_save_payload(issue_root, intent)
+    revision = _latest_render_revision(issue_root)
+    if payload is None:
+        raise typer.BadParameter("No approved render revision exists.")
+    if revision is not None and not (
+        intent is not None and (issue_root / "render" / "bundle" / "save.js").is_file()
+    ):
+        manifest = json.loads((revision / "manifest.json").read_text(encoding="utf-8"))
+        render = manifest.get("render_digest")
+        if (
+            intent is not None and intent.get("render_digest") is not None
+            and render != intent["render_digest"]
+        ):
+            raise typer.BadParameter("Approved render digest does not match the open intent.")
+    else:
+        render = intent.get("render_digest") if intent is not None else None
+    if not isinstance(render, str):
+        raise typer.BadParameter("Render manifest is missing render_digest.")
+    if "BannerImageUrl" not in payload or payload["BannerImageUrl"] is None:
+        raise typer.BadParameter("Approved save payload is missing banner.")
+    values = {
+        "title": payload.get("Title"),
+        "topic": payload.get("TopicHeader", _sharepoint_topic(payload.get("LayoutWebpartsContent"))),
+        "banner": payload.get("BannerImageUrl"),
+        "description": payload.get("Description", ""),
+        "canvas": with_description_settings(payload.get("CanvasContent1")),
+        "layout": payload.get("LayoutWebpartsContent"),
+    }
+    hashes = {
+        key: hashlib.sha256(_field_text(value)).hexdigest()
+        for key, value in values.items()
+    }
+    return render, hashes
+
+
+def _approved_save_payload(
+    issue_root: Path, intent: Mapping[str, object] | None,
+) -> Mapping[str, object] | None:
+    from src.core.magazine.bundle import _sharepoint_payload
+
+    script = issue_root / "render" / "bundle" / "save.js"
+    if script.is_file() and intent is not None:
+        values: dict[str, object] = {}
+        for line in script.read_text(encoding="utf-8").splitlines():
+            for name in ("PAYLOAD", "INTENT"):
+                prefix = f"const {name} = "
+                if line.startswith(prefix) and line.endswith(";"):
+                    if name in values:
+                        raise typer.BadParameter("Approved save bundle contains duplicate bindings.")
+                    try:
+                        values[name] = json.loads(line[len(prefix):-1])
+                    except json.JSONDecodeError as error:
+                        raise typer.BadParameter("Approved save bundle binding is malformed.") from error
+        payload, embedded = values.get("PAYLOAD"), values.get("INTENT")
+        if not isinstance(payload, Mapping) or not isinstance(embedded, Mapping):
+            raise typer.BadParameter("Approved save bundle is missing payload or intent.")
+        if (
+            embedded.get("intent_id") != intent.get("intent_id")
+            or embedded.get("render_digest") != intent.get("render_digest")
+            or embedded.get("payload_fingerprint") != intent.get("payload_fingerprint")
+            or hashlib.sha256(_field_text(payload)).hexdigest() != intent.get("payload_fingerprint")
+        ):
+            raise typer.BadParameter("Approved save bundle does not match the open intent.")
+        return dict(payload)
+    revision = _latest_render_revision(issue_root)
+    if revision is None:
+        return None
+    payload = json.loads((revision / "payload.json").read_text(encoding="utf-8"))
+    sharepoint = _sharepoint_payload(payload)
+    if (
+        intent is not None and intent.get("payload_fingerprint") is not None
+        and hashlib.sha256(_field_text(sharepoint)).hexdigest() != intent["payload_fingerprint"]
+    ):
+        raise typer.BadParameter("Approved render payload does not match the open intent.")
+    return sharepoint
+
+
+def _latest_render_revision(issue_root: Path) -> Path | None:
+    return max(
         (
             path
             for path in (issue_root / "render").glob("rev_*")
@@ -394,50 +483,23 @@ def _expected_save_fields(issue_root: Path) -> tuple[str, dict[str, str]]:
             and path.name.removeprefix("rev_").isdigit()
         ),
         key=lambda path: int(path.name.removeprefix("rev_")),
+        default=None,
     )
-    if not revisions:
-        receipts_path = issue_root / "receipts.jsonl"
-        for intent in reversed(
-            read_jsonl_records(receipts_path, repair_corruption=False)
-        ):
-            if (
-                intent.get("record_type") != "intent"
-                or intent.get("operation") != "save"
-                or intent.get("outcome") != "open"
-            ):
-                continue
-            render = intent.get("render_digest")
-            hashes = intent.get("field_hashes")
-            if (
-                isinstance(render, str)
-                and isinstance(hashes, dict)
-                and all(
-                    isinstance(value, str)
-                    for value in hashes.values()
-                )
-            ):
-                return render, hashes
-        raise typer.BadParameter("No approved render revision exists.")
-    revision = revisions[-1]
-    manifest = json.loads((revision / "manifest.json").read_text(encoding="utf-8"))
-    payload = json.loads((revision / "payload.json").read_text(encoding="utf-8"))
-    sharepoint = _sharepoint_payload(payload)
-    values = {
-        "title": sharepoint.get("Title"),
-        "topic": _sharepoint_topic(sharepoint.get("LayoutWebpartsContent")),
-        "banner": sharepoint.get("BannerImageUrl"),
-        "description": sharepoint.get("Description"),
-        "canvas": sharepoint.get("CanvasContent1"),
-        "layout": sharepoint.get("LayoutWebpartsContent"),
-    }
-    hashes = {
-        key: hashlib.sha256(_field_text(value)).hexdigest()
-        for key, value in values.items()
-    }
-    render = manifest.get("render_digest")
-    if not isinstance(render, str):
-        raise typer.BadParameter("Render manifest is missing render_digest.")
-    return render, hashes
+
+
+def _expected_canvas_hashes(
+    payload: Mapping[str, object] | None, intent: Mapping[str, object],
+) -> tuple[str, ...]:
+    from src.core.magazine.canvas import predicted_canvas_hash
+
+    if payload is None or "CanvasContent1" not in payload:
+        return ()
+    target = intent.get("target", intent.get("page"))
+    if not isinstance(target, Mapping) or not isinstance(target.get("site"), str):
+        return ()
+    canvas = with_description_settings(payload["CanvasContent1"])
+    raw = hashlib.sha256(_field_text(canvas)).hexdigest()
+    return tuple(dict.fromkeys((raw, predicted_canvas_hash(canvas, target["site"]))))
 
 
 def _publish_binding(

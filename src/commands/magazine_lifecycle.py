@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from time import monotonic
@@ -1092,22 +1092,6 @@ def _prepare_sent_intake_status(
     if not isinstance(list_id, str) or not list_id.strip():
         raise ValueError("Intake list_id is missing.")
     intake_root = program_root / "magazine" / "intake" / list_id.strip()
-    receipts_path = intake_root / "receipts.jsonl"
-    for row in read_jsonl_records(receipts_path, repair_corruption=False):
-        receipt_rows = row.get("rows")
-        if (
-            row.get("record_type") == "intent"
-            and row.get("operation") == "intake_status"
-            and isinstance(receipt_rows, list)
-            and any(
-                isinstance(item, Mapping)
-                and str(item.get("issue", "")) == str(issue)
-                for item in receipt_rows
-            )
-        ):
-            intent_id = row.get("intent_id")
-            if isinstance(intent_id, str) and intent_id:
-                return intake_root / "scripts" / f"intake-status-{intent_id}.js"
     index = load_yaml_mapping(intake_root / "index.json", required=False)
     if not index:
         index = json.loads(
@@ -1119,23 +1103,141 @@ def _prepare_sent_intake_status(
     login = signed_in.get("login")
     if not isinstance(login, str) or not login.strip():
         raise ValueError("Intake signed-in login is missing.")
-    accepted_rows: list[Mapping[str, object]] = []
-    for item_root in sorted(path for path in intake_root.iterdir() if path.is_dir()):
+    slots = plan.get("slots")
+    if not isinstance(slots, Mapping):
+        raise ValueError("Issue plan slots are invalid.")  # noqa: TRY004
+    bound_ids = sorted({
+        str(item_id).removeprefix("itm-intake-")
+        for item_ids in slots.values()
+        if isinstance(item_ids, (list, tuple))
+        for item_id in item_ids
+        if isinstance(item_id, str) and item_id.startswith("itm-intake-")
+    })
+    index_rows = index.get("rows")
+    if not isinstance(index_rows, list):
+        raise ValueError("Intake index rows are invalid.")  # noqa: TRY004
+    indexed = {
+        str(row["id"]): row
+        for row in index_rows
+        if isinstance(row, Mapping) and row.get("id") is not None
+    }
+    accepted_rows: list[dict[str, object]] = []
+    for item_id in bound_ids:
+        item_root = intake_root / item_id
         decision_path = item_root / "decision.yaml"
         if not decision_path.is_file():
-            continue
+            raise ValueError(f"Intake item {item_id} has no decision.")
         decision = load_yaml_mapping(decision_path)
-        if decision.get("decision") != "Accepted":
-            continue
+        fingerprint = decision.get("decided_fingerprint")
+        if (
+            decision.get("decision") != "Accepted"
+            or not isinstance(fingerprint, str)
+        ):
+            raise ValueError(f"Intake item {item_id} is not currently accepted.")
+        revisions = [
+            load_yaml_mapping(path)
+            for path in item_root.glob("*.yaml")
+            if path.name != "decision.yaml"
+        ]
+        latest = max(
+            revisions,
+            key=lambda row: (
+                str(row.get("imported_at", "")),
+                str(row.get("read_id", "")),
+            ),
+            default=None,
+        )
+        index_row = indexed.get(item_id)
+        if (
+            latest is None
+            or latest.get("content_sha256") != fingerprint
+            or not isinstance(index_row, Mapping)
+            or index_row.get("content_sha256") != fingerprint
+        ):
+            raise ValueError(
+                f"Intake item {item_id} has a stale or changed decision."
+            )
         accepted_rows.append({
-            "id": item_root.name,
-            "etag": decision.get("etag"),
-            "decision": decision.get("decision"),
+            "id": item_id,
+            "etag": index_row.get("etag"),
+            "decision": "Published",
             "status_note": decision.get("note", ""),
             "issue": str(issue),
         })
     if not accepted_rows:
         return None
+    receipts_path = intake_root / "receipts.jsonl"
+    receipts = read_jsonl_records(receipts_path, repair_corruption=False)
+    published_intents = {
+        str(row["intent_id"]): row
+        for row in receipts
+        if (
+            row.get("record_type") == "intent"
+            and row.get("operation") == "intake_status"
+            and row.get("intent_id")
+            and isinstance(row.get("rows"), list)
+            and row["rows"]
+            and all(
+                isinstance(item, Mapping)
+                and item.get("decision") == "Published"
+                and str(item.get("issue", "")) == str(issue)
+                for item in row["rows"]
+            )
+        )
+    }
+    closed_ids: set[str] = set()
+    resolved_intents: set[str] = set()
+    resolved_positions: list[int] = []
+    for position, row in enumerate(receipts):
+        intent_id = row.get("intent_id")
+        if (
+            row.get("record_type") != "intake_status_result"
+            or not isinstance(intent_id, str)
+            or intent_id not in published_intents
+        ):
+            continue
+        resolved_intents.add(intent_id)
+        resolved_positions.append(position)
+        closed = row.get("closed_ids")
+        if isinstance(closed, list):
+            closed_ids.update(str(item_id) for item_id in closed)
+    outstanding_rows = [
+        row for row in accepted_rows if str(row["id"]) not in closed_ids
+    ]
+    if not outstanding_rows:
+        return None
+    if resolved_positions:
+        index_read_position = next(
+            (
+                position
+                for position, row in enumerate(receipts)
+                if (
+                    row.get("record_type") == "intake_read"
+                    and row.get("purpose") == "intake-index"
+                    and row.get("read_id") == index.get("read_id")
+                )
+            ),
+            -1,
+        )
+        if index_read_position <= max(resolved_positions):
+            raise ValueError(
+                "A fresh intake index is required after a partial status result."
+            )
+    now = datetime.now(UTC)
+    for intent_id, intent in reversed(tuple(published_intents.items())):
+        if (
+            intent_id in resolved_intents
+            or intent.get("outcome") != "open"
+            or intent.get("rows") != outstanding_rows
+        ):
+            continue
+        expires_at = _timestamp(intent.get("expires_at"))
+        if expires_at is None or expires_at <= now:
+            continue
+        script = intake_root / "scripts" / f"intake-status-{intent_id}.js"
+        if not script.is_file():
+            raise ValueError("Issued intake status script is missing.")
+        return script
     identity = capture_operator_identity(
         "magazine-send-intake-status",
         require_os_principal=True,
@@ -1143,7 +1245,7 @@ def _prepare_sent_intake_status(
     return write_intake_status_script(
         intake_root,
         config=config_raw,
-        rows=tuple(accepted_rows),
+        rows=tuple(outstanding_rows),
         intent_id=uuid4().hex,
         login=login,
         os_principal=str(identity.principal),
