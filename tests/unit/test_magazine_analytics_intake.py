@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -12,7 +13,7 @@ import pytest
 import typer
 import yaml
 
-from src.commands import magazine_intake
+from src.commands import magazine_intake, magazine_lifecycle
 from src.core.jsonl_utils import append_jsonl_lines
 from src.core.magazine.intake import (
     build_intake_vetting_proposals,
@@ -499,6 +500,167 @@ def _status_intent(
     return intent
 
 
+def test_intake_reads_share_javascript_python_normalization_contract(
+    tmp_path: Path,
+) -> None:
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(
+  fs.readFileSync(process.argv[1], "utf8"),
+  sandbox,
+  {filename: "read_core.js"}
+);
+const fields = {
+  Title: "<b>Synthetic</b>  win",
+  Owner: [{Email: "owner@example.invalid"}],
+  Team: "  Team <span>One</span> ",
+  Kind: "story",
+  Problem: null,
+  What_x0020_changed: "Changed&nbsp;once",
+  Before_x0020_and_x0020_after: "<p>Before</p><p>After</p>",
+  Evidence: "  Proof ",
+  Try_x0020_it: "Try it",
+  Restricted_x0020_content: "no",
+  Status: "New",
+  Status_x0020_note: "editor only",
+  Issue: "77"
+};
+const currentUser = {
+  url_key: "current-user",
+  outcome: "ok",
+  code: 200,
+  body: {Id: "operator", LoginName: "operator@example.invalid", Email: "operator@example.invalid"}
+};
+const basePlan = {
+  read_id: "index-1",
+  purpose: "intake-index",
+  pin_epoch: 0,
+  runner: "agent",
+  target: {
+    list_id: "11111111-1111-1111-1111-111111111111",
+    columns: {
+      title: "Title",
+      owner: "Owner",
+      team: "Team",
+      kind: "Kind",
+      problem: "Problem",
+      what_changed: "What_x0020_changed",
+      before_and_after: "Before_x0020_and_x0020_after",
+      evidence: "Evidence",
+      try_it: "Try_x0020_it",
+      restricted_content: "Restricted_x0020_content",
+      status: "Status",
+      status_note: "Status_x0020_note",
+      issue: "Issue"
+    }
+  }
+};
+const index = sandbox.VERTEX_READ_CORE.summarize(
+  "intake-index",
+  basePlan,
+  [
+    {
+      url_key: "intake-index",
+      outcome: "ok",
+      code: 200,
+      body: {
+        value: [{
+          id: "1",
+          eTag: '"1"',
+          lastModifiedDateTime: "2027-01-01T12:00:00Z",
+          fields
+        }]
+      }
+    },
+    currentUser
+  ],
+  "2027-01-01T12:00:00Z"
+);
+const statusOnly = sandbox.VERTEX_READ_CORE.summarize(
+  "intake-index",
+  {...basePlan, read_id: "index-2"},
+  [
+    {
+      url_key: "intake-index",
+      outcome: "ok",
+      code: 200,
+      body: {
+        value: [{
+          id: "1",
+          eTag: '"2"',
+          lastModifiedDateTime: "2027-01-01T12:01:00Z",
+          fields: {...fields, Status: "Accepted"}
+        }]
+      }
+    },
+    currentUser
+  ],
+  "2027-01-01T12:01:00Z"
+);
+const content = sandbox.VERTEX_READ_CORE.summarize(
+  "intake-content",
+  {...basePlan, read_id: "content-1", purpose: "intake-content"},
+  [{
+    url_key: "intake-item:1",
+    outcome: "ok",
+    code: 200,
+    body: {id: "1", eTag: '"1"', fields}
+  }],
+  "2027-01-01T12:00:00Z"
+);
+process.stdout.write(JSON.stringify({index, statusOnly, content, rawFields: fields}));
+"""
+    core = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "core"
+        / "magazine"
+        / "templates"
+        / "read_core.js"
+    )
+    completed = subprocess.run(
+        ["node", "-e", script, str(core)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr
+    summaries = json.loads(completed.stdout)
+    index = summaries["index"]
+    content = summaries["content"]
+
+    assert index["rows"][0] == {
+        "id": "1",
+        "etag": '"1"',
+        "modified": "2027-01-01T12:00:00Z",
+        "content_sha256": content["rows"][0]["content_sha256"],
+    }
+    assert summaries["statusOnly"]["rows"][0]["content_sha256"] == (
+        index["rows"][0]["content_sha256"]
+    )
+    expected_content = {
+        "Title": "Synthetic win",
+        "Owner": "owner@example.invalid",
+        "Team": "Team One",
+        "Kind": "story",
+        "Problem": "",
+        "What changed": "Changed once",
+        "Before and after": "Before After",
+        "Evidence": "Proof",
+        "Try it": "Try it",
+        "Restricted content": "no",
+    }
+    assert content["rows"][0]["content"] == expected_content
+    assert "content" not in index["rows"][0]
+
+    import_intake_read(tmp_path, index)
+    imported = import_intake_read(tmp_path, content)
+    assert imported["accepted_ids"] == ("1",)
+    assert import_intake_read(tmp_path, summaries["statusOnly"])["changed_ids"] == ()
+
+
 def test_intake_repeat_import_is_noop_and_content_change_reopens(
     tmp_path: Path,
 ) -> None:
@@ -552,7 +714,6 @@ def test_intake_status_only_etag_change_does_not_reopen(tmp_path: Path) -> None:
         login={"login": "operator@example.invalid", "id": "operator"},
         decided_at=ANCHOR,
     )
-
     state = import_intake_read(
         tmp_path,
         _index([_index_row(etag='"2"')], read_id="index-2"),
@@ -712,6 +873,384 @@ def test_intake_status_result_closes_only_successful_rows(tmp_path: Path) -> Non
                 "rows": [{"id": "2", "outcome": "closed", "code": 204, "etag": '"1"'}],
             },
         )
+
+
+def test_sent_intake_status_uses_only_current_bound_accepted_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = tmp_path / "acme"
+    edition_root = program_root / "magazine" / "editions" / "wins"
+    edition_root.mkdir(parents=True)
+    list_id = "11111111-1111-1111-1111-111111111111"
+    config = {
+        "enabled": True,
+        "site": "https://example.invalid",
+        "list_id": list_id,
+        "columns": {
+            "status": "Status",
+            "status_note": "Status_x0020_note",
+            "issue": "Issue",
+        },
+    }
+    (edition_root / "edition.yaml").write_text(
+        yaml.safe_dump({"intake": config}),
+        encoding="utf-8",
+    )
+    intake_root = program_root / "magazine" / "intake" / list_id
+    first = _content_row("1")
+    unrelated = _content_row("2")
+    import_intake_read(
+        intake_root,
+        _index([_index_row("1"), _index_row("2")]),
+    )
+    import_intake_read(intake_root, _content([first, unrelated]))
+    decide_intake_rows(
+        intake_root,
+        (
+            {"id": "1", "decision": "Accepted", "note": "included"},
+            {"id": "2", "decision": "Accepted", "note": "unrelated"},
+        ),
+        login={"login": "operator@example.invalid"},
+        decided_at=ANCHOR,
+    )
+    import_intake_read(
+        intake_root,
+        _index(
+            [_index_row("1", etag='"2"'), _index_row("2")],
+            read_id="index-status",
+        ),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "capture_operator_identity",
+        lambda *_args, **_kwargs: SimpleNamespace(principal="operator"),
+    )
+
+    plan = {
+        "intake": "list",
+        "slots": {
+            "featured": ["itm-intake-1"],
+            "local": ["itm-editorial-9"],
+        },
+    }
+    first_script = magazine_lifecycle._prepare_sent_intake_status(
+        program_root,
+        "wins",
+        77,
+        plan,
+    )
+    assert first_script is not None
+    assert (
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+        == first_script
+    )
+
+    intents = [
+        row
+        for row in (
+            json.loads(line)
+            for line in (intake_root / "receipts.jsonl").read_text().splitlines()
+        )
+        if row.get("operation") == "intake_status"
+    ]
+    assert len(intents) == 1
+    assert intents[0]["rows"] == [
+        {
+            "id": "1",
+            "etag": '"2"',
+            "decision": "Published",
+            "status_note": "included",
+            "issue": "77",
+        }
+    ]
+    receipt_rows = [
+        json.loads(line)
+        for line in (intake_root / "receipts.jsonl").read_text().splitlines()
+    ]
+    receipt_rows[-1]["expires_at"] = "2000-01-01T00:00:00+00:00"
+    (intake_root / "receipts.jsonl").write_text(
+        "\n".join(json.dumps(row, sort_keys=True) for row in receipt_rows) + "\n",
+        encoding="utf-8",
+    )
+    retry_script = magazine_lifecycle._prepare_sent_intake_status(
+        program_root,
+        "wins",
+        77,
+        plan,
+    )
+    assert retry_script is not None
+    assert retry_script != first_script
+    intents = [
+        json.loads(line)
+        for line in (intake_root / "receipts.jsonl").read_text().splitlines()
+        if json.loads(line).get("operation") == "intake_status"
+    ]
+    assert len(intents) == 2
+    import_intake_status_result(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "intent_id": intents[-1]["intent_id"],
+            "payload_fingerprint": intents[-1]["payload_fingerprint"],
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"2"',
+                    "outcome": "closed",
+                    "code": 204,
+                }
+            ],
+        },
+    )
+    assert (
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+        is None
+    )
+
+    with pytest.raises(ValueError, match="slots"):
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            {"intake": "list", "slots": []},
+        )
+    index_path = intake_root / "index.json"
+    original_index = json.loads(index_path.read_text())
+    index_path.write_text(
+        json.dumps({**original_index, "rows": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="index rows"):
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+    index_path.write_text(json.dumps(original_index), encoding="utf-8")
+    with pytest.raises(ValueError, match="no decision"):
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            {"intake": "list", "slots": {"featured": ["itm-intake-missing"]}},
+        )
+    unrelated_decision_path = intake_root / "2" / "decision.yaml"
+    unrelated_decision = yaml.safe_load(unrelated_decision_path.read_text())
+    unrelated_decision["decision"] = "Needs info"
+    unrelated_decision_path.write_text(
+        yaml.safe_dump(unrelated_decision, sort_keys=False),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="not currently accepted"):
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            {"intake": "list", "slots": {"featured": ["itm-intake-2"]}},
+        )
+
+    changed = _content_row("1")
+    changed["content"] = {
+        **changed["content"],
+        "Evidence": "Contributor changed the proof.",
+    }
+    changed["content_sha256"] = hashlib.sha256(
+        _canonical(changed["content"])
+    ).hexdigest()
+    import_intake_read(
+        intake_root,
+        _index(
+            [
+                _index_row(
+                    "1",
+                    fingerprint=str(changed["content_sha256"]),
+                    etag='"2"',
+                ),
+                _index_row("2"),
+            ],
+            read_id="index-2",
+        ),
+    )
+    import_intake_read(
+        intake_root,
+        _content([changed], read_id="content-2"),
+    )
+    with pytest.raises(ValueError, match="stale"):
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+
+
+def test_sent_intake_status_partial_result_retries_only_outstanding_row(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_root = tmp_path / "acme"
+    edition_root = program_root / "magazine" / "editions" / "wins"
+    edition_root.mkdir(parents=True)
+    list_id = "11111111-1111-1111-1111-111111111111"
+    config = {
+        "enabled": True,
+        "site": "https://example.invalid",
+        "list_id": list_id,
+        "columns": {
+            "status": "Status",
+            "status_note": "StatusNote",
+            "issue": "Issue",
+        },
+    }
+    (edition_root / "edition.yaml").write_text(
+        yaml.safe_dump({"intake": config}),
+        encoding="utf-8",
+    )
+    intake_root = program_root / "magazine" / "intake" / list_id
+    first = _content_row("1")
+    second = _content_row("2")
+    import_intake_read(
+        intake_root,
+        _index([_index_row("1"), _index_row("2")]),
+    )
+    import_intake_read(intake_root, _content([first, second]))
+    decide_intake_rows(
+        intake_root,
+        (
+            {"id": "1", "decision": "Accepted", "note": "first"},
+            {"id": "2", "decision": "Accepted", "note": "second"},
+        ),
+        login={"login": "operator@example.invalid"},
+        decided_at=ANCHOR,
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle,
+        "capture_operator_identity",
+        lambda *_args, **_kwargs: SimpleNamespace(principal="operator"),
+    )
+    plan = {
+        "intake": "list",
+        "slots": {"featured": ["itm-intake-1", "itm-intake-2"]},
+    }
+    initial_script = magazine_lifecycle._prepare_sent_intake_status(
+        program_root,
+        "wins",
+        77,
+        plan,
+    )
+    initial_intent = next(
+        json.loads(line)
+        for line in (intake_root / "receipts.jsonl").read_text().splitlines()
+        if json.loads(line).get("operation") == "intake_status"
+    )
+    import_intake_status_result(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "intent_id": initial_intent["intent_id"],
+            "payload_fingerprint": initial_intent["payload_fingerprint"],
+            "rows": [
+                {
+                    "id": "1",
+                    "etag": '"1"',
+                    "outcome": "closed",
+                    "code": 204,
+                },
+                {
+                    "id": "2",
+                    "etag": '"1"',
+                    "outcome": "pending",
+                    "code": 412,
+                },
+            ],
+        },
+    )
+    with pytest.raises(ValueError, match="fresh intake index"):
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+    import_intake_read(
+        intake_root,
+        _index(
+            [
+                _index_row("1", etag='"3"'),
+                _index_row("2", etag='"3"'),
+            ],
+            read_id="index-after-412",
+        ),
+    )
+
+    retry_script = magazine_lifecycle._prepare_sent_intake_status(
+        program_root,
+        "wins",
+        77,
+        plan,
+    )
+    assert retry_script is not None
+    assert retry_script != initial_script
+    intents = [
+        json.loads(line)
+        for line in (intake_root / "receipts.jsonl").read_text().splitlines()
+        if json.loads(line).get("operation") == "intake_status"
+    ]
+    assert intents[-1]["rows"] == [
+        {
+            "id": "2",
+            "etag": '"3"',
+            "decision": "Published",
+            "status_note": "second",
+            "issue": "77",
+        }
+    ]
+    assert (
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+        == retry_script
+    )
+    import_intake_status_result(
+        intake_root,
+        {
+            "schema_version": "3.0",
+            "intent_id": intents[-1]["intent_id"],
+            "payload_fingerprint": intents[-1]["payload_fingerprint"],
+            "rows": [
+                {
+                    "id": "2",
+                    "etag": '"3"',
+                    "outcome": "closed",
+                    "code": 204,
+                }
+            ],
+        },
+    )
+    assert (
+        magazine_lifecycle._prepare_sent_intake_status(
+            program_root,
+            "wins",
+            77,
+            plan,
+        )
+        is None
+    )
 
 
 def test_intake_content_rejects_mismatch_only_refuses_large_reads_and_large_index_rows(

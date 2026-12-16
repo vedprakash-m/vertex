@@ -1,34 +1,41 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import subprocess
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 import yaml
-from types import SimpleNamespace
 
 from src.commands import magazine_reads
+from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine import downloads as magazine_downloads
 from src.core.magazine import reads
 from src.core.magazine import records as magazine_records
 from src.core.magazine.downloads import downloads_dir
+from src.core.magazine.intake import (
+    build_intake_vetting_proposals,
+    import_intake_read,
+)
 from src.core.magazine.models import PageIdentity
-from src.core.magazine.store import load_edition
 from src.core.magazine.reads import (
     ReadPlan,
     ReadRequest,
     ReadSummary,
     load_read_plan,
-    load_read_summary as _load_read_summary,
     record_read_summary,
-    record_save_observation as _record_save_observation,
     resolve_read_plan,
     write_read_program,
 )
-from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.magazine.reads import (
+    load_read_summary as _load_read_summary,
+)
+from src.core.magazine.reads import (
+    record_save_observation as _record_save_observation,
+)
 from src.core.magazine.receipts import (
     IntentOperation,
     SaveIntent,
@@ -36,7 +43,7 @@ from src.core.magazine.receipts import (
     load_receipts,
     record_intent,
 )
-
+from src.core.magazine.store import load_edition
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 NOW = datetime(2026, 12, 12, 22, tzinfo=timezone.utc)
@@ -81,6 +88,7 @@ def _programs(tmp_path: Path, *, intake: bool = False) -> Path:
     if intake:
         config["intake"] = {
             "list_id": "00000000-0000-0000-0000-000000000002",
+            "columns": _intake_columns(),
         }
     (target / "edition.yaml").write_text(
         yaml.safe_dump(config, sort_keys=False),
@@ -237,6 +245,7 @@ def test_intake_plans_validate_config_and_item_count(tmp_path: Path) -> None:
     )
     assert index.runner == "agent"
     assert [key for key, _url in index.urls] == ["intake-index", "current-user"]
+    assert "$expand=fields" in index.urls[0][1]
     content = resolve_read_plan(
         ReadRequest(
             "acme",
@@ -255,6 +264,395 @@ def test_intake_plans_validate_config_and_item_count(tmp_path: Path) -> None:
             programs_root=programs,
             now=NOW,
         )
+    edition_path = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    missing_columns = yaml.safe_load(
+        edition_path.read_text(encoding="utf-8")
+    )
+    del missing_columns["intake"]["columns"]
+    edition_path.write_text(yaml.safe_dump(missing_columns), encoding="utf-8")
+    with pytest.raises(ValueError, match="intake.columns is missing"):
+        resolve_read_plan(
+            ReadRequest("acme", "acme_wins", None, "intake-index"),
+            programs_root=programs,
+            now=NOW,
+        )
+
+
+def _intake_columns() -> dict[str, str]:
+    return {
+        "title": "TitleInternal",
+        "owner": "OwnerInternal",
+        "team": "TeamInternal",
+        "kind": "KindInternal",
+        "problem": "ProblemInternal",
+        "what_changed": "WhatChangedInternal",
+        "before_and_after": "BeforeAfterInternal",
+        "evidence": "EvidenceInternal",
+        "try_it": "TryItInternal",
+        "restricted_content": "RestrictedContent",
+        "status": "Status",
+        "status_note": "StatusNote",
+        "issue": "IssueNumber",
+    }
+
+
+def _intake_fields() -> dict[str, object]:
+    return {
+        "TitleInternal": "<b>Synthetic</b> win",
+        "OwnerInternal": [{"Email": "owner@example.invalid"}],
+        "TeamInternal": " Team One ",
+        "KindInternal": "story",
+        "ProblemInternal": "&lt;example&gt; &copy;",
+        "WhatChangedInternal": "<p>Changed</p>",
+        "BeforeAfterInternal": "Before / After",
+        "EvidenceInternal": "Proof",
+        "TryItInternal": "Try it",
+        "RestrictedContent": "Yes",
+        "Status": "New",
+        "StatusNote": "Needs operator review",
+        "IssueNumber": "77",
+    }
+
+
+def _run_generated_intake_reader(
+    wrapper: Path,
+    responses: dict[str, str],
+    tmp_path: Path,
+) -> subprocess.CompletedProcess[str]:
+    response_root = tmp_path / "responses"
+    response_root.mkdir(parents=True, exist_ok=True)
+    for name, body in responses.items():
+        (response_root / f"{name}.json").write_text(body, encoding="utf-8")
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const root = process.argv[2];
+let currentUrl = "";
+const tab = {
+  goto: async url => {
+    currentUrl = String(url);
+    return currentUrl;
+  },
+  locator: () => ({
+    innerText: async () => {
+      const name = currentUrl.includes("/items/1?")
+        ? "content"
+        : currentUrl.includes("/currentuser")
+          ? "user"
+          : "index";
+      return fs.readFileSync(root + "/" + name + ".json", "utf8");
+    }
+  })
+};
+const result = vm.runInNewContext(
+  "(async function() {" + fs.readFileSync(process.argv[1], "utf8") + "\n})()",
+  {tab}
+);
+result.then(value => process.stdout.write(JSON.stringify(value)))
+  .catch(error => {
+    process.stderr.write(String(error));
+    process.exitCode = 1;
+  });
+"""
+    return subprocess.run(
+        ["node", "-e", script, str(wrapper), str(response_root)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def test_intake_index_plan_carries_configured_internal_columns(
+    tmp_path: Path,
+) -> None:
+    programs = _programs(tmp_path, intake=True)
+    edition_path = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    config = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    columns = _intake_columns()
+    config["intake"]["columns"] = columns
+    edition_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+
+    plan = resolve_read_plan(
+        ReadRequest("acme", "acme_wins", None, "intake-index"),
+        programs_root=programs,
+        now=NOW,
+    )
+    assert plan.target["columns"] == columns
+    _plan_path, wrapper = write_read_program(plan, programs_root=programs)
+    generated = wrapper.read_text(encoding="utf-8")
+    assert '"RestrictedContent"' in generated
+
+
+def test_generated_intake_reader_requires_configured_fields_and_preserves_entities(
+    tmp_path: Path,
+) -> None:
+    programs = _programs(tmp_path, intake=True)
+    edition_path = (
+        programs
+        / "acme"
+        / "magazine"
+        / "editions"
+        / "acme_wins"
+        / "edition.yaml"
+    )
+    config = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    config["intake"]["columns"] = _intake_columns()
+    edition_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    index_plan = resolve_read_plan(
+        ReadRequest("acme", "acme_wins", None, "intake-index"),
+        programs_root=programs,
+        now=NOW,
+    )
+    content_plan = resolve_read_plan(
+        ReadRequest(
+            "acme",
+            "acme_wins",
+            None,
+            "intake-content",
+            item_ids=("1",),
+        ),
+        programs_root=programs,
+        now=NOW,
+    )
+    _index_path, index_wrapper = write_read_program(
+        index_plan, programs_root=programs
+    )
+    _content_path, content_wrapper = write_read_program(
+        content_plan, programs_root=programs
+    )
+    fields = _intake_fields()
+    index = {
+        "value": [
+            {
+                "id": "1",
+                "eTag": '"1"',
+                "lastModifiedDateTime": NOW.isoformat(),
+                "fields": fields,
+            }
+        ]
+    }
+    content = {"id": "1", "eTag": '"1"', "fields": fields}
+    user = {
+        "Id": "operator",
+        "LoginName": "operator@example.invalid",
+        "Email": "operator@example.invalid",
+    }
+    index_run = _run_generated_intake_reader(
+        index_wrapper,
+        {"index": json.dumps(index), "user": json.dumps(user)},
+        tmp_path / "index",
+    )
+    content_run = _run_generated_intake_reader(
+        content_wrapper,
+        {"content": json.dumps(content), "user": json.dumps(user)},
+        tmp_path / "content",
+    )
+    assert index_run.returncode == 0, index_run.stderr
+    assert content_run.returncode == 0, content_run.stderr
+    index_summary = json.loads(index_run.stdout)
+    content_summary = json.loads(content_run.stdout)
+    assert index_summary["rows"][0]["content_sha256"] == (
+        content_summary["rows"][0]["content_sha256"]
+    )
+    normalized = content_summary["rows"][0]["content"]
+    assert normalized["Problem"] == "<example> ©"
+    assert normalized["Owner"] == "owner@example.invalid"
+    assert normalized["Restricted content"] == "Yes"
+    assert content_summary["rows"][0]["status_note"] == "Needs operator review"
+    assert content_summary["rows"][0]["issue"] == "77"
+    intake_root = tmp_path / "generated-import"
+    imported = import_intake_read(intake_root, content_summary)
+    assert imported["accepted_ids"] == ("1",)
+    proposals = build_intake_vetting_proposals(intake_root)
+    assert proposals[0]["proposed_decision"] == "Declined"
+
+    sparse_fields = {
+        "TitleInternal": "Sparse submission",
+        "RestrictedContent": "No",
+    }
+    sparse = _run_generated_intake_reader(
+        content_wrapper,
+        {
+            "content": json.dumps(
+                {"id": "1", "eTag": '"1"', "fields": sparse_fields}
+            ),
+            "user": json.dumps(user),
+        },
+        tmp_path / "sparse",
+    )
+    assert sparse.returncode == 0, sparse.stderr
+    sparse_summary = json.loads(sparse.stdout)
+    sparse_row = sparse_summary["rows"][0]
+    assert sparse_row["content"] == {
+        "Title": "Sparse submission",
+        "Owner": "",
+        "Team": "",
+        "Kind": "",
+        "Problem": "",
+        "What changed": "",
+        "Before and after": "",
+        "Evidence": "",
+        "Try it": "",
+        "Restricted content": "No",
+    }
+    assert sparse_row["status"] is None
+    assert sparse_row["status_note"] is None
+    assert sparse_row["issue"] is None
+
+    missing_fields = dict(fields)
+    del missing_fields["RestrictedContent"]
+    refused = _run_generated_intake_reader(
+        content_wrapper,
+        {
+            "content": json.dumps(
+                {"id": "1", "eTag": '"1"', "fields": missing_fields}
+            ),
+            "user": json.dumps(user),
+        },
+        tmp_path / "missing",
+    )
+    assert refused.returncode != 0
+    for invalid_fields in (
+        {**fields, "TitleInternal": ""},
+        {**fields, "RestrictedContent": ""},
+        {**fields, "RestrictedContent": "Maybe"},
+    ):
+        refused = _run_generated_intake_reader(
+            content_wrapper,
+            {
+                "content": json.dumps(
+                    {"id": "1", "eTag": '"1"', "fields": invalid_fields}
+                ),
+                "user": json.dumps(user),
+            },
+            tmp_path / f"invalid-{len(invalid_fields)}-{invalid_fields['RestrictedContent']}",
+        )
+        assert refused.returncode != 0
+    missing_expansion = _run_generated_intake_reader(
+        content_wrapper,
+        {
+            "content": json.dumps({"id": "1", "eTag": '"1"'}),
+            "user": json.dumps(user),
+        },
+        tmp_path / "missing-expansion",
+    )
+    assert missing_expansion.returncode != 0
+
+
+def test_intake_import_hashes_normalized_content_without_reinterpreting(
+    tmp_path: Path,
+) -> None:
+    content = {
+        "Title": "Synthetic win",
+        "Owner": "owner@example.invalid",
+        "Team": "Team One",
+        "Kind": "story",
+        "Problem": "<example> ©",
+        "What changed": "Changed",
+        "Before and after": "Before After",
+        "Evidence": "Proof",
+        "Try it": "Try it",
+        "Restricted content": "Yes",
+    }
+    digest = hashlib.sha256(
+        json.dumps(
+            content,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    summary = {
+        "schema_version": "3.0",
+        "read_id": "content-normalized",
+        "purpose": "intake-content",
+        "list_id": "00000000-0000-0000-0000-000000000002",
+        "observed_at": NOW.isoformat(),
+        "rows": [
+            {
+                "id": "1",
+                "etag": '"1"',
+                "content": content,
+                "content_sha256": digest,
+                "status": "New",
+                "status_note": "",
+                "issue": "",
+            }
+        ],
+    }
+
+    result = import_intake_read(tmp_path / "intake", summary)
+    assert result["rejected_ids"] == ()
+    stored = yaml.safe_load(
+        (tmp_path / "intake" / "1" / f"{digest}.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert stored["content"] == content
+
+    invalid_field_set = {
+        **summary,
+        "read_id": "content-missing-field",
+        "rows": [
+            {
+                **summary["rows"][0],
+                "content": {
+                    key: value
+                    for key, value in content.items()
+                    if key != "Restricted content"
+                },
+            }
+        ],
+    }
+    invalid_type = {
+        **summary,
+        "read_id": "content-invalid-type",
+        "rows": [
+            {
+                **summary["rows"][0],
+                "content": {**content, "Problem": 7},
+            }
+        ],
+    }
+    assert import_intake_read(
+        tmp_path / "missing-field", invalid_field_set
+    )["rejected_ids"] == ("1",)
+    assert import_intake_read(
+        tmp_path / "invalid-type", invalid_type
+    )["rejected_ids"] == ("1",)
+    for value in ("", "Maybe"):
+        invalid_restriction = {
+            **summary,
+            "read_id": f"content-restriction-{value or 'blank'}",
+            "rows": [
+                {
+                    **summary["rows"][0],
+                    "content": {
+                        **content,
+                        "Restricted content": value,
+                    },
+                }
+            ],
+        }
+        assert import_intake_read(
+            tmp_path / f"restriction-{value or 'blank'}",
+            invalid_restriction,
+        )["rejected_ids"] == ("1",)
 
 
 def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:

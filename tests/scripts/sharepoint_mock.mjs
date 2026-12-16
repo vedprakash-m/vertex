@@ -145,6 +145,9 @@ export class SharePointMock {
       return item;
     }
     if (target.includes("/items?")) {
+      if (!target.includes("$expand=fields")) {
+        throw new Error("MOCK INTAKE INDEX: fields expansion is required");
+      }
       const page = this.fixture("intake-index.json") || {value: []};
       return {
         ...page,

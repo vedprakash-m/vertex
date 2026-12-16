@@ -161,6 +161,112 @@
     }
     return decoded;
   };
+  const intakeContributorFields = Object.freeze({
+    "Title": "title",
+    "Owner": "owner",
+    "Team": "team",
+    "Kind": "kind",
+    "Problem": "problem",
+    "What changed": "what_changed",
+    "Before and after": "before_and_after",
+    "Evidence": "evidence",
+    "Try it": "try_it",
+    "Restricted content": "restricted_content"
+  });
+  const intakeInternalName = (plan, key) => {
+    const value = plan?.target?.columns?.[key];
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error(`VERTEX INTAKE COLUMNS: missing ${key}`);
+    }
+    return value;
+  };
+  const intakeRequiredFields = new Set(["title", "restricted_content"]);
+  const intakeField = (plan, fields, key) => {
+    const internalName = intakeInternalName(plan, key);
+    if (!Object.prototype.hasOwnProperty.call(fields, internalName)) {
+      if (intakeRequiredFields.has(key)) {
+        throw new Error(`VERTEX INTAKE FIELDS: missing ${internalName}`);
+      }
+      return "";
+    }
+    return fields[internalName];
+  };
+  const intakeText = value => {
+    if (value === null || value === undefined) return "";
+    const withoutTags = String(value)
+      .replace(/<[^>]*>/g, " ")
+      .replace(
+        /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|copy|reg|trade|ndash|mdash|hellip|laquo|raquo|middot);/gi,
+        (match, code) => {
+          if (code[0] !== "#") {
+            return {
+              amp: "&",
+              lt: "<",
+              gt: ">",
+              quot: "\"",
+              apos: "'",
+              nbsp: " ",
+              copy: "\u00a9",
+              reg: "\u00ae",
+              trade: "\u2122",
+              ndash: "\u2013",
+              mdash: "\u2014",
+              hellip: "\u2026",
+              laquo: "\u00ab",
+              raquo: "\u00bb",
+              middot: "\u00b7"
+            }[code.toLowerCase()] ?? match;
+          }
+          const radix = code[1]?.toLowerCase() === "x" ? 16 : 10;
+          const number = Number.parseInt(code.slice(radix === 16 ? 2 : 1), radix);
+          return Number.isNaN(number) ? match : String.fromCodePoint(number);
+        }
+      );
+    return withoutTags.replace(/\s+/g, " ").trim();
+  };
+  const intakePersonEmail = value => {
+    if (Array.isArray(value)) {
+      return intakePersonEmail(value[0]);
+    }
+    if (value && typeof value === "object") {
+      return intakeText(
+        value.email ??
+        value.Email ??
+        value.emailAddress ??
+        value.EMail ??
+        value.value ??
+        ""
+      );
+    }
+    return intakeText(value);
+  };
+  const normalizeIntakeContent = (plan, value) => {
+    const fields = value && typeof value === "object" ? value : {};
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("VERTEX INTAKE FIELDS: fields expansion is missing");
+    }
+    return Object.fromEntries(
+      Object.entries(intakeContributorFields).map(
+        ([displayName, columnKey]) => {
+          const normalized = displayName === "Owner"
+            ? intakePersonEmail(intakeField(plan, fields, columnKey))
+            : intakeText(intakeField(plan, fields, columnKey));
+          if (columnKey === "title" && !normalized) {
+            throw new Error("VERTEX INTAKE FIELDS: Title is blank");
+          }
+          if (
+            columnKey === "restricted_content" &&
+            !["yes", "no"].includes(normalized.toLowerCase())
+          ) {
+            throw new Error(
+              "VERTEX INTAKE FIELDS: Restricted content must be Yes or No"
+            );
+          }
+          return [displayName, normalized];
+        }
+      )
+    );
+  };
   const parseNestedJson = value => {
     let parsed = value;
     for (let count = 0; count < 4 && typeof parsed === "string"; count += 1) {
@@ -645,7 +751,9 @@
         id: String(row.id),
         etag: String(row.eTag ?? ""),
         modified: String(row.lastModifiedDateTime ?? ""),
-        content_sha256: canonicalDigest(row)
+        content_sha256: canonicalDigest(
+          normalizeIntakeContent(plan, row.fields)
+        )
       }))
     };
   };
@@ -656,14 +764,18 @@
       .map(row => {
         const body = row.body || {};
         const fields = body.fields || {};
+        const content = normalizeIntakeContent(plan, fields);
+        const status = intakeField(plan, fields, "status");
+        const statusNote = intakeField(plan, fields, "status_note");
+        const issue = intakeField(plan, fields, "issue");
         return {
           id: String(body.id ?? row.url_key.slice("intake-item:".length)),
           etag: String(body.eTag ?? ""),
-          content: fields,
-          content_sha256: canonicalDigest(fields),
-          status: fields.Status ?? null,
-          status_note: fields["Status note"] ?? null,
-          issue: fields.Issue ?? null
+          content,
+          content_sha256: canonicalDigest(content),
+          status: status === "" ? null : status,
+          status_note: statusNote === "" ? null : statusNote,
+          issue: issue === "" ? null : issue
         };
       })
   });
@@ -696,6 +808,7 @@
   globalThis.VERTEX_READ_CORE = Object.freeze({
     canonicalJson,
     canonicalDigest,
+    normalizeIntakeContent,
     parseResponse,
     summarize,
   });

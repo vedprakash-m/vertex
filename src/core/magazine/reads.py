@@ -134,16 +134,41 @@ def resolve_read_plan(
         intake_list = _required_string(
             intake.get("list_id"), "intake.list_id"
         )
+        columns_raw = intake.get("columns")
+        if not isinstance(columns_raw, Mapping):
+            raise ValueError("intake.columns is missing")
+        columns = {
+            name: _required_string(
+                columns_raw.get(name),
+                f"intake.columns.{name}",
+            )
+            for name in (
+                "title",
+                "owner",
+                "team",
+                "kind",
+                "problem",
+                "what_changed",
+                "before_and_after",
+                "evidence",
+                "try_it",
+                "restricted_content",
+                "status",
+                "status_note",
+                "issue",
+            )
+        }
         target: dict[str, object] = {
             "site": site,
             "list_id": intake_list,
+            "columns": columns,
         }
         if request.purpose == "intake-index":
             urls = (
                 (
                     "intake-index",
                     f"{site}/_api/v2.1/sites/root/lists/{intake_list}/items"
-                    "?$select=id,eTag,lastModifiedDateTime&$top=500",
+                    "?$select=id,eTag,lastModifiedDateTime&$expand=fields&$top=500",
                 ),
                 (
                     "current-user",

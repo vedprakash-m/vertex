@@ -5,14 +5,42 @@
   "@odata.nextLink": "https://contoso.invalid/graph/next-page-1",
   "value": [
     {
-      "id": "9001",
+      "id": "1",
       "eTag": "\"synthetic-etag-1,1\"",
-      "lastModifiedDateTime": "2026-01-02T12:00:00Z"
+      "lastModifiedDateTime": "2026-01-02T12:00:00Z",
+      "fields": {
+        "Title": "Synthetic intake item",
+        "Owner": {
+          "Email": "person@example.invalid"
+        },
+        "Team": "Program B",
+        "Kind": "story",
+        "Problem": "Synthetic problem",
+        "What_x0020_changed": "Synthetic change",
+        "Before_x0020_and_x0020_after": "Synthetic outcome",
+        "Evidence": "Synthetic evidence",
+        "Try_x0020_it": "Synthetic practice",
+        "RestrictedContent": "no"
+      }
     },
     {
-      "id": "9002",
+      "id": "2",
       "eTag": "\"synthetic-etag-2,3\"",
-      "lastModifiedDateTime": "2026-01-03T12:00:00Z"
+      "lastModifiedDateTime": "2026-01-03T12:00:00Z",
+      "fields": {
+        "Title": "Synthetic intake item",
+        "Owner": {
+          "Email": "person@example.invalid"
+        },
+        "Team": "Program B",
+        "Kind": "story",
+        "Problem": "Synthetic problem",
+        "What_x0020_changed": "Synthetic change",
+        "Before_x0020_and_x0020_after": "Synthetic outcome",
+        "Evidence": "Synthetic evidence",
+        "Try_x0020_it": "Synthetic practice",
+        "RestrictedContent": "no"
+      }
     }
   ]
 }
