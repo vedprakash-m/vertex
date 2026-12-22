@@ -3677,10 +3677,12 @@ def test_attempt_publish_refuses_a_newer_matching_read_id(release: bool) -> None
 def test_send_time_refuses_invalid_observation_or_missing_start(
     observation: dict[str, object], attempt: dict[str, object], message: str,
 ) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=message) as error:
         magazine_lifecycle._send_time(
             attempt, observation, lambda _question: pytest.fail("must not prompt"), NOW,
         )
+    if "0 to 120 minutes old" in message:
+        assert "ask the agent for a fresh publish check, then run send again" in str(error.value)
 
 
 def test_forced_send_time_prompts_before_refusing_missing_start_or_publish() -> None:

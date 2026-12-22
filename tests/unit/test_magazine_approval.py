@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from email import policy
@@ -10,13 +12,18 @@ from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
+import portalocker
 import pytest
 import yaml
 
 import src.core.magazine.approval as approval
 from src.commands import magazine_reads
 from src.core.ledger.source_refs import OperatorAssertionRef
-from src.core.magazine.approvals import load_owner_approvals
+from src.core.magazine.approvals import (
+    OwnerApproval,
+    append_owner_approval,
+    load_owner_approvals,
+)
 from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
 from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
@@ -59,6 +66,41 @@ _RECORDED = OperatorAssertionRef(
     session="session-1",
 )
 _VERIFY_ADO_REVISIONS = approval._verify_ado_revisions
+
+
+def test_owner_approval_duplicate_releases_lock_before_handle_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    path = tmp_path / "approvals.jsonl"
+    first = OwnerApproval("approval-1", "item-1", 1, "a" * 64, "reply-1",
+                          "EXAMPLE\\operator", _RECORDED.asserted_at, ())
+    second = replace(first, approval_id="approval-2", reply_id="reply-2")
+    assert append_owner_approval(path, first)
+    assert append_owner_approval(path, second)
+    real_unlock = portalocker.unlock
+    outcomes: list[str] = []
+
+    def unlock(handle) -> None:
+        try:
+            real_unlock(handle)
+        except OSError as error:
+            outcomes.append(str(error))
+            raise
+        assert not handle.closed
+        child = subprocess.run(
+            [sys.executable, "-c",
+             ("import portalocker,sys; lock=portalocker.Lock(sys.argv[1],mode='r+',timeout=0); "
+              "lock.acquire(); lock.release()"),
+             str(path)],
+            capture_output=True, text=True, check=False,
+        )
+        outcomes.append(child.stderr)
+        assert child.returncode == 0, child.stderr
+
+    monkeypatch.setattr("portalocker.portalocker.unlock", unlock)
+    assert not append_owner_approval(path, first)
+    assert outcomes == [""]
+    assert "suppressed error while releasing lock" not in caplog.text
 
 
 @pytest.fixture(autouse=True)

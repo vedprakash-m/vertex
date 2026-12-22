@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -251,8 +252,6 @@ def test_tiled_reply_and_save_approval_follow_caption_changes(
     receipts_path.write_text(json.dumps(pin) + "\n", encoding="utf-8")
     monkeypatch.setattr(approval, "_operator_assertion", lambda *_: recorded)
     monkeypatch.setattr(approval, "_utcnow", lambda: now)
-    monkeypatch.setattr(approval, "_save_payload_fingerprint", lambda _: "b" * 64)
-    monkeypatch.setattr(approval, "_issue_save_bytes", lambda **_: b"// synthetic save bundle\n")
     approve_save = authoring.approve_save
     def prompt(question: str) -> str:
         if "Reject reply row numbers" in question:
@@ -268,6 +267,20 @@ def test_tiled_reply_and_save_approval_follow_caption_changes(
         root, **{**kwargs, "is_tty": lambda: True, "prompt": prompt}))
     authoring.approve_command("acme", "acme_wins", 1, stage="save")
     assert any(row.item_id == "itm-featured" for row in load_owner_approvals(plan_path.parent / "approvals.jsonl"))
+    bundle = (plan_path.parent / "render" / "bundle" / "save.js").read_text(encoding="utf-8")
+    assert "const PAYLOAD = " in bundle
+    assert "const INTENT = " in bundle
+    intent = next(json.loads(line) for line in receipts_path.read_text(encoding="utf-8").splitlines()
+                  if json.loads(line).get("record_type") == "intent")
+    payload = next(json.loads(line.removeprefix("const PAYLOAD = ").removesuffix(";"))
+                   for line in bundle.splitlines() if line.startswith("const PAYLOAD = "))
+    assert set(payload) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
+    assert payload["LayoutWebpartsContent"] == "[]"
+    assert intent["payload_fingerprint"] == sha256(json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True,
+    ).encode("utf-8")).hexdigest()
+    assert any(row.get("pageSettingsSlice", {}).get("isDefaultDescription") is True
+               for row in json.loads(payload["CanvasContent1"]))
     caption("A changed result.")
     assert any(row.step == "packet_code" and row.state == "stale" for row in issue_status(program_root=program_root, edition_id="acme_wins", issue=1).trail)
     with pytest.raises(ValueError, match="stale"):

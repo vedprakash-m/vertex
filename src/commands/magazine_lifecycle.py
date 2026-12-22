@@ -570,7 +570,10 @@ def _wire_time(value: datetime) -> str:
 def _require_publish_age(observation: Mapping[str, object], when: datetime) -> None:
     observed = _timestamp(observation.get("observed_at"))
     if observed is None or not 0 <= (when - observed).total_seconds() <= 7200:
-        raise ValueError("SEND NOT READY: matching publish must be 0 to 120 minutes old")
+        raise ValueError(
+            "SEND NOT READY: matching publish must be 0 to 120 minutes old; "
+            "ask the agent for a fresh publish check, then run send again"
+        )
 
 
 def _send_time(
@@ -584,7 +587,10 @@ def _send_time(
 ) -> datetime:
     observed = _timestamp(observation.get("observed_at"))
     if observed is None and not force:
-        raise ValueError("SEND NOT READY: matching publish must be 0 to 120 minutes old")
+        raise ValueError(
+            "SEND NOT READY: matching publish must be 0 to 120 minutes old; "
+            "ask the agent for a fresh publish check, then run send again"
+        )
     if observed is not None and recorded < observed and not force:
         _require_publish_age(observation, recorded)
     if not force and observed is not None and (recorded - observed).total_seconds() <= 7200:
