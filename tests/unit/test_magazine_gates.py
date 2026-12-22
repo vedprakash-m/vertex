@@ -90,6 +90,7 @@ def _resolved_item(*, item: SimpleNamespace | None = None) -> SimpleNamespace:
         contact=None,
         help_contact=None,
         references={},
+        issue_references={},
     )
 
 
@@ -130,6 +131,15 @@ def _issue(*, resolved_items: tuple[SimpleNamespace, ...] | None = None) -> Simp
     )
 
 
+def test_mg1_allows_only_explicit_http_authored_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gates, "_authored_spans", lambda context: ())
+    issue = _issue()
+    issue.items[0].item.cta = SimpleNamespace(label="Guide", url="http://acme.invalid/guide", allow_http=True)
+    assert evaluate_mg1(_context(issue=issue)).passed
+    issue.items[0].item.cta.allow_http = False
+    assert not evaluate_mg1(_context(issue=issue)).passed
+
+
 def _context(
     *,
     issue: SimpleNamespace | None = None,
@@ -163,6 +173,31 @@ def _span(text: str, *, origin: str = "authored", path: str = "items.itm-feature
         item_id="itm-featured",
         placement=None,
     )
+
+
+@pytest.mark.parametrize(("html", "rule"), [
+    ('<table></table>', 'table-border'),
+    ('<td></td>', 'cell-border'),
+    ('<td style="border-style:none;">&nbsp;</td>', 'empty-cell'),
+    ('<td style="border-style:none;background:linear-gradient(red,blue);"></td>', 'solid-fill'),
+    ('<td style="border-style:none;border:1px solid red;"></td>', 'solid-border'),
+    ('<td style="border-style:none;"></td>', 'empty-padding'),
+    ('<strong>42%</strong>', 'stat-size'),
+    ('<p>bad — mark</p>', 'em-dash'),
+])
+def test_email_safe_gate_names_each_bad_rule(html: str, rule: str) -> None:
+    from src.core.magazine.gates import evaluate_email_safe
+    result = evaluate_email_safe(html)
+    assert not result.passed
+    assert any(rule in value for value in result.diagnostics)
+
+
+def test_email_safe_gate_accepts_synthetic_card() -> None:
+    from src.core.magazine.gates import evaluate_email_safe
+    html = ('<table style="border-style:none;"><tr><td style="border-style:none;'
+            'padding:0 !important;"></td><td style="border-style:none;">'
+            '<strong class="fontSizeXLargePlus">42%</strong></td></tr></table>')
+    assert evaluate_email_safe(html).passed
 
 
 def _packet(*, packet_id: str = "packet-1", digest: str = "a" * 64) -> Packet:

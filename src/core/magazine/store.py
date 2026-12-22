@@ -169,7 +169,7 @@ def _safe_path(root: Path, *parts: str) -> Path:
 def _link(payload: object, name: str) -> ActionLink:
     raw = _mapping(payload, name)
     url = _str(raw.get("url"), f"{name}.url")
-    if not url.startswith("https://"):
+    if not url.startswith("https://") and not (raw.get("allow_http") is True and url.startswith("http://")):
         raise ValueError(f"{name}.url must use https.")
     decoration = raw.get("text_decoration", "none")
     if decoration is not None and decoration != "none":
@@ -178,6 +178,7 @@ def _link(payload: object, name: str) -> ActionLink:
         label=_str(raw.get("label"), f"{name}.label"),
         url=url,
         text_decoration=decoration,
+        allow_http=_bool(raw.get("allow_http", False), f"{name}.allow_http"),
     )
 def _optional_link(payload: object, name: str) -> ActionLink | None: return None if payload is None else _link(payload, name)
 def _card_link(payload: object, name: str) -> ActionLink:
@@ -188,17 +189,18 @@ def _card_link(payload: object, name: str) -> ActionLink:
     return ActionLink(_str(raw.get("label"), f"{name}.label"), url)
 def _tile(value: object) -> TileConfig:
     raw = _mapping(value, "tile")
-    anchor = _str(raw.get("anchor"), "tile.anchor")
-    if not re.fullmatch(r"#[A-Za-z0-9_-]+", anchor):
-        raise ValueError("tile.anchor must be an in-page #anchor.")
-    return TileConfig(_str(raw.get("stat"), "tile.stat"),
-        _str(raw.get("caption"), "tile.caption"), anchor,
-        _str(raw.get("color"), "tile.color"))
+    anchor_to = raw.get("anchor_to", "item")
+    if anchor_to not in ("item", "section"):
+        raise ValueError("tile.anchor_to must be item or section.")
+    return TileConfig(_id(raw.get("item_id"), _ITEM_ID, "tile.item_id"),
+        _id(raw.get("fact_id"), _LOCAL_ID, "tile.fact_id"),
+        _str(raw.get("caption"), "tile.caption"), anchor_to)
 def _article_plug(value: object) -> ArticlePlug:
     raw = _mapping(value, "article plug")
     return ArticlePlug(_str(raw.get("label"), "article plug.label"),
         _str(raw.get("url"), "article plug.url"),
-        _str(raw.get("description"), "article plug.description"))
+        _str(raw.get("description"), "article plug.description"),
+        tuple(_card_link(link, "article plug.links") for link in _list(raw.get("links") or [], "article plug.links")))
 def _closing(value: object) -> ClosingConfig | None:
     if value is None:
         return None
@@ -238,7 +240,7 @@ def _parse_section(raw_value: object, index: int) -> SectionConfig:
         None if headline_raw is None else
         _int(headline_raw, f"{section_id}.headline_max"),
         _strings(raw.get("about_fields") or [], f"{section_id}.about_fields"),
-        _bool(raw.get("show_heading", True), f"{section_id}.show_heading"),
+        None if raw.get("show_heading") is None else _bool(raw["show_heading"], f"{section_id}.show_heading"),
         _optional_str(raw.get("anchor"), f"{section_id}.anchor"),
         _optional_str(raw.get("color"), f"{section_id}.color"),
     )
@@ -259,6 +261,8 @@ def _group(value: object) -> GroupConfig:
               _list(raw.get("people"), "group.people")),
         _optional_link(raw.get("link"), "group.link"),
         _bool(raw.get("in_scope_bar"), "group.in_scope_bar"),
+        _optional_str(raw.get("story_label"), "group.story_label"),
+        _optional_str(raw.get("people_display"), "group.people_display"),
     )
 def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
     """Load and validate one magazine edition descriptor."""
@@ -267,6 +271,9 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
                       "edition.yaml")
     raw = load_yaml_mapping(path)
     version = _schema_version(raw)
+    for key in ("tiles", "article_plugs", "closing"):
+        if key in raw:
+            raise ValueError(f"edition.{key} moved to issue plan.yaml.")
     if raw.get("edition_id") != edition_id:
         raise ValueError("edition_id in the descriptor does not match its path.")
     program_id = _id(raw.get("program_id"), _EDITION_ID, "program id")
@@ -297,6 +304,8 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         surface=_optional_str(
             palette_raw.get("surface"), "palette.surface"
         ),
+        **{key: _optional_str(palette_raw.get(key), f"palette.{key}")
+           for key in ("card", "rail", "line", "ink", "stat", "before", "after", "tint")},
     )
     sections = tuple(
         _parse_section(section, index)
@@ -373,9 +382,6 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         _typography(raw.get("typography")),
         _string_map(raw.get("packet_email") or {}, "packet_email"),
         downloads_dir,
-        tuple(_tile(value) for value in _list(raw.get("tiles") or [], "tiles")),
-        tuple(_article_plug(value) for value in _list(raw.get("article_plugs") or [], "article_plugs")),
-        _closing(raw.get("closing")),
     )
 def _fact(value: object, index: int) -> ItemFact:
     raw = _mapping(value, f"facts[{index}]")
@@ -426,7 +432,8 @@ def _contact(payload: object) -> ContactLine | None:
         return None
     raw = _mapping(payload, "contact")
     return ContactLine(_optional_str(raw.get("label"), "contact.label"),
-                       _str(raw.get("person"), "contact.person"))
+                       _str(raw.get("person"), "contact.person"),
+                       _optional_str(raw.get("url"), "contact.url"))
 def _item_common(raw: dict[str, Any]) -> dict[str, Any]:
     revision = _int(raw.get("revision"), "revision")
     if revision < 1:
@@ -474,6 +481,7 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             try_it=_optional_str(raw.get("try_it"), "try_it"),
             footer_links=tuple(_card_link(value, "footer_links") for value in
                                _list(raw.get("footer_links") or [], "footer_links")),
+            stat_size=_optional_str(raw.get("stat_size"), "stat_size"),
         )
     if kind == "practice":
         steps = _strings(raw.get("steps"), "step")
@@ -485,7 +493,8 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             help_payload = _mapping(help_raw, "help")
             help_value = HelpConfig(
                 _str(help_payload.get("text"), "help.text"),
-                _str(help_payload.get("contact"), "help.contact"))
+                _str(help_payload.get("contact"), "help.contact"),
+                tuple(_card_link(link, "help.links") for link in _list(help_payload.get("links") or [], "help.links")))
         return PracticeItem(
             **common,
             title=_str(raw.get("title"), "title"),
@@ -529,6 +538,13 @@ def load_plan(program_root: Path, edition_id: str, issue: int) -> IssuePlan:
         program_root, "magazine", "editions", edition_id, "issues",
         f"issue_{issue:03d}", "plan.yaml",
     ))
+    return plan_from_payload(raw, edition_id, issue)
+
+
+def plan_from_payload(raw: Mapping[str, object], edition_id: str | None = None, issue: int | None = None) -> IssuePlan:
+    """Validate issue plan content before a supported authoring write."""
+    edition_id = edition_id or _id(raw.get("edition_id"), _EDITION_ID, "edition id")
+    issue = issue or _int(raw.get("issue"), "issue")
     if raw.get("edition_id") != edition_id or raw.get("issue") != issue:
         raise ValueError("plan identity does not match its path.")
     slots = {
@@ -552,6 +568,9 @@ def load_plan(program_root: Path, edition_id: str, issue: int) -> IssuePlan:
             _mapping(raw.get("about_latest") or {}, "about_latest").items()
         },
         _string_map(raw.get("scope_labels") or {}, "scope_labels"),
+        tuple(_tile(value) for value in _list(raw.get("tiles") or [], "tiles")),
+        tuple(_article_plug(value) for value in _list(raw.get("article_plugs") or [], "article_plugs")),
+        _closing(raw.get("closing")),
     )
 def _registry_documents(program_root: Path) -> tuple[tuple[CanonicalEntity, ...],
     tuple[EntityRedirect, ...], dict[str, str], Path]:
@@ -764,6 +783,8 @@ def _link_payload(link: ActionLink | None) -> dict[str, Any] | None:
     payload: dict[str, Any] = {"label": link.label, "url": link.url}
     if link.text_decoration != "none":
         payload["text_decoration"] = link.text_decoration
+    if getattr(link, "allow_http", False):
+        payload["allow_http"] = True
     return payload
 def _fact_payload(fact: ItemFact) -> dict[str, Any]:
     return {
@@ -793,7 +814,7 @@ def item_to_payload(item: MagazineItem) -> dict[str, Any]:
             "headline": list(item.headline),
             "cta": _link_payload(item.cta),
             "contact": None if item.contact is None else {
-                "label": item.contact.label, "person": item.contact.person},
+                "label": item.contact.label, "person": item.contact.person, "url": item.contact.url},
             "facts": [_fact_payload(fact) for fact in item.facts],
             "kind_fields": dict(item.kind_fields),
             "eyebrow": item.eyebrow, "stat_pair": list(item.stat_pair),
@@ -801,13 +822,15 @@ def item_to_payload(item: MagazineItem) -> dict[str, Any]:
             "today": item.today, "how_it_works": item.how_it_works,
             "try_it": item.try_it,
             "footer_links": [_link_payload(link) for link in item.footer_links],
+            "stat_size": item.stat_size,
         }
     if isinstance(item, PracticeItem):
         return {
             **common, "kind": "practice", "title": item.title,
             "summary": item.summary, "steps": list(item.steps),
             "help": None if item.help is None else {
-                "text": item.help.text, "contact": item.help.contact},
+                "text": item.help.text, "contact": item.help.contact,
+                "links": [_link_payload(link) for link in item.help.links]},
             "cta": _link_payload(item.cta),
             "facts": [_fact_payload(fact) for fact in item.facts],
         }

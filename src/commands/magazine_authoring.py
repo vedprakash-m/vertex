@@ -105,6 +105,27 @@ def plan_new_command(
     print(plan_path)
 
 
+def plan_content_command(program: str, edition: str, issue: int, file: Path) -> None:
+    """Set issue-only page content from a YAML mapping."""
+    program_root = resolve_program_root(PROGRAMS_ROOT, program)
+    plan_path = _plan_path(program_root, edition, issue)
+    payload = _read_plan_payload(plan_path)
+    content = load_yaml_mapping(file)
+    allowed = {"tiles", "article_plugs", "closing"}
+    if not content or set(content) - allowed:
+        raise ValueError("plan content accepts only tiles, article_plugs and closing.")
+    payload.update(content)
+    from src.core.magazine.store import plan_from_payload
+    plan_from_payload(payload)
+    lease = acquire_lease(program, f"magazine-plan-{uuid4()}", programs_root=PROGRAMS_ROOT)
+    try:
+        _write_yaml(plan_path, payload)
+        load_plan(program_root, edition, issue)
+    finally:
+        release_lease(lease, programs_root=PROGRAMS_ROOT)
+    print(plan_path)
+
+
 def plan_place_command(
     program: str,
     edition: str,

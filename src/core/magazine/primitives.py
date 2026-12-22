@@ -219,6 +219,8 @@ def resolve_item_plain_text(
     text: str | None,
     resolved: ResolvedItem,
     evidence_labels: Mapping[str, str],
+    *,
+    show_evidence: bool = True,
 ) -> str:
     if text is None:
         return ""
@@ -239,7 +241,7 @@ def resolve_item_plain_text(
                 f"Item {resolved.item.id!r} references unknown fact "
                 f"{fact_id!r}."
             )
-        return resolve_fact_text(evidence_labels, fact)
+        return resolve_fact_text(evidence_labels, fact) if show_evidence else fact.display
 
     rendered = _FACT_TOKEN_RE.sub(replace_fact, rendered)
     for token, display_name in resolved.references.items():

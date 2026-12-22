@@ -205,6 +205,10 @@ def iter_text_spans(
         yield _span(TextOrigin.AUTHORED, f"static_lines.{index}.text", line.text)
     for group in edition.groups:
         yield _span(TextOrigin.AUTHORED, f"groups.{group.id}.label", group.label)
+        for key in ("story_label", "people_display"):
+            value = getattr(group, key, None)
+            if value:
+                yield _span(TextOrigin.AUTHORED, f"groups.{group.id}.{key}", value)
         yield _span(
             TextOrigin.AUTHORED,
             f"groups.{group.id}.members_label",
@@ -223,6 +227,18 @@ def iter_text_spans(
             )
     for group_id, label in issue.plan.scope_labels.items():
         yield _span(TextOrigin.AUTHORED, f"scope_labels.{group_id}", label)
+    for index, tile in enumerate(getattr(issue.plan, "tiles", ())):
+        yield _span(TextOrigin.AUTHORED, f"plan.tiles.{index}.caption", tile.caption)
+    for index, plug in enumerate(getattr(issue.plan, "article_plugs", ())):
+        for key in ("label", "description"):
+            yield _span(TextOrigin.AUTHORED, f"plan.article_plugs.{index}.{key}", getattr(plug, key))
+        for link_index, link in enumerate(getattr(plug, "links", ())):
+            yield _span(TextOrigin.AUTHORED, f"plan.article_plugs.{index}.links.{link_index}.label", link.label)
+    closing = getattr(issue.plan, "closing", None)
+    if closing is not None:
+        for key in ("title", "text", "forward"):
+            yield _span(TextOrigin.AUTHORED, f"plan.closing.{key}", getattr(closing, key))
+        yield _span(TextOrigin.AUTHORED, "plan.closing.link.label", closing.link.label)
 
     group_counts = {group.id: 0 for group in edition.groups}
     for resolved in issue.items:

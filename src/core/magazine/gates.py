@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -159,6 +160,20 @@ def evaluate_mg1(context: GateContext) -> GateResult:
             )
     for group in context.issue.edition.groups:
         _check_authored_link(group.link, f"groups.{group.id}.link", diagnostics)
+    for tile in getattr(context.issue.plan, "tiles", ()):
+        target = next((value for value in context.issue.items if value.item.id == tile.item_id), None)
+        fact = next((value for value in getattr(target.item, "facts", ()) if value.id == tile.fact_id), None) if target else None
+        if fact is None:
+            diagnostics.append(f"tiles.{tile.item_id}.{tile.fact_id}: unknown item or fact.")
+        elif not fact.sources:
+            diagnostics.append(f"tiles.{tile.item_id}.{tile.fact_id}: at least one source is required.")
+    for plug in getattr(context.issue.plan, "article_plugs", ()):
+        _check_url(plug.url, "plan.article_plugs.url", diagnostics)
+        for link in getattr(plug, "links", ()):
+            _check_authored_link(link, "plan.article_plugs.links", diagnostics)
+    closing = getattr(context.issue.plan, "closing", None)
+    if closing is not None:
+        _check_authored_link(closing.link, "plan.closing.link", diagnostics)
     banner = getattr(getattr(context.issue.edition, "page", None), "banner", None)
     if banner is not None and banner.url is not None:
         _check_url(banner.url, f"page.banner.url", diagnostics)
@@ -569,12 +584,82 @@ def _check_authored_link(value: Any, path: str, diagnostics: list[str]) -> None:
     if not isinstance(label, str) or not label.strip() or not isinstance(url, str) or not url.strip():
         diagnostics.append(f"{path}: link requires a label and URL.")
         return
-    _check_url(url, f"{path}.url", diagnostics)
+    _check_url(url, f"{path}.url", diagnostics, allow_http=getattr(value, "allow_http", False))
 
 
-def _check_url(value: object, path: str, diagnostics: list[str]) -> None:
-    if not isinstance(value, str) or urlsplit(value).scheme.casefold() != "https":
+def _check_url(value: object, path: str, diagnostics: list[str], *, allow_http: bool = False) -> None:
+    if not isinstance(value, str) or urlsplit(value).scheme.casefold() not in ({"https", "http"} if allow_http else {"https"}):
         diagnostics.append(f"{path}: authored links must use https.")
+
+
+class _EmailHTML(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.diagnostics: list[str] = []
+        self.cells: list[tuple[dict[str, str | None], list[str]]] = []
+        self.strong: list[tuple[dict[str, str | None], list[str]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        css = self._style(values.get("style"))
+        if tag == "table" and css.get("border-style") != "none":
+            self.diagnostics.append("table-border: each table must declare border-style:none.")
+        if tag == "td":
+            if css.get("border-style") != "none":
+                self.diagnostics.append("cell-border: each td must declare border-style:none.")
+            self.cells.append((values, []))
+        if tag == "strong":
+            self.strong.append((values, []))
+        for name, value in css.items():
+            if name in {"background", "background-image", "background-color"} and (
+                "gradient" in value.casefold() or "rgba(" in value.casefold()
+            ):
+                self.diagnostics.append("solid-fill: gradients and rgba fills are not email-safe.")
+            if name == "border" and "solid" in value.casefold():
+                self.diagnostics.append("solid-border: solid borders are not email-safe.")
+            if name == "border-style" and value.casefold() == "solid":
+                self.diagnostics.append("solid-border: solid borders are not email-safe.")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "td" and self.cells:
+            attrs, content = self.cells.pop()
+            value = "".join(content)
+            if value and not value.strip("\u00a0 \t\n\r"):
+                self.diagnostics.append("empty-cell: cells cannot contain only whitespace or &nbsp;.")
+            if not value.strip("\u00a0 \t\n\r") and "padding:0!important" not in (attrs.get("style") or "").replace(" ", ""):
+                self.diagnostics.append("empty-padding: empty cells must use padding:0 !important.")
+        if tag == "strong" and self.strong:
+            attrs, content = self.strong.pop()
+            value = "".join(content)
+            if re.match(r"^\s*(?:\d|Sev\d)", value) and re.search(r"\d{2}|[%+×]|Sev\d", value) and not re.search(r"\bfontSize(?:XxLargePlus|XLargePlus|Super)\b", attrs.get("class") or ""):
+                self.diagnostics.append("stat-size: large numbers must carry their size class on strong.")
+
+    def handle_data(self, data: str) -> None:
+        if "\u2014" in data:
+            self.diagnostics.append("em-dash: reader-visible text cannot contain an em dash.")
+        for _, content in self.cells:
+            content.append(data)
+        for _, content in self.strong:
+            content.append(data)
+
+    @staticmethod
+    def _style(value: str | None) -> dict[str, str]:
+        return {key.strip().casefold(): item.strip().casefold() for entry in (value or "").split(";")
+                if ":" in entry for key, item in [entry.split(":", 1)]}
+
+
+def evaluate_email_safe(canvas: object) -> GateResult:
+    """Check the deterministic SharePoint email rendering contract."""
+    if isinstance(canvas, (list, tuple)):
+        html = "".join(str(control.get("innerHTML", "")) for control in canvas if isinstance(control, dict))
+    elif isinstance(canvas, str):
+        html = canvas
+    else:
+        return _result("C6", ("canvas: expected HTML or canvas controls.",))
+    parser = _EmailHTML()
+    parser.feed(html)
+    parser.close()
+    return _result("C6", parser.diagnostics)
 
 
 def _field_present(item: Any, field: str) -> bool:

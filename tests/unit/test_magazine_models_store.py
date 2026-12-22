@@ -52,6 +52,60 @@ def _load_issue(program_root: Path):
     return edition, plan, resolve_issue(program_root, edition, plan)
 
 
+def test_plan_content_round_trips_and_edition_rejects_monthly_content(program_root: Path) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["tiles"] = [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": "A useful result."}]
+    raw["article_plugs"] = [{"label": "A guide", "url": "https://acme.invalid", "description": "A useful guide."}]
+    raw["closing"] = {"title": "Next", "text": "Share", "link": {"label": "Team", "url": "https://acme.invalid"}, "forward": "Forward"}
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    plan = load_plan(program_root, "acme_wins", 1)
+    assert plan.tiles[0].item_id == "itm-featured"
+    assert plan.tiles[0].fact_id == "first-pass-time"
+    assert plan.article_plugs[0].description == "A useful guide."
+    assert plan.closing.title == "Next"
+    edition_path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["tiles"] = raw["tiles"]
+    edition_path.write_text(yaml.safe_dump(edition), encoding="utf-8")
+    with pytest.raises(ValueError, match="plan.yaml"):
+        load_edition(program_root, "acme_wins")
+
+
+def test_plan_tile_unknown_fact_and_fact_without_source_fail(program_root: Path) -> None:
+    edition, plan, _ = _load_issue(program_root)
+    from src.core.magazine.models import TileConfig
+    from src.core.magazine.gates import GateContext, evaluate_mg1
+    from src.core.config_loader import EditorialRules, VerbositySettings
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "unknown", "A result."),))
+    issue = resolve_issue(program_root, edition, plan)
+    assert not evaluate_mg1(GateContext(issue, (), (), rules, "render")).passed
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "first-pass-time", "A result."),))
+    issue = resolve_issue(program_root, edition, plan)
+    item = issue.items[0].item
+    fact = replace(item.facts[0], sources=())
+    item = replace(item, facts=(fact,))
+    issue = replace(issue, items=(replace(issue.items[0], item=item), *issue.items[1:]))
+    assert any("source" in value for value in evaluate_mg1(GateContext(issue, (), (), rules, "render")).diagnostics)
+
+
+def test_plan_plug_description_is_gated_authored_text(program_root: Path) -> None:
+    from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig
+    from src.core.config_loader import EditorialRules, VerbositySettings
+    from src.core.magazine.gates import GateContext, evaluate_mg1, evaluate_mg6
+    edition, plan, _ = _load_issue(program_root)
+    edition = replace(edition, groups=(replace(edition.groups[0], story_label="Stories", people_display="People"), *edition.groups[1:]))
+    plan = replace(plan, article_plugs=(ArticlePlug("Guide", "https://acme.invalid", "Sponsors:", (ActionLink("Link", "https://acme.invalid/link"),)),),
+                    closing=ClosingConfig("Next", "Share", ActionLink("Contact", "https://acme.invalid/contact"), "Forward"))
+    issue = resolve_issue(program_root, edition, plan)
+    assert any(span.path == "plan.article_plugs.0.description" and span.text == "Sponsors:"
+               and span.origin == TextOrigin.AUTHORED for span in iter_text_spans(issue))
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    assert evaluate_mg1(GateContext(issue, (), (), rules, "render")).passed
+    assert any("style literal" in text for text in evaluate_mg6(GateContext(issue, (), (), rules, "render")).diagnostics)
+
+
 def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     edition = load_edition(program_root, "acme_wins")
     assert edition.program_id == "acme"
@@ -172,9 +226,10 @@ def test_banner_identity_and_card_config_round_trip(program_root: Path) -> None:
     assert edition.page.banner.web_id == "00000000-0000-0000-0000-000000000003"
     assert edition.page.banner.list_id == "00000000-0000-0000-0000-000000000004"
     assert edition.page.banner.unique_id == "00000000-0000-0000-0000-000000000005"
-    assert edition.tiles == ()
-    assert edition.article_plugs == ()
-    assert edition.closing is None
+    plan = load_plan(program_root, "acme_wins", 1)
+    assert plan.tiles == ()
+    assert plan.article_plugs == ()
+    assert plan.closing is None
 
 
 @pytest.mark.parametrize("key", ["site_id", "web_id", "list_id", "unique_id"])

@@ -38,6 +38,17 @@ def _editorial_rules() -> EditorialRules:
     )
 
 
+def test_plan_content_command_sets_only_issue_content(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _program(tmp_path, monkeypatch)
+    content = tmp_path / "content.yaml"
+    content.write_text(yaml.safe_dump({"tiles": [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": "A useful result."}]}), encoding="utf-8")
+    authoring.plan_content_command("acme", "acme_wins", 1, content)
+    assert load_plan(root, "acme_wins", 1).tiles[0].fact_id == "first-pass-time"
+    content.write_text("unknown: true", encoding="utf-8")
+    with pytest.raises(ValueError, match="only"):
+        authoring.plan_content_command("acme", "acme_wins", 1, content)
+
+
 def test_plan_new_place_and_drop_persist_valid_plan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

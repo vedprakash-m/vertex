@@ -112,17 +112,17 @@ class SectionConfig:
     requires: tuple[str, ...]
     headline_max: int | None
     about_fields: tuple[str, ...]
-    show_heading: bool = True
+    show_heading: bool | None = None
     anchor: str | None = None
     color: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class TileConfig:
-    stat: str
+    item_id: str
+    fact_id: str
     caption: str
-    anchor: str
-    color: str
+    anchor_to: Literal["item", "section"] = "item"
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +130,7 @@ class ArticlePlug:
     label: str
     url: str
     description: str
+    links: tuple[ActionLink, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +154,7 @@ class ActionLink:
     label: str
     url: str
     text_decoration: str | None = "none"
+    allow_http: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +167,8 @@ class GroupConfig:
     people: tuple[tuple[str, ...], ...]
     link: ActionLink | None
     in_scope_bar: bool
+    story_label: str | None = None
+    people_display: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +179,14 @@ class PaletteConfig:
     text_primary: str | None
     text_secondary: str | None
     surface: str | None
+    card: str | None = None
+    rail: str | None = None
+    line: str | None = None
+    ink: str | None = None
+    stat: str | None = None
+    before: str | None = None
+    after: str | None = None
+    tint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,9 +227,6 @@ class EditionConfig:
     typography: TypographyConfig = field(default_factory=TypographyConfig)
     packet_email: Mapping[str, str] = field(default_factory=dict)
     downloads_dir: Path | None = None
-    tiles: tuple[TileConfig, ...] = ()
-    article_plugs: tuple[ArticlePlug, ...] = ()
-    closing: ClosingConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,12 +259,14 @@ class ItemStatus:
 class ContactLine:
     label: str | None
     person: str
+    url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class HelpConfig:
     text: str
     contact: str
+    links: tuple[ActionLink, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,6 +296,7 @@ class StoryItem:
     how_it_works: str | None = None
     try_it: str | None = None
     footer_links: tuple[ActionLink, ...] = ()
+    stat_size: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +344,9 @@ class IssuePlan:
     slots: Mapping[str, tuple[str, ...]]
     about_latest: Mapping[str, str]
     scope_labels: Mapping[str, str]
+    tiles: tuple[TileConfig, ...] = ()
+    article_plugs: tuple[ArticlePlug, ...] = ()
+    closing: ClosingConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)
