@@ -5,8 +5,13 @@
 | Feature | Change |
 |---|---|
 | SharePoint editorial newsletter lane | Require a page already using Article before checkout or any save write; copy a previous Article page, never set the layout in the script, and verify Article after save, at check, at publish and at send. Align saving and readback with title-banner GUID identity, exact provider rewrites and an empty layout; remove page banner/topic/custom description requirements and retain automatic description observation. Replace generic rendering with configured card fields and email-safe canvas checks, keeping evidence labels gated but unprinted. Issue send prints the published URL and Share > Send as email, confirms To and Cc, records the human outcome and method, and creates no EML. The latest publish by observation time must match and use Article; late recording or release withdrawal prompts for an actual time within 120 minutes of publish and before withdrawal, no prompt holds a lease, and failure closes the pending attempt without publish evidence. Withdrawn releases cannot start new attempts. Correction notices and old draft-based records keep their existing path. No live qualification or external write is claimed. |
+| PDF dependency security floor | Raise pypdf to 7.2.0 or newer and lock the latest compatible 7.x release to address CVE-2026-150312; keep the PDF consumers and their text extraction covered. |
+| Bounded Pillow audit exception | Ignore CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) only for installed Pillow 13.0.0 or older through 2027-01-05 UTC, as approved in C37-4. The single record lives in `governance/audit-exceptions.json`; missing, malformed or extended policy passes no ignore. No fixed release exists; Pillow is used only through matplotlib, and Vertex does not import it directly or use ImageMath. |
 
 Modified files: `src/commands/magazine_lifecycle.py`, `src/core/magazine/records.py`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`; other lane-owned implementation files are under `src/core/magazine/` and `src/commands/magazine*.py`. Tests: `tests/unit/test_life_p1_lifecycle_records.py` and the lane-owned magazine renderer, canvas, read/write, gate and intent suites.
+
+Modified files: `pyproject.toml`, `uv.lock`, `src/m365/rev/local_file_hydrator.py`, `tests/unit/test_local_file_enumerator_hydrator.py`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_newsletter_extractor.py`, `tests/unit/test_local_file_enumerator_hydrator.py`, `tests/contracts/test_pip_audit_contract.py`.
+Audit exception files: `scripts/run_pip_audit.py`, `tests/contracts/test_pip_audit_contract.py`, `governance/audit-exceptions.json`.
 
 ## 2026-12-12
 
