@@ -226,6 +226,40 @@ def test_validate_program_kb_does_not_accept_fuzzy_registry_stakeholder_names(
         validate_program_kb("acme", programs_root=programs_root)
 
 
+def test_validate_program_kb_loads_people_registry_only_for_unmatched_stakeholders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core import kb_updates
+
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_minimal_program(programs_root, "acme")
+    calls: list[str] = []
+    original_load = kb_updates.EntityRegistry.load
+
+    def load(program_id: str, **kwargs: object):
+        calls.append(program_id)
+        return original_load(program_id, **kwargs)
+
+    monkeypatch.setattr(kb_updates.EntityRegistry, "load", load)
+    validate_program_kb("acme", programs_root=programs_root)
+    (program_dir / "workstream_registry.yaml").write_text(
+        'schema_version: "1.0"\nworkstreams:\n  - id: "delivery"\n    stakeholders:\n'
+        '      - name: "Alice"\n      - name: "alice"\n',
+        encoding="utf-8",
+    )
+    validate_program_kb("acme", programs_root=programs_root)
+    assert calls == []
+
+    (program_dir / "workstream_registry.yaml").write_text(
+        'schema_version: "1.0"\nworkstreams:\n  - id: "delivery"\n    stakeholders:\n'
+        '      - name: "Unregistered Person"\n      - name: "Another Person"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="Unregistered Person"):
+        validate_program_kb("acme", programs_root=programs_root)
+    assert calls == ["acme"]
+
+
 def test_validate_program_kb_raises_on_unknown_charter_stakeholder(tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
     _seed_minimal_program(
