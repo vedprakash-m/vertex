@@ -160,6 +160,7 @@ def _summary(plan: ReadPlan) -> dict[str, object]:
         "latest_published_version": "7.0",
         "published_at": "2026-12-12T21:00:00Z",
         "promoted_state": 0,
+        "page_layout_type": "Article",
         "moderation": 0,
         "checked_out": False,
         "checkout_user_id": None,
@@ -1119,6 +1120,7 @@ def test_save_download_refuses_nonadvancing_version(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": "saved",
+        "page_layout_type": "Article",
         "observed_at": "2026-12-12T20:00:00Z",
         "page": {},
         "checkout_version": "7.1",
@@ -2093,6 +2095,7 @@ def test_save_recording_keeps_raw_hashes_and_rejects_unproven_canvas(tmp_path: P
     observation = {
         "schema_version": "3.0", "record_type": "save_observation",
         "intent_id": "intent-1", "pin_epoch": 1, "outcome": "saved",
+        "page_layout_type": "Article",
         "observed_at": "2026-12-12T20:00:00Z", "checkout_version": "7.1",
         "version": "7.2", "checked_out": False, "field_hashes": {**hashes, "canvas": "a" * 64},
         "render_digest": "b" * 64,
@@ -2107,7 +2110,6 @@ def test_save_recording_keeps_raw_hashes_and_rejects_unproven_canvas(tmp_path: P
     assert record["field_hashes"]["canvas"] == "a" * 64
     for change in (
         {"field_hashes": {**observation["field_hashes"], "canvas": "f" * 64}},
-        {"field_hashes": {**observation["field_hashes"], "description": "e" * 64}},
         {"field_hashes": {**observation["field_hashes"], "layout": "e" * 64}},
     ):
         kwargs["receipts_path"] = tmp_path / ("receipts-" + str(len(list(tmp_path.iterdir()))) + ".jsonl")
@@ -2135,6 +2137,7 @@ def test_save_observation_covers_payload_codes_and_closed_id_binding(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": "saved",
+        "page_layout_type": "Article",
         "observed_at": "2026-12-12T20:00:00Z",
         "checkout_version": "7.1",
         "version": "7.2",
@@ -2312,7 +2315,7 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
     render_digest, field_hashes = magazine_reads._expected_save_fields(issue)
     assert render_digest == "d" * 64
     assert field_hashes["topic"] == hashlib.sha256(
-        b"Synthetic topic"
+        b""
     ).hexdigest()
     assert magazine_reads._field_text(None) == b""
     assert magazine_reads._field_text({"b": 2, "a": 1}) == b'{"a":1,"b":2}'

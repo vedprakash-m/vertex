@@ -544,6 +544,7 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": outcome,
+        "page_layout_type": "Article",
         "step": "done" if outcome == "saved" else "save",
         "provider_error_code": None,
         "observed_at": "2026-12-12T20:05:00Z",
@@ -632,7 +633,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     }
     observed_hashes = dict(expected_hashes)
     observed_hashes["layout"] = (
-        pinned_layout if observed_layout_matches_pin else "9" * 64
+        expected_hashes["layout"] if observed_layout_matches_pin else "9" * 64
     )
     observation = {
         "schema_version": "3.0",
@@ -640,6 +641,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": "saved",
+        "page_layout_type": "Article",
         "step": "done",
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
@@ -782,6 +784,7 @@ def _summary_payload(plan: ReadPlan) -> dict[str, object]:
         "latest_published_version": "7.0",
         "published_at": "2026-12-12T19:00:00Z",
         "promoted_state": 2,
+        "page_layout_type": "Article",
         "moderation": 0,
         "checked_out": False,
         "checkout_user_id": None,

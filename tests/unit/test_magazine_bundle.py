@@ -42,16 +42,9 @@ def test_sharepoint_payload_projects_topic_from_layout_without_list_field() -> N
         "LayoutWebpartsContent": layout,
     })
 
-    assert projected["TopicHeader"] == "Synthetic topic"
-    assert projected["Description"] == ""
-    assert json.loads(projected["CanvasContent1"])[-1]["pageSettingsSlice"] == {
-        "isDefaultDescription": False,
-    }
-    assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == "Synthetic topic"
-    with pytest.raises(ValueError, match="banner"):
-        _sharepoint_payload({
-            "Title": "Synthetic newsletter", "CanvasContent1": "[]", "LayoutWebpartsContent": layout,
-        })
+    assert set(projected) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
+    assert projected["LayoutWebpartsContent"] == "[]"
+    assert projected["CanvasContent1"] == "[]"
 
 
 def test_sharepoint_legacy_payload_omits_nonexistent_topic_field() -> None:
@@ -63,8 +56,8 @@ def test_sharepoint_legacy_payload_omits_nonexistent_topic_field() -> None:
         "layout": "",
     })
 
-    assert projected["TopicHeader"] == "Synthetic topic"
-    assert _sharepoint_topic(projected["LayoutWebpartsContent"]) == ""
+    assert set(projected) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
+    assert projected["LayoutWebpartsContent"] == "[]"
 
 
 def test_sharepoint_topic_decodes_double_encoded_title_area_html() -> None:
@@ -332,7 +325,7 @@ def test_issue_save_bundle_embeds_exact_pin_version_digest_and_payload(
         "/discardpage",
     ):
         assert endpoint in source
-    assert source.count('method: "POST"') == 4
+    assert source.count('method: "POST"') == 5
     assert 'method: "POST"' in source
     assert "/_api/web/currentuser" in source
     assert "/_api/sitepages/publish" not in source

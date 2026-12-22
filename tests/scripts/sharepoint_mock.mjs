@@ -23,10 +23,12 @@ export class SharePointMock {
     this.pageState = {
       version: this.fixture("page-item-read.json")?.OData__UIVersionString || "1.0",
       checkedOut: false,
+      layoutType: "Article",
       fields: {}
     };
     this.preCheckoutVersion = null;
     this.itemFields = new Map();
+    this.bannerIdentity = null;
     this.anchor = {
       click: () => this.downloads.push({name: this.anchor.download}),
       remove: () => {}
@@ -77,10 +79,11 @@ export class SharePointMock {
     return {
       Version: this.pageState.version,
       IsPageCheckedOutToCurrentUser: this.pageState.checkedOut,
+      PageLayoutType: this.pageState.layoutType,
       Title: fields.Title ?? fixture.Title ?? "Provisional newsletter",
-      TopicHeader: fields.TopicHeader ?? fixture.TopicHeader ?? "",
-      BannerImageUrl: fields.BannerImageUrl ?? fixture.BannerImageUrl,
-      Description: fields.Description ?? fixture.Description,
+      TopicHeader: Object.hasOwn(fields, "TopicHeader") ? fields.TopicHeader : fixture.TopicHeader ?? "",
+      BannerImageUrl: Object.hasOwn(fields, "BannerImageUrl") ? fields.BannerImageUrl : fixture.BannerImageUrl,
+      Description: fields.Description ?? fixture.Description ?? "Synthetic mock page",
       CanvasContent1: fields.CanvasContent1 ?? fixture.CanvasContent1,
       LayoutWebpartsContent:
         fields.LayoutWebpartsContent ?? fixture.LayoutWebpartsContent
@@ -170,22 +173,29 @@ export class SharePointMock {
   async fetch(url, options = {}) {
     const method = String(options.method || "GET").toUpperCase();
     this.requests.push({ method, url });
-    if (method !== "GET") this.writes.push({ method, url });
+    if (method !== "GET") this.writes.push({
+      method, url, ...(options.body ? {body: JSON.parse(options.body)} : {}),
+    });
     const path = String(url);
     let body;
-    if (path.includes("/_api/web?$select=Url,Id")) {
-      body = {Url: this.capture.page.site, Id: "synthetic-site"};
+    if (path.includes("/_api/site?$select=Id")) {
+      body = {Id: this.bannerIdentity?.siteId || "synthetic-site"};
+    } else if (path.includes("/_api/web?$select=Id")) {
+      body = {Id: this.bannerIdentity?.webId || "synthetic-web", Url: this.capture.page.site};
+    } else if (path.includes("/_api/web?$select=Url,Id")) {
+      body = {Url: this.capture.page.site, Id: this.bannerIdentity?.webId || "synthetic-web"};
+    } else if (path.includes("GetFileByServerRelativeUrl") && path.includes("$select=UniqueId")) {
+      body = {UniqueId: this.bannerIdentity?.uniqueId};
+    } else if (path.includes("GetFileByServerRelativeUrl") && path.includes("/ParentList?")) {
+      body = {Id: path.includes("SiteAssets") ? this.bannerIdentity?.listId : this.capture.page.listId};
     } else if (
       path.includes("GetFileByServerRelativeUrl") &&
       path.includes("$select=CheckOutType")
     ) {
       body = {CheckOutType: this.pageState.checkedOut ? 0 : 2};
     } else if (
-      path.includes("GetFileByServerRelativeUrl") &&
-      path.includes("/ParentList?")
+      path.includes("GetFileByServerRelativeUrl")
     ) {
-      body = {Id: this.capture.page.listId};
-    } else if (path.includes("GetFileByServerRelativeUrl")) {
       body = {ID: this.capture.page.itemId};
     } else if (
       path.includes("/lists(guid'") &&
@@ -222,14 +232,13 @@ export class SharePointMock {
     }
     const saveFields = new Set([
       "Title",
-      "BannerImageUrl",
-      "Description",
       "CanvasContent1",
       "LayoutWebpartsContent"
     ]);
     const saveWrite = method === "POST" && path.includes("/savepageasdraft");
     const checkoutWrite = method === "POST" && path.includes("/checkoutpage");
     const discardWrite = method === "POST" && path.includes("/discardpage");
+    const articleWrite = method === "POST" && path.includes("/validateUpdateListItem");
     if (checkoutWrite) {
       this.preCheckoutVersion = this.pageState.version;
       this.advancePageVersion();
@@ -260,14 +269,23 @@ export class SharePointMock {
       }
 
       this.itemFields.set("saved", fields);
-      this.pageState.fields = {...this.pageState.fields, ...fields};
+      this.pageState.fields = {
+        ...this.pageState.fields, ...fields, BannerImageUrl: null, TopicHeader: null,
+      };
       this.advancePageVersion();
       this.pageState.checkedOut = false;
       body = fields;
+    } else if (articleWrite) {
+      const fields = JSON.parse(options.body || "{}").formValues || [];
+      if (fields.some(field => field.FieldName === "PageLayoutType" && field.FieldValue === "Article")) {
+        this.pageState.layoutType = "Article";
+        this.advancePageVersion();
+      }
+      body = {value: []};
     } else if (path.includes("/_api/sitepages/pages(")) {
       body = this.sitePageBody();
     } else if (path.includes("/versions?")) {
-      body = this.fixture("page-versions.json") || { value: [] };
+      body = {value: [{VersionLabel: this.pageState.version, Created: "2026-12-12T00:00:00Z"}]};
     } else if (path.includes("/analytics/allTime")) {
       body = this.fixture("analytics-all-time.json") || { value: [] };
     } else if (path.includes("/getActivitiesByInterval")) {
@@ -294,7 +312,12 @@ export class SharePointMock {
       body = {...fields, d: fields};
     } else if (method === "GET" && path.includes("/items(")) {
       const fields = this.itemFields.get(path.split("?")[0]) || {};
-      body = {d: fields, ...fields};
+      body = {
+        d: fields, ...fields,
+        File: {Name: this.capture.page.fileName, CheckOutType: 2},
+        FileLeafRef: this.capture.page.fileName,
+        ...this.pageState.fields,
+      };
     } else {
       body = this.fixture("page-item-read.json") || {
         Title: "Provisional newsletter",

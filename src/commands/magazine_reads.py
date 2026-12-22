@@ -14,7 +14,6 @@ import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import parse_jsonl_line
-from src.core.magazine.canvas import with_description_settings
 from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import (
@@ -394,8 +393,6 @@ def _expected_save_fields(
     *,
     payload: Mapping[str, object] | None = None,
 ) -> tuple[str, dict[str, str]]:
-    from src.core.magazine.bundle import _sharepoint_topic
-
     if payload is None:
         payload = _approved_save_payload(issue_root, intent)
     revision = _latest_render_revision(issue_root)
@@ -415,15 +412,13 @@ def _expected_save_fields(
         render = intent.get("render_digest") if intent is not None else None
     if not isinstance(render, str):
         raise typer.BadParameter("Render manifest is missing render_digest.")
-    if "BannerImageUrl" not in payload or payload["BannerImageUrl"] is None:
-        raise typer.BadParameter("Approved save payload is missing banner.")
     values = {
         "title": payload.get("Title"),
-        "topic": payload.get("TopicHeader", _sharepoint_topic(payload.get("LayoutWebpartsContent"))),
-        "banner": payload.get("BannerImageUrl"),
+        "topic": "",
+        "banner": "",
         "description": payload.get("Description", ""),
-        "canvas": with_description_settings(payload.get("CanvasContent1")),
-        "layout": payload.get("LayoutWebpartsContent"),
+        "canvas": payload.get("CanvasContent1"),
+        "layout": "[]",
     }
     hashes = {
         key: hashlib.sha256(_field_text(value)).hexdigest()
@@ -497,7 +492,9 @@ def _expected_canvas_hashes(
     target = intent.get("target", intent.get("page"))
     if not isinstance(target, Mapping) or not isinstance(target.get("site"), str):
         return ()
-    canvas = with_description_settings(payload["CanvasContent1"])
+    canvas = payload["CanvasContent1"]
+    if not isinstance(canvas, str):
+        canvas = _field_text(canvas).decode("utf-8")
     raw = hashlib.sha256(_field_text(canvas)).hexdigest()
     return tuple(dict.fromkeys((raw, predicted_canvas_hash(canvas, target["site"]))))
 

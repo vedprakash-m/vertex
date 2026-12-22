@@ -640,6 +640,7 @@ def _page_read_record(
         "checked_out": summary.fields.get("checked_out"),
         "field_hashes": dict(hashes),
         "layout_fingerprint": str(hashes["layout"]),
+        "page_layout_type": summary.fields.get("page_layout_type"),
         "signed_in": dict(signed_in),
         "result": "match",
         "reasons": [],
@@ -648,6 +649,10 @@ def _page_read_record(
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
+        if summary.fields.get("page_layout_type") != "Article":
+            record["result"] = "mismatch"
+            reasons = cast(list[object], record["reasons"])
+            reasons.append("page layout type is not Article")
         expected_version = plan.target.get("expected_version")
         if (
             isinstance(expected_version, str)
@@ -1040,6 +1045,11 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
             for value in hashes.values()
         ):
             raise ValueError("Page read summary field hashes are invalid")
+        if "page_layout_type" in summary.fields and (
+            summary.fields["page_layout_type"] is not None
+            and not isinstance(summary.fields["page_layout_type"], str)
+        ):
+            raise ValueError("Page read summary page_layout_type must be a string or null")
         versions = summary.fields["versions"]
         if not isinstance(versions, list) or len(versions) > 20:
             raise ValueError("Page read summary versions are invalid")
@@ -1309,12 +1319,9 @@ def record_save_observation(
         if isinstance(pinned_layout, str)
         else expected_field_hashes.get("layout")
     )
-    expected_saved_field_hashes = dict(expected_field_hashes)
-    if (
-        isinstance(layout_fingerprint, str)
-        and re.fullmatch(r"[0-9a-f]{64}", layout_fingerprint) is not None
-    ):
-        expected_saved_field_hashes["layout"] = layout_fingerprint
+    expected_saved_field_hashes = {
+        key: value for key, value in expected_field_hashes.items() if key != "description"
+    }
     result = "match"
     if outcome == "failed":
         if observation.get("render_digest") != expected_render_digest:
@@ -1323,14 +1330,16 @@ def record_save_observation(
             )
         result = "failed"
     elif (
-        dict(field_hashes or {}) != expected_saved_field_hashes
+        {key: value for key, value in (field_hashes or {}).items() if key != "description"}
+        != expected_saved_field_hashes
         and not (
             isinstance(field_hashes, Mapping)
             and field_hashes.get("canvas") in expected_canvas_hashes
-            and {key: value for key, value in field_hashes.items() if key != "canvas"}
+            and {key: value for key, value in field_hashes.items() if key not in {"canvas", "description"}}
             == {key: value for key, value in expected_saved_field_hashes.items() if key != "canvas"}
         )
         or observation.get("render_digest") != expected_render_digest
+        or observation.get("page_layout_type") != "Article"
     ):
         result = "mismatch"
     intent_version = str(intent.get("expected_version") or "")
@@ -1403,6 +1412,7 @@ def record_save_observation(
             "email": "",
         },
         "field_hashes": dict(field_hashes or {}),
+        "page_layout_type": observation.get("page_layout_type"),
         "projection_match": result == "match",
         "download_sha256": hashlib.sha256(download_bytes).hexdigest(),
         "step": observation.get("step"),
