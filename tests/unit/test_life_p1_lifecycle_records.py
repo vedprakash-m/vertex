@@ -2497,6 +2497,8 @@ def test_newer_verified_draft_requires_release_approval_in_status() -> None:
     ("case", "expected"),
     (("normal", None), ("late-7.2", "draft changed"), ("out-of-order-7.2", "draft changed"),
      ("open-save", "draft changed"), ("unknown-save", "draft changed"), ("re-pin", "re-pinned"),
+     ("old-failed", None), ("old-unconfirmed", None), ("new-failed", "draft changed"),
+     ("new-unconfirmed", "draft changed"), ("old-version-new-observation", "draft changed"),
      ("withdrawn", "withdrawn"), ("no-release", "no approved"), ("bad-binding", "binding is missing")),
 )
 def test_release_binding_table(case: str, expected: str | None) -> None:
@@ -2515,6 +2517,15 @@ def test_release_binding_table(case: str, expected: str | None) -> None:
     if case == "unknown-save":
         receipts.append(_draft(intent_id="unknown", version="7.2", outcome="unknown",
                                observed_at="2026-12-12T10:04:00Z", draft_committed=None))
+    if case in {"old-failed", "old-unconfirmed", "new-failed", "new-unconfirmed", "old-version-new-observation"}:
+        failed = case in {"old-failed", "new-failed"}
+        old = case in {"old-failed", "old-unconfirmed"}
+        candidate = _draft(intent_id="candidate", version="7.0" if old or case == "old-version-new-observation" else "7.2",
+                           outcome="failed" if failed else "match",
+                           observed_at="2026-12-12T10:04:00Z" if old else "2026-12-12T10:10:00Z")
+        if case in {"old-unconfirmed", "new-unconfirmed"}:
+            candidate.pop("draft_committed", None)
+        receipts.append(candidate)
     if case == "re-pin":
         receipts.append(_observation("pin", pin_epoch=2))
     if case == "withdrawn":
@@ -2577,6 +2588,47 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ][-1]["status"] == "sent"
+
+
+@pytest.mark.parametrize("later", ("release", "repin"))
+def test_send_recovery_uses_its_own_revision_epoch_and_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, later: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    old_archive = _write_release(issue_root, binding={
+        "draft_observation_id": "draft-1", "page_version": "7.1", "render_digest": "b" * 64,
+    })
+    old_digest = json.loads((old_archive / "manifest.json").read_text(encoding="utf-8"))["archive_digest"]
+    old = _observation("publish", read_id="read-old", observed_at="2026-12-12T11:00:00Z",
+                       release_revision=1, draft_observation_id="draft-1", draft_version="7.1",
+                       render_digest="b" * 64, archive_digest=old_digest)
+    rows = [_observation("pin"), _draft(intent_id="draft-1", version="7.1"), old]
+    if later == "release":
+        _write_release(issue_root, arev=2, binding={
+            "draft_observation_id": "draft-2", "page_version": "7.2", "render_digest": "c" * 64,
+        })
+        rows.append(_draft(intent_id="draft-2", version="7.2"))
+        rows.append(_observation("publish", read_id="read-new", observed_at="2026-12-12T11:30:00Z",
+                                 release_revision=2, draft_observation_id="draft-2", draft_version="7.2"))
+    else:
+        rows.append(_observation("pin", pin_epoch=2, read_id="pin-2"))
+        rows.append(_observation("publish", read_id="read-new", pin_epoch=2,
+                                 observed_at="2026-12-12T11:30:00Z"))
+    rows.append(_pending_attempt(method="sharepoint_send_as_email", cc="", observation_id="read-old",
+                                 started_at="2026-12-12T11:30:00Z"))
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_: SimpleNamespace(
+        audiences=(SimpleNamespace(id="readers", description="Readers",
+                                   distribution_list="readers@example.test"),),
+    ))
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=lambda _: "sent", now=lambda: NOW,
+    )
+    assert result["status"] == "sent"
+    assert result["observation_id"] == "read-old"
+    assert result["arev"] == 1
 
 
 def test_send_attempt_persists_sharepoint_method_without_draft_path(

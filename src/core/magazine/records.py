@@ -144,9 +144,10 @@ def active_release(
     exact = next((row for row in drafts if row.get("read_id", row.get("observation_id", row.get("intent_id")))
                   == identifier), None)
     if exact is None:
-        return replace(state, refusal="no verified draft reference")
+        return replace(state, refusal=None if revision is not None else "no verified draft reference")
     approval = release.get("publisher_approval")
     approved = _time_value(approval.get("asserted_at")) if isinstance(approval, Mapping) else None
+    approved_draft = _time_value(exact.get("observed_at"))
     current_epoch = max((epoch for row in records.receipts
                          if row.get("record_type") == "observation" and row.get("kind") == "pin"
                          and isinstance(epoch := row.get("pin_epoch"), int)), default=0)
@@ -161,11 +162,10 @@ def active_release(
             bound = _version(state.draft_version)
             observed = _time_value(row.get("observed_at"))
             outcome = row.get("outcome", row.get("result"))
-            if (((candidate and bound and candidate > bound)
-                    or (approved is not None and observed is not None and observed > approved)
-                    or outcome in {"unknown", "unresolved"}
-                    or (outcome in {"failed", "fail"} and row.get("draft_committed") is not False))
-                    and outcome not in {"no_change", "abandoned"} and row.get("draft_committed") is not False):
+            newer_version = bool(candidate and bound and candidate > bound)
+            newer_observation = bool(approved_draft is not None and observed is not None and observed > approved_draft)
+            if (outcome not in {"no_change", "abandoned"} and row.get("draft_committed") is not False
+                    and (newer_version or newer_observation)):
                 refusal = "draft changed after approval; a new release approval is required"
                 break
         for intent in open_save_intents(records.receipts):
@@ -175,7 +175,7 @@ def active_release(
             if approved is None or issued is None or issued > approved:
                 refusal = "draft changed after approval; a new release approval is required"
                 break
-    if release.get("state") == "withdrawn" and allow_withdrawn:
+    if revision is not None or release.get("state") == "withdrawn" and allow_withdrawn:
         refusal = None
     return replace(state, refusal=refusal, draft=exact)
 

@@ -976,6 +976,7 @@ def _seed_sent_issue(
 ) -> None:
     from datetime import datetime, timezone, timedelta
 
+    from src.commands.magazine_reads import _publish_binding
     from src.core.ledger.source_refs import OperatorAssertionRef
     from src.core.magazine.archive import (
         ConfirmReleaseRequest,
@@ -1003,7 +1004,11 @@ def _seed_sent_issue(
         edition=edition,
         issue=issue,
     )
-    render_digest = "d" * 64
+    config = load_edition(program_root, edition)
+    plan = load_plan(program_root, edition, issue)
+    resolved = resolve_issue(program_root, config, plan)
+    artifacts = render_issue(resolved, (), "1.0.0")
+    render_digest = artifacts.manifest.render_digest
     intent = {
         "intent_id": "intent-seed-save",
         "pin_epoch": 1,
@@ -1029,10 +1034,11 @@ def _seed_sent_issue(
         "checked_out": False,
         "version_changed": True,
         "render_digest": render_digest,
+        "page_layout_type": "Article",
         "field_hashes": hashes,
         "payload_fingerprint": "e" * 64,
     }
-    record_save_observation(
+    saved = record_save_observation(
         receipts_path=receipts_path,
         intent=intent,
         observation=observation,
@@ -1041,6 +1047,7 @@ def _seed_sent_issue(
         expected_field_hashes=hashes,
         now=pinned_at + timedelta(minutes=2),
     )
+    draft_observation_id = str(saved["intent_id"])
 
     def seed_read(
         purpose: str,
@@ -1050,6 +1057,7 @@ def _seed_sent_issue(
         version: str,
         extra_fields: dict[str, object] | None = None,
     ) -> None:
+        binding = _publish_binding(edition_root, issue) if purpose in {"check", "publish"} else None
         plan = ReadPlan(
             read_id=read_id,
             purpose=purpose,
@@ -1061,7 +1069,17 @@ def _seed_sent_issue(
             program_id=program_root.name,
             edition_id=edition,
             issue=issue,
-            target=page,
+            target=(
+                {
+                    **page,
+                    **{key: binding[key] for key in (
+                        "release_revision", "draft_observation_id", "pin_epoch", "render_digest", "archive_digest",
+                    )},
+                    "draft_version": binding["page_version"],
+                }
+                if binding is not None
+                else page
+            ),
             root_relative=("browser", read_id),
         )
         fields: dict[str, object] = {
@@ -1070,6 +1088,7 @@ def _seed_sent_issue(
             "checked_out": False,
             "checkout_user_id": None,
             "hashes": hashes,
+            "page_layout_type": "Article",
             "signed_in": {
                 "id": "seed-user",
                 "login": "seed-user@example.invalid",
@@ -1091,28 +1110,10 @@ def _seed_sent_issue(
                 summary_digest="f" * 64,
             ),
             edition_root=edition_root,
-            publish_binding={
-                "render_digest": render_digest,
-                "archive_digest": "0" * 64,
-                "page": page,
-                "page_version": "2.0",
-                "approved_at": "2026-12-12T12:03:00Z",
-            }
-            if purpose == "publish"
-            else None,
+            publish_binding=binding if purpose == "publish" else None,
         )
 
-    seed_read(
-        "check",
-        read_id="read-seed-check",
-        observed_at=pinned_at + timedelta(minutes=4),
-        version="2.0",
-    )
-    config = load_edition(program_root, edition)
-    plan = load_plan(program_root, edition, issue)
-    resolved = resolve_issue(program_root, config, plan)
-    artifacts = render_issue(resolved, (), "1.0.0")
-    confirmation = confirm_release(
+    confirm_release(
         ConfirmReleaseRequest(
             program_id=program_root.name,
             edition_id=edition,
@@ -1127,9 +1128,9 @@ def _seed_sent_issue(
                         file_name=str(page["file_name"]),
                     )
                 ),
-                draft_observation_id="read-seed-draft",
+                draft_observation_id=draft_observation_id,
                 pin_epoch=1,
-                page_version="2.0",
+                page_version="1.1",
                 audience_id=config.audiences[0].id,
                 approval_id="approval-seed",
             ),
@@ -1145,13 +1146,11 @@ def _seed_sent_issue(
         workspace_root=program_root.parent.parent,
         programs_root=program_root.parent,
     )
-    manifest_path = confirmation.revision.path / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["schema_version"] = "3.0"
-    manifest["binding"]["pin_epoch"] = 1
-    manifest_path.write_text(
-        json.dumps(manifest, sort_keys=True, indent=2) + "\n",
-        encoding="utf-8",
+    seed_read(
+        "check",
+        read_id="read-seed-check",
+        observed_at=pinned_at + timedelta(minutes=4),
+        version="1.1",
     )
     seed_read(
         "publish",
@@ -1161,8 +1160,8 @@ def _seed_sent_issue(
             if mark_sent
             else datetime.now(timezone.utc)
         ),
-        version="3.0",
-        extra_fields={"latest_published_version": "3.0"},
+        version="2.0",
+        extra_fields={"latest_published_version": "2.0"},
     )
     if mark_sent:
         append_send_attempt(
@@ -1377,7 +1376,7 @@ def _execute_send_fixture(
         edition = values[values.index("--edition") + 1]
     except (ValueError, IndexError) as error:
         raise AssertionError("send fixture requires program and edition") from error
-    answers = iter((str(issue), "yes", "yes", "sent"))
+    answers = iter((str(issue), "yes", "none", "yes", "sent"))
     payload = send_command(
         program,
         edition,
@@ -1645,7 +1644,7 @@ def _write_page_read_receipt(output: str) -> None:
         if isinstance(pin, Mapping)
         and isinstance(pin.get("field_hashes"), Mapping)
         else {
-            name: hashlib.sha256(name.encode()).hexdigest()
+            name: hashlib.sha256(("[]" if name == "layout" else name).encode()).hexdigest()
             for name in (
                 "title",
                 "topic",
@@ -1718,6 +1717,7 @@ def _write_page_read_receipt(output: str) -> None:
             "email": "operator@example.invalid",
         },
         "hashes": dict(hashes),
+        "page_layout_type": "Article",
     }
     payload["summary_digest"] = hashlib.sha256(
         _canonical_json(payload)
@@ -1979,6 +1979,7 @@ def _simulate_save_script_handoff(
         },
         "checkout_user_id": None,
         "field_hashes": saved_field_hashes,
+        "page_layout_type": "Article",
         "payload_fingerprint": intent.get("payload_fingerprint"),
         "layout_fingerprint": layout_hash,
         "render_digest": render_digest,

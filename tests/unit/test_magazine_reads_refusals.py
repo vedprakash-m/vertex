@@ -966,6 +966,73 @@ def test_summary_refuses_future_observation() -> None:
         load_read_summary(plan, payload)
 
 
+@pytest.mark.parametrize("purpose", ("check", "publish"))
+@pytest.mark.parametrize("change", ("missing", "changed"))
+@pytest.mark.parametrize("field", ("release_revision", "archive_digest", "render_digest",
+                                    "draft_observation_id", "pin_epoch", "draft_version"))
+def test_real_read_refuses_an_old_or_changed_release_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    purpose: str, change: str, field: str,
+) -> None:
+    programs = _programs(tmp_path)
+    monkeypatch.setattr(magazine_reads, "_active_programs_root", lambda: programs)
+    edition = programs / "acme/magazine/editions/acme_wins"
+    issue = edition / "issues/issue_001"
+    issue.mkdir(parents=True)
+    page = dict(_plan().target)
+    receipts = issue / "receipts.jsonl"
+    pin = {
+        "schema_version": "3.0", "record_type": "observation", "kind": "pin",
+        "read_id": "pin-1", "pin_epoch": 1, "observed_at": "2026-12-12T21:50:00Z",
+        "result": "match", "reasons": [], "page": page,
+    }
+    receipts.write_text(json.dumps(pin) + "\n" + json.dumps({
+        "schema_version": "3.0", "record_type": "observation", "kind": "draft",
+        "intent_id": "draft-7.1", "pin_epoch": 1, "observed_at": "2026-12-12T21:55:00Z",
+        "outcome": "match", "version": "7.1", "field_hashes": _summary(_plan())["hashes"],
+        "projection_match": True, "download_sha256": "0" * 64,
+    }) + "\n", encoding="utf-8")
+    archive = programs / "acme/magazine/archive/acme_wins/issue_001/arev_1"
+    archive.mkdir(parents=True)
+    (archive / "preview.html").write_bytes(b"preview")
+    manifest = {
+        "schema_version": "3.0", "binding": {
+            "pin_epoch": 1, "draft_observation_id": "draft-7.1", "page_version": "7.1",
+            "render_digest": "a" * 64, "page_pin": {"identity": page},
+        },
+        "publisher_approval": {"asserted_at": "2026-12-12T21:58:00Z"},
+        "files": {"preview.html": hashlib.sha256(b"preview").hexdigest()},
+    }
+    manifest["archive_digest"] = hashlib.sha256(
+        (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    ).hexdigest()
+    (archive / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    magazine_reads.read_command("acme", "acme_wins", 1, purpose, None, None)
+    read_id = next(line.split()[-1] for line in capsys.readouterr().out.splitlines() if line.startswith("Read "))
+    path = issue / "browser" / read_id / "plan.json"
+    plan_payload = json.loads(path.read_text(encoding="utf-8"))
+    assert all(key in plan_payload["target"] for key in (
+        "release_revision", "archive_digest", "render_digest", "draft_observation_id", "pin_epoch", "draft_version",
+    ))
+    if change == "missing":
+        plan_payload["target"].pop(field)
+    else:
+        plan_payload["target"][field] = 99 if field in {"release_revision", "pin_epoch"} else "b" * 64
+    path.write_text(json.dumps(plan_payload), encoding="utf-8")
+    plan = load_read_plan(path)
+    summary = _summary(plan)
+    summary["calls"] = [{"url_key": key, "outcome": "ok", "code": None} for key, _ in plan.urls]
+    summary["version"] = "7.1" if purpose == "check" else "8.0"
+    summary["summary_digest"] = hashlib.sha256(_canonical(
+        {key: value for key, value in summary.items() if key != "summary_digest"}
+    )).hexdigest()
+    source = tmp_path / "summary.json"
+    source.write_text(json.dumps(summary), encoding="utf-8")
+    with pytest.raises(ValueError, match="issue a new read"):
+        magazine_reads.record_read_command("acme", "acme_wins", read_id, source, now=NOW + timedelta(minutes=1))
+    assert len(receipts.read_text(encoding="utf-8").splitlines()) == 2
+
+
 def test_purpose_schema_validation_and_canonical_values() -> None:
     plan = replace(_plan(), purpose="metrics")
     metrics = ReadSummary(

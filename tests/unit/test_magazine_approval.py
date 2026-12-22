@@ -6,8 +6,6 @@ import subprocess
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
-from email import policy
-from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,14 +34,12 @@ from src.core.magazine.receipts import (
     SaveIntent,
     ObservationOutcome,
     close_intent,
-    latest_receipt,
     load_intents,
     load_receipts,
     record_check,
     record_draft,
     record_intent,
     record_pin,
-    record_publish,
 )
 from src.core.magazine.reads import record_save_observation
 from src.core.magazine.replies import (
@@ -594,62 +590,6 @@ def _enable_reader_visible(program_root: Path) -> None:
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     payload["sharepoint"]["drafts_visible_to_readers"] = True
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-
-
-def _publish(
-    program_root: Path,
-    artifacts,
-    release_result: dict[str, object],
-) -> None:
-    digest = artifacts.manifest.render_digest
-    record_publish(
-        _issue_root(program_root) / "receipts.jsonl",
-        PageObservation(
-            observation_id="publish-1",
-            observed_at=datetime(2026, 11, 3, 14, tzinfo=timezone.utc),
-            page=_page(),
-            page_version="4.0",
-            has_newer_draft=False,
-            publication={
-                "render_digest": digest,
-                "published_version": "4.0",
-                "latest_published_version": "4.0",
-                "published_at": "2026-11-03T13:30:00Z",
-                "approved": True,
-            },
-            canvas=project_expected(artifacts),
-            analytics={},
-        ),
-        expected_page=_page(),
-        expected_projection=project_expected(artifacts),
-        archive_digest=str(release_result["archive_digest"]),
-        render_digest=digest,
-        recorded=_RECORDED,
-        draft_observation_id="draft-1",
-    )
-    record_check(
-        _issue_root(program_root) / "receipts.jsonl",
-        PageObservation(
-            observation_id="check-after-publish",
-            observed_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc),
-            page=_page(),
-            page_version="4.0",
-            has_newer_draft=False,
-            publication={
-                "render_digest": digest,
-                "published_version": "4.0",
-                "latest_published_version": "4.0",
-                "published_at": "2026-11-03T13:30:00Z",
-                "approved": True,
-            },
-            canvas=project_expected(artifacts),
-            analytics={},
-        ),
-        expected_page=_page(),
-        expected_projection=project_expected(artifacts),
-        render_digest=digest,
-        recorded=_RECORDED,
-    )
 
 
 def test_approve_save_rejects_non_tty_without_prompting(
@@ -1583,67 +1523,6 @@ def test_latest_withdrawn_release_does_not_fall_back(
     assert approval._latest_release(program_root, "acme_wins", 1) is None
 
 
-@pytest.mark.parametrize("delta_minutes", (121, -1))
-def test_send_refuses_stale_or_future_publish_and_names_check_action(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    delta_minutes: int,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    publish = latest_receipt(
-        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
-        "publish",
-    )
-    assert publish is not None
-    monkeypatch.setattr(
-        approval,
-        "_utcnow",
-        lambda: publish.observed_at + timedelta(minutes=delta_minutes),
-    )
-
-    with pytest.raises(
-        ValueError,
-        match=r"0 to 120 minutes.*read --purpose publish",
-    ):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: "yes",
-        )
-
-
-def test_send_acquires_lease_after_operator_prompts(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    questions: list[str] = []
-    original = approval.acquire_lease
-
-    def acquire(*args, **kwargs):
-        assert any("Active minutes" in question for question in questions)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(approval, "acquire_lease", acquire)
-    answers = iter(("1", "yes", "yes", "sent", "4"))
-
-    approval.send_flow(
-        program_root,
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        is_tty=lambda: True,
-        prompt=lambda question: questions.append(question) or next(answers),
-    )
-
-
 def test_release_ado_verification_refuses_changed_revision_and_scope(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1727,135 +1606,13 @@ def test_approve_release_detects_source_change_during_prompt(
         )
 
 
-def _released(program_root: Path, monkeypatch: pytest.MonkeyPatch):
-    _packets, resolved = _prepare_save(program_root)
-    saved, _intents = _approve_save(program_root, monkeypatch)
-    artifacts = saved["artifacts"]
-    _record_draft_match(program_root, artifacts)
-    assert resolved.items
-    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
-    result = _approve_release(program_root)
-    return artifacts, result
-
-
-def test_send_flow_requires_tty_and_latest_publish_match(
+def test_release_refuses_non_tty(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", "sent", "4"))
-
-    result = approval.send_flow(
-        program_root,
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        is_tty=lambda: True,
-        prompt=lambda _question: next(answers),
-    )
-
-    assert result["result"] == "sent"
-    assert result["draft_path"] == "send/issue_001.eml"
-    send = latest_receipt(
-        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
-        "send",
-    )
-    assert send is not None
-    assert send.active_minutes == 4
-    draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
-    message = BytesParser(policy=policy.default).parsebytes(
-        draft_path.read_bytes()
-    )
-    assert str(message["To"]) == "example-audience"
-    assert message["Cc"] is None
-    assert message["Bcc"] is None
-    assert message["X-Unsent"] == "1"
-
-
-@pytest.mark.parametrize("outcome", ("failed", "unknown"))
-@pytest.mark.parametrize("draft_damage", ("damaged", "missing"))
-def test_send_flow_failed_or_unknown_allows_damaged_or_missing_draft(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    outcome: str,
-    draft_damage: str,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", outcome, "4"))
-    damaged = False
-
-    def prompt(question: str) -> str:
-        nonlocal damaged
-        answer = next(answers)
-        if "Active minutes" in question and not damaged:
-            damaged = True
-            draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
-            if draft_damage == "missing":
-                draft_path.unlink()
-            else:
-                draft_path.write_bytes(b"damaged")
-        return answer
-
-    result = approval.send_flow(
-        program_root,
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        is_tty=lambda: True,
-        prompt=prompt,
-    )
-
-    assert result["result"] == outcome
-    send = latest_receipt(
-        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
-        "send",
-    )
-    assert send is not None
-    assert send.result == outcome
-
-
-def test_send_flow_rejects_newer_draft_after_publish(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    record_pin(
-        _issue_root(program_root) / "receipts.jsonl",
-        _observation(
-            "pin-newer",
-            observed_at=datetime(2026, 11, 3, 15, tzinfo=timezone.utc),
-            page_version="5.0",
-        ),
-        expected_page=_page(),
-        recorded=_RECORDED,
-    )
-
-    with pytest.raises(ValueError, match="latest observation"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: "yes",
-        )
-
-
-@pytest.mark.parametrize("flow", ("release", "send"))
-def test_release_and_send_refuse_non_tty(
-    tmp_path: Path, flow: str,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    function = approval.approve_release if flow == "release" else approval.send_flow
 
     with pytest.raises(ValueError, match="interactive terminal"):
-        function(
+        approval.approve_release(
             program_root,
             program_id="acme",
             edition_id="acme_wins",
@@ -1887,55 +1644,6 @@ def test_approve_release_rejects_invalid_audience_and_missing_draft(
     answers = iter(("engineering", "1", "yes", "yes", "yes"))
     with pytest.raises(ValueError, match="draft"):
         approval.approve_release(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: next(answers),
-        )
-
-
-def test_send_flow_rejects_missing_release_and_invalid_outcome(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    with pytest.raises(ValueError, match="verified release"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: "1",
-        )
-
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", "maybe"))
-    with pytest.raises(ValueError, match="outcome"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: next(answers),
-        )
-
-
-def test_send_flow_rejects_negative_active_minutes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", "sent", "-1"))
-
-    with pytest.raises(ValueError, match="negative"):
-        approval.send_flow(
             program_root,
             program_id="acme",
             edition_id="acme_wins",
@@ -2382,39 +2090,4 @@ def test_intent_refuses_missing_epoch_or_principal() -> None:
                 layout_fingerprint="b" * 64,
             ),
             issued_at=_RECORDED.asserted_at,
-        )
-
-
-def test_send_flow_detects_release_change_during_prompt(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    release = approval._latest_release(program_root, "acme_wins", 1)
-    assert release is not None
-    answers = iter(("1", "yes", "yes", "sent", "4"))
-    changed = False
-
-    def prompt(question: str) -> str:
-        nonlocal changed
-        answer = next(answers)
-        if "Send now" in question and not changed:
-            changed = True
-            manifest = release.path / "manifest.json"
-            manifest.write_text(
-                manifest.read_text(encoding="utf-8") + "\n",
-                encoding="utf-8",
-            )
-        return answer
-
-    with pytest.raises(ValueError, match="INPUTS CHANGED"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=prompt,
         )

@@ -530,23 +530,39 @@ def _latest_attempt_publish(
     attempt: Mapping[str, object],
     records: lifecycle_records.LoadedIssueRecords,
 ) -> Mapping[str, object] | None:
-    latest = _latest_release(records.releases)
-    binding = latest.get("binding") if latest is not None else None
-    epoch = _positive_int(binding.get("pin_epoch")) if isinstance(binding, Mapping) else 0
     observation_id = attempt.get("observation_id")
-    if epoch:
-        return _latest_publish(records.receipts, epoch)
-    bound = next(
+    revision = attempt.get("arev")
+    state = lifecycle_records.active_release(
+        records, revision=revision if isinstance(revision, int) else None, allow_withdrawn=True,
+    )
+    epoch = state.pin_epoch or 0
+    if not epoch and state.release is not None:
+        binding = state.release.get("binding")
+        if isinstance(binding, Mapping):
+            epoch = _positive_int(binding.get("pin_epoch"))
+    exact = next(
         (
             row for row in reversed(records.receipts)
             if isinstance(row, Mapping)
             and row.get("kind") == "publish"
             and row.get("read_id") == observation_id
+            and (not epoch or row.get("pin_epoch") == epoch)
         ),
         None,
     )
-    epoch = _positive_int(bound.get("pin_epoch")) if bound is not None else 0
-    return _latest_publish(records.receipts, epoch) if epoch else bound
+    if not epoch and exact is not None:
+        epoch = _positive_int(exact.get("pin_epoch"))
+    if not epoch:
+        return None
+    scoped = tuple(
+        row for row in records.receipts
+        if isinstance(row, Mapping) and (
+            not isinstance(revision, int)
+            or not isinstance(row.get("release_revision"), int)
+            or row.get("release_revision") == revision
+        )
+    )
+    return _latest_publish(scoped, epoch)
 
 
 def _attempt_publish(
@@ -1311,18 +1327,19 @@ def _verify_send_attempt_inputs(
     records: lifecycle_records.LoadedIssueRecords,
     config: EditionConfig,
 ) -> None:
-    latest = _latest_release(records.releases)
+    revision = attempt.get("arev")
+    state = lifecycle_records.active_release(
+        records, revision=revision if isinstance(revision, int) else None, allow_withdrawn=True,
+    )
+    latest = state.release
     if latest is None:
+        if isinstance(revision, int) and records.releases:
+            raise ValueError("INPUTS CHANGED: release revision changed during send")
         return
-    arev = _positive_int(latest.get("arev"))
-    attempt_arev = attempt.get("arev")
-    if isinstance(attempt_arev, int) and attempt_arev != arev:
-        raise ValueError("INPUTS CHANGED: release revision changed during send")
     binding = latest.get("binding")
     if isinstance(binding, Mapping):
-        pin_epoch = _positive_int(binding.get("pin_epoch"))
         observation_id = attempt.get("observation_id")
-        publish = _latest_publish(records.receipts, pin_epoch)
+        publish = _latest_attempt_publish(attempt, records)
         if (
             isinstance(observation_id, str)
             and publish is not None
@@ -1331,8 +1348,7 @@ def _verify_send_attempt_inputs(
             raise ValueError("INPUTS CHANGED: publish check changed during send")
         if _sharepoint_send_attempt(attempt) and publish is not None:
             _matching_publish(publish)
-            if latest.get("state") != "withdrawn":
-                _require_release_publish(lifecycle_records.active_release(records), publish)
+            _require_release_publish(state, publish)
             _require_article_publish(publish)
     distribution = attempt.get("distribution")
     if not isinstance(distribution, str):
@@ -1341,6 +1357,7 @@ def _verify_send_attempt_inputs(
         records,
         config,
         distribution=distribution,
+        revision=revision if isinstance(revision, int) else None,
     )
 
 
@@ -1349,8 +1366,10 @@ def _verify_send_release_audience(
     config: EditionConfig,
     *,
     distribution: str,
+    revision: int | None = None,
 ) -> None:
-    latest = _latest_release(records.releases)
+    state = lifecycle_records.active_release(records, revision=revision, allow_withdrawn=True)
+    latest = state.release
     if latest is None:
         return
     binding = latest.get("binding") if isinstance(latest, Mapping) else None

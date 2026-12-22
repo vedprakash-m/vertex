@@ -268,7 +268,7 @@ def resolve_read_plan(
                     raise ValueError("Read not ready: page was re-pinned after release approval")
                 draft_version = state.draft_version or _latest_draft_version(loaded.receipts)
                 if state.draft_observation_id is not None:
-                    target["draft_observation_id"] = state.draft_observation_id
+                    target.update(state.fields())
                 if isinstance(draft_version, str):
                     target["expected_version"] = (
                         _next_major_version(draft_version)
@@ -675,15 +675,13 @@ def _page_read_record(
             reasons.append("expected page version is not current")
         exact = state.draft if state is not None else None
         if state is not None and state.draft_observation_id is not None:
-            record.update(state.fields())
-            if plan.target.get("draft_observation_id") != state.draft_observation_id:
-                record["result"] = "mismatch"
-                reasons = cast(list[object], record["reasons"])
-                reasons.append("release draft changed since the read plan")
-            if summary.pin_epoch != state.pin_epoch:
-                record["result"] = "mismatch"
-                reasons = cast(list[object], record["reasons"])
-                reasons.append("page was re-pinned after release approval")
+            if any(plan.target.get(key) != value for key, value in state.fields().items()):
+                if any(key not in plan.target for key in state.fields()):
+                    raise ValueError("Read plan lacks release binding; issue a new read")
+                raise ValueError("Read plan release binding changed; issue a new read")
+            if summary.pin_epoch != state.pin_epoch or plan.pin_epoch != state.pin_epoch:
+                raise ValueError("Read plan pin epoch differs from release; issue a new read")
+            record.update({key: plan.target[key] for key in state.fields()})
         reference = (
             dict(field_hashes)
             if exact is not None and exact.get("outcome", exact.get("result")) == "match"
