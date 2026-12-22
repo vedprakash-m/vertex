@@ -3748,7 +3748,7 @@ def test_status_record_trail_covers_current_stale_and_missing_records(
     assert by_step["metrics"].state == "recorded"
     assert by_step["intents"].state == "closed"
     assert "failed" not in by_step["intents"].detail
-    assert all(call == {"evidence_labels": labels} for call in digest_calls)
+    assert all(call == {"evidence_labels": labels, "tiles": ()} for call in digest_calls)
 
     stale = replace(records, replies=(), approvals=())
     stale_rows = magazine_status._record_trail(

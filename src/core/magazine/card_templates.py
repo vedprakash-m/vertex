@@ -4,7 +4,7 @@ import re
 from html import escape
 from typing import Any
 
-from .models import validate_url
+from .models import validate_stat_capacity, validate_type_class, validate_url
 
 
 def text(value: object) -> str:
@@ -95,7 +95,7 @@ def body(issue: Any, value: str) -> str:
 def stat(issue: Any, value: str, caption: str, *, featured: bool = False) -> str:
     size = "fontSizeXxLargePlus"
     if featured and getattr(getattr(issue.edition, "typography", None), "featured_stat", None):
-        size = issue.edition.typography.featured_stat
+        size = validate_type_class(issue.edition.typography.featured_stat)
     return (span(span(f'<strong class="{attr(size)}">{text(value)}</strong>', css=style(color=color(issue, "stat", color(issue, "accent")))), size)
             + "<br>" + span(span(text(caption), css=style(color=color(issue, "ink", color(issue, "text_primary")))), "fontSizeMedium"))
 
@@ -197,6 +197,7 @@ def validate_stat_pair(item: Any, section: Any) -> None:
     if len(ids) != len(set(ids)) or set(ids) - facts:
         raise ValueError(f"{item.id}: stat_pair contains unknown or duplicate fact IDs.")
     maximum = getattr(section, "headline_max", None)
+    validate_stat_capacity(section, len(ids))
     if maximum is not None and len(ids) != maximum:
         raise ValueError(f"{item.id}: stat_pair must contain exactly {maximum} fact IDs.")
 
@@ -207,7 +208,7 @@ def fact_html(issue: Any, resolved_item: Any, fact: Any, *, featured: bool = Fal
     value = stat(issue, fact.display, caption, featured=featured)
     size = getattr(resolved_item.item, "stat_size", None)
     if size and not featured:
-        value = value.replace("fontSizeXxLargePlus", attr(size))
+        value = value.replace("fontSizeXxLargePlus", attr(validate_type_class(size)))
     return value
 
 
@@ -306,7 +307,7 @@ def tiles(issue: Any) -> str:
             rail = color(issue, target.item.group)
             if tile.anchor_to == "section":
                 section = next(value for value in issue.edition.sections if value.id == target.placement.section_id)
-                anchor = getattr(section, "anchor", None) or anchor_slug(section.title)
+                anchor = anchor_slug(section.title)
             else:
                 anchor = anchor_slug(getattr(target.item, "title", target.item.id))
             validate_url("#" + anchor, fragment=True)

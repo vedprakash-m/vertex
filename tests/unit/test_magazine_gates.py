@@ -152,6 +152,17 @@ def test_ban_list_decodes_visible_text_and_checks_urls_separately() -> None:
     context = replace(_context(), editorial_rules=rules, rendered_text='<p>bad&nbsp;  phrase</p><a href="https://bad.invalid/">good</a>')
     assert gates._find_qg4_violations(context)
     assert not gates._find_qg4_violations(replace(context, rendered_text='<a href="https://bad.invalid/">good</a>'))
+    raw = replace(context, rendered_text='<a href="https://sample.kusto.windows.net/query">good</a>')
+    assert any("raw cluster URI" in value.phrase for value in gates._find_qg4_violations(raw))
+
+
+def test_c6_padding_priority_property_case_and_banner_topic() -> None:
+    base = '<table style="border-style:none"><tr><td style="border-style:none;{}"></td></tr></table>'
+    assert "empty-padding" in " ".join(gates.evaluate_email_safe(base.format("padding:0 !important;PADDING:8px !important")).diagnostics)
+    assert gates.evaluate_email_safe(base.format("PADDING:0 !important;padding:8px")).passed
+    assert gates.evaluate_email_safe(base.format("padding:0 !important;padding-left:0 !important")).passed
+    assert "empty-padding" in " ".join(gates.evaluate_email_safe(base.format("padding:0 0 0 0 0 !important")).diagnostics)
+    assert not gates.evaluate_email_safe([{"webPartData": {"properties": {"topicHeader": "bad \u2014 mark"}}}]).passed
 
 
 def test_gates_validate_item_link_contexts_and_stat_pair(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,6 +311,7 @@ def _fixture_context(*, rendered_text: str = "A useful change") -> GateContext:
                 resolved,
                 resolved.placement,
                 evidence_labels=issue.edition.evidence_labels,
+                tiles=issue.plan.tiles,
             ),
             resolved_item=resolved,
             created_at=datetime(2026, 11, 1, 10, index, tzinfo=UTC),
@@ -745,6 +757,8 @@ def test_mg6_rejects_layout_and_style_failures(monkeypatch: pytest.MonkeyPatch) 
     assert any("headline" in diagnostic for diagnostic in result.diagnostics)
     assert any("group" in diagnostic for diagnostic in result.diagnostics)
     assert any("style literal" in diagnostic for diagnostic in result.diagnostics)
+    issue.edition.sections[0].headline_max = 3
+    assert any("capacity" in diagnostic for diagnostic in evaluate_mg6(_context(issue=issue)).diagnostics)
 
 
 def test_mg1_rejects_unknown_about_latest_item(
@@ -810,6 +824,7 @@ def test_mg2_requires_reply_for_about_only_item() -> None:
             about_item,
             about_item.placement,
             evidence_labels=edition.evidence_labels,
+            tiles=plan.tiles,
         ),
         resolved_item=about_item,
         created_at=datetime(2026, 12, 10, tzinfo=UTC),

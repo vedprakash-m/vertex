@@ -658,6 +658,7 @@ def _seed_completed_authoring_rows(
                 item,
                 item.placement,
                 evidence_labels=config.evidence_labels,
+                tiles=plan.tiles,
             ),
             resolved_item=item,
             created_at=seeded_at,
@@ -666,6 +667,7 @@ def _seed_completed_authoring_rows(
                 item,
                 item.placement,
                 evidence_labels=config.evidence_labels,
+                tiles=plan.tiles,
             )[:6],
         )
         for index, item in enumerate(resolved.items, start=1)

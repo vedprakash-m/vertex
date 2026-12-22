@@ -156,6 +156,7 @@ def issue_status(
             loaded_records,
             resolved_items,
             evidence_labels=getattr(edition, "evidence_labels", None),
+            tiles=getattr(plan, "tiles", ()),
         )
     )
     if evaluated.blockers:
@@ -998,6 +999,7 @@ def _record_trail(
     items: tuple[Any, ...],
     *,
     evidence_labels: Mapping[str, str] | None = None,
+    tiles: tuple[Any, ...] = (),
 ) -> tuple[StatusTrail, ...]:
     rows: list[StatusTrail] = []
     for resolved in items:
@@ -1007,6 +1009,7 @@ def _record_trail(
             resolved,
             resolved.placement,
             evidence_labels=evidence_labels,
+            tiles=tiles,
         )
         packet = _latest_row(
             _record_packets(records),

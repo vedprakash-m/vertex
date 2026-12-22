@@ -24,6 +24,7 @@ from src.core.magazine.models import (
     ResolvedIssue,
     StoryItem,
     UpdateItem,
+    validate_stat_capacity,
     validate_url,
 )
 from src.core.magazine.packets import Attestation, Packet
@@ -437,6 +438,10 @@ def evaluate_mg6(context: GateContext) -> GateResult:
             if required not in _KIND_FIELDS.get(kind, set()):
                 diagnostics.append(f"{section_id}: requires field {required!r} is not available to kind {kind!r}.")
         headline_max = section.headline_max
+        try:
+            validate_stat_capacity(section, headline_max or 0)
+        except ValueError as error:
+            diagnostics.append(f"{section_id}: {error}")
         if headline_max is not None and len(getattr(resolved.item, "headline", ())) > headline_max:
             diagnostics.append(
                 f"{resolved.item.id}: headline count exceeds {section_id!r} headline_max {headline_max}."
@@ -448,6 +453,10 @@ def evaluate_mg6(context: GateContext) -> GateResult:
                 diagnostics.append(f"{resolved.item.id}: stat_pair contains unknown or duplicate fact IDs.")
             if headline_max is not None and len(ids) != headline_max:
                 diagnostics.append(f"{resolved.item.id}: stat_pair must contain exactly {headline_max} fact IDs.")
+        try:
+            validate_stat_capacity(section, len(ids or getattr(resolved.item, "headline", ())))
+        except ValueError as error:
+            diagnostics.append(f"{resolved.item.id}: {error}")
         _check_workstream_groups(resolved, edition.groups, diagnostics)
 
     for section in edition.sections:
@@ -537,7 +546,7 @@ def _find_qg4_violations(context: GateContext) -> tuple[BanListViolation, ...]:
     parser.feed(context.rendered_text)
     parser.close()
     return find_ban_list_violations(
-        {"magazine": parser.visible},
+        {"magazine": parser.visible, "magazine href": " ".join(parser.urls)},
         context.editorial_rules,
     )
 
@@ -634,12 +643,15 @@ class _EmailHTML(HTMLParser):
         self.cells: list[tuple[dict[str, str | None], list[str], bool]] = []
         self.strong: list[tuple[dict[str, str | None], list[str], bool]] = []
         self.text: list[str] = []
+        self.urls: list[str] = []
         self.spans: list[bool] = []
         self.hidden = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         css = self._style(values.get("style"))
+        if tag == "a" and values.get("href"):
+            self.urls.append(values["href"])
         if tag in {"script", "style"}:
             self.hidden += 1
         if tag in {"p", "h1", "h2", "h3", "h4", "div", "br", "td", "li"}:
@@ -675,7 +687,7 @@ class _EmailHTML(HTMLParser):
             value = "".join(content)
             if not nested and value and not value.strip("\u00a0 \t\n\r"):
                 self.diagnostics.append("empty-cell: cells cannot contain only whitespace or &nbsp;.")
-            if not nested and not value.strip("\u00a0 \t\n\r") and "padding:0!important" not in (attrs.get("style") or "").replace(" ", ""):
+            if not nested and not value.strip("\u00a0 \t\n\r") and not self._padding_safe(attrs.get("style")):
                 self.diagnostics.append("empty-padding: empty cells must use padding:0 !important.")
         if tag == "strong" and self.strong:
             attrs, content, parent_role = self.strong.pop()
@@ -714,6 +726,32 @@ class _EmailHTML(HTMLParser):
         return {key: item.removesuffix("!important").strip() for key, (item, _) in styles.items()}
 
     @staticmethod
+    def _padding_safe(value: str | None) -> bool:
+        sides = dict.fromkeys(("top", "right", "bottom", "left"), ("", False))
+        for entry in (value or "").split(";"):
+            if ":" not in entry:
+                continue
+            key, item = (part.strip().casefold() for part in entry.split(":", 1))
+            priority = item.endswith("!important")
+            item = item.removesuffix("!important").strip()
+            if key == "padding":
+                values = item.split()
+                if not 1 <= len(values) <= 4:
+                    continue
+                expanded = (values * 4 if len(values) == 1 else
+                            (values[0], values[1], values[0], values[1]) if len(values) == 2 else
+                            (values[0], values[1], values[2], values[1]) if len(values) == 3 else tuple(values))
+                targets = dict(zip(sides, expanded))
+            elif key.startswith("padding-") and key.removeprefix("padding-") in sides:
+                targets = {key.removeprefix("padding-"): item}
+            else:
+                continue
+            for side, padding in targets.items():
+                if not sides[side][1] or priority:
+                    sides[side] = (padding, priority)
+        return all(padding == "0" and priority for padding, priority in sides.values())
+
+    @staticmethod
     def _edges(value: str | None) -> dict[str, str]:
         edges = dict.fromkeys(("top", "right", "bottom", "left"), "")
         important: set[str] = set()
@@ -749,6 +787,7 @@ def evaluate_email_safe(canvas: object) -> GateResult:
                     if isinstance(properties, dict):
                         html += str(properties.get("htmlTitle", ""))
                         html += str(properties.get("title", ""))
+                        html += str(properties.get("topicHeader", ""))
     elif isinstance(canvas, str):
         html = canvas
     else:

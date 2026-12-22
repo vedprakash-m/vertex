@@ -25,6 +25,24 @@ KIND_FIELDS = {
     "practice": frozenset({"title", "summary", "steps", "help", "cta"}),
     "update": frozenset({"summary", "row_label", "cta"}),
 }
+TYPE_CLASSES = frozenset({
+    "fontSizeSmall", "fontSizeMedium", "fontSizeMediumPlus", "fontSizeLarge",
+    "fontSizeXLarge", "fontSizeXLargePlus", "fontSizeXxLarge", "fontSizeXxLargePlus",
+    "fontSizeSuper",
+})
+
+
+def validate_type_class(value: str) -> str:
+    if value not in TYPE_CLASSES:
+        raise ValueError(f"Unknown SharePoint type class: {value!r}.")
+    return value
+
+
+def validate_stat_capacity(section: object, count: int) -> None:
+    primitive = getattr(section, "primitive", None)
+    capacity = {"featured_single": 2, "grid_2": 1}.get(primitive)
+    if capacity is not None and count > capacity:
+        raise ValueError(f"stat_pair exceeds {primitive} capacity {capacity}.")
 
 
 def validate_url(value: object, *, fragment: bool = False, allow_http: bool = False) -> str:
@@ -37,6 +55,10 @@ def validate_url(value: object, *, fragment: bool = False, allow_http: bool = Fa
     parsed = urlsplit(value)
     if parsed.scheme.casefold() not in ({"https", "http"} if allow_http else {"https"}) or not parsed.hostname:
         raise ValueError(f"Newsletter authored links must use https: {value!r}.")
+    try:
+        _ = parsed.port
+    except ValueError as error:
+        raise ValueError(f"Newsletter URL has an invalid port: {value!r}.") from error
     return value
 
 

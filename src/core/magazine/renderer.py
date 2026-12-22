@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from src.core.magazine import card_templates as cards
 from src.core.magazine.gates import evaluate_email_safe
-from src.core.magazine.models import validate_url
+from src.core.magazine.models import validate_stat_capacity, validate_url
 
 from src.core.magazine.primitives import (
     RenderBlock,
@@ -206,6 +206,7 @@ def _validate_https_url(url: str) -> None:
 def _validate_links(issue: ResolvedIssue) -> None:
     _validate_https_url(issue.edition.sharepoint.site)
     _validate_https_url(issue.edition.page.banner.url)
+    _validate_https_url(_title_values(issue)["banner_url"])
     configured_section_ids = {section.id for section in issue.edition.sections}
     for resolved in issue.items:
         if (
@@ -248,6 +249,8 @@ def validate_plan_content(issue: ResolvedIssue) -> None:
     sections = {section.id: section for section in issue.edition.sections}
     headings: list[str] = []
     for section in issue.edition.sections:
+        if getattr(section, "anchor", None) is not None and section.anchor != cards.anchor_slug(section.title):
+            raise ValueError(f"{section.id}: section.anchor must equal the generated heading slug.")
         if getattr(section, "show_heading", None) is True or (
             getattr(section, "show_heading", None) is None and section.primitive != "featured_single"
         ):
@@ -257,6 +260,9 @@ def validate_plan_content(issue: ResolvedIssue) -> None:
                 headings.append(section.title)
     for item in issue.items:
         section = sections.get(item.placement.section_id)
+        if section:
+            cards.validate_stat_pair(item.item, section)
+            validate_stat_capacity(section, len(getattr(item.item, "stat_pair", ()) or getattr(item.item, "headline", ())))
         if section and section.primitive in {"featured_single", "grid_2", "steps"} and getattr(item.item, "title", None):
             headings.append(item.item.title)
     if getattr(issue.plan, "tiles", ()):
@@ -601,10 +607,6 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
             if section.min_items:
                 raise ValueError(f"Section {section.id!r} requires an item.")
             continue
-        if not placed and static and section.primitive == "about":
-            html = cards.about(issue, section) + cards.rows(issue, section, ())
-        else:
-            html = ""
         if section.primitive == "featured_single":
             html = cards.featured(issue, section, placed)
         elif section.primitive == "grid_2":
@@ -613,9 +615,11 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
             html = cards.steps(issue, section, placed)
         elif section.primitive == "rows":
             html = cards.rows(issue, section, placed)
-        elif section.primitive != "about" or placed or not static:
+        else:
             html = cards.about(issue, section)
-        if not placed and static and section.primitive != "rows":
+        if static and section.primitive == "about":
+            html += cards.rows(issue, section, ())
+        elif not placed and static and section.primitive != "rows":
             html = cards.rows(issue, section, ())
         if not html:
             continue

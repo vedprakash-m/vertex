@@ -44,7 +44,7 @@ def test_packet_includes_card_claims_and_tile_captions_in_digest() -> None:
         assert claim in plain and claim in html
     original = packet_digest(resolved, resolved.placement, tiles=plan.tiles)
     assert original != packet_digest(resolved, resolved.placement, tiles=(replace(plan.tiles[0], caption="Changed"),))
-    assert packet_digest(resolved, resolved.placement) == packet_digest(resolved, resolved.placement, tiles=(replace(plan.tiles[0], item_id="itm-local"),))
+    assert packet_digest(resolved, resolved.placement, tiles=()) == packet_digest(resolved, resolved.placement, tiles=(replace(plan.tiles[0], item_id="itm-local"),))
 
 
 def test_packet_includes_contact_and_status_note() -> None:

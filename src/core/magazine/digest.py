@@ -56,7 +56,8 @@ def packet_digest(
     resolved: ResolvedItem,
     placement: Placement,
     evidence_labels: Mapping[str, str] | None = None,
-    tiles: tuple[Any, ...] = (),
+    *,
+    tiles: tuple[Any, ...],
 ) -> str:
     validate_placement_section_id(placement.section_id)
     resolved_payload = asdict(resolved)
