@@ -3,8 +3,9 @@
 
 Wraps `pip-audit` with the same defaults the CI workflow uses so a developer
 can run the audit locally and get the same exit code and output. This is a
-thin shim: it does NOT swallow errors, does NOT rewrite findings, and does
-NOT pretend a vulnerable tree is clean.
+thin shim: it does NOT swallow errors or rewrite findings. The explicitly
+approved Pillow exception is printed on stderr and passed to pip-audit only
+while active; all other advisories remain failures.
 
 Exit codes mirror pip-audit's own:
 - 0: no vulnerabilities found
@@ -29,11 +30,57 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from importlib import metadata
 from pathlib import Path
+
+from packaging.version import Version
 
 # Make `src/` importable so this script can be run from the repo root.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
+
+
+@dataclass(frozen=True, slots=True)
+class _AuditException:
+    id: str
+    package: str
+    last_affected_version: str
+    expiry: date
+    reason: str
+
+
+_PILLOW_EXCEPTION = _AuditException(
+    id="CVE-2026-137940",
+    package="pillow",
+    last_affected_version="13.0.0",
+    expiry=date(2027, 1, 5),
+    reason="no fixed release exists; Pillow is present only through matplotlib; Vertex does not import Pillow directly or use ImageMath.",
+)
+
+
+def _pillow_exception_id() -> str | None:
+    exception = _PILLOW_EXCEPTION
+    today = datetime.now(timezone.utc).date()  # noqa: UP017 - Python 3.11 UTC convention
+    try:
+        installed = metadata.version(exception.package)
+    except metadata.PackageNotFoundError:
+        installed = None
+    if today > exception.expiry:
+        status = "lapsed; no ignore passed"
+    elif installed is None:
+        status = "inactive: Pillow is not installed; no ignore passed"
+    elif Version(installed) > Version(exception.last_affected_version):
+        status = f"inactive: installed Pillow {installed} exceeds {exception.last_affected_version}; no ignore passed"
+    else:
+        status = "active"
+    print(
+        f"Pillow audit exception {status}: {exception.id}; expires {exception.expiry.isoformat()} "
+        f"(UTC inclusive); {exception.reason}",
+        file=sys.stderr,
+    )
+    return exception.id if status == "active" else None
 
 
 def _build_argparser() -> argparse.ArgumentParser:
@@ -67,6 +114,7 @@ def _build_argparser() -> argparse.ArgumentParser:
 
 def main(argv: tuple[str, ...] | None = None) -> int:
     args = _build_argparser().parse_args(argv)
+    exception_id = _pillow_exception_id()
 
     if args.requirement is not None and not args.requirement.exists():
         print(
@@ -85,12 +133,14 @@ def main(argv: tuple[str, ...] | None = None) -> int:
         extra.append("--strict")
     if args.vulnerability_service:
         extra.extend(["--vulnerability-service", args.vulnerability_service])
+    if exception_id is not None:
+        extra.extend(["--ignore-vuln", exception_id])
 
     import subprocess  # local import — only needed when the script is invoked.
 
     cmd = [sys.executable, "-m", "pip_audit", *extra]
     print(f"$ {' '.join(cmd)}", file=sys.stderr)
-    result = subprocess.run(cmd)
+    result = subprocess.run(cmd, check=False)
     return result.returncode
 
 
