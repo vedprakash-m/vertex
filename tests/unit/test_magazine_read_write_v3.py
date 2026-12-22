@@ -469,17 +469,18 @@ process.stdout.write(JSON.stringify({checked_out: summary.checked_out}));
 
 
 @pytest.mark.parametrize(
-    ("site_banner", "site_ok", "expected"),
+    ("site_banner", "site_ok", "expected", "layout", "topic"),
     [
-        (None, True, ""),
-        ("", True, ""),
-        ("/site.png", True, "/site.png"),
-        ("missing", True, "/list.png"),
-        (None, False, "/list.png"),
+        (None, True, "", '{"sections":[]}', ""),
+        ("", True, "", '{"sections":[]}', ""),
+        ("/site.png", True, "/site.png", '{"sections":[]}', ""),
+        ("missing", True, "/list.png", '{"sections":[]}', ""),
+        (None, False, "/list.png", '{"sections":[]}', ""),
+        ("/site.png", True, "/site.png", "[]", "populated page topic"),
     ],
 )
 def test_pin_banner_agrees_with_save_precheck(
-    site_banner: str | None, site_ok: bool, expected: str,
+    site_banner: str | None, site_ok: bool, expected: str, layout: str, topic: str,
 ) -> None:
     script = r"""
 const fs = require("fs");
@@ -491,17 +492,18 @@ const plan = {read_id: "pin", pin_epoch: 1, runner: "agent",
   target: {site, list_id: "site-pages", item_id: "42", file_name: "Example.aspx"}};
 const siteBanner = JSON.parse(process.argv[2]);
 const siteOk = process.argv[3] === "true";
+const layout = process.argv[4], topic = process.argv[5];
 const parse = core.VERTEX_READ_CORE.parseResponse;
 const siteFields = {
   Version: "7.0", IsPageCheckedOutToCurrentUser: false, Title: "Example",
-  TopicHeader: "", Description: "Description", CanvasContent1: "[]",
-  LayoutWebpartsContent: '{"sections":[]}'
+  TopicHeader: topic, Description: "Description", CanvasContent1: "[]",
+  LayoutWebpartsContent: layout
 };
 if (siteBanner !== "missing") siteFields.BannerImageUrl = siteBanner;
 const responses = [
   parse("item", site, JSON.stringify({
     Title: "List title", BannerImageUrl: "/list.png", Description: "List description",
-    CanvasContent1: "[]", LayoutWebpartsContent: '{"sections":[]}',
+    CanvasContent1: "[]", LayoutWebpartsContent: layout,
     FileLeafRef: "Example.aspx"
   })),
   parse("site-page", site, JSON.stringify(siteOk ? siteFields : {error: {code: "failure"}})),
@@ -512,13 +514,14 @@ process.stdout.write(JSON.stringify(summary));
 """
     completed = subprocess.run(
         ["node", "-e", script, str(TEMPLATE_ROOT / "read_core.js"),
-         json.dumps(site_banner), str(site_ok).lower()],
+         json.dumps(site_banner), str(site_ok).lower(), layout, topic],
         check=False, capture_output=True, text=True,
     )
     assert completed.returncode == 0, completed.stderr
     summary = json.loads(completed.stdout)
     hashes = summary["hashes"]
     assert hashes["banner"] == hashlib.sha256(expected.encode()).hexdigest()
+    assert hashes["topic"] == hashlib.sha256(b"").hexdigest()
     assert hashes["title"] == hashlib.sha256(b"Example" if site_ok else b"List title").hexdigest()
     assert hashes["description"] == hashlib.sha256(
         b"Description" if site_ok else b"List description"
@@ -526,7 +529,7 @@ process.stdout.write(JSON.stringify(summary));
     if not site_ok:
         return
 
-    source = _save_source("account-a", include_field_hashes=True)
+    source = _save_source("account-a", include_field_hashes=True, pinned_layout=layout)
     bindings = [
         line for line in source.splitlines() if line.startswith("const INTENT = ")
     ]
@@ -540,6 +543,7 @@ const vm = require("vm");
 const source = fs.readFileSync(0, "utf8");
 const pin = JSON.parse(process.argv[1]);
 const siteBanner = JSON.parse(process.argv[2]);
+const layout = process.argv[3], topic = process.argv[4];
 let checkedOut = false;
 const downloads = [];
 const writes = [];
@@ -554,15 +558,15 @@ const fetch = async (url, options = {}) => {
   if (url.includes("/_api/sitepages/pages(42)?")) {
     const site = {Version: "7.0", IsPageCheckedOutToCurrentUser: checkedOut, Title: "Example",
     PageLayoutType: "Article",
-      TopicHeader: "", Description: "Description", CanvasContent1: "[]",
-      LayoutWebpartsContent: '{"sections":[]}'};
+      TopicHeader: topic, Description: "Description", CanvasContent1: "[]",
+      LayoutWebpartsContent: layout};
     if (siteBanner !== "missing") site.BannerImageUrl = siteBanner;
     return response(site);
   }
   if (url.includes("/versions?")) return response({value: []});
   if (url.includes("/items(42)?")) return response({
     Title: "List title", BannerImageUrl: "/list.png", Description: "List description",
-    CanvasContent1: "[]", LayoutWebpartsContent: '{"sections":[]}',
+    CanvasContent1: "[]", LayoutWebpartsContent: layout,
     FileLeafRef: "Example.aspx", File: {Name: "Example.aspx", CheckOutType: 2}
   });
   if (url.endsWith("/checkoutpage")) {
@@ -583,7 +587,7 @@ process.on("unhandledRejection", () => {});
 setTimeout(() => process.stdout.write(JSON.stringify({downloads, writes})), 300);
 """
     completed = subprocess.run(
-        ["node", "-e", save_script, json.dumps(_pin()), json.dumps(site_banner)],
+        ["node", "-e", save_script, json.dumps(_pin()), json.dumps(site_banner), layout, topic],
         check=False, capture_output=True, text=True, input=source,
     )
     assert completed.returncode == 0, completed.stderr

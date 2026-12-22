@@ -1211,6 +1211,8 @@ def _require_fresh_publish(
         raise ValueError("Release approval or binding is missing.")
     if publish.render_digest != binding.get("render_digest"):
         raise ValueError("Publish check belongs to another render digest.")
+    if binding.get("draft_observation_id") and publish.draft_observation_id != binding["draft_observation_id"]:
+        raise ValueError("Publish check belongs to another draft observation.")
     approved = datetime.fromisoformat(str(approval.get("asserted_at")).replace("Z", "+00:00"))
     if approved.tzinfo is None or publish.observed_at < approved.astimezone(timezone.utc):
         raise ValueError("Publish check predates the release approval.")

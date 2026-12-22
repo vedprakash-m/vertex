@@ -625,6 +625,7 @@ def _publish(
         archive_digest=str(release_result["archive_digest"]),
         render_digest=digest,
         recorded=_RECORDED,
+        draft_observation_id="draft-1",
     )
     record_check(
         _issue_root(program_root) / "receipts.jsonl",

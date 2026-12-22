@@ -533,6 +533,7 @@ def _publish_binding(
         binding.get("render_digest") if isinstance(binding, dict) else None,
         binding.get("page_version") if isinstance(binding, dict) else None,
         approval.get("asserted_at") if isinstance(approval, dict) else None,
+        binding.get("draft_observation_id") if isinstance(binding, dict) else None,
     )
     if (
         not isinstance(page, dict)
@@ -545,6 +546,7 @@ def _publish_binding(
         "page": dict(page),
         "page_version": required[1],
         "approved_at": required[2],
+        "draft_observation_id": required[3],
     }
 
 

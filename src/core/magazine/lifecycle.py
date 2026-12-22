@@ -8,7 +8,7 @@ from typing import Any
 
 from src.core.magazine.intent_state import open_save_intents
 from src.core.magazine.models import EditionConfig
-from src.core.magazine.records import EditionRecords, IssueRecords
+from src.core.magazine.records import EditionRecords, IssueRecords, release_draft
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,26 +178,34 @@ def evaluate(
     elif verified_draft:
         release = "draft_verified"
     if latest_release is not None:
-        release = "released"
-        if check is not None:
-            release = "ready_to_publish"
-        if (
-            publish is not None
-            and check is not None
-            and _row_index(records.receipts, publish)
-            > _row_index(records.receipts, check)
-        ):
-            release = "published"
-            if pending_attempt is not None:
-                release = "send_pending"
-            elif sent is not None:
-                release = "sent"
-                if current_metrics:
-                    release = "measured"
+        _, _, newer_draft = release_draft(records.releases, records.receipts, epoch=epoch)
+        if not newer_draft:
+            release = "released"
+            if check is not None:
+                release = "ready_to_publish"
+            if (
+                publish is not None
+                and check is not None
+                and _row_index(records.receipts, publish)
+                > _row_index(records.receipts, check)
+            ):
+                release = "published"
+                if pending_attempt is not None:
+                    release = "send_pending"
+                elif sent is not None:
+                    release = "sent"
+                    if current_metrics:
+                        release = "measured"
+        elif verified_draft:
+            release = "draft_verified"
+        elif failed_draft:
+            release = "draft_failed"
     if plan.get("publication") == "manual":
         release = "measured" if page == "pinned" and current_metrics else "none"
 
     blockers: list[str] = []
+    if latest_release is not None and release_draft(records.releases, records.receipts, epoch=epoch)[2]:
+        blockers.append("draft changed after approval; a new release approval is required")
     if pending_attempt is not None:
         blockers.append("SEND NOT READY: resolve the pending send attempt")
     if open_intents:

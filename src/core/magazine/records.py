@@ -62,6 +62,75 @@ class LoadedEditionRecords(EditionRecords):
     edition_id: str = ""
 
 
+def release_draft(
+    releases: tuple[Mapping[str, object], ...],
+    receipts: tuple[Mapping[str, object], ...],
+    *,
+    epoch: int | None = None,
+) -> tuple[Mapping[str, object] | None, Mapping[str, object] | None, bool]:
+    """Return the active release, its exact draft and whether a newer draft is unresolved or verified."""
+    active = [
+        row for row in releases
+        if (not isinstance(epoch, int) or
+             isinstance(row.get("binding"), Mapping) and
+             row["binding"].get("pin_epoch") == epoch)
+    ]
+    release = max(active, key=lambda row: int(str(row.get("arev", 0))), default=None)
+    if release is None or release.get("state") == "withdrawn" or not isinstance(release.get("binding"), Mapping):
+        return release, None, False
+    identifier = release["binding"].get("draft_observation_id")
+    if not isinstance(identifier, str) or not identifier:
+        return release, None, False
+    drafts = [row for row in receipts if row.get("record_type") == "observation"
+              and row.get("kind") == "draft"]
+    exact = next((row for row in drafts
+                  if row.get("read_id", row.get("observation_id", row.get("intent_id"))) == identifier), None)
+    if exact is None:
+        return release, None, any(
+            row.get("outcome", row.get("result")) in {"match", "mismatch", "unknown", "unresolved"}
+            and row.get("draft_committed") is not False
+            for row in drafts
+        )
+    position = drafts.index(exact)
+    for row in drafts[position + 1:]:
+        approval = release.get("publisher_approval")
+        approved_at = approval.get("asserted_at") if isinstance(approval, Mapping) else None
+        observed_at = row.get("observed_at")
+        if isinstance(approved_at, str) and isinstance(observed_at, str):
+            try:
+                approved_time = datetime.fromisoformat(approved_at.replace("Z", "+00:00"))
+                observed_time = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+            except ValueError:
+                pass
+            else:
+                if approved_time.tzinfo is not None and observed_time.tzinfo is not None and observed_time < approved_time:
+                    continue
+        outcome = row.get("outcome", row.get("result"))
+        if (outcome in {"match", "mismatch", "unknown", "unresolved"}
+            or outcome in {"failed", "fail"}
+            and (row.get("draft_committed") is True
+                 or "draft_committed" in row and row["draft_committed"] is None)):
+            if outcome != "match" and row.get("draft_committed") is False:
+                continue
+            return release, exact, True
+    return release, exact, False
+
+
+def publish_matches_release(
+    release: Mapping[str, object],
+    publish: Mapping[str, object],
+) -> bool:
+    """Require all three release identities when an archive has a draft binding."""
+    binding = release.get("binding")
+    if not isinstance(binding, Mapping) or not binding.get("draft_observation_id"):
+        return True
+    return (
+        publish.get("draft_observation_id") == binding["draft_observation_id"]
+        and publish.get("render_digest") == binding.get("render_digest")
+        and publish.get("archive_digest") == release.get("archive_digest")
+    )
+
+
 def load_issue(
     program_root: Path,
     edition_id: str,

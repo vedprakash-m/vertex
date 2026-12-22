@@ -6,14 +6,14 @@ import json
 import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from html import escape
-from typing import TYPE_CHECKING, Any, Iterable, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from src.core.magazine import card_templates as cards
 from src.core.magazine.gates import evaluate_email_safe
 from src.core.magazine.models import validate_stat_capacity, validate_url
-
 from src.core.magazine.primitives import (
     RenderBlock,
     RenderPart,

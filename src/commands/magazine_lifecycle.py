@@ -519,6 +519,13 @@ def _matching_publish(
     return observation
 
 
+def _require_release_publish(
+    release: Mapping[str, object], publish: Mapping[str, object],
+) -> None:
+    if not lifecycle_records.publish_matches_release(release, publish):
+        raise ValueError("SEND NOT READY: publish observation does not match the active release")
+
+
 def _latest_attempt_publish(
     attempt: Mapping[str, object],
     records: lifecycle_records.LoadedIssueRecords,
@@ -549,6 +556,9 @@ def _attempt_publish(
     publish = _matching_publish(_latest_attempt_publish(attempt, records))
     if publish.get("read_id") != attempt.get("observation_id"):
         raise ValueError("INPUTS CHANGED: publish check changed during send")
+    latest = _latest_release(records.releases)
+    if latest is not None and latest.get("state") != "withdrawn":
+        _require_release_publish(latest, publish)
     _require_article_publish(publish)
     return publish
 
@@ -572,7 +582,7 @@ def _require_publish_age(observation: Mapping[str, object], when: datetime) -> N
     if observed is None or not 0 <= (when - observed).total_seconds() <= 7200:
         raise ValueError(
             "SEND NOT READY: matching publish must be 0 to 120 minutes old; "
-            "ask the agent for a fresh publish check, then run send again"
+            "record a fresh publish check of the published page, then run send again"
         )
 
 
@@ -589,7 +599,7 @@ def _send_time(
     if observed is None and not force:
         raise ValueError(
             "SEND NOT READY: matching publish must be 0 to 120 minutes old; "
-            "ask the agent for a fresh publish check, then run send again"
+            "record a fresh publish check of the published page, then run send again"
         )
     if observed is not None and recorded < observed and not force:
         _require_publish_age(observation, recorded)
@@ -974,6 +984,7 @@ def send_command(
     if pin_epoch < 1:
         raise ValueError("SEND NOT READY: release binding pin_epoch is invalid")
     publish = _matching_publish(_latest_publish(loaded.receipts, pin_epoch))
+    _require_release_publish(latest, publish)
     _require_article_publish(publish)
     _require_publish_age(publish, now())
     if (
@@ -1030,6 +1041,7 @@ def send_command(
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
         _matching_publish(current_publish)
+        _require_release_publish(current_latest, current_publish)
         if current_publish.get("read_id") != publish.get("read_id"):
             raise ValueError("INPUTS CHANGED: rerun send")
         _require_article_publish(current_publish)
@@ -1305,6 +1317,8 @@ def _verify_send_attempt_inputs(
             raise ValueError("INPUTS CHANGED: publish check changed during send")
         if _sharepoint_send_attempt(attempt) and publish is not None:
             _matching_publish(publish)
+            if latest.get("state") != "withdrawn":
+                _require_release_publish(latest, publish)
             _require_article_publish(publish)
     distribution = attempt.get("distribution")
     if not isinstance(distribution, str):

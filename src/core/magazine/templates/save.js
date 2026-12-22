@@ -470,10 +470,15 @@ const titleAreaFields = item => {
       throw new Error("SharePoint layout differs from the pinned layout.");
     }
     if (INTENT.field_hashes) {
-      const titleArea = titleAreaFields(item);
+      const titleArea = titleAreaFields({
+        ...item,
+        ...(state.sitePage.LayoutWebpartsContent == null ? {} : {
+          LayoutWebpartsContent: state.sitePage.LayoutWebpartsContent
+        })
+      });
       const liveHashes = await fieldHashes(item, {
         title: state.sitePage.Title ?? titleArea.title,
-        topic: Object.hasOwn(state.sitePage, "TopicHeader") ? state.sitePage.TopicHeader ?? "" : titleArea.topic,
+        topic: titleArea.topic,
       }, state.sitePage);
       if (
         Object.entries(INTENT.field_hashes).some(

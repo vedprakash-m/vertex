@@ -2351,6 +2351,7 @@ def _write_release(
     *,
     pin_epoch: int = 1,
     arev: int = 1,
+    binding: dict[str, object] | None = None,
 ) -> Path:
     archive = (
         issue_root.parent.parent.parent.parent
@@ -2367,6 +2368,7 @@ def _write_release(
         "binding": {
             "pin_epoch": pin_epoch,
             "audience_id": "readers",
+            **(binding or {}),
         },
         "files": {
             "preview.html": hashlib.sha256(preview).hexdigest(),
@@ -2386,6 +2388,62 @@ def _write_release(
         encoding="utf-8",
     )
     return archive
+
+
+@pytest.mark.parametrize("mismatch", ("none", "draft", "render", "archive"))
+def test_send_command_requires_publish_bound_to_active_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mismatch: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root, binding={
+        "draft_observation_id": "draft-7.1", "render_digest": "b" * 64,
+    })
+    archive_digest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))["archive_digest"]
+    publish = _observation("publish", read_id="read-publish", observed_at="2026-12-12T11:00:00Z",
+                           draft_observation_id="draft-7.1", render_digest="b" * 64,
+                           archive_digest=archive_digest)
+    if mismatch == "draft":
+        publish["draft_observation_id"] = "draft-7.2"
+    elif mismatch == "render":
+        publish["render_digest"] = "c" * 64
+    elif mismatch == "archive":
+        publish["archive_digest"] = "c" * 64
+    _write_jsonl(issue_root / "receipts.jsonl", [_observation("pin"), _observation("check"), publish])
+    monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_: SimpleNamespace(
+        audiences=(SimpleNamespace(id="readers", description="Readers",
+                                   distribution_list="readers@example.test"),),
+    ))
+    answers = iter(("1", "yes", "none", "yes", "sent"))
+    if mismatch != "none":
+        with pytest.raises(ValueError, match="publish.*release|release.*publish"):
+            magazine_lifecycle.send_command("acme", "wins", 1, programs_root=programs_root,
+                                            is_tty=lambda: True, prompt=lambda _: next(answers),
+                                            now=lambda: NOW)
+    else:
+        result = magazine_lifecycle.send_command("acme", "wins", 1, programs_root=programs_root,
+                                                  is_tty=lambda: True, prompt=lambda _: next(answers),
+                                                  now=lambda: NOW)
+        assert result["status"] == "sent"
+
+
+def test_newer_verified_draft_requires_release_approval_in_status() -> None:
+    receipts = (
+        _observation("pin"),
+        _draft(intent_id="draft-7.1", version="7.1"),
+        _draft(intent_id="draft-7.2", version="7.2", observed_at="2026-12-12T10:10:00Z"),
+        {"schema_version": "3.0", "record_type": "qa", "pin_epoch": 1},
+    )
+    release = _release(binding={"pin_epoch": 1, "draft_observation_id": "draft-7.1"},
+                       publisher_approval={"asserted_at": "2026-12-12T10:06:00Z"})
+    derived = evaluate(replace(_replied_records(), receipts=receipts, releases=(release,)), (_item(),), _config(), NOW)
+    assert derived.position["release"] == "draft_verified"
+    assert derived.next is not None
+    assert derived.next.argv[-2:] == ("--stage", "release")
+    older = _draft(intent_id="draft-older", version="7.0", observed_at="2026-12-12T10:04:00Z")
+    earlier = evaluate(replace(_replied_records(), receipts=receipts[:2] + (older, receipts[-1]),
+                               releases=(release,)), (_item(),), _config(), NOW)
+    assert earlier.position["release"] == "released"
 
 
 def test_send_handler_resolves_pending_attempt_before_fresh_checks(
@@ -3682,7 +3740,7 @@ def test_send_time_refuses_invalid_observation_or_missing_start(
             attempt, observation, lambda _question: pytest.fail("must not prompt"), NOW,
         )
     if "0 to 120 minutes old" in message:
-        assert "ask the agent for a fresh publish check, then run send again" in str(error.value)
+        assert "record a fresh publish check of the published page, then run send again" in str(error.value)
 
 
 def test_forced_send_time_prompts_before_refusing_missing_start_or_publish() -> None:

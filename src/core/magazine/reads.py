@@ -25,6 +25,7 @@ from src.core.magazine.records import (
     append_save_observation,
     load_issue,
     load_issue_records,
+    release_draft,
 )
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -257,7 +258,15 @@ def resolve_read_plan(
                     ),
                 )
             if request.purpose in {"check", "publish"}:
-                draft_version = _latest_draft_version(loaded.receipts)
+                release, draft, _ = release_draft(loaded.releases, loaded.receipts)
+                binding = release.get("binding") if release is not None else None
+                draft_version = (
+                    str(binding["page_version"])
+                    if isinstance(binding, Mapping) and isinstance(binding.get("page_version"), str)
+                    else draft.get("version") if draft is not None else _latest_draft_version(loaded.receipts)
+                )
+                if release is not None and isinstance(binding, Mapping) and binding.get("draft_observation_id"):
+                    target["draft_observation_id"] = binding["draft_observation_id"]
                 if draft_version is not None:
                     target["expected_version"] = (
                         _next_major_version(draft_version)
@@ -625,6 +634,7 @@ def _page_read_record(
     summary: ReadSummary,
     base: Mapping[str, object],
     receipts: tuple[Mapping[str, object], ...],
+    release: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     page = summary.fields.get("page")
     hashes = summary.fields.get("hashes")
@@ -661,7 +671,22 @@ def _page_read_record(
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
             reasons.append("expected page version is not current")
-        reference = _latest_reference_hashes(receipts)
+        binding = release.get("binding") if release is not None else None
+        exact = None
+        newer = False
+        if isinstance(binding, Mapping) and binding.get("draft_observation_id"):
+            _, exact, newer = release_draft((release,), receipts)
+            if plan.target.get("draft_observation_id") != binding["draft_observation_id"]:
+                record["result"] = "mismatch"
+                reasons = cast(list[object], record["reasons"])
+                reasons.append("release draft changed since the read plan")
+        reference = (
+            dict(exact["field_hashes"])
+            if exact is not None and exact.get("outcome", exact.get("result")) == "match"
+            and isinstance(exact.get("field_hashes"), Mapping)
+            else None if isinstance(binding, Mapping) and binding.get("draft_observation_id")
+            else _latest_reference_hashes(receipts)
+        )
         if reference is None:
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
@@ -670,6 +695,10 @@ def _page_read_record(
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
             reasons.append("field hashes changed")
+        if newer:
+            record["result"] = "mismatch"
+            reasons = cast(list[object], record["reasons"])
+            reasons.append("draft changed after approval; a new release approval is required")
     if summary.purpose == "publish":
         version = summary.fields.get("version")
         if not _is_published_major_version(version):
@@ -717,6 +746,14 @@ def _load_issue_receipts(
             issue,
         ).receipts
     return load_issue_records(receipts_path, issue=issue, kind="receipt")
+
+
+def _active_release(edition_root: Path, plan: ReadPlan, issue: int) -> Mapping[str, object] | None:
+    if edition_root.name != plan.edition_id or edition_root.parent.name != "editions":
+        return None
+    releases = load_issue(edition_root.parents[2], plan.edition_id, issue).releases
+    release = release_draft(releases, ())[0]
+    return release if release is not None and release.get("state") != "withdrawn" else None
 
 
 def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
@@ -1180,12 +1217,15 @@ def record_read_summary(
             raise ValueError("Publish read requires a confirmed release binding")
         render_digest = publish_binding.get("render_digest")
         archive_digest = publish_binding.get("archive_digest")
+        draft_observation_id = publish_binding.get("draft_observation_id")
         if not all(
             isinstance(value, str)
             and re.fullmatch(r"[0-9a-f]{64}", value) is not None
             for value in (render_digest, archive_digest)
         ):
             raise ValueError("Publish read release binding is invalid")
+        if not isinstance(draft_observation_id, str) or not draft_observation_id:
+            raise ValueError("Publish read release binding is missing its draft observation")
         release_page = publish_binding.get("page")
         summary_page = summary.fields.get("page")
         if (
@@ -1212,6 +1252,7 @@ def record_read_summary(
         now_payload.update(
             render_digest=render_digest,
             archive_digest=archive_digest,
+            draft_observation_id=draft_observation_id,
         )
     if summary.purpose == "metrics":
         receipts = _load_issue_receipts(edition_root, plan, issue)
@@ -1222,7 +1263,7 @@ def record_read_summary(
         records_path = issue_root / "receipts.jsonl"
         receipts = _load_issue_receipts(edition_root, plan, issue)
         records = (
-            _page_read_record(plan, summary, now_payload, receipts),
+            _page_read_record(plan, summary, now_payload, receipts, _active_release(edition_root, plan, issue)),
         )
     issue_root.mkdir(parents=True, exist_ok=True)
     for record in records:
