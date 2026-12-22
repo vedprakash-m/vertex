@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-22
+
+| PDF dependency security floor | Raise pypdf to 7.2.0 or newer and lock the latest compatible 7.x release to address CVE-2026-150312; keep the PDF consumers and their text extraction covered. |
+
+Modified files: `pyproject.toml`, `uv.lock`, `src/m365/rev/local_file_hydrator.py`, `tests/unit/test_local_file_enumerator_hydrator.py`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_newsletter_extractor.py`, `tests/unit/test_local_file_enumerator_hydrator.py`, `tests/contracts/test_pip_audit_contract.py`.
+
 ## 2026-12-12
 
 | v35 refix newsletter canonical contracts | Ratify and implement one release command, bounded agent reads, confirmed SharePoint identity, excerpt-bound Owner reply approval, one derived lifecycle, explicit save reconciliation and no legacy-record migration in the canonical specs and ADR-0026. Removed-command behavior, command reachability, read summaries, approvals, lifecycle derivation and recovery are covered by integration contracts. No D1, D2, D3, D4, D5, D6 or Q live item has passed; those items remain `TODO-VERIFY`, and no live SharePoint, intake, publish, distribution-list or send qualification is claimed. |

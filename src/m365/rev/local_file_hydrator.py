@@ -13,7 +13,7 @@ into ``HydratedContent`` objects for the REV extraction pipeline.
 * Embedded objects (OLE, images) are silently skipped by python-docx.
 
 **PDF (.pdf) extraction:**
-* Uses ``pypdf>=5.7.0`` (already in core dependencies).
+* Uses ``pypdf>=7.2.0`` (already in core dependencies).
 * ``pdf_no_text``: if all pages yield empty text, returns ``Unsupported`` with
   ``reason=pdf_no_text`` so the pipeline can quarantine the file (scanned
   image PDFs with no embedded text layer).
@@ -281,7 +281,7 @@ class LocalFileHydrator:
         if not _PYPDF_AVAILABLE:
             return Unsupported(
                 entity_type=EntityType.DRIVE_ITEM.value,
-                reason="pypdf_not_installed: pip install 'pypdf>=5.7'",
+                reason="pypdf_not_installed: pip install 'pypdf>=7.2.0'",
             )
 
         try:
