@@ -709,6 +709,7 @@ and nested configuration key-order changes retain eligible cache reuse.
 This surface is configuration-driven and separate from the Outlook email archetypes. The POC page is the visual baseline; later editions reproduce its section order and field purpose while keeping all reader-visible strings in `edition.yaml`, item YAML and issue plan data. The current card layout has no alternate profile switch.
 
 **Page composition:**
+- The page must already use `Article` layout before the save script runs; the script refuses before checkout or any write and never changes the layout. Copy a previous `Article` page when creating a new one. Verify `Article` after save, at check, at publish and at send.
 - Retain one SharePoint title web part with the configured title, topic, banner URL and banner alt text. The banner's four GUIDs must identify the same image file. The page banner and topic fields remain empty; SharePoint supplies the automatic page description.
 - The current card layout has no scope bar, Foundations row or evidence footer. The optional scope bar remains historical, not part of this layout.
 - Render configured sections in order, each with its declared emphasis and primitive.
