@@ -501,7 +501,14 @@ def _latest_publish(
         and raw.get("kind") == "publish"
         and raw.get("pin_epoch") == pin_epoch
     ]
-    return rows[-1] if rows else None
+    return max(
+        enumerate(rows),
+        key=lambda item: (
+            _timestamp(item[1].get("observed_at")) or datetime.min.replace(tzinfo=UTC),
+            item[0],
+        ),
+        default=(0, None),
+    )[1]
 
 
 def _matching_publish(
@@ -512,34 +519,36 @@ def _matching_publish(
     return observation
 
 
-def _attempt_publish(
+def _latest_attempt_publish(
     attempt: Mapping[str, object],
     records: lifecycle_records.LoadedIssueRecords,
-) -> Mapping[str, object]:
+) -> Mapping[str, object] | None:
     latest = _latest_release(records.releases)
     binding = latest.get("binding") if latest is not None else None
     epoch = _positive_int(binding.get("pin_epoch")) if isinstance(binding, Mapping) else 0
     observation_id = attempt.get("observation_id")
     if epoch:
-        publish = _matching_publish(_latest_publish(records.receipts, epoch))
-        if publish.get("read_id") != observation_id:
-            raise ValueError("INPUTS CHANGED: publish check changed during send")
-    else:
-        bound = next(
-            (
-                row for row in reversed(records.receipts)
-                if isinstance(row, Mapping)
-                and row.get("kind") == "publish"
-                and row.get("read_id") == observation_id
-            ),
-            None,
-        )
-        epoch = _positive_int(bound.get("pin_epoch")) if bound is not None else 0
-        publish = _matching_publish(
-            _latest_publish(records.receipts, epoch) if epoch else bound
-        )
-        if publish.get("read_id") != observation_id:
-            raise ValueError("INPUTS CHANGED: publish check changed during send")
+        return _latest_publish(records.receipts, epoch)
+    bound = next(
+        (
+            row for row in reversed(records.receipts)
+            if isinstance(row, Mapping)
+            and row.get("kind") == "publish"
+            and row.get("read_id") == observation_id
+        ),
+        None,
+    )
+    epoch = _positive_int(bound.get("pin_epoch")) if bound is not None else 0
+    return _latest_publish(records.receipts, epoch) if epoch else bound
+
+
+def _attempt_publish(
+    attempt: Mapping[str, object],
+    records: lifecycle_records.LoadedIssueRecords,
+) -> Mapping[str, object]:
+    publish = _matching_publish(_latest_attempt_publish(attempt, records))
+    if publish.get("read_id") != attempt.get("observation_id"):
+        raise ValueError("INPUTS CHANGED: publish check changed during send")
     _require_article_publish(publish)
     return publish
 
@@ -569,6 +578,7 @@ def _send_time(
     observation: Mapping[str, object],
     prompt: Callable[[str], str],
     recorded: datetime,
+    current: Callable[[], datetime] | None = None,
 ) -> datetime:
     observed = _timestamp(observation.get("observed_at"))
     if observed is None:
@@ -581,11 +591,35 @@ def _send_time(
     if started is None:
         raise ValueError("SEND NOT READY: actual send time cannot be verified without the attempt start")
     actual = _timestamp(prompt("Actual send time (ISO-8601 with UTC offset)"))
-    if actual is None or actual < started or actual > recorded:
+    if actual is None or actual < started or actual > (current() if current is not None else recorded):
         raise ValueError("SEND NOT READY: actual send time must be between the attempt start and now")
     if not 0 <= (actual - observed).total_seconds() <= 7200:
         raise ValueError("SEND NOT READY: actual send time must be within 120 minutes of publish")
     return actual
+
+
+def _validate_send_time(
+    attempt: Mapping[str, object],
+    observation: Mapping[str, object],
+    sent_at: datetime,
+    recorded: datetime,
+    explicit: bool,
+) -> None:
+    observed = _timestamp(observation.get("observed_at"))
+    if observed is None or not 0 <= (sent_at - observed).total_seconds() <= 7200:
+        raise ValueError("SEND NOT READY: actual send time must be within 120 minutes of publish")
+    if explicit:
+        started = _timestamp(attempt.get("started_at"))
+        if started is None or not started <= sent_at <= recorded:
+            raise ValueError("SEND NOT READY: actual send time must be between the attempt start and now")
+
+
+def _publish_unchanged(
+    before: Mapping[str, object] | None,
+    after: Mapping[str, object],
+) -> None:
+    if before != after:
+        raise ValueError("INPUTS CHANGED: publish observation changed while waiting; rerun send")
 
 
 def _operator(action: str) -> dict[str, object]:
@@ -787,6 +821,10 @@ def send_command(
     )
     pending = _pending_send(loaded.receipts)
     if pending is not None:
+        baseline = (
+            _latest_attempt_publish(pending, loaded)
+            if _sharepoint_send_attempt(pending) else None
+        )
         outcome = str(
             prompt("Resolve interrupted send: sent or failed")
         ).strip()
@@ -794,6 +832,17 @@ def send_command(
             raise ValueError(
                 "SEND NOT READY: outcome must be sent or failed"
             )
+        outcome_time = now()
+        sent_at = outcome_time if outcome == "sent" else None
+        explicit = False
+        if outcome == "sent" and _sharepoint_send_attempt(pending):
+            current = lifecycle_records.load_issue(program_root, edition, issue)
+            publish = _attempt_publish(pending, current)
+            _publish_unchanged(baseline, publish)
+            observed = _timestamp(publish.get("observed_at"))
+            if observed is not None:
+                explicit = (outcome_time - observed).total_seconds() > 7200
+            sent_at = _send_time(pending, publish, prompt, outcome_time, now)
         lease = acquire_lease(
             program, f"magazine-send-resolve-{uuid4()}",
             programs_root=programs_root,
@@ -804,18 +853,20 @@ def send_command(
             if (
                 current_pending is None
                 or current_pending.get("attempt_id") != pending.get("attempt_id")
+                or (outcome == "sent" and current_pending != pending)
             ):
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
                 )
             recorded = now()
-            sent_at = recorded if outcome == "sent" else None
             if outcome == "sent" and _sharepoint_send_attempt(current_pending):
                 publish = _attempt_publish(current_pending, current)
+                _publish_unchanged(baseline, publish)
                 _verify_send_attempt_inputs(
                     current_pending, current, load_edition(program_root, edition)
                 )
-                sent_at = _send_time(current_pending, publish, prompt, recorded)
+                assert sent_at is not None
+                _validate_send_time(current_pending, publish, sent_at, recorded, explicit)
             elif outcome == "sent":
                 current_draft = _recorded_send_draft(
                     current_pending, issue_root=receipts_path.parent,
@@ -907,12 +958,7 @@ def send_command(
         program, f"magazine-send-pending-{uuid4()}",
         programs_root=programs_root,
     )
-    lease_heartbeat: LeaseRenewalHeartbeat | None = None
     try:
-        lease_heartbeat = LeaseRenewalHeartbeat(
-            lease, programs_root=programs_root
-        )
-        lease_heartbeat.start()
         current_records = lifecycle_records.load_issue(
             program_root, edition, issue
         )
@@ -946,23 +992,33 @@ def send_command(
                 "SEND NOT READY: archive revision is missing or corrupt"
             )
         page_url = _published_page_url(current_publish, current_records, config)
-        typer.echo(render_card(_send_action_card(page_url, audience.distribution_list)))
-        _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-        _require_exact(
-            prompt,
-            f"Page access matches audience {audience.id} "
-            f"({audience.description})? Type yes",
-            "yes",
-        )
-        cc = str(prompt("Cc recipients (type none if empty)")).strip()
-        if cc == "none":
-            cc = ""
-        _require_exact(
-            prompt,
-            f"To is exactly {audience.distribution_list}, Cc is "
-            f"{cc or 'empty'} and Bcc is empty? Type yes",
-            "yes",
-        )
+    finally:
+        release_lease(lease, programs_root=programs_root, require_unchanged=True)
+    typer.echo(render_card(_send_action_card(page_url, audience.distribution_list)))
+    _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
+    _require_exact(
+        prompt,
+        f"Page access matches audience {audience.id} "
+        f"({audience.description})? Type yes",
+        "yes",
+    )
+    cc = str(prompt("Cc recipients (type none if empty)")).strip()
+    if cc == "none":
+        cc = ""
+    _require_exact(
+        prompt,
+        f"To is exactly {audience.distribution_list}, Cc is "
+        f"{cc or 'empty'} and Bcc is empty? Type yes",
+        "yes",
+    )
+    lease = acquire_lease(
+        program, f"magazine-send-pending-{uuid4()}",
+        programs_root=programs_root,
+    )
+    lease_heartbeat: LeaseRenewalHeartbeat | None = None
+    try:
+        lease_heartbeat = LeaseRenewalHeartbeat(lease, programs_root=programs_root)
+        lease_heartbeat.start()
         lease_heartbeat.renew_now()
         current_records = lifecycle_records.load_issue(
             program_root, edition, issue
@@ -984,6 +1040,7 @@ def send_command(
         _matching_publish(current_publish)
         if current_publish.get("read_id") != publish.get("read_id"):
             raise ValueError("INPUTS CHANGED: rerun send")
+        _publish_unchanged(publish, current_publish)
         _require_article_publish(current_publish)
         _require_publish_age(current_publish, now())
         current_audience = next(
@@ -1047,6 +1104,17 @@ def send_command(
     outcome = str(prompt("Send outcome: sent or failed")).strip()
     if outcome not in {"sent", "failed"}:
         raise ValueError("SEND NOT READY: outcome must be sent or failed")
+    outcome_time = now()
+    sent_at = outcome_time if outcome == "sent" else None
+    explicit = False
+    if outcome == "sent":
+        current = lifecycle_records.load_issue(program_root, edition, issue)
+        current_publish = _attempt_publish(attempt, current)
+        _publish_unchanged(publish, current_publish)
+        observed = _timestamp(current_publish.get("observed_at"))
+        if observed is not None:
+            explicit = (outcome_time - observed).total_seconds() > 7200
+        sent_at = _send_time(attempt, current_publish, prompt, outcome_time, now)
     lease = acquire_lease(
         program, f"magazine-send-outcome-{uuid4()}",
         programs_root=programs_root,
@@ -1060,13 +1128,14 @@ def send_command(
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
         recorded = now()
-        sent_at = recorded if outcome == "sent" else None
         if outcome == "sent":
-            publish = _attempt_publish(attempt, current)
+            current_publish = _attempt_publish(attempt, current)
+            _publish_unchanged(publish, current_publish)
             _verify_send_attempt_inputs(
                 attempt, current, load_edition(program_root, edition)
             )
-            sent_at = _send_time(attempt, publish, prompt, recorded)
+            assert sent_at is not None
+            _validate_send_time(attempt, current_publish, sent_at, recorded, explicit)
             _prepare_sent_intake_status(
                 program_root,
                 edition,

@@ -327,11 +327,8 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
     }
     sharepoint_payload = {
         "Title": payload["title"],
-        "BannerImageUrl": payload["banner"]["url"],  # type: ignore[index]
-        "TopicHeader": "Synthetic topic",
-        "CanvasContent1": '[{"controlType":4},{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
-        "LayoutWebpartsContent": payload["layout"],
-        "Description": payload["description"],
+        "CanvasContent1": '[{"controlType":4}]',
+        "LayoutWebpartsContent": "[]",
     }
     intent = replace(
         _intent(),
@@ -360,11 +357,8 @@ def test_save_script_binds_intent_and_uses_sharepoint_body_shape(
     ).decode("utf-8")
 
     assert "const INTENT = " in source
-    assert '"Title":"Synthetic title"' in source
-    assert '"TopicHeader":"Synthetic topic"' in source
-    assert '"BannerImageUrl":"/banner.png"' in source
-    assert '"CanvasContent1":' in source
-    assert '"Description":"Synthetic description"' in source
+    projected = source.split("const PAYLOAD = ", 1)[1].split(";\n", 1)[0]
+    assert json.loads(projected) == sharepoint_payload
     assert "$expand=CheckoutUser" in source
     assert "CheckoutUser/Id,CheckoutUser/Title" in source
     assert "/driveItem/analytics/allTime" not in source
@@ -419,14 +413,21 @@ def test_save_script_rejects_each_stale_binding() -> None:
 def test_sharepoint_payload_rejects_missing_canvas_and_preserves_api_shape() -> None:
     api_payload = {
         "Title": "Title",
-        "CanvasContent1": "[]",
-        "LayoutWebpartsContent": "",
+        "CanvasContent1": '[{"controlType":0,"htmlAttributes":["approved"]}]',
+        "LayoutWebpartsContent": "[]",
         "BannerImageUrl": "/banner.png",
+        "TopicHeader": "discarded",
+        "Description": "discarded",
     }
     assert magazine_bundle._sharepoint_payload(api_payload) == {
-        **api_payload, "TopicHeader": "", "Description": "",
-        "CanvasContent1": '[{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
+        "Title": "Title",
+        "CanvasContent1": '[{"controlType":0,"htmlAttributes":["approved"]}]',
+        "LayoutWebpartsContent": "[]",
     }
+    assert magazine_bundle._sharepoint_payload({
+        "title": "Title", "canvas": [], "layout": "legacy layout",
+        "banner": {"url": "/banner.png"}, "topic": "discarded", "description": "discarded",
+    }) == {"Title": "Title", "CanvasContent1": "[]", "LayoutWebpartsContent": "[]"}
     with pytest.raises(ValueError, match="canvas"):
         magazine_bundle._sharepoint_payload({"title": "Title"})
 
