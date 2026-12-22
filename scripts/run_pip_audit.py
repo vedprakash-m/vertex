@@ -4,8 +4,9 @@
 Wraps `pip-audit` with the same defaults the CI workflow uses so a developer
 can run the audit locally and get the same exit code and output. This is a
 thin shim: it does NOT swallow errors or rewrite findings. The explicitly
-approved Pillow exception is printed on stderr and passed to pip-audit only
-while active; all other advisories remain failures.
+approved Pillow exception is read from governance/audit-exceptions.json,
+printed on stderr, and passed to pip-audit only while active and valid.
+An absent or invalid policy passes no ignore; all other advisories remain failures.
 
 Exit codes mirror pip-audit's own:
 - 0: no vulnerabilities found
@@ -29,39 +30,82 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from importlib import metadata
 from pathlib import Path
 
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 # Make `src/` importable so this script can be run from the repo root.
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
+_AUDIT_EXCEPTIONS_PATH = _REPO_ROOT / "governance" / "audit-exceptions.json"
 
 
 @dataclass(frozen=True, slots=True)
 class _AuditException:
     id: str
+    alias: str
     package: str
     last_affected_version: str
     expiry: date
     reason: str
+    approval: str
 
 
-_PILLOW_EXCEPTION = _AuditException(
-    id="CVE-2026-137940",
-    package="pillow",
-    last_affected_version="13.0.0",
-    expiry=date(2027, 1, 5),
-    reason="no fixed release exists; Pillow is present only through matplotlib; Vertex does not import Pillow directly or use ImageMath.",
-)
+def _unique_policy_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"invalid duplicate key: {key}")
+        result[key] = value
+    return result
+
+
+def _load_pillow_exception() -> _AuditException:
+    try:
+        data = json.loads(_AUDIT_EXCEPTIONS_PATH.read_text(encoding="utf-8"), object_pairs_hook=_unique_policy_keys)
+    except FileNotFoundError as exc:
+        raise ValueError("missing policy file") from exc
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid policy file") from exc
+    if not isinstance(data, dict) or set(data) != {"schema_version", "exceptions"}:
+        raise ValueError("invalid policy structure")
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+        raise ValueError("invalid policy schema version")
+    if not isinstance(data["exceptions"], list) or len(data["exceptions"]) != 1:
+        raise ValueError("policy must contain exactly one exception")
+    record = data["exceptions"][0]
+    fields = {"id", "alias", "package", "last_affected_version", "expires", "reason", "approval"}
+    if not isinstance(record, dict) or set(record) != fields:
+        raise ValueError("invalid exception fields")
+    if any(not isinstance(record[field], str) or not record[field].strip() for field in fields):
+        raise ValueError("invalid exception field value")
+    if record["id"] != "CVE-2026-137940" or record["package"] != "pillow" or record["alias"] != "GHSA-rr9w-vmjp-9cg9":
+        raise ValueError("unsupported exception ID, package or alias")
+    try:
+        expiry = date.fromisoformat(record["expires"])
+        if expiry.isoformat() != record["expires"]:
+            raise ValueError("invalid expiry format")
+        Version(record["last_affected_version"])
+    except (ValueError, InvalidVersion) as exc:
+        raise ValueError("invalid expiry or last affected version") from exc
+    return _AuditException(
+        id=record["id"], alias=record["alias"], package=record["package"],
+        last_affected_version=record["last_affected_version"], expiry=expiry,
+        reason=record["reason"], approval=record["approval"],
+    )
 
 
 def _pillow_exception_id() -> str | None:
-    exception = _PILLOW_EXCEPTION
+    try:
+        exception = _load_pillow_exception()
+    except ValueError as exc:
+        print(f"Audit exception policy: {exc}; no ignore passed", file=sys.stderr)
+        return None
     today = datetime.now(timezone.utc).date()  # noqa: UP017 - Python 3.11 UTC convention
     try:
         installed = metadata.version(exception.package)

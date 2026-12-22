@@ -11,6 +11,7 @@ If any of these checks fail, the PR cannot land.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import subprocess
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ REQUIREMENTS = REPO_ROOT / "requirements.txt"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RUN_PIP_AUDIT = REPO_ROOT / "scripts" / "run_pip_audit.py"
+AUDIT_EXCEPTIONS = REPO_ROOT / "governance" / "audit-exceptions.json"
 
 
 def _read(path: Path) -> str:
@@ -176,6 +178,91 @@ def test_other_audit_findings_still_fail(monkeypatch: pytest.MonkeyPatch) -> Non
     assert run_pip_audit.main(("--strict",)) == 1
     assert commands[0].count("--ignore-vuln") == 1
     assert commands[0][commands[0].index("--ignore-vuln") + 1] == "CVE-2026-137940"
+
+
+@pytest.mark.parametrize(("case", "message"), [
+    ("missing", "missing"),
+    ("malformed", "invalid"),
+    ("second", "exactly one"),
+    ("different_id", "unsupported"),
+    ("different_package", "unsupported"),
+    ("different_alias", "unsupported"),
+    ("invalid_expiry", "invalid"),
+    ("invalid_version", "invalid"),
+    ("missing_approval", "invalid"),
+    ("extra_field", "invalid"),
+    ("duplicate_key", "invalid"),
+    ("invalid_structure", "invalid"),
+    ("invalid_schema", "invalid"),
+    ("invalid_field_type", "invalid"),
+    ("compact_expiry", "invalid"),
+])
+def test_invalid_exception_policy_fails_closed(
+    case: str, message: str, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], tmp_path: Path,
+) -> None:
+    policy = json.loads(AUDIT_EXCEPTIONS.read_text(encoding="utf-8"))
+    record = policy["exceptions"][0]
+    if case == "malformed":
+        content = "{invalid"
+    elif case == "second":
+        policy["exceptions"].append(dict(record))
+        content = json.dumps(policy)
+    elif case == "different_id":
+        record["id"] = "CVE-0000-0000"
+        content = json.dumps(policy)
+    elif case == "different_package":
+        record["package"] = "other"
+        content = json.dumps(policy)
+    elif case == "different_alias":
+        record["alias"] = "GHSA-xxxx-xxxx-xxxx"
+        content = json.dumps(policy)
+    elif case == "invalid_expiry":
+        record["expires"] = "not-a-date"
+        content = json.dumps(policy)
+    elif case == "invalid_version":
+        record["last_affected_version"] = "not-a-version"
+        content = json.dumps(policy)
+    elif case == "missing_approval":
+        del record["approval"]
+        content = json.dumps(policy)
+    elif case == "extra_field":
+        record["extra"] = True
+        content = json.dumps(policy)
+    elif case == "duplicate_key":
+        content = json.dumps(policy).replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1')
+    elif case == "invalid_structure":
+        content = json.dumps({"schema_version": 1})
+    elif case == "invalid_schema":
+        policy["schema_version"] = True
+        content = json.dumps(policy)
+    elif case == "invalid_field_type":
+        record["reason"] = 1
+        content = json.dumps(policy)
+    elif case == "compact_expiry":
+        record["expires"] = "20270105"
+        content = json.dumps(policy)
+    else:
+        content = None
+    policy_path = tmp_path / "audit-exceptions.json"
+    if content is not None:
+        policy_path.write_text(content, encoding="utf-8")
+    commands: list[list[str]] = []
+
+    def run(command: list[str], *, check: bool) -> SimpleNamespace:
+        assert check is False
+        commands.append(command)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(run_pip_audit, "_AUDIT_EXCEPTIONS_PATH", policy_path, raising=False)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert run_pip_audit.main(("--strict",)) == 1
+    assert len(commands) == 1
+    assert "--ignore-vuln" not in commands[0]
+    stderr = capsys.readouterr().err
+    assert "audit exception" in stderr.lower()
+    assert message in stderr.lower()
+    assert "no ignore passed" in stderr.lower()
 
 
 def test_osv_cve_and_ghsa_alias_match_the_same_ignore() -> None:

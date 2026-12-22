@@ -12,6 +12,7 @@ git-ignored) — a CI drift test in WS-9 fails on violation.
 - `threat-model.md` — Application threat model (WS-24).
 - `model-cards.md` — AI model cards + lifecycle rules (WS-24).
 - `data-classification.yaml` — Data classification × retention matrix (WS-15).
+- `audit-exceptions.json` — The single reviewed dependency-audit exception; missing or invalid policy passes no ignore.
 
 ## Conventions
 
