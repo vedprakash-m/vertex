@@ -77,7 +77,7 @@ def _js(source: str, *args: str) -> str:
 def test_payload_is_exactly_three_fields_and_retains_canvas_settings() -> None:
     controls = _encoded(_controls())
     payload = _sharepoint_payload({
-        "title": "Title", "banner": {"url": SITE + "/banner.png", 
+        "title": "Title", "banner": {"url": SITE + "/banner.png",
             "site_id": GUIDS["siteId"], "web_id": GUIDS["webId"],
             "list_id": GUIDS["listId"], "unique_id": GUIDS["uniqueId"]
         }, "topic": "legacy", "description": "legacy", "canvas": controls, "layout": "legacy",
