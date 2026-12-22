@@ -5068,7 +5068,7 @@ The Typer group requires explicit `--program` and `--edition` on every command. 
 | `vertex magazine approve --issue N --abandon-save --reason TEXT` | Reconcile and close an uncertain open save explicitly. |
 | `vertex magazine intake import\|vet` | Import read/status results or propose and human-decide intake rows. |
 | `vertex magazine status --issue N\|--intake [--json]` | Derive the current lifecycle and exact next actor/action. |
-| `vertex magazine send --issue N` | Refuse unless the matching publish observation is 0 to 120 minutes old and has `page_layout_type: Article`; print the published URL and Share > Send as email, confirm To/Cc, and record the human's `sent` or `failed`. Issue sends create no EML. |
+| `vertex magazine send --issue N` | Select the latest publish observation for the pin epoch and require a match, `page_layout_type: Article`, and an age of 0 to 120 minutes at send; print the published URL and Share > Send as email, confirm To/Cc, and record the human's `sent` or `failed`. If `sent` is recorded after the window, ask for the actual send time: it must be from attempt start through now and within 120 minutes of publish; record it as `sent_at` with later `resolved_at`. `failed` always closes the identified pending attempt without publish evidence. Issue sends create no EML. |
 | `vertex magazine withdraw --issue N --arev K --reason TEXT` | Replace a release with a privacy tombstone. |
 | `vertex magazine feedback record` | Append one validated, idempotent feedback row to the selected edition's `feedback.md`. |
 | `vertex magazine feedback list` | Render all valid feedback rows in retained order. |

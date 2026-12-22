@@ -500,9 +500,48 @@ def _latest_publish(
         and raw.get("record_type") == "observation"
         and raw.get("kind") == "publish"
         and raw.get("pin_epoch") == pin_epoch
-        and raw.get("result") == "match"
     ]
     return rows[-1] if rows else None
+
+
+def _matching_publish(
+    observation: Mapping[str, object] | None,
+) -> Mapping[str, object]:
+    if observation is None or observation.get("result") != "match":
+        raise ValueError("SEND NOT READY: matching publish read is required")
+    return observation
+
+
+def _attempt_publish(
+    attempt: Mapping[str, object],
+    records: lifecycle_records.LoadedIssueRecords,
+) -> Mapping[str, object]:
+    latest = _latest_release(records.releases)
+    binding = latest.get("binding") if latest is not None else None
+    epoch = _positive_int(binding.get("pin_epoch")) if isinstance(binding, Mapping) else 0
+    observation_id = attempt.get("observation_id")
+    if epoch:
+        publish = _matching_publish(_latest_publish(records.receipts, epoch))
+        if publish.get("read_id") != observation_id:
+            raise ValueError("INPUTS CHANGED: publish check changed during send")
+    else:
+        bound = next(
+            (
+                row for row in reversed(records.receipts)
+                if isinstance(row, Mapping)
+                and row.get("kind") == "publish"
+                and row.get("read_id") == observation_id
+            ),
+            None,
+        )
+        epoch = _positive_int(bound.get("pin_epoch")) if bound is not None else 0
+        publish = _matching_publish(
+            _latest_publish(records.receipts, epoch) if epoch else bound
+        )
+        if publish.get("read_id") != observation_id:
+            raise ValueError("INPUTS CHANGED: publish check changed during send")
+    _require_article_publish(publish)
+    return publish
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -517,6 +556,36 @@ def _timestamp(value: object) -> datetime | None:
 
 def _wire_time(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _require_publish_age(observation: Mapping[str, object], when: datetime) -> None:
+    observed = _timestamp(observation.get("observed_at"))
+    if observed is None or not 0 <= (when - observed).total_seconds() <= 7200:
+        raise ValueError("SEND NOT READY: matching publish must be 0 to 120 minutes old")
+
+
+def _send_time(
+    attempt: Mapping[str, object],
+    observation: Mapping[str, object],
+    prompt: Callable[[str], str],
+    recorded: datetime,
+) -> datetime:
+    observed = _timestamp(observation.get("observed_at"))
+    if observed is None:
+        raise ValueError("SEND NOT READY: matching publish must be 0 to 120 minutes old")
+    if recorded < observed:
+        _require_publish_age(observation, recorded)
+    if (recorded - observed).total_seconds() <= 7200:
+        return recorded
+    started = _timestamp(attempt.get("started_at"))
+    if started is None:
+        raise ValueError("SEND NOT READY: actual send time cannot be verified without the attempt start")
+    actual = _timestamp(prompt("Actual send time (ISO-8601 with UTC offset)"))
+    if actual is None or actual < started or actual > recorded:
+        raise ValueError("SEND NOT READY: actual send time must be between the attempt start and now")
+    if not 0 <= (actual - observed).total_seconds() <= 7200:
+        raise ValueError("SEND NOT READY: actual send time must be within 120 minutes of publish")
+    return actual
 
 
 def _operator(action: str) -> dict[str, object]:
@@ -739,46 +808,26 @@ def send_command(
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
                 )
-            if _sharepoint_send_attempt(current_pending):
-                latest = _latest_release(current.releases)
-                binding = latest.get("binding") if latest is not None else None
-                epoch = _positive_int(binding.get("pin_epoch")) if isinstance(binding, Mapping) else 0
-                publish = _latest_publish(current.receipts, epoch) if epoch else None
-                if publish is None:
-                    publish = next(
-                        (
-                            row for row in current.receipts
-                            if isinstance(row, Mapping)
-                            and row.get("kind") == "publish"
-                            and row.get("read_id") == current_pending.get("observation_id")
-                            and row.get("result") == "match"
-                        ),
-                        None,
-                    )
-                if publish is None:
-                    raise ValueError("SEND NOT READY: matching publish read is required")
-                _require_article_publish(publish)
+            recorded = now()
+            sent_at = recorded if outcome == "sent" else None
+            if outcome == "sent" and _sharepoint_send_attempt(current_pending):
+                publish = _attempt_publish(current_pending, current)
                 _verify_send_attempt_inputs(
                     current_pending, current, load_edition(program_root, edition)
                 )
-            else:
+                sent_at = _send_time(current_pending, publish, prompt, recorded)
+            elif outcome == "sent":
                 current_draft = _recorded_send_draft(
                     current_pending, issue_root=receipts_path.parent,
                 )
-                if outcome == "sent" and current_draft is None:
+                if current_draft is None:
                     raise ValueError(
                         "SEND NOT READY: pending send has no bound verified "
                         "draft; record failed if no send occurred, then rerun send"
                     )
-                if outcome == "sent":
-                    assert current_draft is not None
-                    _verify_send_draft_inputs(
-                        current_draft, current, load_edition(program_root, edition),
-                    )
-                else:
-                    _verify_send_attempt_inputs(
-                        current_pending, current, load_edition(program_root, edition),
-                    )
+                _verify_send_draft_inputs(
+                    current_draft, current, load_edition(program_root, edition),
+                )
             if outcome == "sent":
                 _prepare_sent_intake_status(
                     program_root,
@@ -790,9 +839,13 @@ def send_command(
                 receipts_path,
                 str(current_pending["attempt_id"]),
                 status=outcome,
-                resolved_at=now(),
+                resolved_at=recorded,
+                sent_at=sent_at,
             )
             result = {**dict(current_pending), "status": outcome}
+            result["resolved_at"] = _wire_time(recorded)
+            if sent_at is not None:
+                result["sent_at"] = _wire_time(sent_at)
             _record_ved_time(
                 program_root,
                 edition,
@@ -818,20 +871,9 @@ def send_command(
     pin_epoch = _positive_int(binding.get("pin_epoch"))
     if pin_epoch < 1:
         raise ValueError("SEND NOT READY: release binding pin_epoch is invalid")
-    publish = _latest_publish(loaded.receipts, pin_epoch)
-    if publish is None:
-        raise ValueError("SEND NOT READY: matching publish read is required")
+    publish = _matching_publish(_latest_publish(loaded.receipts, pin_epoch))
     _require_article_publish(publish)
-    observed = _timestamp(publish.get("observed_at"))
-    send_now = now()
-    if (
-        observed is None
-        or send_now < observed
-        or (send_now - observed).total_seconds() > 7200
-    ):
-        raise ValueError(
-            "SEND NOT READY: matching publish must be 0 to 120 minutes old"
-        )
+    _require_publish_age(publish, now())
     if (
         derived.position.get("release") != "published"
         or any(
@@ -886,20 +928,13 @@ def send_command(
         if (
             current_latest != latest
             or current_publish is None
-            or current_publish.get("read_id") != publish.get("read_id")
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        _matching_publish(current_publish)
+        if current_publish.get("read_id") != publish.get("read_id"):
+            raise ValueError("INPUTS CHANGED: rerun send")
         _require_article_publish(current_publish)
-        current_observed = _timestamp(current_publish.get("observed_at"))
-        current_now = now()
-        if (
-            current_observed is None
-            or current_now < current_observed
-            or (current_now - current_observed).total_seconds() > 7200
-        ):
-            raise ValueError(
-                "SEND NOT READY: matching publish must be 0 to 120 minutes old"
-            )
+        _require_publish_age(current_publish, now())
         current_revision = load_release(
             program_root,
             edition,
@@ -944,20 +979,13 @@ def send_command(
         if (
             current_latest != latest
             or current_publish is None
-            or current_publish.get("read_id") != publish.get("read_id")
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        _matching_publish(current_publish)
+        if current_publish.get("read_id") != publish.get("read_id"):
+            raise ValueError("INPUTS CHANGED: rerun send")
         _require_article_publish(current_publish)
-        current_observed = _timestamp(current_publish.get("observed_at"))
-        current_now = now()
-        if (
-            current_observed is None
-            or current_now < current_observed
-            or (current_now - current_observed).total_seconds() > 7200
-        ):
-            raise ValueError(
-                "SEND NOT READY: matching publish must be 0 to 120 minutes old"
-            )
+        _require_publish_age(current_publish, now())
         current_audience = next(
             (
                 row
@@ -997,6 +1025,7 @@ def send_command(
             "method": "sharepoint_send_as_email",
             "cc": cc,
             "status": "pending",
+            "started_at": _wire_time(now()),
             "resolved_at": None,
         }
         _verify_send_attempt_inputs(
@@ -1030,10 +1059,14 @@ def send_command(
                 or current_pending.get("attempt_id") != attempt["attempt_id"]
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
-        _verify_send_attempt_inputs(
-            attempt, current, load_edition(program_root, edition)
-        )
+        recorded = now()
+        sent_at = recorded if outcome == "sent" else None
         if outcome == "sent":
+            publish = _attempt_publish(attempt, current)
+            _verify_send_attempt_inputs(
+                attempt, current, load_edition(program_root, edition)
+            )
+            sent_at = _send_time(attempt, publish, prompt, recorded)
             _prepare_sent_intake_status(
                 program_root,
                 edition,
@@ -1044,13 +1077,16 @@ def send_command(
             receipts_path,
             str(attempt["attempt_id"]),
             status=outcome,
-            resolved_at=now(),
+            resolved_at=recorded,
+            sent_at=sent_at,
         )
         result = {
             **attempt,
             "status": outcome,
-            "resolved_at": _wire_time(now()),
+            "resolved_at": _wire_time(recorded),
         }
+        if sent_at is not None:
+            result["sent_at"] = _wire_time(sent_at)
         _record_ved_time(
             program_root,
             edition,
@@ -1132,6 +1168,7 @@ def _verify_send_attempt_inputs(
         ):
             raise ValueError("INPUTS CHANGED: publish check changed during send")
         if _sharepoint_send_attempt(attempt) and publish is not None:
+            _matching_publish(publish)
             _require_article_publish(publish)
     distribution = attempt.get("distribution")
     if not isinstance(distribution, str):
