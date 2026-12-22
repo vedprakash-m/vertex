@@ -40,6 +40,8 @@ class Receipt:
     layout_fingerprint: str | None = None
     signed_in: Mapping[str, object] = field(default_factory=dict)
     field_hashes: Mapping[str, str] = field(default_factory=dict)
+    pre_save_layout_fingerprint: str | None = None
+    draft_committed: bool = False
 
     @property
     def outcome(self) -> str:
@@ -204,6 +206,8 @@ def _receipt_payload(record: Receipt) -> dict[str, Any]:
         "pin_epoch": record.pin_epoch,
         "payload_fingerprint": record.payload_fingerprint,
         "layout_fingerprint": record.layout_fingerprint,
+        "pre_save_layout_fingerprint": record.pre_save_layout_fingerprint,
+        "draft_committed": record.draft_committed,
         "render_digest": record.render_digest,
         "archive_digest": record.archive_digest,
         "audience_id": record.audience_id,
@@ -270,6 +274,9 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         raise ValueError("Invalid receipt pin_epoch.")
     signed_in = payload.get("signed_in")
     field_hashes = payload.get("field_hashes")
+    committed = payload.get("draft_committed", False)
+    if not isinstance(committed, bool):
+        raise ValueError("Invalid receipt draft_committed.")
     return Receipt(
         str(mode), str(observation_id),
         _time(payload["observed_at"], "observed_at"),
@@ -297,6 +304,8 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
             if isinstance(field_hashes, Mapping)
             else {}
         ),
+        optional("pre_save_layout_fingerprint"),
+        committed,
     )
 
 

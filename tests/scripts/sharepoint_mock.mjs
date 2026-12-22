@@ -29,6 +29,7 @@ export class SharePointMock {
     this.preCheckoutVersion = null;
     this.itemFields = new Map();
     this.bannerIdentity = null;
+    this.scenario = "";
     this.anchor = {
       click: () => this.downloads.push({name: this.anchor.download}),
       remove: () => {}
@@ -80,6 +81,7 @@ export class SharePointMock {
       Version: this.pageState.version,
       IsPageCheckedOutToCurrentUser: this.pageState.checkedOut,
       PageLayoutType: this.pageState.layoutType,
+      LockedBy: fields.LockedBy ?? null,
       Title: fields.Title ?? fixture.Title ?? "Provisional newsletter",
       TopicHeader: Object.hasOwn(fields, "TopicHeader") ? fields.TopicHeader : fixture.TopicHeader ?? "",
       BannerImageUrl: Object.hasOwn(fields, "BannerImageUrl") ? fields.BannerImageUrl : fixture.BannerImageUrl,
@@ -192,7 +194,8 @@ export class SharePointMock {
       path.includes("GetFileByServerRelativeUrl") &&
       path.includes("$select=CheckOutType")
     ) {
-      body = {CheckOutType: this.pageState.checkedOut ? 0 : 2};
+      body = {CheckOutType: this.pageState.checkedOut ? 0 : 2,
+        LockedByUser: this.scenario === "locked" ? {Id: 99} : null};
     } else if (
       path.includes("GetFileByServerRelativeUrl")
     ) {
@@ -226,6 +229,7 @@ export class SharePointMock {
         ok: true,
         status: 200,
         url,
+        clone: () => ({json: async () => body}),
         json: async () => body,
         text: async () => JSON.stringify(body)
       };
@@ -272,16 +276,25 @@ export class SharePointMock {
       this.pageState.fields = {
         ...this.pageState.fields, ...fields, BannerImageUrl: null, TopicHeader: null,
       };
+      if (this.scenario === "drift") this.pageState.fields.CanvasContent1 = "[]";
+      if (this.scenario === "locked") this.pageState.fields.LockedBy = "another-user";
       this.advancePageVersion();
       this.pageState.checkedOut = false;
       body = fields;
     } else if (articleWrite) {
       const fields = JSON.parse(options.body || "{}").formValues || [];
+      if (this.scenario === "field-error") body = {value: [{ErrorMessage: "rejected"}]};
+      else if (this.scenario === "http-error") return {
+        ok: false, status: 500, url, clone: () => ({json: async () => ({error: {code: "article.failed"}})}),
+        json: async () => ({error: {code: "article.failed"}}),
+      };
+      else body = {value: []};
       if (fields.some(field => field.FieldName === "PageLayoutType" && field.FieldValue === "Article")) {
-        this.pageState.layoutType = "Article";
-        this.advancePageVersion();
+        if (!["field-error", "http-error"].includes(this.scenario)) {
+          this.pageState.layoutType = "Article";
+          this.advancePageVersion();
+        }
       }
-      body = {value: []};
     } else if (path.includes("/_api/sitepages/pages(")) {
       body = this.sitePageBody();
     } else if (path.includes("/versions?")) {
@@ -350,6 +363,7 @@ export class SharePointMock {
       ok: true,
       status: 200,
       url,
+      clone: () => ({json: async () => body}),
       json: async () => body,
       text: async () => JSON.stringify(body)
     };

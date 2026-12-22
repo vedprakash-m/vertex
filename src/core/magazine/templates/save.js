@@ -9,6 +9,7 @@ let providerCode = "other";
 let checkoutEstablished = false;
 let discardRequest = null;
 let discarded = false;
+let committedDraft = null;
 
 const downloadRecord = value => {
   const text = JSON.stringify(value, null, 2) + "\n";
@@ -58,24 +59,35 @@ const predictedCanvasText = (value, site) => {
       const target = new URL(input), origin = new URL(site);
       if (target.username || target.password || origin.username || origin.password ||
           target.origin !== origin.origin || target.pathname.split("/").some(part => part === "." || part === "..")) return input;
-      const rawPath = input.match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]+(\/[^?#]*)?/i)?.[1] || "/";
-      if (rawPath.split("/").some(part => part === "." || part === "..")) return input;
-      return rawPath + (target.search || "") + (target.hash || "");
+      const suffix = input.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/i, "");
+      if (suffix.startsWith("//")) return input;
+      if (suffix.split(/[?#]/)[0].split("/").some(part => part === "." || part === "..")) return input;
+      const raw = suffix.startsWith("/") ? suffix : "/" + suffix;
+      const resolved = new URL(raw, site);
+      if (resolved.href !== target.href) return input;
+      return raw;
+    } catch (_error) { return input; }
+  };
+  const teamsUsers = input => {
+    try {
+      const target = new URL(input);
+      if (!["teams.microsoft.com", "teams.test"].includes(target.hostname) ||
+          !/^\/l\/chat(?:\/|$)/.test(target.pathname)) return input;
+      const query = input.match(/\?([^#]*)/);
+      if (!query) return input;
+      const parts = query[1].split(/(&amp;|&#38;|&#x26;|&)/i);
+      for (let index = 0; index < parts.length; index += 2) {
+        if (parts[index].startsWith("users=")) parts[index] = parts[index].replaceAll("@", "%40");
+      }
+      const start = input.indexOf("?") + 1;
+      return input.slice(0, start) + parts.join("") + input.slice(start + query[1].length);
     } catch (_error) { return input; }
   };
   const html = value => value.replaceAll("&#39;", "'").replace(
     /(<strong\b[^>]*?)\s+style=(['"])\s*(?:\2|(?=>))/gi, "$1"
   ).replace(/(\bhref)\s*=\s*(["'])(.*?)\2/gi, (match, attribute, quote, url) => {
     if (!url) return match;
-    const decoded = url.replace(/&amp;/gi, "&");
-    const normalized = relative(decoded);
-    if (normalized !== decoded) url = normalized;
-    try {
-      const target = new URL(decoded);
-      if (target.hostname.split(".")[0] === "teams" && target.search) {
-        url = url.replaceAll("@", "%40");
-      }
-    } catch (_error) {}
+    url = teamsUsers(relative(url));
     return `${attribute}=${quote}${url}${quote}`;
   });
   const processedContent = processed => {
@@ -356,7 +368,7 @@ const titleAreaFields = item => {
       ),
       get(
         `${site}/_api/web/GetFileByServerRelativeUrl(` +
-        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType`
+        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType,LockedByUser/Id&$expand=LockedByUser`
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
@@ -410,6 +422,40 @@ const titleAreaFields = item => {
       throw new Error("SharePoint file name differs from the pinned page.");
     }
     return state;
+  };
+  const checkedIn = state => state.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    state.fileState.CheckOutType === 2 &&
+    (state.item.CheckoutUser?.Id == null || String(state.item.CheckoutUser.Id) === String(currentUser.Id)) &&
+    (state.fileState.LockedByUser?.Id == null || String(state.fileState.LockedByUser.Id) === String(currentUser.Id)) &&
+    state.sitePage.LockedBy == null;
+  const nextVersion = version => {
+    const parts = String(version).split(".").map(Number);
+    return `${parts[0]}.${(parts[1] || 0) + 1}`;
+  };
+  const stateHashes = async state => {
+    const titleArea = titleAreaFields(state.item);
+    return fieldHashes(state.item, {
+      title: state.sitePage.Title ?? titleArea.title,
+      topic: Object.hasOwn(state.sitePage, "TopicHeader") ? state.sitePage.TopicHeader ?? "" : "",
+    }, state.sitePage);
+  };
+  const stateMatches = async (state, expectedItem) => {
+    const hashes = await stateHashes(state);
+    const expected = await fieldHashes({
+      ...expectedItem, Title: PAYLOAD.Title, CanvasContent1: PAYLOAD.CanvasContent1,
+      LayoutWebpartsContent: "[]",
+    }, {title: PAYLOAD.Title, topic: ""}, {
+      BannerImageUrl: null, Description: state.sitePage.Description,
+    });
+    const predicted = await fingerprint(predictedCanvasText(PAYLOAD.CanvasContent1, site));
+    return Object.hasOwn(state.sitePage, "BannerImageUrl") &&
+      (state.sitePage.BannerImageUrl == null || state.sitePage.BannerImageUrl === "") &&
+      Object.hasOwn(state.sitePage, "TopicHeader") &&
+      (state.sitePage.TopicHeader == null || state.sitePage.TopicHeader === "") &&
+      state.sitePage.LayoutWebpartsContent === "[]" &&
+      Object.entries(expected).every(([key, value]) => key === "description" ||
+        hashes[key] === value || (key === "canvas" && hashes[key] === predicted)) &&
+      Object.keys(hashes).length === Object.keys(expected).length;
   };
   const assertTarget = async (state, expectedVersion = EXPECTED_VERSION) => {
     assertIdentity(state);
@@ -549,24 +595,50 @@ const titleAreaFields = item => {
     CanvasContent1: PAYLOAD.CanvasContent1,
     LayoutWebpartsContent: "[]",
   };
-  await request(`${pageEndpoint}/savepageasdraft`, {
+  const saveResponse = await request(`${pageEndpoint}/savepageasdraft`, {
     method: "POST",
     headers: postHeaders,
     body: JSON.stringify(sitePagePayload),
   });
+  let saveVersion = null;
+  try {
+    const saved = await saveResponse.clone().json();
+    saveVersion = saved?.Version ?? saved?.d?.Version ?? null;
+  } catch (_error) {}
+  const saveVersionMatches = version => saveVersion != null
+    ? String(version) === String(saveVersion)
+    : String(version) === nextVersion(checkoutVersion) ||
+      (compareVersions(checkoutVersion, EXPECTED_VERSION) > 0 && String(version) === checkoutVersion);
 
   let after = assertIdentity(
     await pollState(state => (
-      state.sitePage.IsPageCheckedOutToCurrentUser !== true &&
-      compareVersions(state.sitePage.Version, EXPECTED_VERSION) > 0 &&
+      checkedIn(state) &&
+      saveVersionMatches(state.sitePage.Version) &&
       state.versions.some(
         row => String(row.VersionLabel) === String(state.sitePage.Version)
       )
     ))
   );
+  if (!saveVersionMatches(after.sitePage.Version) || !checkedIn(after) ||
+      !await stateMatches(after, checkedOut.item)) {
+    failureStep = "save";
+    throw new Error("SharePoint draft did not verify; stop and re-pin before any further write.");
+  }
+  committedDraft = {
+    version: String(after.sitePage.Version), checked_out: false,
+    field_hashes: await stateHashes(after), page_layout_type: after.sitePage.PageLayoutType,
+    layout_fingerprint: await fingerprint(after.sitePage.LayoutWebpartsContent),
+  };
+  const expectedSaveVersion = String(after.sitePage.Version);
   if (after.sitePage.PageLayoutType !== "Article") {
     failureStep = "article";
+    const fresh = assertIdentity(await readState());
+    if (String(fresh.sitePage.Version) !== expectedSaveVersion || !checkedIn(fresh) ||
+        !await stateMatches(fresh, checkedOut.item) || fresh.sitePage.PageLayoutType !== after.sitePage.PageLayoutType) {
+      throw new Error("SharePoint draft changed before Article; stop and re-pin before any further write.");
+    }
     const listItem = `${site}/_api/web/lists(guid'${PIN.list_id}')/items(${PIN.item_id})`;
+    // validateUpdateListItem cannot enforce a version; the final read detects a concurrent change.
     const response = await request(`${listItem}/validateUpdateListItem`, {
       method: "POST", headers: postHeaders,
       body: JSON.stringify({formValues: [{FieldName: "PageLayoutType", FieldValue: "Article"}]}),
@@ -574,9 +646,15 @@ const titleAreaFields = item => {
     const result = await response.json();
     if (result?.value?.some(row => row.HasException || row.ErrorMessage) ||
         result?.d?.ValidateUpdateListItem?.results?.some(row => row.HasException || row.ErrorMessage)) {
-      throw new Error("SharePoint rejected the Article page layout.");
+      throw new Error("SharePoint rejected Article after committing the draft; stop and re-pin.");
     }
     after = assertIdentity(await pollState(state => state.sitePage.PageLayoutType === "Article"));
+    if (after.sitePage.PageLayoutType !== "Article" || !checkedIn(after) ||
+        ![expectedSaveVersion, nextVersion(expectedSaveVersion)].includes(String(after.sitePage.Version)) ||
+        !await stateMatches(after, checkedOut.item) ||
+        canonicalJson(await stateHashes(after)) !== canonicalJson(committedDraft.field_hashes)) {
+      throw new Error("SharePoint Article update did not verify; draft committed; stop and re-pin.");
+    }
   }
   const currentVersion = String(after.sitePage.Version);
   const itemTitleArea = titleAreaFields(after.item);
@@ -588,28 +666,7 @@ const titleAreaFields = item => {
     },
     after.sitePage
   );
-  const expectedFieldHashes = await fieldHashes({
-    ...checkedOut.item,
-    Title: sitePagePayload.Title ?? checkedOut.item.Title,
-    CanvasContent1: sitePagePayload.CanvasContent1,
-    LayoutWebpartsContent: "[]",
-  }, {
-    title: sitePagePayload.Title,
-    topic: "",
-  }, {BannerImageUrl: null, Description: after.sitePage.Description});
-  const predictedCanvasHash = Object.hasOwn(sitePagePayload, "CanvasContent1")
-    ? await fingerprint(predictedCanvasText(sitePagePayload.CanvasContent1, site))
-    : null;
-  const fieldsMatch = after.sitePage.PageLayoutType === "Article" &&
-    Object.hasOwn(after.sitePage, "BannerImageUrl") &&
-    (after.sitePage.BannerImageUrl == null || after.sitePage.BannerImageUrl === "") &&
-    Object.hasOwn(after.sitePage, "TopicHeader") &&
-    (after.sitePage.TopicHeader == null || after.sitePage.TopicHeader === "") &&
-    after.sitePage.LayoutWebpartsContent === "[]" &&
-    Object.entries(expectedFieldHashes).every(([key, value]) =>
-    key === "description" || liveFieldHashes[key] === value ||
-    (key === "canvas" && liveFieldHashes[key] === predictedCanvasHash)
-  ) && Object.keys(liveFieldHashes).length === Object.keys(expectedFieldHashes).length;
+  const fieldsMatch = after.sitePage.PageLayoutType === "Article" && await stateMatches(after, checkedOut.item);
   const outcome = (
     after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
@@ -654,6 +711,7 @@ const titleAreaFields = item => {
       ? String(currentUser.Id)
       : null,
     field_hashes: liveFieldHashes,
+    draft_committed: true,
     page_layout_type: after.sitePage.PageLayoutType,
     payload_fingerprint: await fingerprint(canonicalJson(PAYLOAD)),
     layout_fingerprint: await fingerprint(
@@ -672,9 +730,10 @@ const titleAreaFields = item => {
   return observation;
 })().catch(async (error) => {
   const item = latestState?.item;
-  const latestVersion = latestState?.sitePage?.Version;
+  const latestVersion = committedDraft?.version ?? latestState?.sitePage?.Version;
   const originalProviderCode = providerCode;
   if (
+    !committedDraft &&
     checkoutEstablished &&
     discardRequest &&
     latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
@@ -693,9 +752,16 @@ const titleAreaFields = item => {
     intent_id: INTENT.intent_id,
     pin_epoch: INTENT.pin_epoch,
     outcome: "failed",
+    draft_committed: Boolean(committedDraft),
+    recovery: "stop and re-pin",
+    page_layout_type: committedDraft?.page_layout_type ?? latestState?.sitePage?.PageLayoutType ?? null,
+    checked_out: committedDraft?.checked_out ?? latestState?.sitePage?.IsPageCheckedOutToCurrentUser ?? null,
+    layout_fingerprint: committedDraft?.layout_fingerprint ?? null,
     discarded,
     step: failureStep,
-    error_message: sanitizeErrorMessage(error),
+    error_message: sanitizeErrorMessage(committedDraft
+      ? new Error(`${sanitizeErrorMessage(error)} Draft committed; stop and re-pin.`)
+      : error),
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
@@ -704,7 +770,7 @@ const titleAreaFields = item => {
       latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
         ? INTENT.pinned_user_id ?? null
         : null,
-    field_hashes: item ? await (async () => {
+    field_hashes: committedDraft?.field_hashes ?? (item ? await (async () => {
       const effectiveItem = latestState?.sitePage?.LayoutWebpartsContent == null
         ? item
         : {
@@ -737,11 +803,12 @@ const titleAreaFields = item => {
         ).join("");
       }
       return result;
-    })() : null,
+    })() : null),
     render_digest: RENDER_DIGEST,
   });
   console.log(
     `VERTEX RESULT: FAILED ${failureStep}. ` +
+    (committedDraft ? `Draft committed ${committedDraft.version}; stop and re-pin. ` : "") +
     `Tell the agent: save failed ${INTENT.intent_id}`
   );
   console.error(error);

@@ -1239,7 +1239,7 @@ process.on("unhandledRejection", error => lines.push("REJECT " + String(error)))
 vm.runInNewContext(source, sandbox, {filename: "save.js"});
 setTimeout(() => {
   process.stdout.write(JSON.stringify({writes, reads, downloads, lines}));
-}, 300);
+}, 1000);
 """
     completed = subprocess.run(
         ["node", "-e", script, "source", live_login, json.dumps(_pin())],
@@ -1447,7 +1447,8 @@ const fetch = async (url, options = {}) => {
       scenario !== "save-no-change" &&
       scenario !== "save-equal-checkout"
     ) {
-      sitePageVersion = scenario === "live-checkout-save" ? "0.6" : "7.2";
+      sitePageVersion = scenario === "live-checkout-save" ? "0.6" :
+        scenario === "checkout-equal" ? "7.1" : "7.2";
     }
     checkedOut = false;
     return response({});
@@ -1702,7 +1703,7 @@ vm.runInNewContext(source, {
   crypto,
   setTimeout
 }, {filename: "save.js"});
-setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})), 300);
+setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})), 1000);
 """
     completed = subprocess.run(
         [

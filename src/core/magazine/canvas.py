@@ -4,8 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from html import unescape
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, urljoin, urlsplit
 
 _CONTROL_LAST = ("innerHTML", "webPartData")
 _PROCESSED = ("htmlStrings", "searchablePlainTexts", "imageSources", "links")
@@ -65,16 +64,10 @@ def _html(value: str, site: str) -> str:
         attribute, quote, url = match.groups()
         if not url:
             return match.group()
-        target = unescape(url)
-        relative = _server_relative(target, site)
-        if relative != target:
+        relative = _server_relative(url, site)
+        if relative != url:
             url = relative
-        try:
-            parsed = urlsplit(target)
-            if (parsed.hostname or "").split(".")[0] == "teams" and parsed.query:
-                url = url.replace("@", "%40")
-        except ValueError:
-            pass
+        url = _teams_users(url)
         return f"{attribute}={quote}{url}{quote}"
     return re.sub(r"""(\bhref)\s*=\s*(["'])(.*?)\2""", link, value, flags=re.IGNORECASE)
 
@@ -133,11 +126,39 @@ def _server_relative(value: str, site: str) -> str:
             )
         if key(target) != key(origin):
             return value
-        return (target.path or "/") + (f"?{target.query}" if target.query else "") + (
-            f"#{target.fragment}" if target.fragment else ""
-        )
+        suffix = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+", "", value)
+        if suffix.startswith("//"):
+            return value
+        relative = suffix if suffix.startswith("/") else "/" + suffix
+        resolved = urlsplit(urljoin(site, relative))
+        if key(resolved) != key(target) or (
+            resolved.path or "/", resolved.query, resolved.fragment
+        ) != (target.path or "/", target.query, target.fragment):
+            return value
+        return relative
     except ValueError:
         return value
+
+
+def _teams_users(value: str) -> str:
+    try:
+        target = urlsplit(value)
+        if (
+            target.hostname not in {"teams.microsoft.com", "teams.test"}
+            or not re.match(r"^/l/chat(?:/|$)", target.path)
+        ):
+            return value
+    except ValueError:
+        return value
+    query = re.search(r"\?([^#]*)", value)
+    if not query:
+        return value
+    raw = query.group(1)
+    parts = re.split(r"(&amp;|&#38;|&#x26;|&)", raw, flags=re.IGNORECASE)
+    for index in range(0, len(parts), 2):
+        if parts[index].startswith("users="):
+            parts[index] = parts[index].replace("@", "%40")
+    return value[:query.start(1)] + "".join(parts) + value[query.end(1):]
 
 
 def _js_keys(value: object) -> object:
