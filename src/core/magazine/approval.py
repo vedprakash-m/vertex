@@ -74,7 +74,6 @@ from src.core.magazine.receipts import (
     load_receipts,
     readiness,
     record_intent,
-    record_sent,
 )
 from src.core.magazine.renderer import render_issue
 from src.core.magazine.replies import (
@@ -83,12 +82,6 @@ from src.core.magazine.replies import (
     excerpt_by_reply_id,
     load_replies,
     load_reply_excerpts,
-)
-from src.core.magazine.send_draft import (
-    resolve_send_draft_path,
-    send_draft_relative_path,
-    verify_send_draft,
-    write_send_draft,
 )
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.operator_identity import capture_operator_identity
@@ -506,122 +499,6 @@ def approve_release(
         raise
 
 
-def send_flow(
-    program_root: Path,
-    *,
-    program_id: str,
-    edition_id: str,
-    issue: int,
-    is_tty: Callable[[], bool],
-    prompt: Callable[[str], str],
-) -> Mapping[str, Any]:
-    """Run the human-only send check, then record the operator-reported outcome."""
-    _require_tty(is_tty, "send")
-    program_root = _program_root(program_root, program_id, edition_id, issue)
-    edition = load_edition(program_root, edition_id)
-    issue_root = _issue_root(program_root, edition_id, issue)
-    release = _latest_release(program_root, edition_id, issue)
-    if release is None:
-        raise ValueError("A verified release is required before send.")
-    manifest = _release_manifest(release)
-    binding = manifest.get("binding")
-    if not isinstance(binding, Mapping):
-        raise ValueError("Release binding is missing.")
-    audience = next(
-        (item for item in edition.audiences if item.id == binding.get("audience_id")),
-        None,
-    )
-    if audience is None:
-        raise ValueError("Release audience is not configured.")
-    receipts_path = issue_root / "receipts.jsonl"
-    edition_path = (
-        program_root / "magazine" / "editions" / edition_id / "edition.yaml"
-    )
-    snapshots = _snapshot(
-        (edition_path, receipts_path, release.path / "manifest.json")
-    )
-    journal = load_receipts(receipts_path, include_intents=True)
-    receipts = tuple(row for row in journal if isinstance(row, Receipt))
-    state = readiness(
-        journal, now=datetime.now(timezone.utc), release=release
-    )
-    if not state.ready_to_send:
-        details = "; ".join(state.blocked_by)
-        if not details:
-            details = (
-                "the latest observation does not complete the release "
-                "for the active pin epoch"
-            )
-        raise ValueError("Send is not ready: " + details)
-    publish = _require_fresh_publish(receipts, release, manifest)
-    draft = write_send_draft(
-        issue_root,
-        release.path,
-        edition_title=edition.page.title,
-        issue=issue,
-        recipient=audience.distribution_list,
-        generated_at=datetime.now(timezone.utc),
-    )
-    resolved_draft = resolve_send_draft_path(
-        issue_root,
-        send_draft_relative_path(issue),
-        issue=issue,
-    )
-    if draft.path.resolve() != resolved_draft:
-        raise ValueError("Send draft resolved outside the issue root.")
-    _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
-    _confirm_audience(prompt, audience, draft_path=draft.path)
-    outcome = str(
-        prompt("Send now. Then type outcome: sent, failed, or unknown")
-    ).strip()
-    if outcome not in {"sent", "failed", "unknown"}:
-        raise ValueError("Send outcome must be sent, failed, or unknown.")
-    active_raw = str(prompt("Active minutes, or blank if unknown")).strip()
-    active_minutes = int(active_raw) if active_raw else None
-    if active_minutes is not None and active_minutes < 0:
-        raise ValueError("Active minutes cannot be negative.")
-    lease = acquire_lease(
-        program_id, f"magazine-send-{uuid4()}", programs_root=program_root.parent
-    )
-    try:
-        _require_unchanged(snapshots)
-        current_release = _latest_release(program_root, edition_id, issue)
-        if (
-            current_release is None
-            or current_release.arev != release.arev
-            or current_release.archive_digest != release.archive_digest
-        ):
-            raise ValueError("Release state changed during the send flow.")
-        current_publish = latest_receipt(load_receipts(receipts_path), "publish")
-        if current_publish != publish:
-            raise ValueError("Publish check changed during the send flow.")
-        if outcome == "sent":
-            verify_send_draft(draft)
-        receipt = record_sent(
-            receipts_path,
-            outcome,
-            archive_digest=release.archive_digest,
-            publish_observation_id=publish.observation_id,
-            audience_id=audience.id,
-            active_minutes=active_minutes,
-            recorded=_operator_assertion(
-                "send",
-                f"Recorded {edition_id} issue {issue} send outcome {outcome}; "
-                "page access and recipients were confirmed before send.",
-            ),
-        )
-        return {
-            "result": receipt.result,
-            "archive_digest": release.archive_digest,
-            "publish_observation_id": publish.observation_id,
-            "audience_id": audience.id,
-            "draft_path": send_draft_relative_path(issue),
-            "instruction": "send now",
-        }
-    finally:
-        release_lease(lease, programs_root=program_root.parent, require_unchanged=True)
-
-
 def _require_tty(is_tty: Callable[[], bool], action: str) -> None:
     if not is_tty():
         raise ValueError(f"{action} requires an interactive terminal.")
@@ -749,6 +626,7 @@ def _admit_replies(
                 item,
                 item.placement,
                 evidence_labels=resolved.edition.evidence_labels,
+                tiles=resolved.plan.tiles,
             )
             or reply.item_id != packet.item_id
             or reply.item_revision != packet.item_revision
@@ -1106,6 +984,11 @@ def _expected_save_receipt(receipts: tuple[Receipt, ...]) -> Receipt | None:
     )[1]
     if latest.result == "match":
         return latest
+    if latest.mode == "draft" and latest.result in {"fail", "failed"}:
+        if latest.draft_committed is None:
+            raise ValueError("Save sent, result not confirmed; stop and re-pin before another save.")
+        if latest.draft_committed:
+            raise ValueError("Draft committed but save failed; stop and re-pin before another save.")
     if (
         latest.mode != "draft"
         or latest.result not in {"fail", "no_change", "failed"}
@@ -1205,6 +1088,8 @@ def _require_fresh_publish(
         raise ValueError("Release approval or binding is missing.")
     if publish.render_digest != binding.get("render_digest"):
         raise ValueError("Publish check belongs to another render digest.")
+    if binding.get("draft_observation_id") and publish.draft_observation_id != binding["draft_observation_id"]:
+        raise ValueError("Publish check belongs to another draft observation.")
     approved = datetime.fromisoformat(str(approval.get("asserted_at")).replace("Z", "+00:00"))
     if approved.tzinfo is None or publish.observed_at < approved.astimezone(timezone.utc):
         raise ValueError("Publish check predates the release approval.")
@@ -1458,4 +1343,4 @@ def _write(path: Path, payload: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-__all__ = ["approve_release", "approve_save", "send_flow"]
+__all__ = ["approve_release", "approve_save"]

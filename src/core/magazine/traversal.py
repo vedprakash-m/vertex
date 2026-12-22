@@ -78,6 +78,12 @@ def _authored_item_spans(resolved: ResolvedItem) -> Iterator[TextSpan]:
     values: list[tuple[str, str]] = []
     if isinstance(item, StoryItem):
         values.extend((("title", item.title),))
+        for name in ("eyebrow", "status_line", "started_as", "today", "how_it_works", "try_it"):
+            value = getattr(item, name, None)
+            if value is not None:
+                values.append((name, value))
+        for index, link in enumerate(getattr(item, "footer_links", ())):
+            values.append((f"footer_links.{index}.label", link.label))
         if item.summary is not None:
             values.append(("summary", item.summary))
         if item.team is not None:
@@ -127,7 +133,6 @@ def _person_reference_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
     authored_values = (
         issue.edition.about_closing,
         *issue.edition.intro,
-        issue.edition.page.description,
         *issue.edition.footer,
     )
     for value in authored_values:
@@ -179,7 +184,6 @@ def iter_text_spans(
     edition_values = (
         ("page.title", edition.page.title),
         ("page.topic", edition.page.topic),
-        ("page.description", edition.page.description),
         ("page.banner.alt", edition.page.banner.alt),
         ("about_intro", edition.about_intro),
         ("about_closing", edition.about_closing),
@@ -201,6 +205,10 @@ def iter_text_spans(
         yield _span(TextOrigin.AUTHORED, f"static_lines.{index}.text", line.text)
     for group in edition.groups:
         yield _span(TextOrigin.AUTHORED, f"groups.{group.id}.label", group.label)
+        for key in ("story_label", "people_display"):
+            value = getattr(group, key, None)
+            if value:
+                yield _span(TextOrigin.AUTHORED, f"groups.{group.id}.{key}", value)
         yield _span(
             TextOrigin.AUTHORED,
             f"groups.{group.id}.members_label",
@@ -219,6 +227,18 @@ def iter_text_spans(
             )
     for group_id, label in issue.plan.scope_labels.items():
         yield _span(TextOrigin.AUTHORED, f"scope_labels.{group_id}", label)
+    for index, tile in enumerate(getattr(issue.plan, "tiles", ())):
+        yield _span(TextOrigin.AUTHORED, f"plan.tiles.{index}.caption", tile.caption)
+    for index, plug in enumerate(getattr(issue.plan, "article_plugs", ())):
+        for key in ("label", "description"):
+            yield _span(TextOrigin.AUTHORED, f"plan.article_plugs.{index}.{key}", getattr(plug, key))
+        for link_index, link in enumerate(getattr(plug, "links", ())):
+            yield _span(TextOrigin.AUTHORED, f"plan.article_plugs.{index}.links.{link_index}.label", link.label)
+    closing = getattr(issue.plan, "closing", None)
+    if closing is not None:
+        for key in ("title", "text", "forward"):
+            yield _span(TextOrigin.AUTHORED, f"plan.closing.{key}", getattr(closing, key))
+        yield _span(TextOrigin.AUTHORED, "plan.closing.link.label", closing.link.label)
 
     group_counts = {group.id: 0 for group in edition.groups}
     for resolved in issue.items:

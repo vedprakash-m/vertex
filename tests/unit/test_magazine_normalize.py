@@ -578,6 +578,19 @@ def test_layout_metadata_fills_empty_values_from_controls_canvas() -> None:
     assert projection.banner_alt == "Synthetic banner"
 
 
+def test_positionless_page_settings_do_not_change_projection() -> None:
+    payload = {"title": "Synthetic", "canvas": [{"controlType": 4, "position": {"zoneIndex": 1},
+                           "innerHTML": "<p>Synthetic content</p>"}]}
+    baseline = normalize_canvas_json(payload, SITE)
+    settings = {"controlType": 0, "pageSettingsSlice": {
+        "isDefaultDescription": True, "isDefaultThumbnail": True, "isEmailReady": False,
+    }}
+    payload["canvas"] = [*payload["canvas"], settings]
+    assert normalize_canvas_json(payload, SITE) == baseline
+    with pytest.raises(ValueError, match="position"):
+        normalize_canvas_json({**payload, "canvas": [{"controlType": 4}]}, SITE)
+
+
 @pytest.mark.parametrize(
     ("path", "value"),
     [

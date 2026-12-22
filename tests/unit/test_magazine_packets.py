@@ -12,6 +12,8 @@ import pytest
 
 from src.core.ledger.source_refs import OperatorAssertionRef
 from src.core.magazine.models import Placement
+from src.core.magazine.digest import packet_digest
+from src.core.magazine.models import ActionLink, TileConfig
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 from src.core.magazine.packets import (
     Attestation,
@@ -25,6 +27,54 @@ from src.core.magazine.packets import (
 )
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
+
+
+def test_packet_includes_card_claims_and_tile_captions_in_digest() -> None:
+    from src.core.magazine.packets import _render_owner_packet
+    root = FIXTURE_ROOT / "acme"
+    edition = load_edition(root, "acme_wins")
+    plan = load_plan(root, "acme_wins", 1)
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "first-pass-time", "A tile caption"),))
+    resolved = resolve_issue(root, edition, plan).items[0]
+    item = replace(resolved.item, eyebrow="Featured claim", status_line="Running claim", stat_pair=("first-pass-time",), started_as="Old claim", today="New claim", how_it_works="Method claim", try_it="Try claim", footer_links=(ActionLink("Guide", "https://acme.invalid/guide"),))
+    resolved = replace(resolved, item=item)
+    packet = replace(_packet(), resolved_item=resolved)
+    plain, html = _render_owner_packet((packet,), resolved_by_item={item.id: resolved}, intro=None, instructions=None, closing=None, evidence_labels={}, tiles=plan.tiles)
+    for claim in ("Featured claim", "Running claim", "Old claim", "New claim", "Method claim", "Try claim", "Guide", "https://acme.invalid/guide", "A tile caption"):
+        assert claim in plain and claim in html
+    original = packet_digest(resolved, resolved.placement, tiles=plan.tiles)
+    assert original != packet_digest(resolved, resolved.placement, tiles=(replace(plan.tiles[0], caption="Changed"),))
+    assert packet_digest(resolved, resolved.placement, tiles=()) == packet_digest(resolved, resolved.placement, tiles=(replace(plan.tiles[0], item_id="itm-local"),))
+
+
+def test_packet_includes_contact_and_status_note() -> None:
+    from src.core.magazine.models import ContactLine, ItemStatus
+    from src.core.magazine.packets import _render_owner_packet
+    root = FIXTURE_ROOT / "acme"
+    edition = load_edition(root, "acme_wins")
+    plan = load_plan(root, "acme_wins", 1)
+    resolved = resolve_issue(root, edition, plan).items[0]
+    item = replace(resolved.item, contact=ContactLine("Contact", "person:person_a", "https://acme.invalid/contact"), status=ItemStatus("Active", "green", "Status note"))
+    resolved = replace(resolved, item=item)
+    packet = replace(_packet(), resolved_item=resolved)
+    plain, _ = _render_owner_packet((packet,), resolved_by_item={item.id: resolved}, intro=None, instructions=None, closing=None, evidence_labels={})
+    assert "Contact: Contact" in plain and "https://acme.invalid/contact" in plain and "Status note" in plain
+
+
+def test_packet_handles_optional_story_status_and_titleless_items() -> None:
+    from src.core.magazine.packets import _render_owner_packet
+    root = FIXTURE_ROOT / "acme"
+    edition = load_edition(root, "acme_wins")
+    plan = load_plan(root, "acme_wins", 1)
+    resolved = resolve_issue(root, edition, plan)
+    rows = []
+    for item in resolved.items:
+        if hasattr(item.item, "status"):
+            item = replace(item, item=replace(item.item, status=None, status_line=None))
+        rows.append(replace(_packet(item_id=item.item.id), resolved_item=item))
+    plain, _ = _render_owner_packet(tuple(rows), resolved_by_item={row.resolved_item.item.id: row.resolved_item for row in rows},
+                                    intro=None, instructions=None, closing=None, evidence_labels={})
+    assert "Status: " not in plain
 
 
 def _packet(

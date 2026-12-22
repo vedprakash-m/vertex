@@ -581,7 +581,7 @@
     const item = {
       ...listedItem,
       ...(sitePage.Title == null ? {} : {Title: sitePage.Title}),
-      ...(sitePage.Description == null ? {} : {Description: sitePage.Description}),
+      ...(Object.hasOwn(sitePage, "Description") ? {Description: sitePage.Description} : {}),
       ...(Object.hasOwn(sitePage, "BannerImageUrl") ? {BannerImageUrl: sitePage.BannerImageUrl} : {}),
       ...(sitePage.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
       ...(sitePage.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
@@ -645,6 +645,7 @@
         latestPublished?.created ??
         null,
       promoted_state: sitePage.PromotedState ?? item.PromotedState ?? null,
+      page_layout_type: sitePage.PageLayoutType ?? null,
       moderation: sitePage.ModerationStatus ?? item.ModerationStatus ?? null,
       checkout_user_id: sitePage.IsPageCheckedOutToCurrentUser === true
         ? String(currentUser.Id ?? "")

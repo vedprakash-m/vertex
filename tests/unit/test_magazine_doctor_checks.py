@@ -123,6 +123,7 @@ def _populate_current_attestations(program_root: Path) -> None:
                 resolved,
                 resolved.placement,
                 evidence_labels=edition.evidence_labels,
+                tiles=plan.tiles,
             ),
             resolved_item=resolved,
             created_at=NOW - timedelta(days=1),

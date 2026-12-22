@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-22 - Specify the Article newsletter send card, title-banner identity, email-safe canvas checks and card layout; keep evidence labels as gated data without printing them.
 - Last updated: 2026-12-12 - Replace screenshot-file review with an always-available preview banner, structural QA and the Owner's desktop and 390 px confirmation at release approval; live visual qualification remains `TODO-VERIFY`.
 - Last updated: 2026-12-12 - Add configured SharePoint typography and styled authoring preview for the human-run newsletter lane.
 - Last updated: 2026-12-10 - Add the SharePoint editorial-newsletter exception and deterministic UX contract: configured accent/group/status palette, five layout primitives, SharePoint-safe controls, readback normalization and WCAG rules.
@@ -705,14 +706,15 @@ and nested configuration key-order changes retain eligible cache reuse.
 
 ### 3.14 SharePoint editorial-newsletter surface
 
-This surface is configuration-driven and separate from the Outlook email archetypes. The POC page is the visual baseline; later editions reproduce its section order and field purpose while keeping all reader-visible strings in `edition.yaml`, item YAML and issue plan data.
+This surface is configuration-driven and separate from the Outlook email archetypes. The POC page is the visual baseline; later editions reproduce its section order and field purpose while keeping all reader-visible strings in `edition.yaml`, item YAML and issue plan data. The current card layout has no alternate profile switch.
 
 **Page composition:**
-- Retain one SharePoint title web part with the configured title, topic, description, banner URL and banner alt text.
-- Render the optional scope bar from groups where `in_scope_bar` is true. Counts and empty-group wording are generated from issue placement and configured labels.
+- The page must already use `Article` layout before the save script runs; the script refuses before checkout or any write and never changes the layout. Copy a previous `Article` page when creating a new one. Verify `Article` after save, at check, at publish and at send.
+- Retain one SharePoint title web part with the configured title, topic, banner URL and banner alt text. The banner's four GUIDs must identify the same image file. The page banner and topic fields remain empty; SharePoint supplies the automatic page description.
+- The current card layout has no scope bar, Foundations row or evidence footer. The optional scope bar remains historical, not part of this layout.
 - Render configured sections in order, each with its declared emphasis and primitive.
-- About is always rendered: intro, group cards, closing and footer. Group field labels and optional links come from configuration. A configured `about_latest` update can be About-only; it appears in that group card without adding a regular section or scope-bar count.
-- Story, practice and update prose supports source-bound fact placeholders. Every rendered fact adds the configured evidence label and optional abbreviated date; an unknown fact ID blocks rendering. Edition static lines and footer copy support resolved person placeholders.
+- The current design uses a banner, section text controls built from tables, navigation tiles with in-page links, a featured card, section cards, numbered steps with help and article links, adoption rows, and an About block with a configured closing block. About group field labels and optional links come from configuration. A configured `about_latest` update can be About-only; it appears in that group card without adding a regular section count.
+- Story, practice and update prose supports source-bound fact placeholders. Evidence labels remain gated data but are not printed; an unknown fact ID blocks rendering. Edition static lines and footer copy support resolved person placeholders.
 - Optional empty sections are omitted completely. A required empty section is a release-blocking MG-6 error.
 
 **Primitive layout and field order:**
@@ -729,7 +731,8 @@ This surface is configuration-driven and separate from the Outlook email archety
 - Section boundaries use `zoneEmphasis`; do not emulate tinting with tables.
 - Text controls use only `color`, `background-color`, `padding`, `text-decoration`, `border-style`, `border-width`, `width`, `vertical-align` and `white-space` inline styles.
 - Do not emit tables inside tinted cells, `fontColor*` or `highlightColor*` classes, flex/grid layout or active markup from authored text.
-- CTAs use the SharePoint Button web part; authored and configured links are HTTPS. A group link or static-line URL may be absent. Present links honor `text_decoration: none` by suppressing the underline; null retains the SharePoint default.
+- Every `table` and `td` declares `border-style:none`. Empty decorative cells declare `padding:0 !important`; whitespace-only or `&nbsp;`-only cells are refused. Gradients, `rgba`, solid borders and em dashes are refused. Large numbers carry their size class on `strong`.
+- CTAs are links, not SharePoint Button web parts; authored and configured links are HTTPS and in-page `#anchor` links are allowed. A group link or static-line URL may be absent. Present links honor `text_decoration: none` by suppressing the underline; null retains the SharePoint default.
 - Resolved person display names omit one trailing parenthesized qualifier. Headline evidence dates render as abbreviated month and day (`Oct 1`), while the authored and archived value remains its ISO date.
 - Stable control IDs preserve deterministic bytes for identical inputs and renderer version.
 
@@ -739,7 +742,7 @@ This surface is configuration-driven and separate from the Outlook email archety
 
 **Preview and structural review:** Authoring preview renders the same SharePoint composition whenever content loads. It writes no save script, intent or send-ready artifact. A banner lists failing gates; failing items carry gate IDs; an item awaiting Owner review is marked `awaiting owner`; restricted content is marked `restricted, will not publish`. MG-2 stays pending in preview, then requires a current `yes` reply and matching Owner approval at release. The agent's QA is structural and records pass, issue or skip with a bounded code and note. No screenshot files are generated or required.
 
-**Owner visual review:** At `approve --stage release`, the Owner confirms that the verified draft was viewed at desktop width and 390 px. The draft must preserve section order, labels, button access, heading hierarchy and no mobile overflow. Provider-specific normalization remains independent structural evidence: it ignores generated IDs but compares title, topic, description, banner, section order, layout factors, emphasis, web-part order, headings, visible text, links and allowed styles. Live SharePoint visual qualification remains `TODO-VERIFY`.
+**Owner visual review:** At `approve --stage release`, the Owner confirms that the verified draft was viewed at desktop width and 390 px. The draft must preserve section order, labels, link access, heading hierarchy and no mobile overflow. Provider-specific normalization remains independent structural evidence: it ignores generated IDs but compares title, topic, automatic description, banner, section order, layout factors, emphasis, web-part order, headings, visible text, links and allowed styles. The publish and send cards repeat: do not save the page in the SharePoint editor. The send card names the published URL and **Share > Send as email**, asks the Owner to confirm To and Cc, and accepts `sent` or `failed` after the human sends. If recording is late or the release was withdrawn while waiting, ask for the actual send time; `failed` remains available for the identified pending attempt. Live SharePoint visual qualification remains `TODO-VERIFY`.
 
 ---
 

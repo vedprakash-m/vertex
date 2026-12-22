@@ -62,7 +62,7 @@ def append_owner_approval(path: Path, approval: OwnerApproval) -> bool:
         str(path), mode="a+", timeout=5, encoding="utf-8"
     ) as handle:
         handle.seek(0)
-        for number, line in enumerate(handle, 1):
+        for number, line in enumerate(iter(handle.readline, ""), 1):
             existing = _decode(line, number)
             if existing.get("approval_id") != approval.approval_id:
                 continue

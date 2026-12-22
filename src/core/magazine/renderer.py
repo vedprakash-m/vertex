@@ -3,11 +3,17 @@ from __future__ import annotations
 import colorsys
 import hashlib
 import json
+import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from html import escape
-from typing import TYPE_CHECKING, Any, Iterable, Mapping, cast
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
 
+from src.core.magazine import card_templates as cards
+from src.core.magazine.gates import evaluate_email_safe
+from src.core.magazine.models import validate_stat_capacity, validate_url
 from src.core.magazine.primitives import (
     RenderBlock,
     RenderPart,
@@ -34,6 +40,14 @@ if TYPE_CHECKING:
 _SCHEMA_VERSION = "1.0"
 _BUTTON_WEB_PART_ID = "0f087d7f-520e-42b7-89c0-496aaf979d58"
 _TITLE_WEB_PART_ID = "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788"
+_SETTINGS = {
+    "isDefaultDescription": True, "isAIGeneratedDescription": False,
+    "isDefaultThumbnail": True, "isSpellCheckEnabled": True,
+    "globalRichTextStylingVersion": 0,
+    "rtePageSettings": {"contentVersion": 5, "indentationVersion": 1},
+    "isEmailReady": False,
+    "webPartsPageSettings": {"isTitleHeadingLevelsEnabled": False, "isLowQualityImagePlaceholderEnabled": False},
+}
 _CONTROL_NAMESPACE = uuid.UUID("e1ed2a4a-0d4f-48b5-92a0-df7be4f5b0ef")
 _PRIMITIVES = {
     "featured_single": render_featured_single,
@@ -63,13 +77,14 @@ def _sha256(payload: bytes) -> str:
 
 def _topic_text(issue: ResolvedIssue) -> str:
     send_date = issue.plan.target_send_date
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    full = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
     topic = issue.edition.page.topic.format(
         issue=issue.plan.issue,
-        month=send_date.strftime("%b"),
+        month=months[send_date.month - 1],
+        MONTH=full[send_date.month - 1].upper(),
         year=send_date.strftime("%Y"),
     )
-    if len(topic) > 24:
-        raise ValueError("SharePoint topic header must be 24 characters or fewer.")
     return topic
 
 
@@ -93,20 +108,6 @@ def _title_values(issue: ResolvedIssue) -> dict[str, str]:
             getattr(template, "banner_alt", "{banner_alt}")
         ).format(**values),
     }
-
-
-def _description_value(issue: ResolvedIssue) -> str | None:
-    policy = getattr(
-        issue.edition.page,
-        "description_policy",
-        "custom",
-    )
-    value = getattr(policy, "value", policy)
-    if value == "custom":
-        return issue.edition.page.description
-    if value == "generated":
-        return None
-    raise ValueError(f"Unknown page description policy: {value!r}.")
 
 
 def _stable_id(*parts: object) -> str:
@@ -147,15 +148,20 @@ def _text_control(
     stable_parts: tuple[object, ...],
     position: dict[str, object],
 ) -> dict[str, object]:
-    return {
+    control = {
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": _emphasis(emphasis),
         "id": _stable_id(*stable_parts, "text"),
         "innerHTML": html,
         "position": position,
         "zoneGroupMetadata": {"type": 0},
+        "isFromSectionTemplate": False,
+        "addedFromPersistedData": True,
+        "contentVersion": 5,
     }
+    value = _emphasis(emphasis)
+    if value:
+        control["emphasis"] = value
+    return control
 
 
 def _button_control(
@@ -194,13 +200,13 @@ def _button_control(
 
 
 def _validate_https_url(url: str) -> None:
-    if not url.startswith("https://"):
-        raise ValueError(f"Newsletter authored links must use https: {url!r}.")
+    validate_url(url)
 
 
 def _validate_links(issue: ResolvedIssue) -> None:
     _validate_https_url(issue.edition.sharepoint.site)
     _validate_https_url(issue.edition.page.banner.url)
+    _validate_https_url(_title_values(issue)["banner_url"])
     configured_section_ids = {section.id for section in issue.edition.sections}
     for resolved in issue.items:
         if (
@@ -209,14 +215,79 @@ def _validate_links(issue: ResolvedIssue) -> None:
         ):
             continue
         action = getattr(resolved.item, "cta", None)
-        if action is not None:
+        if action is not None and not getattr(action, "allow_http", False):
             _validate_https_url(action.url)
+        elif action is not None:
+            validate_url(action.url, allow_http=True)
+        contact = getattr(resolved.item, "contact", None)
+        if contact is not None and getattr(contact, "url", None):
+            _validate_https_url(contact.url)
     for group in issue.edition.groups:
         if group.link is not None:
             _validate_https_url(group.link.url)
     for line in issue.edition.static_lines:
         if line.url:
             _validate_https_url(line.url)
+    for resolved in issue.items:
+        help_config = getattr(resolved.item, "help", None)
+        for action in getattr(help_config, "links", ()):
+            _validate_https_url(action.url)
+    for plug in getattr(issue.plan, "article_plugs", ()):
+        _validate_https_url(plug.url)
+        for action in getattr(plug, "links", ()):
+            _validate_https_url(action.url)
+    closing = getattr(issue.plan, "closing", None)
+    if closing is not None:
+        _validate_https_url(closing.link.url)
+    for resolved in issue.items:
+        for action in getattr(resolved.item, "footer_links", ()):
+            validate_url(action.url, fragment=True)
+    validate_plan_content(issue)
+
+
+def validate_plan_content(issue: ResolvedIssue) -> None:
+    sections = {section.id: section for section in issue.edition.sections}
+    headings: list[str] = []
+    for edition_section in issue.edition.sections:
+        if getattr(edition_section, "anchor", None) is not None and edition_section.anchor != cards.anchor_slug(edition_section.title):
+            raise ValueError(f"{edition_section.id}: section.anchor must equal the generated heading slug.")
+        if getattr(edition_section, "show_heading", None) is True or (
+            getattr(edition_section, "show_heading", None) is None and edition_section.primitive != "featured_single"
+        ):
+            placed = any(item.placement.section_id == edition_section.id for item in issue.items)
+            static = any(line.section == edition_section.id for line in issue.edition.static_lines)
+            if placed or static or edition_section.primitive == "about":
+                headings.append(edition_section.title)
+    for item in issue.items:
+        section = sections.get(item.placement.section_id)
+        if section:
+            cards.validate_stat_pair(item.item, section)
+            validate_stat_capacity(section, len(getattr(item.item, "stat_pair", ()) or getattr(item.item, "headline", ())))
+        title = getattr(item.item, "title", None)
+        if section and section.primitive in {"featured_single", "grid_2", "steps"} and isinstance(title, str) and title:
+            headings.append(title)
+    if getattr(issue.plan, "tiles", ()):
+        headings.append(getattr(issue.edition, "ui_labels", {}).get("at_a_glance", "At a glance"))
+    closing = getattr(issue.plan, "closing", None)
+    if closing is not None:
+        headings.append(closing.title)
+    slugs = [cards.anchor_slug(title) for title in headings if not re.search(r"[^A-Za-z0-9 ,:-]", title)]
+    if len(slugs) != len(set(slugs)):
+        raise ValueError("Newsletter has duplicate heading anchor slugs.")
+    for tile in getattr(issue.plan, "tiles", ()):
+        target = next((value for value in issue.items if value.item.id == tile.item_id), None)
+        if target is None or target.placement.section_id not in sections or target.placement.section_id not in issue.plan.slots or target.item.id not in issue.plan.slots[target.placement.section_id]:
+            raise ValueError(f"Newsletter tile target is not rendered or placed: {tile.item_id!r}.")
+        if not any(fact.id == tile.fact_id for fact in getattr(target.item, "facts", ())):
+            raise ValueError(f"Newsletter tile references unknown item or fact: {tile.item_id}.{tile.fact_id}.")
+        target_section = sections[target.placement.section_id]
+        if tile.anchor_to == "item":
+            title = getattr(target.item, "title", None)
+            if target_section.primitive not in {"featured_single", "grid_2", "steps"} or not isinstance(title, str) or not title:
+                raise ValueError("Newsletter tile target has no rendered item heading; use section.")
+            cards.anchor_slug(title)
+        elif target_section.title not in headings:
+            raise ValueError("Newsletter tile target section heading is not rendered.")
 
 
 def _relative_luminance(color: str) -> float:
@@ -375,7 +446,7 @@ def _intro_html(issue: ResolvedIssue) -> str:
         rendered = [
             f'<span class="{large}">'
             f"<span {primary_style}>"
-            f"{escape(issue.edition.intro[0], quote=True)}</span></span>"
+                f"{escape(issue.edition.intro[0], quote=False)}</span></span>"
         ]
         for text in issue.edition.intro[1:]:
             rendered.extend(
@@ -386,23 +457,14 @@ def _intro_html(issue: ResolvedIssue) -> str:
                     f"{escape(text, quote=True)}</span></span>",
                 )
             )
-        intro = "<p>" + "".join(rendered) + "</p>"
+        intro = '<p style="margin-top:6px;">' + "".join(rendered) + "</p>"
     else:
         intro = ""
-    scope = _scope_bar_html(issue) if issue.edition.scope_bar else ""
-    return intro + scope
+    return intro + cards.tiles(issue)
 
 
 def _section_header_html(issue: ResolvedIssue, section: SectionConfig) -> str:
-    secondary = (
-        getattr(issue.edition.palette, "text_secondary", None)
-        or issue.edition.palette.status_tones["gray"][1]
-    )
-    return (
-        f"<h2>{escape(section.title, quote=True)}</h2>"
-        f'<p><span style="color:{escape(secondary, quote=True)};">'
-        f"{escape(section.subtitle, quote=True)}</span></p>"
-    )
+    return cards.heading(issue, section)
 
 
 def _footer_html(issue: ResolvedIssue) -> str:
@@ -542,45 +604,54 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
     zone_index = 3
     for section in issue.edition.sections:
         validate_primitive_compatibility(section)
-        primitive = _PRIMITIVES[section.primitive]
-        block = primitive(issue, section, _placement(issue, section.id))
-        if not block.parts:
+        placed = tuple(value for value in issue.items if value.placement.section_id == section.id and value.placement.issue == issue.plan.issue)
+        static = any(line.section == section.id for line in issue.edition.static_lines)
+        if not placed and section.primitive != "about" and not static:
+            if section.min_items:
+                raise ValueError(f"Section {section.id!r} requires an item.")
             continue
-        if section.primitive not in {"rows", "about"}:
-            controls.append(
-                _single_html_zone(
-                    html=_section_header_html(issue, section),
-                    emphasis=section.emphasis,
-                    section_id=f"{section.id}:heading",
-                    zone_index=zone_index,
-                    seed=seed,
-                )
-            )
-            zone_index += 1
-        rendered, zone_index = _serialize_block(
-            block=block,
-            zone_start=zone_index,
-            seed=seed,
-        )
-        controls.extend(rendered)
-    controls.append(
-        _single_html_zone(
-            html=_footer_html(issue),
-            emphasis="soft",
-            section_id="footer",
-            zone_index=zone_index,
-            seed=seed,
-        )
-    )
+        if section.primitive == "featured_single":
+            html = cards.featured(issue, section, placed)
+        elif section.primitive == "grid_2":
+            html = cards.grid(issue, section, placed)
+        elif section.primitive == "steps":
+            html = cards.steps(issue, section, placed)
+        elif section.primitive == "rows":
+            html = cards.rows(issue, section, placed)
+        else:
+            html = cards.about(issue, section)
+        if static and section.primitive == "about":
+            html += cards.rows(issue, section, ())
+        elif not placed and static and section.primitive != "rows":
+            html = cards.rows(issue, section, ())
+        if not html:
+            continue
+        controls.append(_single_html_zone(html=_section_header_html(issue, section) + html,
+            emphasis=section.emphasis, section_id=section.id, zone_index=zone_index, seed=seed))
+        zone_index += 1
+    closing = cards.closing(issue)
+    if closing:
+        controls.append(_single_html_zone(html=closing, emphasis="none", section_id="closing",
+            zone_index=zone_index, seed=seed))
+    controls.append({"controlType": 0, "pageSettingsSlice": _SETTINGS})
     return controls
 
 
 def _title_web_part(issue: ResolvedIssue, stable_seed: str) -> dict[str, object]:
     instance_id = _stable_id(stable_seed, "title-web-part")
     values = _title_values(issue)
+    banner = issue.edition.page.banner
+    path = urlsplit(values["banner_url"])
+    site = urlsplit(issue.edition.sharepoint.site)
+    image = (path.path + (f"?{path.query}" if path.query else "") + (f"#{path.fragment}" if path.fragment else "")
+             if path.netloc == site.netloc else values["banner_url"])
     return {
         "controlType": 3,
         "id": instance_id,
+        "isFromSectionTemplate": False,
+        "addedFromPersistedData": True,
+        "reservedWidth": 1612,
+        "reservedHeight": 228,
         "position": {
             "controlIndex": 1,
             "layoutIndex": 1,
@@ -593,6 +664,10 @@ def _title_web_part(issue: ResolvedIssue, stable_seed: str) -> dict[str, object]
             "dataVersion": "1.7",
             "id": _TITLE_WEB_PART_ID,
             "instanceId": instance_id,
+            "description": "Show a banner with title and author information",
+            "audiences": [],
+            "hideOn": {"mobile": False},
+            "containsDynamicDataSource": False,
             "properties": {
                 "alternativeText": values["banner_alt"],
                 "headingLevel": 1,
@@ -600,18 +675,40 @@ def _title_web_part(issue: ResolvedIssue, stable_seed: str) -> dict[str, object]
                     '<h1 class="headingSpacingAbove headingSpacingBelow">'
                     f"{escape(values['title'], quote=True)}</h1>"
                 ),
-                "imageSource": values["banner_url"],
                 "showTopicHeader": True,
                 "title": values["title"],
                 "topicHeader": values["topic"],
+                "imageSourceType": 2,
+                "textAlignment": "Left",
+                "showPublishDate": False,
+                "hasTitleBeenCommitted": True,
+                "layoutType": "FullWidthImage",
+                "isDecorative": True,
+                "enableGradientEffect": False,
+                "authors": [],
+                "customContentDropSupport": "externallink",
+                "authorByline": [],
+                "showTimeToRead": False,
+                "siteId": getattr(banner, "site_id", ""),
+                "webId": getattr(banner, "web_id", ""),
+                "listId": getattr(banner, "list_id", ""),
+                "uniqueId": getattr(banner, "unique_id", ""),
+                "translateX": 50,
+                "translateY": 50,
             },
             "serverProcessedContent": {
                 "htmlStrings": {},
                 "imageSources": {
-                    "imageSource": values["banner_url"],
+                    "imageSource": image,
                 },
                 "links": {},
                 "searchablePlainTexts": {},
+                "customMetadata": {"imageSource": {
+                    "siteid": getattr(banner, "site_id", ""),
+                    "webid": getattr(banner, "web_id", ""),
+                    "listid": getattr(banner, "list_id", ""),
+                    "uniqueid": getattr(banner, "unique_id", ""),
+                }},
             },
             "title": "Banner",
         },
@@ -632,7 +729,6 @@ def _expected_projection(
             "url": title_values["banner_url"],
         },
         "canvas": canvas,
-        "description": _description_value(issue) or "",
         "title": title_values["title"],
         "topic": title_values["topic"],
     }
@@ -641,6 +737,8 @@ def _expected_projection(
 def _preview_html(canvas: Iterable[dict[str, object]], issue: ResolvedIssue) -> str:
     grouped: dict[int, list[dict[str, object]]] = defaultdict(list)
     for control in canvas:
+        if control.get("controlType") == 0:
+            continue
         if control.get("webPartId") == _TITLE_WEB_PART_ID:
             continue
         position = cast(dict[str, object], control["position"])
@@ -776,6 +874,9 @@ def _artifact_values(
     digest_input = input_digest(issue)
     stable_seed = digest_input + ":" + renderer_version
     canvas = _canvas_controls(issue, stable_seed)
+    safety = evaluate_email_safe(canvas)
+    if not safety.passed:
+        raise ValueError(f"Newsletter render is blocked by C6: {', '.join(safety.diagnostics)}")
     canvas_json = _canonical_json(canvas)
     payload = {
         "schema_version": _SCHEMA_VERSION,
@@ -787,9 +888,6 @@ def _artifact_values(
         },
         "canvas": canvas,
     }
-    description = _description_value(issue)
-    if description is not None:
-        payload["description"] = description
     payload_json = _canonical_json(payload)
     expected_json = _canonical_json(
         _expected_projection(issue=issue, canvas=canvas)

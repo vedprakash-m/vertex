@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
+from src.core.magazine.intent_state import open_save_intents
 from src.core.yaml_utils import load_yaml_mapping
-
 
 _SCHEMA_VERSION = "3.0"
 _EDITION_ID = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
@@ -60,6 +60,137 @@ class LoadedEditionRecords(EditionRecords):
     """Edition records plus loader context."""
 
     edition_id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseState:
+    revision: int | None = None
+    draft_observation_id: str | None = None
+    draft_version: str | None = None
+    pin_epoch: int | None = None
+    render_digest: str | None = None
+    archive_digest: str | None = None
+    refusal: str | None = None
+    draft: Mapping[str, object] | None = None
+    release: Mapping[str, object] | None = None
+
+    def fields(self) -> dict[str, object]:
+        return {
+            "release_revision": self.revision,
+            "draft_observation_id": self.draft_observation_id,
+            "draft_version": self.draft_version,
+            "pin_epoch": self.pin_epoch,
+            "render_digest": self.render_digest,
+            "archive_digest": self.archive_digest,
+        }
+
+
+def _revision(row: Mapping[str, object]) -> int:
+    value = row.get("arev")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _version(value: object) -> tuple[int, ...]:
+    if not isinstance(value, str) or re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", value) is None:
+        return ()
+    return tuple(int(part) for part in value.split("."))
+
+
+def _time_value(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def active_release(
+    records: IssueRecords, *, revision: int | None = None, allow_withdrawn: bool = False,
+) -> ReleaseState:
+    """Derive the single release binding and refusal from all issue records."""
+    release = max(records.releases, key=_revision, default=None) if revision is None else next(
+        (row for row in records.releases if _revision(row) == revision), None
+    )
+    if release is None:
+        return ReleaseState(refusal="no approved release")
+    if release.get("state") == "withdrawn" and not allow_withdrawn:
+        return ReleaseState(revision=_revision(release), refusal="release was withdrawn", release=release)
+    binding = release.get("binding")
+    if not isinstance(binding, Mapping):
+        return ReleaseState(revision=_revision(release), refusal="release binding is missing", release=release)
+    identifier = binding.get("draft_observation_id")
+    version = binding.get("page_version")
+    epoch = binding.get("pin_epoch")
+    render = binding.get("render_digest")
+    archive = release.get("archive_digest")
+    state = ReleaseState(
+        revision=_revision(release),
+        draft_observation_id=identifier if isinstance(identifier, str) and identifier else None,
+        draft_version=version if isinstance(version, str) and version else None,
+        pin_epoch=epoch if isinstance(epoch, int) and not isinstance(epoch, bool) else None,
+        render_digest=render if isinstance(render, str) and render else None,
+        archive_digest=archive if isinstance(archive, str) and archive else None,
+        release=release,
+    )
+    if state.draft_observation_id is None:
+        return replace(state, refusal="release binding is incomplete")
+    if (state.draft_version is None or state.pin_epoch is None or state.render_digest is None
+            or state.archive_digest is None):
+        return replace(state, refusal="release binding is incomplete")
+    drafts = [row for row in records.receipts if row.get("record_type") == "observation"
+              and row.get("kind") == "draft" and row.get("pin_epoch") == state.pin_epoch]
+    exact = next((row for row in drafts if row.get("read_id", row.get("observation_id", row.get("intent_id")))
+                  == identifier), None)
+    if exact is None:
+        return replace(state, refusal=None if revision is not None else "no verified draft reference")
+    approval = release.get("publisher_approval")
+    approved = _time_value(approval.get("asserted_at")) if isinstance(approval, Mapping) else None
+    approved_draft = _time_value(exact.get("observed_at"))
+    current_epoch = max((epoch for row in records.receipts
+                         if row.get("record_type") == "observation" and row.get("kind") == "pin"
+                         and isinstance(epoch := row.get("pin_epoch"), int)), default=0)
+    if current_epoch > state.pin_epoch:
+        refusal = "page was re-pinned after release approval"
+    else:
+        refusal = None
+        for row in drafts:
+            if row is exact:
+                continue
+            candidate = _version(row.get("version"))
+            bound = _version(state.draft_version)
+            observed = _time_value(row.get("observed_at"))
+            outcome = row.get("outcome", row.get("result"))
+            newer_version = bool(candidate and bound and candidate > bound)
+            newer_observation = bool(approved_draft is not None and observed is not None and observed > approved_draft)
+            if (outcome not in {"no_change", "abandoned"} and row.get("draft_committed") is not False
+                    and (newer_version or newer_observation)):
+                refusal = "draft changed after approval; a new release approval is required"
+                break
+        for intent in open_save_intents(records.receipts):
+            if intent.get("pin_epoch") != state.pin_epoch or intent.get("intent_id") == identifier:
+                continue
+            issued = _time_value(intent.get("issued_at"))
+            if approved is None or issued is None or issued > approved:
+                refusal = "draft changed after approval; a new release approval is required"
+                break
+    if revision is not None or release.get("state") == "withdrawn" and allow_withdrawn:
+        refusal = None
+    return replace(state, refusal=refusal, draft=exact)
+
+
+def receipt_matches_release(row: Mapping[str, object], state: ReleaseState) -> bool:
+    if state.refusal is not None and not (
+        state.refusal == "release binding is incomplete" and state.draft_observation_id is None
+    ):
+        return False
+    if state.draft_observation_id is None:
+        return True
+    return (
+        row.get("result") == "match"
+        and all(row.get(key) == value for key, value in state.fields().items())
+    )
 
 
 def load_issue(
@@ -245,10 +376,13 @@ def resolve_send_attempt(
     *,
     status: str,
     resolved_at: datetime,
+    sent_at: datetime | None = None,
 ) -> bool:
     """Append one terminal v3 outcome for a pending send attempt."""
     if status not in {"sent", "failed"}:
         raise ValueError("Send outcome must be sent or failed.")
+    if status == "failed" and sent_at is not None:
+        raise ValueError("Failed send cannot have a sent time.")
     matching = [
         row
         for row in _jsonl(path, issue=1, kind="receipt")
@@ -269,6 +403,10 @@ def resolve_send_attempt(
             "resolved_at": _wire_time(resolved_at),
         }
     )
+    if sent_at is not None:
+        row["sent_at"] = _wire_time(sent_at)
+    elif status == "failed":
+        row.pop("sent_at", None)
     _validate_record(row, kind="receipt", path=path, issue=1)
     _append_mapping(path, row)
     return True

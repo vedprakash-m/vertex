@@ -9,6 +9,9 @@ let providerCode = "other";
 let checkoutEstablished = false;
 let discardRequest = null;
 let discarded = false;
+let committedDraft = null;
+let saveSent = false;
+let saveRejected = false;
 
 const downloadRecord = value => {
   const text = JSON.stringify(value, null, 2) + "\n";
@@ -43,33 +46,6 @@ const canonicalJson = value => {
   }
   return JSON.stringify(value);
 };
-const withDescriptionSettings = value => {
-  if (typeof value !== "string") throw new Error("Approved canvas is not JSON text.");
-  let rows;
-  try { rows = JSON.parse(value); } catch (_error) { throw new Error("Approved canvas is not valid JSON."); }
-  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
-    throw new Error("Approved canvas must contain control objects.");
-  }
-  const settings = {controlType:0,htmlAttributes:["modifiedDescription"],pageSettingsSlice:{isDefaultDescription:false}};
-  const marked = rows.map((row, index) => (Array.isArray(row.htmlAttributes) && row.htmlAttributes.includes("modifiedDescription")) || (row.controlType === 0 && Object.hasOwn(row.pageSettingsSlice ?? {}, "isDefaultDescription")) ? index : -1).filter(index => index >= 0);
-  if (marked.length) {
-    if (marked.length !== 1 || marked[0] !== rows.length - 1 || canonicalJson(rows.at(-1)) !== canonicalJson(settings)) {
-      throw new Error("Invalid description settings control.");
-    }
-    return value;
-  }
-  const closing = value.lastIndexOf("]");
-  return value.slice(0, closing) + (rows.length ? "," : "") + JSON.stringify(settings) + value.slice(closing);
-};
-const hasDescriptionSettings = value => {
-  try {
-    const rows = JSON.parse(value);
-    if (!Array.isArray(rows)) return false;
-    const marked = rows.filter(row => (Array.isArray(row?.htmlAttributes) && row.htmlAttributes.includes("modifiedDescription")) || (row?.controlType === 0 && Object.hasOwn(row.pageSettingsSlice ?? {}, "isDefaultDescription")));
-    return marked.length === 1 && marked[0] === rows.at(-1) &&
-      canonicalJson(marked[0]) === canonicalJson({controlType:0,htmlAttributes:["modifiedDescription"],pageSettingsSlice:{isDefaultDescription:false}});
-  } catch (_error) { return false; }
-};
 const predictedCanvasText = (value, site) => {
   if (typeof value !== "string") return value == null ? "" : canonicalJson(value);
   let controls;
@@ -79,17 +55,51 @@ const predictedCanvasText = (value, site) => {
     Array.isArray(row) ? row.some(hasFloat) :
     row && typeof row === "object" ? Object.values(row).some(hasFloat) : false;
   if (hasFloat(controls)) return value;
-  const titleId = "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788";
+  const siteHost = new RegExp(String.raw`^https://([A-Za-z0-9.-]+(?::[0-9]+)?)(?:/|$)`);
+  const sameLink = new RegExp(String.raw`^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([A-Za-z0-9._~:?@!$&()*+,;=%-][A-Za-z0-9._~:/?@!$&()*+,;=%#-]*)$`);
+  const unsafeLink = new RegExp(String.raw`%2e|&(?:#(?:x[0-9a-f]+|[0-9]+)|[a-z][a-z0-9]+);|(?:^|/)\.\.?(?:/|$)`, "i");
+  const teamsLink = new RegExp(String.raw`^https://teams\.microsoft\.com/l/chat/0/0\?users=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:,[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)*$`);
+  const htmlTag = new RegExp(String.raw`(<(?:[^>"']|"[^"]*"|'[^']*')*>)`);
+  const href = new RegExp(String.raw`([\x09\x0a\x0c\x0d\x20]href[\x09\x0a\x0c\x0d\x20]*=[\x09\x0a\x0c\x0d\x20]*)(["'])([A-Za-z0-9:/?#\[\]@!$&()*+,;=%._~-]+)\2(?=[\x09\x0a\x0c\x0d\x20]|/?>|$)`, "gi");
   const relative = input => {
-    try {
-      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(input) || input.includes("\\")) return input;
-      const target = new URL(input), origin = new URL(site);
-      if (target.username || target.password || origin.username || origin.password ||
-          target.origin !== origin.origin || target.pathname.split("/").some(part => part === "." || part === "..")) return input;
-      const rawPath = input.match(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]+(\/[^?#]*)?/i)?.[1] || "/";
-      if (rawPath.split("/").some(part => part === "." || part === "..")) return input;
-      return rawPath + (target.search || "") + (target.hash || "");
-    } catch (_error) { return input; }
+    const host = typeof site === "string" ? site.match(siteHost) : null;
+    const link = input.match(sameLink);
+    if (!host || !link || link[0] !== input || host[1] !== link[1] || unsafeLink.test(input)) return input;
+    return "/" + link[2];
+  };
+  const teamsUsers = input => teamsLink.test(input) ? input.replaceAll("@", "%40") : input;
+  const html = value => value.split(htmlTag).map(part => {
+    if (!part.startsWith("<")) return part.replaceAll("&#39;", "'");
+    return part.replace(/(<strong\b[^>]*?)[\x09\x0a\x0c\x0d\x20]+style=(['"])[\x09\x0a\x0c\x0d\x20]*(?:\2|(?=>))/gi, "$1")
+      .replace(href, (match, attribute, quote, url) => {
+        const rewritten = teamsUsers(relative(url));
+        return rewritten === url ? match : `${attribute}${quote}${rewritten}${quote}`;
+      });
+  }).join("");
+  const processedContent = processed => {
+    const htmlStrings = processed.htmlStrings;
+    if (htmlStrings && typeof htmlStrings === "object" && !Array.isArray(htmlStrings)) {
+      for (const [key, value] of Object.entries(htmlStrings)) {
+        if (typeof value === "string") htmlStrings[key] = html(value);
+      }
+    }
+    for (const key of ["imageSources", "links"]) {
+      const values = processed[key];
+      if (values && typeof values === "object" && !Array.isArray(values)) {
+        for (const [name, value] of Object.entries(values)) {
+          if (typeof value === "string") values[name] = relative(value);
+        }
+      }
+    }
+    const source = processed.customMetadata?.imageSource;
+    if (source && typeof source === "object" && !Array.isArray(source)) {
+      const keys = ["siteId", "webId", "listId", "uniqueId"];
+      const result = Object.create(null);
+      for (const [key, value] of Object.entries(source)) {
+        result[keys.includes(key) ? key.toLowerCase() : key] = value;
+      }
+      processed.customMetadata.imageSource = result;
+    }
   };
   const order = (object, preferred, slots = false) => {
     const ordered = preferred.filter(key => Object.hasOwn(object, key));
@@ -108,21 +118,32 @@ const predictedCanvasText = (value, site) => {
     return result;
   };
   for (const [index, row] of controls.entries()) {
+    if (typeof row.innerHTML === "string") row.innerHTML = html(row.innerHTML);
     const data = row.webPartData;
     if (data && typeof data === "object" && !Array.isArray(data)) {
       const processed = data.serverProcessedContent;
       if (processed && typeof processed === "object" && !Array.isArray(processed)) {
-        const id = data.id ?? row.webPartId;
-        if (row.controlType === 3 && typeof id === "string" && id.toLowerCase() === titleId) {
-          const images = processed.imageSources;
-          if (images && typeof images.imageSource === "string") images.imageSource = relative(images.imageSource);
-        }
+        processedContent(processed);
         data.serverProcessedContent = order(processed, ["htmlStrings", "searchablePlainTexts", "imageSources", "links"], true);
       }
     }
     controls[index] = order(row, ["innerHTML", "webPartData"]);
   }
   return JSON.stringify(controls);
+};
+const bannerIdentity = value => {
+  let controls;
+  try { controls = JSON.parse(value); } catch (_error) { return null; }
+  if (!Array.isArray(controls)) return null;
+  const titleId = "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788";
+  const row = controls.find(control => control?.controlType === 3 &&
+    String(control.webPartData?.id ?? control.webPartId).toLowerCase() === titleId);
+  if (!row) return null;
+  const data = row.webPartData || {};
+  return {
+    url: data.serverProcessedContent?.imageSources?.imageSource,
+    ids: Object.fromEntries(["siteId", "webId", "listId", "uniqueId"].map(key => [key, data.properties?.[key]])),
+  };
 };
 const decodeNestedEntities = value => {
   const decode = input => String(input).replace(
@@ -250,7 +271,9 @@ const titleAreaFields = item => {
       } catch (_error) {
         providerCode = "other";
       }
-      throw new Error(`SharePoint request failed: ${response.status}`);
+      const error = new Error(`SharePoint request failed: ${response.status}`);
+      error.status = response.status;
+      throw error;
     }
     return response;
   };
@@ -329,11 +352,11 @@ const titleAreaFields = item => {
       get(
         `${pageEndpoint}?$select=Version,IsPageCheckedOutToCurrentUser,Title,` +
         "TopicHeader,BannerImageUrl,Description,CanvasContent1," +
-        "LayoutWebpartsContent"
+        "LayoutWebpartsContent,PageLayoutType"
       ),
       get(
         `${site}/_api/web/GetFileByServerRelativeUrl(` +
-        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType`
+        `'${pagePath.replaceAll("'", "''")}')?$select=CheckOutType,LockedByUser/Id&$expand=LockedByUser`
       ),
       get(`${listItemEndpoint}/versions?$select=VersionLabel,Created`),
     ]);
@@ -351,10 +374,11 @@ const titleAreaFields = item => {
     const contentItem = {
       ...item,
       ...(sitePage?.Title == null ? {} : {Title: sitePage.Title}),
-      ...(sitePage?.Description == null ? {} : {Description: sitePage.Description}),
+      ...(sitePage && Object.hasOwn(sitePage, "Description") ? {Description: sitePage.Description} : {}),
       ...(sitePage && Object.hasOwn(sitePage, "BannerImageUrl") ? {BannerImageUrl: sitePage.BannerImageUrl} : {}),
       ...(sitePage?.CanvasContent1 == null ? {} : {CanvasContent1: sitePage.CanvasContent1}),
       ...(sitePage?.LayoutWebpartsContent == null ? {} : {LayoutWebpartsContent: sitePage.LayoutWebpartsContent}),
+      ...(sitePage?.PageLayoutType == null ? {} : {PageLayoutType: sitePage.PageLayoutType}),
     };
     const state = {
       item: contentItem,
@@ -387,6 +411,43 @@ const titleAreaFields = item => {
     }
     return state;
   };
+  const ownership = (state, expectedId) => {
+    const owners = [state.item.CheckoutUser?.Id, state.fileState.LockedByUser?.Id,
+      state.sitePage.LockedBy?.Id ?? state.sitePage.LockedBy];
+    return owners.every(owner => owner == null || owner === "" ||
+      (expectedId != null && String(owner) === String(expectedId)));
+  };
+  const checkedIn = state => state.sitePage.IsPageCheckedOutToCurrentUser === false &&
+    state.fileState.CheckOutType === 2 && ownership(state, INTENT.pinned_user_id);
+  const nextVersion = version => {
+    const parts = String(version).split(".").map(Number);
+    return `${parts[0]}.${(parts[1] || 0) + 1}`;
+  };
+  const stateHashes = async state => {
+    const titleArea = titleAreaFields(state.item);
+    return fieldHashes(state.item, {
+      title: state.sitePage.Title ?? titleArea.title,
+      topic: Object.hasOwn(state.sitePage, "TopicHeader") ? state.sitePage.TopicHeader ?? "" : "",
+    }, state.sitePage);
+  };
+  const stateMatches = async (state, expectedItem) => {
+    const hashes = await stateHashes(state);
+    const expected = await fieldHashes({
+      ...expectedItem, Title: PAYLOAD.Title, CanvasContent1: PAYLOAD.CanvasContent1,
+      LayoutWebpartsContent: "[]",
+    }, {title: PAYLOAD.Title, topic: ""}, {
+      BannerImageUrl: null, Description: state.sitePage.Description,
+    });
+    const predicted = await fingerprint(predictedCanvasText(PAYLOAD.CanvasContent1, site));
+    return Object.hasOwn(state.sitePage, "BannerImageUrl") &&
+      (state.sitePage.BannerImageUrl == null || state.sitePage.BannerImageUrl === "") &&
+      Object.hasOwn(state.sitePage, "TopicHeader") &&
+      (state.sitePage.TopicHeader == null || state.sitePage.TopicHeader === "") &&
+      state.sitePage.LayoutWebpartsContent === "[]" &&
+      Object.entries(expected).every(([key, value]) => key === "description" ||
+        hashes[key] === value || (key === "canvas" && hashes[key] === predicted)) &&
+      Object.keys(hashes).length === Object.keys(expected).length;
+  };
   const assertTarget = async (state, expectedVersion = EXPECTED_VERSION) => {
     assertIdentity(state);
     const item = state.item;
@@ -409,10 +470,15 @@ const titleAreaFields = item => {
       throw new Error("SharePoint layout differs from the pinned layout.");
     }
     if (INTENT.field_hashes) {
-      const titleArea = titleAreaFields(item);
+      const titleArea = titleAreaFields({
+        ...item,
+        ...(state.sitePage.LayoutWebpartsContent == null ? {} : {
+          LayoutWebpartsContent: state.sitePage.LayoutWebpartsContent
+        })
+      });
       const liveHashes = await fieldHashes(item, {
         title: state.sitePage.Title ?? titleArea.title,
-        topic: Object.hasOwn(state.sitePage, "TopicHeader") ? state.sitePage.TopicHeader ?? "" : titleArea.topic,
+        topic: titleArea.topic,
       }, state.sitePage);
       if (
         Object.entries(INTENT.field_hashes).some(
@@ -427,12 +493,17 @@ const titleAreaFields = item => {
   };
 
   const before = await assertTarget(await readState());
+  if (before.sitePage.PageLayoutType !== "Article") {
+    failureStep = "article";
+    throw new Error("SharePoint page is not Article; use a copy of a previous Article page.");
+  }
   if (
     before.sitePage.IsPageCheckedOutToCurrentUser !== false
       || before.fileState.CheckOutType !== 2
+      || !ownership(before, INTENT.pinned_user_id)
   ) {
     failureStep = "checkout";
-    throw new Error("SharePoint page is already checked out.");
+    throw new Error("SharePoint page is locked or checked out by another user.");
   }
 
   const currentUser = await request(
@@ -451,14 +522,43 @@ const titleAreaFields = item => {
   }
   if (
     INTENT.render_digest !== RENDER_DIGEST ||
-    await fingerprint(JSON.stringify(PAYLOAD)) !== INTENT.payload_fingerprint
+    await fingerprint(canonicalJson(PAYLOAD)) !== INTENT.payload_fingerprint
   ) {
     failureStep = "payload";
     throw new Error("SharePoint save payload differs from the save intent.");
   }
-  if (!Object.hasOwn(PAYLOAD, "BannerImageUrl") || PAYLOAD.BannerImageUrl == null) {
+  if (Object.keys(PAYLOAD).sort().join(",") !== "CanvasContent1,LayoutWebpartsContent,Title" ||
+      PAYLOAD.LayoutWebpartsContent !== "[]") {
     failureStep = "payload";
-    throw new Error("Approved save payload is missing banner.");
+    throw new Error("Approved save payload must contain exactly Title, CanvasContent1 and layout [].");
+  }
+  const banner = bannerIdentity(PAYLOAD.CanvasContent1);
+  if (banner) {
+    failureStep = "banner-identity";
+    const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (typeof banner.url !== "string" || !banner.url ||
+        !Object.values(banner.ids).every(value => typeof value === "string" && guid.test(value))) {
+      throw new Error("Approved banner identity is missing a URL or GUID.");
+    }
+    const target = new URL(banner.url, site);
+    if (target.origin !== new URL(site).origin) throw new Error("Approved banner URL is outside the pinned site.");
+    const filePath = target.pathname.replaceAll("'", "''");
+    const file = await get(`${site}/_api/web/GetFileByServerRelativeUrl('${filePath}')` +
+      "?$select=UniqueId");
+    const parent = await get(`${site}/_api/web/GetFileByServerRelativeUrl('${filePath}')` +
+      "/ListItemAllFields/ParentList?$select=Id");
+    const bannerWeb = await get(`${site}/_api/web?$select=Id`);
+    const siteCollection = await get(`${site}/_api/site?$select=Id`);
+    const identity = {
+      siteId: responseValue(siteCollection, "Id"),
+      webId: responseValue(bannerWeb, "Id"),
+      listId: responseValue(parent, "Id"),
+      uniqueId: responseValue(file, "UniqueId"),
+    };
+    if (Object.entries(banner.ids).some(([key, value]) =>
+      normalizeGuid(identity[key]) !== normalizeGuid(value))) {
+      throw new Error("SharePoint banner file identity differs from the approved banner.");
+    }
   }
   const context = await request(`${site}/_api/contextinfo`, {
     method: "POST",
@@ -475,6 +575,16 @@ const titleAreaFields = item => {
     headers: postHeaders
   }, [423]);
   failureStep = "checkout";
+  const freshBeforeCheckout = await assertTarget(await readState());
+  if (freshBeforeCheckout.sitePage.PageLayoutType !== "Article") {
+    failureStep = "article";
+    throw new Error("SharePoint page is not Article; use a copy of a previous Article page.");
+  }
+  if (freshBeforeCheckout.sitePage.IsPageCheckedOutToCurrentUser !== false ||
+      freshBeforeCheckout.fileState.CheckOutType !== 2 ||
+      !ownership(freshBeforeCheckout, currentUser.Id)) {
+    throw new Error("SharePoint page is locked or checked out by another user.");
+  }
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
   checkoutEstablished = true;
 
@@ -491,74 +601,76 @@ const titleAreaFields = item => {
     throw new Error("SharePoint checkout was not established.");
   }
   failureStep = "save";
-  const {LayoutWebpartsContent: payloadLayout} = PAYLOAD;
-  const payloadTitleArea = titleAreaFields({
-    LayoutWebpartsContent: payloadLayout,
-    Title: PAYLOAD.Title,
-  });
   const sitePagePayload = {
     Title: PAYLOAD.Title,
-    BannerImageUrl: PAYLOAD.BannerImageUrl,
-    TopicHeader: Object.hasOwn(PAYLOAD, "TopicHeader") ? PAYLOAD.TopicHeader ?? "" : payloadTitleArea.topic,
-    Description: PAYLOAD.Description ?? "",
-    CanvasContent1: withDescriptionSettings(PAYLOAD.CanvasContent1),
+    CanvasContent1: PAYLOAD.CanvasContent1,
+    LayoutWebpartsContent: "[]",
   };
-  const verifiedLayout = String(
-    checkedOut.sitePage.LayoutWebpartsContent
-      ?? checkedOut.item.LayoutWebpartsContent
-      ?? ""
-  );
-  await request(`${pageEndpoint}/savepageasdraft`, {
-    method: "POST",
-    headers: postHeaders,
-    body: JSON.stringify(sitePagePayload),
-  });
+  const freshBeforeSave = assertIdentity(await readState());
+  if (!ownership(freshBeforeSave, currentUser.Id) ||
+      freshBeforeSave.sitePage.IsPageCheckedOutToCurrentUser !== true ||
+      freshBeforeSave.sitePage.PageLayoutType !== "Article" ||
+      String(freshBeforeSave.sitePage.Version) !== checkoutVersion) {
+    discardRequest = null;
+    throw new Error("SharePoint Article, lock, checkout owner or version changed; stop and re-pin.");
+  }
+  saveSent = true;
+  let saveResponse;
+  try {
+    saveResponse = await request(`${pageEndpoint}/savepageasdraft`, {
+      method: "POST",
+      headers: postHeaders,
+      body: JSON.stringify(sitePagePayload),
+    });
+  } catch (error) {
+    if (error?.status >= 400 && error.status < 500) {
+      saveSent = false;
+      saveRejected = true;
+    }
+    throw error;
+  }
+  let saveVersion = null;
+  try {
+    const saved = await saveResponse.clone().json();
+    saveVersion = saved?.Version ?? saved?.d?.Version ?? null;
+  } catch (_error) {}
+  const saveVersionMatches = version => saveVersion != null
+    ? String(version) === String(saveVersion)
+    : String(version) === nextVersion(checkoutVersion) ||
+      (compareVersions(checkoutVersion, EXPECTED_VERSION) > 0 && String(version) === checkoutVersion);
 
-  const after = assertIdentity(
+  let after = assertIdentity(
     await pollState(state => (
-      state.sitePage.IsPageCheckedOutToCurrentUser !== true &&
-      compareVersions(state.sitePage.Version, EXPECTED_VERSION) > 0 &&
+      checkedIn(state) &&
+      saveVersionMatches(state.sitePage.Version) &&
       state.versions.some(
         row => String(row.VersionLabel) === String(state.sitePage.Version)
       )
     ))
   );
+  if (!saveVersionMatches(after.sitePage.Version) || !checkedIn(after) ||
+      !after.versions.some(row => String(row.VersionLabel) === String(after.sitePage.Version)) ||
+      after.sitePage.PageLayoutType !== "Article" ||
+      !await stateMatches(after, checkedOut.item)) {
+    failureStep = "save";
+    throw new Error("SharePoint draft did not verify.");
+  }
+  committedDraft = {
+    version: String(after.sitePage.Version), checked_out: false,
+    field_hashes: await stateHashes(after), page_layout_type: after.sitePage.PageLayoutType,
+    layout_fingerprint: await fingerprint(after.sitePage.LayoutWebpartsContent),
+  };
   const currentVersion = String(after.sitePage.Version);
   const itemTitleArea = titleAreaFields(after.item);
   const liveFieldHashes = await fieldHashes(
     after.item,
     {
       title: after.sitePage.Title ?? itemTitleArea.title,
-      topic: Object.hasOwn(after.sitePage, "TopicHeader") ? after.sitePage.TopicHeader ?? "" : itemTitleArea.topic,
+      topic: Object.hasOwn(after.sitePage, "TopicHeader") ? after.sitePage.TopicHeader ?? "" : "",
     },
     after.sitePage
   );
-  const expectedFieldHashes = await fieldHashes({
-    ...checkedOut.item,
-    Title: sitePagePayload.Title ?? checkedOut.item.Title,
-    BannerImageUrl: sitePagePayload.BannerImageUrl,
-    Description: sitePagePayload.Description,
-    CanvasContent1: sitePagePayload.CanvasContent1,
-    LayoutWebpartsContent: verifiedLayout,
-  }, {
-    title: sitePagePayload.Title ?? payloadTitleArea.title,
-    topic: sitePagePayload.TopicHeader ?? "",
-  });
-  const predictedCanvasHash = Object.hasOwn(sitePagePayload, "CanvasContent1")
-    ? await fingerprint(predictedCanvasText(sitePagePayload.CanvasContent1, site))
-    : null;
-  const fieldsMatch = hasDescriptionSettings(after.sitePage.CanvasContent1) &&
-    Object.hasOwn(after.sitePage, "BannerImageUrl") &&
-    after.sitePage.BannerImageUrl === sitePagePayload.BannerImageUrl &&
-    Object.hasOwn(after.sitePage, "Description") &&
-    after.sitePage.Description === sitePagePayload.Description &&
-    Object.hasOwn(after.sitePage, "TopicHeader") &&
-    (after.sitePage.TopicHeader === sitePagePayload.TopicHeader ||
-      (sitePagePayload.TopicHeader === "" && after.sitePage.TopicHeader === null)) &&
-    Object.entries(expectedFieldHashes).every(([key, value]) =>
-    liveFieldHashes[key] === value ||
-    (key === "canvas" && liveFieldHashes[key] === predictedCanvasHash)
-  ) && Object.keys(liveFieldHashes).length === Object.keys(expectedFieldHashes).length;
+  const fieldsMatch = after.sitePage.PageLayoutType === "Article" && await stateMatches(after, checkedOut.item);
   const outcome = (
     after.sitePage.IsPageCheckedOutToCurrentUser !== true &&
     compareVersions(currentVersion, EXPECTED_VERSION) > 0 &&
@@ -603,7 +715,9 @@ const titleAreaFields = item => {
       ? String(currentUser.Id)
       : null,
     field_hashes: liveFieldHashes,
-    payload_fingerprint: await fingerprint(JSON.stringify(PAYLOAD)),
+    draft_committed: true,
+    page_layout_type: after.sitePage.PageLayoutType,
+    payload_fingerprint: await fingerprint(canonicalJson(PAYLOAD)),
     layout_fingerprint: await fingerprint(
       after.sitePage.LayoutWebpartsContent
       ?? after.item.LayoutWebpartsContent
@@ -620,9 +734,11 @@ const titleAreaFields = item => {
   return observation;
 })().catch(async (error) => {
   const item = latestState?.item;
-  const latestVersion = latestState?.sitePage?.Version;
+  const latestVersion = committedDraft?.version ?? latestState?.sitePage?.Version;
   const originalProviderCode = providerCode;
   if (
+    !saveSent &&
+    !saveRejected &&
     checkoutEstablished &&
     discardRequest &&
     latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
@@ -641,9 +757,16 @@ const titleAreaFields = item => {
     intent_id: INTENT.intent_id,
     pin_epoch: INTENT.pin_epoch,
     outcome: "failed",
+    draft_committed: committedDraft ? true : saveSent ? null : false,
+    recovery: saveSent ? "save sent, result not confirmed; stop and re-pin" : "stop and re-pin",
+    page_layout_type: committedDraft?.page_layout_type ?? latestState?.sitePage?.PageLayoutType ?? null,
+    checked_out: committedDraft?.checked_out ?? latestState?.sitePage?.IsPageCheckedOutToCurrentUser ?? null,
+    layout_fingerprint: committedDraft?.layout_fingerprint ?? null,
     discarded,
     step: failureStep,
-    error_message: sanitizeErrorMessage(error),
+    error_message: sanitizeErrorMessage(saveSent
+      ? new Error(`${sanitizeErrorMessage(error)} save sent, result not confirmed; stop and re-pin.`)
+      : error),
     provider_error_code: sanitizeCode(providerCode),
     observed_at: new Date().toISOString(),
     page: {...PIN, item_id: String(PIN.item_id)},
@@ -652,7 +775,7 @@ const titleAreaFields = item => {
       latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
         ? INTENT.pinned_user_id ?? null
         : null,
-    field_hashes: item ? await (async () => {
+    field_hashes: committedDraft?.field_hashes ?? (item ? await (async () => {
       const effectiveItem = latestState?.sitePage?.LayoutWebpartsContent == null
         ? item
         : {
@@ -685,11 +808,12 @@ const titleAreaFields = item => {
         ).join("");
       }
       return result;
-    })() : null,
+    })() : null),
     render_digest: RENDER_DIGEST,
   });
   console.log(
     `VERTEX RESULT: FAILED ${failureStep}. ` +
+    (saveSent ? `save sent, result not confirmed; stop and re-pin. ` : "") +
     `Tell the agent: save failed ${INTENT.intent_id}`
   );
   console.error(error);

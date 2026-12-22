@@ -50,7 +50,7 @@ def test_magazine_cli_registers_exact_surface() -> None:
         "feedback": {"list", "record"},
         "intake": {"import", "vet"},
         "item": {"edit", "new"},
-        "plan": {"drop", "new", "place"},
+        "plan": {"content", "drop", "new", "place"},
         "replies": {"add"},
     }
     for name, expected in nested.items():
@@ -68,6 +68,8 @@ def test_magazine_cli_registers_exact_surface() -> None:
         "--issue",
     }
     assert _option_names(command.commands["record"]) == expected_record
+    reference = (REPO_ROOT / "tests/contracts/cli_reference_snapshot.md").read_text(encoding="utf-8")
+    assert "#### `vertex magazine plan content`" in reference
 
 
 def test_magazine_cli_exposes_v3_newsletter_surface() -> None:

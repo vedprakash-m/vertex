@@ -2,21 +2,26 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
-from email import policy
-from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
+import portalocker
 import pytest
 import yaml
 
 import src.core.magazine.approval as approval
 from src.commands import magazine_reads
 from src.core.ledger.source_refs import OperatorAssertionRef
-from src.core.magazine.approvals import load_owner_approvals
+from src.core.magazine.approvals import (
+    OwnerApproval,
+    append_owner_approval,
+    load_owner_approvals,
+)
 from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
 from src.core.magazine.models import GateResult, PageIdentity
 from src.core.magazine.normalize import PageObservation, project_expected
@@ -29,14 +34,12 @@ from src.core.magazine.receipts import (
     SaveIntent,
     ObservationOutcome,
     close_intent,
-    latest_receipt,
     load_intents,
     load_receipts,
     record_check,
     record_draft,
     record_intent,
     record_pin,
-    record_publish,
 )
 from src.core.magazine.reads import record_save_observation
 from src.core.magazine.replies import (
@@ -59,6 +62,41 @@ _RECORDED = OperatorAssertionRef(
     session="session-1",
 )
 _VERIFY_ADO_REVISIONS = approval._verify_ado_revisions
+
+
+def test_owner_approval_duplicate_releases_lock_before_handle_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    path = tmp_path / "approvals.jsonl"
+    first = OwnerApproval("approval-1", "item-1", 1, "a" * 64, "reply-1",
+                          "EXAMPLE\\operator", _RECORDED.asserted_at, ())
+    second = replace(first, approval_id="approval-2", reply_id="reply-2")
+    assert append_owner_approval(path, first)
+    assert append_owner_approval(path, second)
+    real_unlock = portalocker.unlock
+    outcomes: list[str] = []
+
+    def unlock(handle) -> None:
+        try:
+            real_unlock(handle)
+        except OSError as error:
+            outcomes.append(str(error))
+            raise
+        assert not handle.closed
+        child = subprocess.run(
+            [sys.executable, "-c",
+             ("import portalocker,sys; lock=portalocker.Lock(sys.argv[1],mode='r+',timeout=0); "
+              "lock.acquire(); lock.release()"),
+             str(path)],
+            capture_output=True, text=True, check=False,
+        )
+        outcomes.append(child.stderr)
+        assert child.returncode == 0, child.stderr
+
+    monkeypatch.setattr("portalocker.portalocker.unlock", unlock)
+    assert not append_owner_approval(path, first)
+    assert outcomes == [""]
+    assert "suppressed error while releasing lock" not in caplog.text
 
 
 @pytest.fixture(autouse=True)
@@ -421,7 +459,8 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
     intent = next(json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()
                   if json.loads(line).get("record_type") == "intent")
     assert intent["field_hashes"] == old_hashes
-    assert payload["Description"] != "old description"
+    assert set(payload) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
+    assert payload["LayoutWebpartsContent"] == "[]"
     assert payload["CanvasContent1"] != "old body"
     monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", program_root.parent)
     canvas = sha256(payload["CanvasContent1"].encode()).hexdigest()
@@ -445,21 +484,26 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
         "schema_version": "3.0", "record_type": "save_observation", "intent_id": intent["intent_id"],
         "pin_epoch": 1, "outcome": "saved", "observed_at": "2026-11-03T14:32:00Z",
         "checkout_version": "3.1", "version": "3.2", "checked_out": False,
+        "page_layout_type": "Article",
         "page": intent["target"],
         "render_digest": result["render_digest"], "payload_fingerprint": intent["payload_fingerprint"],
         "field_hashes": {
             "title": sha256(payload["Title"].encode()).hexdigest(),
-            "topic": sha256(payload["TopicHeader"].encode()).hexdigest(),
-            "banner": sha256(payload["BannerImageUrl"].encode()).hexdigest(),
-            "description": sha256((payload["Description"] if scenario != "description" else "wrong").encode()).hexdigest(),
+            "topic": sha256(b"").hexdigest(),
+            "banner": sha256(b"").hexdigest(),
+            "description": sha256(b"" if scenario != "description" else b"wrong").hexdigest(),
             "canvas": canvas,
-            "layout": old_hashes["layout"],
+            "layout": sha256(b"[]").hexdigest(),
         },
     }
+    if scenario == "description":
+        assert observation["field_hashes"]["description"] != sha256(b"").hexdigest()
     download = tmp_path / "save.json"
     download.write_text(json.dumps(observation), encoding="utf-8")
     if scenario == "tampered":
-        script_path.write_text(script.replace(payload["Description"], "tampered"), encoding="utf-8")
+        tampered = script.replace(f'"Title":{json.dumps(payload["Title"])}', '"Title":"tampered"')
+        assert tampered != script
+        script_path.write_text(tampered, encoding="utf-8")
     if scenario == "missing":
         script_path.unlink()
     if scenario in {"tampered", "missing"}:
@@ -475,7 +519,7 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
     )
     recorded = json.loads(receipts.read_text(encoding="utf-8").splitlines()[-1])
     assert recorded["kind"] == "draft"
-    assert recorded["outcome"] == ("mismatch" if scenario in {"canvas", "description"} else "match")
+    assert recorded["outcome"] == ("mismatch" if scenario == "canvas" else "match")
     assert recorded["field_hashes"] == observation["field_hashes"]
     assert json.loads(receipts.read_text(encoding="utf-8").splitlines()[0])["field_hashes"] == old_hashes
 
@@ -546,61 +590,6 @@ def _enable_reader_visible(program_root: Path) -> None:
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     payload["sharepoint"]["drafts_visible_to_readers"] = True
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-
-
-def _publish(
-    program_root: Path,
-    artifacts,
-    release_result: dict[str, object],
-) -> None:
-    digest = artifacts.manifest.render_digest
-    record_publish(
-        _issue_root(program_root) / "receipts.jsonl",
-        PageObservation(
-            observation_id="publish-1",
-            observed_at=datetime(2026, 11, 3, 14, tzinfo=timezone.utc),
-            page=_page(),
-            page_version="4.0",
-            has_newer_draft=False,
-            publication={
-                "render_digest": digest,
-                "published_version": "4.0",
-                "latest_published_version": "4.0",
-                "published_at": "2026-11-03T13:30:00Z",
-                "approved": True,
-            },
-            canvas=project_expected(artifacts),
-            analytics={},
-        ),
-        expected_page=_page(),
-        expected_projection=project_expected(artifacts),
-        archive_digest=str(release_result["archive_digest"]),
-        render_digest=digest,
-        recorded=_RECORDED,
-    )
-    record_check(
-        _issue_root(program_root) / "receipts.jsonl",
-        PageObservation(
-            observation_id="check-after-publish",
-            observed_at=datetime(2026, 11, 3, 14, 30, tzinfo=timezone.utc),
-            page=_page(),
-            page_version="4.0",
-            has_newer_draft=False,
-            publication={
-                "render_digest": digest,
-                "published_version": "4.0",
-                "latest_published_version": "4.0",
-                "published_at": "2026-11-03T13:30:00Z",
-                "approved": True,
-            },
-            canvas=project_expected(artifacts),
-            analytics={},
-        ),
-        expected_page=_page(),
-        expected_projection=project_expected(artifacts),
-        render_digest=digest,
-        recorded=_RECORDED,
-    )
 
 
 def test_approve_save_rejects_non_tty_without_prompting(
@@ -1534,67 +1523,6 @@ def test_latest_withdrawn_release_does_not_fall_back(
     assert approval._latest_release(program_root, "acme_wins", 1) is None
 
 
-@pytest.mark.parametrize("delta_minutes", (121, -1))
-def test_send_refuses_stale_or_future_publish_and_names_check_action(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    delta_minutes: int,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    publish = latest_receipt(
-        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
-        "publish",
-    )
-    assert publish is not None
-    monkeypatch.setattr(
-        approval,
-        "_utcnow",
-        lambda: publish.observed_at + timedelta(minutes=delta_minutes),
-    )
-
-    with pytest.raises(
-        ValueError,
-        match=r"0 to 120 minutes.*read --purpose publish",
-    ):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: "yes",
-        )
-
-
-def test_send_acquires_lease_after_operator_prompts(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    questions: list[str] = []
-    original = approval.acquire_lease
-
-    def acquire(*args, **kwargs):
-        assert any("Active minutes" in question for question in questions)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(approval, "acquire_lease", acquire)
-    answers = iter(("1", "yes", "yes", "sent", "4"))
-
-    approval.send_flow(
-        program_root,
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        is_tty=lambda: True,
-        prompt=lambda question: questions.append(question) or next(answers),
-    )
-
-
 def test_release_ado_verification_refuses_changed_revision_and_scope(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1678,135 +1606,13 @@ def test_approve_release_detects_source_change_during_prompt(
         )
 
 
-def _released(program_root: Path, monkeypatch: pytest.MonkeyPatch):
-    _packets, resolved = _prepare_save(program_root)
-    saved, _intents = _approve_save(program_root, monkeypatch)
-    artifacts = saved["artifacts"]
-    _record_draft_match(program_root, artifacts)
-    assert resolved.items
-    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: _RECORDED)
-    result = _approve_release(program_root)
-    return artifacts, result
-
-
-def test_send_flow_requires_tty_and_latest_publish_match(
+def test_release_refuses_non_tty(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", "sent", "4"))
-
-    result = approval.send_flow(
-        program_root,
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        is_tty=lambda: True,
-        prompt=lambda _question: next(answers),
-    )
-
-    assert result["result"] == "sent"
-    assert result["draft_path"] == "send/issue_001.eml"
-    send = latest_receipt(
-        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
-        "send",
-    )
-    assert send is not None
-    assert send.active_minutes == 4
-    draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
-    message = BytesParser(policy=policy.default).parsebytes(
-        draft_path.read_bytes()
-    )
-    assert str(message["To"]) == "example-audience"
-    assert message["Cc"] is None
-    assert message["Bcc"] is None
-    assert message["X-Unsent"] == "1"
-
-
-@pytest.mark.parametrize("outcome", ("failed", "unknown"))
-@pytest.mark.parametrize("draft_damage", ("damaged", "missing"))
-def test_send_flow_failed_or_unknown_allows_damaged_or_missing_draft(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    outcome: str,
-    draft_damage: str,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", outcome, "4"))
-    damaged = False
-
-    def prompt(question: str) -> str:
-        nonlocal damaged
-        answer = next(answers)
-        if "Active minutes" in question and not damaged:
-            damaged = True
-            draft_path = _issue_root(program_root) / "send" / "issue_001.eml"
-            if draft_damage == "missing":
-                draft_path.unlink()
-            else:
-                draft_path.write_bytes(b"damaged")
-        return answer
-
-    result = approval.send_flow(
-        program_root,
-        program_id="acme",
-        edition_id="acme_wins",
-        issue=1,
-        is_tty=lambda: True,
-        prompt=prompt,
-    )
-
-    assert result["result"] == outcome
-    send = latest_receipt(
-        load_receipts(_issue_root(program_root) / "receipts.jsonl"),
-        "send",
-    )
-    assert send is not None
-    assert send.result == outcome
-
-
-def test_send_flow_rejects_newer_draft_after_publish(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    record_pin(
-        _issue_root(program_root) / "receipts.jsonl",
-        _observation(
-            "pin-newer",
-            observed_at=datetime(2026, 11, 3, 15, tzinfo=timezone.utc),
-            page_version="5.0",
-        ),
-        expected_page=_page(),
-        recorded=_RECORDED,
-    )
-
-    with pytest.raises(ValueError, match="latest observation"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: "yes",
-        )
-
-
-@pytest.mark.parametrize("flow", ("release", "send"))
-def test_release_and_send_refuse_non_tty(
-    tmp_path: Path, flow: str,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    function = approval.approve_release if flow == "release" else approval.send_flow
 
     with pytest.raises(ValueError, match="interactive terminal"):
-        function(
+        approval.approve_release(
             program_root,
             program_id="acme",
             edition_id="acme_wins",
@@ -1838,55 +1644,6 @@ def test_approve_release_rejects_invalid_audience_and_missing_draft(
     answers = iter(("engineering", "1", "yes", "yes", "yes"))
     with pytest.raises(ValueError, match="draft"):
         approval.approve_release(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: next(answers),
-        )
-
-
-def test_send_flow_rejects_missing_release_and_invalid_outcome(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    with pytest.raises(ValueError, match="verified release"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: "1",
-        )
-
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", "maybe"))
-    with pytest.raises(ValueError, match="outcome"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=lambda _question: next(answers),
-        )
-
-
-def test_send_flow_rejects_negative_active_minutes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    answers = iter(("1", "yes", "yes", "sent", "-1"))
-
-    with pytest.raises(ValueError, match="negative"):
-        approval.send_flow(
             program_root,
             program_id="acme",
             edition_id="acme_wins",
@@ -2034,14 +1791,8 @@ def test_adr_intent_and_script_are_bound_to_payload(
     }
     sharepoint_payload = {
         "Title": "Example",
-        "BannerImageUrl": "/banner.png",
-        "TopicHeader": "Weekly",
-        "CanvasContent1": '[{"controlType":4},{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
-        "LayoutWebpartsContent": (
-            '[{"webPartData":{"properties":{"title":"Example",'
-            '"topicHeader":"Weekly","showTopicHeader":true}}}]'
-        ),
-        "Description": "Description",
+        "CanvasContent1": '[{"controlType":4}]',
+        "LayoutWebpartsContent": "[]",
     }
 
     class SaveIntent:
@@ -2151,14 +1902,16 @@ def test_save_payload_fingerprint_validates_and_preserves_api_shape() -> None:
     ) == sha256(
         json.dumps(
             {
-                **api_payload, "TopicHeader": "", "Description": "",
-                "CanvasContent1": '[{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
+                "Title": "Example",
+                "CanvasContent1": "[]",
+                "LayoutWebpartsContent": "[]",
             },
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()
+    assert api_payload["LayoutWebpartsContent"] == "<div />"
     with pytest.raises(ValueError, match="canvas"):
         approval._save_payload_fingerprint(
             SimpleNamespace(payload_json=b'{"title":"Example"}')
@@ -2234,6 +1987,7 @@ def test_approval_helpers_validate_receipts_release_and_identity(
         observed_at=datetime(2026, 11, 3, 15, tzinfo=timezone.utc),
         pin_epoch=2,
         intent_id="intent-1",
+        draft_committed=False,
     )
     assert approval._expected_save_receipt((pin, failed_draft)) == pin
     mismatch = SimpleNamespace(
@@ -2336,39 +2090,4 @@ def test_intent_refuses_missing_epoch_or_principal() -> None:
                 layout_fingerprint="b" * 64,
             ),
             issued_at=_RECORDED.asserted_at,
-        )
-
-
-def test_send_flow_detects_release_change_during_prompt(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program_root = _copy_program(tmp_path)
-    artifacts, release_result = _released(program_root, monkeypatch)
-    _publish(program_root, artifacts, release_result)
-    release = approval._latest_release(program_root, "acme_wins", 1)
-    assert release is not None
-    answers = iter(("1", "yes", "yes", "sent", "4"))
-    changed = False
-
-    def prompt(question: str) -> str:
-        nonlocal changed
-        answer = next(answers)
-        if "Send now" in question and not changed:
-            changed = True
-            manifest = release.path / "manifest.json"
-            manifest.write_text(
-                manifest.read_text(encoding="utf-8") + "\n",
-                encoding="utf-8",
-            )
-        return answer
-
-    with pytest.raises(ValueError, match="INPUTS CHANGED"):
-        approval.send_flow(
-            program_root,
-            program_id="acme",
-            edition_id="acme_wins",
-            issue=1,
-            is_tty=lambda: True,
-            prompt=prompt,
         )

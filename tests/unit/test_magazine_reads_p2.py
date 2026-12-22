@@ -544,6 +544,7 @@ def test_save_download_reconciliation_closes_only_complete_results(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": outcome,
+        "page_layout_type": "Article",
         "step": "done" if outcome == "saved" else "save",
         "provider_error_code": None,
         "observed_at": "2026-12-12T20:05:00Z",
@@ -632,7 +633,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     }
     observed_hashes = dict(expected_hashes)
     observed_hashes["layout"] = (
-        pinned_layout if observed_layout_matches_pin else "9" * 64
+        expected_hashes["layout"] if observed_layout_matches_pin else "9" * 64
     )
     observation = {
         "schema_version": "3.0",
@@ -640,6 +641,7 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": "saved",
+        "page_layout_type": "Article",
         "step": "done",
         "observed_at": "2026-12-12T20:05:00Z",
         "page": {},
@@ -667,7 +669,25 @@ def test_save_download_binds_pre_save_layout_and_accepts_checkout_advance(
     assert record["version"] == final_version
     assert record["checkout_version"] == checkout_version
     assert record["checked_out"] is False
-    assert record["layout_fingerprint"] == pinned_layout
+    assert record["layout_fingerprint"] == observed_hashes["layout"]
+    assert record["pre_save_layout_fingerprint"] == pinned_layout
+    if observed_layout_matches_pin:
+        second_layout = observed_hashes["layout"]
+        second_version = final_version.split(".")[0] + "." + str(int(final_version.split(".")[1]) + 1)
+        second = {
+            **observation, "intent_id": "intent-2", "observed_at": "2026-12-12T20:10:00Z",
+            "checkout_version": final_version, "version": second_version,
+        }
+        second_record = record_save_observation(
+            receipts_path=path,
+            intent={**intent, "intent_id": "intent-2", "expected_version": final_version,
+                    "layout_hash": second_layout},
+            observation=second, download_bytes=json.dumps(second).encode(),
+            expected_render_digest="1" * 64, expected_field_hashes=expected_hashes,
+        )
+        assert second_record["outcome"] == "match"
+        assert second_record["layout_fingerprint"] == second_layout
+        assert second_record["pre_save_layout_fingerprint"] == second_layout
 
 
 def test_failed_save_download_closes_intent(
@@ -714,6 +734,22 @@ def test_failed_save_download_closes_intent(
     assert failed_record["discarded"] is True
     assert failed_record["outcome"] == "failed"
     assert failed_record["error_message"] == "SharePoint request failed: 500"
+    committed = {
+        **failed, "intent_id": "intent-2", "step": "article", "draft_committed": True,
+        "error_message": "Draft committed; stop and re-pin.",
+        "checkout_version": "7.1", "version": "7.2", "checked_out": False,
+        "page_layout_type": "Home", "layout_fingerprint": "0" * 64,
+    }
+    committed_record = record_save_observation(
+        receipts_path=path, intent={**intent, "intent_id": "intent-2"},
+        observation=committed, download_bytes=b"committed",
+        expected_render_digest="b" * 64, expected_field_hashes=hashes,
+    )
+    assert committed_record["draft_committed"] is True
+    assert committed_record["layout_fingerprint"] == "0" * 64
+    assert committed_record["pre_save_layout_fingerprint"] == hashes["layout"]
+    assert committed_record["version"] == "7.2"
+    assert "stop and re-pin" in committed_record["error_message"]
     saved = {
         **failed,
         "outcome": "saved",
@@ -733,7 +769,7 @@ def test_failed_save_download_closes_intent(
             expected_render_digest="b" * 64,
             expected_field_hashes=hashes,
         )
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def _plan() -> ReadPlan:
@@ -782,6 +818,7 @@ def _summary_payload(plan: ReadPlan) -> dict[str, object]:
         "latest_published_version": "7.0",
         "published_at": "2026-12-12T19:00:00Z",
         "promoted_state": 2,
+        "page_layout_type": "Article",
         "moderation": 0,
         "checked_out": False,
         "checkout_user_id": None,

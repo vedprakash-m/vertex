@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from pathlib import Path
+import json
 import shutil
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
 
 import pytest
+import yaml
 
 import src.commands.magazine_authoring as authoring
 from src.core.magazine.packets import generate_packets
 from src.core.magazine.replies import current_replies, load_replies
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
-
 
 FIXTURE_ROOT = (
     Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "acme"
@@ -55,8 +57,9 @@ def _program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "instructions": "Reply with the code and Yes, Edit <changes>, or No.",
             "closing": "Thank you.",
         },
-        now=datetime(2027, 1, 10, 12, tzinfo=timezone.utc),
+        now=datetime(2027, 1, 10, 12, tzinfo=UTC),
         evidence_labels=edition.evidence_labels,
+        tiles=resolved.plan.tiles,
     )
     return program_root, packets
 
@@ -195,3 +198,92 @@ def test_replies_add_rejects_stale_packet_binding(
 
     with pytest.raises(ValueError, match="stale"):
         _add(tmp_path, packet)
+
+
+def test_tiled_reply_and_save_approval_follow_caption_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.ledger.source_refs import OperatorAssertionRef
+    from src.core.magazine import approval
+    from src.core.magazine.approvals import load_owner_approvals
+    from src.core.magazine.bundle import DRAFT_VISIBILITY_ANSWER
+    from src.core.magazine.models import PageIdentity
+    from src.core.magazine.normalize import PageObservation, Projection
+    from src.core.magazine.packets import latest_packet
+    from src.core.magazine.receipts import record_pin
+    from src.core.magazine.status import issue_status
+
+    program_root, _ = _program(tmp_path, monkeypatch)
+    plan_path = program_root / "magazine/editions/acme_wins/issues/issue_001/plan.yaml"
+    def caption(value: str) -> None:
+        raw = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+        raw["tiles"] = [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": value}]
+        plan_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    caption("A useful result.")
+    authoring.packets_command("acme", "acme_wins", 1)
+    resolved = resolve_issue(program_root, load_edition(program_root, "acme_wins"), load_plan(program_root, "acme_wins", 1))
+    for item in resolved.items:
+        current = latest_packet(plan_path.parent / "packets.jsonl", program_id="acme", edition_id="acme_wins", issue=1, item_id=item.item.id)
+        assert current is not None
+        _add(tmp_path, current, message_id=f"message-{item.item.id}")
+    packet = latest_packet(plan_path.parent / "packets.jsonl", program_id="acme", edition_id="acme_wins", issue=1, item_id="itm-featured")
+    assert packet is not None
+    admitted = approval._admit_replies(
+        current_replies(load_replies(plan_path.parent / "replies.jsonl")),
+        program_root, "acme", "acme_wins", 1,
+        resolve_issue(program_root, load_edition(program_root, "acme_wins"), load_plan(program_root, "acme_wins", 1)),
+        plan_path.parent / "packets.jsonl",
+    )
+    assert any(row.packet_id == packet.packet_id for row, _ in admitted)
+    assert any(row.step == "packet_code" and row.state in {"current", packet.reply_code} for row in issue_status(program_root=program_root, edition_id="acme_wins", issue=1).trail)
+    now = datetime(2027, 1, 12, 18, tzinfo=UTC)
+    recorded = OperatorAssertionRef(asserted_by="operator", asserted_at=now, context="Synthetic approval.",
+                                    principal="EXAMPLE\\operator", machine="example-host", session="session-1")
+    page = PageIdentity("https://acme.invalid/teams/example", "site-pages", "42", "Acme-Issue-001.aspx")
+    projection = Projection("Example", "Example", "Example", "https://acme.invalid/banner.png", "Example", ())
+    record_pin(plan_path.parent / "receipts.jsonl",
+        PageObservation("pin-1", now, page, "3.0", False, {}, projection, {}),
+        expected_page=page, recorded=recorded)
+    receipts_path = plan_path.parent / "receipts.jsonl"
+    pin = json.loads(receipts_path.read_text(encoding="utf-8"))
+    pin.update({"schema_version": "3.0", "kind": "pin", "read_id": "pin-1", "version": "3.0",
+                "result": "match", "reasons": [], "layout_fingerprint": "a" * 64,
+                "signed_in": {"id": "17", "login": "operator@example.test"}, "field_hashes": {}})
+    receipts_path.write_text(json.dumps(pin) + "\n", encoding="utf-8")
+    monkeypatch.setattr(approval, "_operator_assertion", lambda *_: recorded)
+    monkeypatch.setattr(approval, "_utcnow", lambda: now)
+    approve_save = authoring.approve_save
+    def prompt(question: str) -> str:
+        if "Reject reply row numbers" in question:
+            return "none"
+        if "Is this you" in question:
+            return "yes"
+        if "Type issue number" in question:
+            return "1"
+        if "draft visibility approval" in question:
+            return DRAFT_VISIBILITY_ANSWER
+        raise AssertionError(question)
+    monkeypatch.setattr(authoring, "approve_save", lambda root, **kwargs: approve_save(
+        root, **{**kwargs, "is_tty": lambda: True, "prompt": prompt}))
+    authoring.approve_command("acme", "acme_wins", 1, stage="save")
+    assert any(row.item_id == "itm-featured" for row in load_owner_approvals(plan_path.parent / "approvals.jsonl"))
+    bundle = (plan_path.parent / "render" / "bundle" / "save.js").read_text(encoding="utf-8")
+    assert "const PAYLOAD = " in bundle
+    assert "const INTENT = " in bundle
+    intent = next(json.loads(line) for line in receipts_path.read_text(encoding="utf-8").splitlines()
+                  if json.loads(line).get("record_type") == "intent")
+    payload = next(json.loads(line.removeprefix("const PAYLOAD = ").removesuffix(";"))
+                   for line in bundle.splitlines() if line.startswith("const PAYLOAD = "))
+    assert set(payload) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
+    assert payload["LayoutWebpartsContent"] == "[]"
+    assert intent["payload_fingerprint"] == sha256(json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True,
+    ).encode("utf-8")).hexdigest()
+    assert any(row.get("pageSettingsSlice", {}).get("isDefaultDescription") is True
+               for row in json.loads(payload["CanvasContent1"]))
+    caption("A changed result.")
+    assert any(row.step == "packet_code" and row.state == "stale" for row in issue_status(program_root=program_root, edition_id="acme_wins", issue=1).trail)
+    with pytest.raises(ValueError, match="stale"):
+        _add(tmp_path, packet, message_id="changed")
+    with pytest.raises(ValueError, match="stale"):
+        authoring.approve_command("acme", "acme_wins", 1, stage="save")

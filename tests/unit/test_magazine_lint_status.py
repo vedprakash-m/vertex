@@ -65,7 +65,7 @@ def _populate_packets(program_root: Path) -> None:
             item_id=resolved.item.id,
             item_revision=resolved.item.revision,
             owner_entity_id=resolved.owner.entity_id,
-            digest=packet_digest(resolved, resolved.placement),
+            digest=packet_digest(resolved, resolved.placement, tiles=plan.tiles),
             resolved_item=resolved,
             created_at=datetime(2026, 11, 1, 10, index, tzinfo=timezone.utc),
         )

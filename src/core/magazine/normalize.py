@@ -573,6 +573,8 @@ def _controls_canvas(
 ) -> Mapping[str, object]:
     grouped: dict[tuple[int, int], list[tuple[int, Mapping[str, object]]]] = {}
     for raw in controls:
+        if isinstance(raw, Mapping) and raw.get("controlType") == 0 and "position" not in raw:
+            continue
         if not isinstance(raw, Mapping) or not isinstance(raw.get("position"), Mapping):
             raise ValueError("SharePoint canvas control position is required.")
         position = raw["position"]

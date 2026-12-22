@@ -38,6 +38,44 @@ def _editorial_rules() -> EditorialRules:
     )
 
 
+def test_plan_content_command_sets_only_issue_content(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _program(tmp_path, monkeypatch)
+    content = tmp_path / "content.yaml"
+    content.write_text(yaml.safe_dump({"tiles": [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": "A useful result."}]}), encoding="utf-8")
+    authoring.plan_content_command("acme", "acme_wins", 1, content)
+    assert load_plan(root, "acme_wins", 1).tiles[0].fact_id == "first-pass-time"
+    content.write_text("unknown: true", encoding="utf-8")
+    with pytest.raises(ValueError, match="only"):
+        authoring.plan_content_command("acme", "acme_wins", 1, content)
+
+
+def test_plan_content_lease_and_validation_preserve_old_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _program(tmp_path, monkeypatch)
+    path = root / "magazine/editions/acme_wins/issues/issue_001/plan.yaml"
+    old = path.read_bytes()
+    content = tmp_path / "content.yaml"
+    content.write_text(yaml.safe_dump({"tiles": [{"item_id": "itm-unknown", "fact_id": "fact", "caption": "A result."}]}), encoding="utf-8")
+    real = authoring._read_plan_payload
+    acquired = []
+    monkeypatch.setattr(authoring, "acquire_lease", lambda *a, **k: acquired.append(True) or "lease")
+    monkeypatch.setattr(authoring, "release_lease", lambda *a, **k: None)
+    monkeypatch.setattr(authoring, "_read_plan_payload", lambda path: (acquired.copy() == [True] or pytest.fail("read outside lease")) and real(path))
+    with pytest.raises(ValueError, match="unknown|placed"):
+        authoring.plan_content_command("acme", "acme_wins", 1, content)
+    assert path.read_bytes() == old
+
+
+def test_plan_content_bad_url_preserves_old_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _program(tmp_path, monkeypatch)
+    path = root / "magazine/editions/acme_wins/issues/issue_001/plan.yaml"
+    old = path.read_bytes()
+    content = tmp_path / "content.yaml"
+    content.write_text(yaml.safe_dump({"closing": {"title": "Next", "text": "Share", "link": {"label": "Team", "url": "http://acme.invalid"}, "forward": "Forward"}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="https"):
+        authoring.plan_content_command("acme", "acme_wins", 1, content)
+    assert path.read_bytes() == old
+
+
 def test_plan_new_place_and_drop_persist_valid_plan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

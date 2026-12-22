@@ -14,7 +14,6 @@ import typer
 
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import parse_jsonl_line
-from src.core.magazine.canvas import with_description_settings
 from src.core.magazine.downloads import downloads_dir
 from src.core.magazine.intake import import_intake_read
 from src.core.magazine.paths import (
@@ -33,7 +32,7 @@ from src.core.magazine.reads import (
     resolve_read_plan,
     write_read_program,
 )
-from src.core.magazine.records import load_issue
+from src.core.magazine.records import active_release, load_issue
 from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
@@ -394,8 +393,6 @@ def _expected_save_fields(
     *,
     payload: Mapping[str, object] | None = None,
 ) -> tuple[str, dict[str, str]]:
-    from src.core.magazine.bundle import _sharepoint_topic
-
     if payload is None:
         payload = _approved_save_payload(issue_root, intent)
     revision = _latest_render_revision(issue_root)
@@ -415,15 +412,13 @@ def _expected_save_fields(
         render = intent.get("render_digest") if intent is not None else None
     if not isinstance(render, str):
         raise typer.BadParameter("Render manifest is missing render_digest.")
-    if "BannerImageUrl" not in payload or payload["BannerImageUrl"] is None:
-        raise typer.BadParameter("Approved save payload is missing banner.")
     values = {
         "title": payload.get("Title"),
-        "topic": payload.get("TopicHeader", _sharepoint_topic(payload.get("LayoutWebpartsContent"))),
-        "banner": payload.get("BannerImageUrl"),
+        "topic": "",
+        "banner": "",
         "description": payload.get("Description", ""),
-        "canvas": with_description_settings(payload.get("CanvasContent1")),
-        "layout": payload.get("LayoutWebpartsContent"),
+        "canvas": payload.get("CanvasContent1"),
+        "layout": "[]",
     }
     hashes = {
         key: hashlib.sha256(_field_text(value)).hexdigest()
@@ -497,7 +492,9 @@ def _expected_canvas_hashes(
     target = intent.get("target", intent.get("page"))
     if not isinstance(target, Mapping) or not isinstance(target.get("site"), str):
         return ()
-    canvas = with_description_settings(payload["CanvasContent1"])
+    canvas = payload["CanvasContent1"]
+    if not isinstance(canvas, str):
+        canvas = _field_text(canvas).decode("utf-8")
     raw = hashlib.sha256(_field_text(canvas)).hexdigest()
     return tuple(dict.fromkeys((raw, predicted_canvas_hash(canvas, target["site"]))))
 
@@ -509,23 +506,11 @@ def _publish_binding(
     from src.core.magazine.archive import load_release, verify_release
 
     program_root = edition_root.parents[2]
-    archive_root = (
-        program_root
-        / "magazine"
-        / "archive"
-        / edition_root.name
-        / f"issue_{issue:03d}"
-    )
-    revisions = []
-    for path in archive_root.glob("arev_*") if archive_root.is_dir() else ():
-        suffix = path.name.removeprefix("arev_")
-        if not path.is_dir() or not suffix.isdigit():
-            continue
-        release = load_release(program_root, edition_root.name, issue, int(suffix))
-        if release is not None and verify_release(release):
-            revisions.append(release)
-    release = max(revisions, key=lambda value: value.arev, default=None)
-    if release is None:
+    state = active_release(load_issue(program_root, edition_root.name, issue))
+    if state.release is None or state.revision is None or state.refusal == "release was withdrawn":
+        raise typer.BadParameter("Publish read requires a confirmed release.")
+    release = load_release(program_root, edition_root.name, issue, state.revision)
+    if release is None or not verify_release(release):
         raise typer.BadParameter("Publish read requires a confirmed release.")
     manifest = json.loads((release.path / "manifest.json").read_text(encoding="utf-8"))
     binding = manifest.get("binding")
@@ -536,6 +521,7 @@ def _publish_binding(
         binding.get("render_digest") if isinstance(binding, dict) else None,
         binding.get("page_version") if isinstance(binding, dict) else None,
         approval.get("asserted_at") if isinstance(approval, dict) else None,
+        binding.get("draft_observation_id") if isinstance(binding, dict) else None,
     )
     if (
         not isinstance(page, dict)
@@ -548,6 +534,9 @@ def _publish_binding(
         "page": dict(page),
         "page_version": required[1],
         "approved_at": required[2],
+        "draft_observation_id": required[3],
+        "release_revision": state.revision,
+        "pin_epoch": state.pin_epoch,
     }
 
 

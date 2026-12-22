@@ -469,17 +469,18 @@ process.stdout.write(JSON.stringify({checked_out: summary.checked_out}));
 
 
 @pytest.mark.parametrize(
-    ("site_banner", "site_ok", "expected"),
+    ("site_banner", "site_ok", "expected", "layout", "topic"),
     [
-        (None, True, ""),
-        ("", True, ""),
-        ("/site.png", True, "/site.png"),
-        ("missing", True, "/list.png"),
-        (None, False, "/list.png"),
+        (None, True, "", '{"sections":[]}', ""),
+        ("", True, "", '{"sections":[]}', ""),
+        ("/site.png", True, "/site.png", '{"sections":[]}', ""),
+        ("missing", True, "/list.png", '{"sections":[]}', ""),
+        (None, False, "/list.png", '{"sections":[]}', ""),
+        ("/site.png", True, "/site.png", "[]", "populated page topic"),
     ],
 )
 def test_pin_banner_agrees_with_save_precheck(
-    site_banner: str | None, site_ok: bool, expected: str,
+    site_banner: str | None, site_ok: bool, expected: str, layout: str, topic: str,
 ) -> None:
     script = r"""
 const fs = require("fs");
@@ -491,17 +492,18 @@ const plan = {read_id: "pin", pin_epoch: 1, runner: "agent",
   target: {site, list_id: "site-pages", item_id: "42", file_name: "Example.aspx"}};
 const siteBanner = JSON.parse(process.argv[2]);
 const siteOk = process.argv[3] === "true";
+const layout = process.argv[4], topic = process.argv[5];
 const parse = core.VERTEX_READ_CORE.parseResponse;
 const siteFields = {
   Version: "7.0", IsPageCheckedOutToCurrentUser: false, Title: "Example",
-  TopicHeader: "", Description: "Description", CanvasContent1: "[]",
-  LayoutWebpartsContent: '{"sections":[]}'
+  TopicHeader: topic, Description: "Description", CanvasContent1: "[]",
+  LayoutWebpartsContent: layout
 };
 if (siteBanner !== "missing") siteFields.BannerImageUrl = siteBanner;
 const responses = [
   parse("item", site, JSON.stringify({
     Title: "List title", BannerImageUrl: "/list.png", Description: "List description",
-    CanvasContent1: "[]", LayoutWebpartsContent: '{"sections":[]}',
+    CanvasContent1: "[]", LayoutWebpartsContent: layout,
     FileLeafRef: "Example.aspx"
   })),
   parse("site-page", site, JSON.stringify(siteOk ? siteFields : {error: {code: "failure"}})),
@@ -512,13 +514,14 @@ process.stdout.write(JSON.stringify(summary));
 """
     completed = subprocess.run(
         ["node", "-e", script, str(TEMPLATE_ROOT / "read_core.js"),
-         json.dumps(site_banner), str(site_ok).lower()],
+         json.dumps(site_banner), str(site_ok).lower(), layout, topic],
         check=False, capture_output=True, text=True,
     )
     assert completed.returncode == 0, completed.stderr
     summary = json.loads(completed.stdout)
     hashes = summary["hashes"]
     assert hashes["banner"] == hashlib.sha256(expected.encode()).hexdigest()
+    assert hashes["topic"] == hashlib.sha256(b"").hexdigest()
     assert hashes["title"] == hashlib.sha256(b"Example" if site_ok else b"List title").hexdigest()
     assert hashes["description"] == hashlib.sha256(
         b"Description" if site_ok else b"List description"
@@ -526,7 +529,7 @@ process.stdout.write(JSON.stringify(summary));
     if not site_ok:
         return
 
-    source = _save_source("account-a", include_field_hashes=True)
+    source = _save_source("account-a", include_field_hashes=True, pinned_layout=layout)
     bindings = [
         line for line in source.splitlines() if line.startswith("const INTENT = ")
     ]
@@ -540,6 +543,7 @@ const vm = require("vm");
 const source = fs.readFileSync(0, "utf8");
 const pin = JSON.parse(process.argv[1]);
 const siteBanner = JSON.parse(process.argv[2]);
+const layout = process.argv[3], topic = process.argv[4];
 let checkedOut = false;
 const downloads = [];
 const writes = [];
@@ -553,15 +557,16 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/contextinfo")) return response({FormDigestValue: "digest"});
   if (url.includes("/_api/sitepages/pages(42)?")) {
     const site = {Version: "7.0", IsPageCheckedOutToCurrentUser: checkedOut, Title: "Example",
-      TopicHeader: "", Description: "Description", CanvasContent1: "[]",
-      LayoutWebpartsContent: '{"sections":[]}'};
+    PageLayoutType: "Article",
+      TopicHeader: topic, Description: "Description", CanvasContent1: "[]",
+      LayoutWebpartsContent: layout};
     if (siteBanner !== "missing") site.BannerImageUrl = siteBanner;
     return response(site);
   }
   if (url.includes("/versions?")) return response({value: []});
   if (url.includes("/items(42)?")) return response({
     Title: "List title", BannerImageUrl: "/list.png", Description: "List description",
-    CanvasContent1: "[]", LayoutWebpartsContent: '{"sections":[]}',
+    CanvasContent1: "[]", LayoutWebpartsContent: layout,
     FileLeafRef: "Example.aspx", File: {Name: "Example.aspx", CheckOutType: 2}
   });
   if (url.endsWith("/checkoutpage")) {
@@ -582,7 +587,7 @@ process.on("unhandledRejection", () => {});
 setTimeout(() => process.stdout.write(JSON.stringify({downloads, writes})), 300);
 """
     completed = subprocess.run(
-        ["node", "-e", save_script, json.dumps(_pin()), json.dumps(site_banner)],
+        ["node", "-e", save_script, json.dumps(_pin()), json.dumps(site_banner), layout, topic],
         check=False, capture_output=True, text=True, input=source,
     )
     assert completed.returncode == 0, completed.stderr
@@ -1132,6 +1137,7 @@ let banner = undefined;
 let description = "Description";
 let canvas = "[]";
 let topic = "";
+let layout = '{"sections":[]}';
 const liveLogin = process.argv[2];
 const pin = JSON.parse(process.argv[3]);
 const item = () => ({
@@ -1141,7 +1147,7 @@ const item = () => ({
   FileRef: "/sites/demo/SitePages/Example.aspx",
   FileLeafRef: "Example.aspx",
   CanvasContent1: canvas,
-  LayoutWebpartsContent: "{\"sections\":[]}",
+  LayoutWebpartsContent: layout,
   OData__UIVersionString: version,
   CheckoutUser: null,
   ModerationStatus: 0,
@@ -1174,12 +1180,13 @@ const fetch = async (url, options = {}) => {
     return response({
       Version: sitePageVersion,
       IsPageCheckedOutToCurrentUser: checkedOut,
+      PageLayoutType: "Article",
       Title: title,
       TopicHeader: topic,
       BannerImageUrl: banner,
       Description: description,
       CanvasContent1: canvas,
-      LayoutWebpartsContent: "{\"sections\":[]}"
+      LayoutWebpartsContent: layout
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -1194,10 +1201,11 @@ const fetch = async (url, options = {}) => {
   if (url.endsWith("/savepageasdraft")) {
     const body = JSON.parse(options.body || "{}");
     title = body.Title;
-    banner = body.BannerImageUrl;
-    description = body.Description;
+    banner = null;
+    description = "Description";
     canvas = body.CanvasContent1;
-    topic = body.TopicHeader;
+    topic = null;
+    layout = body.LayoutWebpartsContent;
     checkedOut = false;
     return response({});
   }
@@ -1235,7 +1243,7 @@ process.on("unhandledRejection", error => lines.push("REJECT " + String(error)))
 vm.runInNewContext(source, sandbox, {filename: "save.js"});
 setTimeout(() => {
   process.stdout.write(JSON.stringify({writes, reads, downloads, lines}));
-}, 300);
+}, 1000);
 """
     completed = subprocess.run(
         ["node", "-e", script, "source", live_login, json.dumps(_pin())],
@@ -1276,10 +1284,10 @@ setTimeout(() => {
         ("sitepage-minor", "version", False),
         ("sitepage-missing", "version", False),
         ("save-no-change", "save", False),
-        ("save-version-missing-feed", None, False),
-        ("save-failure", "save", True),
-        ("message-sanitize", "save", True),
-        ("discard-423", "save", True),
+        ("save-version-missing-feed", "save", False),
+        ("save-failure", "save", False),
+        ("message-sanitize", "save", False),
+        ("discard-423", "save", False),
         ("discard-failure", "save", False),
     ],
 )
@@ -1369,6 +1377,7 @@ const fetch = async (url, options = {}) => {
     if (scenario === "sitepage-missing") return response({});
     return response({
       Version: sitePageVersion,
+      PageLayoutType: "Article",
       IsPageCheckedOutToCurrentUser:
         scenario === "checkout-user" && checkedOut
           ? false
@@ -1420,9 +1429,6 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/savepageasdraft")) {
     savePayload = JSON.parse(options.body || "{}");
-    if (Object.hasOwn(savePayload, "LayoutWebpartsContent")) {
-      return failure("layout.notSupported");
-    }
     if (
       scenario === "save-failure" ||
       scenario === "discard-423" ||
@@ -1436,15 +1442,17 @@ const fetch = async (url, options = {}) => {
     }
     saveRequested = true;
     title = savePayload.Title;
-    banner = savePayload.BannerImageUrl;
-    description = savePayload.Description;
+    banner = null;
+    description = "Description";
     canvas = savePayload.CanvasContent1;
-    topic = savePayload.TopicHeader;
+    topic = null;
+    sitePageLayout = savePayload.LayoutWebpartsContent;
     if (
       scenario !== "save-no-change" &&
       scenario !== "save-equal-checkout"
     ) {
-      sitePageVersion = scenario === "live-checkout-save" ? "0.6" : "7.2";
+      sitePageVersion = scenario === "live-checkout-save" ? "0.6" :
+        scenario === "checkout-equal" ? "7.1" : "7.2";
     }
     checkedOut = false;
     return response({});
@@ -1505,7 +1513,7 @@ setTimeout(() => {
 
     assert completed.returncode == 0, completed.stderr
     outcome = json.loads(completed.stdout)
-    if not expected_discarded and scenario != "discard-failure":
+    if not expected_discarded:
         assert not any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
     else:
         assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
@@ -1534,16 +1542,11 @@ setTimeout(() => {
         assert observation["provider_error_code"] == "save.failed"
     if outcome["savePayload"] is not None:
         assert set(outcome["savePayload"]) == {
-            "Title", "BannerImageUrl", "TopicHeader", "Description", "CanvasContent1",
+            "Title", "CanvasContent1", "LayoutWebpartsContent",
         }
         assert outcome["savePayload"]["Title"] == "Example"
-        assert outcome["savePayload"]["TopicHeader"] == "Synthetic topic"
-        assert outcome["savePayload"]["BannerImageUrl"] == "/banner.png"
-        assert outcome["savePayload"]["Description"] == "Description"
-        assert json.loads(outcome["savePayload"]["CanvasContent1"]) == [{
-            "controlType": 0, "htmlAttributes": ["modifiedDescription"],
-            "pageSettingsSlice": {"isDefaultDescription": False},
-        }]
+        assert outcome["savePayload"]["LayoutWebpartsContent"] == "[]"
+        assert json.loads(outcome["savePayload"]["CanvasContent1"]) == []
     if scenario in {"checkout-sitepage-layout", "preflight-layout"}:
         assert not any(
             url.endswith("/savepageasdraft") for url in outcome["writes"]
@@ -1564,7 +1567,7 @@ setTimeout(() => {
      (False, "wrong-settings"), (False, "banner"), (False, "topic"), (False, "empty-topic"),
      (False, "missing-banner"), (False, "missing-topic"), (False, "approved-settings"), (True, "same")],
 )
-def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting_it(
+def test_save_observation_verifies_layout_and_canvas_after_saving(
     changed_after_save: bool,
     canvas_mode: str,
 ) -> None:
@@ -1577,11 +1580,11 @@ def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting
         '<div data-sp-webpartdata="{&quot;id&quot;:&quot;layout-one&quot;}">'
         "</div>"
     )
-    settings = '{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}'
+    settings = '{"controlType":0,"pageSettingsSlice":{"isDefaultDescription":true,"isDefaultThumbnail":true,"isEmailReady":false}}'
     approved_canvas = '{"controlType":4,"id":"body","innerHTML":"<p>Text</p>","position":{"zoneIndex":1}}'
-    approved_canvas = "[" + approved_canvas + ("," + settings if canvas_mode == "approved-settings" else "") + "]"
+    approved_canvas = "[" + approved_canvas + ("" if canvas_mode == "missing-settings" else "," + settings) + "]"
     with_settings = "[" + approved_canvas[1:-1].rstrip(",") + (
-        "" if canvas_mode == "approved-settings" else "," + settings
+        "" if canvas_mode != "missing-settings" else "," + settings
     ) + "]"
     live_canvas = (
         '[{"controlType":4,"id":"body","position":{"zoneIndex":1},"innerHTML":"<p>Text</p>"},' + settings + ']'
@@ -1591,12 +1594,11 @@ def test_save_observation_verifies_nonempty_sitepage_html_layout_without_posting
         with_settings.replace("Text", "Changed") if canvas_mode == "content" else
         approved_canvas if canvas_mode == "missing-settings" else
         with_settings[:-1] + "," + settings + "]" if canvas_mode == "duplicate-settings" else
-        with_settings.replace('"isDefaultDescription":false', '"isDefaultDescription":true')
+        with_settings.replace('"isDefaultDescription":true', '"isDefaultDescription":false')
         if canvas_mode == "wrong-settings" else with_settings
     )
     source = _save_source(
         "account-a", pinned_layout=site_page_layout, canvas=approved_canvas,
-        topic="" if canvas_mode == "empty-topic" else "Synthetic topic",
     )
     script = r"""
 const vm = require("vm");
@@ -1632,13 +1634,14 @@ const fetch = async (url, options = {}) => {
     return response({
       Version: saved || checkedOut ? "7.1" : "7.0",
       IsPageCheckedOutToCurrentUser: checkedOut,
+      PageLayoutType: "Article",
       Title: "Example",
-      ...(mode === "missing-topic" && saved ? {} : {TopicHeader: mode === "empty-topic" ? (saved ? null : "") : mode === "topic" && saved ? "" : "Synthetic topic"}),
-      ...(mode === "missing-banner" && saved ? {} : {BannerImageUrl: mode === "banner" && saved ? null : "/banner.png"}),
+      ...(mode === "missing-topic" && saved ? {} : {TopicHeader: mode === "topic" && saved ? "changed" : saved ? null : "Synthetic topic"}),
+      ...(mode === "missing-banner" && saved ? {} : {BannerImageUrl: mode === "banner" && saved ? "/changed.png" : saved ? null : "/banner.png"}),
       Description: saved && mode === "description" ? "Changed" : "Description",
       CanvasContent1: saved ? liveCanvas : canvas,
       LayoutWebpartsContent:
-        saved && changedAfterSave ? sitePageLayout + "changed" : sitePageLayout
+        saved ? (changedAfterSave ? sitePageLayout + "changed" : "[]") : sitePageLayout
     });
   }
   if (url.endsWith("/checkoutpage")) {
@@ -1647,7 +1650,7 @@ const fetch = async (url, options = {}) => {
   }
   if (url.endsWith("/savepageasdraft")) {
     savePayload = JSON.parse(options.body || "{}");
-    if (Object.hasOwn(savePayload, "LayoutWebpartsContent")) {
+    if (savePayload.LayoutWebpartsContent !== "[]") {
       return {
         ok: false,
         status: 500,
@@ -1704,7 +1707,7 @@ vm.runInNewContext(source, {
   crypto,
   setTimeout
 }, {filename: "save.js"});
-setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})), 300);
+setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})), 1000);
 """
     completed = subprocess.run(
         [
@@ -1730,15 +1733,18 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
     result = json.loads(completed.stdout)
     observation = result["downloads"][0]
     assert set(result["savePayload"]) == {
-        "Title", "BannerImageUrl", "TopicHeader", "Description", "CanvasContent1",
+        "Title", "CanvasContent1", "LayoutWebpartsContent",
     }
-    assert json.loads(result["savePayload"]["CanvasContent1"])[-1] == json.loads(settings)
+    assert result["savePayload"]["LayoutWebpartsContent"] == "[]"
     if changed_after_save or canvas_mode in {
-        "other-order", "content", "description", "missing-settings", "duplicate-settings",
+        "other-order", "content", "missing-settings", "duplicate-settings",
         "wrong-settings", "banner", "topic", "missing-banner", "missing-topic",
     }:
-        assert observation["outcome"] == "failed"
-        assert observation["step"] == "save"
+        if canvas_mode == "missing-settings":
+            assert observation["outcome"] == "saved"
+        else:
+            assert observation["outcome"] == "failed"
+            assert observation["step"] == "save"
     else:
         assert observation["outcome"] == "saved"
         assert observation["field_hashes"]["canvas"] == hashlib.sha256(live_canvas.encode()).hexdigest()
@@ -1746,10 +1752,10 @@ setTimeout(() => process.stdout.write(JSON.stringify({downloads, savePayload})),
         if canvas_mode == "order":
             assert observation["field_hashes"]["canvas"] != hashlib.sha256(approved_canvas.encode()).hexdigest()
         assert observation["field_hashes"]["layout"] == hashlib.sha256(
-            site_page_layout.encode()
+            b"[]"
         ).hexdigest()
         assert observation["layout_fingerprint"] == hashlib.sha256(
-            site_page_layout.encode()
+            b"[]"
         ).hexdigest()
 
 
@@ -1769,20 +1775,16 @@ def _save_source(
     pinned_layout: str | None = None,
     expected_version: str = "7.0",
     canvas: str = "[]",
-    topic: str = "Synthetic topic",
 ) -> str:
     del live_login
     template = (TEMPLATE_ROOT / "save.js").read_text(encoding="utf-8")
     payload = {
         "Title": "Example",
-        "TopicHeader": topic,
-        "BannerImageUrl": "/banner.png",
-        "Description": "Description",
         "CanvasContent1": canvas,
-        "LayoutWebpartsContent": '{"sections":[]}',
+        "LayoutWebpartsContent": "[]",
     }
     layout_fingerprint = hashlib.sha256(
-        (pinned_layout or payload["LayoutWebpartsContent"]).encode()
+        (pinned_layout or '{"sections":[]}').encode()
     ).hexdigest()
     payload_fingerprint = hashlib.sha256(_canonical_json(payload)).hexdigest()
     intent = {

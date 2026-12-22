@@ -40,6 +40,9 @@ class Receipt:
     layout_fingerprint: str | None = None
     signed_in: Mapping[str, object] = field(default_factory=dict)
     field_hashes: Mapping[str, str] = field(default_factory=dict)
+    pre_save_layout_fingerprint: str | None = None
+    draft_committed: bool | None = False
+    draft_observation_id: str | None = None
 
     @property
     def outcome(self) -> str:
@@ -186,7 +189,7 @@ def _page_matches(
 
 
 def _receipt_payload(record: Receipt) -> dict[str, Any]:
-    return {
+    payload = {
         "record_type": "observation",
         "schema_version": record.schema_version,
         "mode": record.mode,
@@ -204,6 +207,8 @@ def _receipt_payload(record: Receipt) -> dict[str, Any]:
         "pin_epoch": record.pin_epoch,
         "payload_fingerprint": record.payload_fingerprint,
         "layout_fingerprint": record.layout_fingerprint,
+        "pre_save_layout_fingerprint": record.pre_save_layout_fingerprint,
+        "draft_committed": record.draft_committed,
         "render_digest": record.render_digest,
         "archive_digest": record.archive_digest,
         "audience_id": record.audience_id,
@@ -211,6 +216,9 @@ def _receipt_payload(record: Receipt) -> dict[str, Any]:
         "active_minutes": record.active_minutes,
         "recorded": source_ref_to_dict(record.recorded),
     }
+    if record.draft_observation_id is not None:
+        payload["draft_observation_id"] = record.draft_observation_id
+    return payload
 
 
 def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
@@ -270,6 +278,9 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
         raise ValueError("Invalid receipt pin_epoch.")
     signed_in = payload.get("signed_in")
     field_hashes = payload.get("field_hashes")
+    committed = payload.get("draft_committed", False)
+    if committed is not None and not isinstance(committed, bool):
+        raise ValueError("Invalid receipt draft_committed.")
     return Receipt(
         str(mode), str(observation_id),
         _time(payload["observed_at"], "observed_at"),
@@ -297,6 +308,9 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
             if isinstance(field_hashes, Mapping)
             else {}
         ),
+        optional("pre_save_layout_fingerprint"),
+        committed,
+        optional("draft_observation_id"),
     )
 
 
@@ -833,6 +847,7 @@ def record_publish(
     path: Path, observation: PageObservation | Mapping[str, object], *,
     expected_page: PagePin | PageIdentity | Mapping[str, str], expected_projection: Projection,
     archive_digest: str, render_digest: str, recorded: OperatorAssertionRef,
+    draft_observation_id: str | None = None,
 ) -> Receipt:
     observed = _observation(observation)
     _require_publication(observed)
@@ -846,6 +861,7 @@ def record_publish(
         "match" if matched else "fail", render_digest, archive_digest,
         None, None, None, _recorded(recorded),
         "observation", "2.0", _current_epoch(path),
+        draft_observation_id=draft_observation_id,
     ))
 
 

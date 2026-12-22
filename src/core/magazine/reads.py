@@ -23,8 +23,10 @@ from src.core.magazine.paths import (
 from src.core.magazine.records import (
     append_issue_record,
     append_save_observation,
+    active_release,
     load_issue,
     load_issue_records,
+    ReleaseState,
 )
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -257,8 +259,17 @@ def resolve_read_plan(
                     ),
                 )
             if request.purpose in {"check", "publish"}:
-                draft_version = _latest_draft_version(loaded.receipts)
-                if draft_version is not None:
+                state = active_release(loaded)
+                if state.release is None and request.purpose == "publish":
+                    raise ValueError("Publish read requires a confirmed release.")
+                if state.release is not None and state.refusal == "release was withdrawn":
+                    raise ValueError("Read not ready: release was withdrawn")
+                if state.pin_epoch is not None and pin_epoch != state.pin_epoch:
+                    raise ValueError("Read not ready: page was re-pinned after release approval")
+                draft_version = state.draft_version or _latest_draft_version(loaded.receipts)
+                if state.draft_observation_id is not None:
+                    target.update(state.fields())
+                if isinstance(draft_version, str):
                     target["expected_version"] = (
                         _next_major_version(draft_version)
                         if request.purpose == "publish"
@@ -625,6 +636,7 @@ def _page_read_record(
     summary: ReadSummary,
     base: Mapping[str, object],
     receipts: tuple[Mapping[str, object], ...],
+    state: ReleaseState | None = None,
 ) -> dict[str, object]:
     page = summary.fields.get("page")
     hashes = summary.fields.get("hashes")
@@ -640,6 +652,7 @@ def _page_read_record(
         "checked_out": summary.fields.get("checked_out"),
         "field_hashes": dict(hashes),
         "layout_fingerprint": str(hashes["layout"]),
+        "page_layout_type": summary.fields.get("page_layout_type"),
         "signed_in": dict(signed_in),
         "result": "match",
         "reasons": [],
@@ -648,6 +661,10 @@ def _page_read_record(
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
     if summary.purpose in {"check", "publish"}:
+        if summary.fields.get("page_layout_type") != "Article":
+            record["result"] = "mismatch"
+            reasons = cast(list[object], record["reasons"])
+            reasons.append("page layout type is not Article")
         expected_version = plan.target.get("expected_version")
         if (
             isinstance(expected_version, str)
@@ -656,7 +673,22 @@ def _page_read_record(
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
             reasons.append("expected page version is not current")
-        reference = _latest_reference_hashes(receipts)
+        exact = state.draft if state is not None else None
+        if state is not None and state.draft_observation_id is not None:
+            if any(plan.target.get(key) != value for key, value in state.fields().items()):
+                if any(key not in plan.target for key in state.fields()):
+                    raise ValueError("Read plan lacks release binding; issue a new read")
+                raise ValueError("Read plan release binding changed; issue a new read")
+            if summary.pin_epoch != state.pin_epoch or plan.pin_epoch != state.pin_epoch:
+                raise ValueError("Read plan pin epoch differs from release; issue a new read")
+            record.update({key: plan.target[key] for key in state.fields()})
+        reference = (
+            dict(field_hashes)
+            if exact is not None and exact.get("outcome", exact.get("result")) == "match"
+            and isinstance(field_hashes := exact.get("field_hashes"), Mapping)
+            else None if state is not None and state.draft_observation_id is not None
+            else _latest_reference_hashes(receipts)
+        )
         if reference is None:
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
@@ -665,6 +697,14 @@ def _page_read_record(
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
             reasons.append("field hashes changed")
+        if state is not None and state.refusal is not None and not (
+            summary.purpose == "check" and state.refusal == "no approved release"
+        ):
+            record["result"] = "mismatch"
+            reasons = cast(list[object], record["reasons"])
+            reasons.append(state.refusal)
+            if summary.purpose == "publish" and state.refusal == "release was withdrawn":
+                raise ValueError("Publish read requires an active release.")
     if summary.purpose == "publish":
         version = summary.fields.get("version")
         if not _is_published_major_version(version):
@@ -712,6 +752,12 @@ def _load_issue_receipts(
             issue,
         ).receipts
     return load_issue_records(receipts_path, issue=issue, kind="receipt")
+
+
+def _active_release(edition_root: Path, plan: ReadPlan, issue: int) -> ReleaseState | None:
+    if edition_root.name != plan.edition_id or edition_root.parent.name != "editions":
+        return None
+    return active_release(load_issue(edition_root.parents[2], plan.edition_id, issue))
 
 
 def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
@@ -1040,6 +1086,11 @@ def _validate_purpose_fields(summary: ReadSummary) -> None:
             for value in hashes.values()
         ):
             raise ValueError("Page read summary field hashes are invalid")
+        if "page_layout_type" in summary.fields and (
+            summary.fields["page_layout_type"] is not None
+            and not isinstance(summary.fields["page_layout_type"], str)
+        ):
+            raise ValueError("Page read summary page_layout_type must be a string or null")
         versions = summary.fields["versions"]
         if not isinstance(versions, list) or len(versions) > 20:
             raise ValueError("Page read summary versions are invalid")
@@ -1170,12 +1221,17 @@ def record_read_summary(
             raise ValueError("Publish read requires a confirmed release binding")
         render_digest = publish_binding.get("render_digest")
         archive_digest = publish_binding.get("archive_digest")
+        draft_observation_id = publish_binding.get("draft_observation_id")
+        release_revision = publish_binding.get("release_revision")
+        release_epoch = publish_binding.get("pin_epoch")
         if not all(
             isinstance(value, str)
             and re.fullmatch(r"[0-9a-f]{64}", value) is not None
             for value in (render_digest, archive_digest)
         ):
             raise ValueError("Publish read release binding is invalid")
+        if not isinstance(draft_observation_id, str) or not draft_observation_id:
+            raise ValueError("Publish read release binding is missing its draft observation")
         release_page = publish_binding.get("page")
         summary_page = summary.fields.get("page")
         if (
@@ -1202,7 +1258,12 @@ def record_read_summary(
         now_payload.update(
             render_digest=render_digest,
             archive_digest=archive_digest,
+            draft_observation_id=draft_observation_id,
+            release_revision=release_revision,
+            draft_version=draft_version,
         )
+        if isinstance(release_epoch, int) and summary.pin_epoch != release_epoch:
+            raise ValueError("Publish read pin epoch differs from the release")
     if summary.purpose == "metrics":
         receipts = _load_issue_receipts(edition_root, plan, issue)
         _require_verified_publish(receipts, plan, summary)
@@ -1212,7 +1273,7 @@ def record_read_summary(
         records_path = issue_root / "receipts.jsonl"
         receipts = _load_issue_receipts(edition_root, plan, issue)
         records = (
-            _page_read_record(plan, summary, now_payload, receipts),
+            _page_read_record(plan, summary, now_payload, receipts, _active_release(edition_root, plan, issue)),
         )
     issue_root.mkdir(parents=True, exist_ok=True)
     for record in records:
@@ -1298,8 +1359,10 @@ def record_save_observation(
         ):
             if (
                 row.get("record_type") == "observation"
-                and row.get("kind") == "pin"
-                and row.get("result") == "match"
+                and (
+                    (row.get("kind") == "pin" and row.get("result") == "match")
+                    or (row.get("kind") == "draft" and row.get("outcome") == "match")
+                )
                 and row.get("pin_epoch") == pin_epoch
             ):
                 pinned_layout = row.get("layout_fingerprint")
@@ -1309,12 +1372,9 @@ def record_save_observation(
         if isinstance(pinned_layout, str)
         else expected_field_hashes.get("layout")
     )
-    expected_saved_field_hashes = dict(expected_field_hashes)
-    if (
-        isinstance(layout_fingerprint, str)
-        and re.fullmatch(r"[0-9a-f]{64}", layout_fingerprint) is not None
-    ):
-        expected_saved_field_hashes["layout"] = layout_fingerprint
+    expected_saved_field_hashes = {
+        key: value for key, value in expected_field_hashes.items() if key != "description"
+    }
     result = "match"
     if outcome == "failed":
         if observation.get("render_digest") != expected_render_digest:
@@ -1323,14 +1383,16 @@ def record_save_observation(
             )
         result = "failed"
     elif (
-        dict(field_hashes or {}) != expected_saved_field_hashes
+        {key: value for key, value in (field_hashes or {}).items() if key != "description"}
+        != expected_saved_field_hashes
         and not (
             isinstance(field_hashes, Mapping)
             and field_hashes.get("canvas") in expected_canvas_hashes
-            and {key: value for key, value in field_hashes.items() if key != "canvas"}
+            and {key: value for key, value in field_hashes.items() if key not in {"canvas", "description"}}
             == {key: value for key, value in expected_saved_field_hashes.items() if key != "canvas"}
         )
         or observation.get("render_digest") != expected_render_digest
+        or observation.get("page_layout_type") != "Article"
     ):
         result = "mismatch"
     intent_version = str(intent.get("expected_version") or "")
@@ -1384,6 +1446,17 @@ def record_save_observation(
         or layout_fingerprint != expected_intent_layout
     ):
         raise ValueError("Save observation intent identity or layout is invalid")
+    committed = observation.get("draft_committed", outcome == "saved")
+    if committed is not None and not isinstance(committed, bool):
+        raise TypeError("Save observation draft_committed is invalid")
+    post_layout = observation.get("layout_fingerprint")
+    if post_layout is not None and (
+        not isinstance(post_layout, str)
+        or re.fullmatch(r"[0-9a-f]{64}", post_layout) is None
+    ):
+        raise ValueError("Save observation layout_fingerprint is invalid")
+    if post_layout is None and committed is True and isinstance(field_hashes, Mapping):
+        post_layout = field_hashes.get("layout")
     record: dict[str, object] = {
         "record_type": "observation",
         "schema_version": "3.0",
@@ -1396,13 +1469,16 @@ def record_save_observation(
         "version": version,
         "page": dict(observed_page) if isinstance(observed_page, Mapping) else {},
         "render_digest": expected_render_digest,
-        "layout_fingerprint": layout_fingerprint,
+        "layout_fingerprint": post_layout if committed is True and isinstance(post_layout, str) else layout_fingerprint,
+        "pre_save_layout_fingerprint": layout_fingerprint,
+        "draft_committed": committed,
         "signed_in": {
             "id": str(pinned_user_id),
             "login": login,
             "email": "",
         },
         "field_hashes": dict(field_hashes or {}),
+        "page_layout_type": observation.get("page_layout_type"),
         "projection_match": result == "match",
         "download_sha256": hashlib.sha256(download_bytes).hexdigest(),
         "step": observation.get("step"),

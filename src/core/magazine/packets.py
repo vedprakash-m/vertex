@@ -162,6 +162,7 @@ def generate_packets(
     evidence_labels: Mapping[str, str] | None = None,
     editorial_rules: EditorialRules | None = None,
     edition_title: str | None = None,
+    tiles: tuple[Any, ...] = (),
 ) -> tuple[Packet, ...]:
     """Issue changed-only owner EML packets and return the resulting packets."""
     _require_identity(program_id, edition_id, issue)
@@ -224,7 +225,7 @@ def generate_packets(
     }
     for index, resolved in enumerate(packetable_items, start=1):
         digest = packet_digest(
-            resolved, resolved.placement, evidence_labels=evidence_labels
+            resolved, resolved.placement, evidence_labels=evidence_labels, tiles=tiles
         )
         current = current_by_item.get(resolved.item.id)
         if reminders or (
@@ -307,6 +308,7 @@ def generate_packets(
             instructions=email_config["instructions"],
             closing=email_config["closing"],
             evidence_labels=evidence_labels or {},
+            tiles=tiles,
         )
         if editorial_rules is not None:
             violations = find_ban_list_violations(
@@ -758,6 +760,7 @@ def _render_owner_packet(
     instructions: str | None,
     closing: str | None,
     evidence_labels: Mapping[str, str],
+    tiles: tuple[Any, ...] = (),
 ) -> tuple[str, str]:
     sections = [text for text in (intro, instructions) if text]
     html_sections = [f"<p>{escape(text)}</p>" for text in sections]
@@ -804,6 +807,41 @@ def _render_owner_packet(
         ]
         if summary:
             lines.append(f"Summary: {summary}")
+        for field, label in (("eyebrow", "Eyebrow"), ("status_line", "Status"), ("started_as", "Started as"), ("today", "Today"), ("how_it_works", "How it works"), ("try_it", "Try it")):
+            value = getattr(resolved.item, field, None)
+            if not value:
+                if field == "status_line":
+                    status = getattr(resolved.item, "status", None)
+                    status_text = getattr(status, "text", None)
+                    if isinstance(status_text, str):
+                        value = status_text
+                elif field in {"started_as", "today"}:
+                    value = getattr(resolved.item, "kind_fields", {}).get("before" if field == "started_as" else "after")
+                elif field in {"how_it_works", "try_it"}:
+                    value = getattr(resolved.item, "kind_fields", {}).get(field)
+            if value:
+                lines.append(f"{label}: {_packet_text(resolve_item_plain_text(value, resolved, evidence_labels))}")
+        for fact_id in getattr(resolved.item, "stat_pair", ()) or getattr(resolved.item, "headline", ()):
+            fact = next((fact for fact in resolved.item.facts if fact.id == fact_id), None)
+            if fact:
+                lines.append(f"Statistic: {_packet_text(resolve_item_plain_text(fact.display, resolved, evidence_labels))} - {_packet_text(resolve_item_plain_text(fact.caption, resolved, evidence_labels))}")
+        for link in getattr(resolved.item, "footer_links", ()):
+            lines.append(f"Link: {_packet_text(resolve_item_plain_text(link.label, resolved, evidence_labels))} - {_packet_text(link.url)}")
+        cta = getattr(resolved.item, "cta", None)
+        if cta is not None:
+            lines.append(f"Action: {_packet_text(resolve_item_plain_text(cta.label, resolved, evidence_labels))} - {_packet_text(cta.url)}")
+        contact = getattr(resolved.item, "contact", None)
+        if contact is not None:
+            if contact.label:
+                lines.append(f"Contact: {_packet_text(contact.label)}")
+            if contact.url:
+                lines.append(f"Contact link: {_packet_text(contact.url)}")
+        status = getattr(resolved.item, "status", None)
+        if status is not None and status.note:
+            lines.append(f"Status note: {_packet_text(resolve_item_plain_text(status.note, resolved, evidence_labels))}")
+        for tile in tiles:
+            if tile.item_id == resolved.item.id:
+                lines.append(f"Tile caption: {_packet_text(resolve_item_plain_text(tile.caption, resolved, evidence_labels))}")
         lines.extend(f"Evidence: {fact}" for fact in facts)
         sections.append("\n".join(lines))
         html_sections.append(

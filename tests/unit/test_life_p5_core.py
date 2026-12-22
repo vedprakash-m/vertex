@@ -922,6 +922,7 @@ def test_doctor_v3_attestation_check_covers_stale_and_missing_bindings(
         item,
         item.placement,
         evidence_labels=resolved_issue.edition.evidence_labels,
+        tiles=resolved_issue.plan.tiles,
     )
     packets = issue_root / "packets.jsonl"
     replies = issue_root / "replies.jsonl"

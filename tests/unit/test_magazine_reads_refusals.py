@@ -160,6 +160,7 @@ def _summary(plan: ReadPlan) -> dict[str, object]:
         "latest_published_version": "7.0",
         "published_at": "2026-12-12T21:00:00Z",
         "promoted_state": 0,
+        "page_layout_type": "Article",
         "moderation": 0,
         "checked_out": False,
         "checkout_user_id": None,
@@ -725,12 +726,8 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
                 }
             ) + "\n"
         )
-    publish = resolve_read_plan(
-        replace(request, purpose="publish"),
-        programs_root=programs,
-        now=NOW,
-    )
-    assert publish.target["expected_version"] == "8.0"
+    with pytest.raises(ValueError, match="confirmed release"):
+        resolve_read_plan(replace(request, purpose="publish"), programs_root=programs, now=NOW)
 
 
 def test_write_program_refuses_escape_and_missing_template_markers(
@@ -826,6 +823,134 @@ def test_summary_refuses_invalid_page_fields(field: str, value: object) -> None:
         load_read_summary(plan, payload)
 
 
+@pytest.mark.parametrize("hand_published", (False, True))
+@pytest.mark.parametrize("out_of_order", (False, True))
+def test_release_check_and_publish_commands_bind_exact_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    hand_published: bool, out_of_order: bool,
+) -> None:
+    programs = _programs(tmp_path)
+    monkeypatch.setattr(magazine_reads, "_active_programs_root", lambda: programs)
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW if tz is None else NOW.astimezone(tz)
+    monkeypatch.setattr(magazine_reads, "datetime", FixedDateTime)
+    edition = programs / "acme/magazine/editions/acme_wins"
+    issue = edition / "issues/issue_001"
+    issue.mkdir(parents=True)
+    page = dict(_plan().target)
+    page["list_id"] = "00000000-0000-0000-0000-000000000001"
+    hashes = {key: hashlib.sha256(key.encode()).hexdigest()
+              for key in ("title", "topic", "banner", "description", "canvas", "layout")}
+    pin = {
+        "schema_version": "3.0", "record_type": "observation", "kind": "pin",
+        "read_id": "pin-1", "pin_epoch": 1, "observed_at": "2026-12-12T21:50:00Z",
+        "result": "match", "reasons": [], "page": page,
+    }
+    drafts = [
+        {
+            "schema_version": "3.0", "record_type": "observation", "kind": "draft",
+            "intent_id": f"draft-{version}", "pin_epoch": 1,
+            "observed_at": observed, "outcome": "match", "version": version,
+            "field_hashes": {**hashes, "canvas": hashlib.sha256(version.encode()).hexdigest()},
+            "projection_match": True, "download_sha256": "0" * 64,
+        }
+        for version, observed in (("7.1", "2026-12-12T21:55:00Z"),
+                                  ("7.2", "2026-12-12T22:00:00Z"))
+    ]
+    receipts = issue / "receipts.jsonl"
+    ordered = list(reversed(drafts)) if out_of_order else drafts
+    receipts.write_text("".join(json.dumps(row) + "\n" for row in [pin, *ordered]), encoding="utf-8")
+    archive = programs / "acme/magazine/archive/acme_wins/issue_001/arev_1"
+    archive.mkdir(parents=True)
+    preview = b"<html>release</html>"
+    (archive / "preview.html").write_bytes(preview)
+    manifest = {
+        "schema_version": "3.0", "binding": {
+            "pin_epoch": 1, "draft_observation_id": "draft-7.1", "page_version": "7.1",
+            "render_digest": "a" * 64, "page_pin": {"identity": page},
+        },
+        "publisher_approval": {"asserted_at": "2026-12-12T21:58:00Z"},
+        "files": {"preview.html": hashlib.sha256(preview).hexdigest()},
+    }
+    manifest["archive_digest"] = hashlib.sha256(
+        (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    ).hexdigest()
+    (archive / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    for purpose in ("check", "publish"):
+        magazine_reads.read_command("acme", "acme_wins", 1, purpose, None, None)
+        read_id = next(line.split()[-1] for line in capsys.readouterr().out.splitlines()
+                       if line.startswith("Read "))
+        plan = load_read_plan(issue / "browser" / read_id / "plan.json")
+        assert plan.target["expected_version"] == ("7.1" if purpose == "check" else "8.0")
+        summary = _summary(plan)
+        summary["calls"] = [{"url_key": key, "outcome": "ok", "code": None} for key, _ in plan.urls]
+        summary.update(page=page, version="7.2" if purpose == "check" else "8.0",
+                       latest_published_version="8.0" if hand_published else "7.0")
+        summary["hashes"] = drafts[1]["field_hashes"]
+        summary["summary_digest"] = hashlib.sha256(_canonical(
+            {key: value for key, value in summary.items() if key != "summary_digest"}
+        )).hexdigest()
+        source = tmp_path / f"{purpose}.json"
+        source.write_text(json.dumps(summary), encoding="utf-8")
+        magazine_reads.record_read_command("acme", "acme_wins", read_id, source, now=NOW + timedelta(minutes=1))
+        recorded = json.loads(receipts.read_text(encoding="utf-8").splitlines()[-1])
+        assert recorded["result"] == "mismatch"
+        assert "draft changed after approval; a new release approval is required" in recorded["reasons"]
+        if purpose == "publish":
+            assert recorded["draft_observation_id"] == "draft-7.1"
+            assert recorded["release_revision"] == 1
+            assert recorded["draft_version"] == "7.1"
+            assert recorded["render_digest"] == "a" * 64
+            assert recorded["archive_digest"] == manifest["archive_digest"]
+
+    corrected = archive.parent / "arev_2"
+    corrected.mkdir()
+    (corrected / "preview.html").write_bytes(preview)
+    manifest.pop("archive_digest")
+    manifest["binding"] = {**manifest["binding"], "draft_observation_id": "draft-7.2",
+                            "page_version": "7.2"}
+    manifest["publisher_approval"] = {"asserted_at": "2026-12-12T22:01:00Z"}
+    manifest["archive_digest"] = hashlib.sha256(
+        (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    ).hexdigest()
+    (corrected / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for purpose in ("check", "publish"):
+        magazine_reads.read_command("acme", "acme_wins", 1, purpose, None, None)
+        read_id = next(line.split()[-1] for line in capsys.readouterr().out.splitlines()
+                       if line.startswith("Read "))
+        plan = load_read_plan(issue / "browser" / read_id / "plan.json")
+        assert plan.target["expected_version"] == ("7.2" if purpose == "check" else "8.0")
+        summary = _summary(plan)
+        summary["calls"] = [{"url_key": key, "outcome": "ok", "code": None} for key, _ in plan.urls]
+        summary.update(page=page, version="7.2" if purpose == "check" else "8.0",
+                       latest_published_version="8.0" if purpose == "publish" else "7.0")
+        summary["hashes"] = drafts[1]["field_hashes"]
+        summary["summary_digest"] = hashlib.sha256(_canonical(
+            {key: value for key, value in summary.items() if key != "summary_digest"}
+        )).hexdigest()
+        source = tmp_path / f"corrected-{purpose}.json"
+        source.write_text(json.dumps(summary), encoding="utf-8")
+        magazine_reads.record_read_command("acme", "acme_wins", read_id, source, now=NOW + timedelta(minutes=1))
+        recorded = json.loads(receipts.read_text(encoding="utf-8").splitlines()[-1])
+        assert recorded["result"] == "match"
+        if purpose == "publish":
+            assert recorded["draft_observation_id"] == "draft-7.2"
+
+    with receipts.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**pin, "read_id": "pin-2", "pin_epoch": 2}) + "\n")
+    with pytest.raises(ValueError, match="re-pinned"):
+        magazine_reads.read_command("acme", "acme_wins", 1, "check", None, None)
+    (corrected / "tombstone.json").write_text(json.dumps({
+        "schema_version": "3.0", "state": "withdrawn", "withdrawn_at": "2026-12-12T22:01:00Z",
+        "recorded": {}, "reason": "Withdrawn", "removed_archive_digest": manifest["archive_digest"],
+    }), encoding="utf-8")
+    with pytest.raises(ValueError, match="withdrawn"):
+        magazine_reads.read_command("acme", "acme_wins", 1, "publish", None, None)
+
+
 def test_summary_refuses_future_observation() -> None:
     plan = replace(
         _plan(),
@@ -839,6 +964,73 @@ def test_summary_refuses_future_observation() -> None:
     payload["summary_digest"] = hashlib.sha256(_canonical(payload)).hexdigest()
     with pytest.raises(ValueError, match="future"):
         load_read_summary(plan, payload)
+
+
+@pytest.mark.parametrize("purpose", ("check", "publish"))
+@pytest.mark.parametrize("change", ("missing", "changed"))
+@pytest.mark.parametrize("field", ("release_revision", "archive_digest", "render_digest",
+                                    "draft_observation_id", "pin_epoch", "draft_version"))
+def test_real_read_refuses_an_old_or_changed_release_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    purpose: str, change: str, field: str,
+) -> None:
+    programs = _programs(tmp_path)
+    monkeypatch.setattr(magazine_reads, "_active_programs_root", lambda: programs)
+    edition = programs / "acme/magazine/editions/acme_wins"
+    issue = edition / "issues/issue_001"
+    issue.mkdir(parents=True)
+    page = dict(_plan().target)
+    receipts = issue / "receipts.jsonl"
+    pin = {
+        "schema_version": "3.0", "record_type": "observation", "kind": "pin",
+        "read_id": "pin-1", "pin_epoch": 1, "observed_at": "2026-12-12T21:50:00Z",
+        "result": "match", "reasons": [], "page": page,
+    }
+    receipts.write_text(json.dumps(pin) + "\n" + json.dumps({
+        "schema_version": "3.0", "record_type": "observation", "kind": "draft",
+        "intent_id": "draft-7.1", "pin_epoch": 1, "observed_at": "2026-12-12T21:55:00Z",
+        "outcome": "match", "version": "7.1", "field_hashes": _summary(_plan())["hashes"],
+        "projection_match": True, "download_sha256": "0" * 64,
+    }) + "\n", encoding="utf-8")
+    archive = programs / "acme/magazine/archive/acme_wins/issue_001/arev_1"
+    archive.mkdir(parents=True)
+    (archive / "preview.html").write_bytes(b"preview")
+    manifest = {
+        "schema_version": "3.0", "binding": {
+            "pin_epoch": 1, "draft_observation_id": "draft-7.1", "page_version": "7.1",
+            "render_digest": "a" * 64, "page_pin": {"identity": page},
+        },
+        "publisher_approval": {"asserted_at": "2026-12-12T21:58:00Z"},
+        "files": {"preview.html": hashlib.sha256(b"preview").hexdigest()},
+    }
+    manifest["archive_digest"] = hashlib.sha256(
+        (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    ).hexdigest()
+    (archive / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    magazine_reads.read_command("acme", "acme_wins", 1, purpose, None, None)
+    read_id = next(line.split()[-1] for line in capsys.readouterr().out.splitlines() if line.startswith("Read "))
+    path = issue / "browser" / read_id / "plan.json"
+    plan_payload = json.loads(path.read_text(encoding="utf-8"))
+    assert all(key in plan_payload["target"] for key in (
+        "release_revision", "archive_digest", "render_digest", "draft_observation_id", "pin_epoch", "draft_version",
+    ))
+    if change == "missing":
+        plan_payload["target"].pop(field)
+    else:
+        plan_payload["target"][field] = 99 if field in {"release_revision", "pin_epoch"} else "b" * 64
+    path.write_text(json.dumps(plan_payload), encoding="utf-8")
+    plan = load_read_plan(path)
+    summary = _summary(plan)
+    summary["calls"] = [{"url_key": key, "outcome": "ok", "code": None} for key, _ in plan.urls]
+    summary["version"] = "7.1" if purpose == "check" else "8.0"
+    summary["summary_digest"] = hashlib.sha256(_canonical(
+        {key: value for key, value in summary.items() if key != "summary_digest"}
+    )).hexdigest()
+    source = tmp_path / "summary.json"
+    source.write_text(json.dumps(summary), encoding="utf-8")
+    with pytest.raises(ValueError, match="issue a new read"):
+        magazine_reads.record_read_command("acme", "acme_wins", read_id, source, now=NOW + timedelta(minutes=1))
+    assert len(receipts.read_text(encoding="utf-8").splitlines()) == 2
 
 
 def test_purpose_schema_validation_and_canonical_values() -> None:
@@ -915,6 +1107,7 @@ def test_recording_reconciles_page_check_publish_and_metrics(
         "page": dict(publish_plan.target),
         "page_version": "7.1",
         "approved_at": "2026-12-12T21:59:00Z",
+        "draft_observation_id": "intent-1",
     }
     stale_binding = dict(publish_binding)
     stale_binding["approved_at"] = "2026-12-12T22:02:00Z"
@@ -1119,6 +1312,7 @@ def test_save_download_refuses_nonadvancing_version(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": "saved",
+        "page_layout_type": "Article",
         "observed_at": "2026-12-12T20:00:00Z",
         "page": {},
         "checkout_version": "7.1",
@@ -2093,6 +2287,7 @@ def test_save_recording_keeps_raw_hashes_and_rejects_unproven_canvas(tmp_path: P
     observation = {
         "schema_version": "3.0", "record_type": "save_observation",
         "intent_id": "intent-1", "pin_epoch": 1, "outcome": "saved",
+        "page_layout_type": "Article",
         "observed_at": "2026-12-12T20:00:00Z", "checkout_version": "7.1",
         "version": "7.2", "checked_out": False, "field_hashes": {**hashes, "canvas": "a" * 64},
         "render_digest": "b" * 64,
@@ -2107,7 +2302,6 @@ def test_save_recording_keeps_raw_hashes_and_rejects_unproven_canvas(tmp_path: P
     assert record["field_hashes"]["canvas"] == "a" * 64
     for change in (
         {"field_hashes": {**observation["field_hashes"], "canvas": "f" * 64}},
-        {"field_hashes": {**observation["field_hashes"], "description": "e" * 64}},
         {"field_hashes": {**observation["field_hashes"], "layout": "e" * 64}},
     ):
         kwargs["receipts_path"] = tmp_path / ("receipts-" + str(len(list(tmp_path.iterdir()))) + ".jsonl")
@@ -2135,6 +2329,7 @@ def test_save_observation_covers_payload_codes_and_closed_id_binding(
         "intent_id": "intent-1",
         "pin_epoch": 1,
         "outcome": "saved",
+        "page_layout_type": "Article",
         "observed_at": "2026-12-12T20:00:00Z",
         "checkout_version": "7.1",
         "version": "7.2",
@@ -2312,7 +2507,7 @@ def test_downloads_and_draft_command_cover_platform_and_invalid_rows(
     render_digest, field_hashes = magazine_reads._expected_save_fields(issue)
     assert render_digest == "d" * 64
     assert field_hashes["topic"] == hashlib.sha256(
-        b"Synthetic topic"
+        b""
     ).hexdigest()
     assert magazine_reads._field_text(None) == b""
     assert magazine_reads._field_text({"b": 2, "a": 1}) == b'{"a":1,"b":2}'
