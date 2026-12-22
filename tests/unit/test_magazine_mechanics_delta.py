@@ -52,7 +52,7 @@ def _controls() -> list[dict[str, object]]:
             "id": "body",
             "innerHTML": '<p><strong style="">It&#39;s</strong> '
             '<a href="https://example.test/sites/demo/Page.aspx">page</a> '
-            '<a href="https://teams.test/l/chat/0/0?users=user@invalid">chat</a></p>',
+            '<a href="https://teams.microsoft.com/l/chat/0/0?users=user@invalid">chat</a></p>',
         },
     ]
 
@@ -173,15 +173,26 @@ process.stdout.write(crypto.createHash("sha256").update(context.result).digest("
 
 @pytest.mark.parametrize(("url", "expected"), [
     ("https://example.test//other/x", "https://example.test//other/x"),
-    ("https://example.test/path?a=x&#38;b=y", "/path?a=x&#38;b=y"),
+    ("https://example.test/path?a=x&#38;b=y", "https://example.test/path?a=x&#38;b=y"),
     ("https://teams.microsoft.com/l/chat/0/0?users=a@invalid&other=b@invalid",
-     "https://teams.microsoft.com/l/chat/0/0?users=a%40invalid&other=b@invalid"),
+     "https://teams.microsoft.com/l/chat/0/0?users=a@invalid&other=b@invalid"),
     ("https://teams.microsoft.com/l/chat/0/0?other=b@invalid&amp;users=a@invalid",
-     "https://teams.microsoft.com/l/chat/0/0?other=b@invalid&amp;users=a%40invalid"),
+     "https://teams.microsoft.com/l/chat/0/0?other=b@invalid&amp;users=a@invalid"),
     ("https://teams.microsoft.com/l/chat/a@invalid?users=b@invalid",
-     "https://teams.microsoft.com/l/chat/a@invalid?users=b%40invalid"),
+     "https://teams.microsoft.com/l/chat/a@invalid?users=b@invalid"),
     ("https://teams.microsoft.com/other?users=a@invalid",
      "https://teams.microsoft.com/other?users=a@invalid"),
+    ("https://example.test/path#users=a@invalid", "/path#users=a@invalid"),
+    ("https://example.test/#fragment", "https://example.test/#fragment"),
+    ("https://example.test/a/%2e%2e/b", "https://example.test/a/%2e%2e/b"),
+    ("https://example.test/a/../b", "https://example.test/a/../b"),
+    ("https://example.test/a\\b", "https://example.test/a\\b"),
+    ("https://teams.microsoft.com/l/chat/0/0?users=a@invalid,b@invalid",
+     "https://teams.microsoft.com/l/chat/0/0?users=a%40invalid,b%40invalid"),
+    ("https://teams.microsoft.com/l/chat/0/0?x=1#users=a@invalid",
+     "https://teams.microsoft.com/l/chat/0/0?x=1#users=a@invalid"),
+    ("https://teams.microsoft.com/l/chat/0/0?users=a@invalid#frag",
+     "https://teams.microsoft.com/l/chat/0/0?users=a@invalid#frag"),
 ])
 def test_url_rewrites_are_safe_and_identical_in_both_runtimes(url: str, expected: str) -> None:
     rows = [{"innerHTML": f'<a href="{url}">link</a>'}]
@@ -198,6 +209,20 @@ process.stdout.write(crypto.createHash("sha256").update(context.result).digest("
     assert _js(script, str(ROOT / "src/core/magazine/templates/save.js"), encoded, SITE) == _hash(normalized)
 
 
+def test_apostrophe_rewrite_is_text_only() -> None:
+    rows = [{"innerHTML": "<p>It&#39;s <a href='https://example.test/a&#39;b'>link</a></p>"}]
+    expected = "<p>It's <a href='https://example.test/a&#39;b'>link</a></p>"
+    encoded = _encoded(rows)
+    assert json.loads(canvas.normalize_saved_canvas(encoded, SITE))[0]["innerHTML"] == expected
+    script = r"""
+import fs from "node:fs"; import vm from "node:vm";
+const s=fs.readFileSync(process.argv[1],"utf8"), a=s.indexOf("const predictedCanvasText ="), b=s.indexOf("\nconst decodeNestedEntities",a);
+const c={URL,process}; vm.runInNewContext(s.slice(a,b)+"\nglobalThis.result=predictedCanvasText(process.argv[2],process.argv[3]);",c);
+process.stdout.write(c.result);
+"""
+    assert json.loads(_js(script, str(ROOT / "src/core/magazine/templates/save.js"), encoded, SITE))[0]["innerHTML"] == expected
+
+
 def test_committed_failed_draft_refuses_stale_pin_retry() -> None:
     now = datetime.now(UTC)
     page = PageIdentity(SITE, GUIDS["listId"], "1", "Issue-1.aspx")
@@ -208,15 +233,18 @@ def test_committed_failed_draft_refuses_stale_pin_retry() -> None:
                      result="failed", layout_fingerprint="0" * 64, draft_committed=True)
     with pytest.raises(ValueError, match="stop and re-pin"):
         _expected_save_receipt((pin, failed))
+    with pytest.raises(ValueError, match="result not confirmed"):
+        _expected_save_receipt((pin, replace(failed, draft_committed=None)))
     assert _expected_save_receipt((pin, replace(failed, draft_committed=False))) == pin
 
 
 @pytest.mark.parametrize(("layout", "identity", "expected", "scenario"), [
-    ("Home", True, "saved", ""), ("Article", True, "saved", ""), ("Home", False, "failed", ""),
-    ("Home", True, "failed", "drift"), ("Home", True, "failed", "locked"),
-    ("Home", True, "failed", "field-error"), ("Home", True, "failed", "http-error"),
+    ("Home", True, "failed", ""), ("Article", True, "saved", ""), ("Home", False, "failed", ""),
+    ("Article", True, "failed", "drift"), ("Article", True, "failed", "locked"),
+    ("Article", True, "failed", "pre-lock"), ("Article", True, "failed", "article-drift"),
+    ("Article", True, "failed", "feed-missing"),
 ])
-def test_save_mock_sets_article_only_when_needed_and_checks_banner_before_checkout(
+def test_save_mock_refuses_non_article_and_never_writes_again(
     layout: str, identity: bool, expected: str, scenario: str,
 ) -> None:
     controls = _controls()
@@ -260,25 +288,29 @@ setTimeout(()=>process.stdout.write(JSON.stringify({downloads,requests:mock.requ
 """
     result = json.loads(_js(script, str(ROOT), layout, str(identity), _encoded(controls), scenario))
     assert result["downloads"][0]["outcome"] == expected, result
-    writes = [row for row in result["writes"] if "checkout" in row["url"]]
-    assert bool(writes) is identity
-    if identity:
+    writes = [row for row in result["writes"] if "checkoutpage" in row["url"]]
+    assert bool(writes) is (layout == "Article" and scenario != "pre-lock")
+    assert not any("validateUpdateListItem" in row["url"] for row in result["writes"])
+    assert not any("discardpage" in row["url"] for row in result["writes"])
+    if layout == "Home":
+        assert result["downloads"][0]["step"] == "article"
+        assert "copy" in result["downloads"][0]["error_message"]
+        assert not result["writes"]
+    elif scenario == "pre-lock":
+        assert len(result["writes"]) == 0
+    elif scenario == "locked":
+        assert not any("savepageasdraft" in row["url"] for row in result["writes"])
+    elif identity:
         saves = [row for row in result["writes"] if "savepageasdraft" in row["url"]]
         assert len(saves) == 1
         assert set(saves[0]["body"]) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
         assert saves[0]["body"]["LayoutWebpartsContent"] == "[]"
-        updates = [row for row in result["writes"] if "validateUpdateListItem" in row["url"]]
-        assert len(updates) == (1 if layout != "Article" and scenario not in {"drift", "locked"} else 0)
-        if scenario in {"drift", "locked", "field-error", "http-error"}:
+        if scenario in {"drift", "article-drift", "feed-missing"}:
             observation = result["downloads"][0]
-            assert observation["draft_committed"] is (scenario in {"field-error", "http-error"})
-            assert observation["step"] == ("article" if scenario in {"field-error", "http-error"} else "save")
-            assert observation["version"] == "1.2"
-            assert observation["field_hashes"]["layout"] == _hash("[]")
-            assert observation["checked_out"] is False
+            assert observation["draft_committed"] is None
+            assert observation["step"] == "save"
+            assert "save sent, result not confirmed" in observation["error_message"]
             assert "re-pin" in observation["error_message"]
         else:
             assert result["downloads"][0]["page_layout_type"] == "Article"
             assert result["downloads"][0]["field_hashes"]["layout"] == _hash("[]")
-    else:
-        assert result["downloads"][0]["step"] == "banner-identity"

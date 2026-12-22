@@ -203,8 +203,8 @@ def test_canvas_comparison_raw_fallbacks_and_url_boundaries() -> None:
         "https://example.test/a/../path", "https://example.test\\path",
     ):
         assert canvas._server_relative(url, SITE) == url
-    assert canvas._server_relative("https://example.test:443/a?x=1#part", SITE) == "/a?x=1#part"
-    assert canvas._server_relative("https://example.test", SITE) == "/"
+    assert canvas._server_relative("https://example.test:443/a?x=1#part", SITE) == "https://example.test:443/a?x=1#part"
+    assert canvas._server_relative("https://example.test", SITE) == "https://example.test"
     assert canvas._server_relative("https://example.test/a", "invalid") == "https://example.test/a"
     assert canvas._server_relative("https://example.test/a", "https://user@example.test") == "https://example.test/a"
     assert canvas.predicted_canvas_hash(_encode([

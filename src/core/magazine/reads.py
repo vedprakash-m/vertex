@@ -1396,7 +1396,7 @@ def record_save_observation(
     ):
         raise ValueError("Save observation intent identity or layout is invalid")
     committed = observation.get("draft_committed", outcome == "saved")
-    if not isinstance(committed, bool):
+    if committed is not None and not isinstance(committed, bool):
         raise TypeError("Save observation draft_committed is invalid")
     post_layout = observation.get("layout_fingerprint")
     if post_layout is not None and (
@@ -1404,7 +1404,7 @@ def record_save_observation(
         or re.fullmatch(r"[0-9a-f]{64}", post_layout) is None
     ):
         raise ValueError("Save observation layout_fingerprint is invalid")
-    if post_layout is None and committed and isinstance(field_hashes, Mapping):
+    if post_layout is None and committed is True and isinstance(field_hashes, Mapping):
         post_layout = field_hashes.get("layout")
     record: dict[str, object] = {
         "record_type": "observation",
@@ -1418,7 +1418,7 @@ def record_save_observation(
         "version": version,
         "page": dict(observed_page) if isinstance(observed_page, Mapping) else {},
         "render_digest": expected_render_digest,
-        "layout_fingerprint": post_layout if committed and isinstance(post_layout, str) else layout_fingerprint,
+        "layout_fingerprint": post_layout if committed is True and isinstance(post_layout, str) else layout_fingerprint,
         "pre_save_layout_fingerprint": layout_fingerprint,
         "draft_committed": committed,
         "signed_in": {

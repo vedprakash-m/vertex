@@ -4,10 +4,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from urllib.parse import SplitResult, urljoin, urlsplit
 
 _CONTROL_LAST = ("innerHTML", "webPartData")
 _PROCESSED = ("htmlStrings", "searchablePlainTexts", "imageSources", "links")
+_SITE_HOST = r"^https://([A-Za-z0-9.-]+(?::[0-9]+)?)(?:/|$)"
+_SAME_LINK = r"^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([^/\\#][A-Za-z0-9._~:/?@!$&()*+,;=%#-]*)$"
+_UNSAFE_LINK = r"%2e|&(?:#(?:x[0-9a-f]+|[0-9]+)|[a-z][a-z0-9]+);|(?:^|/)\.\.?(?:/|$)"
+_TEAMS_LINK = r"^https://teams\.microsoft\.com/l/chat/0/0\?users=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:,[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)*$"
+_HTML_TAG = r"""(<(?:[^>"']|"[^"]*"|'[^']*')*>)"""
+_HREF = r"""(\bhref\s*=\s*)(["'])(.*?)\2(?=\s|/?>|$)"""
 
 
 def predicted_canvas_hash(value: object, site: str) -> str:
@@ -40,7 +45,7 @@ def normalize_saved_canvas(value: object, site: str = "") -> str:
                     images = processed.get("imageSources")
                     if isinstance(images, dict):
                         image = images.get("imageSource")
-                        if isinstance(image, str) and urlsplit(image).netloc:
+                        if isinstance(image, str) and re.match(_SITE_HOST, image):
                             site = image
                             break
     for index, row in enumerate(parsed):
@@ -58,18 +63,19 @@ def normalize_saved_canvas(value: object, site: str = "") -> str:
 
 
 def _html(value: str, site: str) -> str:
-    value = value.replace("&#39;", "'")
-    value = re.sub(r"(<strong\b[^>]*?)\s+style=(['\"])\s*(?:\2|(?=>))", r"\1", value, flags=re.IGNORECASE)
     def link(match: re.Match[str]) -> str:
         attribute, quote, url = match.groups()
         if not url:
             return match.group()
-        relative = _server_relative(url, site)
-        if relative != url:
-            url = relative
-        url = _teams_users(url)
-        return f"{attribute}={quote}{url}{quote}"
-    return re.sub(r"""(\bhref)\s*=\s*(["'])(.*?)\2""", link, value, flags=re.IGNORECASE)
+        rewritten = _teams_users(_server_relative(url, site))
+        return match.group() if rewritten == url else f"{attribute}{quote}{rewritten}{quote}"
+    return "".join(
+        re.sub(_HREF, link, re.sub(
+            r"(<strong\b[^>]*?)\s+style=(['\"])\s*(?:\2|(?=>))", r"\1", part,
+            flags=re.IGNORECASE,
+        ), flags=re.IGNORECASE) if part.startswith("<") else part.replace("&#39;", "'")
+        for part in re.split(_HTML_TAG, value)
+    )
 
 
 def _processed(processed: dict[str, object], site: str) -> None:
@@ -107,58 +113,15 @@ def _order(
 
 
 def _server_relative(value: str, site: str) -> str:
-    try:
-        target, origin = urlsplit(value), urlsplit(site)
-        if (
-            not target.scheme or not target.netloc or not origin.scheme or not origin.netloc
-            or target.username is not None or target.password is not None
-            or origin.username is not None or origin.password is not None
-            or "\\" in value or any(part in {".", ".."} for part in target.path.split("/"))
-        ):
-            return value
-        def key(parts: SplitResult) -> tuple[str, str | None, int | None]:
-            return (
-                parts.scheme.lower(), parts.hostname,
-                parts.port if parts.port is not None else (
-                    443 if parts.scheme.lower() == "https" else 80
-                    if parts.scheme.lower() == "http" else None
-                ),
-            )
-        if key(target) != key(origin):
-            return value
-        suffix = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+", "", value)
-        if suffix.startswith("//"):
-            return value
-        relative = suffix if suffix.startswith("/") else "/" + suffix
-        resolved = urlsplit(urljoin(site, relative))
-        if key(resolved) != key(target) or (
-            resolved.path or "/", resolved.query, resolved.fragment
-        ) != (target.path or "/", target.query, target.fragment):
-            return value
-        return relative
-    except ValueError:
+    host = re.match(_SITE_HOST, site)
+    link = re.fullmatch(_SAME_LINK, value)
+    if not host or not link or host.group(1) != link.group(1) or re.search(_UNSAFE_LINK, value, re.IGNORECASE):
         return value
+    return "/" + link.group(2)
 
 
 def _teams_users(value: str) -> str:
-    try:
-        target = urlsplit(value)
-        if (
-            target.hostname not in {"teams.microsoft.com", "teams.test"}
-            or not re.match(r"^/l/chat(?:/|$)", target.path)
-        ):
-            return value
-    except ValueError:
-        return value
-    query = re.search(r"\?([^#]*)", value)
-    if not query:
-        return value
-    raw = query.group(1)
-    parts = re.split(r"(&amp;|&#38;|&#x26;|&)", raw, flags=re.IGNORECASE)
-    for index in range(0, len(parts), 2):
-        if parts[index].startswith("users="):
-            parts[index] = parts[index].replace("@", "%40")
-    return value[:query.start(1)] + "".join(parts) + value[query.end(1):]
+    return value.replace("@", "%40") if re.fullmatch(_TEAMS_LINK, value) else value
 
 
 def _js_keys(value: object) -> object:

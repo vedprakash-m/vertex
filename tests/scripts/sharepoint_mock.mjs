@@ -195,7 +195,8 @@ export class SharePointMock {
       path.includes("$select=CheckOutType")
     ) {
       body = {CheckOutType: this.pageState.checkedOut ? 0 : 2,
-        LockedByUser: this.scenario === "locked" ? {Id: 99} : null};
+        LockedByUser: this.scenario === "pre-lock" ||
+          (this.scenario === "locked" && this.pageState.checkedOut) ? {Id: 99} : null};
     } else if (
       path.includes("GetFileByServerRelativeUrl")
     ) {
@@ -242,7 +243,6 @@ export class SharePointMock {
     const saveWrite = method === "POST" && path.includes("/savepageasdraft");
     const checkoutWrite = method === "POST" && path.includes("/checkoutpage");
     const discardWrite = method === "POST" && path.includes("/discardpage");
-    const articleWrite = method === "POST" && path.includes("/validateUpdateListItem");
     if (checkoutWrite) {
       this.preCheckoutVersion = this.pageState.version;
       this.advancePageVersion();
@@ -277,28 +277,16 @@ export class SharePointMock {
         ...this.pageState.fields, ...fields, BannerImageUrl: null, TopicHeader: null,
       };
       if (this.scenario === "drift") this.pageState.fields.CanvasContent1 = "[]";
-      if (this.scenario === "locked") this.pageState.fields.LockedBy = "another-user";
+      if (this.scenario === "article-drift") this.pageState.layoutType = "Home";
       this.advancePageVersion();
       this.pageState.checkedOut = false;
       body = fields;
-    } else if (articleWrite) {
-      const fields = JSON.parse(options.body || "{}").formValues || [];
-      if (this.scenario === "field-error") body = {value: [{ErrorMessage: "rejected"}]};
-      else if (this.scenario === "http-error") return {
-        ok: false, status: 500, url, clone: () => ({json: async () => ({error: {code: "article.failed"}})}),
-        json: async () => ({error: {code: "article.failed"}}),
-      };
-      else body = {value: []};
-      if (fields.some(field => field.FieldName === "PageLayoutType" && field.FieldValue === "Article")) {
-        if (!["field-error", "http-error"].includes(this.scenario)) {
-          this.pageState.layoutType = "Article";
-          this.advancePageVersion();
-        }
-      }
     } else if (path.includes("/_api/sitepages/pages(")) {
       body = this.sitePageBody();
     } else if (path.includes("/versions?")) {
-      body = {value: [{VersionLabel: this.pageState.version, Created: "2026-12-12T00:00:00Z"}]};
+      const version = this.scenario === "feed-missing" && this.pageState.version === "1.2"
+        ? "1.1" : this.pageState.version;
+      body = {value: [{VersionLabel: version, Created: "2026-12-12T00:00:00Z"}]};
     } else if (path.includes("/analytics/allTime")) {
       body = this.fixture("analytics-all-time.json") || { value: [] };
     } else if (path.includes("/getActivitiesByInterval")) {

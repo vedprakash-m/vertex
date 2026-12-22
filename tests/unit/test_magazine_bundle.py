@@ -325,7 +325,7 @@ def test_issue_save_bundle_embeds_exact_pin_version_digest_and_payload(
         "/discardpage",
     ):
         assert endpoint in source
-    assert source.count('method: "POST"') == 5
+    assert source.count('method: "POST"') == 4
     assert 'method: "POST"' in source
     assert "/_api/web/currentuser" in source
     assert "/_api/sitepages/publish" not in source

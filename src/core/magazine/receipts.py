@@ -41,7 +41,7 @@ class Receipt:
     signed_in: Mapping[str, object] = field(default_factory=dict)
     field_hashes: Mapping[str, str] = field(default_factory=dict)
     pre_save_layout_fingerprint: str | None = None
-    draft_committed: bool = False
+    draft_committed: bool | None = False
 
     @property
     def outcome(self) -> str:
@@ -275,7 +275,7 @@ def _receipt_from_payload(payload: Mapping[str, object]) -> Receipt:
     signed_in = payload.get("signed_in")
     field_hashes = payload.get("field_hashes")
     committed = payload.get("draft_committed", False)
-    if not isinstance(committed, bool):
+    if committed is not None and not isinstance(committed, bool):
         raise ValueError("Invalid receipt draft_committed.")
     return Receipt(
         str(mode), str(observation_id),

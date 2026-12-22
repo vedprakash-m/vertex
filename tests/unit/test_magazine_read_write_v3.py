@@ -1280,7 +1280,7 @@ setTimeout(() => {
         ("sitepage-minor", "version", False),
         ("sitepage-missing", "version", False),
         ("save-no-change", "save", False),
-        ("save-version-missing-feed", None, False),
+        ("save-version-missing-feed", "save", False),
         ("save-failure", "save", True),
         ("message-sanitize", "save", True),
         ("discard-423", "save", True),

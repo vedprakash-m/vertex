@@ -1106,8 +1106,11 @@ def _expected_save_receipt(receipts: tuple[Receipt, ...]) -> Receipt | None:
     )[1]
     if latest.result == "match":
         return latest
-    if latest.mode == "draft" and latest.draft_committed and latest.result in {"fail", "failed"}:
-        raise ValueError("Draft committed but save failed; stop and re-pin before another save.")
+    if latest.mode == "draft" and latest.result in {"fail", "failed"}:
+        if latest.draft_committed is None:
+            raise ValueError("Save sent, result not confirmed; stop and re-pin before another save.")
+        if latest.draft_committed:
+            raise ValueError("Draft committed but save failed; stop and re-pin before another save.")
     if (
         latest.mode != "draft"
         or latest.result not in {"fail", "no_change", "failed"}
