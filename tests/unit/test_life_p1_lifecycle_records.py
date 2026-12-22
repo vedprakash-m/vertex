@@ -3230,6 +3230,283 @@ def test_pending_send_refuses_same_read_changed_while_waiting(
         )
 
 
+@pytest.mark.parametrize("interrupted", (False, True))
+@pytest.mark.parametrize("phase", ("outcome", "lease"))
+@pytest.mark.parametrize("outcome", ("before", "equal", "after", "failed"))
+def test_send_requires_active_release_at_actual_time_when_withdrawn_while_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    interrupted: bool, phase: str, outcome: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    rows = [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ]
+    if interrupted:
+        rows.append(_pending_attempt(method="sharepoint_send_as_email", cc="",
+                                     started_at="2026-12-12T11:30:00Z"))
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    current = NOW - timedelta(minutes=30)
+    held = 0
+    withdrawn = False
+    original_acquire = magazine_lifecycle.acquire_lease
+    original_release = magazine_lifecycle.release_lease
+
+    def withdraw() -> None:
+        nonlocal withdrawn
+        if not withdrawn:
+            write_release_tombstone(
+                archive, reason="Correction.", withdrawn_at=NOW - timedelta(minutes=15),
+                recorded={"principal": "acme\\ved"},
+            )
+            withdrawn = True
+
+    def acquire(*args: object, **kwargs: object) -> object:
+        nonlocal held
+        handle = original_acquire(*args, **kwargs)
+        held += 1
+        if phase == "lease" and str(args[1]).startswith(("magazine-send-outcome-", "magazine-send-resolve-")):
+            withdraw()
+        return handle
+
+    def release(*args: object, **kwargs: object) -> None:
+        nonlocal held
+        held -= 1
+        original_release(*args, **kwargs)
+
+    monkeypatch.setattr(magazine_lifecycle, "acquire_lease", acquire)
+    monkeypatch.setattr(magazine_lifecycle, "release_lease", release)
+    answers = iter(("sent",) if interrupted else ("1", "yes", "none", "yes", "sent"))
+    questions: list[str] = []
+
+    def prompt(question: str) -> str:
+        nonlocal current
+        questions.append(question)
+        assert held == 0, question
+        if question in {"Send outcome: sent or failed", "Resolve interrupted send: sent or failed"}:
+            current = NOW
+            if phase == "outcome":
+                withdraw()
+            return "failed" if outcome == "failed" else next(answers)
+        if "Actual send time" in question:
+            return {
+                "before": "2026-12-12T11:40:00Z",
+                "equal": "2026-12-12T11:45:00Z",
+                "after": "2026-12-12T11:50:00Z",
+            }[outcome]
+        return next(answers)
+
+    if outcome in {"before", "failed"}:
+        result = magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=prompt, now=lambda: current,
+        )
+        assert result["status"] == ("failed" if outcome == "failed" else "sent")
+        if outcome == "before":
+            assert result["sent_at"] == "2026-12-12T11:40:00Z"
+        else:
+            assert "sent_at" not in result
+    else:
+        with pytest.raises(ValueError, match="before.*withdrawal"):
+            magazine_lifecycle.send_command(
+                "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+                prompt=prompt, now=lambda: current,
+            )
+    assert any("Actual send time" in question for question in questions) is (outcome != "failed")
+    assert held == 0
+    attempts = [
+        row for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert attempts[-1]["status"] == (
+        "failed" if outcome == "failed" else "sent" if outcome == "before" else "pending"
+    )
+
+
+@pytest.mark.parametrize("phase", ("initial", "confirmation", "lease"))
+def test_withdrawn_release_never_starts_new_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    _write_jsonl(issue_root / "receipts.jsonl", [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ])
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    answers = iter(("1", "yes", "none", "yes"))
+
+    def withdraw() -> None:
+        write_release_tombstone(
+            archive, reason="Correction.", withdrawn_at=NOW,
+            recorded={"principal": "acme\\ved"},
+        )
+
+    if phase == "initial":
+        withdraw()
+    if phase == "lease":
+        original_acquire = magazine_lifecycle.acquire_lease
+
+        def acquire(*args: object, **kwargs: object) -> object:
+            handle = original_acquire(*args, **kwargs)
+            if str(args[1]).startswith("magazine-send-pending-"):
+                withdraw()
+            return handle
+
+        monkeypatch.setattr(magazine_lifecycle, "acquire_lease", acquire)
+
+    def prompt(question: str) -> str:
+        if phase != "confirmation":
+            pytest.fail("withdrawn release must not prompt")
+        if question.startswith("To is exactly"):
+            withdraw()
+        return next(answers)
+
+    with pytest.raises(ValueError, match="no active release|withdrawn|INPUTS CHANGED"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=prompt, now=lambda: NOW,
+        )
+    assert not any(
+        row.get("record_type") == "send_attempt"
+        for row in load_issue(programs_root / "acme", "wins", 1).receipts
+    )
+
+
+@pytest.mark.parametrize("raw", (None, "not-a-time"))
+def test_send_refuses_invalid_withdrawal_time_but_failed_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str | None,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    _write_jsonl(issue_root / "receipts.jsonl", [
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+        _pending_attempt(method="sharepoint_send_as_email", cc="",
+                         started_at="2026-12-12T11:30:00Z"),
+    ])
+    write_release_tombstone(
+        archive, reason="Correction.", withdrawn_at=NOW - timedelta(minutes=15),
+        recorded={"principal": "acme\\ved"},
+    )
+    path = archive / "tombstone.json"
+    tombstone = json.loads(path.read_text(encoding="utf-8"))
+    tombstone["withdrawn_at"] = raw
+    path.write_text(json.dumps(tombstone), encoding="utf-8")
+    with pytest.raises(ValueError, match="withdrawal time is missing or invalid"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=lambda _question: "sent", now=lambda: NOW,
+        )
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=lambda _question: "failed", now=lambda: NOW,
+    )
+    assert result["status"] == "failed"
+    assert "sent_at" not in result
+
+
+@pytest.mark.parametrize("interrupted", (False, True))
+def test_send_refuses_changed_withdrawal_during_actual_time_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupted: bool,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    archive = _write_release(issue_root)
+    rows = [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ]
+    if interrupted:
+        rows.append(_pending_attempt(method="sharepoint_send_as_email", cc="",
+                                     started_at="2026-12-12T11:30:00Z"))
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    answers = iter(("sent",) if interrupted else ("1", "yes", "none", "yes", "sent"))
+    current = NOW - timedelta(minutes=30)
+
+    def prompt(question: str) -> str:
+        nonlocal current
+        if question.startswith(("Send outcome", "Resolve interrupted")):
+            current = NOW
+            write_release_tombstone(
+                archive, reason="Correction.", withdrawn_at=NOW - timedelta(minutes=15),
+                recorded={"principal": "acme\\ved"},
+            )
+        if "Actual send time" in question:
+            path = archive / "tombstone.json"
+            tombstone = json.loads(path.read_text(encoding="utf-8"))
+            tombstone["withdrawn_at"] = "2026-12-12T11:46:00Z"
+            path.write_text(json.dumps(tombstone), encoding="utf-8")
+            return "2026-12-12T11:40:00Z"
+        return next(answers)
+
+    with pytest.raises(ValueError, match="release withdrawal changed while waiting"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=prompt, now=lambda: current,
+        )
+
+
+def test_send_refuses_pending_attempt_removed_during_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    rows = [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ]
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    answers = iter(("1", "yes", "none", "yes", "failed"))
+
+    def prompt(question: str) -> str:
+        if question.startswith("Send outcome"):
+            _write_jsonl(issue_root / "receipts.jsonl", rows)
+        return next(answers)
+
+    with pytest.raises(ValueError, match="INPUTS CHANGED: rerun send"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=prompt, now=lambda: NOW,
+        )
+
+
 @pytest.mark.parametrize(
     ("observation", "attempt", "actual", "message"),
     (
@@ -3403,6 +3680,18 @@ def test_send_time_refuses_invalid_observation_or_missing_start(
     with pytest.raises(ValueError, match=message):
         magazine_lifecycle._send_time(
             attempt, observation, lambda _question: pytest.fail("must not prompt"), NOW,
+        )
+
+
+def test_forced_send_time_prompts_before_refusing_missing_start_or_publish() -> None:
+    with pytest.raises(ValueError, match="without the attempt start"):
+        magazine_lifecycle._send_time(
+            {}, {}, lambda _question: "2026-12-12T11:40:00Z", NOW, force=True,
+        )
+    with pytest.raises(ValueError, match="matching publish must be 0 to 120 minutes old"):
+        magazine_lifecycle._send_time(
+            {"started_at": "2026-12-12T11:30:00Z"}, {},
+            lambda _question: "2026-12-12T11:40:00Z", NOW, force=True,
         )
 
 
