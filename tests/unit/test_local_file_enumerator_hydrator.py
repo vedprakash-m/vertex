@@ -52,10 +52,6 @@ def _make_macro_docx(path: Path) -> Path:
 
 def _make_pdf(path: Path, text: str = "PDF text content.") -> Path:
     """Write a minimal PDF file with extractable text using pypdf/reportlab-free approach."""
-    from pypdf import PdfWriter
-    writer = PdfWriter()
-    # Create a page with a simple annotation as text placeholder.
-    # For a minimal test, we write a raw PDF with embedded text.
     raw_pdf = _minimal_pdf_with_text(text)
     path.write_bytes(raw_pdf)
     return path
@@ -63,44 +59,41 @@ def _make_pdf(path: Path, text: str = "PDF text content.") -> Path:
 
 def _minimal_pdf_with_text(text: str) -> bytes:
     """Return bytes of a minimal PDF with a single page containing text."""
-    # Minimal PDF structure with text stream (no external deps)
-    escaped = text.encode("latin-1", errors="replace").decode("latin-1")
+    escaped = text.encode("latin-1", errors="replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
     stream = f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET"
-    stream_bytes = stream.encode("latin-1")
-    stream_len = len(stream_bytes)
-    pdf = (
-        b"%PDF-1.4\n"
-        b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-        b"3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R"
-        b"/Contents 4 0 R/Resources<</Font<</F1<</Type/Font"
-        b"/Subtype/Type1/BaseFont/Helvetica>>>>>>>>endobj\n"
-        b"4 0 obj<</Length " + str(stream_len).encode() + b">>\n"
-        b"stream\n" + stream_bytes + b"\nendstream\nendobj\n"
-        b"xref\n0 5\n0000000000 65535 f \n"
-        b"trailer<</Size 5/Root 1 0 R>>\n"
-        b"startxref\n9\n%%EOF"
+    return _pdf_bytes(
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        stream.encode("latin-1"),
     )
-    return pdf
 
 
 def _make_empty_pdf(path: Path) -> Path:
     """Write a minimal PDF with no extractable text (simulates scanned image)."""
-    # PDF with empty content stream
-    stream = b" "  # whitespace only — pypdf will yield empty text
-    pdf = (
-        b"%PDF-1.4\n"
-        b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-        b"3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R"
-        b"/Contents 4 0 R/Resources<<>>>>endobj\n"
-        b"4 0 obj<</Length 1>>\nstream\n \nendstream\nendobj\n"
-        b"xref\n0 5\n0000000000 65535 f \n"
-        b"trailer<</Size 5/Root 1 0 R>>\n"
-        b"startxref\n9\n%%EOF"
-    )
-    path.write_bytes(pdf)
+    path.write_bytes(_pdf_bytes(None, b" "))
     return path
+
+
+def _pdf_bytes(font: bytes | None, stream: bytes) -> bytes:
+    resources = b"/Resources<</Font<</F1 5 0 R>>>>" if font is not None else b"/Resources<<>>"
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Contents 4 0 R" + resources + b">>",
+        b"<</Length " + str(len(stream)).encode() + b">>\nstream\n" + stream + b"\nendstream",
+    ]
+    if font is not None:
+        objects.append(font)
+    data = b"%PDF-1.4\n"
+    offsets = []
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(data))
+        data += str(index).encode() + b" 0 obj\n" + body + b"\nendobj\n"
+    xref = len(data)
+    data += b"xref\n0 " + str(len(objects) + 1).encode() + b"\n0000000000 65535 f \n"
+    for offset in offsets:
+        data += f"{offset:010d} 00000 n \n".encode()
+    data += b"trailer<</Size " + str(len(objects) + 1).encode() + b"/Root 1 0 R>>\nstartxref\n"
+    return data + str(xref).encode() + b"\n%%EOF\n"
 
 
 def _make_intent(limit: int = 10) -> RetrievalIntent:
@@ -333,12 +326,8 @@ class TestLocalFileHydrator:
         sha = _file_sha256_id(p)
         hydrator = self._hydrator()
         result = hydrator.hydrate(_make_candidate(p, sha), correlation_id="f4")
-        # If pypdf can extract text from our minimal PDF, it's a Success.
-        # If not (pypdf's parser may not handle the raw minimal structure),
-        # it should return pdf_no_text (also acceptable for test PDF format).
-        assert isinstance(result, (Success, Unsupported))
-        if isinstance(result, Unsupported):
-            assert "pdf_no_text" in result.reason or "hydration_error" in result.reason
+        assert isinstance(result, Success)
+        assert "Specification document content." in result.value.canonical_text
 
     def test_pdf_no_text_returns_unsupported(self, tmp_path: Path) -> None:
         p = _make_empty_pdf(tmp_path / "scanned.pdf")
@@ -346,8 +335,30 @@ class TestLocalFileHydrator:
         hydrator = self._hydrator()
         result = hydrator.hydrate(_make_candidate(p, sha), correlation_id="f5")
         assert isinstance(result, Unsupported)
-        # Should be pdf_no_text or hydration_error (pypdf might reject malformed PDF)
-        assert "pdf_no_text" in result.reason or "hydration_error" in result.reason
+        assert result.reason.startswith("pdf_no_text:")
+        assert hydrator.pdf_no_text_count == 1
+
+    def test_encrypted_pdf_returns_unsupported(self, tmp_path: Path) -> None:
+        from pypdf import PdfReader, PdfWriter
+
+        path = _make_pdf(tmp_path / "encrypted.pdf")
+        writer = PdfWriter()
+        writer.append_pages_from_reader(PdfReader(path))
+        writer.encrypt("password")
+        with path.open("wb") as stream:
+            writer.write(stream)
+        result = self._hydrator().hydrate(_make_candidate(path, _file_sha256_id(path)), correlation_id="f6")
+        assert isinstance(result, Unsupported)
+        assert result.reason == "pdf_encrypted"
+
+    def test_missing_pypdf_reports_current_floor(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.m365.rev import local_file_hydrator
+
+        path = _make_pdf(tmp_path / "spec.pdf")
+        monkeypatch.setattr(local_file_hydrator, "_PYPDF_AVAILABLE", False)
+        result = self._hydrator().hydrate(_make_candidate(path, _file_sha256_id(path)), correlation_id="f7")
+        assert isinstance(result, Unsupported)
+        assert result.reason == "pypdf_not_installed: pip install 'pypdf>=7.2.0'"
 
     def test_missing_file_path_returns_unsupported(self) -> None:
         hydrator = self._hydrator()

@@ -57,7 +57,7 @@
   ],
   "scripts/run_pip_audit.py:main:subprocess.run:1": [
     "cmd",
-    "7f0e02f37e76f5e0e444fd455e300ef357caf9ae0f9c7ae0d46a9766321fd9be"
+    "1ca003c395f500b84b3addfa35da15ad52bef5a1d67b81a18cf2daab5ccba961"
   ],
   "scripts/run_test_partition.py:main:subprocess.run:1": [
     "[sys.executable, '-m', 'pytest', *pytest_args, *paths]",
