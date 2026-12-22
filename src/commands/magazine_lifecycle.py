@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -19,11 +20,11 @@ from src.core.magazine import lifecycle
 from src.core.magazine import records as lifecycle_records
 from src.core.magazine.archive import load_release, verify_release
 from src.core.magazine.cards import (
+    VedCard,
     publish_card,
     render_card,
     run_intake_status_script_card,
     run_save_script_card,
-    send_card,
 )
 from src.core.magazine.models import EditionConfig
 from src.core.magazine.paths import resolve_program_root
@@ -198,7 +199,7 @@ def _ved_action_card(
         )
         return render_card(card)
     if handoff_type == "ui_action":
-        return render_card(publish_card(page_url=page_url))
+        return render_card(_publish_action_card(page_url))
     argv = action.get("argv")
     if (
         action.get("kind") == "command"
@@ -227,22 +228,108 @@ def _ved_action_card(
         )
         if distribution_list is not None:
             return render_card(
-                send_card(distribution_list=distribution_list)
+                _send_action_card(page_url, distribution_list)
             )
     return None
 
 
+def _publish_action_card(page_url: str) -> VedCard:
+    card = publish_card(page_url=page_url)
+    warning = "do not save the page in the SharePoint editor"
+    if warning in card.expect or any(warning in step for step in card.steps):
+        return card
+    return replace(card, expect=f"{card.expect} {warning}.")
+
+
+def _send_action_card(page_url: str, distribution_list: str) -> VedCard:
+    return VedCard(
+        "Send",
+        (
+            f"Open {page_url}.",
+            "Choose Share > Send as email.",
+            f"Confirm To is {distribution_list} and confirm Cc in the send command.",
+            "Send manually; do not save the page in the SharePoint editor.",
+        ),
+        f"The published page is sent from SharePoint to {distribution_list}.",
+        "sent or failed",
+        (
+            ("Send as email missing", "confirm the page uses Article layout"),
+            ("Wrong envelope", "cancel and type failed"),
+        ),
+    )
+
+
 def _latest_page_url(records: object, fallback: str) -> str:
+    for receipt in reversed(tuple(getattr(records, "receipts", ()))):
+        if not isinstance(receipt, Mapping) or receipt.get("kind") != "publish":
+            continue
+        url = _row_page_url(receipt)
+        if url:
+            return url
     reads = getattr(records, "reads", ())
     for read in reversed(tuple(reads)):
-        page = read.get("page") if isinstance(read, Mapping) else None
-        if not isinstance(page, Mapping):
-            continue
-        for name in ("page_url", "url"):
-            value = page.get(name)
+        if isinstance(read, Mapping):
+            url = _row_page_url(read)
+            if url:
+                return url
+    return fallback
+
+
+def _row_page_url(row: Mapping[str, object]) -> str | None:
+    page = row.get("page")
+    if isinstance(page, Mapping):
+        for key in ("page_url", "url"):
+            value = page.get(key)
             if isinstance(value, str) and value.strip():
                 return value
-    return fallback
+        site, file_name = page.get("site"), page.get("file_name")
+        if isinstance(site, str) and site and isinstance(file_name, str) and file_name:
+            return f"{site.rstrip('/')}/SitePages/{file_name}"
+    value = row.get("page_url")
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _published_page_url(
+    observation: Mapping[str, object],
+    records: object,
+    config: EditionConfig,
+) -> str:
+    url = _row_page_url(observation)
+    if url:
+        return url
+    for read in reversed(tuple(getattr(records, "reads", ()))):
+        if not isinstance(read, Mapping) or read.get("read_id") != observation.get("read_id"):
+            continue
+        url = _row_page_url(read)
+        if url:
+            return url
+    sharepoint = getattr(config, "sharepoint", None)
+    page_config = getattr(config, "page", None)
+    if sharepoint is not None and page_config is not None:
+        site = getattr(sharepoint, "site", "")
+        file_name = getattr(page_config, "file_name", "")
+        issue = getattr(records, "issue", 0)
+        if site and file_name and isinstance(issue, int) and issue > 0:
+            return f"{site.rstrip('/')}/SitePages/{file_name.format(issue=issue)}"
+    raise ValueError("SEND NOT READY: published page URL is missing")
+
+
+def _require_article_publish(observation: Mapping[str, object]) -> None:
+    if "page_layout_type" not in observation:
+        raise ValueError(
+            "SEND NOT READY: publish observation is missing page_layout_type; expected Article"
+        )
+    if observation["page_layout_type"] != "Article":
+        raise ValueError(
+            "SEND NOT READY: publish observation page_layout_type must be exactly Article"
+        )
+
+
+def _sharepoint_send_attempt(attempt: Mapping[str, object]) -> bool:
+    return (
+        attempt.get("kind") == "issue"
+        and attempt.get("method") == "sharepoint_send_as_email"
+    )
 
 
 def _require_tty(is_tty: Callable[[], bool], action: str) -> None:
@@ -631,10 +718,6 @@ def send_command(
     )
     pending = _pending_send(loaded.receipts)
     if pending is not None:
-        pending_draft = _recorded_send_draft(
-            pending,
-            issue_root=receipts_path.parent,
-        )
         outcome = str(
             prompt("Resolve interrupted send: sent or failed")
         ).strip()
@@ -656,28 +739,46 @@ def send_command(
                 raise ValueError(
                     "INPUTS CHANGED: rerun send to resolve the attempt"
                 )
-            current_draft = _recorded_send_draft(
-                current_pending,
-                issue_root=receipts_path.parent,
-            )
-            if outcome == "sent" and current_draft is None:
-                raise ValueError(
-                    "SEND NOT READY: pending send has no bound verified "
-                    "draft; record failed if no send occurred, then rerun send"
-                )
-            if outcome == "sent":
-                assert current_draft is not None
-                _verify_send_draft_inputs(
-                    current_draft,
-                    current,
-                    load_edition(program_root, edition),
+            if _sharepoint_send_attempt(current_pending):
+                latest = _latest_release(current.releases)
+                binding = latest.get("binding") if latest is not None else None
+                epoch = _positive_int(binding.get("pin_epoch")) if isinstance(binding, Mapping) else 0
+                publish = _latest_publish(current.receipts, epoch) if epoch else None
+                if publish is None:
+                    publish = next(
+                        (
+                            row for row in current.receipts
+                            if isinstance(row, Mapping)
+                            and row.get("kind") == "publish"
+                            and row.get("read_id") == current_pending.get("observation_id")
+                            and row.get("result") == "match"
+                        ),
+                        None,
+                    )
+                if publish is None:
+                    raise ValueError("SEND NOT READY: matching publish read is required")
+                _require_article_publish(publish)
+                _verify_send_attempt_inputs(
+                    current_pending, current, load_edition(program_root, edition)
                 )
             else:
-                _verify_send_attempt_inputs(
-                    current_pending,
-                    current,
-                    load_edition(program_root, edition),
+                current_draft = _recorded_send_draft(
+                    current_pending, issue_root=receipts_path.parent,
                 )
+                if outcome == "sent" and current_draft is None:
+                    raise ValueError(
+                        "SEND NOT READY: pending send has no bound verified "
+                        "draft; record failed if no send occurred, then rerun send"
+                    )
+                if outcome == "sent":
+                    assert current_draft is not None
+                    _verify_send_draft_inputs(
+                        current_draft, current, load_edition(program_root, edition),
+                    )
+                else:
+                    _verify_send_attempt_inputs(
+                        current_pending, current, load_edition(program_root, edition),
+                    )
             if outcome == "sent":
                 _prepare_sent_intake_status(
                     program_root,
@@ -720,6 +821,7 @@ def send_command(
     publish = _latest_publish(loaded.receipts, pin_epoch)
     if publish is None:
         raise ValueError("SEND NOT READY: matching publish read is required")
+    _require_article_publish(publish)
     observed = _timestamp(publish.get("observed_at"))
     send_now = now()
     if (
@@ -787,6 +889,7 @@ def send_command(
             or current_publish.get("read_id") != publish.get("read_id")
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        _require_article_publish(current_publish)
         current_observed = _timestamp(current_publish.get("observed_at"))
         current_now = now()
         if (
@@ -807,14 +910,8 @@ def send_command(
             raise ValueError(
                 "SEND NOT READY: archive revision is missing or corrupt"
             )
-        draft = write_send_draft(
-            receipts_path.parent,
-            current_revision.path,
-            edition_title=edition,
-            issue=issue,
-            recipient=audience.distribution_list,
-            generated_at=current_now,
-        )
+        page_url = _published_page_url(current_publish, current_records, config)
+        typer.echo(render_card(_send_action_card(page_url, audience.distribution_list)))
         _require_exact(prompt, f"Type issue number {issue} to send", str(issue))
         _require_exact(
             prompt,
@@ -822,10 +919,13 @@ def send_command(
             f"({audience.description})? Type yes",
             "yes",
         )
+        cc = str(prompt("Cc recipients (type none if empty)")).strip()
+        if cc == "none":
+            cc = ""
         _require_exact(
             prompt,
-            f"Open draft {draft.path}. To is exactly "
-            f"{audience.distribution_list}, and Cc and Bcc are empty? Type yes",
+            f"To is exactly {audience.distribution_list}, Cc is "
+            f"{cc or 'empty'} and Bcc is empty? Type yes",
             "yes",
         )
         lease_heartbeat.renew_now()
@@ -847,6 +947,7 @@ def send_command(
             or current_publish.get("read_id") != publish.get("read_id")
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        _require_article_publish(current_publish)
         current_observed = _timestamp(current_publish.get("observed_at"))
         current_now = now()
         if (
@@ -893,8 +994,8 @@ def send_command(
             "arev": _positive_int(latest.get("arev")),
             "observation_id": str(publish["read_id"]),
             "distribution": audience.distribution_list,
-            "draft_path": send_draft_relative_path(issue),
-            "draft_sha256": draft.digest,
+            "method": "sharepoint_send_as_email",
+            "cc": cc,
             "status": "pending",
             "resolved_at": None,
         }
@@ -914,7 +1015,6 @@ def send_command(
                 programs_root=programs_root,
                 require_unchanged=True,
             )
-    typer.echo("SEND CARD: send the issue, then report sent or failed.")
     outcome = str(prompt("Send outcome: sent or failed")).strip()
     if outcome not in {"sent", "failed"}:
         raise ValueError("SEND NOT READY: outcome must be sent or failed")
@@ -930,19 +1030,15 @@ def send_command(
                 or current_pending.get("attempt_id") != attempt["attempt_id"]
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
+        _verify_send_attempt_inputs(
+            attempt, current, load_edition(program_root, edition)
+        )
         if outcome == "sent":
-            _verify_send_draft_inputs(
-                draft, current, load_edition(program_root, edition)
-            )
             _prepare_sent_intake_status(
                 program_root,
                 edition,
                 issue,
                 current.plan,
-            )
-        else:
-            _verify_send_attempt_inputs(
-                attempt, current, load_edition(program_root, edition)
             )
         lifecycle_records.resolve_send_attempt(
             receipts_path,
@@ -1035,6 +1131,8 @@ def _verify_send_attempt_inputs(
             and publish.get("read_id") != observation_id
         ):
             raise ValueError("INPUTS CHANGED: publish check changed during send")
+        if _sharepoint_send_attempt(attempt) and publish is not None:
+            _require_article_publish(publish)
     distribution = attempt.get("distribution")
     if not isinstance(distribution, str):
         raise ValueError("SEND NOT READY: pending draft recipient is invalid")
@@ -1369,6 +1467,8 @@ __all__ = [
     "attest_command",
     "confirm_command",
     "send_command",
+    "send_draft_relative_path",
     "status_command",
     "withdraw_command",
+    "write_send_draft",
 ]
