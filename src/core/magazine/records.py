@@ -245,10 +245,13 @@ def resolve_send_attempt(
     *,
     status: str,
     resolved_at: datetime,
+    sent_at: datetime | None = None,
 ) -> bool:
     """Append one terminal v3 outcome for a pending send attempt."""
     if status not in {"sent", "failed"}:
         raise ValueError("Send outcome must be sent or failed.")
+    if status == "failed" and sent_at is not None:
+        raise ValueError("Failed send cannot have a sent time.")
     matching = [
         row
         for row in _jsonl(path, issue=1, kind="receipt")
@@ -269,6 +272,10 @@ def resolve_send_attempt(
             "resolved_at": _wire_time(resolved_at),
         }
     )
+    if sent_at is not None:
+        row["sent_at"] = _wire_time(sent_at)
+    elif status == "failed":
+        row.pop("sent_at", None)
     _validate_record(row, kind="receipt", path=path, issue=1)
     _append_mapping(path, row)
     return True

@@ -2274,6 +2274,20 @@ def test_append_and_resolve_send_attempt_are_idempotent_and_refuse_unknown(
         )
 
 
+def test_send_attempt_writer_preserves_optional_sent_time_and_old_records(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    _write_jsonl(path, [_pending_attempt()])
+    actual = NOW - timedelta(minutes=15)
+    with pytest.raises(ValueError, match="Failed send cannot have a sent time"):
+        resolve_send_attempt(path, "attempt-1", status="failed", resolved_at=NOW, sent_at=actual)
+    assert resolve_send_attempt(path, "attempt-1", status="sent", resolved_at=NOW, sent_at=actual)
+    assert not resolve_send_attempt(path, "attempt-1", status="sent", resolved_at=NOW, sent_at=actual)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert rows[-1]["sent_at"] == "2026-12-12T11:45:00Z"
+    assert rows[-1]["resolved_at"] == "2026-12-12T12:00:00Z"
+    assert "sent_at" not in rows[0]
+
+
 def test_abandon_save_handler_closes_intent_and_deletes_only_its_script(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2968,6 +2982,275 @@ def test_interrupted_sharepoint_send_refuses_missing_or_non_article_publish(
         row["status"] for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ] == ["pending"]
+
+
+def test_issue_send_blocks_newer_publish_mismatch_despite_older_article(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(issue_root / "receipts.jsonl", [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="older-article",
+                     observed_at="2026-12-12T11:00:00Z"),
+        _observation("publish", read_id="newer-mismatch", result="mismatch",
+                     observed_at="2026-12-12T11:30:00Z"),
+    ])
+    with pytest.raises(ValueError, match="matching publish read is required"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=lambda _question: pytest.fail("mismatch must block fresh send"),
+            now=lambda: NOW,
+        )
+
+
+@pytest.mark.parametrize("interrupted", (False, True))
+@pytest.mark.parametrize(
+    ("actual", "accepted"),
+    (
+        ("2026-12-12T12:00:00Z", True),
+        ("2026-12-12T11:29:59Z", False),
+        ("2026-12-12T13:00:01Z", False),
+        ("2026-12-13T11:30:00Z", False),
+        ("not-a-time", False),
+    ),
+)
+def test_sharepoint_send_outside_window_requires_actual_time_in_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    interrupted: bool, actual: str, accepted: bool,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    rows = [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ]
+    if interrupted:
+        rows.append(_pending_attempt(
+            method="sharepoint_send_as_email", cc="",
+            started_at="2026-12-12T11:30:00Z",
+        ))
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    current = NOW - timedelta(minutes=30)
+    answers = iter(("sent", actual) if interrupted else ("1", "yes", "none", "yes", "sent", actual))
+    questions: list[str] = []
+
+    def prompt(question: str) -> str:
+        nonlocal current
+        questions.append(question)
+        if question == "Send outcome: sent or failed" or (
+            interrupted and question == "Resolve interrupted send: sent or failed"
+        ):
+            current = NOW + timedelta(days=1)
+        return next(answers)
+
+    if accepted:
+        result = magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=prompt, now=lambda: current,
+        )
+        assert result["status"] == "sent"
+        assert result["sent_at"] == actual
+        assert result["resolved_at"] == "2026-12-13T12:00:00Z"
+    else:
+        with pytest.raises(ValueError, match="actual send time"):
+            magazine_lifecycle.send_command(
+                "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+                prompt=prompt, now=lambda: current,
+            )
+    assert any("actual send time" in question.lower() for question in questions)
+    attempts = [
+        row for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    if accepted:
+        assert attempts[-1]["sent_at"] == actual
+        assert attempts[-1]["resolved_at"] == "2026-12-13T12:00:00Z"
+    else:
+        assert attempts[-1]["status"] == "pending"
+
+
+@pytest.mark.parametrize("refreshed", (False, True))
+def test_failed_pending_sharepoint_send_closes_without_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refreshed: bool,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    rows = [_pending_attempt(
+        method="sharepoint_send_as_email", cc="", started_at="2026-12-12T11:30:00Z",
+    )]
+    if refreshed:
+        rows[:0] = [
+            _observation("publish", read_id="read-publish"),
+            _observation("publish", read_id="newer", result="mismatch",
+                         observed_at="2026-12-12T11:30:00Z"),
+        ]
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=lambda question: "failed" if question.startswith("Resolve") else pytest.fail(question),
+        now=lambda: NOW,
+    )
+    assert result["status"] == "failed"
+    assert "sent_at" not in result
+    attempts = [
+        row for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert [row["status"] for row in attempts] == ["pending", "failed"]
+    assert "sent_at" not in attempts[-1]
+
+
+def test_interrupted_sharepoint_sent_refuses_newer_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(issue_root / "receipts.jsonl", [
+        _observation("publish", read_id="read-publish"),
+        _pending_attempt(method="sharepoint_send_as_email", cc="",
+                         started_at="2026-12-12T11:30:00Z"),
+        _observation("publish", read_id="newer", result="mismatch",
+                     observed_at="2026-12-12T11:30:00Z"),
+    ])
+    with pytest.raises(ValueError, match="matching publish|publish check changed"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=lambda _question: "sent", now=lambda: NOW,
+        )
+
+
+@pytest.mark.parametrize("release", (False, True))
+def test_attempt_publish_refuses_a_newer_matching_read_id(release: bool) -> None:
+    records = IssueRecords(
+        receipts=(
+            _observation("publish", read_id="read-publish"),
+            _observation("publish", read_id="newer",
+                         observed_at="2026-12-12T11:30:00Z"),
+        ),
+        releases=(_release(binding={"pin_epoch": 1}),) if release else (),
+    )
+    with pytest.raises(ValueError, match="publish check changed"):
+        magazine_lifecycle._attempt_publish(_pending_attempt(), records)
+
+
+@pytest.mark.parametrize(
+    ("observation", "attempt", "message"),
+    (
+        ({}, {}, "0 to 120 minutes old"),
+        ({"observed_at": "2026-12-12T13:00:00Z"}, {}, "0 to 120 minutes old"),
+        ({"observed_at": "2026-12-12T09:00:00Z"}, {}, "without the attempt start"),
+    ),
+)
+def test_send_time_refuses_invalid_observation_or_missing_start(
+    observation: dict[str, object], attempt: dict[str, object], message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        magazine_lifecycle._send_time(
+            attempt, observation, lambda _question: pytest.fail("must not prompt"), NOW,
+        )
+
+
+def test_fresh_failed_send_closes_after_publish_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    rows = [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ]
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    answers = iter(("1", "yes", "none", "yes"))
+
+    def prompt(question: str) -> str:
+        if question == "Send outcome: sent or failed":
+            existing = [
+                json.loads(line)
+                for line in (issue_root / "receipts.jsonl").read_text().splitlines()
+            ]
+            _write_jsonl(issue_root / "receipts.jsonl", [
+                *existing, _observation("publish", read_id="newer", result="mismatch"),
+            ])
+            return "failed"
+        return next(answers)
+
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=prompt, now=lambda: NOW,
+    )
+    assert result["status"] == "failed"
+    assert "sent_at" not in result
+
+
+@pytest.mark.parametrize("phase", ("lease", "confirmation"))
+def test_fresh_send_refuses_new_matching_publish_read_during_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    rows = [
+        _observation("pin"), _observation("check"),
+        _observation("publish", read_id="read-publish",
+                     observed_at="2026-12-12T11:00:00Z"),
+    ]
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+
+    def refresh() -> None:
+        _write_jsonl(issue_root / "receipts.jsonl", [
+            *rows, _observation("publish", read_id="newer",
+                                observed_at="2026-12-12T11:30:00Z"),
+        ])
+
+    original_acquire = magazine_lifecycle.acquire_lease
+
+    def acquire(*args: object, **kwargs: object) -> object:
+        if phase == "lease":
+            refresh()
+        return original_acquire(*args, **kwargs)
+
+    monkeypatch.setattr(magazine_lifecycle, "acquire_lease", acquire)
+    answers = iter(("1", "yes", "none", "yes"))
+
+    def prompt(question: str) -> str:
+        if phase == "confirmation" and question.startswith("To is exactly"):
+            refresh()
+        return next(answers)
+
+    with pytest.raises(ValueError, match="INPUTS CHANGED: rerun send"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=prompt, now=lambda: NOW,
+        )
 
 
 def test_pending_correction_notice_keeps_draft_recovery(
