@@ -782,6 +782,7 @@ def replies_add_command(
         current_item,
         current_item.placement,
         evidence_labels=edition_config.evidence_labels,
+        tiles=resolved.plan.tiles,
     )
     if (
         current_packet.item_revision != current_item.item.revision

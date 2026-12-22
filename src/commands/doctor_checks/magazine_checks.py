@@ -322,6 +322,7 @@ def _attestation_check(
                     evidence_labels=(
                         resolved_issue.issue.edition.evidence_labels
                     ),
+                    tiles=getattr(resolved_issue.issue.plan, "tiles", ()),
                 )
                 if packet.get("digest") != digest:
                     stale.append(f"{identity}: packet is stale")
@@ -378,6 +379,7 @@ def _attestation_check(
                     != packet_digest(
                         resolved,
                         resolved.placement,
+                        tiles=getattr(resolved_issue.issue.plan, "tiles", ()),
                     )
                 ):
                     stale.append(f"{identity}: packet is stale")

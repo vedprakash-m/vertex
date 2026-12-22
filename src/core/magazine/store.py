@@ -18,7 +18,7 @@ from src.core.people_entity_schema import (AliasStatus, CanonicalEntity,
 from src.core.people_namespace_bridge import resolve_ref_to_canonical_entity_id
 from src.core.yaml_utils import load_yaml_mapping
 from .models import (ActionLink, ArticlePlug, AudienceConfig, BannerConfig, ClosingConfig, ContactLine,
-    KIND_FIELDS, PRIMITIVE_KINDS, validate_url,
+    KIND_FIELDS, PRIMITIVE_KINDS, validate_stat_capacity, validate_type_class, validate_url,
     EditionConfig, EvidenceLabel, FactPeriod, GroupConfig,
     HelpConfig, IssuePlan, ItemFact, ItemStatus, MagazineItem, PageConfig,
     PaletteConfig, Placement, PracticeItem, ResolvedIssue, ResolvedItem,
@@ -136,7 +136,8 @@ def _typography(value: object) -> TypographyConfig:
     if unknown:
         raise ValueError(f"typography has unknown field {unknown[0]!r}.")
     return TypographyConfig(**{
-        name: _str(raw.get(name, getattr(defaults, name)), f"typography.{name}")
+        name: (_str(raw.get(name, getattr(defaults, name)), f"typography.{name}") if name == "font_family"
+               else validate_type_class(_str(raw.get(name, getattr(defaults, name)), f"typography.{name}")))
         for name in allowed
     })
 def _id(value: object, pattern: re.Pattern[str], name: str) -> str:
@@ -222,7 +223,7 @@ def _parse_section(raw_value: object, index: int) -> SectionConfig:
     if minimum < 0 or maximum < 0 or maximum < minimum:
         raise ValueError(f"{section_id} has invalid min/max bounds.")
     headline_raw = raw.get("headline_max")
-    return SectionConfig(
+    section = SectionConfig(
         section_id, _str(raw.get("title"), f"{section_id}.title"),
         _str(raw.get("subtitle"), f"{section_id}.subtitle"),
         _str(raw.get("emphasis"), f"{section_id}.emphasis"), kinds, minimum,
@@ -234,6 +235,13 @@ def _parse_section(raw_value: object, index: int) -> SectionConfig:
         _optional_str(raw.get("anchor"), f"{section_id}.anchor"),
         _optional_str(raw.get("color"), f"{section_id}.color"),
     )
+    if section.anchor is not None:
+        from .card_templates import anchor_slug
+        if section.anchor != anchor_slug(section.title):
+            raise ValueError(f"{section_id}: section.anchor must equal the generated heading slug.")
+    if section.headline_max is not None:
+        validate_stat_capacity(section, section.headline_max)
+    return section
 def _audience(value: object) -> AudienceConfig:
     raw = _mapping(value, "audience")
     return AudienceConfig(_id(raw.get("id"), _LOCAL_ID, "audience id"),
@@ -475,7 +483,7 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             try_it=_optional_str(raw.get("try_it"), "try_it"),
             footer_links=tuple(_card_link(value, "footer_links") for value in
                                _list(raw.get("footer_links") or [], "footer_links")),
-            stat_size=_optional_str(raw.get("stat_size"), "stat_size"),
+            stat_size=(None if raw.get("stat_size") is None else validate_type_class(_str(raw["stat_size"], "stat_size"))),
         )
     if kind == "practice":
         steps = _strings(raw.get("steps"), "step")

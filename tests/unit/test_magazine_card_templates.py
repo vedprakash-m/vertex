@@ -7,10 +7,9 @@ from pathlib import Path
 import pytest
 
 from src.core.magazine import card_templates as cards
-from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig, GateResult, TileConfig
+from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig, TileConfig
 from src.core.magazine.renderer import render_issue
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
-
 
 ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "acme"
 
@@ -152,6 +151,43 @@ def test_topic_month_names_are_fixed_english() -> None:
     edition = replace(edition, page=replace(edition.page, topic="{month} {MONTH}"))
     banner = json.loads(render_issue(resolve_issue(ROOT, edition, plan), (), "1.0.0").canvas_json)[0]
     assert banner["webPartData"]["properties"]["topicHeader"] == "Jan JANUARY"
+
+
+def test_effective_banner_url_and_section_anchor_are_validated() -> None:
+    from src.core.magazine.models import TitleWebPartTemplate
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    page = replace(edition.page, title_web_part=TitleWebPartTemplate(banner_url="http://acme.invalid/banner"))
+    with pytest.raises(ValueError, match="https"):
+        render_issue(resolve_issue(ROOT, replace(edition, page=page), plan), (), "1.0.0")
+    page = replace(edition.page, title_web_part=TitleWebPartTemplate(banner_url="https://acme.invalid:bad/banner"))
+    with pytest.raises(ValueError, match="port"):
+        render_issue(resolve_issue(ROOT, replace(edition, page=page), plan), (), "1.0.0")
+    section = replace(edition.sections[1], anchor="wrong")
+    with pytest.raises(ValueError, match="anchor"):
+        render_issue(resolve_issue(ROOT, replace(edition, sections=(edition.sections[0], section, *edition.sections[2:])), plan), (), "1.0.0")
+
+
+def test_stat_capacity_is_never_silently_truncated() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    issue = resolve_issue(ROOT, edition, plan)
+    item = issue.items[0].item
+    fact = item.facts[0]
+    facts = (fact, replace(fact, id="second"), replace(fact, id="third"))
+    changed = replace(issue.items[0], item=replace(item, facts=facts, stat_pair=("first-pass-time", "second", "third")))
+    section = replace(edition.sections[0], headline_max=3)
+    with pytest.raises(ValueError, match="stat_pair|capacity"):
+        render_issue(replace(issue, edition=replace(edition, sections=(section, *edition.sections[1:])), items=(changed, *issue.items[1:])), (), "1.0.0")
+
+
+def test_about_static_line_keeps_about_table() -> None:
+    from src.core.magazine.models import StaticLine
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    edition = replace(edition, static_lines=(StaticLine("about", "Static", "Standalone", None),))
+    html = "".join(x.get("innerHTML", "") for x in json.loads(render_issue(resolve_issue(ROOT, edition, plan), (), "1.0.0").canvas_json))
+    assert "Standalone" in html and "Area" in html and "People" in html and "Latest" in html
 
 
 def test_anchor_targets_require_visible_headings() -> None:

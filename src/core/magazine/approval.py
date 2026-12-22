@@ -749,6 +749,7 @@ def _admit_replies(
                 item,
                 item.placement,
                 evidence_labels=resolved.edition.evidence_labels,
+                tiles=resolved.plan.tiles,
             )
             or reply.item_id != packet.item_id
             or reply.item_revision != packet.item_revision

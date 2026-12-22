@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import shutil
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
-import shutil
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.magazine.digest import input_digest, packet_digest, render_digest
+from src.core.magazine.gates import GateContext, evaluate_mg1, evaluate_mg6
 from src.core.magazine.models import (
     ActionLink,
+    ArticlePlug,
+    ClosingConfig,
     EvidenceLabel,
     PageIdentity,
     PagePin,
@@ -20,6 +24,7 @@ from src.core.magazine.models import (
     ResolvedPerson,
     StoryItem,
     TextOrigin,
+    TileConfig,
     UpdateItem,
 )
 from src.core.magazine.store import (
@@ -28,13 +33,12 @@ from src.core.magazine.store import (
     load_edition,
     load_item,
     load_plan,
+    resolve_issue,
     resolved_item_from_payload,
     resolved_item_to_payload,
-    resolve_issue,
     write_item,
 )
 from src.core.magazine.traversal import iter_text_spans
-
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 
@@ -74,9 +78,6 @@ def test_plan_content_round_trips_and_edition_rejects_monthly_content(program_ro
 
 def test_plan_tile_unknown_fact_and_fact_without_source_fail(program_root: Path) -> None:
     edition, plan, _ = _load_issue(program_root)
-    from src.core.magazine.models import TileConfig
-    from src.core.magazine.gates import GateContext, evaluate_mg1
-    from src.core.config_loader import EditorialRules, VerbositySettings
     rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
     plan = replace(plan, tiles=(TileConfig("itm-featured", "unknown", "A result."),))
     issue = resolve_issue(program_root, edition, plan)
@@ -91,9 +92,6 @@ def test_plan_tile_unknown_fact_and_fact_without_source_fail(program_root: Path)
 
 
 def test_plan_plug_description_is_gated_authored_text(program_root: Path) -> None:
-    from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig
-    from src.core.config_loader import EditorialRules, VerbositySettings
-    from src.core.magazine.gates import GateContext, evaluate_mg1, evaluate_mg6
     edition, plan, _ = _load_issue(program_root)
     edition = replace(edition, groups=(replace(edition.groups[0], story_label="Stories", people_display="People"), *edition.groups[1:]))
     plan = replace(plan, article_plugs=(ArticlePlug("Guide", "https://acme.invalid", "Sponsors:", (ActionLink("Link", "https://acme.invalid/link"),)),),
@@ -107,11 +105,8 @@ def test_plan_plug_description_is_gated_authored_text(program_root: Path) -> Non
 
 
 def test_stat_pair_rejects_unknown_duplicate_and_wrong_count(program_root: Path) -> None:
-    from src.core.magazine.gates import GateContext, evaluate_mg6
-    from src.core.config_loader import EditorialRules, VerbositySettings
-    edition, plan, issue = _load_issue(program_root)
+    _, _, issue = _load_issue(program_root)
     item = issue.items[0].item
-    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
     for ids in (("missing",), ("first-pass-time", "first-pass-time"), ("first-pass-time", "other", "third")):
         changed = replace(issue.items[0], item=replace(item, stat_pair=ids))
         with pytest.raises(ValueError, match="stat_pair|stat pair"):
@@ -293,6 +288,26 @@ def test_story_card_fields_round_trip(program_root: Path) -> None:
     assert item.try_it == "Start with one case."
     assert item.footer_links[0].label == "Guide"
     assert item_from_payload(item_to_payload(item)) == item
+
+
+def test_unknown_type_classes_are_refused_at_load(program_root: Path) -> None:
+    edition_path = program_root / "magazine/editions/acme_wins/edition.yaml"
+    raw = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    raw["typography"] = {"featured_stat": "fontSizeInvented"}
+    edition_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="type class|fontSize"):
+        load_edition(program_root, "acme_wins")
+    raw.pop("typography")
+    raw["sections"][0]["anchor"] = "wrong"
+    edition_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="anchor"):
+        load_edition(program_root, "acme_wins")
+    path = program_root / "magazine/items/itm-featured.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["stat_size"] = "fontSizeInvented"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="type class|fontSize"):
+        load_item(program_root, "itm-featured")
 
 
 def test_load_edition_rejects_empty_packet_email_template(
@@ -605,11 +620,11 @@ def test_packet_digest_excludes_section_local_order(program_root: Path) -> None:
     _edition, _plan, issue = _load_issue(program_root)
     local = next(item for item in issue.items if item.item.id == "itm-local")
 
-    assert packet_digest(local, local.placement) == packet_digest(
-        local, Placement(local.placement.section_id, local.placement.issue)
+    assert packet_digest(local, local.placement, tiles=()) == packet_digest(
+        local, Placement(local.placement.section_id, local.placement.issue), tiles=()
     )
-    assert packet_digest(local, local.placement) != packet_digest(
-        local, Placement("featured", local.placement.issue)
+    assert packet_digest(local, local.placement, tiles=()) != packet_digest(
+        local, Placement("featured", local.placement.issue), tiles=()
     )
 
 
@@ -634,7 +649,7 @@ def test_placement_accepts_about_group_and_preserves_digest_identity(
     )
 
     assert resolved.placement == Placement("about:team-a", 1)
-    assert len(packet_digest(resolved, resolved.placement)) == 64
+    assert len(packet_digest(resolved, resolved.placement, tiles=())) == 64
 
 
 def test_packet_digest_independently_rejects_invalid_placement(
@@ -644,7 +659,7 @@ def test_packet_digest_independently_rejects_invalid_placement(
     invalid = SimpleNamespace(section_id="other:x")
 
     with pytest.raises(ValueError, match="section id"):
-        packet_digest(issue.items[0], invalid)  # type: ignore[arg-type]
+        packet_digest(issue.items[0], invalid, tiles=())  # type: ignore[arg-type]
 
 
 def test_item_and_resolved_item_wire_round_trip(program_root: Path) -> None:
@@ -659,7 +674,7 @@ def test_item_and_resolved_item_wire_round_trip(program_root: Path) -> None:
 def test_packet_digest_changes_for_item_and_resolved_owner_changes(program_root: Path) -> None:
     _edition, _plan, issue = _load_issue(program_root)
     featured = next(item for item in issue.items if item.item.id == "itm-featured")
-    original = packet_digest(featured, featured.placement)
+    original = packet_digest(featured, featured.placement, tiles=())
 
     changed_fact = replace(
         featured,
@@ -682,9 +697,9 @@ def test_packet_digest_changes_for_item_and_resolved_owner_changes(program_root:
         },
     )
 
-    assert packet_digest(changed_fact, changed_fact.placement) != original
-    assert packet_digest(changed_owner, changed_owner.placement) != original
-    assert packet_digest(changed_issue_reference, changed_issue_reference.placement) == original
+    assert packet_digest(changed_fact, changed_fact.placement, tiles=()) != original
+    assert packet_digest(changed_owner, changed_owner.placement, tiles=()) != original
+    assert packet_digest(changed_issue_reference, changed_issue_reference.placement, tiles=()) == original
 
 
 def test_packet_digest_changes_when_update_fact_changes(program_root: Path) -> None:
@@ -698,7 +713,7 @@ def test_packet_digest_changes_when_update_fact_changes(program_root: Path) -> N
         caption="workflows",
     )
     with_fact = replace(update, item=replace(update.item, facts=(original_fact,)))
-    original = packet_digest(with_fact, with_fact.placement)
+    original = packet_digest(with_fact, with_fact.placement, tiles=())
     changed = replace(
         with_fact,
         item=replace(
@@ -707,7 +722,7 @@ def test_packet_digest_changes_when_update_fact_changes(program_root: Path) -> N
         ),
     )
 
-    assert packet_digest(changed, changed.placement) != original
+    assert packet_digest(changed, changed.placement, tiles=()) != original
 
 
 def test_input_and_render_digests_are_stable_sha256(program_root: Path) -> None:
