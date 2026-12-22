@@ -140,6 +140,43 @@ def test_mg1_allows_only_explicit_http_authored_links(monkeypatch: pytest.Monkey
     assert not evaluate_mg1(_context(issue=issue)).passed
 
 
+def test_c6_effective_styles_nested_tables_and_stat_roles() -> None:
+    assert gates.evaluate_email_safe('<table style="border-style:solid;border-style:none"><tr><td style="border-style:solid;border-style:none;padding:0 !important"><table style="border-style:none"><tr><td style="border-style:none;padding:0 !important"></td></tr></table></td></tr></table>').passed
+    assert not gates.evaluate_email_safe('<table style="border-style:none"><tr><td style="border-style:none;border-top:solid"><strong data-stat="true">12</strong></td></tr></table>').passed
+    assert "stat-size" in " ".join(gates.evaluate_email_safe('<table style="border-style:none"><tr><td style="border-style:none"><strong data-stat="true">12</strong></td></tr></table>').diagnostics)
+    assert "stat-size" in " ".join(gates.evaluate_email_safe('<strong data-stat="true">12</strong>').diagnostics)
+
+
+def test_ban_list_decodes_visible_text_and_checks_urls_separately() -> None:
+    rules = replace(_context().editorial_rules, banned_phrases=("bad phrase",))
+    context = replace(_context(), editorial_rules=rules, rendered_text='<p>bad&nbsp;  phrase</p><a href="https://bad.invalid/">good</a>')
+    assert gates._find_qg4_violations(context)
+    assert not gates._find_qg4_violations(replace(context, rendered_text='<a href="https://bad.invalid/">good</a>'))
+
+
+def test_gates_validate_item_link_contexts_and_stat_pair(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gates, "_authored_spans", lambda context: ())
+    monkeypatch.setattr(gates, "iter_text_spans", lambda *args: ())
+    issue = _issue()
+    item = issue.items[0].item
+    item.contact = SimpleNamespace(url="http://acme.invalid/contact")
+    item.help = SimpleNamespace(links=(SimpleNamespace(label="Guide", url="http://acme.invalid/help"),))
+    item.footer_links = (SimpleNamespace(label="Internal", url="#section"), SimpleNamespace(label="Bad", url="#bad slug"), SimpleNamespace(label="External", url="https://acme.invalid/footer"))
+    result = evaluate_mg1(_context(issue=issue))
+    assert any("contact.url" in value for value in result.diagnostics)
+    assert any("help.links" in value for value in result.diagnostics)
+    assert any("footer_links" in value for value in result.diagnostics)
+    for ids in (("unknown",), ("fact-time", "fact-time"), ("fact-time",)):
+        item.stat_pair = ids
+        assert "stat_pair" in " ".join(evaluate_mg6(_context(issue=issue)).diagnostics)
+    issue.edition.static_lines = (SimpleNamespace(section="featured"),)
+    issue.items = ()
+    assert not any("item count" in value for value in evaluate_mg6(_context(issue=issue)).diagnostics)
+    assert gates.evaluate_email_safe('<table style="border-style:none"><tr><td style="border-style:none;border:solid!important;border-top:none"><strong>plain</strong></td></tr></table>').passed is False
+    assert gates.evaluate_email_safe('<table style="border-style:none"><tr><td style="border-style:none;border:solid;border-top:none!important"><strong>plain</strong></td></tr></table>').passed is False
+    assert gates._field_present(SimpleNamespace(started_as="Today"), "before")
+
+
 def _context(
     *,
     issue: SimpleNamespace | None = None,
@@ -182,7 +219,7 @@ def _span(text: str, *, origin: str = "authored", path: str = "items.itm-feature
     ('<td style="border-style:none;background:linear-gradient(red,blue);"></td>', 'solid-fill'),
     ('<td style="border-style:none;border:1px solid red;"></td>', 'solid-border'),
     ('<td style="border-style:none;"></td>', 'empty-padding'),
-    ('<strong>42%</strong>', 'stat-size'),
+    ('<strong data-stat="true">42%</strong>', 'stat-size'),
     ('<p>bad — mark</p>', 'em-dash'),
 ])
 def test_email_safe_gate_names_each_bad_rule(html: str, rule: str) -> None:

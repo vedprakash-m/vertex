@@ -106,6 +106,29 @@ def test_plan_plug_description_is_gated_authored_text(program_root: Path) -> Non
     assert any("style literal" in text for text in evaluate_mg6(GateContext(issue, (), (), rules, "render")).diagnostics)
 
 
+def test_stat_pair_rejects_unknown_duplicate_and_wrong_count(program_root: Path) -> None:
+    from src.core.magazine.gates import GateContext, evaluate_mg6
+    from src.core.config_loader import EditorialRules, VerbositySettings
+    edition, plan, issue = _load_issue(program_root)
+    item = issue.items[0].item
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    for ids in (("missing",), ("first-pass-time", "first-pass-time"), ("first-pass-time", "other", "third")):
+        changed = replace(issue.items[0], item=replace(item, stat_pair=ids))
+        with pytest.raises(ValueError, match="stat_pair|stat pair"):
+            from src.core.magazine.renderer import render_issue
+            render_issue(replace(issue, items=(changed, *issue.items[1:])), (), "1.0.0")
+    payload = item_to_payload(item)
+    payload["stat_pair"] = ["unknown"]
+    with pytest.raises(ValueError, match="stat_pair"):
+        item_from_payload(payload)
+    payload["stat_pair"] = []
+    payload["contact"] = {"person": "person:person_a", "url": "https://acme.invalid/contact"}
+    assert item_from_payload(payload).contact.url == "https://acme.invalid/contact"
+    payload["contact"]["url"] = "bad url"
+    with pytest.raises(ValueError, match="URL"):
+        item_from_payload(payload)
+
+
 def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     edition = load_edition(program_root, "acme_wins")
     assert edition.program_id == "acme"
@@ -251,7 +274,7 @@ def test_story_card_fields_round_trip(program_root: Path) -> None:
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     payload.update({
         "eyebrow": "FEATURED WIN",
-        "stat_pair": ["result", "result"],
+        "stat_pair": ["first-pass-time"],
         "status_line": "Live",
         "started_as": "A small trial.",
         "today": "A shared practice.",
@@ -262,7 +285,7 @@ def test_story_card_fields_round_trip(program_root: Path) -> None:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     item = load_item(program_root, "itm-featured")
     assert item.eyebrow == "FEATURED WIN"
-    assert item.stat_pair == ("result", "result")
+    assert item.stat_pair == ("first-pass-time",)
     assert item.status_line == "Live"
     assert item.started_as == "A small trial."
     assert item.today == "A shared practice."

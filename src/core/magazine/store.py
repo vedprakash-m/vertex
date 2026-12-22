@@ -18,6 +18,7 @@ from src.core.people_entity_schema import (AliasStatus, CanonicalEntity,
 from src.core.people_namespace_bridge import resolve_ref_to_canonical_entity_id
 from src.core.yaml_utils import load_yaml_mapping
 from .models import (ActionLink, ArticlePlug, AudienceConfig, BannerConfig, ClosingConfig, ContactLine,
+    KIND_FIELDS, PRIMITIVE_KINDS, validate_url,
     EditionConfig, EvidenceLabel, FactPeriod, GroupConfig,
     HelpConfig, IssuePlan, ItemFact, ItemStatus, MagazineItem, PageConfig,
     PaletteConfig, Placement, PracticeItem, ResolvedIssue, ResolvedItem,
@@ -32,17 +33,8 @@ _RESERVED = {
     *(f"com{number}" for number in range(1, 10)),
     *(f"lpt{number}" for number in range(1, 10)),
 }
-_PRIMITIVE_KINDS = {
-    "featured_single": frozenset({"story"}), "grid_2": frozenset({"story"}),
-    "steps": frozenset({"practice"}), "rows": frozenset({"update"}),
-    "about": frozenset(),
-}
-_KIND_FIELDS = {
-    "story": frozenset({"title", "summary", "body", "before", "after", "how_it_works", "headline",
-                        "eyebrow", "stat_pair", "status_line", "started_as", "today", "try_it", "footer_links"}),
-    "practice": frozenset({"title", "summary", "steps"}),
-    "update": frozenset({"summary", "row_label"}),
-}
+_PRIMITIVE_KINDS = PRIMITIVE_KINDS
+_KIND_FIELDS = KIND_FIELDS
 def _mapping(value: object, name: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a mapping.")
@@ -166,11 +158,10 @@ def _safe_path(root: Path, *parts: str) -> Path:
     if not target.is_relative_to(resolved_root):
         raise ValueError("Magazine path escapes its program root.")
     return target
-def _link(payload: object, name: str) -> ActionLink:
+def _link(payload: object, name: str, *, allow_http: bool = False) -> ActionLink:
     raw = _mapping(payload, name)
     url = _str(raw.get("url"), f"{name}.url")
-    if not url.startswith("https://") and not (raw.get("allow_http") is True and url.startswith("http://")):
-        raise ValueError(f"{name}.url must use https.")
+    validate_url(url, allow_http=allow_http and raw.get("allow_http") is True)
     decoration = raw.get("text_decoration", "none")
     if decoration is not None and decoration != "none":
         raise ValueError(f"{name}.text_decoration must be none or null.")
@@ -178,14 +169,13 @@ def _link(payload: object, name: str) -> ActionLink:
         label=_str(raw.get("label"), f"{name}.label"),
         url=url,
         text_decoration=decoration,
-        allow_http=_bool(raw.get("allow_http", False), f"{name}.allow_http"),
+        allow_http=_bool(raw.get("allow_http", False), f"{name}.allow_http") if allow_http else False,
     )
 def _optional_link(payload: object, name: str) -> ActionLink | None: return None if payload is None else _link(payload, name)
 def _card_link(payload: object, name: str) -> ActionLink:
     raw = _mapping(payload, name)
     url = _str(raw.get("url"), f"{name}.url")
-    if not url.startswith(("#", "https://")) or url == "#":
-        raise ValueError(f"{name}.url must use https or an in-page anchor.")
+    validate_url(url, fragment=name == "footer_links")
     return ActionLink(_str(raw.get("label"), f"{name}.label"), url)
 def _tile(value: object) -> TileConfig:
     raw = _mapping(value, "tile")
@@ -198,7 +188,7 @@ def _tile(value: object) -> TileConfig:
 def _article_plug(value: object) -> ArticlePlug:
     raw = _mapping(value, "article plug")
     return ArticlePlug(_str(raw.get("label"), "article plug.label"),
-        _str(raw.get("url"), "article plug.url"),
+        validate_url(_str(raw.get("url"), "article plug.url")),
         _str(raw.get("description"), "article plug.description"),
         tuple(_card_link(link, "article plug.links") for link in _list(raw.get("links") or [], "article plug.links")))
 def _closing(value: object) -> ClosingConfig | None:
@@ -431,9 +421,12 @@ def _contact(payload: object) -> ContactLine | None:
     if payload is None:
         return None
     raw = _mapping(payload, "contact")
+    url = _optional_str(raw.get("url"), "contact.url")
+    if url is not None:
+        validate_url(url)
     return ContactLine(_optional_str(raw.get("label"), "contact.label"),
                        _str(raw.get("person"), "contact.person"),
-                       _optional_str(raw.get("url"), "contact.url"))
+                       url)
 def _item_common(raw: dict[str, Any]) -> dict[str, Any]:
     revision = _int(raw.get("revision"), "revision")
     if revision < 1:
@@ -453,6 +446,10 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
     kind = _str(raw.get("kind"), "kind")
     if kind == "story":
         kind_fields = _mapping(raw.get("kind_fields") or {}, "kind_fields")
+        ids = _strings(raw.get("stat_pair") or [], "stat_pair")
+        facts = tuple(_fact(fact, index) for index, fact in enumerate(_list(raw.get("facts") or [], "facts")))
+        if ids and (len(ids) != len(set(ids)) or set(ids) - {fact.id for fact in facts}):
+            raise ValueError(f"{common['id']}: stat_pair contains unknown or duplicate fact IDs.")
         return StoryItem(
             **common,
             title=_str(raw.get("title"), "title"),
@@ -462,18 +459,15 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
                                     "workstream id"),
             status=_status(raw.get("status")),
             headline=_strings(raw.get("headline") or [], "headline"),
-            cta=_optional_link(raw.get("cta"), "cta"),
+            cta=None if raw.get("cta") is None else _link(raw["cta"], "cta", allow_http=True),
             contact=_contact(raw.get("contact")),
-            facts=tuple(
-                _fact(fact, index)
-                for index, fact in enumerate(_list(raw.get("facts") or [], "facts"))
-            ),
+            facts=facts,
             kind_fields={
                 _str(key, "kind field"): _str(value, f"kind_fields.{key}")
                 for key, value in kind_fields.items()
             },
             eyebrow=_optional_str(raw.get("eyebrow"), "eyebrow"),
-            stat_pair=_strings(raw.get("stat_pair") or [], "stat_pair"),
+            stat_pair=ids,
             status_line=_optional_str(raw.get("status_line"), "status_line"),
             started_as=_optional_str(raw.get("started_as"), "started_as"),
             today=_optional_str(raw.get("today"), "today"),
@@ -501,7 +495,7 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             summary=_str(raw.get("summary"), "summary"),
             steps=steps,
             help=help_value,
-            cta=_optional_link(raw.get("cta"), "cta"),
+            cta=None if raw.get("cta") is None else _link(raw["cta"], "cta", allow_http=True),
             facts=tuple(
                 _fact(fact, index)
                 for index, fact in enumerate(_list(raw.get("facts") or [], "facts"))
@@ -513,7 +507,7 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             summary=_str(raw.get("summary"), "summary"),
             as_of=_date(raw.get("as_of"), "as_of"),
             row_label=_optional_str(raw.get("row_label"), "row_label"),
-            cta=_optional_link(raw.get("cta"), "cta"),
+            cta=None if raw.get("cta") is None else _link(raw["cta"], "cta", allow_http=True),
             facts=tuple(
                 _fact(fact, index)
                 for index, fact in enumerate(_list(raw.get("facts") or [], "facts"))

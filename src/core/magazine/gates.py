@@ -5,7 +5,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from src.core.ban_list_validator import BanListViolation, find_ban_list_violations
 from src.core.config_loader import EditorialRules
@@ -18,11 +17,14 @@ from src.core.ledger.source_refs import (
 from src.core.magazine.approvals import OwnerApproval
 from src.core.magazine.digest import packet_digest
 from src.core.magazine.models import (
+    KIND_FIELDS,
+    PRIMITIVE_KINDS,
     GateResult,
     PracticeItem,
     ResolvedIssue,
     StoryItem,
     UpdateItem,
+    validate_url,
 )
 from src.core.magazine.packets import Attestation, Packet
 from src.core.magazine.replies import ReplyRecord
@@ -146,7 +148,21 @@ def evaluate_mg1(context: GateContext) -> GateResult:
                 if label != "reported":
                     diagnostics.append(f"{item.id}.{fact.id}: operator-only facts must be reported.")
 
-        _check_authored_link(item.cta, f"{item.id}.cta", diagnostics)
+        _check_authored_link(getattr(item, "cta", None), f"{item.id}.cta", diagnostics)
+        contact = getattr(item, "contact", None)
+        if contact is not None and getattr(contact, "url", None):
+            _check_url(contact.url, f"{item.id}.contact.url", diagnostics)
+        help_config = getattr(item, "help", None)
+        for link in getattr(help_config, "links", ()):
+            _check_authored_link(link, f"{item.id}.help.links", diagnostics)
+        for link in getattr(item, "footer_links", ()):
+            if link.url.startswith("#"):
+                try:
+                    validate_url(link.url, fragment=True)
+                except ValueError as error:
+                    diagnostics.append(f"{item.id}.footer_links: {error}")
+            else:
+                _check_authored_link(link, f"{item.id}.footer_links", diagnostics)
         for fact in getattr(item, "facts", ()):
             if fact.cite_url is not None:
                 _check_url(fact.cite_url, f"{item.id}.{fact.id}.cite_url", diagnostics)
@@ -196,12 +212,13 @@ def evaluate_mg2(context: GateContext) -> GateResult:
             resolved,
             resolved.placement,
             evidence_labels=context.issue.edition.evidence_labels,
+            tiles=getattr(context.issue.plan, "tiles", ()),
         )
         if (
             context.attestations
             and not context.replies
             and latest_packet.digest
-            == packet_digest(resolved, resolved.placement)
+            == packet_digest(resolved, resolved.placement, tiles=getattr(context.issue.plan, "tiles", ()))
         ):
             expected_digest = latest_packet.digest
         if latest_packet.digest != expected_digest:
@@ -424,12 +441,21 @@ def evaluate_mg6(context: GateContext) -> GateResult:
             diagnostics.append(
                 f"{resolved.item.id}: headline count exceeds {section_id!r} headline_max {headline_max}."
             )
+        ids = getattr(resolved.item, "stat_pair", ())
+        if ids:
+            facts = {fact.id for fact in getattr(resolved.item, "facts", ())}
+            if len(ids) != len(set(ids)) or set(ids) - facts:
+                diagnostics.append(f"{resolved.item.id}: stat_pair contains unknown or duplicate fact IDs.")
+            if headline_max is not None and len(ids) != headline_max:
+                diagnostics.append(f"{resolved.item.id}: stat_pair must contain exactly {headline_max} fact IDs.")
         _check_workstream_groups(resolved, edition.groups, diagnostics)
 
     for section in edition.sections:
         if section.primitive == "about":
             continue
         count = counts[section.id]
+        if not count and any(line.section == section.id for line in context.issue.edition.static_lines):
+            count = 1
         if count < section.min_items or count > section.max_items:
             diagnostics.append(
                 f"{section.id}: item count {count} is outside "
@@ -440,8 +466,12 @@ def evaluate_mg6(context: GateContext) -> GateResult:
         iter_text_spans(context.issue.edition, context.issue.plan, context.issue.items)
     )
     for literal in style_literals:
+        parser = _EmailHTML()
+        if context.rendered_text is not None:
+            parser.feed(context.rendered_text)
+            parser.close()
         if any(literal in span.text for span in candidates) or (
-            context.rendered_text is not None and literal in context.rendered_text
+            context.rendered_text is not None and literal in parser.visible
         ):
             diagnostics.append(f"style literal {literal!r} is present in reader-visible text.")
     return _result("MG-6", diagnostics)
@@ -503,8 +533,11 @@ def _evaluate_qg4(context: GateContext) -> GateResult:
 def _find_qg4_violations(context: GateContext) -> tuple[BanListViolation, ...]:
     if context.rendered_text is None:
         return ()
+    parser = _EmailHTML()
+    parser.feed(context.rendered_text)
+    parser.close()
     return find_ban_list_violations(
-        {"magazine": context.rendered_text},
+        {"magazine": parser.visible},
         context.editorial_rules,
     )
 
@@ -584,74 +617,138 @@ def _check_authored_link(value: Any, path: str, diagnostics: list[str]) -> None:
     if not isinstance(label, str) or not label.strip() or not isinstance(url, str) or not url.strip():
         diagnostics.append(f"{path}: link requires a label and URL.")
         return
-    _check_url(url, f"{path}.url", diagnostics, allow_http=getattr(value, "allow_http", False))
+    _check_url(url, f"{path}.url", diagnostics, allow_http=path.endswith(".cta") and getattr(value, "allow_http", False))
 
 
 def _check_url(value: object, path: str, diagnostics: list[str], *, allow_http: bool = False) -> None:
-    if not isinstance(value, str) or urlsplit(value).scheme.casefold() not in ({"https", "http"} if allow_http else {"https"}):
-        diagnostics.append(f"{path}: authored links must use https.")
+    try:
+        validate_url(value, allow_http=allow_http)
+    except ValueError as error:
+        diagnostics.append(f"{path}: {error}")
 
 
 class _EmailHTML(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.diagnostics: list[str] = []
-        self.cells: list[tuple[dict[str, str | None], list[str]]] = []
-        self.strong: list[tuple[dict[str, str | None], list[str]]] = []
+        self.cells: list[tuple[dict[str, str | None], list[str], bool]] = []
+        self.strong: list[tuple[dict[str, str | None], list[str], bool]] = []
+        self.text: list[str] = []
+        self.spans: list[bool] = []
+        self.hidden = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         css = self._style(values.get("style"))
+        if tag in {"script", "style"}:
+            self.hidden += 1
+        if tag in {"p", "h1", "h2", "h3", "h4", "div", "br", "td", "li"}:
+            self.text.append(" ")
         if tag == "table" and css.get("border-style") != "none":
             self.diagnostics.append("table-border: each table must declare border-style:none.")
+        if tag == "table" and self.cells:
+            attrs, content, _ = self.cells[-1]
+            self.cells[-1] = (attrs, content, True)
         if tag == "td":
-            if css.get("border-style") != "none":
+            if css.get("border-style") != "none" and not all(css.get(f"border-{side}-style") == "none" for side in ("top", "right", "bottom", "left")):
                 self.diagnostics.append("cell-border: each td must declare border-style:none.")
-            self.cells.append((values, []))
+            self.cells.append((values, [], False))
         if tag == "strong":
-            self.strong.append((values, []))
+            self.strong.append((values, [], any(self.spans)))
+        if tag == "span":
+            self.spans.append(bool(re.search(r"\bfontSize(?:XxLargePlus|XLargePlus|Super)\b", values.get("class") or "")))
+        if any(value.casefold() == "solid" or " solid " in f" {value.casefold()} " for value in self._edges(values.get("style")).values()):
+            self.diagnostics.append("solid-border: solid borders are not email-safe.")
         for name, value in css.items():
             if name in {"background", "background-image", "background-color"} and (
                 "gradient" in value.casefold() or "rgba(" in value.casefold()
             ):
                 self.diagnostics.append("solid-fill: gradients and rgba fills are not email-safe.")
-            if name == "border" and "solid" in value.casefold():
-                self.diagnostics.append("solid-border: solid borders are not email-safe.")
-            if name == "border-style" and value.casefold() == "solid":
-                self.diagnostics.append("solid-border: solid borders are not email-safe.")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style"} and self.hidden:
+            self.hidden -= 1
+        if tag in {"p", "h1", "h2", "h3", "h4", "div", "td", "li"}:
+            self.text.append(" ")
         if tag == "td" and self.cells:
-            attrs, content = self.cells.pop()
+            attrs, content, nested = self.cells.pop()
             value = "".join(content)
-            if value and not value.strip("\u00a0 \t\n\r"):
+            if not nested and value and not value.strip("\u00a0 \t\n\r"):
                 self.diagnostics.append("empty-cell: cells cannot contain only whitespace or &nbsp;.")
-            if not value.strip("\u00a0 \t\n\r") and "padding:0!important" not in (attrs.get("style") or "").replace(" ", ""):
+            if not nested and not value.strip("\u00a0 \t\n\r") and "padding:0!important" not in (attrs.get("style") or "").replace(" ", ""):
                 self.diagnostics.append("empty-padding: empty cells must use padding:0 !important.")
         if tag == "strong" and self.strong:
-            attrs, content = self.strong.pop()
-            value = "".join(content)
-            if re.match(r"^\s*(?:\d|Sev\d)", value) and re.search(r"\d{2}|[%+×]|Sev\d", value) and not re.search(r"\bfontSize(?:XxLargePlus|XLargePlus|Super)\b", attrs.get("class") or ""):
+            attrs, content, parent_role = self.strong.pop()
+            role = attrs.get("data-stat") == "true" or parent_role
+            if role and not re.search(r"\bfontSize(?:XxLargePlus|XLargePlus|Super)\b", attrs.get("class") or ""):
                 self.diagnostics.append("stat-size: large numbers must carry their size class on strong.")
+        if tag == "span" and self.spans:
+            self.spans.pop()
 
     def handle_data(self, data: str) -> None:
+        if self.hidden:
+            return
+        self.text.append(data)
         if "\u2014" in data:
             self.diagnostics.append("em-dash: reader-visible text cannot contain an em dash.")
-        for _, content in self.cells:
+        for _, content, _ in self.cells:
             content.append(data)
-        for _, content in self.strong:
+        for _, content, _ in self.strong:
             content.append(data)
+
+    @property
+    def visible(self) -> str:
+        return " ".join("".join(self.text).replace("\u00a0", " ").split())
 
     @staticmethod
     def _style(value: str | None) -> dict[str, str]:
-        return {key.strip().casefold(): item.strip().casefold() for entry in (value or "").split(";")
-                if ":" in entry for key, item in [entry.split(":", 1)]}
+        styles: dict[str, tuple[str, bool]] = {}
+        for entry in (value or "").split(";"):
+            if ":" not in entry:
+                continue
+            key, item = entry.split(":", 1)
+            key, item = key.strip().casefold(), item.strip().casefold()
+            important = item.endswith("!important")
+            if key not in styles or not styles[key][1] or important:
+                styles[key] = (item, important)
+        return {key: item.removesuffix("!important").strip() for key, (item, _) in styles.items()}
+
+    @staticmethod
+    def _edges(value: str | None) -> dict[str, str]:
+        edges = dict.fromkeys(("top", "right", "bottom", "left"), "")
+        important: set[str] = set()
+        for entry in (value or "").split(";"):
+            if ":" not in entry:
+                continue
+            key, style = (part.strip().casefold() for part in entry.split(":", 1))
+            priority = style.endswith("!important")
+            style = style.removesuffix("!important").strip()
+            if key in {"border", "border-style"}:
+                targets = tuple(edges)
+            elif key.startswith("border-") and key.removeprefix("border-").removesuffix("-style") in edges:
+                targets = (key.removeprefix("border-").removesuffix("-style"),)
+            else:
+                continue
+            for side in targets:
+                if side not in important or priority:
+                    edges[side] = style
+                    if priority:
+                        important.add(side)
+        return edges
 
 
 def evaluate_email_safe(canvas: object) -> GateResult:
     """Check the deterministic SharePoint email rendering contract."""
     if isinstance(canvas, (list, tuple)):
         html = "".join(str(control.get("innerHTML", "")) for control in canvas if isinstance(control, dict))
+        for control in canvas:
+            if isinstance(control, dict):
+                data = control.get("webPartData")
+                if isinstance(data, dict):
+                    properties = data.get("properties")
+                    if isinstance(properties, dict):
+                        html += str(properties.get("htmlTitle", ""))
+                        html += str(properties.get("title", ""))
     elif isinstance(canvas, str):
         html = canvas
     else:
@@ -663,6 +760,10 @@ def evaluate_email_safe(canvas: object) -> GateResult:
 
 
 def _field_present(item: Any, field: str) -> bool:
+    if field in {"before", "after"}:
+        alias = {"before": "started_as", "after": "today"}[field]
+        if getattr(item, alias, None):
+            return True
     value = getattr(item, field, None)
     if value is not None and value != "" and value != ():
         return True
@@ -731,30 +832,8 @@ _IDENTIFIER_PATTERNS: dict[str, re.Pattern[str]] = {
         flags=re.IGNORECASE,
     ),
 }
-_PRIMITIVE_KINDS = {
-    "featured_single": {"story"},
-    "grid_2": {"story"},
-    "steps": {"practice"},
-    "rows": {"update"},
-    "about": set(),
-}
-_KIND_FIELDS = {
-    "story": {
-        "title",
-        "summary",
-        "body",
-        "before",
-        "after",
-        "how_it_works",
-        "headline",
-        "cta",
-        "contact",
-        "status",
-        "team",
-    },
-    "practice": {"title", "summary", "steps", "help", "cta"},
-    "update": {"summary", "row_label", "cta"},
-}
+_PRIMITIVE_KINDS = PRIMITIVE_KINDS
+_KIND_FIELDS = KIND_FIELDS
 
 GATE_EVALUATORS = (evaluate_mg1, evaluate_mg2, evaluate_mg3, evaluate_mg4, evaluate_mg5, evaluate_mg6)
 

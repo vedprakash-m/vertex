@@ -3,6 +3,7 @@ from __future__ import annotations
 import colorsys
 import hashlib
 import json
+import re
 import uuid
 from collections import defaultdict
 from html import escape
@@ -11,6 +12,7 @@ from urllib.parse import urlsplit
 
 from src.core.magazine import card_templates as cards
 from src.core.magazine.gates import evaluate_email_safe
+from src.core.magazine.models import validate_url
 
 from src.core.magazine.primitives import (
     RenderBlock,
@@ -75,10 +77,12 @@ def _sha256(payload: bytes) -> str:
 
 def _topic_text(issue: ResolvedIssue) -> str:
     send_date = issue.plan.target_send_date
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    full = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
     topic = issue.edition.page.topic.format(
         issue=issue.plan.issue,
-        month=send_date.strftime("%b"),
-        MONTH=send_date.strftime("%B").upper(),
+        month=months[send_date.month - 1],
+        MONTH=full[send_date.month - 1].upper(),
         year=send_date.strftime("%Y"),
     )
     return topic
@@ -196,8 +200,7 @@ def _button_control(
 
 
 def _validate_https_url(url: str) -> None:
-    if not url.startswith("https://"):
-        raise ValueError(f"Newsletter authored links must use https: {url!r}.")
+    validate_url(url)
 
 
 def _validate_links(issue: ResolvedIssue) -> None:
@@ -213,12 +216,21 @@ def _validate_links(issue: ResolvedIssue) -> None:
         action = getattr(resolved.item, "cta", None)
         if action is not None and not getattr(action, "allow_http", False):
             _validate_https_url(action.url)
+        elif action is not None:
+            validate_url(action.url, allow_http=True)
+        contact = getattr(resolved.item, "contact", None)
+        if contact is not None and getattr(contact, "url", None):
+            _validate_https_url(contact.url)
     for group in issue.edition.groups:
         if group.link is not None:
             _validate_https_url(group.link.url)
     for line in issue.edition.static_lines:
         if line.url:
             _validate_https_url(line.url)
+    for resolved in issue.items:
+        help_config = getattr(resolved.item, "help", None)
+        for action in getattr(help_config, "links", ()):
+            _validate_https_url(action.url)
     for plug in getattr(issue.plan, "article_plugs", ()):
         _validate_https_url(plug.url)
         for action in getattr(plug, "links", ()):
@@ -228,12 +240,45 @@ def _validate_links(issue: ResolvedIssue) -> None:
         _validate_https_url(closing.link.url)
     for resolved in issue.items:
         for action in getattr(resolved.item, "footer_links", ()):
-            if not action.url.startswith("#"):
-                _validate_https_url(action.url)
+            validate_url(action.url, fragment=True)
+    validate_plan_content(issue)
+
+
+def validate_plan_content(issue: ResolvedIssue) -> None:
+    sections = {section.id: section for section in issue.edition.sections}
+    headings: list[str] = []
+    for section in issue.edition.sections:
+        if getattr(section, "show_heading", None) is True or (
+            getattr(section, "show_heading", None) is None and section.primitive != "featured_single"
+        ):
+            placed = any(item.placement.section_id == section.id for item in issue.items)
+            static = any(line.section == section.id for line in issue.edition.static_lines)
+            if placed or static or section.primitive == "about":
+                headings.append(section.title)
+    for item in issue.items:
+        section = sections.get(item.placement.section_id)
+        if section and section.primitive in {"featured_single", "grid_2", "steps"} and getattr(item.item, "title", None):
+            headings.append(item.item.title)
+    if getattr(issue.plan, "tiles", ()):
+        headings.append(getattr(issue.edition, "ui_labels", {}).get("at_a_glance", "At a glance"))
+    if getattr(issue.plan, "closing", None):
+        headings.append(issue.plan.closing.title)
+    slugs = [cards.anchor_slug(title) for title in headings if not re.search(r"[^A-Za-z0-9 ,:-]", title)]
+    if len(slugs) != len(set(slugs)):
+        raise ValueError("Newsletter has duplicate heading anchor slugs.")
     for tile in getattr(issue.plan, "tiles", ()):
         target = next((value for value in issue.items if value.item.id == tile.item_id), None)
-        if target is None or not any(fact.id == tile.fact_id for fact in getattr(target.item, "facts", ())):
+        if target is None or target.placement.section_id not in sections or target.placement.section_id not in issue.plan.slots or target.item.id not in issue.plan.slots[target.placement.section_id]:
+            raise ValueError(f"Newsletter tile target is not rendered or placed: {tile.item_id!r}.")
+        if not any(fact.id == tile.fact_id for fact in getattr(target.item, "facts", ())):
             raise ValueError(f"Newsletter tile references unknown item or fact: {tile.item_id}.{tile.fact_id}.")
+        section = sections[target.placement.section_id]
+        if tile.anchor_to == "item":
+            if section.primitive not in {"featured_single", "grid_2", "steps"} or not getattr(target.item, "title", None):
+                raise ValueError("Newsletter tile target has no rendered item heading; use section.")
+            cards.anchor_slug(target.item.title)
+        elif section.title not in headings:
+            raise ValueError("Newsletter tile target section heading is not rendered.")
 
 
 def _relative_luminance(color: str) -> float:
@@ -551,10 +596,15 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
     for section in issue.edition.sections:
         validate_primitive_compatibility(section)
         placed = tuple(value for value in issue.items if value.placement.section_id == section.id and value.placement.issue == issue.plan.issue)
-        if not placed and section.primitive != "about":
+        static = any(line.section == section.id for line in issue.edition.static_lines)
+        if not placed and section.primitive != "about" and not static:
             if section.min_items:
                 raise ValueError(f"Section {section.id!r} requires an item.")
             continue
+        if not placed and static and section.primitive == "about":
+            html = cards.about(issue, section) + cards.rows(issue, section, ())
+        else:
+            html = ""
         if section.primitive == "featured_single":
             html = cards.featured(issue, section, placed)
         elif section.primitive == "grid_2":
@@ -563,8 +613,10 @@ def _canvas_controls(issue: ResolvedIssue, seed: str) -> list[dict[str, object]]
             html = cards.steps(issue, section, placed)
         elif section.primitive == "rows":
             html = cards.rows(issue, section, placed)
-        else:
+        elif section.primitive != "about" or placed or not static:
             html = cards.about(issue, section)
+        if not placed and static and section.primitive != "rows":
+            html = cards.rows(issue, section, ())
         if not html:
             continue
         controls.append(_single_html_zone(html=_section_header_html(issue, section) + html,

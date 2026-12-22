@@ -19,6 +19,8 @@ from src.core.jsonl_utils import append_jsonl_line
 from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.magazine.approval import (
     abandon_save as abandon_save_flow,
+)
+from src.core.magazine.approval import (
     approve_release,
     approve_save,
 )
@@ -109,20 +111,25 @@ def plan_content_command(program: str, edition: str, issue: int, file: Path) -> 
     """Set issue-only page content from a YAML mapping."""
     program_root = resolve_program_root(PROGRAMS_ROOT, program)
     plan_path = _plan_path(program_root, edition, issue)
-    payload = _read_plan_payload(plan_path)
-    content = load_yaml_mapping(file)
-    allowed = {"tiles", "article_plugs", "closing"}
-    if not content or set(content) - allowed:
-        raise ValueError("plan content accepts only tiles, article_plugs and closing.")
-    payload.update(content)
-    from src.core.magazine.store import plan_from_payload
-    plan_from_payload(payload)
     lease = acquire_lease(program, f"magazine-plan-{uuid4()}", programs_root=PROGRAMS_ROOT)
     try:
+        payload = _read_plan_payload(plan_path)
+        content = load_yaml_mapping(file)
+        allowed = {"tiles", "article_plugs", "closing"}
+        if not content or set(content) - allowed:
+            raise ValueError("plan content accepts only tiles, article_plugs and closing.")
+        payload.update(content)
+        from src.core.magazine.renderer import _validate_links, validate_plan_content
+        from src.core.magazine.store import plan_from_payload
+        plan = plan_from_payload(payload)
+        edition_config = load_edition(program_root, edition)
+        resolved = resolve_issue(program_root, edition_config, plan)
+        validate_plan_content(resolved)
+        _validate_links(resolved)
         _write_yaml(plan_path, payload)
         load_plan(program_root, edition, issue)
     finally:
-        release_lease(lease, programs_root=PROGRAMS_ROOT)
+        release_lease(lease, programs_root=PROGRAMS_ROOT, require_unchanged=True)
     print(plan_path)
 
 
@@ -657,6 +664,7 @@ def packets_command(
                 program, programs_root=PROGRAMS_ROOT
             ),
             edition_title=edition_config.page.title,
+            tiles=getattr(resolved.plan, "tiles", ()),
         )
     finally:
         release_lease(

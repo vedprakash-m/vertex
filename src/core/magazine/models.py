@@ -5,12 +5,39 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 import re
+import unicodedata
 from typing import Literal, Mapping, TypeAlias
+from urllib.parse import urlsplit
 
 from src.core.ledger.source_refs import SourceRef
 
 
 _PLACEMENT_LOCAL_ID = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+
+PRIMITIVE_KINDS = {
+    "featured_single": frozenset({"story"}), "grid_2": frozenset({"story"}),
+    "steps": frozenset({"practice"}), "rows": frozenset({"update"}), "about": frozenset(),
+}
+KIND_FIELDS = {
+    "story": frozenset({"title", "summary", "body", "before", "after", "how_it_works", "headline",
+                        "eyebrow", "stat_pair", "status_line", "started_as", "today", "try_it",
+                        "footer_links", "cta", "contact", "status", "team"}),
+    "practice": frozenset({"title", "summary", "steps", "help", "cta"}),
+    "update": frozenset({"summary", "row_label", "cta"}),
+}
+
+
+def validate_url(value: object, *, fragment: bool = False, allow_http: bool = False) -> str:
+    if not isinstance(value, str) or not value or any(
+        char.isspace() or unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value
+    ):
+        raise ValueError(f"Newsletter URL is invalid: {value!r}.")
+    if fragment and re.fullmatch(r"#[A-Za-z0-9_,-]+", value):
+        return value
+    parsed = urlsplit(value)
+    if parsed.scheme.casefold() not in ({"https", "http"} if allow_http else {"https"}) or not parsed.hostname:
+        raise ValueError(f"Newsletter authored links must use https: {value!r}.")
+    return value
 
 
 def validate_placement_section_id(section_id: object) -> str:

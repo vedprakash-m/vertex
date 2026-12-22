@@ -4,6 +4,8 @@ import re
 from html import escape
 from typing import Any
 
+from .models import validate_url
+
 
 def text(value: object) -> str:
     return escape(str(value), quote=False).replace("\u00a0", "&nbsp;")
@@ -27,15 +29,16 @@ def style(**values: object) -> str:
 
 
 def span(value: str, size: str | None = None, css: str | None = None) -> str:
-    attrs = (f' class="{text(size)}"' if size else "") + (f' style="{text(css)}"' if css else "")
+    attrs = (f' class="{attr(size)}"' if size else "") + (f' style="{attr(css)}"' if css else "")
     return f"<span{attrs}>{value}</span>"
 
 
 def p(value: str, css: str | None = None) -> str:
-    return f'<p{f" style={chr(34)}{text(css)}{chr(34)}" if css else ""}>{value}</p>'
+    return f'<p{f" style={chr(34)}{attr(css)}{chr(34)}" if css else ""}>{value}</p>'
 
 
-def link(issue: Any, label: str, url: str, *, strong: bool = True) -> str:
+def link(issue: Any, label: str, url: str, *, strong: bool = True, fragment: bool = False, allow_http: bool = False) -> str:
+    validate_url(url, fragment=fragment, allow_http=allow_http)
     label = label.rstrip()
     if strong and not label.endswith("›"):
         label += "\u00a0›"
@@ -44,12 +47,15 @@ def link(issue: Any, label: str, url: str, *, strong: bool = True) -> str:
     return f'<a href="{attr(url)}"{target} style="{attr(style(color=color(issue, "accent"), text_decoration="none"))}">{value}</a>'
 
 
-def inline_links(issue: Any, value: str, actions: tuple[Any, ...]) -> str:
+def inline_links(issue: Any, value: str, actions: tuple[Any, ...], *, strong: bool = False) -> str:
     for action in actions:
-        rendered = link(issue, action.label, action.url, strong=False)
-        if text(action.label) in value:
-            value = value.replace(text(action.label), rendered)
-    return value
+        if action.label in value:
+            chunks = value.split(action.label)
+            return link(issue, action.label, action.url, strong=strong, fragment=False).join(
+                inline_links(issue, chunk, tuple(other for other in actions if other is not action), strong=strong)
+                for chunk in chunks
+            )
+    return text(value)
 
 
 def cell(value: str = "", *, bg: str | None = None, pad: str | None = None,
@@ -72,7 +78,7 @@ def gap(cs: int, h: int = 14) -> str:
 
 
 def table(rows: list[str], widths: tuple[str, ...]) -> str:
-    cols = "".join(f'<col style="width:{text(width)};">' for width in widths)
+    cols = "".join(f'<col style="{attr("width:" + width + ";")}">' for width in widths)
     return (f'<figure class="table canvasRteResponsiveTable" title="Table" style="width:100%;overflow:hidden;">'
             f'<table style="{style(border_style="none", border_width="0")}"><colgroup>{cols}</colgroup>'
             f'<tbody>{"".join(rows)}</tbody></table></figure>')
@@ -90,7 +96,7 @@ def stat(issue: Any, value: str, caption: str, *, featured: bool = False) -> str
     size = "fontSizeXxLargePlus"
     if featured and getattr(getattr(issue.edition, "typography", None), "featured_stat", None):
         size = issue.edition.typography.featured_stat
-    return (span(span(f'<strong class="{text(size)}">{text(value)}</strong>', css=style(color=color(issue, "stat", color(issue, "accent")))), size)
+    return (span(span(f'<strong class="{attr(size)}">{text(value)}</strong>', css=style(color=color(issue, "stat", color(issue, "accent")))), size)
             + "<br>" + span(span(text(caption), css=style(color=color(issue, "ink", color(issue, "text_primary")))), "fontSizeMedium"))
 
 
@@ -145,12 +151,13 @@ def status(issue: Any, resolved_item: Any) -> str:
                   "&nbsp;&nbsp;" + span(text(owner), css=style(color=color(issue, "text_secondary"))), "fontSizeMedium"))
 
 
-def action(issue: Any, resolved_item: Any, action: Any, *, strong: bool = True) -> str:
+def action(issue: Any, resolved_item: Any, action: Any, *, strong: bool = True, fragment: bool = False) -> str:
     if action is None:
         return ""
     from src.core.magazine.primitives import resolve_item_plain_text
     label = resolve_item_plain_text(action.label, resolved_item, issue.edition.evidence_labels, show_evidence=False)
-    return link(issue, label, action.url, strong=strong)
+    return link(issue, label, action.url, strong=strong, fragment=fragment,
+                allow_http=getattr(action, "allow_http", False))
 
 
 def contact(issue: Any, resolved_item: Any) -> str:
@@ -159,9 +166,9 @@ def contact(issue: Any, resolved_item: Any) -> str:
         return ""
     name = resolved_item.contact.display_name if resolved_item.contact else item.contact.person
     if getattr(item.contact, "url", None):
-        name = link(issue, name, item.contact.url, strong=False)
+        name = link(issue, name, item.contact.url, strong=False, fragment=False)
     elif getattr(item, "cta", None) and item.cta.url.startswith("https://teams.microsoft.com/"):
-        name = link(issue, name, item.cta.url, strong=False)
+        name = link(issue, name, item.cta.url, strong=False, allow_http=item.cta.allow_http)
     else:
         name = text(name)
     label = item.contact.label or getattr(issue.edition, "ui_labels", {}).get("contact", "Contact:")
@@ -177,7 +184,21 @@ def contact(issue: Any, resolved_item: Any) -> str:
 def facts(issue: Any, resolved_item: Any) -> list[Any]:
     item = resolved_item.item
     ids = getattr(item, "stat_pair", ()) or getattr(item, "headline", ())
+    if getattr(item, "stat_pair", ()):
+        validate_stat_pair(item, next((s for s in issue.edition.sections if s.id == resolved_item.placement.section_id), None))
     return [fact for key in ids for fact in getattr(item, "facts", ()) if fact.id == key]
+
+
+def validate_stat_pair(item: Any, section: Any) -> None:
+    ids = getattr(item, "stat_pair", ())
+    if not ids:
+        return
+    facts = {fact.id for fact in getattr(item, "facts", ())}
+    if len(ids) != len(set(ids)) or set(ids) - facts:
+        raise ValueError(f"{item.id}: stat_pair contains unknown or duplicate fact IDs.")
+    maximum = getattr(section, "headline_max", None)
+    if maximum is not None and len(ids) != maximum:
+        raise ValueError(f"{item.id}: stat_pair must contain exactly {maximum} fact IDs.")
 
 
 def fact_html(issue: Any, resolved_item: Any, fact: Any, *, featured: bool = False) -> str:
@@ -186,7 +207,7 @@ def fact_html(issue: Any, resolved_item: Any, fact: Any, *, featured: bool = Fal
     value = stat(issue, fact.display, caption, featured=featured)
     size = getattr(resolved_item.item, "stat_size", None)
     if size and not featured:
-        value = value.replace("fontSizeXxLargePlus", text(size))
+        value = value.replace("fontSizeXxLargePlus", attr(size))
     return value
 
 
@@ -236,7 +257,7 @@ def featured(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
             content += p(body(issue, f"<strong>{text(label)}</strong> {resolved(issue, value, resolved_item)}"))
     links = getattr(item, "footer_links", ())
     if links:
-        content += p(body(issue, "&nbsp;&nbsp;·&nbsp;&nbsp;".join(action(issue, resolved_item, value) for value in links)), "margin-bottom:0;")
+        content += p(body(issue, "&nbsp;&nbsp;·&nbsp;&nbsp;".join(action(issue, resolved_item, value, fragment=True) for value in links)), "margin-bottom:0;")
     rows.extend((row(cell(content, bg=card, pad="14px 24px 16px", cs=5) + edge(issue)), row(edge(issue, cs=6))))
     return table(rows, ("1%", "2%", "46%", "2%", "46.85%", "2%", "0.15%"))
 
@@ -285,11 +306,12 @@ def tiles(issue: Any) -> str:
             rail = color(issue, target.item.group)
             if tile.anchor_to == "section":
                 section = next(value for value in issue.edition.sections if value.id == target.placement.section_id)
-                anchor = getattr(section, "anchor", None) or section.id
+                anchor = getattr(section, "anchor", None) or anchor_slug(section.title)
             else:
                 anchor = anchor_slug(getattr(target.item, "title", target.item.id))
+            validate_url("#" + anchor, fragment=True)
             value = p(span(span(f'<strong class="fontSizeXLargePlus" style="font-weight:700;">{text(fact.display)}</strong>', css=style(color=color(issue, "stat", color(issue, "accent")))), "fontSizeXLargePlus") +
-                      "<br>" + f'<a href="#{text(anchor)}" style="{style(color=color(issue, "ink", color(issue, "text_primary")), text_decoration="none")}">{span(text(tile.caption) + "&nbsp;›", "fontSizeMedium")}</a>', "margin-bottom:0;")
+                      "<br>" + f'<a href="{attr("#" + anchor)}" style="{attr(style(color=color(issue, "ink", color(issue, "text_primary")), text_decoration="none"))}">{span(text(tile.caption) + "&nbsp;›", "fontSizeMedium")}</a>', "margin-bottom:0;")
             frames.append((rail, value))
         for frame_index in range(3):
             parts = []
@@ -320,7 +342,9 @@ def steps(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
     help_html = ""
     if getattr(item, "help", None):
         label = getattr(issue.edition, "ui_labels", {}).get("get_help", "Get help")
-        help_text = resolved(issue, item.help.text, resolved_item)
+        help_text = item.help.text
+        from src.core.magazine.primitives import resolve_item_plain_text
+        help_text = resolve_item_plain_text(help_text, resolved_item, issue.edition.evidence_labels, show_evidence=False)
         help_text = inline_links(issue, help_text, getattr(item.help, "links", ()))
         if resolved_item.help_contact:
             name = text(resolved_item.help_contact.display_name)
@@ -341,13 +365,11 @@ def steps(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
         output += p(span("<strong>" + text(label) + "</strong>", "fontSizeMediumPlus"), "margin:20px 0 8px 0;")
         frames = []
         for plug in plugs:
-            value = p(body(issue, link(issue, plug.label, plug.url)))
-            description = text(plug.description)
+            value = p(body(issue, link(issue, plug.label, plug.url, fragment=False)))
+            description = inline_links(issue, plug.description, getattr(plug, "links", ()), strong=True)
             for extra in getattr(plug, "links", ()):
-                if text(extra.label) in description:
-                    description = description.replace(text(extra.label), link(issue, extra.label, extra.url))
-                else:
-                    description += " " + link(issue, extra.label, extra.url)
+                if extra.label not in plug.description:
+                    description += " " + link(issue, extra.label, extra.url, fragment=False)
             value += p(span(span(description, css=style(color=color(issue, "ink", color(issue, "text_primary")))), "fontSizeMedium"), "margin-bottom:0;")
             frames.append((color(issue, "accent"), value))
         plug_rows = []
@@ -380,7 +402,10 @@ def rows(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
         values.append((label, value))
     for line in getattr(issue.edition, "static_lines", ()):
         if line.section == section.id:
-            values.append((line.label, resolved(issue, line.text, None)))
+            value = resolved(issue, line.text, None)
+            if line.url:
+                value = link(issue, line.text, line.url, strong=False, fragment=False)
+            values.append((line.label, value))
     if not values:
         return ""
     card = color(issue, "card", color(issue, "surface"))
@@ -456,4 +481,6 @@ def closing(issue: Any) -> str:
 
 
 def anchor_slug(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+    if re.search(r"[^A-Za-z0-9 ,:-]", value):
+        raise ValueError("Unsupported heading character for anchor_to item; use section.")
+    return value.casefold().replace(":", "").replace(" ", "-")
