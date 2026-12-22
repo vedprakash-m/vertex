@@ -579,20 +579,26 @@ def _send_time(
     prompt: Callable[[str], str],
     recorded: datetime,
     current: Callable[[], datetime] | None = None,
+    *,
+    force: bool = False,
 ) -> datetime:
     observed = _timestamp(observation.get("observed_at"))
-    if observed is None:
+    if observed is None and not force:
         raise ValueError("SEND NOT READY: matching publish must be 0 to 120 minutes old")
-    if recorded < observed:
+    if observed is not None and recorded < observed and not force:
         _require_publish_age(observation, recorded)
-    if (recorded - observed).total_seconds() <= 7200:
+    if not force and observed is not None and (recorded - observed).total_seconds() <= 7200:
         return recorded
     started = _timestamp(attempt.get("started_at"))
-    if started is None:
+    if started is None and not force:
         raise ValueError("SEND NOT READY: actual send time cannot be verified without the attempt start")
     actual = _timestamp(prompt("Actual send time (ISO-8601 with UTC offset)"))
+    if started is None:
+        raise ValueError("SEND NOT READY: actual send time cannot be verified without the attempt start")
     if actual is None or actual < started or actual > (current() if current is not None else recorded):
         raise ValueError("SEND NOT READY: actual send time must be between the attempt start and now")
+    if observed is None:
+        raise ValueError("SEND NOT READY: matching publish must be 0 to 120 minutes old")
     if not 0 <= (actual - observed).total_seconds() <= 7200:
         raise ValueError("SEND NOT READY: actual send time must be within 120 minutes of publish")
     return actual
@@ -620,6 +626,30 @@ def _publish_unchanged(
 ) -> None:
     if before != after:
         raise ValueError("INPUTS CHANGED: publish observation changed while waiting; rerun send")
+
+
+def _withdrawal_for_attempt(
+    attempt: Mapping[str, object],
+    records: lifecycle_records.LoadedIssueRecords,
+) -> datetime | None:
+    latest = _latest_release(records.releases)
+    if (
+        latest is None
+        or latest.get("state") != "withdrawn"
+        or latest.get("arev") != attempt.get("arev")
+    ):
+        return None
+    tombstone = latest.get("tombstone")
+    raw = tombstone.get("withdrawn_at") if isinstance(tombstone, Mapping) else latest.get("withdrawn_at")
+    withdrawn = _timestamp(raw)
+    if withdrawn is None:
+        raise ValueError("SEND NOT READY: release withdrawal time is missing or invalid")
+    return withdrawn
+
+
+def _validate_withdrawal(sent_at: datetime, withdrawal: datetime | None) -> None:
+    if withdrawal is not None and sent_at >= withdrawal:
+        raise ValueError("SEND NOT READY: actual send time must be before release withdrawal")
 
 
 def _operator(action: str) -> dict[str, object]:
@@ -843,75 +873,90 @@ def send_command(
             if observed is not None:
                 explicit = (outcome_time - observed).total_seconds() > 7200
             sent_at = _send_time(pending, publish, prompt, outcome_time, now)
-        lease = acquire_lease(
-            program, f"magazine-send-resolve-{uuid4()}",
-            programs_root=programs_root,
-        )
-        try:
-            current = lifecycle_records.load_issue(program_root, edition, issue)
-            current_pending = _pending_send(current.receipts)
-            if (
-                current_pending is None
-                or current_pending.get("attempt_id") != pending.get("attempt_id")
-                or (outcome == "sent" and current_pending != pending)
-            ):
-                raise ValueError(
-                    "INPUTS CHANGED: rerun send to resolve the attempt"
-                )
-            recorded = now()
-            if outcome == "sent" and _sharepoint_send_attempt(current_pending):
-                publish = _attempt_publish(current_pending, current)
-                _publish_unchanged(baseline, publish)
-                _verify_send_attempt_inputs(
-                    current_pending, current, load_edition(program_root, edition)
-                )
-                assert sent_at is not None
-                _validate_send_time(current_pending, publish, sent_at, recorded, explicit)
-            elif outcome == "sent":
-                current_draft = _recorded_send_draft(
-                    current_pending, issue_root=receipts_path.parent,
-                )
-                if current_draft is None:
+        withdrawal_seen = None
+        while True:
+            lease = acquire_lease(
+                program, f"magazine-send-resolve-{uuid4()}",
+                programs_root=programs_root,
+            )
+            released = False
+            try:
+                current = lifecycle_records.load_issue(program_root, edition, issue)
+                current_pending = _pending_send(current.receipts)
+                if (
+                    current_pending is None
+                    or current_pending.get("attempt_id") != pending.get("attempt_id")
+                    or (outcome == "sent" and current_pending != pending)
+                ):
                     raise ValueError(
-                        "SEND NOT READY: pending send has no bound verified "
-                        "draft; record failed if no send occurred, then rerun send"
+                        "INPUTS CHANGED: rerun send to resolve the attempt"
                     )
-                _verify_send_draft_inputs(
-                    current_draft, current, load_edition(program_root, edition),
+                recorded = now()
+                if outcome == "sent":
+                    withdrawal = _withdrawal_for_attempt(current_pending, current)
+                    if withdrawal_seen is not None and withdrawal != withdrawal_seen:
+                        raise ValueError("INPUTS CHANGED: release withdrawal changed while waiting; rerun send")
+                    if withdrawal is not None and not explicit:
+                        publish = _latest_attempt_publish(current_pending, current) or {}
+                        release_lease(lease, programs_root=programs_root, require_unchanged=True)
+                        released = True
+                        withdrawal_seen = withdrawal
+                        sent_at = _send_time(current_pending, publish, prompt, now(), now, force=True)
+                        explicit = True
+                        continue
+                    assert sent_at is not None
+                    _validate_withdrawal(sent_at, withdrawal)
+                if outcome == "sent" and _sharepoint_send_attempt(current_pending):
+                    publish = _attempt_publish(current_pending, current)
+                    _publish_unchanged(baseline, publish)
+                    _verify_send_attempt_inputs(
+                        current_pending, current, load_edition(program_root, edition)
+                    )
+                    assert sent_at is not None
+                    _validate_send_time(current_pending, publish, sent_at, recorded, explicit)
+                elif outcome == "sent":
+                    current_draft = _recorded_send_draft(
+                        current_pending, issue_root=receipts_path.parent,
+                    )
+                    if current_draft is None:
+                        raise ValueError(
+                            "SEND NOT READY: pending send has no bound verified "
+                            "draft; record failed if no send occurred, then rerun send"
+                        )
+                    _verify_send_draft_inputs(
+                        current_draft, current, load_edition(program_root, edition),
+                    )
+                if outcome == "sent":
+                    _prepare_sent_intake_status(
+                        program_root,
+                        edition,
+                        issue,
+                        current.plan,
+                    )
+                lifecycle_records.resolve_send_attempt(
+                    receipts_path,
+                    str(current_pending["attempt_id"]),
+                    status=outcome,
+                    resolved_at=recorded,
+                    sent_at=sent_at,
                 )
-            if outcome == "sent":
-                _prepare_sent_intake_status(
+                result = {**dict(current_pending), "status": outcome}
+                result["resolved_at"] = _wire_time(recorded)
+                if sent_at is not None:
+                    result["sent_at"] = _wire_time(sent_at)
+                _record_ved_time(
                     program_root,
                     edition,
                     issue,
-                    current.plan,
+                    "send-resolve",
+                    started,
+                    clock(),
+                    now(),
                 )
-            lifecycle_records.resolve_send_attempt(
-                receipts_path,
-                str(current_pending["attempt_id"]),
-                status=outcome,
-                resolved_at=recorded,
-                sent_at=sent_at,
-            )
-            result = {**dict(current_pending), "status": outcome}
-            result["resolved_at"] = _wire_time(recorded)
-            if sent_at is not None:
-                result["sent_at"] = _wire_time(sent_at)
-            _record_ved_time(
-                program_root,
-                edition,
-                issue,
-                "send-resolve",
-                started,
-                clock(),
-                now(),
-            )
-            return result
-        finally:
-            release_lease(
-                lease, programs_root=programs_root,
-                require_unchanged=True,
-            )
+                return result
+            finally:
+                if not released:
+                    release_lease(lease, programs_root=programs_root, require_unchanged=True)
 
     latest = _latest_release(loaded.releases)
     if latest is None or latest.get("state") == "withdrawn":
@@ -971,6 +1016,8 @@ def send_command(
         current_publish = _latest_publish(
             current_records.receipts, pin_epoch
         )
+        if current_latest is not None and current_latest.get("state") == "withdrawn":
+            raise ValueError("SEND NOT READY: release was withdrawn; no new send attempt")
         if (
             current_latest != latest
             or current_publish is None
@@ -1032,6 +1079,8 @@ def send_command(
         current_publish = _latest_publish(
             current_records.receipts, pin_epoch
         )
+        if current_latest is not None and current_latest.get("state") == "withdrawn":
+            raise ValueError("SEND NOT READY: release was withdrawn; no new send attempt")
         if (
             current_latest != latest
             or current_publish is None
@@ -1115,63 +1164,75 @@ def send_command(
         if observed is not None:
             explicit = (outcome_time - observed).total_seconds() > 7200
         sent_at = _send_time(attempt, current_publish, prompt, outcome_time, now)
-    lease = acquire_lease(
-        program, f"magazine-send-outcome-{uuid4()}",
-        programs_root=programs_root,
-    )
-    try:
-        current = lifecycle_records.load_issue(program_root, edition, issue)
-        current_pending = _pending_send(current.receipts)
-        if (
-            current_pending is None
+    withdrawal_seen = None
+    while True:
+        lease = acquire_lease(
+            program, f"magazine-send-outcome-{uuid4()}",
+            programs_root=programs_root,
+        )
+        released = False
+        try:
+            current = lifecycle_records.load_issue(program_root, edition, issue)
+            current_pending = _pending_send(current.receipts)
+            if (
+                current_pending is None
                 or current_pending.get("attempt_id") != attempt["attempt_id"]
-        ):
-            raise ValueError("INPUTS CHANGED: rerun send")
-        recorded = now()
-        if outcome == "sent":
-            current_publish = _attempt_publish(attempt, current)
-            _publish_unchanged(publish, current_publish)
-            _verify_send_attempt_inputs(
-                attempt, current, load_edition(program_root, edition)
+            ):
+                raise ValueError("INPUTS CHANGED: rerun send")
+            recorded = now()
+            if outcome == "sent":
+                withdrawal = _withdrawal_for_attempt(attempt, current)
+                if withdrawal_seen is not None and withdrawal != withdrawal_seen:
+                    raise ValueError("INPUTS CHANGED: release withdrawal changed while waiting; rerun send")
+                if withdrawal is not None and not explicit:
+                    current_publish = _latest_attempt_publish(attempt, current) or {}
+                    release_lease(lease, programs_root=programs_root, require_unchanged=True)
+                    released = True
+                    withdrawal_seen = withdrawal
+                    sent_at = _send_time(attempt, current_publish, prompt, now(), now, force=True)
+                    explicit = True
+                    continue
+                current_publish = _attempt_publish(attempt, current)
+                _publish_unchanged(publish, current_publish)
+                _verify_send_attempt_inputs(
+                    attempt, current, load_edition(program_root, edition)
+                )
+                assert sent_at is not None
+                _validate_send_time(attempt, current_publish, sent_at, recorded, explicit)
+                _validate_withdrawal(sent_at, withdrawal)
+                _prepare_sent_intake_status(
+                    program_root,
+                    edition,
+                    issue,
+                    current.plan,
+                )
+            lifecycle_records.resolve_send_attempt(
+                receipts_path,
+                str(attempt["attempt_id"]),
+                status=outcome,
+                resolved_at=recorded,
+                sent_at=sent_at,
             )
-            assert sent_at is not None
-            _validate_send_time(attempt, current_publish, sent_at, recorded, explicit)
-            _prepare_sent_intake_status(
+            result = {
+                **attempt,
+                "status": outcome,
+                "resolved_at": _wire_time(recorded),
+            }
+            if sent_at is not None:
+                result["sent_at"] = _wire_time(sent_at)
+            _record_ved_time(
                 program_root,
                 edition,
                 issue,
-                current.plan,
+                "send",
+                started,
+                clock(),
+                now(),
             )
-        lifecycle_records.resolve_send_attempt(
-            receipts_path,
-            str(attempt["attempt_id"]),
-            status=outcome,
-            resolved_at=recorded,
-            sent_at=sent_at,
-        )
-        result = {
-            **attempt,
-            "status": outcome,
-            "resolved_at": _wire_time(recorded),
-        }
-        if sent_at is not None:
-            result["sent_at"] = _wire_time(sent_at)
-        _record_ved_time(
-            program_root,
-            edition,
-            issue,
-            "send",
-            started,
-            clock(),
-            now(),
-        )
-        return result
-    finally:
-        release_lease(
-            lease,
-            programs_root=programs_root,
-            require_unchanged=True,
-        )
+            return result
+        finally:
+            if not released:
+                release_lease(lease, programs_root=programs_root, require_unchanged=True)
 
 
 def _recorded_send_draft(
