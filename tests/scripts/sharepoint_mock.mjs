@@ -243,10 +243,14 @@ export class SharePointMock {
     const saveWrite = method === "POST" && path.includes("/savepageasdraft");
     const checkoutWrite = method === "POST" && path.includes("/checkoutpage");
     const discardWrite = method === "POST" && path.includes("/discardpage");
+    if (method === "POST" && path.endsWith("/contextinfo") && this.scenario === "pre-article") {
+      this.pageState.layoutType = "Home";
+    }
     if (checkoutWrite) {
       this.preCheckoutVersion = this.pageState.version;
       this.advancePageVersion();
       this.pageState.checkedOut = true;
+      if (this.scenario === "pre-save-article") this.pageState.layoutType = "Home";
       body = {};
     } else if (discardWrite) {
       if (this.preCheckoutVersion !== null) {
@@ -256,6 +260,10 @@ export class SharePointMock {
       body = {};
     } else if (saveWrite) {
       const fields = JSON.parse(options.body || "{}");
+      if (this.scenario === "save-rejected") return {
+        ok: false, status: 400, url,
+        clone: () => ({json: async () => ({error: {code: "save.rejected"}})}),
+      };
       const unknown = Object.keys(fields).filter(name => !saveFields.has(name));
       if (unknown.length) {
         return {
@@ -281,6 +289,7 @@ export class SharePointMock {
       this.advancePageVersion();
       this.pageState.checkedOut = false;
       body = fields;
+      if (this.scenario === "drop-response") throw new Error("synthetic dropped response");
     } else if (path.includes("/_api/sitepages/pages(")) {
       body = this.sitePageBody();
     } else if (path.includes("/versions?")) {

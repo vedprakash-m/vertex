@@ -193,6 +193,13 @@ process.stdout.write(crypto.createHash("sha256").update(context.result).digest("
      "https://teams.microsoft.com/l/chat/0/0?x=1#users=a@invalid"),
     ("https://teams.microsoft.com/l/chat/0/0?users=a@invalid#frag",
      "https://teams.microsoft.com/l/chat/0/0?users=a@invalid#frag"),
+    ("https://example.test/a\tb", "https://example.test/a\tb"),
+    ("https://example.test/a\rb", "https://example.test/a\rb"),
+    ("https://example.test/a\nb", "https://example.test/a\nb"),
+    ("https://example.test/a\u2028b", "https://example.test/a\u2028b"),
+    ("https://example.test/a\u00e9b", "https://example.test/a\u00e9b"),
+    ("https://example.test/a\x00b", "https://example.test/a\x00b"),
+    ("https://example.test/a b", "https://example.test/a b"),
 ])
 def test_url_rewrites_are_safe_and_identical_in_both_runtimes(url: str, expected: str) -> None:
     rows = [{"innerHTML": f'<a href="{url}">link</a>'}]
@@ -210,8 +217,8 @@ process.stdout.write(crypto.createHash("sha256").update(context.result).digest("
 
 
 def test_apostrophe_rewrite_is_text_only() -> None:
-    rows = [{"innerHTML": "<p>It&#39;s <a href='https://example.test/a&#39;b'>link</a></p>"}]
-    expected = "<p>It's <a href='https://example.test/a&#39;b'>link</a></p>"
+    rows = [{"innerHTML": "<p>It&#39;s <a href='https://example.test/a&#39;b' data-href='https://example.test/x'>link</a></p>"}]
+    expected = "<p>It's <a href='https://example.test/a&#39;b' data-href='https://example.test/x'>link</a></p>"
     encoded = _encoded(rows)
     assert json.loads(canvas.normalize_saved_canvas(encoded, SITE))[0]["innerHTML"] == expected
     script = r"""
@@ -243,6 +250,8 @@ def test_committed_failed_draft_refuses_stale_pin_retry() -> None:
     ("Article", True, "failed", "drift"), ("Article", True, "failed", "locked"),
     ("Article", True, "failed", "pre-lock"), ("Article", True, "failed", "article-drift"),
     ("Article", True, "failed", "feed-missing"),
+    ("Article", True, "failed", "drop-response"), ("Article", True, "failed", "save-rejected"),
+    ("Article", True, "failed", "pre-article"), ("Article", True, "failed", "pre-save-article"),
 ])
 def test_save_mock_refuses_non_article_and_never_writes_again(
     layout: str, identity: bool, expected: str, scenario: str,
@@ -289,7 +298,7 @@ setTimeout(()=>process.stdout.write(JSON.stringify({downloads,requests:mock.requ
     result = json.loads(_js(script, str(ROOT), layout, str(identity), _encoded(controls), scenario))
     assert result["downloads"][0]["outcome"] == expected, result
     writes = [row for row in result["writes"] if "checkoutpage" in row["url"]]
-    assert bool(writes) is (layout == "Article" and scenario != "pre-lock")
+    assert bool(writes) is (layout == "Article" and scenario not in {"pre-lock", "pre-article"})
     assert not any("validateUpdateListItem" in row["url"] for row in result["writes"])
     assert not any("discardpage" in row["url"] for row in result["writes"])
     if layout == "Home":
@@ -298,19 +307,24 @@ setTimeout(()=>process.stdout.write(JSON.stringify({downloads,requests:mock.requ
         assert not result["writes"]
     elif scenario == "pre-lock":
         assert len(result["writes"]) == 0
-    elif scenario == "locked":
+    elif scenario == "pre-article":
+        assert not any("checkoutpage" in row["url"] for row in result["writes"])
+    elif scenario in {"locked", "pre-save-article"}:
         assert not any("savepageasdraft" in row["url"] for row in result["writes"])
     elif identity:
         saves = [row for row in result["writes"] if "savepageasdraft" in row["url"]]
         assert len(saves) == 1
         assert set(saves[0]["body"]) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
         assert saves[0]["body"]["LayoutWebpartsContent"] == "[]"
-        if scenario in {"drift", "article-drift", "feed-missing"}:
+        if scenario in {"drift", "article-drift", "feed-missing", "drop-response", "save-rejected"}:
             observation = result["downloads"][0]
-            assert observation["draft_committed"] is None
+            assert observation["draft_committed"] is (False if scenario == "save-rejected" else None)
             assert observation["step"] == "save"
-            assert "save sent, result not confirmed" in observation["error_message"]
-            assert "re-pin" in observation["error_message"]
+            if scenario == "save-rejected":
+                assert observation["provider_error_code"] == "save.rejected"
+            else:
+                assert "save sent, result not confirmed" in observation["error_message"]
+                assert "re-pin" in observation["error_message"]
         else:
             assert result["downloads"][0]["page_layout_type"] == "Article"
             assert result["downloads"][0]["field_hashes"]["layout"] == _hash("[]")

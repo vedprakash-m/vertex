@@ -12,7 +12,7 @@ _SAME_LINK = r"^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([^/\\#][A-Za-z0-9._~:/?@!$
 _UNSAFE_LINK = r"%2e|&(?:#(?:x[0-9a-f]+|[0-9]+)|[a-z][a-z0-9]+);|(?:^|/)\.\.?(?:/|$)"
 _TEAMS_LINK = r"^https://teams\.microsoft\.com/l/chat/0/0\?users=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:,[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)*$"
 _HTML_TAG = r"""(<(?:[^>"']|"[^"]*"|'[^']*')*>)"""
-_HREF = r"""(\bhref\s*=\s*)(["'])(.*?)\2(?=\s|/?>|$)"""
+_HREF = r"""([\x09\x0a\x0c\x0d\x20]href[\x09\x0a\x0c\x0d\x20]*=[\x09\x0a\x0c\x0d\x20]*)(["'])([A-Za-z0-9:/?#\[\]@!$&()*+,;=%._~-]+)\2(?=[\x09\x0a\x0c\x0d\x20]|/?>|$)"""
 
 
 def predicted_canvas_hash(value: object, site: str) -> str:
@@ -71,7 +71,7 @@ def _html(value: str, site: str) -> str:
         return match.group() if rewritten == url else f"{attribute}{quote}{rewritten}{quote}"
     return "".join(
         re.sub(_HREF, link, re.sub(
-            r"(<strong\b[^>]*?)\s+style=(['\"])\s*(?:\2|(?=>))", r"\1", part,
+            r"(<strong\b[^>]*?)[\x09\x0a\x0c\x0d\x20]+style=(['\"])[\x09\x0a\x0c\x0d\x20]*(?:\2|(?=>))", r"\1", part,
             flags=re.IGNORECASE,
         ), flags=re.IGNORECASE) if part.startswith("<") else part.replace("&#39;", "'")
         for part in re.split(_HTML_TAG, value)

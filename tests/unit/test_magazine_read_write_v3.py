@@ -1281,9 +1281,9 @@ setTimeout(() => {
         ("sitepage-missing", "version", False),
         ("save-no-change", "save", False),
         ("save-version-missing-feed", "save", False),
-        ("save-failure", "save", True),
-        ("message-sanitize", "save", True),
-        ("discard-423", "save", True),
+        ("save-failure", "save", False),
+        ("message-sanitize", "save", False),
+        ("discard-423", "save", False),
         ("discard-failure", "save", False),
     ],
 )
@@ -1509,7 +1509,7 @@ setTimeout(() => {
 
     assert completed.returncode == 0, completed.stderr
     outcome = json.loads(completed.stdout)
-    if not expected_discarded and scenario != "discard-failure":
+    if not expected_discarded:
         assert not any(url.endswith("/discardpage") for url in outcome["writes"]), outcome
     else:
         assert any(url.endswith("/discardpage") for url in outcome["writes"]), outcome

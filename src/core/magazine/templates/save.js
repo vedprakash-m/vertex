@@ -11,6 +11,7 @@ let discardRequest = null;
 let discarded = false;
 let committedDraft = null;
 let saveSent = false;
+let saveRejected = false;
 
 const downloadRecord = value => {
   const text = JSON.stringify(value, null, 2) + "\n";
@@ -59,7 +60,7 @@ const predictedCanvasText = (value, site) => {
   const unsafeLink = new RegExp(String.raw`%2e|&(?:#(?:x[0-9a-f]+|[0-9]+)|[a-z][a-z0-9]+);|(?:^|/)\.\.?(?:/|$)`, "i");
   const teamsLink = new RegExp(String.raw`^https://teams\.microsoft\.com/l/chat/0/0\?users=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:,[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)*$`);
   const htmlTag = new RegExp(String.raw`(<(?:[^>"']|"[^"]*"|'[^']*')*>)`);
-  const href = new RegExp(String.raw`(\bhref\s*=\s*)(["'])(.*?)\2(?=\s|/?>|$)`, "gi");
+  const href = new RegExp(String.raw`([\x09\x0a\x0c\x0d\x20]href[\x09\x0a\x0c\x0d\x20]*=[\x09\x0a\x0c\x0d\x20]*)(["'])([A-Za-z0-9:/?#\[\]@!$&()*+,;=%._~-]+)\2(?=[\x09\x0a\x0c\x0d\x20]|/?>|$)`, "gi");
   const relative = input => {
     const host = typeof site === "string" ? site.match(siteHost) : null;
     const link = input.match(sameLink);
@@ -69,7 +70,7 @@ const predictedCanvasText = (value, site) => {
   const teamsUsers = input => teamsLink.test(input) ? input.replaceAll("@", "%40") : input;
   const html = value => value.split(htmlTag).map(part => {
     if (!part.startsWith("<")) return part.replaceAll("&#39;", "'");
-    return part.replace(/(<strong\b[^>]*?)\s+style=(['"])\s*(?:\2|(?=>))/gi, "$1")
+    return part.replace(/(<strong\b[^>]*?)[\x09\x0a\x0c\x0d\x20]+style=(['"])[\x09\x0a\x0c\x0d\x20]*(?:\2|(?=>))/gi, "$1")
       .replace(href, (match, attribute, quote, url) => {
         const rewritten = teamsUsers(relative(url));
         return rewritten === url ? match : `${attribute}${quote}${rewritten}${quote}`;
@@ -270,7 +271,9 @@ const titleAreaFields = item => {
       } catch (_error) {
         providerCode = "other";
       }
-      throw new Error(`SharePoint request failed: ${response.status}`);
+      const error = new Error(`SharePoint request failed: ${response.status}`);
+      error.status = response.status;
+      throw error;
     }
     return response;
   };
@@ -567,6 +570,16 @@ const titleAreaFields = item => {
     headers: postHeaders
   }, [423]);
   failureStep = "checkout";
+  const freshBeforeCheckout = await assertTarget(await readState());
+  if (freshBeforeCheckout.sitePage.PageLayoutType !== "Article") {
+    failureStep = "article";
+    throw new Error("SharePoint page is not Article; use a copy of a previous Article page.");
+  }
+  if (freshBeforeCheckout.sitePage.IsPageCheckedOutToCurrentUser !== false ||
+      freshBeforeCheckout.fileState.CheckOutType !== 2 ||
+      !ownership(freshBeforeCheckout, currentUser.Id)) {
+    throw new Error("SharePoint page is locked or checked out by another user.");
+  }
   await request(`${pageEndpoint}/checkoutpage`, {method: "POST", headers: postHeaders});
   checkoutEstablished = true;
 
@@ -583,24 +596,34 @@ const titleAreaFields = item => {
     throw new Error("SharePoint checkout was not established.");
   }
   failureStep = "save";
-  const freshBeforeSave = assertIdentity(await readState());
-  if (!ownership(freshBeforeSave, currentUser.Id) ||
-      freshBeforeSave.sitePage.IsPageCheckedOutToCurrentUser !== true ||
-      String(freshBeforeSave.sitePage.Version) !== checkoutVersion) {
-    discardRequest = null;
-    throw new Error("SharePoint lock, checkout owner or version changed; stop and re-pin.");
-  }
   const sitePagePayload = {
     Title: PAYLOAD.Title,
     CanvasContent1: PAYLOAD.CanvasContent1,
     LayoutWebpartsContent: "[]",
   };
-  const saveResponse = await request(`${pageEndpoint}/savepageasdraft`, {
-    method: "POST",
-    headers: postHeaders,
-    body: JSON.stringify(sitePagePayload),
-  });
+  const freshBeforeSave = assertIdentity(await readState());
+  if (!ownership(freshBeforeSave, currentUser.Id) ||
+      freshBeforeSave.sitePage.IsPageCheckedOutToCurrentUser !== true ||
+      freshBeforeSave.sitePage.PageLayoutType !== "Article" ||
+      String(freshBeforeSave.sitePage.Version) !== checkoutVersion) {
+    discardRequest = null;
+    throw new Error("SharePoint Article, lock, checkout owner or version changed; stop and re-pin.");
+  }
   saveSent = true;
+  let saveResponse;
+  try {
+    saveResponse = await request(`${pageEndpoint}/savepageasdraft`, {
+      method: "POST",
+      headers: postHeaders,
+      body: JSON.stringify(sitePagePayload),
+    });
+  } catch (error) {
+    if (error?.status >= 400 && error.status < 500) {
+      saveSent = false;
+      saveRejected = true;
+    }
+    throw error;
+  }
   let saveVersion = null;
   try {
     const saved = await saveResponse.clone().json();
@@ -710,6 +733,7 @@ const titleAreaFields = item => {
   const originalProviderCode = providerCode;
   if (
     !saveSent &&
+    !saveRejected &&
     checkoutEstablished &&
     discardRequest &&
     latestState?.sitePage?.IsPageCheckedOutToCurrentUser === true
