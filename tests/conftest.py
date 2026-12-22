@@ -23,6 +23,11 @@ from pathlib import Path
 
 import pytest
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _DOTENV_PATCH = pytest.MonkeyPatch()
@@ -42,6 +47,13 @@ _PRIVATE_SKIP_REASON_PATTERNS = (
 
 
 def _audit_dir_fd_path(dir_fd: int) -> Path | None:
+    if fcntl is not None and hasattr(fcntl, "F_GETPATH"):
+        try:
+            path = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
+            if path:
+                return Path(os.fsdecode(path)).resolve()
+        except (OSError, ValueError):
+            pass
     for prefix in ("/proc/self/fd", "/dev/fd"):
         try:
             return Path(os.readlink(f"{prefix}/{dir_fd}")).resolve()

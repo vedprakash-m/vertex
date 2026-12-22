@@ -720,6 +720,56 @@ def test_repo_write_guard_resolves_linux_dir_fd_paths(
                 conftest._audit_repo_write_guard(event, args)
 
 
+@pytest.mark.parametrize("protected", [False, True])
+def test_repo_write_guard_resolves_darwin_dir_fd_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protected: bool,
+) -> None:
+    from tests import conftest
+
+    parent = (conftest._REPO_ROOT_RESOLVED / "programs" if protected else tmp_path) / "nested"
+    calls: list[tuple[int, int, bytes]] = []
+
+    def getpath(fd: int, command: int, buffer: bytes) -> bytes:
+        calls.append((fd, command, buffer))
+        encoded = os.fsencode(parent)
+        assert len(encoded) < len(buffer)
+        return encoded + b"\0" * (len(buffer) - len(encoded))
+
+    def unavailable(path: str) -> str:
+        raise OSError("descriptor symlink unavailable")
+
+    monkeypatch.setattr(os, "readlink", unavailable)
+    monkeypatch.setattr(conftest, "fcntl", None, raising=False)
+    assert conftest._audit_dir_fd_path(13) is None
+    monkeypatch.setattr(conftest, "fcntl", SimpleNamespace(F_GETPATH=50, fcntl=getpath))
+    assert conftest._audit_dir_fd_path(13) == parent.resolve()
+    assert calls == [(13, 50, bytes(1024))]
+    if protected:
+        with pytest.raises(RuntimeError, match="protected repository state"):
+            conftest._audit_repo_write_guard("os.remove", ("fact_store_sor.yaml", 13))
+    else:
+        conftest._audit_repo_write_guard("os.remove", ("fact_store_sor.yaml", 13))
+
+
+def test_repo_write_guard_falls_back_when_darwin_dir_fd_lookup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import conftest
+
+    def unavailable(*_args: object) -> bytes:
+        raise OSError("descriptor lookup unavailable")
+
+    monkeypatch.setattr(conftest, "fcntl", SimpleNamespace(F_GETPATH=50, fcntl=unavailable), raising=False)
+    monkeypatch.setattr(os, "readlink", lambda path: str(tmp_path) if path == "/proc/self/fd/13" else unavailable())
+    assert conftest._audit_dir_fd_path(13) == tmp_path.resolve()
+    monkeypatch.setattr(conftest, "fcntl", SimpleNamespace(F_GETPATH=50, fcntl=lambda *_args: bytes(1024)))
+    assert conftest._audit_dir_fd_path(13) == tmp_path.resolve()
+    monkeypatch.setattr(os, "readlink", unavailable)
+    assert conftest._audit_dir_fd_path(13) is None
+    with pytest.raises(RuntimeError, match="protected repository state"):
+        conftest._audit_repo_write_guard("os.remove", ("fact_store_sor.yaml", 13))
+
+
 def test_collection_hooks_block_dotenv_before_a_consumer_import(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
