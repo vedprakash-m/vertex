@@ -234,6 +234,19 @@ def test_load_receipts_returns_empty_for_absent_and_empty_files(tmp_path: Path) 
     assert load_receipts(path) == ()
 
 
+def test_load_receipts_defaults_legacy_draft_committed_to_false(tmp_path: Path) -> None:
+    path = tmp_path / "receipts.jsonl"
+    legacy = {
+        "schema_version": "3.0", "record_type": "observation", "kind": "draft",
+        "intent_id": "intent-legacy", "observed_at": "2027-01-19T18:30:00Z",
+        "outcome": "failed", "version": "2.1", "pin_epoch": 1, "page": PAGE,
+    }
+    path.write_text(json.dumps(legacy) + "\n", encoding="utf-8")
+    assert load_receipts(path)[0].draft_committed is False
+    path.write_text(json.dumps({**legacy, "draft_committed": None}) + "\n", encoding="utf-8")
+    assert load_receipts(path)[0].draft_committed is None
+
+
 def test_load_receipts_skips_known_non_receipt_journal_rows(
     tmp_path: Path,
 ) -> None:

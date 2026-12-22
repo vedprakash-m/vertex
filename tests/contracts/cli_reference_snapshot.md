@@ -6151,6 +6151,7 @@ Create and revise magazine issue plans.
 | `new` |  |
 | `place` |  |
 | `drop` |  |
+| `content` |  |
 
 #### `vertex magazine plan new`
 
@@ -6195,6 +6196,19 @@ Create and revise magazine issue plans.
 | --issue INTEGER RANGE | integer range | Yes |  |  |
 | --item TEXT | text | Yes |  |  |
 | --reason TEXT | text | Yes |  |  |
+
+#### `vertex magazine plan content`
+
+**Usage:** `vertex magazine plan content [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --edition TEXT | text | Yes |  |  |
+| --issue INTEGER RANGE | integer range | Yes |  |  |
+| --file PATH | path | Yes |  |  |
 
 #### `vertex magazine intake`
 

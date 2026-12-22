@@ -421,7 +421,8 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
     intent = next(json.loads(line) for line in receipts.read_text(encoding="utf-8").splitlines()
                   if json.loads(line).get("record_type") == "intent")
     assert intent["field_hashes"] == old_hashes
-    assert payload["Description"] != "old description"
+    assert set(payload) == {"Title", "CanvasContent1", "LayoutWebpartsContent"}
+    assert payload["LayoutWebpartsContent"] == "[]"
     assert payload["CanvasContent1"] != "old body"
     monkeypatch.setattr(magazine_reads, "PROGRAMS_ROOT", program_root.parent)
     canvas = sha256(payload["CanvasContent1"].encode()).hexdigest()
@@ -445,21 +446,26 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
         "schema_version": "3.0", "record_type": "save_observation", "intent_id": intent["intent_id"],
         "pin_epoch": 1, "outcome": "saved", "observed_at": "2026-11-03T14:32:00Z",
         "checkout_version": "3.1", "version": "3.2", "checked_out": False,
+        "page_layout_type": "Article",
         "page": intent["target"],
         "render_digest": result["render_digest"], "payload_fingerprint": intent["payload_fingerprint"],
         "field_hashes": {
             "title": sha256(payload["Title"].encode()).hexdigest(),
-            "topic": sha256(payload["TopicHeader"].encode()).hexdigest(),
-            "banner": sha256(payload["BannerImageUrl"].encode()).hexdigest(),
-            "description": sha256((payload["Description"] if scenario != "description" else "wrong").encode()).hexdigest(),
+            "topic": sha256(b"").hexdigest(),
+            "banner": sha256(b"").hexdigest(),
+            "description": sha256(b"" if scenario != "description" else b"wrong").hexdigest(),
             "canvas": canvas,
-            "layout": old_hashes["layout"],
+            "layout": sha256(b"[]").hexdigest(),
         },
     }
+    if scenario == "description":
+        assert observation["field_hashes"]["description"] != sha256(b"").hexdigest()
     download = tmp_path / "save.json"
     download.write_text(json.dumps(observation), encoding="utf-8")
     if scenario == "tampered":
-        script_path.write_text(script.replace(payload["Description"], "tampered"), encoding="utf-8")
+        tampered = script.replace(f'"Title":{json.dumps(payload["Title"])}', '"Title":"tampered"')
+        assert tampered != script
+        script_path.write_text(tampered, encoding="utf-8")
     if scenario == "missing":
         script_path.unlink()
     if scenario in {"tampered", "missing"}:
@@ -475,7 +481,7 @@ def test_approval_bundle_without_revision_records_changed_description_and_body(
     )
     recorded = json.loads(receipts.read_text(encoding="utf-8").splitlines()[-1])
     assert recorded["kind"] == "draft"
-    assert recorded["outcome"] == ("mismatch" if scenario in {"canvas", "description"} else "match")
+    assert recorded["outcome"] == ("mismatch" if scenario == "canvas" else "match")
     assert recorded["field_hashes"] == observation["field_hashes"]
     assert json.loads(receipts.read_text(encoding="utf-8").splitlines()[0])["field_hashes"] == old_hashes
 
@@ -2034,14 +2040,8 @@ def test_adr_intent_and_script_are_bound_to_payload(
     }
     sharepoint_payload = {
         "Title": "Example",
-        "BannerImageUrl": "/banner.png",
-        "TopicHeader": "Weekly",
-        "CanvasContent1": '[{"controlType":4},{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
-        "LayoutWebpartsContent": (
-            '[{"webPartData":{"properties":{"title":"Example",'
-            '"topicHeader":"Weekly","showTopicHeader":true}}}]'
-        ),
-        "Description": "Description",
+        "CanvasContent1": '[{"controlType":4}]',
+        "LayoutWebpartsContent": "[]",
     }
 
     class SaveIntent:
@@ -2151,14 +2151,16 @@ def test_save_payload_fingerprint_validates_and_preserves_api_shape() -> None:
     ) == sha256(
         json.dumps(
             {
-                **api_payload, "TopicHeader": "", "Description": "",
-                "CanvasContent1": '[{"controlType":0,"htmlAttributes":["modifiedDescription"],"pageSettingsSlice":{"isDefaultDescription":false}}]',
+                "Title": "Example",
+                "CanvasContent1": "[]",
+                "LayoutWebpartsContent": "[]",
             },
             ensure_ascii=False,
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()
+    assert api_payload["LayoutWebpartsContent"] == "<div />"
     with pytest.raises(ValueError, match="canvas"):
         approval._save_payload_fingerprint(
             SimpleNamespace(payload_json=b'{"title":"Example"}')
@@ -2234,6 +2236,7 @@ def test_approval_helpers_validate_receipts_release_and_identity(
         observed_at=datetime(2026, 11, 3, 15, tzinfo=timezone.utc),
         pin_epoch=2,
         intent_id="intent-1",
+        draft_committed=False,
     )
     assert approval._expected_save_receipt((pin, failed_draft)) == pin
     mismatch = SimpleNamespace(
