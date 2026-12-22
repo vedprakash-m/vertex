@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-22
+
+| Feature | Change |
+|---|---|
+| SharePoint editorial newsletter lane | Align saving and readback with Article layout, title-banner GUID identity, exact provider rewrites and an empty layout; remove page banner/topic/custom description requirements and retain automatic description observation. Replace generic rendering with configured card fields and email-safe canvas checks, keeping evidence labels gated but unprinted. Issue send now prints the published URL and Share > Send as email, confirms To and Cc, records the human outcome and method, and creates no EML. Correction notices and old draft-based records keep their existing path. No live qualification or external write is claimed. |
+
+Modified files: `src/commands/magazine_lifecycle.py`, `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`; other lane-owned implementation files are under `src/core/magazine/` and `src/commands/magazine*.py`. Tests: `tests/unit/test_life_p1_lifecycle_records.py` and the lane-owned magazine renderer, canvas, read/write, gate and intent suites.
+
 ## 2026-12-12
 
 | v35 refix newsletter canonical contracts | Ratify and implement one release command, bounded agent reads, confirmed SharePoint identity, excerpt-bound Owner reply approval, one derived lifecycle, explicit save reconciliation and no legacy-record migration in the canonical specs and ADR-0026. Removed-command behavior, command reachability, read summaries, approvals, lifecycle derivation and recovery are covered by integration contracts. No D1, D2, D3, D4, D5, D6 or Q live item has passed; those items remain `TODO-VERIFY`, and no live SharePoint, intake, publish, distribution-list or send qualification is claimed. |

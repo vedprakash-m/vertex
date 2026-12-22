@@ -106,6 +106,11 @@ def _observation(kind: str, **changes: object) -> dict[str, object]:
         "reasons": [],
         "observed_at": "2026-12-12T10:00:00Z",
     }
+    if kind == "publish":
+        row.update(
+            page_layout_type="Article",
+            page={"page_url": "https://acme.invalid/published"},
+        )
     row.update(changes)
     return row
 
@@ -2413,7 +2418,7 @@ def test_send_handler_resolves_pending_attempt_before_fresh_checks(
     ][-1]["status"] == "sent"
 
 
-def test_send_attempt_persists_relative_draft_path(
+def test_send_attempt_persists_sharepoint_method_without_draft_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2443,7 +2448,7 @@ def test_send_attempt_persists_relative_draft_path(
         "typer",
         SimpleNamespace(echo=lambda _text: None),
     )
-    answers = iter(("1", "yes", "yes", "sent"))
+    answers = iter(("1", "yes", "none", "yes", "sent"))
 
     magazine_lifecycle.send_command(
         "acme",
@@ -2461,7 +2466,11 @@ def test_send_attempt_persists_relative_draft_path(
         if row.get("record_type") == "send_attempt"
         and row.get("status") == "pending"
     ]
-    assert pending[-1]["draft_path"] == "send/issue_001.eml"
+    assert pending[-1]["method"] == "sharepoint_send_as_email"
+    assert pending[-1]["cc"] == ""
+    assert "draft_path" not in pending[-1]
+    assert "draft_sha256" not in pending[-1]
+    assert not (issue_root / "send").exists()
 
 
 @pytest.mark.parametrize(
@@ -2740,6 +2749,245 @@ def test_ved_send_action_card_uses_release_audience() -> None:
     assert "Confirm To is readers@example.test" in card
 
 
+def test_issue_send_card_names_published_url_sharepoint_action_and_cc() -> None:
+    records = SimpleNamespace(
+        reads=({"page": {"page_url": "https://acme.invalid/old"}},),
+        releases=(_release(binding={"pin_epoch": 1, "audience_id": "readers"}),),
+    )
+    config = SimpleNamespace(
+        sharepoint=SimpleNamespace(site="https://acme.invalid"),
+        audiences=(
+            SimpleNamespace(id="readers", distribution_list="readers@example.test"),
+        ),
+    )
+    action = {
+        "actor": "ved", "kind": "command", "argv": ["vertex", "magazine", "send"],
+    }
+    card = magazine_lifecycle._ved_action_card(action, records, config)
+    assert card is not None
+    assert "https://acme.invalid/old" in card
+    assert "Share > Send as email" in card
+    assert "Cc" in card
+    assert "draft EML" not in card
+    publish = magazine_lifecycle._ved_action_card(
+        {"actor": "ved", "handoff": {"type": "ui_action"}}, records, config,
+    )
+    assert publish is not None
+    assert "do not save the page in the SharePoint editor" in publish
+
+
+def test_published_page_url_uses_matching_read_or_config_and_refuses_missing() -> None:
+    config = SimpleNamespace(
+        sharepoint=SimpleNamespace(site="https://acme.invalid/sites/wins/"),
+        page=SimpleNamespace(file_name="issue-{issue:03d}.aspx"),
+    )
+    records = SimpleNamespace(
+        issue=1,
+        reads=(
+            {"read_id": "other", "page": {"url": "https://acme.invalid/other"}},
+            {"read_id": "publish", "page": {"url": "https://acme.invalid/read"}},
+        ),
+    )
+    assert magazine_lifecycle._published_page_url(
+        {"read_id": "publish"}, records, config,
+    ) == "https://acme.invalid/read"
+    assert magazine_lifecycle._published_page_url(
+        {"page_url": "https://acme.invalid/direct"}, records, config,
+    ) == "https://acme.invalid/direct"
+    assert magazine_lifecycle._published_page_url(
+        {"read_id": "unknown"}, records, config,
+    ) == "https://acme.invalid/sites/wins/SitePages/issue-001.aspx"
+    assert magazine_lifecycle._published_page_url(
+        {"page": {"site": "https://acme.invalid/sites/wins/", "file_name": "page.aspx"}},
+        records, config,
+    ) == "https://acme.invalid/sites/wins/SitePages/page.aspx"
+    with pytest.raises(ValueError, match="published page URL is missing"):
+        magazine_lifecycle._published_page_url(
+            {"read_id": "unknown"}, SimpleNamespace(issue=1), SimpleNamespace(),
+        )
+
+
+def test_status_send_card_prefers_published_receipt_url() -> None:
+    records = SimpleNamespace(
+        receipts=(
+            {"kind": "pin", "page": {"url": "https://acme.invalid/pin"}},
+            {"kind": "publish", "page": {"url": "https://acme.invalid/published"}},
+        ),
+        reads=({"page": {"url": "https://acme.invalid/read"}},),
+    )
+    assert magazine_lifecycle._latest_page_url(
+        records, "https://acme.invalid/fallback",
+    ) == "https://acme.invalid/published"
+    assert magazine_lifecycle._latest_page_url(
+        SimpleNamespace(receipts=({"kind": "publish", "page_url": "https://acme.invalid/direct"},)),
+        "https://acme.invalid/fallback",
+    ) == "https://acme.invalid/direct"
+    assert magazine_lifecycle._latest_page_url(
+        SimpleNamespace(receipts=(None,)),
+        "https://acme.invalid/fallback",
+    ) == "https://acme.invalid/fallback"
+
+
+def test_publish_card_warning_is_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    warning = "do not save the page in the SharePoint editor"
+    original = magazine_lifecycle.publish_card(page_url="https://acme.invalid/page")
+    monkeypatch.setattr(
+        magazine_lifecycle, "publish_card",
+        lambda **_kwargs: replace(original, steps=(*original.steps, warning)),
+    )
+    card = magazine_lifecycle._publish_action_card("https://acme.invalid/page")
+    assert card.steps[-1] == warning
+    assert warning not in card.expect
+
+
+@pytest.mark.parametrize("layout", (None, "Home", "article"))
+def test_issue_send_requires_exact_article_publish_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str | None,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    observation = _observation(
+        "publish", read_id="read-publish", observed_at="2026-12-12T11:00:00Z",
+    )
+    if layout is None:
+        observation.pop("page_layout_type")
+    else:
+        observation["page_layout_type"] = layout
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [_observation("pin"), _observation("check"), observation],
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", distribution_list="readers@example.test"),
+        )),
+    )
+    with pytest.raises(ValueError, match="publish.*page_layout_type.*Article"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=lambda _question: pytest.fail("send prompted before Article gate"),
+            now=lambda: NOW,
+        )
+    assert not (issue_root / "send").exists()
+
+
+def test_issue_send_records_sharepoint_method_and_cc_without_eml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root)
+    _write_jsonl(
+        issue_root / "receipts.jsonl",
+        [
+            _observation("pin"), _observation("check"),
+            _observation(
+                "publish", read_id="read-publish", page_layout_type="Article",
+                page={"page_url": "https://acme.invalid/published"},
+                observed_at="2026-12-12T11:00:00Z",
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "load_edition",
+        lambda *_args: SimpleNamespace(audiences=(
+            SimpleNamespace(id="readers", description="Readers",
+                            distribution_list="readers@example.test"),
+        )),
+    )
+    monkeypatch.setattr(
+        magazine_lifecycle, "write_send_draft",
+        lambda *_args, **_kwargs: pytest.fail("issue send must not create an EML"),
+    )
+    answers = iter(("1", "yes", "copy@example.test", "yes", "sent"))
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=lambda _question: next(answers), now=lambda: NOW,
+    )
+    assert result["method"] == "sharepoint_send_as_email"
+    assert result["cc"] == "copy@example.test"
+    assert "draft_path" not in result
+    assert "draft_sha256" not in result
+    assert not (issue_root / "send").exists()
+    rows = [
+        row for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ]
+    assert [row["status"] for row in rows] == ["pending", "sent"]
+    assert all(row["method"] == "sharepoint_send_as_email" for row in rows)
+    assert all(row["cc"] == "copy@example.test" for row in rows)
+    card = capsys.readouterr().out
+    assert "https://acme.invalid/published" in card
+    assert "Share > Send as email" in card
+    assert "do not save the page in the SharePoint editor" in card
+
+
+def test_interrupted_sharepoint_send_resolves_without_eml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_jsonl(issue_root / "receipts.jsonl", [
+        _observation("publish", read_id="read-publish"),
+        _pending_attempt(method="sharepoint_send_as_email", cc="copy@example.test"),
+    ])
+    monkeypatch.setattr(
+        magazine_lifecycle, "verify_send_draft",
+        lambda *_args, **_kwargs: pytest.fail("SharePoint attempt has no EML"),
+    )
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=lambda _question: "sent", now=lambda: NOW,
+    )
+    assert result["method"] == "sharepoint_send_as_email"
+    assert result["cc"] == "copy@example.test"
+    assert result["status"] == "sent"
+    assert not (issue_root / "send").exists()
+
+
+@pytest.mark.parametrize("publish", (None, "Home"))
+def test_interrupted_sharepoint_send_refuses_missing_or_non_article_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, publish: str | None,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    rows = [_pending_attempt(method="sharepoint_send_as_email", cc="")]
+    if publish is not None:
+        rows.insert(0, _observation(
+            "publish", read_id="read-publish", page_layout_type=publish,
+        ))
+    _write_jsonl(issue_root / "receipts.jsonl", rows)
+    with pytest.raises(ValueError, match="SEND NOT READY:.*publish"):
+        magazine_lifecycle.send_command(
+            "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+            prompt=lambda _question: "sent", now=lambda: NOW,
+        )
+    assert [
+        row["status"] for row in load_issue(programs_root / "acme", "wins", 1).receipts
+        if row.get("record_type") == "send_attempt"
+    ] == ["pending"]
+
+
+def test_pending_correction_notice_keeps_draft_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_jsonl(issue_root / "receipts.jsonl", [_pending_attempt(
+        kind="correction_notice", draft_path="send/issue_001.eml", draft_sha256=SHA,
+    )])
+    monkeypatch.setattr(magazine_lifecycle, "verify_send_draft", lambda _draft: None)
+    result = magazine_lifecycle.send_command(
+        "acme", "wins", 1, programs_root=programs_root, is_tty=lambda: True,
+        prompt=lambda _question: "sent", now=lambda: NOW,
+    )
+    assert result["kind"] == "correction_notice"
+    assert result["draft_path"] == "send/issue_001.eml"
+    assert "method" not in result
+
+
 def test_send_handler_refuses_unbound_pending_attempt_as_sent_without_eml(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2922,7 +3170,7 @@ def test_interrupted_send_is_resolved_on_restart(
         "typer",
         SimpleNamespace(echo=lambda _text: None),
     )
-    answers = iter(("1", "yes", "yes"))
+    answers = iter(("1", "yes", "none", "yes"))
 
     def interrupted(_question: str) -> str:
         try:
@@ -2957,14 +3205,9 @@ def test_interrupted_send_is_resolved_on_restart(
         for row in load_issue(programs_root / "acme", "wins", 1).receipts
         if row.get("record_type") == "send_attempt"
     ] == ["pending", "sent"]
-    draft_path = issue_root / "send" / "issue_001.eml"
-    message = BytesParser(policy=policy.default).parsebytes(
-        draft_path.read_bytes()
-    )
-    assert str(message["To"]) == "readers@example.test"
-    assert message["Cc"] is None
-    assert message["Bcc"] is None
-    assert message["X-Unsent"] == "1"
+    assert result["distribution"] == "readers@example.test"
+    assert result["cc"] == ""
+    assert not (issue_root / "send").exists()
 
 
 @pytest.mark.parametrize("damage", ("missing", "corrupt"))
@@ -3040,7 +3283,7 @@ def test_interrupted_failed_send_closes_after_eml_damage(
 
 
 @pytest.mark.parametrize("damage", ("missing", "corrupt"))
-def test_fresh_failed_send_closes_after_eml_damage(
+def test_fresh_failed_send_closes_without_relying_on_eml(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     damage: str,
@@ -3066,14 +3309,15 @@ def test_fresh_failed_send_closes_after_eml_damage(
         ),
     )
     monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_args: config)
-    answers = iter(("1", "yes", "yes"))
+    answers = iter(("1", "yes", "none", "yes"))
     draft_path = issue_root / "send" / "issue_001.eml"
 
     def fresh_prompt(question: str) -> str:
         if question.startswith("Send outcome:"):
             if damage == "missing":
-                draft_path.unlink()
+                assert not draft_path.exists()
             else:
+                draft_path.parent.mkdir()
                 draft_path.write_bytes(b"damaged eml")
             return "failed"
         return next(answers)
@@ -3247,7 +3491,7 @@ def test_send_handler_blocks_append_when_lease_renewal_is_stale(
         original_release(handle, **kwargs)
 
     monkeypatch.setattr(magazine_lifecycle, "release_lease", release)
-    answers = iter(("1", "yes", "yes"))
+    answers = iter(("1", "yes", "none", "yes"))
 
     with pytest.raises(LeaseFencingTokenStale):
         magazine_lifecycle.send_command(
@@ -3266,7 +3510,7 @@ def test_send_handler_blocks_append_when_lease_renewal_is_stale(
         if row.get("record_type") == "send_attempt"
     ]
     assert send_rows == []
-    assert (issue_root / "send" / "issue_001.eml").is_file()
+    assert not (issue_root / "send").exists()
     assert events == ["started", "renewed", "stopped", "released"]
 
 
