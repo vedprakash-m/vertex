@@ -40,7 +40,7 @@ def validate_type_class(value: str) -> str:
 
 def validate_stat_capacity(section: object, count: int) -> None:
     primitive = getattr(section, "primitive", None)
-    capacity = {"featured_single": 2, "grid_2": 1}.get(primitive)
+    capacity = {"featured_single": 2, "grid_2": 1}.get(primitive) if isinstance(primitive, str) else None
     if capacity is not None and count > capacity:
         raise ValueError(f"stat_pair exceeds {primitive} capacity {capacity}.")
 

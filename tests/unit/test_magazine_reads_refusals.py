@@ -726,12 +726,8 @@ def test_non_pin_plans_require_and_reuse_latest_pin(tmp_path: Path) -> None:
                 }
             ) + "\n"
         )
-    publish = resolve_read_plan(
-        replace(request, purpose="publish"),
-        programs_root=programs,
-        now=NOW,
-    )
-    assert publish.target["expected_version"] == "8.0"
+    with pytest.raises(ValueError, match="confirmed release"):
+        resolve_read_plan(replace(request, purpose="publish"), programs_root=programs, now=NOW)
 
 
 def test_write_program_refuses_escape_and_missing_template_markers(
@@ -828,9 +824,10 @@ def test_summary_refuses_invalid_page_fields(field: str, value: object) -> None:
 
 
 @pytest.mark.parametrize("hand_published", (False, True))
+@pytest.mark.parametrize("out_of_order", (False, True))
 def test_release_check_and_publish_commands_bind_exact_draft(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-    hand_published: bool,
+    hand_published: bool, out_of_order: bool,
 ) -> None:
     programs = _programs(tmp_path)
     monkeypatch.setattr(magazine_reads, "_active_programs_root", lambda: programs)
@@ -863,7 +860,8 @@ def test_release_check_and_publish_commands_bind_exact_draft(
                                   ("7.2", "2026-12-12T22:00:00Z"))
     ]
     receipts = issue / "receipts.jsonl"
-    receipts.write_text("".join(json.dumps(row) + "\n" for row in [pin, *drafts]), encoding="utf-8")
+    ordered = list(reversed(drafts)) if out_of_order else drafts
+    receipts.write_text("".join(json.dumps(row) + "\n" for row in [pin, *ordered]), encoding="utf-8")
     archive = programs / "acme/magazine/archive/acme_wins/issue_001/arev_1"
     archive.mkdir(parents=True)
     preview = b"<html>release</html>"
@@ -903,6 +901,8 @@ def test_release_check_and_publish_commands_bind_exact_draft(
         assert "draft changed after approval; a new release approval is required" in recorded["reasons"]
         if purpose == "publish":
             assert recorded["draft_observation_id"] == "draft-7.1"
+            assert recorded["release_revision"] == 1
+            assert recorded["draft_version"] == "7.1"
             assert recorded["render_digest"] == "a" * 64
             assert recorded["archive_digest"] == manifest["archive_digest"]
 
@@ -938,6 +938,17 @@ def test_release_check_and_publish_commands_bind_exact_draft(
         assert recorded["result"] == "match"
         if purpose == "publish":
             assert recorded["draft_observation_id"] == "draft-7.2"
+
+    with receipts.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({**pin, "read_id": "pin-2", "pin_epoch": 2}) + "\n")
+    with pytest.raises(ValueError, match="re-pinned"):
+        magazine_reads.read_command("acme", "acme_wins", 1, "check", None, None)
+    (corrected / "tombstone.json").write_text(json.dumps({
+        "schema_version": "3.0", "state": "withdrawn", "withdrawn_at": "2026-12-12T22:01:00Z",
+        "recorded": {}, "reason": "Withdrawn", "removed_archive_digest": manifest["archive_digest"],
+    }), encoding="utf-8")
+    with pytest.raises(ValueError, match="withdrawn"):
+        magazine_reads.read_command("acme", "acme_wins", 1, "publish", None, None)
 
 
 def test_summary_refuses_future_observation() -> None:

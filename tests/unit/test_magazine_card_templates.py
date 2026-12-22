@@ -8,7 +8,7 @@ import pytest
 
 from src.core.magazine import card_templates as cards
 from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig, TileConfig
-from src.core.magazine.renderer import render_issue
+from src.core.magazine.renderer import render_issue, validate_plan_content
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
 ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine" / "acme"
@@ -18,6 +18,15 @@ def _artifacts():
     edition = load_edition(ROOT, "acme_wins")
     plan = load_plan(ROOT, "acme_wins", 1)
     return render_issue(resolve_issue(ROOT, edition, plan), (), "1.0.0")
+
+
+def test_optional_closing_and_titleless_update_are_safe() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    issue = resolve_issue(ROOT, edition, plan)
+    assert getattr(plan, "closing", None) is None
+    assert any(not hasattr(row.item, "title") for row in issue.items)
+    validate_plan_content(issue)
 
 
 def test_banner_full_property_set_and_default_settings() -> None:

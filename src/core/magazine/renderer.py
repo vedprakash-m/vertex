@@ -248,27 +248,29 @@ def _validate_links(issue: ResolvedIssue) -> None:
 def validate_plan_content(issue: ResolvedIssue) -> None:
     sections = {section.id: section for section in issue.edition.sections}
     headings: list[str] = []
-    for section in issue.edition.sections:
-        if getattr(section, "anchor", None) is not None and section.anchor != cards.anchor_slug(section.title):
-            raise ValueError(f"{section.id}: section.anchor must equal the generated heading slug.")
-        if getattr(section, "show_heading", None) is True or (
-            getattr(section, "show_heading", None) is None and section.primitive != "featured_single"
+    for edition_section in issue.edition.sections:
+        if getattr(edition_section, "anchor", None) is not None and edition_section.anchor != cards.anchor_slug(edition_section.title):
+            raise ValueError(f"{edition_section.id}: section.anchor must equal the generated heading slug.")
+        if getattr(edition_section, "show_heading", None) is True or (
+            getattr(edition_section, "show_heading", None) is None and edition_section.primitive != "featured_single"
         ):
-            placed = any(item.placement.section_id == section.id for item in issue.items)
-            static = any(line.section == section.id for line in issue.edition.static_lines)
-            if placed or static or section.primitive == "about":
-                headings.append(section.title)
+            placed = any(item.placement.section_id == edition_section.id for item in issue.items)
+            static = any(line.section == edition_section.id for line in issue.edition.static_lines)
+            if placed or static or edition_section.primitive == "about":
+                headings.append(edition_section.title)
     for item in issue.items:
         section = sections.get(item.placement.section_id)
         if section:
             cards.validate_stat_pair(item.item, section)
             validate_stat_capacity(section, len(getattr(item.item, "stat_pair", ()) or getattr(item.item, "headline", ())))
-        if section and section.primitive in {"featured_single", "grid_2", "steps"} and getattr(item.item, "title", None):
-            headings.append(item.item.title)
+        title = getattr(item.item, "title", None)
+        if section and section.primitive in {"featured_single", "grid_2", "steps"} and isinstance(title, str) and title:
+            headings.append(title)
     if getattr(issue.plan, "tiles", ()):
         headings.append(getattr(issue.edition, "ui_labels", {}).get("at_a_glance", "At a glance"))
-    if getattr(issue.plan, "closing", None):
-        headings.append(issue.plan.closing.title)
+    closing = getattr(issue.plan, "closing", None)
+    if closing is not None:
+        headings.append(closing.title)
     slugs = [cards.anchor_slug(title) for title in headings if not re.search(r"[^A-Za-z0-9 ,:-]", title)]
     if len(slugs) != len(set(slugs)):
         raise ValueError("Newsletter has duplicate heading anchor slugs.")
@@ -278,12 +280,13 @@ def validate_plan_content(issue: ResolvedIssue) -> None:
             raise ValueError(f"Newsletter tile target is not rendered or placed: {tile.item_id!r}.")
         if not any(fact.id == tile.fact_id for fact in getattr(target.item, "facts", ())):
             raise ValueError(f"Newsletter tile references unknown item or fact: {tile.item_id}.{tile.fact_id}.")
-        section = sections[target.placement.section_id]
+        target_section = sections[target.placement.section_id]
         if tile.anchor_to == "item":
-            if section.primitive not in {"featured_single", "grid_2", "steps"} or not getattr(target.item, "title", None):
+            title = getattr(target.item, "title", None)
+            if target_section.primitive not in {"featured_single", "grid_2", "steps"} or not isinstance(title, str) or not title:
                 raise ValueError("Newsletter tile target has no rendered item heading; use section.")
-            cards.anchor_slug(target.item.title)
-        elif section.title not in headings:
+            cards.anchor_slug(title)
+        elif target_section.title not in headings:
             raise ValueError("Newsletter tile target section heading is not rendered.")
 
 

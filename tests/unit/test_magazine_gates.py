@@ -22,6 +22,15 @@ UTC = timezone.utc
 FIXTURE_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "magazine"
 
 
+def test_email_parser_handles_valueless_href_and_nested_cell_attributes() -> None:
+    parser = gates._EmailHTML()
+    parser.feed('<table style="border-style:none"><tr><td style="border-style:none"><a href>Label</a>'
+                '<table style="border-style:none"><tr><td style="border-style:none">Nested</td></tr></table>'
+                '</td></tr></table>')
+    assert parser.urls == []
+    assert "Label Nested" in parser.visible
+
+
 def _fact(**overrides: object) -> SimpleNamespace:
     values: dict[str, object] = {
         "id": "fact-time",

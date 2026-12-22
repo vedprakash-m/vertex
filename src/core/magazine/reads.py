@@ -23,9 +23,10 @@ from src.core.magazine.paths import (
 from src.core.magazine.records import (
     append_issue_record,
     append_save_observation,
+    active_release,
     load_issue,
     load_issue_records,
-    release_draft,
+    ReleaseState,
 )
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -258,16 +259,17 @@ def resolve_read_plan(
                     ),
                 )
             if request.purpose in {"check", "publish"}:
-                release, draft, _ = release_draft(loaded.releases, loaded.receipts)
-                binding = release.get("binding") if release is not None else None
-                draft_version = (
-                    str(binding["page_version"])
-                    if isinstance(binding, Mapping) and isinstance(binding.get("page_version"), str)
-                    else draft.get("version") if draft is not None else _latest_draft_version(loaded.receipts)
-                )
-                if release is not None and isinstance(binding, Mapping) and binding.get("draft_observation_id"):
-                    target["draft_observation_id"] = binding["draft_observation_id"]
-                if draft_version is not None:
+                state = active_release(loaded)
+                if state.release is None and request.purpose == "publish":
+                    raise ValueError("Publish read requires a confirmed release.")
+                if state.release is not None and state.refusal == "release was withdrawn":
+                    raise ValueError("Read not ready: release was withdrawn")
+                if state.pin_epoch is not None and pin_epoch != state.pin_epoch:
+                    raise ValueError("Read not ready: page was re-pinned after release approval")
+                draft_version = state.draft_version or _latest_draft_version(loaded.receipts)
+                if state.draft_observation_id is not None:
+                    target["draft_observation_id"] = state.draft_observation_id
+                if isinstance(draft_version, str):
                     target["expected_version"] = (
                         _next_major_version(draft_version)
                         if request.purpose == "publish"
@@ -634,7 +636,7 @@ def _page_read_record(
     summary: ReadSummary,
     base: Mapping[str, object],
     receipts: tuple[Mapping[str, object], ...],
-    release: Mapping[str, object] | None = None,
+    state: ReleaseState | None = None,
 ) -> dict[str, object]:
     page = summary.fields.get("page")
     hashes = summary.fields.get("hashes")
@@ -671,20 +673,22 @@ def _page_read_record(
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
             reasons.append("expected page version is not current")
-        binding = release.get("binding") if release is not None else None
-        exact = None
-        newer = False
-        if isinstance(binding, Mapping) and binding.get("draft_observation_id"):
-            _, exact, newer = release_draft((release,), receipts)
-            if plan.target.get("draft_observation_id") != binding["draft_observation_id"]:
+        exact = state.draft if state is not None else None
+        if state is not None and state.draft_observation_id is not None:
+            record.update(state.fields())
+            if plan.target.get("draft_observation_id") != state.draft_observation_id:
                 record["result"] = "mismatch"
                 reasons = cast(list[object], record["reasons"])
                 reasons.append("release draft changed since the read plan")
+            if summary.pin_epoch != state.pin_epoch:
+                record["result"] = "mismatch"
+                reasons = cast(list[object], record["reasons"])
+                reasons.append("page was re-pinned after release approval")
         reference = (
-            dict(exact["field_hashes"])
+            dict(field_hashes)
             if exact is not None and exact.get("outcome", exact.get("result")) == "match"
-            and isinstance(exact.get("field_hashes"), Mapping)
-            else None if isinstance(binding, Mapping) and binding.get("draft_observation_id")
+            and isinstance(field_hashes := exact.get("field_hashes"), Mapping)
+            else None if state is not None and state.draft_observation_id is not None
             else _latest_reference_hashes(receipts)
         )
         if reference is None:
@@ -695,10 +699,14 @@ def _page_read_record(
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
             reasons.append("field hashes changed")
-        if newer:
+        if state is not None and state.refusal is not None and not (
+            summary.purpose == "check" and state.refusal == "no approved release"
+        ):
             record["result"] = "mismatch"
             reasons = cast(list[object], record["reasons"])
-            reasons.append("draft changed after approval; a new release approval is required")
+            reasons.append(state.refusal)
+            if summary.purpose == "publish" and state.refusal == "release was withdrawn":
+                raise ValueError("Publish read requires an active release.")
     if summary.purpose == "publish":
         version = summary.fields.get("version")
         if not _is_published_major_version(version):
@@ -748,12 +756,10 @@ def _load_issue_receipts(
     return load_issue_records(receipts_path, issue=issue, kind="receipt")
 
 
-def _active_release(edition_root: Path, plan: ReadPlan, issue: int) -> Mapping[str, object] | None:
+def _active_release(edition_root: Path, plan: ReadPlan, issue: int) -> ReleaseState | None:
     if edition_root.name != plan.edition_id or edition_root.parent.name != "editions":
         return None
-    releases = load_issue(edition_root.parents[2], plan.edition_id, issue).releases
-    release = release_draft(releases, ())[0]
-    return release if release is not None and release.get("state") != "withdrawn" else None
+    return active_release(load_issue(edition_root.parents[2], plan.edition_id, issue))
 
 
 def _metric_records(summary: ReadSummary) -> tuple[dict[str, object], ...]:
@@ -1218,6 +1224,8 @@ def record_read_summary(
         render_digest = publish_binding.get("render_digest")
         archive_digest = publish_binding.get("archive_digest")
         draft_observation_id = publish_binding.get("draft_observation_id")
+        release_revision = publish_binding.get("release_revision")
+        release_epoch = publish_binding.get("pin_epoch")
         if not all(
             isinstance(value, str)
             and re.fullmatch(r"[0-9a-f]{64}", value) is not None
@@ -1253,7 +1261,11 @@ def record_read_summary(
             render_digest=render_digest,
             archive_digest=archive_digest,
             draft_observation_id=draft_observation_id,
+            release_revision=release_revision,
+            draft_version=draft_version,
         )
+        if isinstance(release_epoch, int) and summary.pin_epoch != release_epoch:
+            raise ValueError("Publish read pin epoch differs from the release")
     if summary.purpose == "metrics":
         receipts = _load_issue_receipts(edition_root, plan, issue)
         _require_verified_publish(receipts, plan, summary)

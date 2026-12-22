@@ -61,6 +61,22 @@ def test_packet_includes_contact_and_status_note() -> None:
     assert "Contact: Contact" in plain and "https://acme.invalid/contact" in plain and "Status note" in plain
 
 
+def test_packet_handles_optional_story_status_and_titleless_items() -> None:
+    from src.core.magazine.packets import _render_owner_packet
+    root = FIXTURE_ROOT / "acme"
+    edition = load_edition(root, "acme_wins")
+    plan = load_plan(root, "acme_wins", 1)
+    resolved = resolve_issue(root, edition, plan)
+    rows = []
+    for item in resolved.items:
+        if hasattr(item.item, "status"):
+            item = replace(item, item=replace(item.item, status=None, status_line=None))
+        rows.append(replace(_packet(item_id=item.item.id), resolved_item=item))
+    plain, _ = _render_owner_packet(tuple(rows), resolved_by_item={row.resolved_item.item.id: row.resolved_item for row in rows},
+                                    intro=None, instructions=None, closing=None, evidence_labels={})
+    assert "Status: " not in plain
+
+
 def _packet(
     *,
     packet_id: str = "packet-1",

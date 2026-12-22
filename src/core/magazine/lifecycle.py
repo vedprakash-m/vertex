@@ -8,7 +8,7 @@ from typing import Any
 
 from src.core.magazine.intent_state import open_save_intents
 from src.core.magazine.models import EditionConfig
-from src.core.magazine.records import EditionRecords, IssueRecords, release_draft
+from src.core.magazine.records import EditionRecords, IssueRecords, active_release, receipt_matches_release
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +110,7 @@ def evaluate(
     pending_attempt = _pending_send_attempt(records.receipts)
     newest_release = _latest_release(records.releases)
     latest_release = _latest_release(records.releases, epoch=epoch)
+    state = active_release(records)
     withdrawn = bool(
         newest_release is not None and newest_release.get("state") == "withdrawn"
     )
@@ -150,14 +151,16 @@ def evaluate(
         lambda row: row.get("record_type") == "observation"
         and row.get("kind") == "check"
         and _positive_epoch(row.get("pin_epoch")) == epoch
-        and row.get("result") == "match",
+        and row.get("result") == "match"
+        and (state.draft_observation_id is None or receipt_matches_release(row, state)),
     )
     publish = _latest(
         records.receipts,
         lambda row: row.get("record_type") == "observation"
         and row.get("kind") == "publish"
         and _positive_epoch(row.get("pin_epoch")) == epoch
-        and row.get("result") == "match",
+        and row.get("result") == "match"
+        and (state.draft_observation_id is None or receipt_matches_release(row, state)),
     )
     sent = _latest(
         records.receipts,
@@ -178,7 +181,7 @@ def evaluate(
     elif verified_draft:
         release = "draft_verified"
     if latest_release is not None:
-        _, _, newer_draft = release_draft(records.releases, records.receipts, epoch=epoch)
+        newer_draft = state.refusal == "draft changed after approval; a new release approval is required"
         if not newer_draft:
             release = "released"
             if check is not None:
@@ -204,8 +207,10 @@ def evaluate(
         release = "measured" if page == "pinned" and current_metrics else "none"
 
     blockers: list[str] = []
-    if latest_release is not None and release_draft(records.releases, records.receipts, epoch=epoch)[2]:
-        blockers.append("draft changed after approval; a new release approval is required")
+    if state.refusal is not None and state.release is not None and state.refusal != "release was withdrawn" and not (
+        state.refusal == "release binding is incomplete" and state.draft_observation_id is None
+    ):
+        blockers.append(state.refusal)
     if pending_attempt is not None:
         blockers.append("SEND NOT READY: resolve the pending send attempt")
     if open_intents:

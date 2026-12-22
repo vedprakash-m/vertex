@@ -650,8 +650,9 @@ class _EmailHTML(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         css = self._style(values.get("style"))
-        if tag == "a" and values.get("href"):
-            self.urls.append(values["href"])
+        href = values.get("href")
+        if tag == "a" and isinstance(href, str) and href:
+            self.urls.append(href)
         if tag in {"script", "style"}:
             self.hidden += 1
         if tag in {"p", "h1", "h2", "h3", "h4", "div", "br", "td", "li"}:
@@ -659,8 +660,8 @@ class _EmailHTML(HTMLParser):
         if tag == "table" and css.get("border-style") != "none":
             self.diagnostics.append("table-border: each table must declare border-style:none.")
         if tag == "table" and self.cells:
-            attrs, content, _ = self.cells[-1]
-            self.cells[-1] = (attrs, content, True)
+            cell_attrs, content, _ = self.cells[-1]
+            self.cells[-1] = (cell_attrs, content, True)
         if tag == "td":
             if css.get("border-style") != "none" and not all(css.get(f"border-{side}-style") == "none" for side in ("top", "right", "bottom", "left")):
                 self.diagnostics.append("cell-border: each td must declare border-style:none.")

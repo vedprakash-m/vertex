@@ -29,11 +29,13 @@ from src.core.magazine.intake import (
 from src.core.magazine.lifecycle import evaluate, evaluate_edition
 from src.core.magazine.records import (
     EditionRecords,
+    active_release,
     append_send_attempt,
     close_save_intent,
     load_edition,
     load_issue,
     resolve_send_attempt,
+    receipt_matches_release,
     write_release_tombstone,
 )
 from src.core.magazine.records import (
@@ -2390,26 +2392,35 @@ def _write_release(
     return archive
 
 
-@pytest.mark.parametrize("mismatch", ("none", "draft", "render", "archive"))
+@pytest.mark.parametrize("mismatch", ("none", "draft", "render", "archive", "revision", "version", "epoch"))
 def test_send_command_requires_publish_bound_to_active_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mismatch: str,
 ) -> None:
     _handler_config(monkeypatch)
     programs_root, issue_root = _handler_root(tmp_path)
     archive = _write_release(issue_root, binding={
-        "draft_observation_id": "draft-7.1", "render_digest": "b" * 64,
+        "draft_observation_id": "draft-7.1", "page_version": "7.1", "render_digest": "b" * 64,
     })
     archive_digest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))["archive_digest"]
     publish = _observation("publish", read_id="read-publish", observed_at="2026-12-12T11:00:00Z",
                            draft_observation_id="draft-7.1", render_digest="b" * 64,
-                           archive_digest=archive_digest)
+                           archive_digest=archive_digest, release_revision=1, draft_version="7.1")
     if mismatch == "draft":
         publish["draft_observation_id"] = "draft-7.2"
     elif mismatch == "render":
         publish["render_digest"] = "c" * 64
     elif mismatch == "archive":
         publish["archive_digest"] = "c" * 64
-    _write_jsonl(issue_root / "receipts.jsonl", [_observation("pin"), _observation("check"), publish])
+    elif mismatch == "revision":
+        publish["release_revision"] = 2
+    elif mismatch == "version":
+        publish["draft_version"] = "7.2"
+    elif mismatch == "epoch":
+        publish["pin_epoch"] = 2
+    check = _observation("check", draft_observation_id="draft-7.1", render_digest="b" * 64,
+                         archive_digest=archive_digest, release_revision=1, draft_version="7.1")
+    _write_jsonl(issue_root / "receipts.jsonl", [_observation("pin"), _draft(intent_id="draft-7.1", version="7.1"),
+                                                check, publish])
     monkeypatch.setattr(magazine_lifecycle, "load_edition", lambda *_: SimpleNamespace(
         audiences=(SimpleNamespace(id="readers", description="Readers",
                                    distribution_list="readers@example.test"),),
@@ -2427,6 +2438,41 @@ def test_send_command_requires_publish_bound_to_active_release(
         assert result["status"] == "sent"
 
 
+def test_send_refuses_newer_draft_with_binding_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _handler_config(monkeypatch)
+    programs_root, issue_root = _handler_root(tmp_path)
+    _write_release(issue_root, binding={"draft_observation_id": "draft-7.1",
+                                        "page_version": "7.1", "render_digest": "b" * 64})
+    _write_jsonl(issue_root / "receipts.jsonl", [
+        _observation("pin"), _draft(intent_id="draft-7.1", version="7.1"),
+        _draft(intent_id="draft-7.2", version="7.2", observed_at="2026-12-12T10:10:00Z"),
+    ])
+    with pytest.raises(ValueError, match="draft changed after approval; a new release approval is required"):
+        magazine_lifecycle.send_command("acme", "wins", 1, programs_root=programs_root,
+                                        is_tty=lambda: True, now=lambda: NOW)
+
+
+def test_correction_requires_new_bound_check_and_publish() -> None:
+    def release(revision: int, draft: str, version: str) -> dict[str, object]:
+        return _release(arev=revision, binding={"pin_epoch": 1, "draft_observation_id": draft,
+                                                "page_version": version, "render_digest": "a" * 64})
+    first, second = release(1, "draft-1", "7.1"), release(2, "draft-2", "7.2")
+    check = _observation("check", release_revision=1, draft_observation_id="draft-1",
+                         draft_version="7.1", render_digest="a" * 64, archive_digest=SHA)
+    publish = _observation("publish", release_revision=1, draft_observation_id="draft-1",
+                           draft_version="7.1", render_digest="a" * 64, archive_digest=SHA)
+    base = [_observation("pin"), _draft(intent_id="draft-1", version="7.1"),
+            _draft(intent_id="draft-2", version="7.2"), check, publish]
+    records = replace(_replied_records(), receipts=tuple(base), releases=(first, second))
+    assert evaluate(records, (_item(),), _config(), NOW).position["release"] == "released"
+    new_check = {**check, "release_revision": 2, "draft_observation_id": "draft-2", "draft_version": "7.2"}
+    new_publish = {**publish, "release_revision": 2, "draft_observation_id": "draft-2", "draft_version": "7.2"}
+    records = replace(records, receipts=tuple([*base, new_check, new_publish]))
+    assert evaluate(records, (_item(),), _config(), NOW).position["release"] == "published"
+
+
 def test_newer_verified_draft_requires_release_approval_in_status() -> None:
     receipts = (
         _observation("pin"),
@@ -2434,7 +2480,8 @@ def test_newer_verified_draft_requires_release_approval_in_status() -> None:
         _draft(intent_id="draft-7.2", version="7.2", observed_at="2026-12-12T10:10:00Z"),
         {"schema_version": "3.0", "record_type": "qa", "pin_epoch": 1},
     )
-    release = _release(binding={"pin_epoch": 1, "draft_observation_id": "draft-7.1"},
+    release = _release(binding={"pin_epoch": 1, "draft_observation_id": "draft-7.1",
+                                "page_version": "7.1", "render_digest": "a" * 64},
                        publisher_approval={"asserted_at": "2026-12-12T10:06:00Z"})
     derived = evaluate(replace(_replied_records(), receipts=receipts, releases=(release,)), (_item(),), _config(), NOW)
     assert derived.position["release"] == "draft_verified"
@@ -2444,6 +2491,48 @@ def test_newer_verified_draft_requires_release_approval_in_status() -> None:
     earlier = evaluate(replace(_replied_records(), receipts=receipts[:2] + (older, receipts[-1]),
                                releases=(release,)), (_item(),), _config(), NOW)
     assert earlier.position["release"] == "released"
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    (("normal", None), ("late-7.2", "draft changed"), ("out-of-order-7.2", "draft changed"),
+     ("open-save", "draft changed"), ("unknown-save", "draft changed"), ("re-pin", "re-pinned"),
+     ("withdrawn", "withdrawn"), ("no-release", "no approved"), ("bad-binding", "binding is missing")),
+)
+def test_release_binding_table(case: str, expected: str | None) -> None:
+    release = _release(binding={"pin_epoch": 1, "draft_observation_id": "draft-7.1",
+                                "page_version": "7.1", "render_digest": "a" * 64},
+                       publisher_approval={"asserted_at": "2026-12-12T10:06:00Z"})
+    receipts = [_observation("pin"), _draft(intent_id="draft-7.1", version="7.1")]
+    if case == "late-7.2":
+        receipts.insert(1, _draft(intent_id="draft-7.2", version="7.2",
+                                  observed_at="2026-12-12T10:10:00Z"))
+    if case == "out-of-order-7.2":
+        receipts.insert(0, _draft(intent_id="draft-7.2", version="7.2",
+                                  observed_at="2026-12-12T10:04:00Z"))
+    if case == "open-save":
+        receipts.append(_intent(intent_id="new", issued_at="2026-12-12T10:10:00Z"))
+    if case == "unknown-save":
+        receipts.append(_draft(intent_id="unknown", version="7.2", outcome="unknown",
+                               observed_at="2026-12-12T10:04:00Z", draft_committed=None))
+    if case == "re-pin":
+        receipts.append(_observation("pin", pin_epoch=2))
+    if case == "withdrawn":
+        release["state"] = "withdrawn"
+    if case == "bad-binding":
+        release["binding"] = "invalid"
+    records = IssueRecords(issue=1, receipts=tuple(receipts), releases=() if case == "no-release" else (release,))
+    state = active_release(records)
+    assert (state.refusal is None) if expected is None else (expected in str(state.refusal))
+    bound = {"result": "match", **state.fields()}
+    if case == "normal":
+        assert receipt_matches_release(bound, state)
+        assert not receipt_matches_release({key: value for key, value in bound.items() if key != "release_revision"}, state)
+        assert not receipt_matches_release({**bound, "draft_version": "7.2"}, state)
+    if case == "withdrawn":
+        retained = active_release(records, revision=1, allow_withdrawn=True)
+        assert retained.refusal is None
+        assert receipt_matches_release({"result": "match", **retained.fields()}, retained)
 
 
 def test_send_handler_resolves_pending_attempt_before_fresh_checks(

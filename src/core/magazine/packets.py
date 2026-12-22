@@ -810,8 +810,11 @@ def _render_owner_packet(
         for field, label in (("eyebrow", "Eyebrow"), ("status_line", "Status"), ("started_as", "Started as"), ("today", "Today"), ("how_it_works", "How it works"), ("try_it", "Try it")):
             value = getattr(resolved.item, field, None)
             if not value:
-                if field == "status_line" and getattr(resolved.item, "status", None):
-                    value = resolved.item.status.text
+                if field == "status_line":
+                    status = getattr(resolved.item, "status", None)
+                    status_text = getattr(status, "text", None)
+                    if isinstance(status_text, str):
+                        value = status_text
                 elif field in {"started_as", "today"}:
                     value = getattr(resolved.item, "kind_fields", {}).get("before" if field == "started_as" else "after")
                 elif field in {"how_it_works", "try_it"}:

@@ -32,7 +32,7 @@ from src.core.magazine.reads import (
     resolve_read_plan,
     write_read_program,
 )
-from src.core.magazine.records import load_issue
+from src.core.magazine.records import active_release, load_issue
 from src.core.magazine.store import load_edition
 from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
@@ -506,23 +506,11 @@ def _publish_binding(
     from src.core.magazine.archive import load_release, verify_release
 
     program_root = edition_root.parents[2]
-    archive_root = (
-        program_root
-        / "magazine"
-        / "archive"
-        / edition_root.name
-        / f"issue_{issue:03d}"
-    )
-    revisions = []
-    for path in archive_root.glob("arev_*") if archive_root.is_dir() else ():
-        suffix = path.name.removeprefix("arev_")
-        if not path.is_dir() or not suffix.isdigit():
-            continue
-        release = load_release(program_root, edition_root.name, issue, int(suffix))
-        if release is not None and verify_release(release):
-            revisions.append(release)
-    release = max(revisions, key=lambda value: value.arev, default=None)
-    if release is None:
+    state = active_release(load_issue(program_root, edition_root.name, issue))
+    if state.release is None or state.revision is None or state.refusal == "release was withdrawn":
+        raise typer.BadParameter("Publish read requires a confirmed release.")
+    release = load_release(program_root, edition_root.name, issue, state.revision)
+    if release is None or not verify_release(release):
         raise typer.BadParameter("Publish read requires a confirmed release.")
     manifest = json.loads((release.path / "manifest.json").read_text(encoding="utf-8"))
     binding = manifest.get("binding")
@@ -547,6 +535,8 @@ def _publish_binding(
         "page_version": required[1],
         "approved_at": required[2],
         "draft_observation_id": required[3],
+        "release_revision": state.revision,
+        "pin_epoch": state.pin_epoch,
     }
 
 

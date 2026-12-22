@@ -520,9 +520,9 @@ def _matching_publish(
 
 
 def _require_release_publish(
-    release: Mapping[str, object], publish: Mapping[str, object],
+    state: lifecycle_records.ReleaseState, publish: Mapping[str, object],
 ) -> None:
-    if not lifecycle_records.publish_matches_release(release, publish):
+    if not lifecycle_records.receipt_matches_release(publish, state):
         raise ValueError("SEND NOT READY: publish observation does not match the active release")
 
 
@@ -556,9 +556,12 @@ def _attempt_publish(
     publish = _matching_publish(_latest_attempt_publish(attempt, records))
     if publish.get("read_id") != attempt.get("observation_id"):
         raise ValueError("INPUTS CHANGED: publish check changed during send")
-    latest = _latest_release(records.releases)
-    if latest is not None and latest.get("state") != "withdrawn":
-        _require_release_publish(latest, publish)
+    revision = attempt.get("arev")
+    state = lifecycle_records.active_release(
+        records, revision=revision if isinstance(revision, int) else None, allow_withdrawn=True,
+    )
+    if state.release is not None:
+        _require_release_publish(state, publish)
     _require_article_publish(publish)
     return publish
 
@@ -850,6 +853,7 @@ def send_command(
     clock: Callable[[], float] = monotonic,
 ) -> dict[str, object]:
     """Handle the Ved-only send route and pending-attempt resolution."""
+    current_publish: Mapping[str, object] | None
     started = clock()
     _require_tty(is_tty, "send")
     program_root = resolve_program_root(programs_root, program)
@@ -974,7 +978,8 @@ def send_command(
                 if not released:
                     release_lease(lease, programs_root=programs_root, require_unchanged=True)
 
-    latest = _latest_release(loaded.releases)
+    state = lifecycle_records.active_release(loaded)
+    latest = state.release
     if latest is None or latest.get("state") == "withdrawn":
         raise ValueError("SEND NOT READY: no active release")
     binding = latest.get("binding")
@@ -983,8 +988,17 @@ def send_command(
     pin_epoch = _positive_int(binding.get("pin_epoch"))
     if pin_epoch < 1:
         raise ValueError("SEND NOT READY: release binding pin_epoch is invalid")
-    publish = _matching_publish(_latest_publish(loaded.receipts, pin_epoch))
-    _require_release_publish(latest, publish)
+    if state.refusal is not None and not (
+        state.refusal == "release binding is incomplete" and state.draft_observation_id is None
+    ):
+        raise ValueError(f"SEND NOT READY: {state.refusal}")
+    latest_publish = _latest_publish(loaded.receipts, pin_epoch)
+    if latest_publish is None and state.draft_observation_id is not None and any(
+        row.get("kind") == "publish" for row in loaded.receipts
+    ):
+        raise ValueError("SEND NOT READY: publish observation does not match active release pin epoch")
+    publish = _matching_publish(latest_publish)
+    _require_release_publish(state, publish)
     _require_article_publish(publish)
     _require_publish_age(publish, now())
     if (
@@ -1041,7 +1055,7 @@ def send_command(
         ):
             raise ValueError("INPUTS CHANGED: rerun send")
         _matching_publish(current_publish)
-        _require_release_publish(current_latest, current_publish)
+        _require_release_publish(lifecycle_records.active_release(current_records), current_publish)
         if current_publish.get("read_id") != publish.get("read_id"):
             raise ValueError("INPUTS CHANGED: rerun send")
         _require_article_publish(current_publish)
@@ -1318,7 +1332,7 @@ def _verify_send_attempt_inputs(
         if _sharepoint_send_attempt(attempt) and publish is not None:
             _matching_publish(publish)
             if latest.get("state") != "withdrawn":
-                _require_release_publish(latest, publish)
+                _require_release_publish(lifecycle_records.active_release(records), publish)
             _require_article_publish(publish)
     distribution = attempt.get("distribution")
     if not isinstance(distribution, str):
