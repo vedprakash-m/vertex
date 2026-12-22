@@ -1,8 +1,10 @@
 {
   "canvas": [
     {
+      "addedFromPersistedData": true,
       "controlType": 3,
       "id": "343ab0cd-a319-54c4-931b-4569b451248d",
+      "isFromSectionTemplate": false,
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -11,23 +13,55 @@
         "zoneId": "5fcc37b7-786a-5d81-8c39-19238845b65d",
         "zoneIndex": 1
       },
+      "reservedHeight": 228,
+      "reservedWidth": 1612,
       "webPartData": {
+        "audiences": [],
+        "containsDynamicDataSource": false,
         "dataVersion": "1.7",
+        "description": "Show a banner with title and author information",
+        "hideOn": {
+          "mobile": false
+        },
         "id": "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788",
         "instanceId": "343ab0cd-a319-54c4-931b-4569b451248d",
         "properties": {
           "alternativeText": "Abstract blocks",
+          "authorByline": [],
+          "authors": [],
+          "customContentDropSupport": "externallink",
+          "enableGradientEffect": false,
+          "hasTitleBeenCommitted": true,
           "headingLevel": 1,
           "htmlTitle": "<h1 class=\"headingSpacingAbove headingSpacingBelow\">Acme Productivity Wins</h1>",
-          "imageSource": "https://acme.invalid/banner.png",
+          "imageSourceType": 2,
+          "isDecorative": true,
+          "layoutType": "FullWidthImage",
+          "listId": "",
+          "showPublishDate": false,
+          "showTimeToRead": false,
           "showTopicHeader": true,
+          "siteId": "",
+          "textAlignment": "Left",
           "title": "Acme Productivity Wins",
-          "topicHeader": "Edition 1, Nov 2026"
+          "topicHeader": "Edition 1, Nov 2026",
+          "translateX": 50,
+          "translateY": 50,
+          "uniqueId": "",
+          "webId": ""
         },
         "serverProcessedContent": {
+          "customMetadata": {
+            "imageSource": {
+              "listid": "",
+              "siteid": "",
+              "uniqueid": "",
+              "webid": ""
+            }
+          },
           "htmlStrings": {},
           "imageSources": {
-            "imageSource": "https://acme.invalid/banner.png"
+            "imageSource": "/banner.png"
           },
           "links": {},
           "searchablePlainTexts": {}
@@ -40,11 +74,12 @@
       }
     },
     {
+      "addedFromPersistedData": true,
+      "contentVersion": 5,
       "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
       "id": "57fa38fe-aad4-580a-90ff-3750dced46c1",
-      "innerHTML": "<p><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p><p><span style=\"background-color:#F5F6F8;color:#1D1D1F;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;<span style=\"color:#5F6368;\">· 3&nbsp;engineering&nbsp;stories</span></span></p>",
+      "innerHTML": "<p style=\"margin-top:6px;\"><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p>",
+      "isFromSectionTemplate": false,
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
@@ -58,19 +93,21 @@
       }
     },
     {
+      "addedFromPersistedData": true,
+      "contentVersion": 5,
       "controlType": 4,
-      "displayMode": 2,
       "emphasis": {
         "zoneEmphasis": 2
       },
-      "id": "baf69e15-8c26-5301-b05b-481b5f9d3ac8",
-      "innerHTML": "<h2>Featured</h2><p><span style=\"color:#5F6368;\">featured subtitle</span></p>",
+      "id": "9560777b-1f44-5081-bcca-b3f14bdd4379",
+      "innerHTML": "<figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:2%;\"><col style=\"width:46%;\"><col style=\"width:2%;\"><col style=\"width:46.85%;\"><col style=\"width:2%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"9\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td colspan=\"5\" style=\"background-color:#2457A6;border-style:none;border-width:0;padding:16px 24px 6px;vertical-align:top;\"><p><span class=\"fontSizeSmall\"><strong><span style=\"color:#F5F6F8;\">FEATURED&nbsp;&nbsp;·&nbsp;&nbsp;TEAM A</span></strong></span></p><h3><span style=\"color:#F5F6F8;\">A clear result itm-featured</span></h3></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:16px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:4px 18px 0;vertical-align:top;\"><p style=\"margin-bottom:0;\"><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:16px 24px 0;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:12px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#5F6368;color:#F5F6F8;\"><strong>&nbsp;&nbsp;STARTED AS&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The context was repeated.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#2457A6;color:#F5F6F8;\"><strong>&nbsp;&nbsp;TODAY&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The checks arrive together.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 24px 16px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong>How it works.</strong> The workflow groups evidence.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"6\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+      "isFromSectionTemplate": false,
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
         "sectionFactor": 12,
         "sectionIndex": 1,
-        "zoneId": "75bd2a6c-1a7a-5d34-a2e6-35a80965fd0d",
+        "zoneId": "c9b7e6e9-9215-5278-a85e-c431f61a53b4",
         "zoneIndex": 3
       },
       "zoneGroupMetadata": {
@@ -78,97 +115,37 @@
       }
     },
     {
+      "addedFromPersistedData": true,
+      "contentVersion": 5,
       "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {
-        "zoneEmphasis": 2
-      },
-      "id": "05950d60-394a-558c-81dc-72c14c5a3267",
-      "innerHTML": "<p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 4,
-        "sectionIndex": 1,
-        "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-        "zoneIndex": 4
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 3,
-      "displayMode": 2,
-      "emphasis": {
-        "zoneEmphasis": 2
-      },
-      "id": "d473601f-8c50-56fc-b1fc-210121cd59c0",
-      "position": {
-        "controlIndex": 2,
-        "layoutIndex": 1,
-        "sectionFactor": 4,
-        "sectionIndex": 1,
-        "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-        "zoneIndex": 4
-      },
-      "webPartData": {
-        "dataVersion": "1.0",
-        "description": "Add a clickable button with a custom label and link.",
-        "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "instanceId": "d473601f-8c50-56fc-b1fc-210121cd59c0",
-        "properties": {
-          "alignment": "Left"
-        },
-        "serverProcessedContent": {
-          "htmlStrings": {},
-          "imageSources": {},
-          "links": {
-            "linkUrl": "https://acme.invalid/note"
-          },
-          "searchablePlainTexts": {
-            "label": "Read the note"
-          }
-        },
-        "title": "Button"
-      },
-      "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {
-        "zoneEmphasis": 2
-      },
-      "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
-      "innerHTML": "<h3>A clear result itm-featured</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 8,
-        "sectionIndex": 2,
-        "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-        "zoneIndex": 4
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "3a32804c-ff23-56d9-8aab-e47ef2e20572",
-      "innerHTML": "<h2>Local</h2><p><span style=\"color:#5F6368;\">local subtitle</span></p>",
+      "id": "656ae8a0-7400-5965-bc47-f10bcc1e1d4a",
+      "innerHTML": "<h2>Local</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">local subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:29%;\"><col style=\"width:69.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 8px 12px 20px;vertical-align:top;\"><p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px 12px;vertical-align:top;\"><h4>A clear result itm-local-0</h4><p><span class=\"fontSizeMediumPlus\">A compact handoff carries useful context.</span></p><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+      "isFromSectionTemplate": false,
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
         "sectionFactor": 12,
         "sectionIndex": 1,
-        "zoneId": "5503115b-2364-54b0-96c9-98d09c4d40ef",
+        "zoneId": "2e2c974a-8856-5d9f-ac62-252c9ad527c3",
+        "zoneIndex": 4
+      },
+      "zoneGroupMetadata": {
+        "type": 0
+      }
+    },
+    {
+      "addedFromPersistedData": true,
+      "contentVersion": 5,
+      "controlType": 4,
+      "id": "0c78cbb6-ca69-5ab6-8bbd-eb6c488b7f50",
+      "innerHTML": "<h2>Practice</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">practice subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:98.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"5\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><h4>Run a bounded review</h4><p><span class=\"fontSizeMediumPlus\">Separate evidence checks from editorial review.</span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">1</span></strong>&nbsp;&nbsp;&nbsp;Choose a workflow.<br><strong><span style=\"color:#2457A6;\">2</span></strong>&nbsp;&nbsp;&nbsp;Collect evidence.<br><strong><span style=\"color:#2457A6;\">3</span></strong>&nbsp;&nbsp;&nbsp;Record one next step.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">Get help</span></strong><br><span style=\"color:#5F6368;\">Bring a small workflow.<br>Contact: Person B</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/guide\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Open the guide&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+      "isFromSectionTemplate": false,
+      "position": {
+        "controlIndex": 1,
+        "layoutIndex": 1,
+        "sectionFactor": 12,
+        "sectionIndex": 1,
+        "zoneId": "64ce7935-2fb1-563a-8e5a-12b347579e82",
         "zoneIndex": 5
       },
       "zoneGroupMetadata": {
@@ -176,17 +153,21 @@
       }
     },
     {
+      "addedFromPersistedData": true,
+      "contentVersion": 5,
       "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "464923a4-a772-53b2-b011-e2d6fe30a367",
-      "innerHTML": "<h3>A clear result itm-local-0</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><span class=\"fontSizeXLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p>A compact handoff carries useful context.</p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></p>",
+      "emphasis": {
+        "zoneEmphasis": 2
+      },
+      "id": "c89e246d-2f09-5888-9cf6-53c424ef277d",
+      "innerHTML": "<h2>Adoption</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">adoption subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"><col style=\"width:2%;\"><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">REUSED</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The loop was reused. <a href=\"https://acme.invalid/adoption\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>See the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">SHARE A WIN</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/share\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\">Send the next improvement.</a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+      "isFromSectionTemplate": false,
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
         "sectionFactor": 12,
         "sectionIndex": 1,
-        "zoneId": "85717a73-933a-5431-a737-c3f7c09dc72c",
+        "zoneId": "d63d4ac9-5738-5b31-b5d7-21bd4ff9359c",
         "zoneIndex": 6
       },
       "zoneGroupMetadata": {
@@ -194,55 +175,18 @@
       }
     },
     {
-      "controlType": 3,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "c01475e8-f539-582b-a707-06b8e797813f",
-      "position": {
-        "controlIndex": 2,
-        "layoutIndex": 1,
-        "sectionFactor": 12,
-        "sectionIndex": 1,
-        "zoneId": "85717a73-933a-5431-a737-c3f7c09dc72c",
-        "zoneIndex": 6
-      },
-      "webPartData": {
-        "dataVersion": "1.0",
-        "description": "Add a clickable button with a custom label and link.",
-        "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "instanceId": "c01475e8-f539-582b-a707-06b8e797813f",
-        "properties": {
-          "alignment": "Left"
-        },
-        "serverProcessedContent": {
-          "htmlStrings": {},
-          "imageSources": {},
-          "links": {
-            "linkUrl": "https://acme.invalid/note"
-          },
-          "searchablePlainTexts": {
-            "label": "Read the note"
-          }
-        },
-        "title": "Button"
-      },
-      "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
+      "addedFromPersistedData": true,
+      "contentVersion": 5,
       "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "3572d54e-f02f-5b77-9c1a-6fb3d12c0960",
-      "innerHTML": "<h2>Practice</h2><p><span style=\"color:#5F6368;\">practice subtitle</span></p>",
+      "id": "0be2f581-8999-5541-b578-47f549576d34",
+      "innerHTML": "<h2>About</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">about subtitle</span></span></p><p><span class=\"fontSizeMediumPlus\">This example program improves engineering practice. </span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:0.15%;\"><col style=\"width:26%;\"><col style=\"width:26%;\"><col style=\"width:47.7%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Area</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">People</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Latest</span></strong></span></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span style=\"color:#5F6368;\">Review and automation</span></span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">Person A, Person B</span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">A compact handoff carries useful context. <a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a> <a href=\"https://acme.invalid/program\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Program page&nbsp;›</strong></a></span></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+      "isFromSectionTemplate": false,
       "position": {
         "controlIndex": 1,
         "layoutIndex": 1,
         "sectionFactor": 12,
         "sectionIndex": 1,
-        "zoneId": "0bcb5f81-a40a-5c5a-ba10-b8ebc5dcaf74",
+        "zoneId": "34740db0-3d04-56bd-a373-d12a15c3ce39",
         "zoneIndex": 7
       },
       "zoneGroupMetadata": {
@@ -250,171 +194,22 @@
       }
     },
     {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "a70d2c24-6479-5e5c-8b9b-064da3c7aa59",
-      "innerHTML": "<h3>Run a bounded review</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p>Separate evidence checks from editorial review.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>1</strong></span></span>&nbsp;&nbsp;Choose a workflow.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>2</strong></span></span>&nbsp;&nbsp;Collect evidence.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>3</strong></span></span>&nbsp;&nbsp;Record one next step.</p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 8,
-        "sectionIndex": 1,
-        "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-        "zoneIndex": 8
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "e9f1c974-1f86-5104-965a-e229dee35adc",
-      "innerHTML": "<table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p><span style=\"color:#5F6368;\">Bring a small workflow.</span></p><p><span style=\"color:#5F6368;\">contact Person B</span></p></td></tr></tbody></table>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 4,
-        "sectionIndex": 2,
-        "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-        "zoneIndex": 8
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 3,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "c188fd0b-71d3-52d9-854c-67576ec29f79",
-      "position": {
-        "controlIndex": 2,
-        "layoutIndex": 1,
-        "sectionFactor": 4,
-        "sectionIndex": 2,
-        "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-        "zoneIndex": 8
-      },
-      "webPartData": {
-        "dataVersion": "1.0",
-        "description": "Add a clickable button with a custom label and link.",
-        "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "instanceId": "c188fd0b-71d3-52d9-854c-67576ec29f79",
-        "properties": {
-          "alignment": "Left"
+      "controlType": 0,
+      "pageSettingsSlice": {
+        "globalRichTextStylingVersion": 0,
+        "isAIGeneratedDescription": false,
+        "isDefaultDescription": true,
+        "isDefaultThumbnail": true,
+        "isEmailReady": false,
+        "isSpellCheckEnabled": true,
+        "rtePageSettings": {
+          "contentVersion": 5,
+          "indentationVersion": 1
         },
-        "serverProcessedContent": {
-          "htmlStrings": {},
-          "imageSources": {},
-          "links": {
-            "linkUrl": "https://acme.invalid/guide"
-          },
-          "searchablePlainTexts": {
-            "label": "Open the guide"
-          }
-        },
-        "title": "Button"
-      },
-      "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {
-        "zoneEmphasis": 2
-      },
-      "id": "245fd45b-8d81-5787-998c-e0662e128d6d",
-      "innerHTML": "<h2>Adoption</h2><p><span style=\"color:#5F6368;\">adoption subtitle</span></p><p><strong>Reused</strong><span style=\"color:#5F6368;\">:</span>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"color:#2457A6;text-decoration:none;\">See the note&nbsp;›</a><br><strong>Share a win</strong><span style=\"color:#5F6368;\">:</span>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"color:#2457A6;text-decoration:none;\">Share a win&nbsp;›</a></p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 12,
-        "sectionIndex": 1,
-        "zoneId": "ac101227-0588-5eed-9684-295f0c0db108",
-        "zoneIndex": 9
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "8f787941-1ca2-5b20-a8e4-040438c5c052",
-      "innerHTML": "<h2>About</h2><p><span style=\"color:#5F6368;\">about subtitle</span></p><p>This example program improves engineering practice.</p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 12,
-        "sectionIndex": 1,
-        "zoneId": "44b38548-d0a6-5a6c-82cf-26065dd0295c",
-        "zoneIndex": 10
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "f43b3995-1f09-5fac-bcda-a63ce6ae9060",
-      "innerHTML": "<table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Review and automation</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Goal</span><br><span style=\"color:#1D1D1F;\">Make useful changes repeatable.</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">People</span><br><span style=\"color:#1D1D1F;\">Person A, Person B</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Latest</span><br><span style=\"color:#1D1D1F;\">A clear result itm-featured</span></span></p><p><span class=\"fontSizeSmall\"><a href=\"https://acme.invalid/program\" style=\"color:#2457A6;text-decoration:none;\">Program page&nbsp;›</a></span></p></td></tr></tbody></table>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 4,
-        "sectionIndex": 1,
-        "zoneId": "55ddeb75-bdf7-5beb-adb5-d1b7047f6f50",
-        "zoneIndex": 11
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {},
-      "id": "af20c952-9e82-5542-b030-c6fb5356455b",
-      "innerHTML": "<p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 12,
-        "sectionIndex": 1,
-        "zoneId": "8b6b096e-ceb2-5674-811a-a6a23db173b8",
-        "zoneIndex": 12
-      },
-      "zoneGroupMetadata": {
-        "type": 0
-      }
-    },
-    {
-      "controlType": 4,
-      "displayMode": 2,
-      "emphasis": {
-        "zoneEmphasis": 2
-      },
-      "id": "cb1b4656-b062-5f62-8f13-83e7495aa53e",
-      "innerHTML": "<p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></span></p>",
-      "position": {
-        "controlIndex": 1,
-        "layoutIndex": 1,
-        "sectionFactor": 12,
-        "sectionIndex": 1,
-        "zoneId": "c4fadb9d-c5a1-525e-be5b-58aaac1f3534",
-        "zoneIndex": 13
-      },
-      "zoneGroupMetadata": {
-        "type": 0
+        "webPartsPageSettings": {
+          "isLowQualityImagePlaceholderEnabled": false,
+          "isTitleHeadingLevelsEnabled": false
+        }
       }
     }
   ],
@@ -425,8 +220,10 @@
     },
     "canvas": [
       {
+        "addedFromPersistedData": true,
         "controlType": 3,
         "id": "343ab0cd-a319-54c4-931b-4569b451248d",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -435,23 +232,55 @@
           "zoneId": "5fcc37b7-786a-5d81-8c39-19238845b65d",
           "zoneIndex": 1
         },
+        "reservedHeight": 228,
+        "reservedWidth": 1612,
         "webPartData": {
+          "audiences": [],
+          "containsDynamicDataSource": false,
           "dataVersion": "1.7",
+          "description": "Show a banner with title and author information",
+          "hideOn": {
+            "mobile": false
+          },
           "id": "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788",
           "instanceId": "343ab0cd-a319-54c4-931b-4569b451248d",
           "properties": {
             "alternativeText": "Abstract blocks",
+            "authorByline": [],
+            "authors": [],
+            "customContentDropSupport": "externallink",
+            "enableGradientEffect": false,
+            "hasTitleBeenCommitted": true,
             "headingLevel": 1,
             "htmlTitle": "<h1 class=\"headingSpacingAbove headingSpacingBelow\">Acme Productivity Wins</h1>",
-            "imageSource": "https://acme.invalid/banner.png",
+            "imageSourceType": 2,
+            "isDecorative": true,
+            "layoutType": "FullWidthImage",
+            "listId": "",
+            "showPublishDate": false,
+            "showTimeToRead": false,
             "showTopicHeader": true,
+            "siteId": "",
+            "textAlignment": "Left",
             "title": "Acme Productivity Wins",
-            "topicHeader": "Edition 1, Nov 2026"
+            "topicHeader": "Edition 1, Nov 2026",
+            "translateX": 50,
+            "translateY": 50,
+            "uniqueId": "",
+            "webId": ""
           },
           "serverProcessedContent": {
+            "customMetadata": {
+              "imageSource": {
+                "listid": "",
+                "siteid": "",
+                "uniqueid": "",
+                "webid": ""
+              }
+            },
             "htmlStrings": {},
             "imageSources": {
-              "imageSource": "https://acme.invalid/banner.png"
+              "imageSource": "/banner.png"
             },
             "links": {},
             "searchablePlainTexts": {}
@@ -464,11 +293,12 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
         "id": "57fa38fe-aad4-580a-90ff-3750dced46c1",
-        "innerHTML": "<p><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p><p><span style=\"background-color:#F5F6F8;color:#1D1D1F;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;<span style=\"color:#5F6368;\">· 3&nbsp;engineering&nbsp;stories</span></span></p>",
+        "innerHTML": "<p style=\"margin-top:6px;\"><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -482,19 +312,21 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
         "emphasis": {
           "zoneEmphasis": 2
         },
-        "id": "baf69e15-8c26-5301-b05b-481b5f9d3ac8",
-        "innerHTML": "<h2>Featured</h2><p><span style=\"color:#5F6368;\">featured subtitle</span></p>",
+        "id": "9560777b-1f44-5081-bcca-b3f14bdd4379",
+        "innerHTML": "<figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:2%;\"><col style=\"width:46%;\"><col style=\"width:2%;\"><col style=\"width:46.85%;\"><col style=\"width:2%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"9\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td colspan=\"5\" style=\"background-color:#2457A6;border-style:none;border-width:0;padding:16px 24px 6px;vertical-align:top;\"><p><span class=\"fontSizeSmall\"><strong><span style=\"color:#F5F6F8;\">FEATURED&nbsp;&nbsp;·&nbsp;&nbsp;TEAM A</span></strong></span></p><h3><span style=\"color:#F5F6F8;\">A clear result itm-featured</span></h3></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:16px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:4px 18px 0;vertical-align:top;\"><p style=\"margin-bottom:0;\"><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:16px 24px 0;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:12px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#5F6368;color:#F5F6F8;\"><strong>&nbsp;&nbsp;STARTED AS&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The context was repeated.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#2457A6;color:#F5F6F8;\"><strong>&nbsp;&nbsp;TODAY&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The checks arrive together.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 24px 16px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong>How it works.</strong> The workflow groups evidence.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"6\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "75bd2a6c-1a7a-5d34-a2e6-35a80965fd0d",
+          "zoneId": "c9b7e6e9-9215-5278-a85e-c431f61a53b4",
           "zoneIndex": 3
         },
         "zoneGroupMetadata": {
@@ -502,97 +334,37 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "05950d60-394a-558c-81dc-72c14c5a3267",
-        "innerHTML": "<p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 1,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 3,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "d473601f-8c50-56fc-b1fc-210121cd59c0",
-        "position": {
-          "controlIndex": 2,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 1,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "webPartData": {
-          "dataVersion": "1.0",
-          "description": "Add a clickable button with a custom label and link.",
-          "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "d473601f-8c50-56fc-b1fc-210121cd59c0",
-          "properties": {
-            "alignment": "Left"
-          },
-          "serverProcessedContent": {
-            "htmlStrings": {},
-            "imageSources": {},
-            "links": {
-              "linkUrl": "https://acme.invalid/note"
-            },
-            "searchablePlainTexts": {
-              "label": "Read the note"
-            }
-          },
-          "title": "Button"
-        },
-        "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
-        "innerHTML": "<h3>A clear result itm-featured</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 2,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "3a32804c-ff23-56d9-8aab-e47ef2e20572",
-        "innerHTML": "<h2>Local</h2><p><span style=\"color:#5F6368;\">local subtitle</span></p>",
+        "id": "656ae8a0-7400-5965-bc47-f10bcc1e1d4a",
+        "innerHTML": "<h2>Local</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">local subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:29%;\"><col style=\"width:69.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 8px 12px 20px;vertical-align:top;\"><p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px 12px;vertical-align:top;\"><h4>A clear result itm-local-0</h4><p><span class=\"fontSizeMediumPlus\">A compact handoff carries useful context.</span></p><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "5503115b-2364-54b0-96c9-98d09c4d40ef",
+          "zoneId": "2e2c974a-8856-5d9f-ac62-252c9ad527c3",
+          "zoneIndex": 4
+        },
+        "zoneGroupMetadata": {
+          "type": 0
+        }
+      },
+      {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
+        "controlType": 4,
+        "id": "0c78cbb6-ca69-5ab6-8bbd-eb6c488b7f50",
+        "innerHTML": "<h2>Practice</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">practice subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:98.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"5\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><h4>Run a bounded review</h4><p><span class=\"fontSizeMediumPlus\">Separate evidence checks from editorial review.</span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">1</span></strong>&nbsp;&nbsp;&nbsp;Choose a workflow.<br><strong><span style=\"color:#2457A6;\">2</span></strong>&nbsp;&nbsp;&nbsp;Collect evidence.<br><strong><span style=\"color:#2457A6;\">3</span></strong>&nbsp;&nbsp;&nbsp;Record one next step.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">Get help</span></strong><br><span style=\"color:#5F6368;\">Bring a small workflow.<br>Contact: Person B</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/guide\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Open the guide&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
+        "position": {
+          "controlIndex": 1,
+          "layoutIndex": 1,
+          "sectionFactor": 12,
+          "sectionIndex": 1,
+          "zoneId": "64ce7935-2fb1-563a-8e5a-12b347579e82",
           "zoneIndex": 5
         },
         "zoneGroupMetadata": {
@@ -600,17 +372,21 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "464923a4-a772-53b2-b011-e2d6fe30a367",
-        "innerHTML": "<h3>A clear result itm-local-0</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><span class=\"fontSizeXLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p>A compact handoff carries useful context.</p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></p>",
+        "emphasis": {
+          "zoneEmphasis": 2
+        },
+        "id": "c89e246d-2f09-5888-9cf6-53c424ef277d",
+        "innerHTML": "<h2>Adoption</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">adoption subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"><col style=\"width:2%;\"><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">REUSED</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The loop was reused. <a href=\"https://acme.invalid/adoption\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>See the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">SHARE A WIN</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/share\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\">Send the next improvement.</a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "85717a73-933a-5431-a737-c3f7c09dc72c",
+          "zoneId": "d63d4ac9-5738-5b31-b5d7-21bd4ff9359c",
           "zoneIndex": 6
         },
         "zoneGroupMetadata": {
@@ -618,55 +394,18 @@
         }
       },
       {
-        "controlType": 3,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "c01475e8-f539-582b-a707-06b8e797813f",
-        "position": {
-          "controlIndex": 2,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "85717a73-933a-5431-a737-c3f7c09dc72c",
-          "zoneIndex": 6
-        },
-        "webPartData": {
-          "dataVersion": "1.0",
-          "description": "Add a clickable button with a custom label and link.",
-          "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "c01475e8-f539-582b-a707-06b8e797813f",
-          "properties": {
-            "alignment": "Left"
-          },
-          "serverProcessedContent": {
-            "htmlStrings": {},
-            "imageSources": {},
-            "links": {
-              "linkUrl": "https://acme.invalid/note"
-            },
-            "searchablePlainTexts": {
-              "label": "Read the note"
-            }
-          },
-          "title": "Button"
-        },
-        "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "3572d54e-f02f-5b77-9c1a-6fb3d12c0960",
-        "innerHTML": "<h2>Practice</h2><p><span style=\"color:#5F6368;\">practice subtitle</span></p>",
+        "id": "0be2f581-8999-5541-b578-47f549576d34",
+        "innerHTML": "<h2>About</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">about subtitle</span></span></p><p><span class=\"fontSizeMediumPlus\">This example program improves engineering practice. </span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:0.15%;\"><col style=\"width:26%;\"><col style=\"width:26%;\"><col style=\"width:47.7%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Area</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">People</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Latest</span></strong></span></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span style=\"color:#5F6368;\">Review and automation</span></span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">Person A, Person B</span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">A compact handoff carries useful context. <a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a> <a href=\"https://acme.invalid/program\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Program page&nbsp;›</strong></a></span></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "0bcb5f81-a40a-5c5a-ba10-b8ebc5dcaf74",
+          "zoneId": "34740db0-3d04-56bd-a373-d12a15c3ce39",
           "zoneIndex": 7
         },
         "zoneGroupMetadata": {
@@ -674,175 +413,25 @@
         }
       },
       {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "a70d2c24-6479-5e5c-8b9b-064da3c7aa59",
-        "innerHTML": "<h3>Run a bounded review</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p>Separate evidence checks from editorial review.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>1</strong></span></span>&nbsp;&nbsp;Choose a workflow.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>2</strong></span></span>&nbsp;&nbsp;Collect evidence.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>3</strong></span></span>&nbsp;&nbsp;Record one next step.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 1,
-          "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-          "zoneIndex": 8
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "e9f1c974-1f86-5104-965a-e229dee35adc",
-        "innerHTML": "<table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p><span style=\"color:#5F6368;\">Bring a small workflow.</span></p><p><span style=\"color:#5F6368;\">contact Person B</span></p></td></tr></tbody></table>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 2,
-          "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-          "zoneIndex": 8
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 3,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "c188fd0b-71d3-52d9-854c-67576ec29f79",
-        "position": {
-          "controlIndex": 2,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 2,
-          "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-          "zoneIndex": 8
-        },
-        "webPartData": {
-          "dataVersion": "1.0",
-          "description": "Add a clickable button with a custom label and link.",
-          "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "c188fd0b-71d3-52d9-854c-67576ec29f79",
-          "properties": {
-            "alignment": "Left"
+        "controlType": 0,
+        "pageSettingsSlice": {
+          "globalRichTextStylingVersion": 0,
+          "isAIGeneratedDescription": false,
+          "isDefaultDescription": true,
+          "isDefaultThumbnail": true,
+          "isEmailReady": false,
+          "isSpellCheckEnabled": true,
+          "rtePageSettings": {
+            "contentVersion": 5,
+            "indentationVersion": 1
           },
-          "serverProcessedContent": {
-            "htmlStrings": {},
-            "imageSources": {},
-            "links": {
-              "linkUrl": "https://acme.invalid/guide"
-            },
-            "searchablePlainTexts": {
-              "label": "Open the guide"
-            }
-          },
-          "title": "Button"
-        },
-        "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "245fd45b-8d81-5787-998c-e0662e128d6d",
-        "innerHTML": "<h2>Adoption</h2><p><span style=\"color:#5F6368;\">adoption subtitle</span></p><p><strong>Reused</strong><span style=\"color:#5F6368;\">:</span>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"color:#2457A6;text-decoration:none;\">See the note&nbsp;›</a><br><strong>Share a win</strong><span style=\"color:#5F6368;\">:</span>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"color:#2457A6;text-decoration:none;\">Share a win&nbsp;›</a></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "ac101227-0588-5eed-9684-295f0c0db108",
-          "zoneIndex": 9
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "8f787941-1ca2-5b20-a8e4-040438c5c052",
-        "innerHTML": "<h2>About</h2><p><span style=\"color:#5F6368;\">about subtitle</span></p><p>This example program improves engineering practice.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "44b38548-d0a6-5a6c-82cf-26065dd0295c",
-          "zoneIndex": 10
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "f43b3995-1f09-5fac-bcda-a63ce6ae9060",
-        "innerHTML": "<table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Review and automation</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Goal</span><br><span style=\"color:#1D1D1F;\">Make useful changes repeatable.</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">People</span><br><span style=\"color:#1D1D1F;\">Person A, Person B</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Latest</span><br><span style=\"color:#1D1D1F;\">A clear result itm-featured</span></span></p><p><span class=\"fontSizeSmall\"><a href=\"https://acme.invalid/program\" style=\"color:#2457A6;text-decoration:none;\">Program page&nbsp;›</a></span></p></td></tr></tbody></table>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 1,
-          "zoneId": "55ddeb75-bdf7-5beb-adb5-d1b7047f6f50",
-          "zoneIndex": 11
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "af20c952-9e82-5542-b030-c6fb5356455b",
-        "innerHTML": "<p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "8b6b096e-ceb2-5674-811a-a6a23db173b8",
-          "zoneIndex": 12
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "cb1b4656-b062-5f62-8f13-83e7495aa53e",
-        "innerHTML": "<p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></span></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "c4fadb9d-c5a1-525e-be5b-58aaac1f3534",
-          "zoneIndex": 13
-        },
-        "zoneGroupMetadata": {
-          "type": 0
+          "webPartsPageSettings": {
+            "isLowQualityImagePlaceholderEnabled": false,
+            "isTitleHeadingLevelsEnabled": false
+          }
         }
       }
     ],
-    "description": "A monthly record of repeatable improvements.",
     "title": "Acme Productivity Wins",
     "topic": "Edition 1, Nov 2026"
   },
@@ -853,8 +442,10 @@
     },
     "canvas": [
       {
+        "addedFromPersistedData": true,
         "controlType": 3,
         "id": "343ab0cd-a319-54c4-931b-4569b451248d",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -863,23 +454,55 @@
           "zoneId": "5fcc37b7-786a-5d81-8c39-19238845b65d",
           "zoneIndex": 1
         },
+        "reservedHeight": 228,
+        "reservedWidth": 1612,
         "webPartData": {
+          "audiences": [],
+          "containsDynamicDataSource": false,
           "dataVersion": "1.7",
+          "description": "Show a banner with title and author information",
+          "hideOn": {
+            "mobile": false
+          },
           "id": "cbe7b0a9-3504-44dd-a3a3-0e5cacd07788",
           "instanceId": "343ab0cd-a319-54c4-931b-4569b451248d",
           "properties": {
             "alternativeText": "Abstract blocks",
+            "authorByline": [],
+            "authors": [],
+            "customContentDropSupport": "externallink",
+            "enableGradientEffect": false,
+            "hasTitleBeenCommitted": true,
             "headingLevel": 1,
             "htmlTitle": "<h1 class=\"headingSpacingAbove headingSpacingBelow\">Acme Productivity Wins</h1>",
-            "imageSource": "https://acme.invalid/banner.png",
+            "imageSourceType": 2,
+            "isDecorative": true,
+            "layoutType": "FullWidthImage",
+            "listId": "",
+            "showPublishDate": false,
+            "showTimeToRead": false,
             "showTopicHeader": true,
+            "siteId": "",
+            "textAlignment": "Left",
             "title": "Acme Productivity Wins",
-            "topicHeader": "Edition 1, Nov 2026"
+            "topicHeader": "Edition 1, Nov 2026",
+            "translateX": 50,
+            "translateY": 50,
+            "uniqueId": "",
+            "webId": ""
           },
           "serverProcessedContent": {
+            "customMetadata": {
+              "imageSource": {
+                "listid": "",
+                "siteid": "",
+                "uniqueid": "",
+                "webid": ""
+              }
+            },
             "htmlStrings": {},
             "imageSources": {
-              "imageSource": "https://acme.invalid/banner.png"
+              "imageSource": "/banner.png"
             },
             "links": {},
             "searchablePlainTexts": {}
@@ -892,11 +515,12 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
         "id": "57fa38fe-aad4-580a-90ff-3750dced46c1",
-        "innerHTML": "<p><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p><p><span style=\"background-color:#F5F6F8;color:#1D1D1F;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;<span style=\"color:#5F6368;\">· 3&nbsp;engineering&nbsp;stories</span></span></p>",
+        "innerHTML": "<p style=\"margin-top:6px;\"><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
@@ -910,19 +534,21 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
         "emphasis": {
           "zoneEmphasis": 2
         },
-        "id": "baf69e15-8c26-5301-b05b-481b5f9d3ac8",
-        "innerHTML": "<h2>Featured</h2><p><span style=\"color:#5F6368;\">featured subtitle</span></p>",
+        "id": "9560777b-1f44-5081-bcca-b3f14bdd4379",
+        "innerHTML": "<figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:2%;\"><col style=\"width:46%;\"><col style=\"width:2%;\"><col style=\"width:46.85%;\"><col style=\"width:2%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"9\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td colspan=\"5\" style=\"background-color:#2457A6;border-style:none;border-width:0;padding:16px 24px 6px;vertical-align:top;\"><p><span class=\"fontSizeSmall\"><strong><span style=\"color:#F5F6F8;\">FEATURED&nbsp;&nbsp;·&nbsp;&nbsp;TEAM A</span></strong></span></p><h3><span style=\"color:#F5F6F8;\">A clear result itm-featured</span></h3></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:16px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:4px 18px 0;vertical-align:top;\"><p style=\"margin-bottom:0;\"><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:16px 24px 0;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:12px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#5F6368;color:#F5F6F8;\"><strong>&nbsp;&nbsp;STARTED AS&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The context was repeated.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#2457A6;color:#F5F6F8;\"><strong>&nbsp;&nbsp;TODAY&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The checks arrive together.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 24px 16px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong>How it works.</strong> The workflow groups evidence.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"6\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "75bd2a6c-1a7a-5d34-a2e6-35a80965fd0d",
+          "zoneId": "c9b7e6e9-9215-5278-a85e-c431f61a53b4",
           "zoneIndex": 3
         },
         "zoneGroupMetadata": {
@@ -930,97 +556,37 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "05950d60-394a-558c-81dc-72c14c5a3267",
-        "innerHTML": "<p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 1,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 3,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "d473601f-8c50-56fc-b1fc-210121cd59c0",
-        "position": {
-          "controlIndex": 2,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 1,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "webPartData": {
-          "dataVersion": "1.0",
-          "description": "Add a clickable button with a custom label and link.",
-          "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "d473601f-8c50-56fc-b1fc-210121cd59c0",
-          "properties": {
-            "alignment": "Left"
-          },
-          "serverProcessedContent": {
-            "htmlStrings": {},
-            "imageSources": {},
-            "links": {
-              "linkUrl": "https://acme.invalid/note"
-            },
-            "searchablePlainTexts": {
-              "label": "Read the note"
-            }
-          },
-          "title": "Button"
-        },
-        "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "f63ded60-3130-5b39-8e97-1d620c0f1a6d",
-        "innerHTML": "<h3>A clear result itm-featured</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 2,
-          "zoneId": "59777e0b-41b7-52c0-b6a3-400725b19b80",
-          "zoneIndex": 4
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "3a32804c-ff23-56d9-8aab-e47ef2e20572",
-        "innerHTML": "<h2>Local</h2><p><span style=\"color:#5F6368;\">local subtitle</span></p>",
+        "id": "656ae8a0-7400-5965-bc47-f10bcc1e1d4a",
+        "innerHTML": "<h2>Local</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">local subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:29%;\"><col style=\"width:69.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 8px 12px 20px;vertical-align:top;\"><p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px 12px;vertical-align:top;\"><h4>A clear result itm-local-0</h4><p><span class=\"fontSizeMediumPlus\">A compact handoff carries useful context.</span></p><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "5503115b-2364-54b0-96c9-98d09c4d40ef",
+          "zoneId": "2e2c974a-8856-5d9f-ac62-252c9ad527c3",
+          "zoneIndex": 4
+        },
+        "zoneGroupMetadata": {
+          "type": 0
+        }
+      },
+      {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
+        "controlType": 4,
+        "id": "0c78cbb6-ca69-5ab6-8bbd-eb6c488b7f50",
+        "innerHTML": "<h2>Practice</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">practice subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:98.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"5\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><h4>Run a bounded review</h4><p><span class=\"fontSizeMediumPlus\">Separate evidence checks from editorial review.</span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">1</span></strong>&nbsp;&nbsp;&nbsp;Choose a workflow.<br><strong><span style=\"color:#2457A6;\">2</span></strong>&nbsp;&nbsp;&nbsp;Collect evidence.<br><strong><span style=\"color:#2457A6;\">3</span></strong>&nbsp;&nbsp;&nbsp;Record one next step.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">Get help</span></strong><br><span style=\"color:#5F6368;\">Bring a small workflow.<br>Contact: Person B</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/guide\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Open the guide&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
+        "position": {
+          "controlIndex": 1,
+          "layoutIndex": 1,
+          "sectionFactor": 12,
+          "sectionIndex": 1,
+          "zoneId": "64ce7935-2fb1-563a-8e5a-12b347579e82",
           "zoneIndex": 5
         },
         "zoneGroupMetadata": {
@@ -1028,17 +594,21 @@
         }
       },
       {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "464923a4-a772-53b2-b011-e2d6fe30a367",
-        "innerHTML": "<h3>A clear result itm-local-0</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><span class=\"fontSizeXLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p>A compact handoff carries useful context.</p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></p>",
+        "emphasis": {
+          "zoneEmphasis": 2
+        },
+        "id": "c89e246d-2f09-5888-9cf6-53c424ef277d",
+        "innerHTML": "<h2>Adoption</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">adoption subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"><col style=\"width:2%;\"><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">REUSED</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The loop was reused. <a href=\"https://acme.invalid/adoption\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>See the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">SHARE A WIN</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/share\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\">Send the next improvement.</a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "85717a73-933a-5431-a737-c3f7c09dc72c",
+          "zoneId": "d63d4ac9-5738-5b31-b5d7-21bd4ff9359c",
           "zoneIndex": 6
         },
         "zoneGroupMetadata": {
@@ -1046,55 +616,18 @@
         }
       },
       {
-        "controlType": 3,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "c01475e8-f539-582b-a707-06b8e797813f",
-        "position": {
-          "controlIndex": 2,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "85717a73-933a-5431-a737-c3f7c09dc72c",
-          "zoneIndex": 6
-        },
-        "webPartData": {
-          "dataVersion": "1.0",
-          "description": "Add a clickable button with a custom label and link.",
-          "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "c01475e8-f539-582b-a707-06b8e797813f",
-          "properties": {
-            "alignment": "Left"
-          },
-          "serverProcessedContent": {
-            "htmlStrings": {},
-            "imageSources": {},
-            "links": {
-              "linkUrl": "https://acme.invalid/note"
-            },
-            "searchablePlainTexts": {
-              "label": "Read the note"
-            }
-          },
-          "title": "Button"
-        },
-        "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
+        "addedFromPersistedData": true,
+        "contentVersion": 5,
         "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "3572d54e-f02f-5b77-9c1a-6fb3d12c0960",
-        "innerHTML": "<h2>Practice</h2><p><span style=\"color:#5F6368;\">practice subtitle</span></p>",
+        "id": "0be2f581-8999-5541-b578-47f549576d34",
+        "innerHTML": "<h2>About</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">about subtitle</span></span></p><p><span class=\"fontSizeMediumPlus\">This example program improves engineering practice. </span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:0.15%;\"><col style=\"width:26%;\"><col style=\"width:26%;\"><col style=\"width:47.7%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Area</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">People</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Latest</span></strong></span></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span style=\"color:#5F6368;\">Review and automation</span></span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">Person A, Person B</span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">A compact handoff carries useful context. <a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a> <a href=\"https://acme.invalid/program\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Program page&nbsp;›</strong></a></span></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure>",
+        "isFromSectionTemplate": false,
         "position": {
           "controlIndex": 1,
           "layoutIndex": 1,
           "sectionFactor": 12,
           "sectionIndex": 1,
-          "zoneId": "0bcb5f81-a40a-5c5a-ba10-b8ebc5dcaf74",
+          "zoneId": "34740db0-3d04-56bd-a373-d12a15c3ce39",
           "zoneIndex": 7
         },
         "zoneGroupMetadata": {
@@ -1102,178 +635,28 @@
         }
       },
       {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "a70d2c24-6479-5e5c-8b9b-064da3c7aa59",
-        "innerHTML": "<h3>Run a bounded review</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p>Separate evidence checks from editorial review.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>1</strong></span></span>&nbsp;&nbsp;Choose a workflow.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>2</strong></span></span>&nbsp;&nbsp;Collect evidence.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>3</strong></span></span>&nbsp;&nbsp;Record one next step.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 8,
-          "sectionIndex": 1,
-          "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-          "zoneIndex": 8
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "e9f1c974-1f86-5104-965a-e229dee35adc",
-        "innerHTML": "<table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p><span style=\"color:#5F6368;\">Bring a small workflow.</span></p><p><span style=\"color:#5F6368;\">contact Person B</span></p></td></tr></tbody></table>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 2,
-          "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-          "zoneIndex": 8
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 3,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "c188fd0b-71d3-52d9-854c-67576ec29f79",
-        "position": {
-          "controlIndex": 2,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 2,
-          "zoneId": "467cb626-1eba-5f02-8748-3699d11edb50",
-          "zoneIndex": 8
-        },
-        "webPartData": {
-          "dataVersion": "1.0",
-          "description": "Add a clickable button with a custom label and link.",
-          "id": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-          "instanceId": "c188fd0b-71d3-52d9-854c-67576ec29f79",
-          "properties": {
-            "alignment": "Left"
+        "controlType": 0,
+        "pageSettingsSlice": {
+          "globalRichTextStylingVersion": 0,
+          "isAIGeneratedDescription": false,
+          "isDefaultDescription": true,
+          "isDefaultThumbnail": true,
+          "isEmailReady": false,
+          "isSpellCheckEnabled": true,
+          "rtePageSettings": {
+            "contentVersion": 5,
+            "indentationVersion": 1
           },
-          "serverProcessedContent": {
-            "htmlStrings": {},
-            "imageSources": {},
-            "links": {
-              "linkUrl": "https://acme.invalid/guide"
-            },
-            "searchablePlainTexts": {
-              "label": "Open the guide"
-            }
-          },
-          "title": "Button"
-        },
-        "webPartId": "0f087d7f-520e-42b7-89c0-496aaf979d58",
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "245fd45b-8d81-5787-998c-e0662e128d6d",
-        "innerHTML": "<h2>Adoption</h2><p><span style=\"color:#5F6368;\">adoption subtitle</span></p><p><strong>Reused</strong><span style=\"color:#5F6368;\">:</span>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"color:#2457A6;text-decoration:none;\">See the note&nbsp;›</a><br><strong>Share a win</strong><span style=\"color:#5F6368;\">:</span>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"color:#2457A6;text-decoration:none;\">Share a win&nbsp;›</a></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "ac101227-0588-5eed-9684-295f0c0db108",
-          "zoneIndex": 9
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "8f787941-1ca2-5b20-a8e4-040438c5c052",
-        "innerHTML": "<h2>About</h2><p><span style=\"color:#5F6368;\">about subtitle</span></p><p>This example program improves engineering practice.</p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "44b38548-d0a6-5a6c-82cf-26065dd0295c",
-          "zoneIndex": 10
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "f43b3995-1f09-5fac-bcda-a63ce6ae9060",
-        "innerHTML": "<table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Review and automation</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Goal</span><br><span style=\"color:#1D1D1F;\">Make useful changes repeatable.</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">People</span><br><span style=\"color:#1D1D1F;\">Person A, Person B</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Latest</span><br><span style=\"color:#1D1D1F;\">A clear result itm-featured</span></span></p><p><span class=\"fontSizeSmall\"><a href=\"https://acme.invalid/program\" style=\"color:#2457A6;text-decoration:none;\">Program page&nbsp;›</a></span></p></td></tr></tbody></table>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 4,
-          "sectionIndex": 1,
-          "zoneId": "55ddeb75-bdf7-5beb-adb5-d1b7047f6f50",
-          "zoneIndex": 11
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {},
-        "id": "af20c952-9e82-5542-b030-c6fb5356455b",
-        "innerHTML": "<p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "8b6b096e-ceb2-5674-811a-a6a23db173b8",
-          "zoneIndex": 12
-        },
-        "zoneGroupMetadata": {
-          "type": 0
-        }
-      },
-      {
-        "controlType": 4,
-        "displayMode": 2,
-        "emphasis": {
-          "zoneEmphasis": 2
-        },
-        "id": "cb1b4656-b062-5f62-8f13-83e7495aa53e",
-        "innerHTML": "<p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></span></p>",
-        "position": {
-          "controlIndex": 1,
-          "layoutIndex": 1,
-          "sectionFactor": 12,
-          "sectionIndex": 1,
-          "zoneId": "c4fadb9d-c5a1-525e-be5b-58aaac1f3534",
-          "zoneIndex": 13
-        },
-        "zoneGroupMetadata": {
-          "type": 0
+          "webPartsPageSettings": {
+            "isLowQualityImagePlaceholderEnabled": false,
+            "isTitleHeadingLevelsEnabled": false
+          }
         }
       }
     ],
-    "description": "A monthly record of repeatable improvements.",
     "schema_version": "1.0",
     "title": "Acme Productivity Wins",
     "topic": "Edition 1, Nov 2026"
   },
-  "preview_html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Acme Productivity Wins</title><style>\n:root { color: #1D1D1F; background: #fff; font-family: Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif; }\n* { box-sizing: border-box; }\nbody { margin: 0; background: #fff; }\nmain { max-width: 1120px; margin: 0 auto; overflow-wrap: anywhere; }\n.masthead img { display: block; width: 100%; max-height: 320px; object-fit: cover; }\n.title { padding: 28px 32px 20px; }\n.title p { color: #5F6368; margin: 4px 0; }\n.zone { padding: 24px 32px; }\n.zone.soft { background: #F5F6F8; }\n.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; }\n.column { min-width: 0; grid-column: span 12; }\n.column-4 { grid-column: span 4; } .column-6 { grid-column: span 6; }\n.column-8 { grid-column: span 8; }\n.button { display: inline-block; margin-top: 8px; padding: 8px 14px;\n  color: #fff; background: #2457A6; text-decoration: none; border-radius: 2px; }\nh1 { color: #1D1D1F; font-size: 2.25rem; margin: 0; }\nh2 { color: #1D1D1F; font-size: 1.7rem; margin: 0 0 8px; }\nh3 { color: #1D1D1F; margin-top: 0; }\np { line-height: 1.45; } a { color: #2457A6; }\ntable { max-width: 100%; } td { overflow-wrap: anywhere; }\n.fontSizeSmall { font-size: .82rem; }\n.fontSizeLarge { font-size: 1.15rem; }\n.fontSizeXLargePlus { font-size: 1.6rem; font-weight: 600; }\n.fontSizeXxLargePlus { font-size: 2rem; font-weight: 600; }\n@media (max-width: 720px) {\n  .title, .zone { padding-left: 18px; padding-right: 18px; }\n  .grid { grid-template-columns: 1fr; gap: 12px; }\n  .column-4, .column-6, .column-8 { grid-column: span 1; }\n}\n</style></head><body><main><header class=\"masthead\"><img src=\"https://acme.invalid/banner.png\" alt=\"Abstract blocks\"><div class=\"title\"><h1>Acme Productivity Wins</h1><p>Edition 1, Nov 2026</p></div></header><section class=\"zone\" data-zone-index=\"2\"><div class=\"grid\"><div class=\"column column-12\"><p><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p><p><span style=\"background-color:#F5F6F8;color:#1D1D1F;white-space:nowrap;\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong>&nbsp;<span style=\"color:#5F6368;\">· 3&nbsp;engineering&nbsp;stories</span></span></p></div></div></section><section class=\"zone soft\" data-zone-index=\"3\"><div class=\"grid\"><div class=\"column column-12\"><h2>Featured</h2><p><span style=\"color:#5F6368;\">featured subtitle</span></p></div></div></section><section class=\"zone soft\" data-zone-index=\"4\"><div class=\"grid\"><div class=\"column column-4\"><p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><a class=\"button\" href=\"https://acme.invalid/note\">Read the note</a></div><div class=\"column column-8\"><h3>A clear result itm-featured</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><strong>Before.</strong> The context was repeated.</p><p><strong>After.</strong> The checks arrive together.</p><p><strong>How it works.</strong> The workflow groups evidence.</p></div></div></section><section class=\"zone\" data-zone-index=\"5\"><div class=\"grid\"><div class=\"column column-12\"><h2>Local</h2><p><span style=\"color:#5F6368;\">local subtitle</span></p></div></div></section><section class=\"zone\" data-zone-index=\"6\"><div class=\"grid\"><div class=\"column column-12\"><h3>A clear result itm-local-0</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p><span class=\"fontSizeXLargePlus\"><span style=\"color:#2457A6;\">42 of 48</span></span><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">checks used the shared format · measured</span></span></p><p>A compact handoff carries useful context.</p><p><span class=\"fontSizeSmall\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>●&nbsp;Running</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></p><a class=\"button\" href=\"https://acme.invalid/note\">Read the note</a></div></div></section><section class=\"zone\" data-zone-index=\"7\"><div class=\"grid\"><div class=\"column column-12\"><h2>Practice</h2><p><span style=\"color:#5F6368;\">practice subtitle</span></p></div></div></section><section class=\"zone\" data-zone-index=\"8\"><div class=\"grid\"><div class=\"column column-8\"><h3>Run a bounded review</h3><p><span class=\"fontSizeSmall\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><p>Separate evidence checks from editorial review.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>1</strong></span></span>&nbsp;&nbsp;Choose a workflow.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>2</strong></span></span>&nbsp;&nbsp;Collect evidence.</p><p><span class=\"fontSizeLarge\"><span style=\"color:#2457A6;\"><strong>3</strong></span></span>&nbsp;&nbsp;Record one next step.</p></div><div class=\"column column-4\"><table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><strong>Get help</strong></p><p><span style=\"color:#5F6368;\">Bring a small workflow.</span></p><p><span style=\"color:#5F6368;\">contact Person B</span></p></td></tr></tbody></table><a class=\"button\" href=\"https://acme.invalid/guide\">Open the guide</a></div></div></section><section class=\"zone soft\" data-zone-index=\"9\"><div class=\"grid\"><div class=\"column column-12\"><h2>Adoption</h2><p><span style=\"color:#5F6368;\">adoption subtitle</span></p><p><strong>Reused</strong><span style=\"color:#5F6368;\">:</span>&nbsp;The loop was reused. <a href=\"https://acme.invalid/adoption\" style=\"color:#2457A6;text-decoration:none;\">See the note&nbsp;›</a><br><strong>Share a win</strong><span style=\"color:#5F6368;\">:</span>&nbsp;Send the next improvement. <a href=\"https://acme.invalid/share\" style=\"color:#2457A6;text-decoration:none;\">Share a win&nbsp;›</a></p></div></div></section><section class=\"zone\" data-zone-index=\"10\"><div class=\"grid\"><div class=\"column column-12\"><h2>About</h2><p><span style=\"color:#5F6368;\">about subtitle</span></p><p>This example program improves engineering practice.</p></div></div></section><section class=\"zone\" data-zone-index=\"11\"><div class=\"grid\"><div class=\"column column-4\"><table style=\"width:100%;border-collapse:collapse;border-style:none;border-width:0;\"><tbody><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;padding:18px 20px;vertical-align:top;border-style:none;border-width:0;\"><p><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Review and automation</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Goal</span><br><span style=\"color:#1D1D1F;\">Make useful changes repeatable.</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">People</span><br><span style=\"color:#1D1D1F;\">Person A, Person B</span></span></p><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Latest</span><br><span style=\"color:#1D1D1F;\">A clear result itm-featured</span></span></p><p><span class=\"fontSizeSmall\"><a href=\"https://acme.invalid/program\" style=\"color:#2457A6;text-decoration:none;\">Program page&nbsp;›</a></span></p></td></tr></tbody></table></div></div></section><section class=\"zone\" data-zone-index=\"12\"><div class=\"grid\"><div class=\"column column-12\"><p><span style=\"color:#5F6368;\">For help, contact Person A, Acme TPM.</span></p></div></div></section><section class=\"zone soft\" data-zone-index=\"13\"><div class=\"grid\"><div class=\"column column-12\"><p><span class=\"fontSizeSmall\"><span style=\"color:#5F6368;\">Numbers are shown with their evidence label.</span></span></p></div></div></section></main></body></html>\n"
+  "preview_html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Acme Productivity Wins</title><style>\n:root { color: #1D1D1F; background: #fff; font-family: Segoe UI, -apple-system, Roboto, Helvetica, Arial, sans-serif; }\n* { box-sizing: border-box; }\nbody { margin: 0; background: #fff; }\nmain { max-width: 1120px; margin: 0 auto; overflow-wrap: anywhere; }\n.masthead img { display: block; width: 100%; max-height: 320px; object-fit: cover; }\n.title { padding: 28px 32px 20px; }\n.title p { color: #5F6368; margin: 4px 0; }\n.zone { padding: 24px 32px; }\n.zone.soft { background: #F5F6F8; }\n.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; }\n.column { min-width: 0; grid-column: span 12; }\n.column-4 { grid-column: span 4; } .column-6 { grid-column: span 6; }\n.column-8 { grid-column: span 8; }\n.button { display: inline-block; margin-top: 8px; padding: 8px 14px;\n  color: #fff; background: #2457A6; text-decoration: none; border-radius: 2px; }\nh1 { color: #1D1D1F; font-size: 2.25rem; margin: 0; }\nh2 { color: #1D1D1F; font-size: 1.7rem; margin: 0 0 8px; }\nh3 { color: #1D1D1F; margin-top: 0; }\np { line-height: 1.45; } a { color: #2457A6; }\ntable { max-width: 100%; } td { overflow-wrap: anywhere; }\n.fontSizeSmall { font-size: .82rem; }\n.fontSizeLarge { font-size: 1.15rem; }\n.fontSizeXLargePlus { font-size: 1.6rem; font-weight: 600; }\n.fontSizeXxLargePlus { font-size: 2rem; font-weight: 600; }\n@media (max-width: 720px) {\n  .title, .zone { padding-left: 18px; padding-right: 18px; }\n  .grid { grid-template-columns: 1fr; gap: 12px; }\n  .column-4, .column-6, .column-8 { grid-column: span 1; }\n}\n</style></head><body><main><header class=\"masthead\"><img src=\"https://acme.invalid/banner.png\" alt=\"Abstract blocks\"><div class=\"title\"><h1>Acme Productivity Wins</h1><p>Edition 1, Nov 2026</p></div></header><section class=\"zone\" data-zone-index=\"2\"><div class=\"grid\"><div class=\"column column-12\"><p style=\"margin-top:6px;\"><span class=\"fontSizeLarge\"><span style=\"color:#1D1D1F;\">What changed this month and what readers can reuse.</span></span></p></div></div></section><section class=\"zone soft\" data-zone-index=\"3\"><div class=\"grid\"><div class=\"column column-12\"><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:2%;\"><col style=\"width:46%;\"><col style=\"width:2%;\"><col style=\"width:46.85%;\"><col style=\"width:2%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"9\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td colspan=\"5\" style=\"background-color:#2457A6;border-style:none;border-width:0;padding:16px 24px 6px;vertical-align:top;\"><p><span class=\"fontSizeSmall\"><strong><span style=\"color:#F5F6F8;\">FEATURED&nbsp;&nbsp;·&nbsp;&nbsp;TEAM A</span></strong></span></p><h3><span style=\"color:#F5F6F8;\">A clear result itm-featured</span></h3></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:16px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:4px 18px 0;vertical-align:top;\"><p style=\"margin-bottom:0;\"><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:16px 24px 0;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;height:12px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;height:4px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#5F6368;color:#F5F6F8;\"><strong>&nbsp;&nbsp;STARTED AS&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The context was repeated.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 18px 4px;vertical-align:top;\"><p style=\"margin:0 0 8px 0;\"><span class=\"fontSizeSmall\"><span style=\"background-color:#2457A6;color:#F5F6F8;\"><strong>&nbsp;&nbsp;TODAY&nbsp;&nbsp;</strong></span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The checks arrive together.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#F5F6F8;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td colspan=\"5\" style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 24px 16px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong>How it works.</strong> The workflow groups evidence.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"6\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure></div></div></section><section class=\"zone\" data-zone-index=\"4\"><div class=\"grid\"><div class=\"column column-12\"><h2>Local</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">local subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:29%;\"><col style=\"width:69.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 8px 12px 20px;vertical-align:top;\"><p><span class=\"fontSizeXxLargePlus\"><span style=\"color:#2457A6;\"><strong class=\"fontSizeXxLargePlus\">42 of 48</strong></span></span><br><span class=\"fontSizeMedium\"><span style=\"color:#1D1D1F;\">checks used the shared format</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px 12px;vertical-align:top;\"><h4>A clear result itm-local-0</h4><p><span class=\"fontSizeMediumPlus\">A compact handoff carries useful context.</span></p><p><span class=\"fontSizeMedium\"><span style=\"background-color:#EAF4EF;color:#17633D;\"><strong>&nbsp;●&nbsp;Running&nbsp;</strong></span>&nbsp;&nbsp;<span style=\"color:#5F6368;\">Person A, Example</span></span></p><p><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><span style=\"color:#1D1D1F;\"><strong>Contact:</strong> Person B.</span></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"3\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure></div></div></section><section class=\"zone\" data-zone-index=\"5\"><div class=\"grid\"><div class=\"column column-12\"><h2>Practice</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">practice subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:98.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"5\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:14px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<span style=\"color:#5F6368;\">Team A</span></span></p><h4>Run a bounded review</h4><p><span class=\"fontSizeMediumPlus\">Separate evidence checks from editorial review.</span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">1</span></strong>&nbsp;&nbsp;&nbsp;Choose a workflow.<br><strong><span style=\"color:#2457A6;\">2</span></strong>&nbsp;&nbsp;&nbsp;Collect evidence.<br><strong><span style=\"color:#2457A6;\">3</span></strong>&nbsp;&nbsp;&nbsp;Record one next step.</span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:12px 22px 12px;vertical-align:top;\"><p><span class=\"fontSizeMediumPlus\"><strong><span style=\"color:#2457A6;\">Get help</span></strong><br><span style=\"color:#5F6368;\">Bring a small workflow.<br>Contact: Person B</span></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/guide\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Open the guide&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure></div></div></section><section class=\"zone soft\" data-zone-index=\"6\"><div class=\"grid\"><div class=\"column column-12\"><h2>Adoption</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">adoption subtitle</span></span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"><col style=\"width:2%;\"><col style=\"width:1%;\"><col style=\"width:30.85%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" rowspan=\"3\" style=\"min-width:6px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">REUSED</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\">The loop was reused. <a href=\"https://acme.invalid/adoption\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>See the note&nbsp;›</strong></a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 16px 10px;vertical-align:top;\"><p style=\"margin-bottom:4px;\"><span class=\"fontSizeSmall\"><strong><span style=\"color:#5F6368;\">SHARE A WIN</span></strong></span></p><p style=\"margin-bottom:0;\"><span class=\"fontSizeMediumPlus\"><a href=\"https://acme.invalid/share\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\">Send the next improvement.</a></span></p></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td align=\"center\" style=\"min-width:1px;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td align=\"center\" colspan=\"2\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure></div></div></section><section class=\"zone\" data-zone-index=\"7\"><div class=\"grid\"><div class=\"column column-12\"><h2>About</h2><p style=\"margin-bottom:10px;\"><span class=\"fontSizeMedium\"><span style=\"color:#5F6368;\">about subtitle</span></span></p><p><span class=\"fontSizeMediumPlus\">This example program improves engineering practice. </span></p><figure class=\"table canvasRteResponsiveTable\" title=\"Table\" style=\"width:100%;overflow:hidden;\"><table style=\"border-style:none;border-width:0;\"><colgroup><col style=\"width:0.15%;\"><col style=\"width:26%;\"><col style=\"width:26%;\"><col style=\"width:47.7%;\"><col style=\"width:0.15%;\"></colgroup><tbody><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Area</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">People</span></strong></span></td><td style=\"background-color:#2457A6;border-style:none;border-width:0;padding:8px 14px;\"><span class=\"fontSizeMedium\"><strong><span style=\"color:#F5F6F8;\">Latest</span></strong></span></td><td align=\"center\" style=\"min-width:1px;background-color:#2457A6;border-style:none;border-width:0;padding:0 !important;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\"><span style=\"color:#2457A6;\">■</span>&nbsp;<strong>Team A</strong><br><span style=\"color:#5F6368;\">Review and automation</span></span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">Person A, Person B</span></td><td style=\"background-color:#F5F6F8;border-style:none;border-width:0;padding:10px 14px;vertical-align:top;\"><span class=\"fontSizeMedium\">A compact handoff carries useful context. <a href=\"https://acme.invalid/note\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Read the note&nbsp;›</strong></a> <a href=\"https://acme.invalid/program\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"color:#2457A6;text-decoration:none;\"><strong>Program page&nbsp;›</strong></a></span></td><td align=\"center\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr><tr style=\"border-style:none;border-width:0;\"><td align=\"center\" colspan=\"5\" style=\"min-width:1px;background-color:#5F6368;border-style:none;border-width:0;padding:0 !important;height:1px;font-size:1px;line-height:1px;\"></td></tr></tbody></table></figure></div></div></section></main></body></html>\n"
 }

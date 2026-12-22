@@ -35,7 +35,7 @@ def test_renderer_consumes_resolved_store_fixture() -> None:
     assert artifacts.render_mode.value == "issue"
     assert len(artifacts.manifest.render_digest) == 64
     assert any(
-        control.get("innerHTML", "").startswith("<h2>Featured win</h2>")
+        "FEATURED WIN" in control.get("innerHTML", "")
         for control in canvas
     )
     assert any(

@@ -52,6 +52,83 @@ def _load_issue(program_root: Path):
     return edition, plan, resolve_issue(program_root, edition, plan)
 
 
+def test_plan_content_round_trips_and_edition_rejects_monthly_content(program_root: Path) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "issues" / "issue_001" / "plan.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["tiles"] = [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": "A useful result."}]
+    raw["article_plugs"] = [{"label": "A guide", "url": "https://acme.invalid", "description": "A useful guide."}]
+    raw["closing"] = {"title": "Next", "text": "Share", "link": {"label": "Team", "url": "https://acme.invalid"}, "forward": "Forward"}
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    plan = load_plan(program_root, "acme_wins", 1)
+    assert plan.tiles[0].item_id == "itm-featured"
+    assert plan.tiles[0].fact_id == "first-pass-time"
+    assert plan.article_plugs[0].description == "A useful guide."
+    assert plan.closing.title == "Next"
+    edition_path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["tiles"] = raw["tiles"]
+    edition_path.write_text(yaml.safe_dump(edition), encoding="utf-8")
+    with pytest.raises(ValueError, match="plan.yaml"):
+        load_edition(program_root, "acme_wins")
+
+
+def test_plan_tile_unknown_fact_and_fact_without_source_fail(program_root: Path) -> None:
+    edition, plan, _ = _load_issue(program_root)
+    from src.core.magazine.models import TileConfig
+    from src.core.magazine.gates import GateContext, evaluate_mg1
+    from src.core.config_loader import EditorialRules, VerbositySettings
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "unknown", "A result."),))
+    issue = resolve_issue(program_root, edition, plan)
+    assert not evaluate_mg1(GateContext(issue, (), (), rules, "render")).passed
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "first-pass-time", "A result."),))
+    issue = resolve_issue(program_root, edition, plan)
+    item = issue.items[0].item
+    fact = replace(item.facts[0], sources=())
+    item = replace(item, facts=(fact,))
+    issue = replace(issue, items=(replace(issue.items[0], item=item), *issue.items[1:]))
+    assert any("source" in value for value in evaluate_mg1(GateContext(issue, (), (), rules, "render")).diagnostics)
+
+
+def test_plan_plug_description_is_gated_authored_text(program_root: Path) -> None:
+    from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig
+    from src.core.config_loader import EditorialRules, VerbositySettings
+    from src.core.magazine.gates import GateContext, evaluate_mg1, evaluate_mg6
+    edition, plan, _ = _load_issue(program_root)
+    edition = replace(edition, groups=(replace(edition.groups[0], story_label="Stories", people_display="People"), *edition.groups[1:]))
+    plan = replace(plan, article_plugs=(ArticlePlug("Guide", "https://acme.invalid", "Sponsors:", (ActionLink("Link", "https://acme.invalid/link"),)),),
+                    closing=ClosingConfig("Next", "Share", ActionLink("Contact", "https://acme.invalid/contact"), "Forward"))
+    issue = resolve_issue(program_root, edition, plan)
+    assert any(span.path == "plan.article_plugs.0.description" and span.text == "Sponsors:"
+               and span.origin == TextOrigin.AUTHORED for span in iter_text_spans(issue))
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    assert evaluate_mg1(GateContext(issue, (), (), rules, "render")).passed
+    assert any("style literal" in text for text in evaluate_mg6(GateContext(issue, (), (), rules, "render")).diagnostics)
+
+
+def test_stat_pair_rejects_unknown_duplicate_and_wrong_count(program_root: Path) -> None:
+    from src.core.magazine.gates import GateContext, evaluate_mg6
+    from src.core.config_loader import EditorialRules, VerbositySettings
+    edition, plan, issue = _load_issue(program_root)
+    item = issue.items[0].item
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    for ids in (("missing",), ("first-pass-time", "first-pass-time"), ("first-pass-time", "other", "third")):
+        changed = replace(issue.items[0], item=replace(item, stat_pair=ids))
+        with pytest.raises(ValueError, match="stat_pair|stat pair"):
+            from src.core.magazine.renderer import render_issue
+            render_issue(replace(issue, items=(changed, *issue.items[1:])), (), "1.0.0")
+    payload = item_to_payload(item)
+    payload["stat_pair"] = ["unknown"]
+    with pytest.raises(ValueError, match="stat_pair"):
+        item_from_payload(payload)
+    payload["stat_pair"] = []
+    payload["contact"] = {"person": "person:person_a", "url": "https://acme.invalid/contact"}
+    assert item_from_payload(payload).contact.url == "https://acme.invalid/contact"
+    payload["contact"]["url"] = "bad url"
+    with pytest.raises(ValueError, match="URL"):
+        item_from_payload(payload)
+
+
 def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     edition = load_edition(program_root, "acme_wins")
     assert edition.program_id == "acme"
@@ -73,7 +150,7 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert edition.palette.text_primary == "#1D1D1F"
     assert edition.palette.text_secondary == "#5F6368"
     assert edition.palette.surface == "#F5F6F8"
-    assert edition.page.description_policy.value == "custom"
+    assert not hasattr(edition.page, "description_policy")
     assert edition.page.file_name == "Acme-Productivity-Wins-{issue:03d}.aspx"
     assert edition.page.title_web_part.banner_url == "{banner_url}"
     assert edition.typography.featured_stat == "fontSizeXxLargePlus"
@@ -125,7 +202,7 @@ def test_practice_item_loads_and_round_trips_facts(program_root: Path) -> None:
 def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> None:
     path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    for key in ("description_policy", "file_name", "title_web_part"):
+    for key in ("file_name", "title_web_part"):
         payload["page"].pop(key)
     payload.pop("typography")
     payload.pop("packet_email")
@@ -133,7 +210,6 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
 
     edition = load_edition(program_root, "acme_wins")
 
-    assert edition.page.description_policy.value == "custom"
     assert edition.page.file_name == "issue-{issue:03d}.aspx"
     assert edition.page.title_web_part.title == "{title}"
     assert edition.typography.grid_stat == "fontSizeXLargePlus"
@@ -145,6 +221,7 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
     ("page_update", "message"),
     [
         ({"description_policy": "generated-later"}, "description_policy"),
+        ({"description": "old page description"}, "description"),
         ({"file_name": "../Issue-{issue}.aspx"}, "file_name"),
         ({"file_name": "Issue-{unknown}.aspx"}, "file_name"),
         ({"file_name": "Issue-{issue.aspx"}, "file_name"),
@@ -164,6 +241,58 @@ def test_load_edition_rejects_invalid_new_page_fields(
 
     with pytest.raises(ValueError, match=message):
         load_edition(program_root, "acme_wins")
+
+
+def test_banner_identity_and_card_config_round_trip(program_root: Path) -> None:
+    edition = load_edition(program_root, "acme_wins")
+    assert edition.page.banner.site_id == "00000000-0000-0000-0000-000000000002"
+    assert edition.page.banner.web_id == "00000000-0000-0000-0000-000000000003"
+    assert edition.page.banner.list_id == "00000000-0000-0000-0000-000000000004"
+    assert edition.page.banner.unique_id == "00000000-0000-0000-0000-000000000005"
+    plan = load_plan(program_root, "acme_wins", 1)
+    assert plan.tiles == ()
+    assert plan.article_plugs == ()
+    assert plan.closing is None
+
+
+@pytest.mark.parametrize("key", ["site_id", "web_id", "list_id", "unique_id"])
+def test_banner_identity_requires_each_guid(program_root: Path, key: str) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del payload["page"]["banner"][key]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_edition(program_root, "acme_wins")
+    payload["page"]["banner"][key] = "not-a-guid"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_edition(program_root, "acme_wins")
+
+
+def test_story_card_fields_round_trip(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload.update({
+        "eyebrow": "FEATURED WIN",
+        "stat_pair": ["first-pass-time"],
+        "status_line": "Live",
+        "started_as": "A small trial.",
+        "today": "A shared practice.",
+        "how_it_works": "It groups evidence.",
+        "try_it": "Start with one case.",
+        "footer_links": [{"label": "Guide", "url": "https://acme.invalid/guide"}],
+    })
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    item = load_item(program_root, "itm-featured")
+    assert item.eyebrow == "FEATURED WIN"
+    assert item.stat_pair == ("first-pass-time",)
+    assert item.status_line == "Live"
+    assert item.started_as == "A small trial."
+    assert item.today == "A shared practice."
+    assert item.how_it_works == "It groups evidence."
+    assert item.try_it == "Start with one case."
+    assert item.footer_links[0].label == "Guide"
+    assert item_from_payload(item_to_payload(item)) == item
 
 
 def test_load_edition_rejects_empty_packet_email_template(

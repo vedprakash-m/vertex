@@ -36,10 +36,13 @@ packet_email:
 page:
   title: "Program B Notes"
   topic: "Issue {issue}"
-  description: "A synthetic second-program issue."
   banner:
     url: "https://program-b.invalid/assets/notes.png"
     alt: "Program B banner"
+    site_id: "00000000-0000-0000-0000-000000000002"
+    web_id: "00000000-0000-0000-0000-000000000003"
+    list_id: "00000000-0000-0000-0000-000000000004"
+    unique_id: "00000000-0000-0000-0000-000000000005"
 intro: ["A different configuration with different sections."]
 scope_bar: false
 sections:

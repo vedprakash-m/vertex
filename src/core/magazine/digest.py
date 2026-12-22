@@ -56,6 +56,7 @@ def packet_digest(
     resolved: ResolvedItem,
     placement: Placement,
     evidence_labels: Mapping[str, str] | None = None,
+    tiles: tuple[Any, ...] = (),
 ) -> str:
     validate_placement_section_id(placement.section_id)
     resolved_payload = asdict(resolved)
@@ -66,6 +67,12 @@ def packet_digest(
     }
     if evidence_labels is not None:
         payload["evidence_labels"] = dict(evidence_labels)
+    owned_tiles = [tile for tile in tiles if tile.item_id == resolved.item.id]
+    if owned_tiles:
+        payload["tiles"] = [
+            {"fact_id": tile.fact_id, "caption": tile.caption, "anchor_to": tile.anchor_to}
+            for tile in owned_tiles
+        ]
     return _sha256(payload)
 
 

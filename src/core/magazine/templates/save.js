@@ -56,7 +56,7 @@ const predictedCanvasText = (value, site) => {
     row && typeof row === "object" ? Object.values(row).some(hasFloat) : false;
   if (hasFloat(controls)) return value;
   const siteHost = new RegExp(String.raw`^https://([A-Za-z0-9.-]+(?::[0-9]+)?)(?:/|$)`);
-  const sameLink = new RegExp(String.raw`^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([^/\\#][A-Za-z0-9._~:/?@!$&()*+,;=%#-]*)$`);
+  const sameLink = new RegExp(String.raw`^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([A-Za-z0-9._~:?@!$&()*+,;=%-][A-Za-z0-9._~:/?@!$&()*+,;=%#-]*)$`);
   const unsafeLink = new RegExp(String.raw`%2e|&(?:#(?:x[0-9a-f]+|[0-9]+)|[a-z][a-z0-9]+);|(?:^|/)\.\.?(?:/|$)`, "i");
   const teamsLink = new RegExp(String.raw`^https://teams\.microsoft\.com/l/chat/0/0\?users=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:,[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)*$`);
   const htmlTag = new RegExp(String.raw`(<(?:[^>"']|"[^"]*"|'[^']*')*>)`);
@@ -64,7 +64,7 @@ const predictedCanvasText = (value, site) => {
   const relative = input => {
     const host = typeof site === "string" ? site.match(siteHost) : null;
     const link = input.match(sameLink);
-    if (!host || !link || host[1] !== link[1] || unsafeLink.test(input)) return input;
+    if (!host || !link || link[0] !== input || host[1] !== link[1] || unsafeLink.test(input)) return input;
     return "/" + link[2];
   };
   const teamsUsers = input => teamsLink.test(input) ? input.replaceAll("@", "%40") : input;

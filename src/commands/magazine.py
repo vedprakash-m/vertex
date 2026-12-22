@@ -4,7 +4,7 @@ from datetime import date
 import json
 from pathlib import Path
 import sys
-from typing import Literal, Mapping, cast
+from typing import Annotated, Literal, Mapping, cast
 from uuid import uuid4
 
 import click
@@ -330,6 +330,16 @@ def plan_drop_command(
         item,
         reason,
     )
+
+
+@plan_app.command("content")
+def plan_content_command(
+    program: str = typer.Option(..., "--program"),
+    edition: str = typer.Option(..., "--edition"),
+    issue: int = typer.Option(..., "--issue", min=1),
+    file: Annotated[Path, typer.Option("--file")] = ...,
+) -> None:
+    magazine_authoring.plan_content_command(program, edition, issue, file)
 
 
 @intake_app.command("import")

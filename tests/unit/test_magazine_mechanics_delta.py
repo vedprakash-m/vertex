@@ -200,12 +200,19 @@ process.stdout.write(crypto.createHash("sha256").update(context.result).digest("
     ("https://example.test/a\u00e9b", "https://example.test/a\u00e9b"),
     ("https://example.test/a\x00b", "https://example.test/a\x00b"),
     ("https://example.test/a b", "https://example.test/a b"),
+    ("https://example.test/\tpath", "https://example.test/\tpath"),
+    ("https://example.test/\u00e9path", "https://example.test/\u00e9path"),
+    ("https://example.test/path\n", "https://example.test/path\n"),
 ])
 def test_url_rewrites_are_safe_and_identical_in_both_runtimes(url: str, expected: str) -> None:
-    rows = [{"innerHTML": f'<a href="{url}">link</a>'}]
+    image_expected = expected if url.startswith("https://example.test") else url
+    rows = [{"innerHTML": f'<a href="{url}">link</a>', "webPartData": {
+        "serverProcessedContent": {"imageSources": {"imageSource": url}},
+    }}]
     encoded = _encoded(rows)
     normalized = canvas.normalize_saved_canvas(encoded, SITE)
     assert json.loads(normalized)[0]["innerHTML"] == f'<a href="{expected}">link</a>'
+    assert json.loads(normalized)[0]["webPartData"]["serverProcessedContent"]["imageSources"]["imageSource"] == image_expected
     script = r"""
 import fs from "node:fs"; import vm from "node:vm"; import crypto from "node:crypto";
 const source=fs.readFileSync(process.argv[1],"utf8");

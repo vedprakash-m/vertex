@@ -8,7 +8,7 @@ import re
 _CONTROL_LAST = ("innerHTML", "webPartData")
 _PROCESSED = ("htmlStrings", "searchablePlainTexts", "imageSources", "links")
 _SITE_HOST = r"^https://([A-Za-z0-9.-]+(?::[0-9]+)?)(?:/|$)"
-_SAME_LINK = r"^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([^/\\#][A-Za-z0-9._~:/?@!$&()*+,;=%#-]*)$"
+_SAME_LINK = r"^https://([A-Za-z0-9.-]+(?::[0-9]+)?)/([A-Za-z0-9._~:?@!$&()*+,;=%-][A-Za-z0-9._~:/?@!$&()*+,;=%#-]*)$"
 _UNSAFE_LINK = r"%2e|&(?:#(?:x[0-9a-f]+|[0-9]+)|[a-z][a-z0-9]+);|(?:^|/)\.\.?(?:/|$)"
 _TEAMS_LINK = r"^https://teams\.microsoft\.com/l/chat/0/0\?users=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(?:,[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)*$"
 _HTML_TAG = r"""(<(?:[^>"']|"[^"]*"|'[^']*')*>)"""

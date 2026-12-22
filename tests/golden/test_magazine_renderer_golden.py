@@ -5,7 +5,7 @@ import hashlib
 import json
 import sys
 import types
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -185,8 +185,10 @@ def _robustness_golden_text() -> str:
     projections: dict[str, object] = {}
     for name, issue in cases.items():
         artifacts = render_issue(issue, (), "1.0.0")
+        payload = json.loads(artifacts.payload_json)
+        payload["canvas"] = [control for control in payload["canvas"] if control.get("position") is not None]
         projection = project_expected(
-            artifacts,
+            replace(artifacts, payload_json=json.dumps(payload).encode("utf-8")),
             "https://acme.invalid/teams/example",
         )
         payload = json.dumps(
