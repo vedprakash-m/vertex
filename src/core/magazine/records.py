@@ -98,8 +98,8 @@ def release_draft(
         observed_at = row.get("observed_at")
         if isinstance(approved_at, str) and isinstance(observed_at, str):
             try:
-                approved_time = datetime.fromisoformat(approved_at.replace("Z", "+00:00"))
-                observed_time = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+                approved_time = datetime.fromisoformat(approved_at)
+                observed_time = datetime.fromisoformat(observed_at)
             except ValueError:
                 pass
             else:
