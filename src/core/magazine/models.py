@@ -43,11 +43,6 @@ class RenderMode(str, Enum):
     REFERENCE_COMPARISON = "reference_comparison"
 
 
-class DescriptionPolicy(str, Enum):
-    CUSTOM = "custom"
-    GENERATED = "generated"
-
-
 @dataclass(frozen=True, slots=True)
 class SharePointConfig:
     site: str
@@ -59,6 +54,10 @@ class SharePointConfig:
 class BannerConfig:
     url: str
     alt: str
+    site_id: str
+    web_id: str
+    list_id: str
+    unique_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,9 +72,7 @@ class TitleWebPartTemplate:
 class PageConfig:
     title: str
     topic: str
-    description: str
     banner: BannerConfig
-    description_policy: DescriptionPolicy = DescriptionPolicy.CUSTOM
     file_name: str = "issue-{issue:03d}.aspx"
     title_web_part: TitleWebPartTemplate = field(
         default_factory=TitleWebPartTemplate
@@ -115,6 +112,32 @@ class SectionConfig:
     requires: tuple[str, ...]
     headline_max: int | None
     about_fields: tuple[str, ...]
+    show_heading: bool = True
+    anchor: str | None = None
+    color: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TileConfig:
+    stat: str
+    caption: str
+    anchor: str
+    color: str
+
+
+@dataclass(frozen=True, slots=True)
+class ArticlePlug:
+    label: str
+    url: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClosingConfig:
+    title: str
+    text: str
+    link: ActionLink
+    forward: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +215,9 @@ class EditionConfig:
     typography: TypographyConfig = field(default_factory=TypographyConfig)
     packet_email: Mapping[str, str] = field(default_factory=dict)
     downloads_dir: Path | None = None
+    tiles: tuple[TileConfig, ...] = ()
+    article_plugs: tuple[ArticlePlug, ...] = ()
+    closing: ClosingConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +277,14 @@ class StoryItem:
     facts: tuple[ItemFact, ...]
     kind_fields: Mapping[str, str]
     sensitivity: str
+    eyebrow: str | None = None
+    stat_pair: tuple[str, ...] = ()
+    status_line: str | None = None
+    started_as: str | None = None
+    today: str | None = None
+    how_it_works: str | None = None
+    try_it: str | None = None
+    footer_links: tuple[ActionLink, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

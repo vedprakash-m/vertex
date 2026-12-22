@@ -73,7 +73,7 @@ def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     assert edition.palette.text_primary == "#1D1D1F"
     assert edition.palette.text_secondary == "#5F6368"
     assert edition.palette.surface == "#F5F6F8"
-    assert edition.page.description_policy.value == "custom"
+    assert not hasattr(edition.page, "description_policy")
     assert edition.page.file_name == "Acme-Productivity-Wins-{issue:03d}.aspx"
     assert edition.page.title_web_part.banner_url == "{banner_url}"
     assert edition.typography.featured_stat == "fontSizeXxLargePlus"
@@ -125,7 +125,7 @@ def test_practice_item_loads_and_round_trips_facts(program_root: Path) -> None:
 def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> None:
     path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    for key in ("description_policy", "file_name", "title_web_part"):
+    for key in ("file_name", "title_web_part"):
         payload["page"].pop(key)
     payload.pop("typography")
     payload.pop("packet_email")
@@ -133,7 +133,6 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
 
     edition = load_edition(program_root, "acme_wins")
 
-    assert edition.page.description_policy.value == "custom"
     assert edition.page.file_name == "issue-{issue:03d}.aspx"
     assert edition.page.title_web_part.title == "{title}"
     assert edition.typography.grid_stat == "fontSizeXLargePlus"
@@ -145,6 +144,7 @@ def test_load_edition_defaults_new_presentation_fields(program_root: Path) -> No
     ("page_update", "message"),
     [
         ({"description_policy": "generated-later"}, "description_policy"),
+        ({"description": "old page description"}, "description"),
         ({"file_name": "../Issue-{issue}.aspx"}, "file_name"),
         ({"file_name": "Issue-{unknown}.aspx"}, "file_name"),
         ({"file_name": "Issue-{issue.aspx"}, "file_name"),
@@ -164,6 +164,57 @@ def test_load_edition_rejects_invalid_new_page_fields(
 
     with pytest.raises(ValueError, match=message):
         load_edition(program_root, "acme_wins")
+
+
+def test_banner_identity_and_card_config_round_trip(program_root: Path) -> None:
+    edition = load_edition(program_root, "acme_wins")
+    assert edition.page.banner.site_id == "00000000-0000-0000-0000-000000000002"
+    assert edition.page.banner.web_id == "00000000-0000-0000-0000-000000000003"
+    assert edition.page.banner.list_id == "00000000-0000-0000-0000-000000000004"
+    assert edition.page.banner.unique_id == "00000000-0000-0000-0000-000000000005"
+    assert edition.tiles == ()
+    assert edition.article_plugs == ()
+    assert edition.closing is None
+
+
+@pytest.mark.parametrize("key", ["site_id", "web_id", "list_id", "unique_id"])
+def test_banner_identity_requires_each_guid(program_root: Path, key: str) -> None:
+    path = program_root / "magazine" / "editions" / "acme_wins" / "edition.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del payload["page"]["banner"][key]
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_edition(program_root, "acme_wins")
+    payload["page"]["banner"][key] = "not-a-guid"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_edition(program_root, "acme_wins")
+
+
+def test_story_card_fields_round_trip(program_root: Path) -> None:
+    path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    payload.update({
+        "eyebrow": "FEATURED WIN",
+        "stat_pair": ["result", "result"],
+        "status_line": "Live",
+        "started_as": "A small trial.",
+        "today": "A shared practice.",
+        "how_it_works": "It groups evidence.",
+        "try_it": "Start with one case.",
+        "footer_links": [{"label": "Guide", "url": "https://acme.invalid/guide"}],
+    })
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    item = load_item(program_root, "itm-featured")
+    assert item.eyebrow == "FEATURED WIN"
+    assert item.stat_pair == ("result", "result")
+    assert item.status_line == "Live"
+    assert item.started_as == "A small trial."
+    assert item.today == "A shared practice."
+    assert item.how_it_works == "It groups evidence."
+    assert item.try_it == "Start with one case."
+    assert item.footer_links[0].label == "Guide"
+    assert item_from_payload(item_to_payload(item)) == item
 
 
 def test_load_edition_rejects_empty_packet_email_template(

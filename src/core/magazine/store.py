@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import fields, is_dataclass, replace
 from datetime import date, datetime, timezone
 from string import Formatter
+from uuid import UUID
 import os
 from pathlib import Path
 import re
@@ -16,12 +17,12 @@ from src.core.people_entity_schema import (AliasStatus, CanonicalEntity,
     EntityAlias, EntityRedirect, EntityStatus, load_entities_document)
 from src.core.people_namespace_bridge import resolve_ref_to_canonical_entity_id
 from src.core.yaml_utils import load_yaml_mapping
-from .models import (ActionLink, AudienceConfig, BannerConfig, ContactLine,
-    DescriptionPolicy, EditionConfig, EvidenceLabel, FactPeriod, GroupConfig,
+from .models import (ActionLink, ArticlePlug, AudienceConfig, BannerConfig, ClosingConfig, ContactLine,
+    EditionConfig, EvidenceLabel, FactPeriod, GroupConfig,
     HelpConfig, IssuePlan, ItemFact, ItemStatus, MagazineItem, PageConfig,
     PaletteConfig, Placement, PracticeItem, ResolvedIssue, ResolvedItem,
     ResolvedPerson, SectionConfig, SharePointConfig, StaticLine, StoryItem,
-    TitleWebPartTemplate, TypographyConfig, UpdateItem)
+    TileConfig, TitleWebPartTemplate, TypographyConfig, UpdateItem)
 _EDITION_ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _ITEM_ID = re.compile(r"^itm-[a-z0-9-]{1,60}$")
 _LOCAL_ID = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
@@ -37,7 +38,8 @@ _PRIMITIVE_KINDS = {
     "about": frozenset(),
 }
 _KIND_FIELDS = {
-    "story": frozenset({"title", "summary", "body", "before", "after", "how_it_works", "headline"}),
+    "story": frozenset({"title", "summary", "body", "before", "after", "how_it_works", "headline",
+                        "eyebrow", "stat_pair", "status_line", "started_as", "today", "try_it", "footer_links"}),
     "practice": frozenset({"title", "summary", "steps"}),
     "update": frozenset({"summary", "row_label"}),
 }
@@ -55,6 +57,12 @@ def _str(value: object, name: str) -> str:
     return value
 def _optional_str(value: object, name: str) -> str | None:
     return None if value is None else _str(value, name)
+def _guid(value: object, name: str) -> str:
+    text = _str(value, name)
+    try:
+        return str(UUID(text))
+    except ValueError as error:
+        raise ValueError(f"{name} must be a GUID.") from error
 def _int(value: object, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{name} must be an integer.")
@@ -172,6 +180,32 @@ def _link(payload: object, name: str) -> ActionLink:
         text_decoration=decoration,
     )
 def _optional_link(payload: object, name: str) -> ActionLink | None: return None if payload is None else _link(payload, name)
+def _card_link(payload: object, name: str) -> ActionLink:
+    raw = _mapping(payload, name)
+    url = _str(raw.get("url"), f"{name}.url")
+    if not url.startswith(("#", "https://")) or url == "#":
+        raise ValueError(f"{name}.url must use https or an in-page anchor.")
+    return ActionLink(_str(raw.get("label"), f"{name}.label"), url)
+def _tile(value: object) -> TileConfig:
+    raw = _mapping(value, "tile")
+    anchor = _str(raw.get("anchor"), "tile.anchor")
+    if not re.fullmatch(r"#[A-Za-z0-9_-]+", anchor):
+        raise ValueError("tile.anchor must be an in-page #anchor.")
+    return TileConfig(_str(raw.get("stat"), "tile.stat"),
+        _str(raw.get("caption"), "tile.caption"), anchor,
+        _str(raw.get("color"), "tile.color"))
+def _article_plug(value: object) -> ArticlePlug:
+    raw = _mapping(value, "article plug")
+    return ArticlePlug(_str(raw.get("label"), "article plug.label"),
+        _str(raw.get("url"), "article plug.url"),
+        _str(raw.get("description"), "article plug.description"))
+def _closing(value: object) -> ClosingConfig | None:
+    if value is None:
+        return None
+    raw = _mapping(value, "closing")
+    return ClosingConfig(_str(raw.get("title"), "closing.title"),
+        _str(raw.get("text"), "closing.text"), _link(raw.get("link"), "closing.link"),
+        _str(raw.get("forward"), "closing.forward"))
 def _parse_section(raw_value: object, index: int) -> SectionConfig:
     raw = _mapping(raw_value, f"sections[{index}]")
     section_id = _id(raw.get("id"), _LOCAL_ID, "section id")
@@ -204,6 +238,9 @@ def _parse_section(raw_value: object, index: int) -> SectionConfig:
         None if headline_raw is None else
         _int(headline_raw, f"{section_id}.headline_max"),
         _strings(raw.get("about_fields") or [], f"{section_id}.about_fields"),
+        _bool(raw.get("show_heading", True), f"{section_id}.show_heading"),
+        _optional_str(raw.get("anchor"), f"{section_id}.anchor"),
+        _optional_str(raw.get("color"), f"{section_id}.color"),
     )
 def _audience(value: object) -> AudienceConfig:
     raw = _mapping(value, "audience")
@@ -236,21 +273,9 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
     sharepoint = _mapping(raw.get("sharepoint"), "sharepoint")
     page = _mapping(raw.get("page"), "page")
     banner = _mapping(page.get("banner"), "page.banner")
-    try:
-        description_policy = DescriptionPolicy(
-            _str(
-                page.get(
-                    "description_policy",
-                    raw.get(
-                        "description_policy",
-                        DescriptionPolicy.CUSTOM.value,
-                    ),
-                ),
-                "page.description_policy",
-            )
-        )
-    except ValueError as error:
-        raise ValueError("page.description_policy must be custom or generated.") from error
+    for key in ("description", "description_policy"):
+        if key in page or key in raw:
+            raise ValueError(f"page.{key} was removed; SharePoint generates the description.")
     palette_raw = _mapping(raw.get("palette"), "palette")
     tones: dict[str, tuple[str, str]] = {}
     for tone, colors in _mapping(palette_raw.get("status_tones"),
@@ -316,19 +341,21 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         PageConfig(
             _str(page.get("title"), "page.title"),
             _str(page.get("topic"), "page.topic"),
-            _str(page.get("description"), "page.description"),
             BannerConfig(
                 _str(banner.get("url"), "page.banner.url"),
                 _str(banner.get("alt"), "page.banner.alt"),
+                _guid(banner.get("site_id"), "page.banner.site_id"),
+                _guid(banner.get("web_id"), "page.banner.web_id"),
+                _guid(banner.get("list_id"), "page.banner.list_id"),
+                _guid(banner.get("unique_id"), "page.banner.unique_id"),
             ),
-            description_policy,
             _file_name_template(
                 page.get("file_name", "issue-{issue:03d}.aspx")
             ),
             _title_web_part(page.get("title_web_part")),
         ),
         _strings(raw.get("intro"), "intro"),
-        _bool(raw.get("scope_bar"), "scope_bar"), sections,
+        _bool(raw.get("scope_bar", False), "scope_bar"), sections,
         tuple(StaticLine(
             _str(line.get("section"), "static line section"),
             _str(line.get("label"), "static line label"),
@@ -338,7 +365,7 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
                             _list(raw.get("static_lines") or [], "static_lines"))),
         _str(raw.get("about_intro"), "about_intro"), groups,
         _str(raw.get("about_closing"), "about_closing"),
-        _strings(raw.get("footer"), "footer"),
+        _strings(raw.get("footer") or [], "footer"),
         _string_map(raw.get("ui_labels"), "ui_labels"), labels, palette,
         _strings(raw.get("style_literals"), "style literal"),
         _strings(raw.get("identifier_formats"), "identifier format"),
@@ -346,6 +373,9 @@ def load_edition(program_root: Path, edition_id: str) -> EditionConfig:
         _typography(raw.get("typography")),
         _string_map(raw.get("packet_email") or {}, "packet_email"),
         downloads_dir,
+        tuple(_tile(value) for value in _list(raw.get("tiles") or [], "tiles")),
+        tuple(_article_plug(value) for value in _list(raw.get("article_plugs") or [], "article_plugs")),
+        _closing(raw.get("closing")),
     )
 def _fact(value: object, index: int) -> ItemFact:
     raw = _mapping(value, f"facts[{index}]")
@@ -435,6 +465,15 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
                 _str(key, "kind field"): _str(value, f"kind_fields.{key}")
                 for key, value in kind_fields.items()
             },
+            eyebrow=_optional_str(raw.get("eyebrow"), "eyebrow"),
+            stat_pair=_strings(raw.get("stat_pair") or [], "stat_pair"),
+            status_line=_optional_str(raw.get("status_line"), "status_line"),
+            started_as=_optional_str(raw.get("started_as"), "started_as"),
+            today=_optional_str(raw.get("today"), "today"),
+            how_it_works=_optional_str(raw.get("how_it_works"), "how_it_works"),
+            try_it=_optional_str(raw.get("try_it"), "try_it"),
+            footer_links=tuple(_card_link(value, "footer_links") for value in
+                               _list(raw.get("footer_links") or [], "footer_links")),
         )
     if kind == "practice":
         steps = _strings(raw.get("steps"), "step")
@@ -757,6 +796,11 @@ def item_to_payload(item: MagazineItem) -> dict[str, Any]:
                 "label": item.contact.label, "person": item.contact.person},
             "facts": [_fact_payload(fact) for fact in item.facts],
             "kind_fields": dict(item.kind_fields),
+            "eyebrow": item.eyebrow, "stat_pair": list(item.stat_pair),
+            "status_line": item.status_line, "started_as": item.started_as,
+            "today": item.today, "how_it_works": item.how_it_works,
+            "try_it": item.try_it,
+            "footer_links": [_link_payload(link) for link in item.footer_links],
         }
     if isinstance(item, PracticeItem):
         return {

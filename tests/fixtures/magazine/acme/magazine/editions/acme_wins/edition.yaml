@@ -11,8 +11,6 @@ audiences:
 page:
   title: "Acme Productivity Wins"
   topic: "Edition {issue}, {month} {year}"
-  description: "A monthly record of repeatable engineering improvements."
-  description_policy: custom
   file_name: "Acme-Productivity-Wins-{issue:03d}.aspx"
   title_web_part:
     title: "{title}"
@@ -22,6 +20,10 @@ page:
   banner:
     url: "https://acme.invalid/assets/banner.png"
     alt: "Abstract blocks"
+    site_id: "00000000-0000-0000-0000-000000000002"
+    web_id: "00000000-0000-0000-0000-000000000003"
+    list_id: "00000000-0000-0000-0000-000000000004"
+    unique_id: "00000000-0000-0000-0000-000000000005"
 intro:
   - "What changed this month, what improved and what readers can reuse."
 scope_bar: true

@@ -78,6 +78,12 @@ def _authored_item_spans(resolved: ResolvedItem) -> Iterator[TextSpan]:
     values: list[tuple[str, str]] = []
     if isinstance(item, StoryItem):
         values.extend((("title", item.title),))
+        for name in ("eyebrow", "status_line", "started_as", "today", "how_it_works", "try_it"):
+            value = getattr(item, name, None)
+            if value is not None:
+                values.append((name, value))
+        for index, link in enumerate(getattr(item, "footer_links", ())):
+            values.append((f"footer_links.{index}.label", link.label))
         if item.summary is not None:
             values.append(("summary", item.summary))
         if item.team is not None:
@@ -127,7 +133,6 @@ def _person_reference_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
     authored_values = (
         issue.edition.about_closing,
         *issue.edition.intro,
-        issue.edition.page.description,
         *issue.edition.footer,
     )
     for value in authored_values:
@@ -179,7 +184,6 @@ def iter_text_spans(
     edition_values = (
         ("page.title", edition.page.title),
         ("page.topic", edition.page.topic),
-        ("page.description", edition.page.description),
         ("page.banner.alt", edition.page.banner.alt),
         ("about_intro", edition.about_intro),
         ("about_closing", edition.about_closing),
