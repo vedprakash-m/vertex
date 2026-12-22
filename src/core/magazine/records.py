@@ -1,18 +1,17 @@
 from __future__ import annotations
 
+import json
+import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-import json
-import os
 from pathlib import Path
-import re
 from uuid import uuid4
 
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line
 from src.core.magazine.intent_state import open_save_intents
 from src.core.yaml_utils import load_yaml_mapping
-
 
 _SCHEMA_VERSION = "3.0"
 _EDITION_ID = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
@@ -162,13 +161,13 @@ def active_release(
             bound = _version(state.draft_version)
             observed = _time_value(row.get("observed_at"))
             outcome = row.get("outcome", row.get("result"))
-            if ((candidate and bound and candidate > bound)
+            if (((candidate and bound and candidate > bound)
                     or (approved is not None and observed is not None and observed > approved)
                     or outcome in {"unknown", "unresolved"}
-                    or (outcome in {"failed", "fail"} and row.get("draft_committed") is not False)):
-                if outcome not in {"no_change", "abandoned"} and row.get("draft_committed") is not False:
-                    refusal = "draft changed after approval; a new release approval is required"
-                    break
+                    or (outcome in {"failed", "fail"} and row.get("draft_committed") is not False))
+                    and outcome not in {"no_change", "abandoned"} and row.get("draft_committed") is not False):
+                refusal = "draft changed after approval; a new release approval is required"
+                break
         for intent in open_save_intents(records.receipts):
             if intent.get("pin_epoch") != state.pin_epoch or intent.get("intent_id") == identifier:
                 continue

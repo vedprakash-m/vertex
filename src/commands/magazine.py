@@ -30,6 +30,8 @@ from src.commands import (
 from src.core.magazine import intake, lifecycle, reads, trend
 from src.core.magazine import status as magazine_status
 
+PLAN_CONTENT_FILE = typer.Option(..., "--file")
+
 
 class MagazineGroup(TyperGroup):
     def resolve_command(
@@ -337,7 +339,7 @@ def plan_content_command(
     program: str = typer.Option(..., "--program"),
     edition: str = typer.Option(..., "--edition"),
     issue: int = typer.Option(..., "--issue", min=1),
-    file: Path = typer.Option(..., "--file"),
+    file: Path = PLAN_CONTENT_FILE,
 ) -> None:
     magazine_authoring.plan_content_command(program, edition, issue, file)
 

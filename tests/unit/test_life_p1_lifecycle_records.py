@@ -34,8 +34,8 @@ from src.core.magazine.records import (
     close_save_intent,
     load_edition,
     load_issue,
-    resolve_send_attempt,
     receipt_matches_release,
+    resolve_send_attempt,
     write_release_tombstone,
 )
 from src.core.magazine.records import (
@@ -2469,7 +2469,7 @@ def test_correction_requires_new_bound_check_and_publish() -> None:
     assert evaluate(records, (_item(),), _config(), NOW).position["release"] == "released"
     new_check = {**check, "release_revision": 2, "draft_observation_id": "draft-2", "draft_version": "7.2"}
     new_publish = {**publish, "release_revision": 2, "draft_observation_id": "draft-2", "draft_version": "7.2"}
-    records = replace(records, receipts=tuple([*base, new_check, new_publish]))
+    records = replace(records, receipts=(*base, new_check, new_publish))
     assert evaluate(records, (_item(),), _config(), NOW).position["release"] == "published"
 
 
