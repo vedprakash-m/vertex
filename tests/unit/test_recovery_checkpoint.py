@@ -1377,9 +1377,12 @@ def test_publish_retries_transient_windows_handles(tmp_path: Path, monkeypatch: 
 
     def sleep(seconds):
         sleeps.append(seconds)
+        if target.exists():
+            assert target.is_dir() and not any(target.iterdir())
 
     monkeypatch.setattr(backup.os, "rename", rename)
     monkeypatch.setattr(backup, "_recovery_publish_sleep", sleep)
+    target.mkdir()
     if restore:
         restore_recovery_checkpoint(target, checkpoints=(base,))
     else:
@@ -1412,6 +1415,8 @@ def test_publish_timeout_keeps_verified_staging(tmp_path: Path, monkeypatch: pyt
 
     def sleep(seconds):
         now[0] += seconds
+        if preexisting:
+            assert target.is_dir() and not any(target.iterdir())
 
     monkeypatch.setattr(backup, "_recovery_publish_clock", lambda: now[0])
     monkeypatch.setattr(backup, "_recovery_publish_sleep", sleep)
@@ -1425,6 +1430,8 @@ def test_publish_timeout_keeps_verified_staging(tmp_path: Path, monkeypatch: pyt
     assert not target.exists() if not preexisting else target.is_dir() and not any(target.iterdir())
     stage = next(tmp_path.glob(".vertex-*/checkpoint" if not restore else ".vertex-*/restore"))
     assert str(stage) in str(raised.value)
+    assert "temporary sharing violation" in str(raised.value)
+    assert "winerror=5" in str(raised.value)
     assert (stage / BACKUP_MANIFEST_NAME).exists() if not restore else (stage / "knowledge" / "shared.yaml").exists()
 
 
@@ -1460,3 +1467,53 @@ def test_capture_and_restore_close_sqlite_handles(tmp_path: Path) -> None:
         restore_recovery_checkpoint(restored, checkpoints=(base,))
         gc.collect()
     assert not [warning for warning in caught if issubclass(warning.category, ResourceWarning)]
+
+
+def test_cleanup_failure_does_not_replace_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    original = backup.shutil.rmtree
+    calls = []
+
+    def cleanup(path, *args, **kwargs):
+        calls.append(kwargs.get("onerror"))
+        if "readonly" in str(path):
+            original(path, *args, **kwargs)
+            raise PermissionError("synthetic cleanup failure")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup.shutil, "rmtree", cleanup)
+    with pytest.raises(StateError, match="original failure") as raised:
+        with backup._recovery_staging(".vertex-readonly-", tmp_path):
+            raise StateError("original failure")
+    assert calls == [backup._writable_remove]
+    assert isinstance(raised.value.__cause__, PermissionError)
+
+
+def test_checkpoint_cli_prints_last_windows_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    target = tmp_path / "target"
+    original = backup.os.rename
+    now = [0.0]
+
+    def rename(src, dst):
+        if dst == target:
+            error = OSError("synthetic last OS error")
+            error.winerror = 33
+            raise error
+        return original(src, dst)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(backup.os, "rename", rename)
+    monkeypatch.setattr(backup, "_recovery_publish_clock", lambda: now[0])
+    monkeypatch.setattr(backup, "_recovery_publish_sleep", sleep)
+    assert checkpoint_repository.main(["--to", str(target), "--source-root", str(source)]) == 2
+    output = capsys.readouterr()
+    assert "synthetic last OS error" in output.err
+    assert "winerror=33" in output.err
+    assert "Traceback" not in output.err

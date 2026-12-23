@@ -468,22 +468,29 @@ def _cloud_reparse_tag(tag: int) -> bool:
 
 
 def _publish_recovery_stage(stage: Path, destination: Path) -> None:
-    if destination.exists():
+    preexisting = destination.exists()
+    if preexisting:
         _prepare_destination_root(destination)
-        destination.rmdir()
     started = _recovery_publish_clock()
     delay = 0.1
     while True:
         try:
+            if preexisting and destination.exists():
+                _prepare_destination_root(destination)
+                destination.rmdir()
             os.rename(stage, destination)
             return
         except OSError as error:
+            if preexisting and not destination.exists():
+                destination.mkdir(parents=True, exist_ok=True)
             if not isinstance(error, PermissionError) and getattr(error, "winerror", None) not in (5, 32, 33):
                 raise
             remaining = _RECOVERY_PUBLISH_SECONDS - (_recovery_publish_clock() - started)
             if remaining <= 0:
+                winerror = getattr(error, "winerror", None)
+                detail = f"{error}; winerror={winerror}" if winerror is not None else str(error)
                 raise _RecoveryPublishTimeout(
-                    f"Recovery publication timed out; verified staging retained at: {stage}"
+                    f"Recovery publication timed out; verified staging retained at: {stage}; last OS error: {detail}"
                 ) from error
             _recovery_publish_sleep(min(delay, remaining))
             delay = min(delay * 2, 1.0)
@@ -496,11 +503,14 @@ def _recovery_staging(prefix: str, parent: Path) -> Iterator[str]:
         yield temporary
     except _RecoveryPublishTimeout:
         raise
-    except BaseException:
-        shutil.rmtree(temporary)
+    except BaseException as original:
+        try:
+            shutil.rmtree(temporary, onerror=_writable_remove)
+        except OSError as cleanup:
+            raise original from cleanup
         raise
     else:
-        shutil.rmtree(temporary)
+        shutil.rmtree(temporary, onerror=_writable_remove)
 
 
 def _capture_source_files(
