@@ -210,6 +210,16 @@ def test_manual_anchor_is_fixed_at_first_pin(tmp_path: Path) -> None:
             release=None,
             pin={**first, "page": {**PAGE, "item_id": "changed"}},
         )
+    with pytest.raises(ValueError, match="missing published version"):
+        resolve_metric_anchor(
+            tmp_path, plan=plan, release=None,
+            pin={**first, "version": "0.1", "latest_published_version": None},
+        )
+    with pytest.raises(ValueError, match="missing published version"):
+        resolve_metric_anchor(
+            tmp_path / "unpublished", plan=plan, release=None,
+            pin={"version": "0.1", "latest_published_version": None, "published_at": ANCHOR.isoformat(), "page": PAGE},
+        )
 
 
 def test_engagement_uses_latest_daily_observation_and_preserves_zero(

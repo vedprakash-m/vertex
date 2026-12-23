@@ -1285,6 +1285,8 @@ def test_manual_minor_draft_binds_published_major_and_republish_requires_fresh_p
     assert anchor["published_version"] == "7.0"
     with pytest.raises(ValueError, match="fresh pin"):
         record_read_summary(replace(metric, read_id="republished"), observation("8.0", "8.0"), edition_root=edition_root)
+    with pytest.raises(ValueError, match="fresh pin"):
+        record_read_summary(replace(metric, read_id="changed-publication"), observation("7.1", "8.0"), edition_root=edition_root)
     fresh = replace(plan, read_id="fresh-pin", pin_epoch=2)
     payload.update(read_id=fresh.read_id, pin_epoch=2, version="8.0", latest_published_version="8.0", published_at="2026-12-12T21:00:00Z", latest_published_version_at="2026-12-12T21:00:00Z")
     payload["summary_digest"] = hashlib.sha256(_canonical({key: value for key, value in payload.items() if key != "summary_digest"})).hexdigest()
