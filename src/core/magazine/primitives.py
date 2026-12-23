@@ -246,9 +246,6 @@ def resolve_item_plain_text(
     rendered = _FACT_TOKEN_RE.sub(replace_fact, rendered)
     for token, display_name in resolved.references.items():
         rendered = rendered.replace(token, display_name)
-    for reference, person in resolved.issue_references.items():
-        if reference.startswith("person:"):
-            rendered = rendered.replace("{{" + reference + "}}", person.display_name)
     return rendered
 
 
