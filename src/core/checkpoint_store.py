@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from src.core.config_loader import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 
 SQLITE_BACKUP_SUFFIXES = frozenset({".sqlite3", ".sqlite", ".db"})
+_SQLITE_BUSY_TIMEOUT_SECONDS = 30.0
 
 # Files that are captured in each checkpoint snapshot.
 # Phase 1-B (declutter.md §6 1-B / R-9): T-3b runtime artifacts are now under
@@ -169,11 +172,36 @@ def _copy_sqlite(src: Path, dst: Path) -> None:
     tests/contracts/test_architecture_fitness.py's INV-AF-13 guard, same
     rationale class as unit_of_work.py's cross-database ATTACH primitive.
     """
-    src_conn = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True)
     try:
-        dst_conn = sqlite3.connect(dst)
+        _copy_sqlite_bounded(src, dst)
+    except sqlite3.Error as error:
+        if (getattr(error, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                or "locked" in str(error).lower()):
+            raise StateError(f"Checkpoint SQLite backup failed: {src}: {error}") from error
+        raise
+
+
+def _copy_sqlite_bounded(src: Path, dst: Path) -> None:
+    src_conn = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+    try:
+        dst_conn = sqlite3.connect(dst, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
         try:
-            src_conn.backup(dst_conn)
+            busy_since: float | None = None
+
+            def progress(status: int, remaining: int, total: int) -> None:
+                nonlocal busy_since
+                if status == sqlite3.SQLITE_DONE:
+                    return
+                if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    now = time.monotonic()
+                    if busy_since is None:
+                        busy_since = now
+                    if now - busy_since >= _SQLITE_BUSY_TIMEOUT_SECONDS:
+                        raise sqlite3.OperationalError("database is locked: backup wait limit exceeded")
+                else:
+                    busy_since = None
+
+            src_conn.backup(dst_conn, progress=progress, sleep=0.05)
         finally:
             dst_conn.close()
     finally:
