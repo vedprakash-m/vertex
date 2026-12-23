@@ -99,8 +99,8 @@
       "td||border-style=none,border-width=0,font-size=1px,line-height=1px,min-width=1px,padding=0 !important",
       "tr||border-style=none,border-width=0"
     ],
-    "preview_sha256": "75eb2cfd8ac902f46647237d2ac5124eeb8780917afc9c3c48a187f514f84392",
-    "projection_sha256": "c23125dc92ca582bdeb4d0f98a690b7cce0cb83a87d1b2bc8281e212f0d9d81c",
+    "preview_sha256": "188a8f8b19cbbceaab131383f22dd710306d82708fbd8b00369a67b414ecb86f",
+    "projection_sha256": "16cad3786131d41ee856136a29991ec53d4792e446f1af0c81d0464e484a044b",
     "sections": [
       "1|none|text:1:1",
       "1|none|text:0:3",
