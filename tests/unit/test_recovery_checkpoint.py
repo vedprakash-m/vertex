@@ -8,9 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from scripts import checkpoint_repository
 from src.core.backup import (
+    BACKUP_MANIFEST_NAME,
     RECOVERY_CHECKPOINT_MANIFEST_NAME,
     create_recovery_checkpoint,
+    restore_recovery_checkpoint,
+    restore_repository_backup,
+    verify_repository_backup,
 )
 from src.core.exceptions import StateError
 from src.core.gather_run_manifest import (
@@ -230,3 +235,364 @@ def test_recovery_checkpoint_preserves_preexisting_empty_destination_on_failure(
 
     assert destination.exists()
     assert not any(destination.iterdir())
+
+
+def _change(source: Path, value: str) -> None:
+    root = source / "programs" / "acme"
+    (root / "journal" / "actions.jsonl").write_text(
+        f'{{"sequence":{value}}}\n', encoding="utf-8",
+    )
+    (source / "knowledge" / "shared.yaml").write_text(f"value: {value}\n", encoding="utf-8")
+    with sqlite3.connect(source / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+        connection.execute("INSERT INTO facts VALUES (?)", (int(value),))
+    with sqlite3.connect(root / "runtime" / "channel_registry.sqlite3") as connection:
+        connection.execute("INSERT INTO channels VALUES (?)", (value,))
+
+
+def _manifest(path: Path) -> dict:
+    return json.loads((path / RECOVERY_CHECKPOINT_MANIFEST_NAME).read_text(encoding="utf-8"))
+
+
+def _backup(path: Path) -> dict:
+    return json.loads((path / BACKUP_MANIFEST_NAME).read_text(encoding="utf-8"))
+
+
+def _tree(path: Path) -> dict[str, str]:
+    return {
+        entry.relative_to(path).as_posix(): hashlib.sha256(entry.read_bytes()).hexdigest()
+        for entry in path.rglob("*")
+        if entry.is_file() and entry.name not in ("workspace_lease.sqlite3", "workspace_lease.sqlite3-wal",
+                                                   "workspace_lease.sqlite3-shm")
+    }
+
+
+def _assert_restored(root: Path, value: str) -> None:
+    assert (root / "knowledge" / "shared.yaml").read_text(encoding="utf-8") == f"value: {value}\n"
+    assert (root / "programs" / "acme" / "journal" / "actions.jsonl").read_text(
+        encoding="utf-8",
+    ) == f'{{"sequence":{value}}}\n'
+    with sqlite3.connect(root / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+        assert connection.execute("SELECT id FROM facts ORDER BY id").fetchall() == [
+            (1,), *((n,) for n in range(2, int(value) + 1))
+        ]
+    with sqlite3.connect(root / "programs" / "acme" / "runtime" / "channel_registry.sqlite3") as connection:
+        assert connection.execute("SELECT name FROM channels ORDER BY rowid").fetchall() == [
+            ("weekly",), *((str(n),) for n in range(2, int(value) + 1))
+        ]
+
+
+def test_two_incrementals_restore_exact_chain_and_deletions(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    (source / "knowledge" / "delete.md").write_text("old", encoding="utf-8")
+    optional_db = source / "programs" / "acme" / "runtime" / "optional.sqlite3"
+    with sqlite3.connect(optional_db) as connection:
+        connection.execute("CREATE TABLE optional(id INTEGER PRIMARY KEY, value TEXT)")
+        connection.execute("INSERT INTO optional VALUES (1, 'unchanged')")
+    connection.close()
+    base = tmp_path / "base"
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    initial = create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    (source / "knowledge" / "delete.md").unlink()
+    (source / "reports" / "new.txt").write_text("new", encoding="utf-8")
+    committed = datetime.fromisoformat("2026-12-08T00:00:00+00:00")
+    before = _tree(source)
+    delta1 = create_recovery_checkpoint(
+        first, source_root=source, parent_checkpoints=(base,), change_committed_at=committed,
+    )
+    assert _tree(source) == before
+    assert delta1.file_count < initial.file_count
+    assert delta1.recovery_point_lag_seconds is not None
+    assert delta1.recovery_point_lag_seconds > 0
+    assert "programs/acme/runtime/optional.sqlite3" not in _backup(first)["stored_files"]
+    assert _backup(first)["deleted_files"] == ["knowledge/delete.md"]
+    assert not (first / "knowledge" / "delete.md").exists()
+    assert not (first / "programs" / "acme" / "program.yaml").exists()
+    assert verify_repository_backup(first).is_valid
+    _change(source, "3")
+    (source / "reports" / "new.txt").unlink()
+    optional_db.unlink()
+    (source / "knowledge" / "third.md").write_text("third", encoding="utf-8")
+    before = _tree(source)
+    delta2 = create_recovery_checkpoint(
+        second, source_root=source, parent_checkpoints=(base, first),
+    )
+    assert _tree(source) == before
+    assert delta2.recovery_point_lag_seconds is None
+    assert _manifest(second)["sequence"] == 2
+    assert _manifest(second)["parent"] == {"checkpoint_sha256": delta1.checkpoint_sha256, "sequence": 1}
+    assert _manifest(first)["parent"] == {"checkpoint_sha256": initial.checkpoint_sha256, "sequence": 0}
+    assert _backup(second)["deleted_files"] == ["programs/acme/runtime/optional.sqlite3", "reports/new.txt"]
+    assert not (second / "reports" / "new.txt").exists()
+    assert _backup(second)["stored_files"] == sorted(_backup(second)["stored_files"])
+    assert set(_backup(second)["stored_files"]) == {
+        "knowledge/shared.yaml", "knowledge/third.md", "programs/acme/journal/actions.jsonl",
+        "programs/acme/runtime/channel_registry.sqlite3", "vertex-db/acme/vertex.sqlite3",
+    }
+    restored = tmp_path / "restored"
+    result = restore_recovery_checkpoint(restored, checkpoints=(base, first, second))
+    assert result.restore_duration_seconds >= 0
+    assert result.file_count == delta2.effective_file_count
+    assert result.checkpoint_sha256 == delta2.checkpoint_sha256
+    _assert_restored(restored, "3")
+    assert not (restored / "knowledge" / "delete.md").exists()
+    assert not (restored / "reports" / "new.txt").exists()
+    assert not (restored / "programs" / "acme" / "runtime" / "optional.sqlite3").exists()
+    assert (restored / "knowledge" / "third.md").read_text(encoding="utf-8") == "third"
+    assert (restored / "programs" / "acme" / "program.yaml").read_bytes() == (
+        source / "programs" / "acme" / "program.yaml"
+    ).read_bytes()
+    first_restore = tmp_path / "first-restored"
+    restore_recovery_checkpoint(first_restore, checkpoints=(base, first))
+    _assert_restored(first_restore, "2")
+    assert (first_restore / "reports" / "new.txt").read_text(encoding="utf-8") == "new"
+    assert not (first_restore / "knowledge" / "delete.md").exists()
+    with sqlite3.connect(first_restore / "programs" / "acme" / "runtime" / "optional.sqlite3") as connection:
+        assert connection.execute("SELECT id, value FROM optional").fetchall() == [(1, "unchanged")]
+    connection.close()
+    with pytest.raises(StateError, match="incremental"):
+        restore_repository_backup(second, tmp_path / "standalone")
+
+
+@pytest.mark.parametrize("fault", ["missing", "removed", "altered", "altered_manifest", "reordered", "duplicate"])
+def test_broken_chain_refused_before_restore(tmp_path: Path, fault: str) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first, second = (tmp_path / name for name in ("base", "first", "second"))
+    create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    _change(source, "3")
+    create_recovery_checkpoint(second, source_root=source, parent_checkpoints=(base, first))
+    chain = (base, first, second)
+    if fault == "missing":
+        chain = (base, second)
+    elif fault == "removed":
+        (first / "knowledge" / "shared.yaml").unlink()
+    elif fault == "altered":
+        (first / "knowledge" / "shared.yaml").write_text("changed", encoding="utf-8")
+    elif fault == "altered_manifest":
+        manifest = _backup(first)
+        manifest["extra"] = "altered"
+        (first / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+    elif fault == "reordered":
+        chain = (first, base, second)
+    elif fault == "duplicate":
+        chain = (base, first, first, second)
+    target = tmp_path / "restored"
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(target, checkpoints=chain)
+    assert not target.exists() or not any(target.iterdir())
+
+
+def test_interrupted_incremental_keeps_previous_chain_and_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first, second = (tmp_path / name for name in ("base", "first", "second"))
+    create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    _change(source, "3")
+    before = _tree(source)
+    base_before, first_before = _tree(base), _tree(first)
+    second.mkdir()
+    original = backup._write_atomic_json
+
+    def interrupted(path: Path, payload: dict) -> None:
+        if path == second / RECOVERY_CHECKPOINT_MANIFEST_NAME:
+            raise StateError("synthetic interrupted incremental")
+        original(path, payload)
+
+    monkeypatch.setattr(backup, "_write_atomic_json", interrupted)
+    with pytest.raises(StateError, match="interrupted incremental"):
+        create_recovery_checkpoint(second, source_root=source, parent_checkpoints=(base, first))
+    assert not any(second.iterdir())
+    assert _tree(source) == before
+    assert _tree(base) == base_before
+    assert _tree(first) == first_before
+    restored = tmp_path / "restored"
+    restore_recovery_checkpoint(restored, checkpoints=(base, first))
+    _assert_restored(restored, "2")
+
+
+def test_incremental_online_backup_includes_committed_wal_and_refuses_future_change(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first = tmp_path / "base", tmp_path / "first"
+    create_recovery_checkpoint(base, source_root=source)
+    fact_db = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    with sqlite3.connect(fact_db) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("INSERT INTO facts VALUES (2)")
+        connection.commit()
+        with pytest.raises(StateError, match="future"):
+            create_recovery_checkpoint(
+                first, source_root=source, parent_checkpoints=(base,),
+                change_committed_at=datetime.fromisoformat("2999-01-01T00:00:00+00:00"),
+            )
+        assert not first.exists() or not any(first.iterdir())
+        create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+        with sqlite3.connect(first / "vertex-db" / "acme" / "vertex.sqlite3") as copied:
+            assert copied.execute("SELECT id FROM facts ORDER BY id").fetchall() == [(1,), (2,)]
+        assert connection.execute("SELECT id FROM facts ORDER BY id").fetchall() == [(1,), (2,)]
+
+
+def test_checkpoint_script_exposes_chain_and_recovery_lag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first, restored = (tmp_path / name for name in ("base", "first", "restored"))
+    assert checkpoint_repository.main(["--to", str(base), "--source-root", str(source)]) == 0
+    full = json.loads(capsys.readouterr().out)
+    assert full["checkpoint_sha256"].startswith("sha256:")
+    _change(source, "2")
+    assert checkpoint_repository.main([
+        "--to", str(first), "--source-root", str(source), "--parent", str(base),
+        "--change-committed-at", "2026-12-08T00:00:00Z",
+    ]) == 0
+    incremental = json.loads(capsys.readouterr().out)
+    assert incremental["recovery_point_lag_seconds"] > 0
+    assert incremental["file_count"] < incremental["effective_file_count"]
+    assert checkpoint_repository.main([
+        "--to", str(restored), "--restore", "--checkpoint", str(base), "--checkpoint", str(first),
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["checkpoint_sha256"] == incremental["checkpoint_sha256"]
+    _assert_restored(restored, "2")
+
+
+@pytest.mark.parametrize(("target", "field", "value"), [
+    ("recovery", "backup_manifest", "elsewhere.json"),
+    ("recovery", "kind", "invalid"),
+    ("recovery", "sequence", 1),
+    ("recovery", "parent", {"checkpoint_sha256": "sha256:wrong", "sequence": 0}),
+    ("recovery", "program_watermarks", None),
+    ("recovery", "capture_scope", "invalid"),
+    ("recovery", "recovery_invariants", {}),
+    ("backup", "stored_files", "invalid"),
+    ("backup", "stored_files", ["../escape"]),
+    ("backup", "stored_files", ["knowledge/shared.yaml", "knowledge/shared.yaml"]),
+    ("backup", "stored_files", ["knowledge/shared.yaml", "knowledge/absent.yaml"]),
+    ("backup", "deleted_files", None),
+])
+def test_invalid_checkpoint_metadata_is_refused(tmp_path: Path, target: str, field: str, value: object) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first = tmp_path / "base", tmp_path / "first"
+    create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    root = base if field in ("parent", "sequence") or field == "stored_files" and value == "invalid" else first
+    if field == "stored_files" and value == "invalid":
+        root = first
+    if field == "parent" and root == base:
+        field = "parent"
+    if field == "sequence" and root == base:
+        value = 1
+    if field == "deleted_files" and value is None:
+        root = first
+    path = root / (RECOVERY_CHECKPOINT_MANIFEST_NAME if target == "recovery" else BACKUP_MANIFEST_NAME)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload[field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    if target == "backup":
+        recovery = _manifest(root)
+        recovery["backup_manifest_sha256"] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+        (root / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(root,))
+
+
+def test_restore_refuses_overlap_and_failed_final_integrity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    with pytest.raises(StateError, match="requires a full"):
+        restore_recovery_checkpoint(tmp_path / "empty", checkpoints=())
+    with pytest.raises(StateError, match="overlaps its checkpoint"):
+        restore_recovery_checkpoint(base, checkpoints=(base,))
+    with pytest.raises(StateError, match="overlaps its source"):
+        restore_recovery_checkpoint(source, checkpoints=(base,))
+    with pytest.raises(StateError, match="overlaps its parent"):
+        create_recovery_checkpoint(base / "nested", source_root=source, parent_checkpoints=(base,))
+    with pytest.raises(StateError, match="timezone"):
+        create_recovery_checkpoint(tmp_path / "naive", source_root=source, change_committed_at=datetime(2026, 1, 1))
+    with pytest.raises(StateError, match="not a directory"):
+        create_recovery_checkpoint(tmp_path / "missing", source_root=tmp_path / "absent")
+    original = backup._hash_file
+
+    def corrupt(path: Path) -> str:
+        if path.parent.name == "knowledge" and path.parent.parent.name == "restored":
+            return "sha256:bad"
+        return original(path)
+
+    monkeypatch.setattr(backup, "_hash_file", corrupt)
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    with pytest.raises(StateError, match="checksum mismatch"):
+        restore_recovery_checkpoint(restored, checkpoints=(base,))
+    assert not any(restored.iterdir())
+
+
+def test_restore_refuses_watermark_and_database_invariant_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "_recovery_program_watermarks", lambda *args: [])
+        with pytest.raises(StateError, match="watermarks"):
+            restore_recovery_checkpoint(tmp_path / "watermarks", checkpoints=(base,))
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "_recovery_database_records", lambda *args: [])
+        with pytest.raises(StateError, match="databases"):
+            restore_recovery_checkpoint(tmp_path / "databases", checkpoints=(base,))
+
+
+def test_checkpoint_script_refuses_invalid_modes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    target = tmp_path / "target"
+    assert checkpoint_repository.main(["--to", str(target), "--restore", "--parent", str(target)]) == 2
+    assert "only --to" in capsys.readouterr().err
+    assert checkpoint_repository.main(["--to", str(target), "--checkpoint", str(target)]) == 2
+    assert "only available" in capsys.readouterr().err
+    assert checkpoint_repository.main(["--to", str(target), "--source-root", str(tmp_path / "absent")]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["full_delta", "missing_delta", "delta_inventory", "scope", "full_file"])
+def test_inconsistent_checkpoint_chain_is_refused(tmp_path: Path, fault: str) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first = tmp_path / "base", tmp_path / "first"
+    create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    root = base if fault in ("full_delta", "full_file") else first
+    if fault == "full_file":
+        (base / "knowledge" / "shared.yaml").write_text("tampered", encoding="utf-8")
+    else:
+        payload = _backup(root)
+        if fault == "full_delta":
+            payload["stored_files"] = []
+        elif fault == "missing_delta":
+            del payload["stored_files"]
+        elif fault == "delta_inventory":
+            payload["stored_files"].remove("knowledge/shared.yaml")
+        elif fault == "scope":
+            payload["declared_scope"]["fact_reality_stores"][0]["source_state"] = "absent_unassessed"
+            payload["files"] = [entry for entry in payload["files"] if entry["relative_path"] != "vertex-db/acme/vertex.sqlite3"]
+            payload["stored_files"].remove("vertex-db/acme/vertex.sqlite3")
+        backup_path = root / BACKUP_MANIFEST_NAME
+        backup_path.write_text(json.dumps(payload), encoding="utf-8")
+        recovery = _manifest(root)
+        recovery["backup_manifest_sha256"] = "sha256:" + hashlib.sha256(backup_path.read_bytes()).hexdigest()
+        (root / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(base, first))

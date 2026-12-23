@@ -7,12 +7,13 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from src.core._db import open_program_db
 from src.core.checkpoint_store import SQLITE_BACKUP_SUFFIXES, _copy_checkpoint_file
@@ -75,6 +76,30 @@ class RepositoryRecoveryCheckpointResult:
     file_count: int
     program_ids: tuple[str, ...]
     database_count: int
+    checkpoint_sha256: str
+    effective_file_count: int
+    recovery_point_lag_seconds: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryRecoveryRestoreResult:
+    destination_root: Path
+    file_count: int
+    database_count: int
+    checkpoint_sha256: str
+    restore_duration_seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class _RecoveryCheckpoint:
+    root: Path
+    recovery: dict[str, Any]
+    backup: dict[str, Any]
+    checkpoint_sha256: str
+    sequence: int
+    kind: str
+    stored_files: frozenset[str]
+    deleted_files: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,9 +190,18 @@ def create_recovery_checkpoint(
     destination_root: Path,
     *,
     source_root: Path = REPO_ROOT,
+    parent_checkpoints: Sequence[Path] = (),
+    change_committed_at: datetime | None = None,
 ) -> RepositoryRecoveryCheckpointResult:
     resolved_source_root = source_root.resolve()
     resolved_destination_root = destination_root.resolve()
+    started_at = datetime.now(timezone.utc)  # noqa: UP017
+    if change_committed_at is not None and (
+        change_committed_at.tzinfo is None or change_committed_at.utcoffset() is None
+    ):
+        raise StateError("Recovery checkpoint change commit time must include a timezone.")
+    if change_committed_at is not None and change_committed_at > started_at:
+        raise StateError("Recovery checkpoint change commit time is in the future.")
     if (
         resolved_destination_root == resolved_source_root
         or resolved_destination_root.is_relative_to(resolved_source_root)
@@ -175,7 +209,15 @@ def create_recovery_checkpoint(
         raise StateError("Recovery checkpoint destination must be outside the source root.")
     if not resolved_source_root.is_dir():
         raise StateError(f"Recovery checkpoint source root is not a directory: {resolved_source_root}")
-
+    parents = _validate_recovery_chain(parent_checkpoints)
+    parent = parents[-1] if parents else None
+    if parent is not None:
+        for checkpoint in parents:
+            if (resolved_destination_root.is_relative_to(checkpoint.root)
+                    or checkpoint.root.is_relative_to(resolved_destination_root)):
+                raise StateError("Incremental checkpoint destination overlaps its parent chain.")
+    destination_preexisted = resolved_destination_root.exists()
+    _prepare_destination_root(resolved_destination_root)
     declared_scope = _capture_scope(resolved_source_root.absolute())
     program_ids = tuple(str(program_id) for program_id in declared_scope["program_ids"])
     programs_root = resolved_source_root / "programs"
@@ -185,7 +227,6 @@ def create_recovery_checkpoint(
         .as_posix()
         for program_id in program_ids
     )
-    destination_preexisted = resolved_destination_root.exists()
     completed = False
     try:
         with _hold_checkpoint_run_mutex(program_ids, programs_root) as heartbeats:
@@ -196,11 +237,42 @@ def create_recovery_checkpoint(
                 declared_scope,
                 excluded_paths,
             )
-            backup_result = create_repository_backup(
-                resolved_destination_root,
-                source_root=resolved_source_root,
-                _excluded_relative_paths=excluded_paths,
-            )
+            if parent is None:
+                backup_result = create_repository_backup(
+                    resolved_destination_root,
+                    source_root=resolved_source_root,
+                    _excluded_relative_paths=excluded_paths,
+                )
+                backup_manifest = _load_manifest(backup_result.manifest_path)
+                databases = _recovery_database_records(resolved_destination_root, backup_manifest)
+                stored = frozenset(entry["relative_path"] for entry in backup_manifest["files"])
+                deleted: frozenset[str] = frozenset()
+            else:
+                with tempfile.TemporaryDirectory(prefix="vertex-incremental-", dir=resolved_destination_root.parent) as temp:
+                    capture_root = Path(temp)
+                    backup_result = create_repository_backup(
+                        capture_root,
+                        source_root=resolved_source_root,
+                        _excluded_relative_paths=excluded_paths,
+                    )
+                    backup_manifest = _load_manifest(backup_result.manifest_path)
+                    current = {entry["relative_path"]: entry["sha256"] for entry in backup_manifest["files"]}
+                    previous = {entry["relative_path"]: entry["sha256"] for entry in parent.backup["files"]}
+                    stored = frozenset(path for path, digest in current.items() if previous.get(path) != digest)
+                    deleted = frozenset(path for path in previous if path not in current)
+                    backup_manifest["stored_files"] = sorted(stored)
+                    backup_manifest["deleted_files"] = sorted(deleted)
+                    for relative in sorted(stored):
+                        src = capture_root / relative
+                        dst = resolved_destination_root / relative
+                        dst.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, dst)
+                    _write_atomic_json(resolved_destination_root / BACKUP_MANIFEST_NAME, backup_manifest)
+                    databases = _recovery_database_records(capture_root, backup_manifest)
+                    _verify_delta_files(resolved_destination_root, backup_manifest)
+                    _restore_spot_check(capture_root, expected_program_watermarks=_recovery_program_watermarks(
+                        resolved_source_root, program_ids,
+                    ), expected_databases=databases, program_ids=program_ids)
             source_after = _capture_file_inventory(
                 resolved_source_root,
                 declared_scope,
@@ -215,33 +287,40 @@ def create_recovery_checkpoint(
             for heartbeat in heartbeats:
                 heartbeat.renew_now()
 
-            backup_manifest = _load_manifest(backup_result.manifest_path)
             program_watermarks = _recovery_program_watermarks(
                 resolved_source_root,
                 program_ids,
             )
-            databases = _recovery_database_records(
-                resolved_destination_root,
-                backup_manifest,
-            )
-            _restore_spot_check(
-                resolved_destination_root,
-                expected_program_watermarks=program_watermarks,
-                expected_databases=databases,
-                program_ids=program_ids,
-            )
+            if parent is None:
+                _restore_spot_check(
+                    resolved_destination_root,
+                    expected_program_watermarks=program_watermarks,
+                    expected_databases=databases,
+                    program_ids=program_ids,
+                )
             for heartbeat in heartbeats:
                 heartbeat.renew_now()
 
             manifest_path = resolved_destination_root / RECOVERY_CHECKPOINT_MANIFEST_NAME
+            completed_at = datetime.now(timezone.utc)  # noqa: UP017
             _write_atomic_json(
                 manifest_path,
                 {
                     "schema_version": "1.0",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_at": completed_at.isoformat(),
+                    "capture_started_at": started_at.isoformat(),
                     "source_root": str(resolved_source_root),
                     "backup_manifest": BACKUP_MANIFEST_NAME,
+                    "backup_manifest_sha256": _hash_file(resolved_destination_root / BACKUP_MANIFEST_NAME),
                     "capture_scope": "repository_subset",
+                    "kind": "incremental" if parent else "full",
+                    "sequence": parent.sequence + 1 if parent else 0,
+                    "parent": ({"checkpoint_sha256": parent.checkpoint_sha256, "sequence": parent.sequence}
+                               if parent else None),
+                    "change_committed_at": change_committed_at.isoformat() if change_committed_at else None,
+                    "recovery_point_lag_seconds": (
+                        (completed_at - change_committed_at).total_seconds() if change_committed_at else None
+                    ),
                     "excluded_ephemeral_paths": sorted(excluded_paths),
                     "exclusion_reasons": {
                         relative_path: (
@@ -260,21 +339,32 @@ def create_recovery_checkpoint(
                     },
                 },
             )
+            checkpoint_id = _checkpoint_id(resolved_destination_root)
+            if parent is not None:
+                _validate_recovery_chain((*parent_checkpoints, resolved_destination_root))
             completed = True
             return RepositoryRecoveryCheckpointResult(
                 destination_root=resolved_destination_root,
                 manifest_path=manifest_path,
-                file_count=backup_result.file_count,
+                file_count=len(stored),
                 program_ids=program_ids,
                 database_count=len(databases),
+                checkpoint_sha256=checkpoint_id,
+                effective_file_count=backup_result.file_count,
+                recovery_point_lag_seconds=(
+                    (completed_at - change_committed_at).total_seconds() if change_committed_at else None
+                ),
             )
     finally:
-        if (
-            not completed
-            and not destination_preexisted
-            and resolved_destination_root.exists()
-        ):
-            shutil.rmtree(resolved_destination_root)
+        if not completed and resolved_destination_root.exists():
+            if destination_preexisted:
+                for entry in resolved_destination_root.iterdir():
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+            else:
+                shutil.rmtree(resolved_destination_root)
 
 
 def _path_kind(path: Path) -> str | None:
@@ -519,7 +609,7 @@ def _restore_spot_check(
     expected_databases: list[dict[str, Any]],
     program_ids: tuple[str, ...],
 ) -> None:
-    with tempfile.TemporaryDirectory(prefix="vertex-recovery-spot-check-") as temp_root:
+    with tempfile.TemporaryDirectory(prefix="vertex-recovery-spot-check-", dir=checkpoint_root.parent) as temp_root:
         restored_root = Path(temp_root) / "restored"
         restore_repository_backup(checkpoint_root, restored_root)
         restored_watermarks = _recovery_program_watermarks(restored_root, program_ids)
@@ -529,6 +619,164 @@ def _restore_spot_check(
         restored_databases = _recovery_database_records(restored_root, backup_manifest)
         if restored_databases != expected_databases:
             raise StateError("Recovery checkpoint restored databases do not match the capture.")
+
+
+def _checkpoint_id(root: Path) -> str:
+    hashes = [
+        _hash_file(root / RECOVERY_CHECKPOINT_MANIFEST_NAME),
+        _hash_file(root / BACKUP_MANIFEST_NAME),
+    ]
+    return "sha256:" + hashlib.sha256(json.dumps(hashes, separators=(",", ":")).encode()).hexdigest()
+
+
+def _path_set(value: Any, label: str) -> frozenset[str]:
+    if not isinstance(value, list) or not all(isinstance(path, str) and path for path in value):
+        raise StateError(f"Recovery checkpoint {label} must be a list of contained paths.")
+    for path in value:
+        if (PureWindowsPath(path).drive or "\\" in path or path.startswith("/")
+                or any(part in ("", ".", "..") for part in path.split("/"))
+                or path in (BACKUP_MANIFEST_NAME, RECOVERY_CHECKPOINT_MANIFEST_NAME)):
+            raise StateError(f"Recovery checkpoint {label} contains an unsafe path.")
+    if len({path.casefold() for path in value}) != len(value) or value != sorted(value):
+        raise StateError(f"Recovery checkpoint {label} must be unique and sorted.")
+    return frozenset(value)
+
+
+def _read_recovery_checkpoint(root: Path) -> _RecoveryCheckpoint:
+    root = root.resolve()
+    recovery = _load_manifest(root / RECOVERY_CHECKPOINT_MANIFEST_NAME)
+    backup = _load_manifest(root / BACKUP_MANIFEST_NAME)
+    if recovery.get("backup_manifest", BACKUP_MANIFEST_NAME) != BACKUP_MANIFEST_NAME:
+        raise StateError("Recovery checkpoint references an unsupported backup manifest.")
+    if ("backup_manifest_sha256" in recovery
+            and recovery["backup_manifest_sha256"] != _hash_file(root / BACKUP_MANIFEST_NAME)):
+        raise StateError("Recovery checkpoint backup manifest hash mismatch.")
+    _validate_manifest(backup)
+    kind = recovery.get("kind", "full")
+    sequence = recovery.get("sequence", 0)
+    if kind not in ("full", "incremental") or type(sequence) is not int or sequence < 0:
+        raise StateError("Recovery checkpoint kind or sequence is invalid.")
+    if (kind == "full" and sequence != 0) or (kind == "incremental" and sequence == 0):
+        raise StateError("Recovery checkpoint sequence does not match its kind.")
+    if kind == "full" and ("stored_files" in backup or "deleted_files" in backup):
+        raise StateError("A full recovery checkpoint cannot contain delta fields.")
+    if kind == "incremental" and ("stored_files" not in backup or "deleted_files" not in backup):
+        raise StateError("An incremental recovery checkpoint is missing delta fields.")
+    effective = {entry["relative_path"] for entry in backup["files"]}
+    stored = _path_set(backup["stored_files"], "stored_files") if kind == "incremental" else frozenset(effective)
+    deleted = _path_set(backup["deleted_files"], "deleted_files") if kind == "incremental" else frozenset()
+    if not stored.issubset(effective) or deleted & effective or stored & deleted:
+        raise StateError("Recovery checkpoint delta conflicts with its effective inventory.")
+    if kind == "full" and recovery.get("parent") is not None:
+        raise StateError("A full recovery checkpoint cannot have a parent.")
+    if kind == "incremental":
+        parent = recovery.get("parent")
+        if (not isinstance(parent, dict) or not isinstance(parent.get("checkpoint_sha256"), str)
+                or not parent["checkpoint_sha256"].startswith("sha256:")
+                or type(parent.get("sequence")) is not int or parent["sequence"] != sequence - 1):
+            raise StateError("Recovery checkpoint parent binding is invalid.")
+    if not isinstance(recovery.get("program_watermarks"), list) or not isinstance(recovery.get("databases"), list):
+        raise StateError("Recovery checkpoint watermarks or databases are missing.")
+    if recovery.get("capture_scope") != "repository_subset" or not isinstance(recovery.get("recovery_invariants"), dict):
+        raise StateError("Recovery checkpoint scope or invariants are missing.")
+    if any(recovery["recovery_invariants"].get(key) != "passed" for key in (
+        "backup_integrity", "database_integrity", "restore_hashes", "source_unchanged", "watermark_round_trip",
+    )):
+        raise StateError("Recovery checkpoint invariants did not pass.")
+    if not _verify_manifest(root, backup).is_valid:
+        raise StateError(f"Recovery checkpoint {kind} files failed verification.")
+    return _RecoveryCheckpoint(
+        root, recovery, backup, _checkpoint_id(root), sequence, kind, stored, deleted,
+    )
+
+
+def _validate_recovery_chain(checkpoints: Sequence[Path]) -> tuple[_RecoveryCheckpoint, ...]:
+    if not checkpoints:
+        return ()
+    result: list[_RecoveryCheckpoint] = []
+    for path in checkpoints:
+        checkpoint = _read_recovery_checkpoint(path)
+        if not result:
+            if checkpoint.kind != "full":
+                raise StateError("Recovery checkpoint chain must start with a full checkpoint.")
+        else:
+            parent = result[-1]
+            if (checkpoint.kind != "incremental" or checkpoint.sequence != parent.sequence + 1
+                    or checkpoint.recovery["parent"] != {
+                        "checkpoint_sha256": parent.checkpoint_sha256, "sequence": parent.sequence,
+                    }):
+                raise StateError("Recovery checkpoint parent is missing, altered or reordered.")
+            if checkpoint.backup.get("declared_scope") != parent.backup.get("declared_scope"):
+                raise StateError("Recovery checkpoint declared scope differs from its parent.")
+            old = {entry["relative_path"]: entry["sha256"] for entry in parent.backup["files"]}
+            new = {entry["relative_path"]: entry["sha256"] for entry in checkpoint.backup["files"]}
+            if (checkpoint.deleted_files != frozenset(old.keys() - new.keys())
+                    or checkpoint.stored_files != frozenset(path for path in new if old.get(path) != new[path])):
+                raise StateError("Recovery checkpoint delta disagrees with its parent inventory.")
+        result.append(checkpoint)
+    return tuple(result)
+
+
+def _verify_delta_files(root: Path, manifest: dict[str, Any]) -> None:
+    if not _verify_manifest(root, manifest).is_valid:
+        raise StateError("Recovery checkpoint stored delta files failed verification.")
+
+
+def restore_recovery_checkpoint(
+    destination_root: Path,
+    *,
+    checkpoints: Sequence[Path],
+) -> RepositoryRecoveryRestoreResult:
+    """Restore an explicitly ordered full-plus-incremental chain into an empty root."""
+    started = time.perf_counter()
+    chain = _validate_recovery_chain(checkpoints)
+    if not chain:
+        raise StateError("Recovery checkpoint restore requires a full checkpoint.")
+    destination = destination_root.resolve()
+    for checkpoint in chain:
+        if destination.is_relative_to(checkpoint.root) or checkpoint.root.is_relative_to(destination):
+            raise StateError("Recovery checkpoint restore destination overlaps its checkpoint chain.")
+        source = checkpoint.recovery.get("source_root")
+        if isinstance(source, str) and (destination.is_relative_to(Path(source).resolve())
+                                        or Path(source).resolve().is_relative_to(destination)):
+            raise StateError("Recovery checkpoint restore destination overlaps its source root.")
+    _prepare_destination_root(destination)
+    effective = {entry["relative_path"]: entry["sha256"] for entry in chain[-1].backup["files"]}
+    try:
+        for checkpoint in chain:
+            for relative in sorted(checkpoint.deleted_files):
+                target = destination / relative
+                if target.exists():
+                    target.unlink()
+                parent = target.parent
+                while parent != destination and parent.exists() and not any(parent.iterdir()):
+                    parent.rmdir()
+                    parent = parent.parent
+            for relative in sorted(checkpoint.stored_files):
+                src = checkpoint.root / relative
+                target = destination / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, target)
+        for relative, digest in effective.items():
+            if not (destination / relative).is_file() or _hash_file(destination / relative) != digest:
+                raise StateError(f"Recovery checkpoint restored file checksum mismatch: {relative}")
+        latest = chain[-1]
+        program_ids = tuple(latest.backup["declared_scope"]["program_ids"])
+        if _recovery_program_watermarks(destination, program_ids) != latest.recovery["program_watermarks"]:
+            raise StateError("Recovery checkpoint restored watermarks do not match the capture.")
+        if _recovery_database_records(destination, latest.backup) != latest.recovery["databases"]:
+            raise StateError("Recovery checkpoint restored databases do not match the capture.")
+        return RepositoryRecoveryRestoreResult(
+            destination, len(effective), len(latest.recovery["databases"]),
+            latest.checkpoint_sha256, time.perf_counter() - started,
+        )
+    except (OSError, StateError):
+        for entry in destination.iterdir():
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        raise
 
 
 def _capture_scope(source_root: Path) -> dict[str, Any]:
@@ -651,6 +899,15 @@ def _verify_manifest(resolved_destination_root: Path, manifest: dict[str, Any]) 
     missing_paths: list[str] = []
     mismatched_paths: list[str] = []
     files = manifest["files"]
+    if "stored_files" in manifest:
+        stored = _path_set(manifest["stored_files"], "stored_files")
+        if "deleted_files" not in manifest:
+            raise StateError("An incremental backup is missing deleted_files.")
+        deleted = _path_set(manifest["deleted_files"], "deleted_files")
+        effective = {entry["relative_path"] for entry in files}
+        if not stored.issubset(effective) or deleted & effective or stored & deleted:
+            raise StateError("Incremental backup delta conflicts with its effective inventory.")
+        files = [entry for entry in files if entry["relative_path"] in stored]
     for entry in files:
         relative_path = entry["relative_path"]
         expected_sha = entry["sha256"]
@@ -732,6 +989,8 @@ def restore_repository_backup(
     resolved_destination_root = destination_root.resolve()
     manifest = _load_manifest(resolved_backup_root / BACKUP_MANIFEST_NAME)
     capture_scope, absent = _validate_manifest(manifest)
+    if "stored_files" in manifest:
+        raise StateError("An incremental checkpoint cannot be restored as a standalone repository backup.")
     files = manifest["files"]
 
     if not skip_preflight:
