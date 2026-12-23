@@ -17,7 +17,8 @@ Usage::
     python scripts/migrate_runtime_dir.py --verify
     python scripts/migrate_runtime_dir.py --all                 # dry-run: show moves
     python scripts/migrate_runtime_dir.py --all --execute       # do the moves
-    python scripts/migrate_runtime_dir.py --rollback [--force]
+    python scripts/migrate_runtime_dir.py --rollback            # dry-run: show rollback
+    python scripts/migrate_runtime_dir.py --rollback --execute [--force]
     python scripts/migrate_runtime_dir.py --cleanup-legacy [--program <id>]
 
 Flags:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
 
@@ -56,7 +56,7 @@ def test_extract_decisions_from_signals_ignores_unresolved_decision_ask_language
 @pytest.mark.parametrize("sender", [None, "", "  "])
 def test_extracted_decision_keeps_missing_actor_unknown_and_visible(sender: str | None) -> None:
     signal = Signal(
-        id="signal-unknown", timestamp=datetime(2026, 5, 10, 9, 0, tzinfo=timezone.utc),
+        id="signal-unknown", timestamp=datetime(2026, 5, 10, 9, 0, tzinfo=UTC),
         source="workiq/transcript", program_id="acme", workstream_id=None, entity_refs=(),
         text="Leadership approved the guarded rollout.", raw_ref=None, confidence=Confidence.MEDIUM,
         metadata={"signal_class": SignalClass.DECISION.value, "sender_alias": sender}, thread_id=None,
