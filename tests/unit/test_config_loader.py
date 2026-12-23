@@ -994,9 +994,9 @@ ado_fetch_timeout_seconds: 45
             sum(len(scorecard.dimensions) for scorecard in bundle.config.scorecards),
         )
         contracts = {(contract.scorecard_name, contract.title): contract for contract in bundle.slice_contracts}
-        self.assertIn(("Contoso Pilot Readiness", "XSSE Ops"), contracts)
-        # XSSE Ops is a linked dimension (inherits filter from Acme); blank filter is not an error
-        self.assertFalse(contracts[("Contoso Pilot Readiness", "XSSE Ops")].degradation.blank_filter_is_error)
+        self.assertIn(("Contoso Pilot Readiness", "Example Ops"), contracts)
+        # Example Ops is a linked dimension (inherits filter from Acme); blank filter is not an error
+        self.assertFalse(contracts[("Contoso Pilot Readiness", "Example Ops")].degradation.blank_filter_is_error)
         self.assertEqual(
             contracts[("Acme Adventure/SYN-A 100% Ramp Readiness", "Deployment Velocity")].source_of_truth,
             "hybrid",

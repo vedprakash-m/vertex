@@ -67,7 +67,7 @@ def test_build_readiness_assessment_uses_quality_and_gap_counts() -> None:
 def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
     item = WorkItem(
-        id=36830830,
+        id=91000001,
         type="Feature",
         title="UD Chunking Fix",
         state="Active",
@@ -95,7 +95,7 @@ def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:
                 source="workiq/email",
                 program_id="acme",
                 workstream_id="deployment_readiness",
-                entity_refs=("WI:36830830",),
+                entity_refs=("WI:91000001",),
                 text="Needs review",
                 raw_ref=None,
                 confidence=Confidence.MEDIUM,
@@ -107,10 +107,10 @@ def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:
         total_narrative_count=3,
         missing_override_names=("Deployment Velocity",),
         total_override_count=4,
-        coverage_gaps=(CoverageGap(work_item_id=37777351, title="EXAMPLETEAM Auth", state="Active", assigned_to=None, confidence=Confidence.HIGH),),
+        coverage_gaps=(CoverageGap(work_item_id=91000002, title="EXAMPLETEAM Auth", state="Active", assigned_to=None, confidence=Confidence.HIGH),),
         eta_forecasts={
-            36830830: ETAForecast(
-                work_item_id=36830830,
+            91000001: ETAForecast(
+                work_item_id=91000001,
                 ado_target_date=date(2026, 7, 10),
                 predicted_target_date=date(2026, 7, 17),
                 confidence=Confidence.LOW,
@@ -184,7 +184,7 @@ def test_render_triage_report_includes_coverage_gap_confidence() -> None:
         active_issues=(),
         coverage_gaps=(
             CoverageGap(
-                work_item_id=37777351,
+                work_item_id=91000002,
                 title="EXAMPLETEAM Auth",
                 state="Active",
                 assigned_to=None,
@@ -197,7 +197,7 @@ def test_render_triage_report_includes_coverage_gap_confidence() -> None:
 
     rendered = render_triage_report(report)
 
-    assert 'WI:37777351 "EXAMPLETEAM Auth" (Active; high confidence)' in rendered
+    assert 'WI:91000002 "EXAMPLETEAM Auth" (Active; high confidence)' in rendered
 
 
 def test_render_triage_report_includes_issue_projection_confidence() -> None:

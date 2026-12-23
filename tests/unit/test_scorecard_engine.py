@@ -309,7 +309,7 @@ def test_build_scorecard_uses_slice_contract_filters_instead_of_blank_ado_filter
         _build_work_item(
             22,
             item_type="Feature",
-            area_path="One\\Adventure\\HWHealth\\XSSE",
+            area_path="One\\Adventure\\HWHealth\\Example",
             tags=["ExampleBackend"],
             risk_level=RiskLevel.MEDIUM,
             title="[EXD on Acme] GDCO Ticket Automation Validation",

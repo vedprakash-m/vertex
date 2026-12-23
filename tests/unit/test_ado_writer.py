@@ -187,9 +187,9 @@ def test_create_callback_hashes_actual_success_response(tmp_path, monkeypatch) -
 def test_create_dispatch_binds_parent_relation() -> None:
     assert _build_create_task_relations_patch(
         {
-            "org": "msazure",
-            "project": "One",
-            "parent_work_item_id": 37777539,
+            "org": "example",
+            "project": "Example",
+            "parent_work_item_id": 91000008,
         }
     ) == [
         {
@@ -198,8 +198,8 @@ def test_create_dispatch_binds_parent_relation() -> None:
             "value": {
                 "rel": "System.LinkTypes.Hierarchy-Reverse",
                 "url": (
-                    "https://dev.azure.com/msazure/One/"
-                    "_apis/wit/workItems/37777539"
+                    "https://dev.azure.com/example/Example/"
+                    "_apis/wit/workItems/91000008"
                 ),
                 "attributes": {"name": "Parent"},
             },
@@ -259,8 +259,8 @@ def test_live_create_dispatch_readbacks_exact_parent_and_fields(
     payload["authorized_effect"]["desired_value"]["System.Tags"] = (
         "vertex-effect-retained; vertex-intent-intent-1"
     )
-    payload["parent_work_item_id"] = 37777539
-    payload["authorized_effect"]["desired_value"]["System.Parent"] = 37777539
+    payload["parent_work_item_id"] = 91000008
+    payload["authorized_effect"]["desired_value"]["System.Parent"] = 91000008
     payload["authorized_effect"]["execution_principal"] = "operator@example.test"
     payload["authorized_effect"]["precondition_observed_at"] = (now - timedelta(seconds=5)).isoformat()
     payload["authorized_effect"]["audience_manifest"]["generated_at"] = (
@@ -278,7 +278,7 @@ def test_live_create_dispatch_readbacks_exact_parent_and_fields(
                 "fields": {
                     "System.Title": "Synthetic",
                     "System.Tags": "vertex-intent-intent-1; vertex-effect-retained",
-                    "System.Parent": 37777539,
+                    "System.Parent": 91000008,
                     "System.CreatedBy": {
                         "uniqueName": "operator@example.test",
                     },

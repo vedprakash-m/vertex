@@ -642,8 +642,8 @@ vertex/
 │   │   │   ├── kb_edits.jsonl      # KB edit audit trail
 │   │   │   └── signal_threads.jsonl # Signal correlation links
 │   │   ├── trajectories/           # Per-item ADO field history (JSONL)
-│   │   │   ├── 36830830.jsonl
-│   │   │   └── 37777351.jsonl
+│   │   │   ├── 91000001.jsonl
+│   │   │   └── 91000002.jsonl
 │   │   ├── overrides/              # Per-issue risk overrides (YAML)
 │   │   │   └── issue_077.yaml
 │   │   ├── narratives/             # Per-issue narrative files (Markdown)

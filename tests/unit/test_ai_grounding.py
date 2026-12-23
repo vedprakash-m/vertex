@@ -86,11 +86,11 @@ def test_ground_text_appends_citation_when_title_matches() -> None:
 
 def test_ground_text_appends_citation_when_comment_matches() -> None:
     result = ground_text(
-        "Rollout blocked on XSSE dependency.",
-        (_item(202, "Deployment readiness", comment_text="Rollout blocked on XSSE dependency"),),
+        "Rollout blocked on Contoso dependency.",
+        (_item(202, "Deployment readiness", comment_text="Rollout blocked on Contoso dependency"),),
     )
 
-    assert result.grounded_text == "Rollout blocked on XSSE dependency [#202]."
+    assert result.grounded_text == "Rollout blocked on Contoso dependency [#202]."
     assert result.removed_claims == ()
     assert result.cited_work_item_ids == (202,)
 

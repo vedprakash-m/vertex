@@ -738,7 +738,7 @@ def test_mg4_checks_authored_spans_but_not_facts(monkeypatch: pytest.MonkeyPatch
             (
                 _span("fell from 3,000 to 800"),
                 _span("90-130 sec", origin="fact"),
-                _span("WS06, v10, Pv1, Sev0-2, PR 44, ADO 40700225, T+30 and 11:30-12:15 PT"),
+                _span("WS06, v10, Pv1, Sev0-2, PR 44, ADO 91000009, T+30 and 11:30-12:15 PT"),
                 _span("Sep 2026", path="items.itm-featured.status.text"),
                 _span("Jun-Jul 2026", path="items.itm-featured.status.text"),
                 _span("A (measured) claim"),

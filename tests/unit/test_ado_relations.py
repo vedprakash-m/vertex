@@ -155,19 +155,19 @@ def test_known_relation_types_is_versioned_and_includes_the_real_dependency_name
     assert "AttachedFile" in KNOWN_RELATION_TYPES
 
 
-def test_real_ai_eng_relation_aliases_are_typed() -> None:
+def test_synthetic_relation_aliases_are_typed() -> None:
     affects = parse_relations_for_work_item(
-        39040523,
+        91000003,
         [_raw_relation(
             "Microsoft.VSTS.Common.Affects-Reverse",
-            "vstfs:///WorkItemTracking/WorkItem/39584234",
+            "vstfs:///WorkItemTracking/WorkItem/91000004",
         )],
     )[0]
     hyperlink = parse_relations_for_work_item(
-        38906013,
+        91000005,
         [_raw_relation(
             "Hyperlink",
-            "https://portal.microsofticm.com/imp/v3/incidents/details/838978045/home",
+            "https://example.invalid/incidents/91000006",
         )],
     )[0]
 
@@ -214,19 +214,19 @@ def test_reviewed_non_dependency_relation_types_preserve_distinct_semantics(
 
 def test_attached_file_relation_is_typed_without_work_item_traversal() -> None:
     url = (
-        "https://dev.azure.com/msazure/_apis/wit/attachments/"
+        "https://dev.azure.com/example/_apis/wit/attachments/"
         "71e17da9-b956-4dff-b390-38d7026abf7e"
     )
     edge = parse_relations_for_work_item(
-        27115191,
+        91000007,
         [_raw_relation("AttachedFile", url)],
     )[0]
 
     assert edge.relation_kind is RelationKind.ARTIFACT_LINK
     assert edge.target_kind is RelationTargetKind.EXTERNAL
     assert edge.target_id == url
-    result = traverse_relations((edge,), start_ids=[27115191])
-    assert result.visited_ids == frozenset({27115191})
+    result = traverse_relations((edge,), start_ids=[91000007])
+    assert result.visited_ids == frozenset({91000007})
     assert result.errors == ()
 
 

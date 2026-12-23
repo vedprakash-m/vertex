@@ -24,7 +24,7 @@ def slice_contract_saved_query_clauses(slice_contracts: tuple[SliceContract, ...
         ]
         # Schema 1.1 deliberately makes a binding the unit of scope.  The
         # same saved query can be split between lanes (e.g. Buildout and
-        # XCatalog), so applying only the parent slice filter either leaks a
+        # ExampleCatalog), so applying only the parent slice filter either leaks a
         # lane or drops it entirely.  Keep legacy/slice-wide behavior by
         # treating an absent binding filter as an empty conjunct.
         bindings = ado_contract.saved_query_bindings
