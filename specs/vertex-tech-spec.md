@@ -1345,7 +1345,7 @@ Owner packets are `.eml` files with revision, placement and reply-code bindings.
 
 Read-only SharePoint analytics use the drive-item `analytics/allTime` and `getActivitiesByInterval` routes. Provider action counts and actor counts map to complete daily view/unique rows and a lifetime unique value. Publication day is excluded from view sums, daily uniques are never summed, incomplete windows remain unknown, and the first verified publication time is the anchor retained across corrections. Analytics observations may be taken while a newer draft exists because metrics do not compare page content.
 
-For `publication: manual`, metrics require a matching pin whose latest published version is a positive major SitePage version and equals the pinned version; otherwise the operator takes a fresh pin. Manual issues expose metrics only, without a save or release approval, release record or send. Packet tile captions bind the resolved reader-visible text; tokenless captions retain their prior digest.
+For `publication: manual`, metrics require a matching pin whose latest published version is a positive major SitePage version and whose current version is that major or a minor draft on the same major; otherwise the operator takes a fresh pin. The first retained manual anchor records that published version and its publication time, never a draft observation time; a later republish requires a fresh pin but does not rewrite an existing anchor. Manual issues expose metrics only, without a save or release approval, release record or send. Packet tile captions bind the resolved reader-visible text; tokenless captions retain their prior digest.
 
 ## §3 ADO Client
 

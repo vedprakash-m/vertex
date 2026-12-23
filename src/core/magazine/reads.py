@@ -14,6 +14,7 @@ from urllib.parse import quote, urlparse, urlunparse
 from uuid import uuid4
 
 from src.core.jsonl_utils import read_jsonl_records
+from src.core.magazine.metrics import manual_pin_publication_time, manual_pin_published_version
 from src.core.magazine.paths import (
     resolve_edition_root,
     resolve_issue_root,
@@ -845,14 +846,23 @@ def _require_verified_publish(
     ):
         raise ValueError("Metrics require a matching manual publication pin" if manual else "Metrics require a verified publish observation")
     if manual:
-        published_version = latest.get("latest_published_version")
-        if (
-            not isinstance(published_version, str)
-            or not _is_published_major_version(published_version)
-            or _page_version_tuple(published_version)[0] < 1
-            or latest.get("version") != published_version
-        ):
+        published_version = manual_pin_published_version(latest)
+        publication_time = manual_pin_publication_time(latest)
+        current = summary.fields.get("version")
+        observed_published = summary.fields.get("latest_published_version")
+        if published_version is None or not isinstance(publication_time, str) or not publication_time:
             raise ValueError("Metrics require a matching manual publication pin for a published version; take a fresh pin.")
+        try:
+            _parse_time(publication_time, "publication time")
+            if current is not None and (
+                not isinstance(current, str)
+                or _page_version_tuple(current)[0] != _page_version_tuple(published_version)[0]
+            ):
+                raise ValueError("Metrics page version differs from the manual publication pin; take a fresh pin.")
+            if observed_published is not None and observed_published != published_version:
+                raise ValueError("Metrics published version differs from the manual publication pin; take a fresh pin.")
+        except ValueError as error:
+            raise ValueError("Metrics require a matching manual publication pin for a published version; take a fresh pin.") from error
 
 
 def _valid_metric(row: Mapping[str, object]) -> bool:

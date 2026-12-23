@@ -249,15 +249,17 @@ def resolve_metric_anchor(
 ) -> datetime:
     """Resolve and retain the verified publish anchor for a Vertex or manual issue."""
     path = issue_root / "metric_anchor.json"
+    raw_pin = _mapping(pin, "pin")
+    published_version = None
     if path.exists():
         retained = _mapping(
             json.loads(path.read_text(encoding="utf-8")),
             "retained metric anchor",
         )
         retained_page = _page(value=retained.get("page"))
-        pin_fields = _summary_fields(_mapping(pin, "pin"))
+        pin_fields = _summary_fields(raw_pin)
         actual_page = _page(
-            value=_mapping(pin, "pin").get("page", pin_fields.get("page"))
+            value=raw_pin.get("page", pin_fields.get("page"))
         )
         if (
             retained_page is not None
@@ -265,17 +267,22 @@ def resolve_metric_anchor(
             and retained_page != actual_page
         ):
             raise ValueError("Metric anchor pin belongs to another page.")
+        if (
+            _is_manual(plan)
+            and "version" in raw_pin
+            and "latest_published_version" in raw_pin
+            and manual_pin_published_version(raw_pin) is None
+        ):
+            raise ValueError("Manual first pin is missing published version evidence.")
         return _wire_datetime(retained.get("published_at"), "metric anchor published_at")
     _require_metrics_binding(release, plan)
-    raw_pin = _mapping(pin, "pin")
     if _is_manual(plan):
-        candidate = raw_pin.get("published_at")
-        if candidate is None:
-            candidate = raw_pin.get("latest_published_version_at")
-        if candidate is None:
-            candidate = raw_pin.get("observed_at")
+        published_version = manual_pin_published_version(raw_pin)
+        candidate = manual_pin_publication_time(raw_pin)
         if candidate is None:
             raise ValueError("Manual first pin is missing published_at.")
+        if published_version is None:
+            raise ValueError("Manual first pin is missing published version evidence.")
         expected_page = _page(value=raw_pin.get("page"), pin=None)
     else:
         candidate = _release_value(release, "published_at")
@@ -288,7 +295,7 @@ def resolve_metric_anchor(
     )
     if expected_page is not None and actual_page != expected_page:
         raise ValueError("Metric anchor pin belongs to another page.")
-    _write_json_atomic(path, {
+    anchor: dict[str, object] = {
         "schema_version": "3.0",
         "published_at": published_at.isoformat(),
         "publication": "manual" if _is_manual(plan) else "vertex",
@@ -298,8 +305,29 @@ def resolve_metric_anchor(
             "item_id": actual_page[2],
             "file_name": actual_page[3],
         } if actual_page is not None else None,
-    })
+    }
+    if published_version is not None:
+        anchor["published_version"] = published_version
+    _write_json_atomic(path, anchor)
     return published_at
+
+
+def manual_pin_published_version(pin: Mapping[str, object]) -> str | None:
+    published = pin.get("latest_published_version")
+    current = pin.get("version")
+    if (
+        not isinstance(published, str)
+        or re.fullmatch(r"[1-9][0-9]*\.0", published) is None
+        or not isinstance(current, str)
+        or re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", current) is None
+        or current.split(".")[0] != published.split(".")[0]
+    ):
+        return None
+    return published
+
+
+def manual_pin_publication_time(pin: Mapping[str, object]) -> object:
+    return pin.get("latest_published_version_at") or pin.get("published_at")
 
 
 def build_engagement_issue_row(

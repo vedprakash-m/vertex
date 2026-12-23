@@ -49,6 +49,7 @@ def link(issue: Any, label: str, url: str, *, strong: bool = True, fragment: boo
 
 
 def inline_links(issue: Any, value: str, actions: tuple[Any, ...], *, strong: bool = False) -> str:
+    value = resolved(issue, value, None, escaped=False)
     for action in actions:
         label = resolved(issue, action.label, None, escaped=False)
         match = next((candidate for candidate in (label, action.label, text(label)) if candidate in value), None)
@@ -218,8 +219,7 @@ def validate_stat_pair(item: Any, section: Any) -> None:
 
 
 def fact_html(issue: Any, resolved_item: Any, fact: Any, *, featured: bool = False) -> str:
-    from src.core.magazine.primitives import resolve_item_plain_text
-    caption = resolve_item_plain_text(fact.caption, resolved_item, issue.edition.evidence_labels, show_evidence=False)
+    caption = resolved(issue, fact.caption, resolved_item, escaped=False)
     value = stat(issue, fact.display, caption, featured=featured)
     size = getattr(resolved_item.item, "stat_size", None)
     if size and not featured:
@@ -258,10 +258,10 @@ def featured(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
     for key, label, tone in (("started_as", "started_as", "before"), ("today", "today", "after")):
         value = getattr(item, key, None) or item.kind_fields.get("before" if key == "started_as" else "after")
         if key == "started_as":
-            left = (p(span(span("<strong>&nbsp;&nbsp;" + text(getattr(issue.edition, "ui_labels", {}).get(label, label.upper().replace("_", " "))) + "&nbsp;&nbsp;</strong>", css=style(background_color=color(issue, "text_secondary"), color=card)), "fontSizeSmall"), "margin:0 0 8px 0;") +
+            left = (p(span(span("<strong>&nbsp;&nbsp;" + resolved(issue, getattr(issue.edition, "ui_labels", {}).get(label, label.upper().replace("_", " ")), None) + "&nbsp;&nbsp;</strong>", css=style(background_color=color(issue, "text_secondary"), color=card)), "fontSizeSmall"), "margin:0 0 8px 0;") +
                     p(body(issue, resolved(issue, value, resolved_item)), "margin-bottom:0;"))
         else:
-            right = (p(span(span("<strong>&nbsp;&nbsp;" + text(getattr(issue.edition, "ui_labels", {}).get(label, label.upper())) + "&nbsp;&nbsp;</strong>", css=style(background_color=color(issue, tone, color(issue, "accent")), color=card)), "fontSizeSmall"), "margin:0 0 8px 0;") +
+            right = (p(span(span("<strong>&nbsp;&nbsp;" + resolved(issue, getattr(issue.edition, "ui_labels", {}).get(label, label.upper()), None) + "&nbsp;&nbsp;</strong>", css=style(background_color=color(issue, tone, color(issue, "accent")), color=card)), "fontSizeSmall"), "margin:0 0 8px 0;") +
                      p(body(issue, resolved(issue, value, resolved_item)), "margin-bottom:0;"))
     rows.append(row(cell(bg=card, deco=True) + cell(left, bg=card, pad="12px 18px 4px") + cell(bg=card, deco=True) +
                     cell(right, bg=card, pad="12px 18px 4px") + cell(bg=card, deco=True) + edge(issue)))

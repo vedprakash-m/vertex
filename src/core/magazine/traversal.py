@@ -236,7 +236,11 @@ def iter_text_spans(
     for group_id, label in issue.plan.scope_labels.items():
         yield _span(TextOrigin.AUTHORED, f"scope_labels.{group_id}", label)
     for index, tile in enumerate(getattr(issue.plan, "tiles", ())):
-        yield _span(TextOrigin.AUTHORED, f"plan.tiles.{index}.caption", tile.caption)
+        owner = next((row for row in issue.items if row.item.id == tile.item_id), None)
+        yield _span(
+            TextOrigin.AUTHORED, f"plan.tiles.{index}.caption", tile.caption,
+            item_id=tile.item_id, placement=owner.placement if owner is not None else None,
+        )
     for index, plug in enumerate(getattr(issue.plan, "article_plugs", ())):
         for key in ("label", "description"):
             yield _span(TextOrigin.AUTHORED, f"plan.article_plugs.{index}.{key}", getattr(plug, key))
