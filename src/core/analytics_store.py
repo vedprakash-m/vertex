@@ -1265,7 +1265,8 @@ def _decision_rows_as_of(
     programs_root: Path,
 ) -> list[ConfirmedDecisionProjection]:
     rows: list[ConfirmedDecisionProjection] = []
-    for decision in _load_decisions_as_of(program_id, as_of=as_of, programs_root=programs_root):
+    decisions = _load_decisions_as_of(program_id, as_of=as_of, programs_root=programs_root)
+    for decision in decisions:
         if decision.decision_date is None or decision.decision_date > as_of.date():
             continue
         rows.append(
@@ -1279,7 +1280,7 @@ def _decision_rows_as_of(
                 source_tier="program_facts",
             )
         )
-    if rows:
+    if decisions:
         return rows
 
     snapshot = load_context_snapshot(
@@ -1288,10 +1289,8 @@ def _decision_rows_as_of(
         issue_number,
         programs_root=programs_root,
     )
-    if snapshot is not None:
-        context_rows = _decision_rows_from_context_snapshot(snapshot, issue_number=issue_number, as_of=as_of)
-        if context_rows:
-            return context_rows
+    if snapshot is not None and _context_snapshot_supports_decision_history(snapshot):
+        return _decision_rows_from_context_snapshot(snapshot, issue_number=issue_number, as_of=as_of)
 
     for decision in load_decisions(program_id, programs_root=programs_root):
         if decision.decision_date is None or decision.decision_date > as_of.date():
@@ -1346,11 +1345,11 @@ def _decision_rows_from_context_snapshot(
         decided_by = str(decision.get("decided_by") or "").strip()
         status_raw = str(decision.get("status") or "").strip()
         decision_date_raw = str(decision.get("decision_date") or "").strip()
-        if not decision_date_raw:
-            continue
         if not decision_id or not title or not decided_by or not status_raw:
             raise ValueError("Context snapshot decision payload is missing required historical fields.")
         status = DecisionStatus.from_string(status_raw)
+        if not decision_date_raw:
+            continue
         decision_date = date.fromisoformat(decision_date_raw)
         if decision_date > as_of.date():
             continue

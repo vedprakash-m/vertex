@@ -609,7 +609,7 @@ def _check_structural_gaps(
             decision: DecisionEntry = a.record
             if decision.status != _DecisionStatus.PROPOSED:
                 continue
-            if decision.decision_date <= stuck_threshold:  # type: ignore[operator]
+            if decision.decision_date is not None and decision.decision_date <= stuck_threshold:
                 stuck_decisions.append(a)
     if stuck_decisions:
         items.append(AttentionItem(

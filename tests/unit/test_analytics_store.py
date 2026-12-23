@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+import pytest
 import yaml
 
 from src.core import analytics_store as analytics_store_module
@@ -263,6 +264,9 @@ def test_decision_rows_skip_undated_entries_from_facts_snapshot_and_raw(monkeypa
 
     assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "program_facts")]
     monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (undated,))
+    raw_loader = lambda *args, **kwargs: (undated, future, dated)
+    monkeypatch.setattr(analytics_store_module, "load_decisions", raw_loader)
+    monkeypatch.setattr(analytics_store_module, "_DEFAULT_LOAD_DECISIONS", raw_loader)
     write_context_snapshot(
         "demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[undated],
         confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root,
@@ -270,10 +274,58 @@ def test_decision_rows_skip_undated_entries_from_facts_snapshot_and_raw(monkeypa
     snapshot = analytics_store_module.load_context_snapshot("demo", "demo_weekly", 1, programs_root=programs_root)
     assert snapshot is not None
     assert analytics_store_module._decision_rows_from_context_snapshot(snapshot, issue_number=1, as_of=as_of) == []
-    raw_loader = lambda *args, **kwargs: (undated, future, dated)
+    assert rows() == []
+    monkeypatch.setattr(analytics_store_module, "load_context_snapshot", lambda *args, **kwargs: None)
+    assert rows() == []
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (future,))
+    assert rows() == []
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: ())
+    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "raw_decisions")]
+
+
+def test_decision_snapshot_missing_required_fields_still_raises_before_date(monkeypatch, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root)
+    snapshot = analytics_store_module.load_context_snapshot("demo", "demo_weekly", 1, programs_root=programs_root)
+    assert snapshot is not None
+    base = {"id": "decision", "title": "Title", "decided_by": "operator", "status": "decided", "decision_date": " "}
+    for field in ("id", "title", "decided_by", "status"):
+        invalid = dict(base)
+        invalid.pop(field)
+        with pytest.raises(ValueError, match="missing required historical fields"):
+            analytics_store_module._decision_rows_from_context_snapshot(
+                replace(snapshot, decisions=(invalid,)), issue_number=1, as_of=as_of,
+            )
+    assert analytics_store_module._decision_rows_from_context_snapshot(
+        replace(snapshot, decisions=(base,)), issue_number=1, as_of=as_of,
+    ) == []
+    with pytest.raises(ValueError, match="Unsupported DecisionStatus"):
+        analytics_store_module._decision_rows_from_context_snapshot(
+            replace(snapshot, decisions=(dict(base, status="bad"),)), issue_number=1, as_of=as_of,
+        )
+
+
+def test_present_empty_historical_snapshot_blocks_current_raw_fallback(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root)
+    dated = DecisionEntry(
+        id="dated", program_id="demo", title="Dated", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by="operator", decision_date=as_of.date(),
+        status=DecisionStatus.DECIDED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    raw_loader = lambda *args, **kwargs: (dated,)
     monkeypatch.setattr(analytics_store_module, "load_decisions", raw_loader)
     monkeypatch.setattr(analytics_store_module, "_DEFAULT_LOAD_DECISIONS", raw_loader)
-    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "raw_decisions")]
+    assert analytics_store_module._decision_rows_as_of(
+        program_id="demo", edition_id="demo_weekly", issue_number=1, as_of=as_of, programs_root=programs_root,
+    ) == []
 
 
 def test_decision_rows_as_of_uses_context_snapshot_when_program_facts_are_empty(tmp_path: Path) -> None:

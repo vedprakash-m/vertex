@@ -1182,6 +1182,31 @@ class TestValidatePinnedGatherRun:
         assert "query capture skew exceeded" not in failures[0]
         assert "vertex gather --program demo --force-discovery" in failures[0]
 
+    def test_partial_scope_skew_uses_recorded_value_and_handles_incomparable_dates(self, tmp_path: Path) -> None:
+        entry = QueryResultEntry(
+            query_id="q1", scope_id="s1", wiql_hash="h1", captured_at=_now(), raw_count=0,
+            membership_ids=(), membership_hash="mh1", cap_reached=False, completeness_state="FULL",
+        )
+        for label, manifest, expected in (
+            ("recorded-zero", replace(_make_manifest(required_scope_status=RequiredScopeStatus.PARTIAL,
+                query_results=(entry, replace(entry, query_id="q2", captured_at=_now() + timedelta(seconds=301)))),
+                query_capture_skew_seconds=0), False),
+            ("recorded-high", replace(_make_manifest(required_scope_status=RequiredScopeStatus.PARTIAL,
+                query_results=(entry, replace(entry, query_id="q2", captured_at=_now().replace(tzinfo=None)))),
+                query_capture_skew_seconds=301), True),
+            ("incomparable", _make_manifest(required_scope_status=RequiredScopeStatus.PARTIAL,
+                query_results=(entry, replace(entry, query_id="q2", captured_at=_now().replace(tzinfo=None)))),
+                False),
+        ):
+            manifest = replace(manifest, run_id=f"gather-{label}")
+            create_staging_manifest(manifest, programs_root=tmp_path)
+            committed = commit_staging_run(manifest, finished_at=_now(), programs_root=tmp_path)
+            failures = validate_pinned_gather_run(
+                "demo", gather_run_id=committed.run_id, gather_run_hash=committed.manifest_hash, programs_root=tmp_path,
+            )
+            assert ("query capture skew exceeded" in failures[0]) is expected, label
+            assert "PARTIAL scope" in failures[0]
+
     def test_stale_pinned_run_is_rejected_when_newer_full_run_committed(self, tmp_path: Path) -> None:
         older = _make_manifest(run_id="gather-OLDER")
         create_staging_manifest(older, programs_root=tmp_path)

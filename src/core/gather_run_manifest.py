@@ -1077,9 +1077,14 @@ def validate_pinned_gather_run(
                 for result in pinned.query_results
             ):
                 causes.append("query capture was incomplete")
-            captured = tuple(result.captured_at for result in pinned.query_results)
-            skew = (max(captured) - min(captured)).total_seconds()
-            if (pinned.query_capture_skew_seconds or skew) > 300:
+            skew = pinned.query_capture_skew_seconds
+            if not isinstance(skew, (int, float)) and len(pinned.query_results) >= 2:
+                captured = tuple(result.captured_at for result in pinned.query_results)
+                try:
+                    skew = (max(captured) - min(captured)).total_seconds()
+                except (TypeError, ValueError):
+                    skew = None
+            if isinstance(skew, (int, float)) and skew > 300:
                 causes.append("query capture skew exceeded the D-18 tolerance")
         if any(outcome.channel == "ado" and outcome.degraded for outcome in pinned.channel_outcomes):
             causes.append("ADO channel degraded")
