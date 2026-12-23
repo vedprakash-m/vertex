@@ -21,8 +21,6 @@ from src.core.checkpoint_store import (
     SQLITE_BACKUP_SUFFIXES,
     _SQLITE_BUSY_TIMEOUT_SECONDS,
     _copy_checkpoint_file,
-    _set_sqlite_progress,
-    _sqlite_backup_deadline,
 )
 from src.core.exceptions import StateError
 from src.core.gather_run_manifest import (
@@ -145,8 +143,9 @@ def create_repository_backup(
     source_root: Path = REPO_ROOT,
     _excluded_relative_paths: frozenset[str] = frozenset(),
     _source_files: tuple[Path, ...] | None = None,
+    _declared_scope: dict[str, Any] | None = None,
 ) -> RepositoryBackupResult:
-    declared_scope = _capture_scope(source_root.absolute())
+    declared_scope = _declared_scope if _declared_scope is not None else _capture_scope(source_root.absolute())
     resolved_source_root = source_root.resolve()
     resolved_destination_root = destination_root.resolve()
     _prepare_destination_root(resolved_destination_root)
@@ -290,10 +289,7 @@ def _create_recovery_checkpoint(
         .as_posix()
         for program_id in program_ids
     )
-    with (
-        _hold_checkpoint_run_mutex(program_ids, programs_root) as heartbeats,
-        _sqlite_backup_deadline(),
-    ):
+    with _hold_checkpoint_run_mutex(program_ids, programs_root) as heartbeats:
         paths, _ = _capture_source_files(resolved_source_root, declared_scope, excluded_relative_paths=excluded_paths)
         with _observe_recovery_databases(resolved_source_root, declared_scope, excluded_paths, paths=paths) as database_state:
             for heartbeat in heartbeats:
@@ -304,12 +300,14 @@ def _create_recovery_checkpoint(
                 excluded_paths,
                 paths=paths,
             )
+            program_watermarks = _recovery_program_watermarks(resolved_source_root, program_ids)
             if parent is None:
                 backup_result = create_repository_backup(
                     resolved_destination_root,
                     source_root=resolved_source_root,
                     _excluded_relative_paths=excluded_paths,
                     _source_files=paths,
+                    _declared_scope=declared_scope,
                 )
                 backup_manifest = _load_manifest(backup_result.manifest_path)
                 databases = _recovery_database_records(resolved_destination_root, backup_manifest)
@@ -323,6 +321,7 @@ def _create_recovery_checkpoint(
                         source_root=resolved_source_root,
                         _excluded_relative_paths=excluded_paths,
                         _source_files=paths,
+                        _declared_scope=declared_scope,
                     )
                     backup_manifest = _load_manifest(backup_result.manifest_path)
                     current = {entry["relative_path"]: entry["sha256"] for entry in backup_manifest["files"]}
@@ -339,9 +338,8 @@ def _create_recovery_checkpoint(
                     _write_atomic_json(resolved_destination_root / BACKUP_MANIFEST_NAME, backup_manifest)
                     databases = _recovery_database_records(capture_root, backup_manifest)
                     _verify_delta_files(resolved_destination_root, backup_manifest)
-                    _restore_spot_check(capture_root, expected_program_watermarks=_recovery_program_watermarks(
-                        resolved_source_root, program_ids,
-                    ), expected_databases=databases, program_ids=program_ids)
+                    _restore_spot_check(capture_root, expected_program_watermarks=program_watermarks,
+                                        expected_databases=databases, program_ids=program_ids)
             source_after = _capture_file_inventory(
                 resolved_source_root,
                 declared_scope,
@@ -350,6 +348,8 @@ def _create_recovery_checkpoint(
             )
             if source_after != source_before:
                 raise _GenerationChanged("Recovery checkpoint source changed while the run mutex was held.")
+            if _capture_scope(resolved_source_root.absolute()) != declared_scope:
+                raise _GenerationChanged("Recovery checkpoint declared scope changed while the run mutex was held.")
             final_paths, _ = _capture_source_files(resolved_source_root, declared_scope, excluded_relative_paths=excluded_paths)
             if paths != final_paths:
                 raise _GenerationChanged("Recovery checkpoint source file list changed while the run mutex was held.")
@@ -362,10 +362,6 @@ def _create_recovery_checkpoint(
             for heartbeat in heartbeats:
                 heartbeat.renew_now()
 
-            program_watermarks = _recovery_program_watermarks(
-                resolved_source_root,
-                program_ids,
-            )
             if parent is None:
                 _restore_spot_check(
                     resolved_destination_root,
@@ -583,7 +579,6 @@ def _observe_recovery_databases(
                     f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS,
                 )
                 stack.callback(connection.close)
-                _set_sqlite_progress(connection)
             except sqlite3.Error as error:
                 raise StateError(f"Recovery checkpoint database observation failed: {path}: {error}") from error
             databases.append(_DatabaseObservation(path, connection))

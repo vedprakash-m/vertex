@@ -1018,7 +1018,7 @@ def test_database_busy_errors_name_database_and_do_not_leak(tmp_path: Path, monk
     assert not target.exists()
 
 
-def test_online_backup_uses_one_deadline_and_progress_callback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_online_backup_uses_progress_callback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.core import checkpoint_store
 
     source = tmp_path / "source"
@@ -1032,13 +1032,9 @@ def test_online_backup_uses_one_deadline_and_progress_callback(tmp_path: Path, m
         def __init__(self, connection):
             self.connection = connection
 
-        def set_progress_handler(self, callback, interval):
-            callbacks.append((callback, interval))
-            return self.connection.set_progress_handler(callback, interval)
-
         def backup(self, target, **kwargs):
             assert kwargs["progress"]
-            assert kwargs["sleep"] == 0
+            callbacks.append(kwargs["sleep"])
             kwargs["progress"](sqlite3.SQLITE_BUSY, 1, 2)
             raise sqlite3.OperationalError("database is locked")
 
@@ -1051,27 +1047,41 @@ def test_online_backup_uses_one_deadline_and_progress_callback(tmp_path: Path, m
     monkeypatch.setattr(checkpoint_store.sqlite3, "connect", connect)
     with pytest.raises(StateError, match="locked"):
         checkpoint_store._copy_sqlite(database, destination)
-    assert len(callbacks) == 1
-    assert callbacks[0][1] > 0
+    assert callbacks == [0.05]
 
 
-def test_online_backup_reports_expired_shared_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("outcome", ["done", "lock_timeout"])
+def test_online_backup_only_bounds_consecutive_lock_waits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str) -> None:
+    from types import SimpleNamespace
+
     from src.core import checkpoint_store
 
     source = tmp_path / "source"
     _seed_source(source)
     database = source / "vertex-db" / "acme" / "vertex.sqlite3"
     original = checkpoint_store.sqlite3.connect
+    now = [0.0]
 
     class Connection:
         def __init__(self, connection):
             self.connection = connection
 
-        def set_progress_handler(self, callback, interval):
-            return self.connection.set_progress_handler(callback, interval)
-
         def backup(self, target, **kwargs):
-            kwargs["progress"](sqlite3.SQLITE_OK, 1, 2)
+            progress = kwargs["progress"]
+            progress(sqlite3.SQLITE_BUSY, 2, 3)
+            now[0] = 1
+            progress(sqlite3.SQLITE_OK, 2, 3)
+            now[0] = 100
+            progress(sqlite3.SQLITE_BUSY, 2, 3)
+            now[0] = 101
+            progress(sqlite3.SQLITE_LOCKED, 2, 3)
+            if outcome == "done":
+                now[0] = 200
+                progress(sqlite3.SQLITE_DONE, 0, 3)
+            else:
+                now[0] = 102
+                progress(sqlite3.SQLITE_BUSY, 2, 3)
+            self.connection.backup(target.connection)
 
         def close(self):
             self.connection.close()
@@ -1080,9 +1090,113 @@ def test_online_backup_reports_expired_shared_deadline(tmp_path: Path, monkeypat
         return Connection(original(path, *args, **kwargs))
 
     monkeypatch.setattr(checkpoint_store.sqlite3, "connect", connect)
-    monkeypatch.setattr(checkpoint_store, "_sqlite_deadline_expired", lambda: True)
-    with pytest.raises(StateError, match="deadline exceeded"):
+    monkeypatch.setattr(checkpoint_store, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(checkpoint_store, "_SQLITE_BUSY_TIMEOUT_SECONDS", 2.0)
+    if outcome == "done":
         checkpoint_store._copy_sqlite(database, tmp_path / "copy.sqlite3")
+        assert (tmp_path / "copy.sqlite3").exists()
+    else:
+        with pytest.raises(StateError, match="locked"):
+            checkpoint_store._copy_sqlite(database, tmp_path / "copy.sqlite3")
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_canonical_database_initialized_after_copy_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, incremental: bool) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    database.unlink()
+    base = tmp_path / "base"
+    if incremental:
+        create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    original = backup._capture_file_inventory
+    calls = 0
+
+    def inventory(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = original(*args, **kwargs)
+        if calls == 2:
+            with sqlite3.connect(database) as connection:
+                connection.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY)")
+                connection.execute("INSERT INTO facts VALUES (9)")
+            connection.close()
+        return result
+
+    monkeypatch.setattr(backup, "_capture_file_inventory", inventory)
+    create_recovery_checkpoint(target, source_root=source, parent_checkpoints=(base,) if incremental else ())
+    assert calls == 4
+    assert _backup(target)["declared_scope"]["fact_reality_stores"][0]["source_state"] == "present"
+    restored = tmp_path / "restored"
+    restore_recovery_checkpoint(restored, checkpoints=(base, target) if incremental else (target,))
+    with sqlite3.connect(restored / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+        assert connection.execute("SELECT id FROM facts").fetchall() == [(9,)]
+
+
+def test_program_membership_change_after_copy_is_a_scope_generation_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    target = tmp_path / "target"
+    original = backup._capture_file_inventory
+    calls = 0
+
+    def inventory(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        result = original(*args, **kwargs)
+        if calls == 2:
+            other = source / "programs" / "other"
+            other.mkdir()
+            (other / "program.yaml").write_text("id: other\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(backup, "_capture_file_inventory", inventory)
+    monkeypatch.setattr(backup, "_RECOVERY_ATTEMPTS", 1)
+    with pytest.raises(StateError, match="generation changed") as raised:
+        create_recovery_checkpoint(target, source_root=source)
+    assert "declared scope" in str(raised.value.__cause__)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_journal_append_after_generation_checks_keeps_checked_watermark(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, incremental: bool) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    if incremental:
+        create_recovery_checkpoint(base, source_root=source)
+        _change(source, "2")
+    target = tmp_path / "target"
+    journal = source / "programs" / "acme" / "journal" / "actions.jsonl"
+    before = journal.read_bytes()
+    original = backup.verify_repository_backup
+    changed = False
+
+    def verify(root):
+        nonlocal changed
+        if not changed and root.name == "checkpoint":
+            changed = True
+            with journal.open("a", encoding="utf-8") as handle:
+                handle.write('{"sequence":99}\n')
+        return original(root)
+
+    monkeypatch.setattr(backup, "verify_repository_backup", verify)
+    create_recovery_checkpoint(target, source_root=source, parent_checkpoints=(base,) if incremental else ())
+    assert changed and journal.read_bytes() != before
+    manifest = _manifest(target)
+    watermark = next(item for item in manifest["program_watermarks"][0]["journal_tails"]
+                      if item["relative_path"].endswith("actions.jsonl"))
+    assert watermark["last_line_sha256"] == "sha256:" + hashlib.sha256(before.splitlines(keepends=True)[-1]).hexdigest()
+    restored = tmp_path / "restored"
+    restore_recovery_checkpoint(restored, checkpoints=(base, target) if incremental else (target,))
+    assert (restored / "programs" / "acme" / "journal" / "actions.jsonl").read_bytes() == before
 
 
 @pytest.mark.parametrize("restore", [False, True])
