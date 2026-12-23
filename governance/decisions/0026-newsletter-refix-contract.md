@@ -87,7 +87,7 @@ The command surface now has one route for each human decision and one derived
 lifecycle source. This removes unrestricted discard and requires an explicit Owner action for
 unrecorded uncertain saves.
 
-The architecture does not itself qualify live SharePoint identity, byte equality,
+The architecture does not itself qualify live SharePoint identity, XML/JSON parity,
 reader-visible draft behavior, publish, send or intake status effects. D1, D4,
 D5, D6 and Q evidence remain `TODO-VERIFY`. Ved stopped the live trial before
 any save and rejected PowerShell approvals, typed prompts and script pasting;
