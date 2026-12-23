@@ -2287,6 +2287,8 @@ The `RELO-QG-` series is distinct from the `QG-` series above; `RELO-QG-11` is u
 
 **Forceability boundary:** truth, privacy, unsupported-claim, actuation and evidence-identity failures are never forceable. Freshness and editorial warnings may be overridden only with a recorded reason. A force carries a named actor, approved reason code, expiry and audit record and is accepted only by a gate whose policy permits it. A failed non-forceable gate has no override path through CLI, configuration or direct adapter use.
 
+**Implementation status:** gate forceability is enforced, but the force record is not implemented. `confirm --force` accepts no actor, reason code or expiry and writes no force audit record.
+
 
 ### 14.2 Ban-List Enforcement
 

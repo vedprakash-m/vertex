@@ -8,6 +8,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-23 - Document force-record limitations, unknown decision actors and explicit runtime migration rollback behavior (§9.16, §10.2, §11.1, §11.2).
 - Last updated: 2026-12-23 - Add verified ZIP64 checkpoint publication and ordered archive restore alongside folder checkpoints (§9.21).
 - Last updated: 2026-12-22 - Add ordered full-plus-incremental recovery checkpoints, hash-bound parent chains, SQLite online capture and replacement-root restore (§9.21).
 - Last updated: 2026-12-22 - Specify the Article save/read/send contract, title-banner GUIDs, exact SharePoint rewrites, email-safe canvas checks and issue-send recording without an EML. Live qualification remains separate.
@@ -3191,6 +3192,8 @@ open.
 
 **Action-extraction consolidation (RELO-W4.5):** `src/core/meeting_action.py::parse_action_marker_payload` is the canonical marker grammar for meeting and signal extraction. Owner omission is null (the action-journal adapter's legacy `unknown` value is generated only at that compatibility boundary), valid markers keep exact source-line bytes and identity, duplicate keys are malformed, and the residual frontier extractor removes only exact matched lines. Every AI action requires a verbatim residual `source_span`; linked work items must belong to the allowed snapshot. The existing parity helper is retained as a deterministic characterization oracle.
 
+**Unknown decision actor:** the basic decision extractor sets `decided_by` to null when the source signal names no sender; it does not substitute a placeholder name. `vertex doctor --decisions` accepts a null `decided_by` only while the decision is `proposed`.
+
 **Snapshot gather provenance (RELO-W2.3, partial):** When persisting a fact
 snapshot, pass each fact's `gather_run_id` to newly created, superseding or
 proposed revisions; unstamped facts remain unstamped. An equivalent revision
@@ -4508,6 +4511,8 @@ The program root `programs/<id>/` is partitioned into lifecycle tiers. The singl
 
 **Runtime path API (R-14):** every runtime artifact has a **canonical write getter** (`get_*_path` — `runtime/<file>` after Phase 1-B; no legacy fallback) and a **transitional read resolver** (`resolve_*_path_for_read` — canonical-first, legacy fallback during the compatibility window). Writers must use the canonical getter; using a fallback resolver for writes creates split-brain state. The R-1a architecture-fitness test (`tests/contracts/test_runtime_path_construction.py`) bans inline construction of any runtime filename outside `program_paths.py`.
 
+**Runtime migration script:** `scripts/migrate_runtime_dir.py` is a dry run unless `--execute` is given, including `--rollback`: `--rollback` alone lists the reversal, and `--rollback --execute [--force]` performs it. Migration aborts for a program when a non-SQLite legacy file already has a destination in `runtime/`; it does not overwrite it.
+
 **`platform_proof_log.yaml`** is T-4 at root (NOT in `runtime/` — purgeable `runtime/` would risk durable proof evidence). Atomic-write/rotation durability is open work under A-10/OQ-7.
 
 **`journal_archive/` — Reserved.** Reserved for future monthly journal rotation. The monthly archival strategy (threshold, tooling, operator confirm) is deferred to a dedicated spec when `journal/` size becomes operationally significant. It is a recognized root directory (in `ROOT_ENTRIES`, T-4) so `vertex doctor` DC-01-c does not flag it as unrecognized, but no platform code reads from or writes to it today.
@@ -4831,7 +4836,7 @@ exit as the `vertex report` command's exit.
 - the preview EML subject begins `[BLOCKED DRAFT]`, recipient headers are absent, and the failing gate IDs and a publication-prohibited notice appear at the top of the HTML and text bodies (`report_email._build_preview_eml_bytes`, `blocking_gate_ids`);
 - send and apply commands must refuse a blocked draft, and confirmed/published directories must not be written;
 - HTML and Teams previews must use a visible blocked treatment (open: RELO-W0.2 residual);
-- forceable warnings remain visibly disclosed and require a reasoned override receipt.
+- forceable warnings remain visibly disclosed and require a reasoned override receipt (not yet implemented; see §11.2).
 
 ### 11.2 Confirm (`src/commands/confirm.py`)
 
@@ -4851,7 +4856,7 @@ def confirm_issue(
 ```
 
 **Flags:**
-- `--force`: override all forceable gates (QG-1, QG-9, QG-24 are forceable=True); use when nudge was sent this cycle and owners haven't yet updated ADO.
+- `--force`: override all forceable gates (QG-1, QG-9, QG-24 are forceable=True); use when nudge was sent this cycle and owners haven't yet updated ADO. The command does not check that condition. It records the failed gate results in the manifest and returns `Forced past <gate>` warnings, but captures no actor, reason code or expiry and writes no force receipt (`--reason` applies only to `--untrusted`).
 - `--ack-forecast`: pre-acknowledge ETA forecast warnings that would otherwise require interactive confirmation mid-confirm; use when the forecast shift is understood and the confirm should be non-interactive.
 - `--ack-stale-approval`: acknowledge that ADO changed after approval when
   the operator has reviewed the new data.
