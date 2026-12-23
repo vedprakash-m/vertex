@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Create a mutex-protected, restore-verified Vertex recovery checkpoint."
     )
-    parser.add_argument("--to", required=True, type=Path, help="External destination directory.")
+    parser.add_argument("--to", required=True, type=Path, help="External destination directory, or .zip file with --archive.")
     parser.add_argument(
         "--source-root",
         type=Path,
@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parent", action="append", type=Path, default=[], help="Ordered parent checkpoint; repeat full first.")
     parser.add_argument("--checkpoint", action="append", type=Path, default=[], help="Ordered restore checkpoint; repeat full first.")
     parser.add_argument("--restore", action="store_true", help="Restore the explicit checkpoint chain to an empty --to root.")
+    parser.add_argument("--archive", action="store_true", help="Publish one verified ZIP64 .zip file and its .sha256 sidecar.")
     parser.add_argument("--change-committed-at", help="Known committed change time, as an ISO timestamp with timezone.")
     args = parser.parse_args(argv)
     try:
@@ -63,6 +64,7 @@ def main(argv: list[str] | None = None) -> int:
             source_root=args.source_root or _default_source_root(),
             parent_checkpoints=args.parent,
             change_committed_at=committed_at,
+            archive=args.archive,
         )
     except (StateError, ValueError) as error:
         print(f"Checkpoint failed: {error}", file=sys.stderr)
@@ -78,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
                 "database_count": result.database_count,
                 "checkpoint_sha256": result.checkpoint_sha256,
                 "recovery_point_lag_seconds": result.recovery_point_lag_seconds,
+                **({"sidecar_path": str(result.archive_sidecar_path)} if result.archive_sidecar_path else {}),
             },
             indent=2,
             sort_keys=True,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-23
+
+| Feature | Change |
+|---|---|
+| Verified recovery checkpoint ZIPs | Add optional ZIP64 publication and ordered ZIP/folder chain restore; stream and verify checkpoint members locally, require a size/SHA-256 sidecar, refuse unsafe or altered archives, and keep folder checkpoints as the default. Office documents retain their original bytes. |
+
+Modified files: `src/core/backup.py`, `scripts/checkpoint_repository.py`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_recovery_checkpoint.py`.
+
 ## 2026-12-22
 
 | Feature | Change |
