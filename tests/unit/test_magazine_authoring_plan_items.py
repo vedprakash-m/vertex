@@ -291,9 +291,17 @@ def test_render_check_failed_gate_exits_nonzero_but_pending_owner_does_not(
     authoring.render_command("acme", "acme_wins", 1, check=True)
 
 
-def test_render_check_names_unknown_tile_caption_fact_without_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("with_packet", [False, True])
+def test_render_check_names_unknown_tile_caption_fact_without_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], with_packet: bool) -> None:
     import typer
     root = _program(tmp_path, monkeypatch)
+    if with_packet:
+        directory = root / "people_directory.yaml"
+        people = yaml.safe_load(directory.read_text(encoding="utf-8"))
+        for person in people["people"]:
+            person["email"] = person["entity_id"] + "@example.invalid"
+        directory.write_text(yaml.safe_dump(people), encoding="utf-8")
+        authoring.packets_command("acme", "acme_wins", 1)
     path = root / "magazine/editions/acme_wins/issues/issue_001/plan.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     raw["tiles"] = [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": "A {{fact:missing}} caption"}]

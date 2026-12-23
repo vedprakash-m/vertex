@@ -209,6 +209,17 @@ def evaluate_mg2(context: GateContext) -> GateResult:
         if latest_packet is None:
             diagnostics.append(f"{item.id}: no packet exists for this placement.")
             continue
+        fact_ids = {fact.id for fact in getattr(item, "facts", ())}
+        missing = [
+            fact_id
+            for tile in getattr(context.issue.plan, "tiles", ())
+            if tile.item_id == item.id
+            for fact_id in _FACT_TOKEN_RE.findall(tile.caption)
+            if fact_id not in fact_ids
+        ]
+        if missing:
+            diagnostics.extend(f"{item.id}: tile caption references missing fact {fact_id!r}." for fact_id in missing)
+            continue
         expected_digest = packet_digest(
             resolved,
             resolved.placement,

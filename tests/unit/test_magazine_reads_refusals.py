@@ -1261,7 +1261,7 @@ def test_manual_metrics_refuse_pin_without_matching_positive_published_version(t
         record_read_summary(metric, summary, edition_root=edition_root)
 
 
-def test_manual_minor_draft_binds_published_major_and_republish_requires_fresh_pin(tmp_path: Path) -> None:
+def test_manual_minor_draft_binds_published_major_and_republish_keeps_anchor(tmp_path: Path) -> None:
     from src.core.magazine.metrics import resolve_metric_anchor
     programs = _programs(tmp_path)
     edition_root = programs / "acme" / "magazine" / "editions" / "acme_wins"
@@ -1283,10 +1283,8 @@ def test_manual_minor_draft_binds_published_major_and_republish_requires_fresh_p
     assert resolve_metric_anchor(issue_root, plan={"publication": "manual"}, release=None, pin=dict(rows.receipts[0])).isoformat() == "2026-12-12T19:00:00+00:00"
     anchor = json.loads((issue_root / "metric_anchor.json").read_text())
     assert anchor["published_version"] == "7.0"
-    with pytest.raises(ValueError, match="fresh pin"):
-        record_read_summary(replace(metric, read_id="republished"), observation("8.0", "8.0"), edition_root=edition_root)
-    with pytest.raises(ValueError, match="fresh pin"):
-        record_read_summary(replace(metric, read_id="changed-publication"), observation("7.1", "8.0"), edition_root=edition_root)
+    record_read_summary(replace(metric, read_id="republished"), replace(observation("8.0", "8.0"), read_id="republished"), edition_root=edition_root)
+    record_read_summary(replace(metric, read_id="changed-publication"), replace(observation("7.1", "8.0"), read_id="changed-publication"), edition_root=edition_root)
     fresh = replace(plan, read_id="fresh-pin", pin_epoch=2)
     payload.update(read_id=fresh.read_id, pin_epoch=2, version="8.0", latest_published_version="8.0", published_at="2026-12-12T21:00:00Z", latest_published_version_at="2026-12-12T21:00:00Z")
     payload["summary_digest"] = hashlib.sha256(_canonical({key: value for key, value in payload.items() if key != "summary_digest"})).hexdigest()
@@ -1295,6 +1293,26 @@ def test_manual_minor_draft_binds_published_major_and_republish_requires_fresh_p
     record_read_summary(metric, observation("8.0", "8.0"), edition_root=edition_root)
     rows = magazine_records.load_issue(programs / "acme", "acme_wins", 1)
     assert resolve_metric_anchor(issue_root, plan={"publication": "manual"}, release=None, pin=dict(rows.receipts[-1])).isoformat() == "2026-12-12T19:00:00+00:00"
+
+
+def test_manual_pin_preserves_explicit_null_publication_time(tmp_path: Path) -> None:
+    programs = _programs(tmp_path)
+    edition_root = programs / "acme" / "magazine" / "editions" / "acme_wins"
+    issue_root = edition_root / "issues" / "issue_001"
+    issue_root.mkdir(parents=True)
+    (issue_root / "plan.yaml").write_text("publication: manual\n")
+    plan = replace(_plan(), read_id="read-pin", purpose="pin")
+    payload = _summary(plan)
+    payload.update(version="7.0", latest_published_version="7.0", latest_published_version_at=None)
+    payload["summary_digest"] = hashlib.sha256(_canonical({key: value for key, value in payload.items() if key != "summary_digest"})).hexdigest()
+    record_read_summary(plan, load_read_summary(plan, payload), edition_root=edition_root)
+    rows = magazine_records.load_issue(programs / "acme", "acme_wins", 1)
+    assert "latest_published_version_at" in rows.receipts[0]
+    assert rows.receipts[0]["latest_published_version_at"] is None
+    metric = replace(plan, read_id="read-metrics", purpose="metrics")
+    summary = ReadSummary(metric.read_id, "metrics", 1, NOW, "agent", (), {"page": dict(plan.target), "lifetime": {"views": 1, "unique_viewers": 1, "complete": True}}, "")
+    with pytest.raises(ValueError, match="fresh pin"):
+        record_read_summary(metric, summary, edition_root=edition_root)
 
 
 def test_publish_same_second_is_accepted_but_earlier_second_refused(tmp_path: Path) -> None:

@@ -424,6 +424,19 @@ def test_preview_mode_marks_mg2_pending_without_weakening_release(
     assert not next(result for result in release if result.gate_id == "MG-2").passed
 
 
+def test_mg2_reports_unknown_tile_caption_fact_and_mg3_still_runs() -> None:
+    from src.core.magazine.models import TileConfig
+    context = _fixture_context()
+    issue = replace(context.issue, plan=replace(context.issue.plan, tiles=(TileConfig("itm-featured", "first-pass-time", "A {{fact:missing}} caption"),)))
+    context = replace(context, issue=issue)
+    result = evaluate_mg2(context)
+    assert not result.passed
+    assert result.diagnostics == ("itm-featured: tile caption references missing fact 'missing'.",)
+    assert any("plan.tiles.0.caption: references missing fact 'missing'." in value for value in evaluate_mg3(context).diagnostics)
+    with pytest.raises(ValueError, match="unknown fact 'missing'"):
+        packet_digest(issue.items[0], issue.items[0].placement, tiles=issue.plan.tiles)
+
+
 def test_mg1_accepts_static_line_without_url_and_checks_all_registry_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

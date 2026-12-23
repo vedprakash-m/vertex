@@ -267,13 +267,6 @@ def resolve_metric_anchor(
             and retained_page != actual_page
         ):
             raise ValueError("Metric anchor pin belongs to another page.")
-        if (
-            _is_manual(plan)
-            and "version" in raw_pin
-            and "latest_published_version" in raw_pin
-            and manual_pin_published_version(raw_pin) is None
-        ):
-            raise ValueError("Manual first pin is missing published version evidence.")
         return _wire_datetime(retained.get("published_at"), "metric anchor published_at")
     _require_metrics_binding(release, plan)
     if _is_manual(plan):
@@ -327,7 +320,9 @@ def manual_pin_published_version(pin: Mapping[str, object]) -> str | None:
 
 
 def manual_pin_publication_time(pin: Mapping[str, object]) -> object:
-    return pin.get("latest_published_version_at") or pin.get("published_at")
+    if "latest_published_version_at" in pin:
+        return pin.get("latest_published_version_at")
+    return pin.get("published_at")
 
 
 def build_engagement_issue_row(

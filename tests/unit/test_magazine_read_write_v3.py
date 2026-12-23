@@ -24,6 +24,44 @@ TEMPLATE_ROOT = (
 )
 
 
+@pytest.mark.parametrize(("provider", "rows", "expected", "published_at"), [
+    (None, [("7.0", "major"), *((f"7.{index}", f"draft-{index}") for index in range(1, 26))], ("7.0", "major"), "major"),
+    ("7.0", [("6.0", "six"), ("7.0", "seven")], ("7.0", "seven"), "provider"),
+    ("8.0", [("6.0", "six"), ("7.0", "seven")], ("8.0", "provider"), "provider"),
+    ("8.0", [("6.0", "six"), ("7.0", "seven")], ("8.0", None), "seven"),
+    ("8.0", [("7.0", "seven"), ("8.0", None)], ("8.0", None), "provider"),
+])
+def test_page_summary_binds_published_time_to_full_history_label(provider: str | None, rows: list[tuple[str, str | None]], expected: tuple[str, str | None], published_at: str) -> None:
+    script = r"""
+const fs = require("fs"), vm = require("vm");
+const sandbox = {console, URL};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), sandbox);
+const config = JSON.parse(process.argv[2]);
+const site = "https://acme.invalid";
+const plan = {read_id:"pin",pin_epoch:1,runner:"agent",target:{site,list_id:"list",item_id:"42",file_name:"Example.aspx"}};
+const parse = sandbox.VERTEX_READ_CORE.parseResponse;
+const page = {Version:"7.25",IsPageCheckedOutToCurrentUser:false};
+if (config.provider !== null) page.LatestPublishedVersion = config.provider;
+if (config.published_at === "provider") page.PublishedAt = "provider";
+const rows = config.rows.map(([VersionLabel,Created]) => ({VersionLabel,Created})).reverse();
+const summary = sandbox.VERTEX_READ_CORE.summarize("pin",plan,[
+  parse("site-page",site,JSON.stringify(page)),
+  parse("item",site,JSON.stringify({FileLeafRef:"Example.aspx"})),
+  parse("file-state",site,JSON.stringify({CheckOutType:2})),
+  parse("versions",site,JSON.stringify({value:rows}))
+],"2026-12-12T20:01:00Z");
+process.stdout.write(JSON.stringify(summary));
+"""
+    completed = subprocess.run(["node", "-e", script, str(TEMPLATE_ROOT / "read_core.js"), json.dumps({"provider": provider, "rows": rows, "published_at": published_at})], check=False, capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
+    summary = json.loads(completed.stdout)
+    assert (summary["latest_published_version"], summary["latest_published_version_at"]) == expected
+    assert summary["published_at"] == published_at
+    assert len(summary["versions"]) == min(20, len(rows))
+    if len(rows) > 20:
+        assert "7.0" not in [row["version"] for row in summary["versions"]]
+
+
 def _canonical_json(value: object) -> bytes:
     return json.dumps(
         value,

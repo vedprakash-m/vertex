@@ -660,7 +660,7 @@ def _page_read_record(
     }
     if summary.purpose == "pin":
         for key in ("published_at", "latest_published_version", "latest_published_version_at"):
-            if summary.fields.get(key) is not None:
+            if summary.fields.get(key) is not None or (key == "latest_published_version_at" and key in summary.fields):
                 record[key] = summary.fields[key]
     if summary.fields.get("checked_out") is not False:
         record["result"] = "mismatch"
@@ -848,19 +848,10 @@ def _require_verified_publish(
     if manual:
         published_version = manual_pin_published_version(latest)
         publication_time = manual_pin_publication_time(latest)
-        current = summary.fields.get("version")
-        observed_published = summary.fields.get("latest_published_version")
         if published_version is None or not isinstance(publication_time, str) or not publication_time:
             raise ValueError("Metrics require a matching manual publication pin for a published version; take a fresh pin.")
         try:
             _parse_time(publication_time, "publication time")
-            if current is not None and (
-                not isinstance(current, str)
-                or _page_version_tuple(current)[0] != _page_version_tuple(published_version)[0]
-            ):
-                raise ValueError("Metrics page version differs from the manual publication pin; take a fresh pin.")
-            if observed_published is not None and observed_published != published_version:
-                raise ValueError("Metrics published version differs from the manual publication pin; take a fresh pin.")
         except ValueError as error:
             raise ValueError("Metrics require a matching manual publication pin for a published version; take a fresh pin.") from error
 
