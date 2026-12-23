@@ -53,6 +53,14 @@ def _sha256(value: object) -> str:
     return hashlib.sha256(canonical_json_bytes(value)).hexdigest()
 
 
+def resolve_tile_caption(caption: str, resolved: ResolvedItem, evidence_labels: Mapping[str, str]) -> str:
+    value = resolve_item_plain_text(caption, resolved, evidence_labels, show_evidence=False)
+    for reference, person in resolved.issue_references.items():
+        if reference.startswith("person:"):
+            value = value.replace("{{" + reference + "}}", person.display_name)
+    return value
+
+
 def packet_digest(
     resolved: ResolvedItem,
     placement: Placement,
@@ -72,7 +80,7 @@ def packet_digest(
     owned_tiles = [tile for tile in tiles if tile.item_id == resolved.item.id]
     if owned_tiles:
         payload["tiles"] = [
-            {"fact_id": tile.fact_id, "caption": resolve_item_plain_text(tile.caption, resolved, evidence_labels or {}, show_evidence=False), "anchor_to": tile.anchor_to}
+            {"fact_id": tile.fact_id, "caption": resolve_tile_caption(tile.caption, resolved, evidence_labels or {}), "anchor_to": tile.anchor_to}
             for tile in owned_tiles
         ]
     return _sha256(payload)

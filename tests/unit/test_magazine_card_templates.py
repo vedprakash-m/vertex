@@ -9,7 +9,12 @@ import pytest
 
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.magazine import card_templates as cards
-from src.core.magazine.gates import GateContext, evaluate_email_safe, evaluate_mg1, evaluate_mg3
+from src.core.magazine.gates import (
+    GateContext,
+    evaluate_email_safe,
+    evaluate_mg1,
+    evaluate_mg3,
+)
 from src.core.magazine.models import (
     ActionLink,
     ArticlePlug,

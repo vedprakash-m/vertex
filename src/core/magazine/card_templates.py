@@ -118,6 +118,9 @@ def resolved(issue: Any, value: str | None, item: Any, *, escaped: bool = True) 
         return text(value) if escaped else value
     from src.core.magazine.primitives import resolve_item_plain_text
     value = resolve_item_plain_text(value, item, issue.edition.evidence_labels, show_evidence=False)
+    for ref, person in getattr(issue, "registry_slice", {}).items():
+        if ref.startswith("person:"):
+            value = value.replace("{{" + ref + "}}", person.display_name)
     return text(value) if escaped else value
 
 
