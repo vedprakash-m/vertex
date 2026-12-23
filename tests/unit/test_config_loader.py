@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from src.core.config_loader import discover_report_editions, load_bundle_with_mode, load_editorial_rules, load_program_context, load_report_bundle, load_report_config
+from src.core.config_loader import ReportBundle, discover_report_editions, load_bundle_with_mode, load_editorial_rules, load_program_context, load_report_bundle, load_report_config
 from src.core.config_loader import load_review_config
 from src.core.edition_resolver import resolve_edition
 from src.core.exceptions import ConfigError
@@ -181,6 +181,176 @@ queries:
         encoding="utf-8",
     )
     return editions_root, programs_root
+
+
+def _write_report_bundle_contracts(programs_root: Path) -> Path:
+    program_dir = programs_root / "demo"
+    (program_dir / "scorecards.yaml").write_text("""
+schema_version: "2.0"
+scorecards:
+  - name: Adventure Readiness
+    dimensions:
+      - name: Deployment Velocity
+        workstream_id: ws_demo
+        ado_filter: "tag contains 'Deployment'"
+      - name: Repairs & Safety
+        workstream_id: ws_demo
+  - name: Contoso Pilot Readiness
+    dimensions:
+      - name: Example Ops
+        workstream_id: ws_demo
+        linked_scorecard: Adventure Readiness
+        linked_dimension: Deployment Velocity
+""".strip(), encoding="utf-8")
+    slices = [{
+        "id": key, "scorecard_name": scorecard, "title": title, "section": "health",
+        "workstream": "Demo WS", "slice_kind": "workstream", "owners": {"primary": "demo"},
+        "source_contract": {}, "freshness": {"warn_days": 14, "block_days": 30},
+        "degradation": {"blank_filter_is_error": False},
+    } for key, scorecard, title in (
+        ("velocity", "Adventure Readiness", "Deployment Velocity"),
+        ("repairs", "Adventure Readiness", "Repairs & Safety"),
+        ("ops", "Contoso Pilot Readiness", "Example Ops"),
+    )]
+    slices[0]["source_of_truth"] = "hybrid"
+    slices[0]["source_contract"] = {"telemetry": {
+        "query_id": "velocity-p50", "expected_grain": "daily", "freshness_sla_hours": 24,
+        "confidence_threshold": "high", "fallback_behavior": "warn",
+    }}
+    (program_dir / "slice_contracts.yaml").write_text(
+        yaml.safe_dump({"schema_version": "1.0", "slices": slices}), encoding="utf-8",
+    )
+    families = ("focused", "condensed", "deck", "lookback", "nudge")
+    (program_dir / "template_contract.yaml").write_text(yaml.safe_dump({
+        "schema_version": "1.0",
+        "edition_family": {"default": "focused", "allowed": list(families)},
+        "families": {
+            family: {"order": ["health", "selected_changes"], "mandatory": ["health"],
+                     "optional": ["selected_changes"],
+                     "rules": {"selected_changes": {"render_only_if": "baseline_available"}}}
+            for family in families
+        },
+    }), encoding="utf-8")
+    (program_dir / "chapter_contract.yaml").write_text(yaml.safe_dump({
+        "schema_version": "1.0",
+        "chapters": [
+            {"id": "example_map_day_gaps", "title": "Example gaps", "priority": 1,
+             "include_in": ["focused", "deck"], "dimensions": ["adventure_readiness.deployment_velocity"]},
+            {"id": "example_data_control_plane", "title": "Example control plane", "priority": 2,
+             "include_in": ["focused"], "dimensions": []},
+        ],
+    }), encoding="utf-8")
+    return program_dir
+
+
+def _assert_report_bundle_contracts(bundle: ReportBundle) -> None:
+    assert bundle.template_contract is not None, "template contract"
+    assert bundle.chapter_contract is not None, "chapter contract"
+    for family in ("focused", "condensed", "deck", "lookback", "nudge"):
+        assert bundle.template_contract.family_for(family) is not None, f"template family {family}"
+    focused = bundle.template_contract.family_for("focused")
+    assert focused is not None
+    assert focused.order[0] == "health", "template order"
+    assert "selected_changes" in focused.rules, "template rule"
+    assert focused.rules["selected_changes"].render_only_if == "baseline_available", "template rule"
+    chapters = bundle.chapter_contract.chapters_for("focused")
+    assert len(chapters) > 0, "first chapter"
+    assert chapters[0].id == "example_map_day_gaps", "first chapter"
+    assert len(chapters) > 1, "second chapter"
+    assert chapters[1].id == "example_data_control_plane", "second chapter"
+    deck = bundle.chapter_contract.chapters_for("deck")
+    assert len(deck) > 0, "deck chapter"
+    assert deck[0].id == "example_map_day_gaps", "deck chapter"
+    assert bundle.chapter_contract.resolve_dimension("adventure_readiness.deployment_velocity") == (
+        "Adventure Readiness", "Deployment Velocity",
+    ), "chapter dimension mapping"
+    assert "adventure_readiness.repairs_safety" in bundle.chapter_contract.unmapped_dimensions, "unmapped repairs"
+    assert "contoso_pilot_readiness.example_ops" in bundle.chapter_contract.unmapped_dimensions, "unmapped ops"
+    assert bundle.slice_contracts is not None
+    contracts = {(contract.scorecard_name, contract.title): contract for contract in bundle.slice_contracts}
+    velocity = contracts[("Adventure Readiness", "Deployment Velocity")]
+    assert velocity.source_of_truth == "hybrid", "hybrid source"
+    telemetry = velocity.source_contract.telemetry
+    assert telemetry is not None, "telemetry metadata"
+    assert telemetry.query_id == "velocity-p50", "telemetry query"
+    assert telemetry.expected_grain == "daily", "telemetry grain"
+
+
+@pytest.mark.parametrize(("removed", "message"), [
+    ("template", "template contract"), ("chapter", "chapter contract"),
+    ("focused", "template family focused"), ("condensed", "template family condensed"),
+    ("deck", "template family deck"), ("lookback", "template family lookback"),
+    ("nudge", "template family nudge"), ("order", "template order"), ("rule", "template rule"),
+    ("first", "first chapter"), ("second", "second chapter"), ("deck chapter", "deck chapter"),
+    ("mapping", "chapter dimension mapping"), ("repairs", "unmapped repairs"), ("ops", "unmapped ops"),
+    ("hybrid", "hybrid source"), ("telemetry", "telemetry metadata"),
+    ("query", "telemetry.query_id"), ("grain", "telemetry.expected_grain"),
+])
+def test_report_bundle_contract_assertions_detect_removed_inputs(tmp_path: Path, removed: str, message: str) -> None:
+    editions_root, programs_root = _write_demo_v2_layout(tmp_path)
+    program_dir = _write_report_bundle_contracts(programs_root)
+
+    def edit(filename: str, change) -> None:
+        path = program_dir / filename
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        change(document)
+        path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    if removed == "template":
+        (program_dir / "template_contract.yaml").unlink()
+    elif removed == "chapter":
+        (program_dir / "chapter_contract.yaml").unlink()
+    elif removed in {"focused", "condensed", "deck", "lookback", "nudge"}:
+        def remove_family(document) -> None:
+            if removed == "focused":
+                document["edition_family"]["default"] = "condensed"
+            document["edition_family"]["allowed"].remove(removed)
+            del document["families"][removed]
+        edit("template_contract.yaml", remove_family)
+    elif removed == "order":
+        def remove_order(document) -> None:
+            document["families"]["focused"]["order"] = ["selected_changes", "health"]
+        edit("template_contract.yaml", remove_order)
+    elif removed == "rule":
+        edit("template_contract.yaml", lambda document: document["families"]["focused"]["rules"].clear())
+    elif removed == "first":
+        edit("chapter_contract.yaml", lambda document: document["chapters"].pop(0))
+    elif removed == "second":
+        edit("chapter_contract.yaml", lambda document: document["chapters"].pop())
+    elif removed == "deck chapter":
+        edit("chapter_contract.yaml", lambda document: document["chapters"][0].update(include_in=["focused"]))
+    elif removed == "mapping":
+        def remove_mapping(document) -> None:
+            document["scorecards"][0]["dimensions"][0]["name"] = "Example Velocity"
+            document["scorecards"][1]["dimensions"][0]["linked_dimension"] = "Example Velocity"
+        edit("scorecards.yaml", remove_mapping)
+        edit("slice_contracts.yaml", lambda document: document["slices"][0].update(title="Example Velocity"))
+        edit("chapter_contract.yaml", lambda document: document["chapters"][0].update(
+            dimensions=["adventure_readiness.example_velocity"],
+        ))
+    elif removed in {"repairs", "ops"}:
+        def remove_dimension(document) -> None:
+            if removed == "repairs":
+                document["scorecards"][0]["dimensions"].pop(1)
+            else:
+                document["scorecards"].pop(1)
+        edit("scorecards.yaml", remove_dimension)
+        edit("slice_contracts.yaml", lambda document: document["slices"].pop(1 if removed == "repairs" else 2))
+    elif removed == "hybrid":
+        edit("slice_contracts.yaml", lambda document: document["slices"][0].pop("source_of_truth"))
+    elif removed == "telemetry":
+        edit("slice_contracts.yaml", lambda document: document["slices"][0]["source_contract"].clear())
+    else:
+        field = "query_id" if removed == "query" else "expected_grain"
+        edit("slice_contracts.yaml", lambda document: document["slices"][0]["source_contract"]["telemetry"].pop(field))
+
+    if removed in {"query", "grain"}:
+        with pytest.raises(ConfigError, match=message):
+            load_report_bundle("demo_weekly", editions_root=editions_root, programs_root=programs_root)
+    else:
+        bundle = load_report_bundle("demo_weekly", editions_root=editions_root, programs_root=programs_root)
+        with pytest.raises(AssertionError, match=message):
+            _assert_report_bundle_contracts(bundle)
 
 
 class ConfigLoaderTests(unittest.TestCase):
@@ -957,34 +1127,7 @@ ado_fetch_timeout_seconds: 45
     def test_load_report_bundle_includes_program_context_and_rules(self) -> None:
         with TemporaryDirectory() as temp_dir:
             editions_root, programs_root = _write_demo_v2_layout(Path(temp_dir))
-            program_dir = programs_root / "demo"
-            (program_dir / "scorecards.yaml").write_text("""
-schema_version: "2.0"
-scorecards:
-  - name: Adventure Readiness
-    dimensions:
-      - name: Deployment Velocity
-        workstream_id: ws_demo
-        ado_filter: "tag contains 'Deployment'"
-  - name: Contoso Pilot Readiness
-    dimensions:
-      - name: Example Ops
-        workstream_id: ws_demo
-        linked_scorecard: Adventure Readiness
-        linked_dimension: Deployment Velocity
-""".strip(), encoding="utf-8")
-            (program_dir / "slice_contracts.yaml").write_text(yaml.safe_dump({
-                "schema_version": "1.0",
-                "slices": [{
-                    "id": key, "scorecard_name": scorecard, "title": title, "section": "health",
-                    "workstream": "Demo WS", "slice_kind": "workstream", "owners": {"primary": "demo"},
-                    "source_contract": {}, "freshness": {"warn_days": 14, "block_days": 30},
-                    "degradation": {"blank_filter_is_error": False},
-                } for key, scorecard, title in (
-                    ("velocity", "Adventure Readiness", "Deployment Velocity"),
-                    ("ops", "Contoso Pilot Readiness", "Example Ops"),
-                )],
-            }), encoding="utf-8")
+            _write_report_bundle_contracts(programs_root)
             bundle = load_report_bundle("demo_weekly", editions_root=editions_root, programs_root=programs_root)
         self.assertIsNotNone(bundle.program_context)
         self.assertIsNotNone(bundle.slice_contracts)
@@ -1004,6 +1147,7 @@ scorecards:
         linked = bundle.config.scorecards[1].dimensions[0]
         self.assertEqual(linked.linked_scorecard_name, "Adventure Readiness")
         self.assertEqual(linked.linked_dimension_name, "Deployment Velocity")
+        _assert_report_bundle_contracts(bundle)
 
     def test_load_bundle_with_mode_rejects_missing_edition(self) -> None:
       self.assertRaises(FileNotFoundError, load_bundle_with_mode, "removed_edition")
