@@ -1265,9 +1265,13 @@ def _decision_rows_as_of(
     programs_root: Path,
 ) -> list[ConfirmedDecisionProjection]:
     rows: list[ConfirmedDecisionProjection] = []
+    undated_ids: set[str] = set()
     decisions = _load_decisions_as_of(program_id, as_of=as_of, programs_root=programs_root)
     for decision in decisions:
-        if decision.decision_date is None or decision.decision_date > as_of.date():
+        if decision.decision_date is None:
+            undated_ids.add(decision.id)
+            continue
+        if decision.decision_date > as_of.date():
             continue
         rows.append(
             ConfirmedDecisionProjection(
@@ -1280,7 +1284,7 @@ def _decision_rows_as_of(
                 source_tier="program_facts",
             )
         )
-    if decisions:
+    if rows:
         return rows
 
     snapshot = load_context_snapshot(
@@ -1289,11 +1293,15 @@ def _decision_rows_as_of(
         issue_number,
         programs_root=programs_root,
     )
-    if snapshot is not None and _context_snapshot_supports_decision_history(snapshot):
-        return _decision_rows_from_context_snapshot(snapshot, issue_number=issue_number, as_of=as_of)
+    if snapshot is not None:
+        context_rows = _decision_rows_from_context_snapshot(
+            snapshot, issue_number=issue_number, as_of=as_of, undated_ids=undated_ids,
+        )
+        if context_rows:
+            return context_rows
 
     for decision in load_decisions(program_id, programs_root=programs_root):
-        if decision.decision_date is None or decision.decision_date > as_of.date():
+        if decision.id in undated_ids or decision.decision_date is None or decision.decision_date > as_of.date():
             continue
         rows.append(
             ConfirmedDecisionProjection(
@@ -1332,6 +1340,7 @@ def _decision_rows_from_context_snapshot(
     *,
     issue_number: int,
     as_of: datetime,
+    undated_ids: set[str] | None = None,
 ) -> list[ConfirmedDecisionProjection]:
     if not _context_snapshot_supports_decision_history(snapshot):
         return []
@@ -1345,14 +1354,18 @@ def _decision_rows_from_context_snapshot(
         decided_by = str(decision.get("decided_by") or "").strip()
         status_raw = str(decision.get("status") or "").strip()
         decision_date_raw = str(decision.get("decision_date") or "").strip()
-        if not decision_id or not title or not decided_by or not status_raw:
+        if not decision_id or not title or not status_raw:
             raise ValueError("Context snapshot decision payload is missing required historical fields.")
         status = DecisionStatus.from_string(status_raw)
         if not decision_date_raw:
+            if undated_ids is not None:
+                undated_ids.add(decision_id)
             continue
         decision_date = date.fromisoformat(decision_date_raw)
         if decision_date > as_of.date():
             continue
+        if not decided_by:
+            raise ValueError("Context snapshot decision payload is missing required historical fields.")
         rows.append(
             ConfirmedDecisionProjection(
                 decision_id=decision_id,
