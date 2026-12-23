@@ -22,7 +22,7 @@ def test_list_workstreams(monkeypatch) -> None:
                 SimpleNamespace(
                     name="Acme",
                     dri_email="owner@example.com",
-                    area_paths=("One\\Adventure\\Acme",),
+                    area_paths=("Example\\Contoso\\Acme",),
                 ),
             ),
             people=(),
@@ -33,7 +33,7 @@ def test_list_workstreams(monkeypatch) -> None:
     result = runner.invoke(app, ["list", "workstreams", "--edition", EDITION_NAME])
 
     assert result.exit_code == 0
-    assert "Acme\towner@example.com\tOne\\Adventure\\Acme" in result.stdout
+    assert "Acme\towner@example.com\tExample\\Contoso\\Acme" in result.stdout
 
 
 def test_list_dris_prefers_people(monkeypatch) -> None:
@@ -71,7 +71,7 @@ def test_list_commands_support_json_and_csv(monkeypatch) -> None:
                 SimpleNamespace(
                     name="Acme",
                     dri_email="owner@example.com",
-                    area_paths=("One\\Adventure\\Acme",),
+                    area_paths=("Example\\Contoso\\Acme",),
                 ),
             ),
             people=(
@@ -97,7 +97,7 @@ def test_list_commands_support_json_and_csv(monkeypatch) -> None:
 
     assert workstreams_csv.exit_code == 0
     assert "name,dri_email,area_paths" in workstreams_csv.stdout
-    assert "Acme,owner@example.com,One\\Adventure\\Acme" in workstreams_csv.stdout
+    assert "Acme,owner@example.com,Example\\Contoso\\Acme" in workstreams_csv.stdout
 
     assert dris_json.exit_code == 0
     assert '"display_name": "Vertex Maintainer"' in dris_json.stdout

@@ -35,8 +35,9 @@ class ReadinessAssessment:
     total_narrative_count: int
     set_override_count: int
     total_override_count: int
+    publish_gates_evaluated: bool = False
 
-    def to_payload(self) -> dict[str, int | str]:
+    def to_payload(self) -> dict[str, int | str | bool]:
         return {
             "score": self.score,
             "quality_gate_pass_rate": self.quality_gate_pass_rate,
@@ -50,6 +51,7 @@ class ReadinessAssessment:
             "total_narrative_count": self.total_narrative_count,
             "set_override_count": self.set_override_count,
             "total_override_count": self.total_override_count,
+            "publish_gates_evaluated": self.publish_gates_evaluated,
             "summary": self.summary,
         }
 
@@ -64,9 +66,22 @@ class ReadinessAssessment:
             details.append(_pluralize(self.missing_override_count, "override", suffix=" missing"))
         if self.coverage_gap_count:
             details.append(_pluralize(self.coverage_gap_count, "coverage gap"))
+        if self.quality_gate_total and self.quality_gate_passed < self.quality_gate_total:
+            failed = self.quality_gate_total - self.quality_gate_passed
+            details.append(_pluralize(failed, "quality gate", suffix=" failed"))
+        if not self.publish_gates_evaluated:
+            if self.quality_gate_total == 0:
+                details.append("Preview checks not evaluated")
+            elif self.quality_gate_passed == self.quality_gate_total:
+                details.append("Preview checks passed")
+            details.append("publish gates not evaluated")
         if not details:
-            details.append("no outstanding blockers")
-        return f"Draft readiness: {self.score}% — {', '.join(details)}."
+            details.append("no outstanding blockers" if self.quality_gate_total else "publish gates not evaluated")
+        if details[-1] == "publish gates not evaluated":
+            summary = "; ".join((", ".join(details[:-1]), details[-1])) if len(details) > 1 else details[0]
+        else:
+            summary = ", ".join(details)
+        return f"Draft readiness: {self.score}% — {summary}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +205,7 @@ def build_readiness_assessment(
     missing_override_count: int,
     total_override_count: int,
     coverage_gap_count: int,
+    publish_gates_evaluated: bool = False,
 ) -> ReadinessAssessment:
     gate_total = len(quality_gate_report.results)
     gate_passed = sum(1 for result in quality_gate_report.results if result.passed)
@@ -214,6 +230,7 @@ def build_readiness_assessment(
         total_narrative_count=total_narrative_count,
         set_override_count=set_override_count,
         total_override_count=total_override_count,
+        publish_gates_evaluated=publish_gates_evaluated,
     )
 
 

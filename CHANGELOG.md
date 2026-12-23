@@ -13,6 +13,7 @@
 | Registry-scale doctor regression | Load the shared people entity registry only for unmatched workstream stakeholders; programs without stakeholder registry references no longer repeatedly parse the shared entity file during doctor. |
 | Magazine Edition 2 readiness | Manual publication metrics and trend use a matching pinned page without a release or send; scaffold cards omit empty status cells, person references resolve across reader-visible fields and link labels, and MG-4 identifies exact numbers and fact-token fixes. Publish reads accept same-second approval precision; statistic classes must be large, and `magazine render --check` exits nonzero for failed gates other than pending MG-2. |
 | Undated decisions and gather diagnostics | Keep undated decisions last within their sort groups, show TBD in CLI and triage output, preserve analytics fallback order while excluding raw backdated copies of undated historical decisions, avoid undated decision attention crashes, and explain the recorded PARTIAL gather cause with the forced-discovery remedy. |
+| Synthetic fixtures and truthful draft readiness | Replace internal fixture values with synthetic equivalents and distinguish preview checks from unevaluated publish gates instead of claiming no outstanding blockers. |
 
 Incremental recovery files: `src/core/backup.py`, `src/core/checkpoint_store.py`, `scripts/checkpoint_repository.py`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_recovery_checkpoint.py`.
 

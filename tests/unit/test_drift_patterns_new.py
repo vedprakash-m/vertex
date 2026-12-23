@@ -10,8 +10,8 @@ from src.core.trajectory_analyzer import analyze_trajectories
 def test_analyze_trajectories_detects_scope_creep_from_area_migration() -> None:
     trajectories = {
         4101: (
-            _point(date(2026, 5, 1), area_path="One\\Adventure\\Acme\\Deployment"),
-            _point(date(2026, 5, 8), area_path="One\\Adventure\\Contoso\\Networking"),
+            _point(date(2026, 5, 1), area_path="Example\\Contoso\\Acme\\Deployment"),
+            _point(date(2026, 5, 8), area_path="Example\\Contoso\\Contoso\\Networking"),
         ),
     }
 
@@ -25,7 +25,7 @@ def test_analyze_trajectories_detects_scope_creep_from_area_migration() -> None:
 
 def test_analyze_trajectories_detects_scope_creep_from_new_item_burst() -> None:
     trajectories = {
-        work_item_id: (_point(date(2026, 5, 8), area_path="One\\Adventure\\Acme\\Deployment"),)
+        work_item_id: (_point(date(2026, 5, 8), area_path="Example\\Contoso\\Acme\\Deployment"),)
         for work_item_id in (5101, 5102, 5103, 5104)
     }
 
@@ -98,7 +98,7 @@ def _point(
     assigned_to: str | None = "owner@example.com",
     target_date: date | None = None,
     risk_level: RiskLevel | None = RiskLevel.MEDIUM,
-    area_path: str = "One\\Adventure\\Acme\\Deployment",
+    area_path: str = "Example\\Contoso\\Acme\\Deployment",
     tags: tuple[str, ...] = (),
 ) -> TrajectoryPoint:
     return TrajectoryPoint(

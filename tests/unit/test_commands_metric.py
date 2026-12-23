@@ -650,7 +650,7 @@ name: Acme
 ado:
   organization: your-org
   project: One
-  area_paths: [One\\Adventure\\Acme]
+  area_paths: [Example\\Contoso\\Acme]
   work_item_types: [Feature]
   excluded_states: [Removed]
   date_window_days: 14
@@ -664,7 +664,7 @@ schema_version: "2.0"
 workstreams:
   - id: acme
     name: Acme
-    area_paths: [One\\Adventure\\Acme]
+    area_paths: [Example\\Contoso\\Acme]
 """.strip(),
         encoding="utf-8",
     )

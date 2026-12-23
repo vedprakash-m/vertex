@@ -50,7 +50,7 @@ def test_render_freshness_alert_card_includes_actions() -> None:
         state="Active",
         assigned_to="Jordan Rivera",
         assigned_to_email="jordan@example.com",
-        area_path="One\\Adventure\\Acme\\Deployment",
+        area_path="Example\\Contoso\\Acme\\Deployment",
         iteration_path="FY26\\Sprint 20",
         target_date=date(2026, 5, 1),
         risk_level=RiskLevel.LOW,
@@ -82,7 +82,7 @@ def test_render_nudge_alert_card_includes_update_link() -> None:
 
     payload = renderer.render_nudge_alert(
         program_name="Acme",
-        recipient_name="Priya Mehta",
+        recipient_name="Example Owner",
         items=(
             NudgeCardItem(
                 work_item_id=901001,

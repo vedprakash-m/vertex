@@ -318,7 +318,7 @@ def test_ai_m365_topic_router_from_program_does_not_require_env_when_invocation_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -447,13 +447,13 @@ def test_ai_m365_topic_router_skips_ai_when_deterministic_router_is_high_confide
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot readiness",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("firmware",)),
         ),
     )
@@ -462,7 +462,7 @@ def test_ai_m365_topic_router_skips_ai_when_deterministic_router_is_high_confide
         display_name="Pilot readiness thread",
         subject_or_title="Acme pilot readiness unblock",
         participant_aliases=(),
-        sample_text="One\\Adventure\\Acme remains blocked on pilot readiness sign-off.",
+        sample_text="Example\\Contoso\\Acme remains blocked on pilot readiness sign-off.",
         workstream_profiles=workstreams,
     )
 
@@ -487,13 +487,13 @@ def test_ai_m365_topic_router_skips_ai_when_high_confidence_comes_from_responsib
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("store rollout",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
             responsible_owners=("priya",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot readiness",)),
         ),
@@ -503,7 +503,7 @@ def test_ai_m365_topic_router_skips_ai_when_high_confidence_comes_from_responsib
         display_name="Pilot readiness thread",
         subject_or_title="Contoso networking unblock",
         participant_aliases=("priya",),
-        sample_text="One\\Adventure\\Contoso\\Networking remains blocked on pilot readiness sign-off.",
+        sample_text="Example\\Contoso\\Contoso\\Networking remains blocked on pilot readiness sign-off.",
         workstream_profiles=workstreams,
     )
 
@@ -607,7 +607,7 @@ def test_ai_m365_topic_router_from_program_builds_client(monkeypatch) -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,

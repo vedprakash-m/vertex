@@ -783,7 +783,7 @@ Quick start:
 | Option | Type | Required | Default | Description |
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id, e.g. myprogram. |
-| --owner TEXT | text | Yes |  | Owner alias, for example priya. |
+| --owner TEXT | text | Yes |  | Owner alias, for example exampleowner. |
 | --format TEXT | text | No | human | Output format: human, json, or csv. |
 
 ### `vertex override`

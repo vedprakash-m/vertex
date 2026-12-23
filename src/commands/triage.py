@@ -353,6 +353,7 @@ def _build_triage_payload(artifacts: TriageArtifacts) -> dict[str, Any]:
             "quality_gate_pass_rate": report.readiness.quality_gate_pass_rate,
             "quality_gate_passed": report.readiness.quality_gate_passed,
             "quality_gate_total": report.readiness.quality_gate_total,
+            "publish_gates_evaluated": report.readiness.publish_gates_evaluated,
             "score": report.readiness.score,
             "set_override_count": report.readiness.set_override_count,
             "summary": report.readiness.summary,

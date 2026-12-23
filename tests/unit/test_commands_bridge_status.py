@@ -270,7 +270,7 @@ def _snapshot(issue_number: int) -> Snapshot:
                 title=f"Deployment readiness {issue_number}",
                 state="Active",
                 assigned_to="Vertex Maintainer",
-                area_path="One\\Adventure\\Acme",
+                area_path="Example\\Contoso\\Acme",
                 target_date=date(2026, 6, 30),
                 risk_level=RiskLevel.LOW,
                 tags=["acme"],

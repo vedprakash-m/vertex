@@ -93,7 +93,7 @@ _STUB_TITLES = (
 
 _STUB_OWNERS = (
     "Alex Chen",
-    "Priya Sharma",
+    "Example Owner",
     "Jordan Lee",
     "Sam Rivera",
     "Taylor Kim",

@@ -229,7 +229,7 @@ def test_missing_links_are_gaps_without_erasing_observed_risk(
         state="Active",
         assigned_to="Vertex Maintainer",
         assigned_to_email="maintainer@example.com",
-        area_path="One\\Adventure\\Samplealpha",
+        area_path="Example\\Contoso\\Samplealpha",
         iteration_path="Sprint 1",
         target_date=date(2026, 5, 30),
         risk_level=RiskLevel.MEDIUM,

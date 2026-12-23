@@ -23,7 +23,7 @@ def test_watch_program_once_caps_changed_items_when_requested(tmp_path: Path) ->
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -34,7 +34,7 @@ def test_watch_program_once_caps_changed_items_when_requested(tmp_path: Path) ->
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -47,7 +47,7 @@ def test_watch_program_once_caps_changed_items_when_requested(tmp_path: Path) ->
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\FY26\\Q4",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.MEDIUM,
@@ -100,7 +100,7 @@ def test_watch_program_once_uses_custom_summary_builder(tmp_path: Path) -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -111,7 +111,7 @@ def test_watch_program_once_uses_custom_summary_builder(tmp_path: Path) -> None:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -123,7 +123,7 @@ def test_watch_program_once_uses_custom_summary_builder(tmp_path: Path) -> None:
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -168,7 +168,7 @@ def test_watch_program_once_persists_typed_catchup_events_from_event_builder(tmp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -179,7 +179,7 @@ def test_watch_program_once_persists_typed_catchup_events_from_event_builder(tmp
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -191,7 +191,7 @@ def test_watch_program_once_persists_typed_catchup_events_from_event_builder(tmp
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -251,7 +251,7 @@ def test_watch_program_once_passes_workiq_limits_to_signal_builder(monkeypatch, 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -262,7 +262,7 @@ def test_watch_program_once_passes_workiq_limits_to_signal_builder(monkeypatch, 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )

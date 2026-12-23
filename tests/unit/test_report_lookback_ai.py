@@ -53,7 +53,7 @@ def _snapshot(issue_number: int) -> Snapshot:
                 title="Deployment readiness",
                 state="Active",
                 assigned_to="Operator",
-                area_path="One\\Adventure\\Acme",
+                area_path="Example\\Contoso\\Acme",
                 target_date=None,
                 risk_level=RiskLevel.MEDIUM,
                 tags=[],

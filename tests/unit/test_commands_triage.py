@@ -1517,7 +1517,7 @@ def test_generate_triage_report_skips_nudged_item_after_response(repo_root: Path
         Comment(
             work_item_id=1001,
             comment_id=3,
-            created_by="Priya Mehta",
+            created_by="Example Owner",
             created_by_email="priya@example.com",
             created_date=datetime(2026, 5, 18, 9, 0, tzinfo=timezone.utc),
             text="Updated rollout status and next steps.",
@@ -1699,6 +1699,8 @@ def test_triage_cli_prints_readiness_summary(monkeypatch, repo_root: Path, tmp_p
     assert result.exit_code in {2, 3}
     assert "Triage: acme_weekly" in result.stdout
     assert "Draft readiness:" in result.stdout
+    assert "publish gates not evaluated" in result.stdout
+    assert "no outstanding blockers" not in result.stdout
     assert "NEEDS ATTENTION:" in result.stdout
     assert "ADO VITALITY:" in result.stdout
     assert "1/2 items updated this week (50%)" in result.stdout

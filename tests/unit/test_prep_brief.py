@@ -101,7 +101,7 @@ def _seed_v2_report_layout(
             "schema_version": "2.0",
             "workstreams": [{
                 "id": "deployment_readiness", "name": "Deployment Readiness",
-                "area_paths": ["One\\Adventure\\Acme\\Deployment"],
+                "area_paths": ["Example\\Contoso\\Acme\\Deployment"],
                 "dri_email": "maintainer@example.com", "alternate_owner": "operator",
             }, {
                 "id": "acme", "name": "Acme", "area_paths": [],
@@ -308,10 +308,10 @@ def test_generate_prep_brief_writes_satellite_markdown(repo_root: Path, tmp_path
         "acme",
         900001,
         (
-            TrajectoryPoint(date=date(2026, 2, 5), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 1), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme\\Deployment"),
-            TrajectoryPoint(date=date(2026, 3, 5), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 5), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme\\Deployment"),
-            TrajectoryPoint(date=date(2026, 4, 5), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme\\Deployment"),
-            TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 15), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme\\Deployment"),
+            TrajectoryPoint(date=date(2026, 2, 5), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 1), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme\\Deployment"),
+            TrajectoryPoint(date=date(2026, 3, 5), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 5), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme\\Deployment"),
+            TrajectoryPoint(date=date(2026, 4, 5), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme\\Deployment"),
+            TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="maintainer@example.com", target_date=date(2026, 5, 15), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme\\Deployment"),
         ),
         programs_root=programs_root,
     )

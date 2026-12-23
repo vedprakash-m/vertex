@@ -61,14 +61,14 @@ def test_generate_vitality_report_groups_owner_scores(monkeypatch, tmp_path) -> 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(vitality.gather_helpers, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(vitality, "load_approved_workiq_signals", lambda *args, **kwargs: ())
     monkeypatch.setattr(
@@ -101,14 +101,14 @@ def test_vitality_cli_prints_owner_aggregates(monkeypatch, tmp_path) -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(vitality.gather_helpers, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(vitality, "_load_vitality_items", lambda program, workstreams, as_of: (_sample_items(as_of), 0))
     monkeypatch.setattr(vitality, "load_approved_workiq_signals", lambda *args, **kwargs: ())
@@ -136,14 +136,14 @@ def test_vitality_cli_supports_json_and_csv(monkeypatch, tmp_path) -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(vitality.gather_helpers, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(vitality, "_load_vitality_items", lambda program, workstreams, as_of: (_sample_items(as_of), 0))
     monkeypatch.setattr(vitality, "load_approved_workiq_signals", lambda *args, **kwargs: ())
@@ -196,14 +196,14 @@ def test_generate_vitality_report_excludes_people_directory_vitality_exemptions(
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(vitality.gather_helpers, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(vitality, "load_approved_workiq_signals", lambda *args, **kwargs: ())
     monkeypatch.setattr(
@@ -255,14 +255,14 @@ def test_generate_vitality_report_reads_sqlite_backed_trajectory_history(monkeyp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="deployment_readiness", name="Deployment", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(vitality.gather_helpers, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
 
     SQLiteTrajectoryStore(programs_root=programs_root).append(
@@ -274,7 +274,7 @@ def test_generate_vitality_report_reads_sqlite_backed_trajectory_history(monkeyp
             assigned_to="operator@example.com",
             target_date=datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc).date(),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
         ),
     )
 
@@ -341,7 +341,7 @@ def test_generate_vitality_report_reads_sqlite_backed_trajectory_history(monkeyp
                     state="Active",
                     assigned_to="operator@example.com",
                     assigned_to_email="operator@example.com",
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                     iteration_path="Sprint 1",
                     target_date=datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc).date(),
                     risk_level=RiskLevel.HIGH,
@@ -397,7 +397,7 @@ def test_load_vitality_items_avoids_raw_area_path_fields(monkeypatch, tmp_path) 
                 "id": ids[0],
                 "fields": {
                     "System.Id": ids[0],
-                    "System.AreaPath": "One\\Adventure\\Acme",
+                    "System.AreaPath": "Example\\Contoso\\Acme",
                     "System.IterationPath": "Sprint 1",
                     "Microsoft.VSTS.Scheduling.TargetDate": "2026-05-20",
                     "System.AssignedTo": {"displayName": "Vertex Maintainer", "uniqueName": "operator@example.com"},
@@ -422,7 +422,7 @@ def test_load_vitality_items_avoids_raw_area_path_fields(monkeypatch, tmp_path) 
         ado=ADOConfig(
             organization="contoso",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -437,7 +437,7 @@ def test_load_vitality_items_avoids_raw_area_path_fields(monkeypatch, tmp_path) 
     items, ado_calls = vitality._load_vitality_items(program, (), datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc))
 
     assert len(items) == 1
-    assert items[0].area_path == "One\\Adventure\\Acme"
+    assert items[0].area_path == "Example\\Contoso\\Acme"
     assert items[0].iteration_path == "Sprint 1"
     assert str(items[0].target_date) == "2026-05-20"
     assert ado_calls == 3  # 1 batch + 2 per-item (comments + revisions)
@@ -452,7 +452,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Active",
             assigned_to="Vertex Maintainer",
             assigned_to_email="operator@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="Sprint 1",
             target_date=(as_of + timedelta(days=10)).date(),
             risk_level=RiskLevel.HIGH,
@@ -487,7 +487,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Active",
             assigned_to="Vertex Maintainer",
             assigned_to_email="operator@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="Sprint 1",
             target_date=(as_of + timedelta(days=4)).date(),
             risk_level=RiskLevel.MEDIUM,

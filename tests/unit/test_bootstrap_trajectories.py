@@ -23,7 +23,7 @@ def test_bootstrap_trajectories_seeds_history_and_is_idempotent(monkeypatch, tmp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -31,12 +31,12 @@ def test_bootstrap_trajectories_seeds_history_and_is_idempotent(monkeypatch, tmp
         ),
     )
     item = bootstrap_trajectories.BootstrapWorkItem(
-        id=36830830,
+        id=91000001,
         state="At Risk",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
         target_date=date(2026, 6, 10),
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme",),
         changed_date=datetime(2026, 5, 4, 10, 0, tzinfo=timezone.utc),
         revision_rows=(
@@ -62,8 +62,8 @@ def test_bootstrap_trajectories_seeds_history_and_is_idempotent(monkeypatch, tmp
         loader=lambda program, as_of: ((item,), 3),
     )
 
-    points = read_trajectory("acme", 36830830, programs_root=programs_root)
-    patterns = analyze_trajectories({36830830: points}, as_of=date(2026, 5, 10))
+    points = read_trajectory("acme", 91000001, programs_root=programs_root)
+    patterns = analyze_trajectories({91000001: points}, as_of=date(2026, 5, 10))
 
     assert first.appended_points == 4
     assert first.seeded_items == 1
@@ -88,7 +88,7 @@ def _revision_row(rev: int, changed_at: datetime, state: str, assigned_to: str, 
             "System.ChangedDate": changed_at.isoformat(),
             "System.State": state,
             "System.AssignedTo": {"displayName": assigned_to.split("@", 1)[0], "uniqueName": assigned_to},
-            "System.AreaPath": "One\\Adventure\\Acme",
+            "System.AreaPath": "Example\\Contoso\\Acme",
             "System.Tags": "acme",
             "Microsoft.VSTS.Scheduling.TargetDate": target_date,
         },

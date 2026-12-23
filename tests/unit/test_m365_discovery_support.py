@@ -65,7 +65,7 @@ def test_build_m365_discovery_query_excludes_recently_rejected_registry_keywords
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -128,7 +128,7 @@ def test_build_m365_discovery_queries_preserve_workstream_seeded_terms() -> None
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
                     TeamsMeetingSeries(display_name="Acme Weekly Ops Review", series_id=None),

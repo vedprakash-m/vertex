@@ -59,7 +59,7 @@ def _seed_program_tree(root: Path) -> None:
         "    name: Drill Workstream\n"
         "    lifecycle_state: active\n"
         "    area_paths:\n"
-        "      - One\\Adventure\\SampleFleetDrill\n"
+        "      - Example\\Contoso\\SampleFleetDrill\n"
         "    source_slice_ids:\n"
         "      - samplefleetdrill-slice-1\n",
         encoding="utf-8",

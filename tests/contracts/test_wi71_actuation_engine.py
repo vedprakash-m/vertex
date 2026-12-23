@@ -469,7 +469,7 @@ class TestMissingAreaPath:
             record=risk_assessment,
         )
         ws_assessment = _FakeAssessment(
-            _FakeWorkstream(id="ws-1", area_paths=("One\\Adventure\\Contoso",))
+            _FakeWorkstream(id="ws-1", area_paths=("Example\\Contoso\\Contoso",))
         )
         reality = _FakeReality(
             attention_items=[attn_item],
@@ -478,7 +478,7 @@ class TestMissingAreaPath:
         proposals = derive_proposals(reality, policy)
         assert len(proposals) == 1
         assert proposals[0].gap_reason == ""
-        assert proposals[0].payload.get("area_path") == "One\\Adventure\\Contoso"
+        assert proposals[0].payload.get("area_path") == "Example\\Contoso\\Contoso"
 
 
 # ---------------------------------------------------------------------------

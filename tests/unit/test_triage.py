@@ -61,19 +61,44 @@ def test_build_readiness_assessment_uses_quality_and_gap_counts() -> None:
     )
 
     assert readiness.score == 73
-    assert readiness.summary == "Draft readiness: 73% — 2 narratives missing, 3 signals unreviewed, 2 overrides missing, 4 coverage gaps."
+    assert readiness.summary == "Draft readiness: 73% — 2 narratives missing, 3 signals unreviewed, 2 overrides missing, 4 coverage gaps, 1 quality gate failed; publish gates not evaluated."
+
+
+def test_readiness_summary_distinguishes_failed_unevaluated_and_passing_gates() -> None:
+    def summary(results: tuple[GateEvaluation, ...], *, publish_gates_evaluated: bool = False) -> str:
+        return build_readiness_assessment(
+            quality_gate_report=QualityGateReport(results=results),
+            unreviewed_signal_count=0, missing_narrative_count=0, total_narrative_count=0,
+            missing_override_count=0, total_override_count=0, coverage_gap_count=0,
+            publish_gates_evaluated=publish_gates_evaluated,
+        ).summary
+
+    assert summary((GateEvaluation("QG-8", False, "Missing risk levels", 3),)) == (
+        "Draft readiness: 80% — 1 quality gate failed; publish gates not evaluated."
+    )
+    assert summary((
+        GateEvaluation("QG-8", False, "Missing risk levels", 3),
+        GateEvaluation("QG-5", False, "Verbosity", 3),
+    )) == "Draft readiness: 80% — 2 quality gates failed; publish gates not evaluated."
+    assert summary(()) == "Draft readiness: 100% — Preview checks not evaluated; publish gates not evaluated."
+    assert summary((GateEvaluation("QG-8", True, "Passed", 3),)) == (
+        "Draft readiness: 100% — Preview checks passed; publish gates not evaluated."
+    )
+    assert summary((GateEvaluation("QG-8", True, "Passed", 3),), publish_gates_evaluated=True) == (
+        "Draft readiness: 100% — no outstanding blockers."
+    )
 
 
 def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
     item = WorkItem(
-        id=36830830,
+        id=91000001,
         type="Feature",
         title="UD Chunking Fix",
         state="Active",
         assigned_to="owner@example.com",
         assigned_to_email="owner@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="Sprint 1",
         target_date=date(2026, 7, 10),
         risk_level=RiskLevel.HIGH,
@@ -95,7 +120,7 @@ def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:
                 source="workiq/email",
                 program_id="acme",
                 workstream_id="deployment_readiness",
-                entity_refs=("WI:36830830",),
+                entity_refs=("WI:91000001",),
                 text="Needs review",
                 raw_ref=None,
                 confidence=Confidence.MEDIUM,
@@ -107,10 +132,10 @@ def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:
         total_narrative_count=3,
         missing_override_names=("Deployment Velocity",),
         total_override_count=4,
-        coverage_gaps=(CoverageGap(work_item_id=37777351, title="EXAMPLETEAM Auth", state="Active", assigned_to=None, confidence=Confidence.HIGH),),
+        coverage_gaps=(CoverageGap(work_item_id=91000002, title="EXAMPLETEAM Auth", state="Active", assigned_to=None, confidence=Confidence.HIGH),),
         eta_forecasts={
-            36830830: ETAForecast(
-                work_item_id=36830830,
+            91000001: ETAForecast(
+                work_item_id=91000001,
                 ado_target_date=date(2026, 7, 10),
                 predicted_target_date=date(2026, 7, 17),
                 confidence=Confidence.LOW,
@@ -184,7 +209,7 @@ def test_render_triage_report_includes_coverage_gap_confidence() -> None:
         active_issues=(),
         coverage_gaps=(
             CoverageGap(
-                work_item_id=37777351,
+                work_item_id=91000002,
                 title="EXAMPLETEAM Auth",
                 state="Active",
                 assigned_to=None,
@@ -197,7 +222,7 @@ def test_render_triage_report_includes_coverage_gap_confidence() -> None:
 
     rendered = render_triage_report(report)
 
-    assert 'WI:37777351 "EXAMPLETEAM Auth" (Active; high confidence)' in rendered
+    assert 'WI:91000002 "EXAMPLETEAM Auth" (Active; high confidence)' in rendered
 
 
 def test_render_triage_report_includes_issue_projection_confidence() -> None:
