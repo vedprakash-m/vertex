@@ -107,7 +107,7 @@ def sort_decisions(entries: tuple[DecisionEntry, ...]) -> tuple[DecisionEntry, .
             key=lambda entry: (
                 0 if entry.status is DecisionStatus.PROPOSED else 1,
                 0 if assess_proposed_decision_staleness(entry, today) else 1,
-                -entry.decision_date.toordinal(),  # type: ignore[union-attr]
+                -(entry.decision_date.toordinal() if entry.decision_date is not None else 0),
                 entry.title.lower(),
             ),
         )

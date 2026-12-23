@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from src.core.decision_register import assess_decision_review_staleness, assess_proposed_decision_staleness, load_decisions, read_governance_decisions_from_overrides, save_decisions, upsert_decisions
+from src.core.decision_register import assess_decision_review_staleness, assess_proposed_decision_staleness, load_decisions, read_governance_decisions_from_overrides, save_decisions, sort_decisions, upsert_decisions
 from src.core.models_v2 import DecisionEntry, DecisionStatus
 from src.core.operation_trace import load_operation_trace
 from src.core.overrides_store import DecisionRecord, OverridesDocument
@@ -84,6 +84,31 @@ def test_load_decisions_accepts_empty_store(tmp_path: Path) -> None:
     save_decisions("demo", (), programs_root=programs_root)
 
     assert load_decisions("demo", programs_root=programs_root) == ()
+
+
+def test_sort_decisions_puts_undated_entries_last_within_each_group(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    base = DecisionEntry(
+        id="base", program_id="demo", title="Base", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by=None, decision_date=None,
+        status=DecisionStatus.PROPOSED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    entries = (
+        replace(base, id="undated-proposed", title="A"),
+        replace(base, id="undated-decided", title="A", status=DecisionStatus.DECIDED),
+        replace(base, id="dated-proposed", title="Z", decision_date=date(2000, 1, 1)),
+        replace(base, id="dated-decided", title="Z", status=DecisionStatus.DECIDED, decision_date=date(2000, 1, 1)),
+        replace(base, id="undated-proposed-b", title="B"),
+    )
+
+    assert [entry.id for entry in sort_decisions(entries)] == [
+        "dated-proposed", "undated-proposed", "undated-proposed-b", "dated-decided", "undated-decided",
+    ]
+    assert [entry.id for entry in upsert_decisions("demo", entries, programs_root=tmp_path)] == [
+        "dated-proposed", "undated-proposed", "undated-proposed-b", "dated-decided", "undated-decided",
+    ]
 
 
 def test_save_decisions_closes_removed_fact_entries(tmp_path: Path) -> None:

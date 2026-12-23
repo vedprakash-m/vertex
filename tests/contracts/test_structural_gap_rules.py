@@ -11,6 +11,7 @@ Perf contract: structural-gap evaluation over 1,000 seeded facts < 100ms.
 from __future__ import annotations
 
 import time as _time
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -245,6 +246,20 @@ class TestCommitmentDueUntracked:
 # ---------------------------------------------------------------------------
 
 class TestDecisionStuckProposed:
+    def test_undated_proposed_decision_does_not_crash_attention(self) -> None:
+        assessment = _decision_assessment("D-undated")
+        assessment = replace(assessment, record=replace(assessment.record, decision_date=None))
+        from src.core.program_fact_store import ProgramFactSnapshot
+
+        reality = ProgramReality(
+            program_id=_PROGRAM,
+            snapshot=ProgramFactSnapshot(program_id=_PROGRAM, as_of=_NOW, facts=()),
+            sor_mode="legacy", as_of=_NOW, _entity_fact_index=_make_index(assessment),
+            _actions=(), _risks=(), _decisions=(assessment,), _dependencies=(), _milestones=(),
+            _assumptions=(), _workstreams=(), _claims=(),
+        )
+        assert not any("decision_stuck_proposed" in item.description for item in reality.attention())
+
     def test_fires_for_old_proposed_decision(self) -> None:
         old_date = _TODAY - timedelta(days=45)  # >30 days
         idx = _make_index(_decision_assessment("D-001", status=DecisionStatus.PROPOSED, decision_date=old_date))

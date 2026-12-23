@@ -542,7 +542,8 @@ def _print_decisions(program_id: str, *, status_filter: DecisionStatus | None, f
     for entry in sorted_entries:
         stale_label = "stale" if assess_proposed_decision_staleness(entry, today) else "current"
         typer.echo(
-            f"- {entry.id} | {entry.status.value} | {stale_label} | {entry.decision_date.isoformat()} | {entry.title}"  # type: ignore[union-attr]
+            f"- {entry.id} | {entry.status.value} | {stale_label} | "
+            f"{entry.decision_date.isoformat() if entry.decision_date is not None else 'TBD'} | {entry.title}"
         )
         typer.echo(f"  {entry.decision}")
 
@@ -825,7 +826,7 @@ def render_decisions_csv(entries: tuple[DecisionEntry, ...], *, as_of: date) -> 
                 entry.title,
                 entry.status.value,
                 "stale" if assess_proposed_decision_staleness(entry, as_of) else "current",
-                entry.decision_date.isoformat(),  # type: ignore[union-attr]
+                entry.decision_date.isoformat() if entry.decision_date is not None else "TBD",
                 entry.decided_by,
                 entry.workstream_id or "",
                 entry.linked_claim_id or "",

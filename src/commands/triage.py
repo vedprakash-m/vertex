@@ -1759,7 +1759,7 @@ def _build_decision_triage_lines(
             key=lambda entry: (
                 0 if entry.status is DecisionStatus.PROPOSED else 1,
                 0 if assess_proposed_decision_staleness(entry, as_of.date()) else 1,
-                entry.decision_date,
+                entry.decision_date or date.max,
                 entry.title.lower(),
             ),
         )
@@ -1778,8 +1778,8 @@ def _format_decision_triage_line(entry: DecisionEntry, *, as_of: datetime) -> st
     stale_label = "stale" if assess_proposed_decision_staleness(entry, as_of.date()) else "current"
     return (
         f"{entry.status.value.upper()} | {stale_label} | {entry.title} "
-        f"(owner {entry.decided_by}, date {entry.decision_date.isoformat()})"  # type: ignore[union-attr]
-    )  # type: ignore[union-attr]
+        f"(owner {entry.decided_by}, date {entry.decision_date.isoformat() if entry.decision_date is not None else 'TBD'})"
+    )
 
 
 def _build_assumption_triage_lines(
