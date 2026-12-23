@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
 from src.core.config_loader import PROGRAMS_ROOT
+from src.core.exceptions import StateError
 
 SQLITE_BACKUP_SUFFIXES = frozenset({".sqlite3", ".sqlite", ".db"})
+_SQLITE_BUSY_TIMEOUT_SECONDS = 5.0
+_SQLITE_BACKUP_DEADLINE: ContextVar[float | None] = ContextVar("sqlite_backup_deadline", default=None)
 
 # Files that are captured in each checkpoint snapshot.
 # Phase 1-B (declutter.md §6 1-B / R-9): T-3b runtime artifacts are now under
@@ -169,12 +176,53 @@ def _copy_sqlite(src: Path, dst: Path) -> None:
     tests/contracts/test_architecture_fitness.py's INV-AF-13 guard, same
     rationale class as unit_of_work.py's cross-database ATTACH primitive.
     """
-    src_conn = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True)
-    try:
-        dst_conn = sqlite3.connect(dst)
+    with _sqlite_backup_deadline():
         try:
-            src_conn.backup(dst_conn)
+            _copy_sqlite_bounded(src, dst)
+        except sqlite3.Error as error:
+            raise StateError(f"Checkpoint SQLite backup failed: {src}: {error}") from error
+
+
+def _copy_sqlite_bounded(src: Path, dst: Path) -> None:
+    src_conn = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+    try:
+        dst_conn = sqlite3.connect(dst, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+        try:
+            _set_sqlite_progress(src_conn)
+
+            def progress(status: int, remaining: int, total: int) -> None:
+                if _sqlite_deadline_expired():
+                    raise sqlite3.OperationalError("database backup deadline exceeded")
+
+            try:
+                src_conn.backup(dst_conn, progress=progress, sleep=0)
+            except sqlite3.Error as error:
+                if _sqlite_deadline_expired():
+                    raise sqlite3.OperationalError("database backup deadline exceeded") from error
+                raise
         finally:
             dst_conn.close()
     finally:
         src_conn.close()
+
+
+@contextmanager
+def _sqlite_backup_deadline() -> Iterator[None]:
+    deadline = _SQLITE_BACKUP_DEADLINE.get()
+    if deadline is not None:
+        yield
+        return
+    token = _SQLITE_BACKUP_DEADLINE.set(time.monotonic() + _SQLITE_BUSY_TIMEOUT_SECONDS)
+    try:
+        yield
+    finally:
+        _SQLITE_BACKUP_DEADLINE.reset(token)
+
+
+def _sqlite_deadline_expired() -> bool:
+    deadline = _SQLITE_BACKUP_DEADLINE.get()
+    return deadline is not None and time.monotonic() >= deadline
+
+
+def _set_sqlite_progress(connection: sqlite3.Connection) -> None:
+    connection.set_progress_handler(lambda: int(_sqlite_deadline_expired()), 1000)

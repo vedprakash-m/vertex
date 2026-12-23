@@ -17,7 +17,13 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterator, Sequence
 
 from src.core._db import open_program_db
-from src.core.checkpoint_store import SQLITE_BACKUP_SUFFIXES, _copy_checkpoint_file
+from src.core.checkpoint_store import (
+    SQLITE_BACKUP_SUFFIXES,
+    _SQLITE_BUSY_TIMEOUT_SECONDS,
+    _copy_checkpoint_file,
+    _set_sqlite_progress,
+    _sqlite_backup_deadline,
+)
 from src.core.exceptions import StateError
 from src.core.gather_run_manifest import (
     GATHER_MUTATION_DOMAIN,
@@ -138,6 +144,7 @@ def create_repository_backup(
     *,
     source_root: Path = REPO_ROOT,
     _excluded_relative_paths: frozenset[str] = frozenset(),
+    _source_files: tuple[Path, ...] | None = None,
 ) -> RepositoryBackupResult:
     declared_scope = _capture_scope(source_root.absolute())
     resolved_source_root = source_root.resolve()
@@ -149,7 +156,7 @@ def create_repository_backup(
         resolved_source_root,
         declared_scope,
         excluded_relative_paths=_excluded_relative_paths,
-    )
+    ) if _source_files is None else (_source_files, _included_backup_roots(resolved_source_root))
     for source_file in source_files:
         relative_path = source_file.relative_to(resolved_source_root)
         destination_file = resolved_destination_root / relative_path
@@ -157,7 +164,7 @@ def create_repository_backup(
         try:
             _copy_checkpoint_file(source_file, destination_file)
         except (sqlite3.Error, OSError) as error:
-            raise StateError(f"Backup file capture failed (including SQLite): {relative_path}") from error
+            raise StateError(f"Backup file capture failed (including SQLite): {source_file}: {error}") from error
         file_records.append(
             BackupFileRecord(
                 relative_path=relative_path.as_posix(),
@@ -217,7 +224,6 @@ def create_recovery_checkpoint(
     preexisting = destination.exists()
     if preexisting:
         _prepare_destination_root(destination)
-        destination.rmdir()
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         for attempt in range(_RECOVERY_ATTEMPTS):
@@ -232,7 +238,7 @@ def create_recovery_checkpoint(
                     if attempt + 1 == _RECOVERY_ATTEMPTS:
                         raise StateError("Recovery checkpoint source generation changed during capture after retries.") from error
                     continue
-                os.rename(stage, destination)
+                _publish_recovery_stage(stage, destination)
                 return RepositoryRecoveryCheckpointResult(
                     destination, destination / RECOVERY_CHECKPOINT_MANIFEST_NAME,
                     result.file_count, result.program_ids, result.database_count,
@@ -286,20 +292,24 @@ def _create_recovery_checkpoint(
     )
     with (
         _hold_checkpoint_run_mutex(program_ids, programs_root) as heartbeats,
-        _observe_recovery_databases(resolved_source_root, declared_scope, excluded_paths) as database_state,
+        _sqlite_backup_deadline(),
     ):
+        paths, _ = _capture_source_files(resolved_source_root, declared_scope, excluded_relative_paths=excluded_paths)
+        with _observe_recovery_databases(resolved_source_root, declared_scope, excluded_paths, paths=paths) as database_state:
             for heartbeat in heartbeats:
                 heartbeat.renew_now()
             source_before = _capture_file_inventory(
                 resolved_source_root,
                 declared_scope,
                 excluded_paths,
+                paths=paths,
             )
             if parent is None:
                 backup_result = create_repository_backup(
                     resolved_destination_root,
                     source_root=resolved_source_root,
                     _excluded_relative_paths=excluded_paths,
+                    _source_files=paths,
                 )
                 backup_manifest = _load_manifest(backup_result.manifest_path)
                 databases = _recovery_database_records(resolved_destination_root, backup_manifest)
@@ -312,6 +322,7 @@ def _create_recovery_checkpoint(
                         capture_root,
                         source_root=resolved_source_root,
                         _excluded_relative_paths=excluded_paths,
+                        _source_files=paths,
                     )
                     backup_manifest = _load_manifest(backup_result.manifest_path)
                     current = {entry["relative_path"]: entry["sha256"] for entry in backup_manifest["files"]}
@@ -335,9 +346,13 @@ def _create_recovery_checkpoint(
                 resolved_source_root,
                 declared_scope,
                 excluded_paths,
+                paths=paths,
             )
             if source_after != source_before:
                 raise _GenerationChanged("Recovery checkpoint source changed while the run mutex was held.")
+            final_paths, _ = _capture_source_files(resolved_source_root, declared_scope, excluded_relative_paths=excluded_paths)
+            if paths != final_paths:
+                raise _GenerationChanged("Recovery checkpoint source file list changed while the run mutex was held.")
             if database_state.changed():
                 raise _GenerationChanged("Recovery checkpoint database generation changed while the run mutex was held.")
 
@@ -425,6 +440,7 @@ def _path_kind(path: Path) -> str | None:
                 return None
             if stat.S_ISLNK(metadata.st_mode) or (
                 getattr(metadata, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                and (candidate == path or not _cloud_reparse_tag(getattr(metadata, "st_reparse_tag", 0)))
             ):
                 raise StateError("Backup scope cannot traverse links or reparse points.")
             if candidate != path and not stat.S_ISDIR(metadata.st_mode):
@@ -436,6 +452,17 @@ def _path_kind(path: Path) -> str | None:
         raise StateError("Backup scope contains an unsupported filesystem entry.")
     except OSError as error:
         raise StateError("Backup scope metadata is inaccessible.") from error
+
+
+def _cloud_reparse_tag(tag: int) -> bool:
+    return tag in (0x9000001A, 0x9000001B) or (tag & 0xFFFF0FFF) == 0x9000001A
+
+
+def _publish_recovery_stage(stage: Path, destination: Path) -> None:
+    if destination.exists():
+        _prepare_destination_root(destination)
+        destination.rmdir()
+    os.rename(stage, destination)
 
 
 def _capture_source_files(
@@ -485,16 +512,20 @@ def _capture_source_files(
     return tuple(selected), included_roots
 
 
+def _included_backup_roots(source: Path) -> list[str]:
+    return [name for name in _BACKUP_ROOTS if _path_kind(source / name) == "dir"]
+
+
 def _capture_file_inventory(
     source_root: Path,
     declared_scope: dict[str, Any],
     excluded_relative_paths: frozenset[str],
+    *,
+    paths: tuple[Path, ...] | None = None,
 ) -> dict[str, tuple[int, str]]:
-    source_files, _included_roots = _capture_source_files(
-        source_root,
-        declared_scope,
-        excluded_relative_paths=excluded_relative_paths,
-    )
+    source_files = paths if paths is not None else _capture_source_files(
+        source_root, declared_scope, excluded_relative_paths=excluded_relative_paths,
+    )[0]
     try:
         return {
             path.relative_to(source_root).as_posix(): (path.stat().st_size, _hash_file(path))
@@ -519,6 +550,12 @@ class _DatabaseObservation:
         except FileNotFoundError:
             return row[0], None, None
 
+    def read(self) -> tuple[int, int | None, str | None]:
+        try:
+            return self.value()
+        except (sqlite3.Error, OSError) as error:
+            raise StateError(f"Recovery checkpoint database observation failed: {self.path}: {error}") from error
+
 
 @dataclass(frozen=True, slots=True)
 class _DatabaseObservations:
@@ -526,26 +563,31 @@ class _DatabaseObservations:
     databases: tuple[_DatabaseObservation, ...]
 
     def changed(self) -> bool:
-        return any(self.initial[str(database.path)] != database.value() for database in self.databases)
+        return any(self.initial[str(database.path)] != database.read() for database in self.databases)
 
 
 @contextmanager
 def _observe_recovery_databases(
     source_root: Path, declared_scope: dict[str, Any], excluded: frozenset[str],
+    *, paths: tuple[Path, ...] | None = None,
 ) -> Iterator[_DatabaseObservations]:
-    paths, _ = _capture_source_files(source_root, declared_scope, excluded_relative_paths=excluded)
+    if paths is None:
+        paths, _ = _capture_source_files(source_root, declared_scope, excluded_relative_paths=excluded)
     with ExitStack() as stack:
         databases = []
         for path in paths:
             if path.suffix.lower() not in SQLITE_BACKUP_SUFFIXES:
                 continue
             try:
-                connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+                connection = sqlite3.connect(
+                    f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS,
+                )
+                stack.callback(connection.close)
+                _set_sqlite_progress(connection)
             except sqlite3.Error as error:
-                raise StateError(f"Recovery checkpoint database observation failed: {path}") from error
-            stack.callback(connection.close)
+                raise StateError(f"Recovery checkpoint database observation failed: {path}: {error}") from error
             databases.append(_DatabaseObservation(path, connection))
-        yield _DatabaseObservations({str(database.path): database.value() for database in databases}, tuple(databases))
+        yield _DatabaseObservations({str(database.path): database.read() for database in databases}, tuple(databases))
 
 
 @contextmanager
@@ -745,7 +787,7 @@ def _validate_recovery_path(path: str) -> None:
             raise StateError(f"Recovery checkpoint path contains a Windows alias: {path}")
 
 
-def _validate_recovery_paths(root: Path, paths: frozenset[str], *, physical: bool) -> None:
+def _validate_recovery_paths(root: Path, paths: frozenset[str], *, physical: bool, tombstones: bool = False) -> None:
     names: dict[str, str] = {}
     for path in sorted(paths):
         _validate_recovery_path(path)
@@ -764,6 +806,8 @@ def _validate_recovery_paths(root: Path, paths: frozenset[str], *, physical: boo
             if _path_kind(current) is None:
                 break
             if not current.is_dir():
+                if tombstones:
+                    break
                 raise StateError(f"Recovery checkpoint path ancestor is not a directory: {path}")
             matches = [entry for entry in current.iterdir() if entry.name.casefold() == part.casefold()]
             if len(matches) > 1 or (matches and matches[0].name != part):
@@ -804,7 +848,10 @@ def _read_recovery_checkpoint(root: Path) -> _RecoveryCheckpoint:
     effective = {entry["relative_path"] for entry in backup["files"]}
     stored = _path_set(backup["stored_files"], "stored_files") if kind == "incremental" else frozenset(effective)
     deleted = _path_set(backup["deleted_files"], "deleted_files") if kind == "incremental" else frozenset()
-    _validate_recovery_paths(root, frozenset(effective | stored | deleted), physical=True)
+    _validate_recovery_paths(root, frozenset(effective), physical=True)
+    _validate_recovery_paths(root, frozenset(path for path in deleted if path.casefold() not in
+                                              {item.casefold() for item in effective}),
+                              physical=True, tombstones=True)
     if not stored.issubset(effective) or deleted & effective or stored & deleted:
         raise StateError("Recovery checkpoint delta conflicts with its effective inventory.")
     if kind == "full" and recovery.get("parent") is not None:
@@ -834,12 +881,8 @@ def _validate_recovery_chain(checkpoints: Sequence[Path]) -> tuple[_RecoveryChec
     if not checkpoints:
         return ()
     result: list[_RecoveryCheckpoint] = []
-    all_paths: set[str] = set()
     for path in checkpoints:
         checkpoint = _read_recovery_checkpoint(path)
-        all_paths.update(entry["relative_path"] for entry in checkpoint.backup["files"])
-        all_paths.update(checkpoint.stored_files | checkpoint.deleted_files)
-        _validate_recovery_paths(checkpoint.root, frozenset(all_paths), physical=False)
         if not result:
             if checkpoint.kind != "full":
                 raise StateError("Recovery checkpoint chain must start with a full checkpoint.")
@@ -857,6 +900,7 @@ def _validate_recovery_chain(checkpoints: Sequence[Path]) -> tuple[_RecoveryChec
             if (checkpoint.deleted_files != frozenset(old.keys() - new.keys())
                     or checkpoint.stored_files != frozenset(path for path in new if old.get(path) != new[path])):
                 raise StateError("Recovery checkpoint delta disagrees with its parent inventory.")
+            _validate_recovery_paths(parent.root, checkpoint.deleted_files, physical=True, tombstones=True)
         result.append(checkpoint)
     return tuple(result)
 
@@ -900,14 +944,13 @@ def restore_recovery_checkpoint(
     preexisting = destination.exists()
     if preexisting:
         _prepare_destination_root(destination)
-        destination.rmdir()
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         with tempfile.TemporaryDirectory(prefix=".vertex-restore-", dir=destination.parent) as temporary:
             stage = Path(temporary) / "restore"
             stage.mkdir()
             result = _restore_recovery_chain(stage, chain)
-            os.rename(stage, destination)
+            _publish_recovery_stage(stage, destination)
             return RepositoryRecoveryRestoreResult(
                 destination, result.file_count, result.database_count, result.checkpoint_sha256,
                 time.perf_counter() - started,

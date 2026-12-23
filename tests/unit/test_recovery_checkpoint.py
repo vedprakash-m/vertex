@@ -943,3 +943,290 @@ def test_incremental_missing_hash_and_restore_cleanup(tmp_path: Path, monkeypatc
     monkeypatch.setattr(backup, "_recovery_program_watermarks", failure)
     with pytest.raises(StateError, match="synthetic cleanup"):
         restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(base,))
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_database_created_between_inventory_scans_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, incremental: bool) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    if incremental:
+        create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    original = backup._capture_source_files
+    original_observe = backup._DatabaseObservation.value
+    scans = 0
+    observed = False
+
+    def inventory(*args, **kwargs):
+        nonlocal scans
+        scans += 1
+        result = original(*args, **kwargs)
+        if scans == 1:
+            new = source / "knowledge" / "late.sqlite3"
+            with sqlite3.connect(new) as connection:
+                connection.execute("CREATE TABLE late(value TEXT)")
+            connection.close()
+        return result
+
+    def observe(self):
+        nonlocal observed
+        if self.path.name == "late.sqlite3":
+            observed = True
+        return original_observe(self)
+
+    monkeypatch.setattr(backup, "_capture_source_files", inventory)
+    monkeypatch.setattr(backup._DatabaseObservation, "value", observe)
+    create_recovery_checkpoint(target, source_root=source, parent_checkpoints=(base,) if incremental else ())
+    assert observed
+    assert (target / "knowledge" / "late.sqlite3").exists()
+    assert "knowledge/late.sqlite3" in {entry["relative_path"] for entry in _backup(target)["files"]}
+
+
+@pytest.mark.parametrize("operation", ["observer", "backup"])
+def test_database_busy_errors_name_database_and_do_not_leak(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    if operation == "observer":
+        original = backup._DatabaseObservation.value
+
+        def busy(self):
+            if self.path == database:
+                raise sqlite3.OperationalError("database is locked")
+            return original(self)
+
+        monkeypatch.setattr(backup._DatabaseObservation, "value", busy)
+    else:
+        original_copy = backup._copy_checkpoint_file
+
+        def copy(src, dst):
+            if src == database:
+                raise sqlite3.OperationalError("database is locked")
+            return original_copy(src, dst)
+
+        monkeypatch.setattr(backup, "_copy_checkpoint_file", copy)
+    target = tmp_path / "target"
+    with pytest.raises(StateError) as raised:
+        create_recovery_checkpoint(target, source_root=source)
+    assert str(database) in str(raised.value)
+    assert "locked" in str(raised.value)
+    assert not target.exists()
+
+
+def test_online_backup_uses_one_deadline_and_progress_callback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import checkpoint_store
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    destination = tmp_path / "copy.sqlite3"
+    original = sqlite3.connect
+    callbacks = []
+
+    class Connection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def set_progress_handler(self, callback, interval):
+            callbacks.append((callback, interval))
+            return self.connection.set_progress_handler(callback, interval)
+
+        def backup(self, target, **kwargs):
+            assert kwargs["progress"]
+            assert kwargs["sleep"] == 0
+            kwargs["progress"](sqlite3.SQLITE_BUSY, 1, 2)
+            raise sqlite3.OperationalError("database is locked")
+
+        def close(self):
+            self.connection.close()
+
+    def connect(path, *args, **kwargs):
+        return Connection(original(path, *args, **kwargs))
+
+    monkeypatch.setattr(checkpoint_store.sqlite3, "connect", connect)
+    with pytest.raises(StateError, match="locked"):
+        checkpoint_store._copy_sqlite(database, destination)
+    assert len(callbacks) == 1
+    assert callbacks[0][1] > 0
+
+
+def test_online_backup_reports_expired_shared_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import checkpoint_store
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    original = checkpoint_store.sqlite3.connect
+
+    class Connection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def set_progress_handler(self, callback, interval):
+            return self.connection.set_progress_handler(callback, interval)
+
+        def backup(self, target, **kwargs):
+            kwargs["progress"](sqlite3.SQLITE_OK, 1, 2)
+
+        def close(self):
+            self.connection.close()
+
+    def connect(path, *args, **kwargs):
+        return Connection(original(path, *args, **kwargs))
+
+    monkeypatch.setattr(checkpoint_store.sqlite3, "connect", connect)
+    monkeypatch.setattr(checkpoint_store, "_sqlite_deadline_expired", lambda: True)
+    with pytest.raises(StateError, match="deadline exceeded"):
+        checkpoint_store._copy_sqlite(database, tmp_path / "copy.sqlite3")
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_empty_destination_stays_through_capture_and_is_recreated_after_rename_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restore: bool,
+) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    target.mkdir()
+    def rename(src, dst):
+        assert dst == target and not target.exists()
+        raise OSError("synthetic rename failure")
+
+    if restore:
+        original_copy = backup.shutil.copy2
+
+        def copy(src, dst):
+            assert target.exists() and not any(target.iterdir())
+            return original_copy(src, dst)
+
+        monkeypatch.setattr(backup.shutil, "copy2", copy)
+    else:
+        original_write = backup._write_atomic_json
+
+        def write(path, payload):
+            if path.name == RECOVERY_CHECKPOINT_MANIFEST_NAME:
+                assert target.exists() and not any(target.iterdir())
+            return original_write(path, payload)
+
+        monkeypatch.setattr(backup, "_write_atomic_json", write)
+    monkeypatch.setattr(backup.os, "rename", rename)
+    with pytest.raises(OSError, match="synthetic rename failure"):
+        if restore:
+            restore_recovery_checkpoint(target, checkpoints=(base,))
+        else:
+            create_recovery_checkpoint(target, source_root=source)
+    assert target.is_dir() and not any(target.iterdir())
+
+
+def test_file_folder_and_case_only_transitions_across_chain(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first, second, third = (tmp_path / name for name in ("base", "first", "second", "third"))
+    node = source / "knowledge" / "node"
+    node.write_text("file", encoding="utf-8")
+    create_recovery_checkpoint(base, source_root=source)
+    node.unlink()
+    node.mkdir()
+    (node / "child").write_text("child", encoding="utf-8")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    (node / "child").unlink()
+    node.rmdir()
+    node.write_text("again", encoding="utf-8")
+    old = source / "knowledge" / "Case.yaml"
+    old.write_text("case", encoding="utf-8")
+    create_recovery_checkpoint(second, source_root=source, parent_checkpoints=(base, first))
+    old.rename(old.with_name("case.yaml"))
+    create_recovery_checkpoint(third, source_root=source, parent_checkpoints=(base, first, second))
+    for checkpoints, expected in (((base, first), "child"), ((base, first, second), "again"), ((base, first, second, third), "again")):
+        restored = tmp_path / f"restore-{len(checkpoints)}"
+        restore_recovery_checkpoint(restored, checkpoints=checkpoints)
+        target = restored / "knowledge" / "node"
+        assert target.is_file() if expected == "again" else target.is_dir()
+        if expected == "child":
+            assert (target / "child").read_text(encoding="utf-8") == expected
+        else:
+            assert target.read_text(encoding="utf-8") == expected
+    assert (tmp_path / "restore-4" / "knowledge" / "case.yaml").read_text(encoding="utf-8") == "case"
+    assert "case.yaml" in {entry.name for entry in (tmp_path / "restore-4" / "knowledge").iterdir()}
+    assert "Case.yaml" not in {entry.name for entry in (tmp_path / "restore-4" / "knowledge").iterdir()}
+
+
+@pytest.mark.parametrize("tag", [0x9000001A, 0x9000001B, 0x9000601A])
+@pytest.mark.parametrize("restore", [False, True])
+def test_synced_reparse_ancestors_are_allowed_but_links_are_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: int, restore: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    synced = tmp_path / "synced"
+    synced.mkdir()
+    original = Path.lstat
+
+    def lstat(path):
+        result = original(path)
+        if path == synced:
+            return SimpleNamespace(st_mode=result.st_mode, st_file_attributes=0x400, st_reparse_tag=tag)
+        return result
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    target = synced / "target"
+    if restore:
+        restore_recovery_checkpoint(target, checkpoints=(base,))
+    else:
+        create_recovery_checkpoint(target, source_root=source)
+    assert target.exists()
+
+
+@pytest.mark.parametrize("tag", [0xA0000003, 0xA000000C, 0xA0000005])
+def test_noncloud_reparse_ancestors_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: int) -> None:
+    from types import SimpleNamespace
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    synced = tmp_path / "synced"
+    synced.mkdir()
+    original = Path.lstat
+
+    def lstat(path):
+        result = original(path)
+        if path == synced:
+            return SimpleNamespace(st_mode=result.st_mode, st_file_attributes=0x400, st_reparse_tag=tag)
+        return result
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    with pytest.raises(StateError, match="reparse"):
+        create_recovery_checkpoint(synced / "target", source_root=source)
+
+
+def test_checkpoint_cli_reports_busy_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    original = backup._copy_checkpoint_file
+
+    def copy(src, dst):
+        if src == database:
+            raise sqlite3.OperationalError("database is locked")
+        return original(src, dst)
+
+    monkeypatch.setattr(backup, "_copy_checkpoint_file", copy)
+    assert checkpoint_repository.main(["--to", str(tmp_path / "target"), "--source-root", str(source)]) == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert str(database) in output.err and "locked" in output.err
+    assert "Traceback" not in output.err
