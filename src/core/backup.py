@@ -10,6 +10,8 @@ import stat
 import tempfile
 import time
 import uuid
+import zipfile
+import zlib
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -41,6 +43,7 @@ from src.core.workspace_paths import is_bare_identifier
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKUP_MANIFEST_NAME = "backup_manifest.json"
 RECOVERY_CHECKPOINT_MANIFEST_NAME = "recovery_checkpoint_manifest.json"
+RECOVERY_ARCHIVE_SIDECAR_SUFFIX = ".sha256"
 _BACKUP_ROOTS = ("programs", "knowledge", "editions", "reports")
 _RECOVERY_ATTEMPTS = 3
 _RECOVERY_PUBLISH_SECONDS = 60.0
@@ -106,6 +109,7 @@ class RepositoryRecoveryCheckpointResult:
     checkpoint_sha256: str
     effective_file_count: int
     recovery_point_lag_seconds: float | None
+    archive_sidecar_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +225,13 @@ def create_recovery_checkpoint(
     source_root: Path = REPO_ROOT,
     parent_checkpoints: Sequence[Path] = (),
     change_committed_at: datetime | None = None,
+    archive: bool = False,
 ) -> RepositoryRecoveryCheckpointResult:
+    if archive:
+        return _create_recovery_archive(
+            destination_root, source_root=source_root, parent_checkpoints=parent_checkpoints,
+            change_committed_at=change_committed_at,
+        )
     _path_kind(destination_root)
     source = source_root.resolve()
     destination = destination_root.resolve()
@@ -229,8 +239,18 @@ def create_recovery_checkpoint(
         raise StateError("Recovery checkpoint destination must be outside the source root.")
     if not source.is_dir():
         raise StateError(f"Recovery checkpoint source root is not a directory: {source}")
-    parents = _validate_recovery_chain(parent_checkpoints)
-    for parent in parents:
+    with _materialize_recovery_checkpoints(parent_checkpoints, destination.parent) as materialized:
+        return _create_recovery_checkpoint_from_parents(
+            destination, source, materialized, change_committed_at,
+        )
+
+
+def _create_recovery_checkpoint_from_parents(
+    destination: Path, source: Path, parents: Sequence[Path],
+    change_committed_at: datetime | None,
+) -> RepositoryRecoveryCheckpointResult:
+    parent_records = _validate_recovery_chain(parents)
+    for parent in parent_records:
         if parent.recovery.get("source_root") != str(source):
             raise StateError("Recovery checkpoint parent source identity differs; require a new full checkpoint.")
     preexisting = destination.exists()
@@ -243,7 +263,7 @@ def create_recovery_checkpoint(
                 stage = Path(temporary) / "checkpoint"
                 try:
                     result = _create_recovery_checkpoint(
-                        stage, source_root=source, parent_checkpoints=parent_checkpoints,
+                        stage, source_root=source, parent_checkpoints=parents,
                         change_committed_at=change_committed_at,
                     )
                 except _GenerationChanged as error:
@@ -496,6 +516,24 @@ def _publish_recovery_stage(stage: Path, destination: Path) -> None:
             delay = min(delay * 2, 1.0)
 
 
+def _publish_recovery_archive_file(stage: Path, destination: Path, *, windows: bool | None = None) -> None:
+    if windows is True or (windows is None and os.name == "nt"):
+        _publish_recovery_stage(stage, destination)
+        return
+    try:
+        os.link(stage, destination)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        raise StateError(f"Recovery checkpoint archive requires hard-link publication: {destination}: {error}") from error
+    stage.unlink()
+
+
+def _archive_publication_identity(path: Path) -> tuple[int, int]:
+    metadata = path.stat()
+    return metadata.st_dev, metadata.st_ino
+
+
 @contextmanager
 def _recovery_staging(prefix: str, parent: Path) -> Iterator[str]:
     temporary = tempfile.mkdtemp(prefix=prefix, dir=parent)
@@ -511,6 +549,214 @@ def _recovery_staging(prefix: str, parent: Path) -> Iterator[str]:
         raise
     else:
         shutil.rmtree(temporary, onerror=_writable_remove)
+
+
+def _archive_sidecar(path: Path) -> Path:
+    return path.with_name(path.name + RECOVERY_ARCHIVE_SIDECAR_SUFFIX)
+
+
+def _is_recovery_archive(path: Path) -> bool:
+    return path.suffix.lower() == ".zip" and not path.is_dir()
+
+
+def _archive_member_path(name: str) -> str:
+    if name in (BACKUP_MANIFEST_NAME, RECOVERY_CHECKPOINT_MANIFEST_NAME):
+        return name
+    _validate_recovery_path(name)
+    return name
+
+
+def _archive_members(zipped: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    members: dict[str, zipfile.ZipInfo] = {}
+    seen: set[str] = set()
+    for info in zipped.infolist():
+        name = info.filename
+        if info.orig_filename != name or info.flag_bits & 1:
+            raise StateError("Recovery checkpoint archive contains an unsafe member.")
+        if info.is_dir():
+            name = name[:-1]
+        _archive_member_path(name)
+        kind = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
+        if kind not in ((0, stat.S_IFDIR) if info.is_dir() else (0, stat.S_IFREG)):
+            raise StateError(f"Recovery checkpoint archive member is not a regular file: {name}")
+        if name.casefold() in seen:
+            raise StateError(f"Recovery checkpoint archive contains duplicate members: {name}")
+        seen.add(name.casefold())
+        if not info.is_dir():
+            members[name] = info
+    if BACKUP_MANIFEST_NAME not in members or RECOVERY_CHECKPOINT_MANIFEST_NAME not in members:
+        raise StateError("Recovery checkpoint archive is missing a manifest.")
+    return members
+
+
+def _archive_manifest(zipped: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict[str, Any]:
+    with zipped.open(info) as stream:
+        payload = json.load(stream, object_pairs_hook=_unique_manifest_object)
+    if not isinstance(payload, dict):
+        raise StateError("Recovery checkpoint archive manifest must be a JSON object.")
+    return payload
+
+
+def _hash_stream(stream: Any, destination: Path | None = None) -> str:
+    digest = hashlib.sha256()
+    if destination is None:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    else:
+        with destination.open("wb") as output:
+            while chunk := stream.read(1024 * 1024):
+                output.write(chunk)
+                digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
+
+
+def _verify_archive_payload(
+    zipped: zipfile.ZipFile, root: Path | None = None, *, expected: Path | None = None,
+) -> None:
+    members = _archive_members(zipped)
+    recovery = _archive_manifest(zipped, members[RECOVERY_CHECKPOINT_MANIFEST_NAME])
+    backup = _archive_manifest(zipped, members[BACKUP_MANIFEST_NAME])
+    _validate_manifest(backup)
+    if recovery.get("schema_version") != "1.0" or backup.get("schema_version") != "1.1":
+        raise StateError("Unsupported recovery checkpoint archive schema.")
+    stored = _path_set(backup["stored_files"], "stored_files") if "stored_files" in backup else frozenset(
+        entry["relative_path"] for entry in backup["files"]
+    )
+    _validate_recovery_paths(root or Path(), stored, physical=False)
+    required = {BACKUP_MANIFEST_NAME, RECOVERY_CHECKPOINT_MANIFEST_NAME} | stored
+    if set(members) != required:
+        raise StateError("Recovery checkpoint archive members disagree with its manifest.")
+    hashes = {entry["relative_path"]: entry["sha256"] for entry in backup["files"]}
+    if not stored.issubset(hashes):
+        raise StateError("Recovery checkpoint archive stored files are not in its manifest.")
+    if "deleted_files" in backup:
+        _path_set(backup["deleted_files"], "deleted_files")
+    for name, info in members.items():
+        target = None
+        if root is not None:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+        with zipped.open(info) as stream:
+            digest = _hash_stream(stream, target)
+        if name in hashes and digest != hashes[name]:
+            raise StateError(f"Recovery checkpoint archive checksum mismatch: {name}")
+        if (name == BACKUP_MANIFEST_NAME and recovery.get("backup_manifest_sha256") != digest
+                and ("backup_manifest_sha256" in recovery or any(key in recovery for key in (
+                    "kind", "sequence", "parent", "capture_started_at", "change_committed_at", "recovery_point_lag_seconds",
+                )))):
+            raise StateError("Recovery checkpoint archive backup manifest hash mismatch.")
+        if expected is not None and digest != _hash_file(expected / name):
+            raise StateError(f"Recovery checkpoint archive differs from its checkpoint: {name}")
+        if target is not None and name in stored:
+            mode = (info.external_attr >> 16) & 0o777
+            if mode:
+                target.chmod(mode)
+
+
+def _check_archive_sidecar(path: Path) -> None:
+    _path_kind(path)
+    if not path.is_file():
+        raise StateError(f"Recovery checkpoint archive is not a file: {path}")
+    sidecar = _archive_sidecar(path)
+    _path_kind(sidecar)
+    metadata = _load_manifest(sidecar)
+    if (metadata.get("schema_version") != "1.0" or type(metadata.get("size_bytes")) is not int
+            or metadata["size_bytes"] != path.stat().st_size
+            or metadata.get("sha256") != _hash_file(path)):
+        raise StateError(f"Recovery checkpoint archive size or SHA-256 mismatch: {path}")
+
+
+def _extract_recovery_archive(path: Path, root: Path) -> None:
+    try:
+        _check_archive_sidecar(path)
+        root.mkdir()
+        with zipfile.ZipFile(path) as zipped:
+            _verify_archive_payload(zipped, root)
+        _read_recovery_checkpoint(root)
+    except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+        raise StateError(f"Recovery checkpoint archive is invalid: {path}: {error}") from error
+
+
+@contextmanager
+def _materialize_recovery_checkpoints(paths: Sequence[Path], parent: Path) -> Iterator[tuple[Path, ...]]:
+    if not any(_is_recovery_archive(path) for path in paths):
+        yield tuple(paths)
+        return
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".vertex-archive-read-", dir=parent) as temporary:
+        materialized = []
+        for index, path in enumerate(paths):
+            if _is_recovery_archive(path):
+                root = Path(temporary) / str(index)
+                _extract_recovery_archive(path, root)
+                materialized.append(root)
+            else:
+                materialized.append(path)
+        yield tuple(materialized)
+
+
+def _create_recovery_archive(
+    destination: Path, *, source_root: Path, parent_checkpoints: Sequence[Path],
+    change_committed_at: datetime | None,
+) -> RepositoryRecoveryCheckpointResult:
+    _path_kind(destination)
+    destination = destination.resolve()
+    _path_kind(_archive_sidecar(destination))
+    if (destination.suffix.lower() != ".zip" or os.path.lexists(destination)
+            or os.path.lexists(_archive_sidecar(destination))):
+        raise StateError("Recovery checkpoint archive destination must be a new .zip file with no sidecar.")
+    if destination.resolve().is_relative_to(source_root.resolve()):
+        raise StateError("Recovery checkpoint destination must be outside the source root.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    sidecar = _archive_sidecar(destination)
+    with tempfile.TemporaryDirectory(prefix=".vertex-checkpoint-archive-", dir=destination.parent) as temporary:
+        stage = Path(temporary)
+        checkpoint = stage / "checkpoint"
+        with _materialize_recovery_checkpoints(parent_checkpoints, destination.parent) as parents:
+            result = create_recovery_checkpoint(
+                checkpoint, source_root=source_root, parent_checkpoints=parents, change_committed_at=change_committed_at,
+            )
+        record = _read_recovery_checkpoint(checkpoint)
+        paths = [BACKUP_MANIFEST_NAME, RECOVERY_CHECKPOINT_MANIFEST_NAME, *sorted(record.stored_files)]
+        archive = stage / "archive.zip"
+        staged_sidecar = stage / "archive.zip.sha256"
+        try:
+            with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zipped:
+                for name in paths:
+                    path = checkpoint / name
+                    info = zipfile.ZipInfo.from_file(path, name)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    with path.open("rb") as source, zipped.open(info, "w", force_zip64=True) as output:
+                        shutil.copyfileobj(source, output, 1024 * 1024)
+            with zipfile.ZipFile(archive) as zipped:
+                _verify_archive_payload(zipped, expected=checkpoint)
+            _write_atomic_json(staged_sidecar, {
+                "schema_version": "1.0", "size_bytes": archive.stat().st_size, "sha256": _hash_file(archive),
+            })
+            identities = {
+                destination: _archive_publication_identity(archive),
+                sidecar: _archive_publication_identity(staged_sidecar),
+            }
+            try:
+                _publish_recovery_archive_file(archive, destination)
+                _publish_recovery_archive_file(staged_sidecar, sidecar)
+            except BaseException as original:
+                cleanup_error = None
+                for published in (sidecar, destination):
+                    try:
+                        if published.is_file() and _archive_publication_identity(published) == identities[published]:
+                            published.unlink()
+                    except OSError as error:
+                        cleanup_error = error
+                if cleanup_error is not None:
+                    raise original from cleanup_error
+                raise
+        except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+            raise StateError(f"Recovery checkpoint archive creation failed: {destination}: {error}") from error
+    return RepositoryRecoveryCheckpointResult(
+        destination, destination, result.file_count, result.program_ids, result.database_count,
+        result.checkpoint_sha256, result.effective_file_count, result.recovery_point_lag_seconds, sidecar,
+    )
 
 
 def _capture_source_files(
@@ -989,6 +1235,15 @@ def restore_recovery_checkpoint(
 ) -> RepositoryRecoveryRestoreResult:
     """Restore an explicitly ordered full-plus-incremental chain into an empty root."""
     started = time.perf_counter()
+    _path_kind(destination_root)
+    destination = destination_root.resolve()
+    with _materialize_recovery_checkpoints(checkpoints, destination.parent) as materialized:
+        return _restore_recovery_checkpoint(destination_root, materialized, started)
+
+
+def _restore_recovery_checkpoint(
+    destination_root: Path, checkpoints: Sequence[Path], started: float,
+) -> RepositoryRecoveryRestoreResult:
     chain = _validate_recovery_chain(checkpoints)
     if not chain:
         raise StateError("Recovery checkpoint restore requires a full checkpoint.")

@@ -5,8 +5,12 @@
 | Feature | Change |
 |---|---|
 | Newsletter specification closure | Close the newsletter refix, superseded v4 and implemented v7 privately; align public contracts with the as-built command surface, save/discard reconciliation, manual issue send and command-time measurement. The lane is built and tested against mocks, not live-qualified: Ved stopped the trial before any save and rejected PowerShell approvals, typed prompts and script pasting. A new specification replaces that operator experience; no live save, publish or send is claimed. |
+| Verified recovery checkpoint ZIPs | Add optional ZIP64 publication and ordered ZIP/folder chain restore; stream and verify checkpoint members locally, require a size/SHA-256 sidecar, refuse unsafe or altered archives, and keep folder checkpoints as the default. Office documents retain their original bytes. |
+| Plan-defect fixes | Make runtime rollback and cleanup explicit-write operations, refuse overwriting existing runtime files, recognize authored workstreams in KPI and decision validation, and stop labeling extracted decisions with a fabricated actor. |
 
 Modified files: `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`, `governance/decisions/0026-newsletter-refix-contract.md` and `.github/copilot-instructions.md`. Checks: specification drift, citations, backlog citations, CLI reference, publication/disclosure and documentation contracts.
+Modified files: `src/core/backup.py`, `scripts/checkpoint_repository.py`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_recovery_checkpoint.py`.
+Plan-defect files: `scripts/migrate_runtime_dir.py`, `src/commands/doctor_checks/decision_checks.py`, `src/core/decision_extractor_basic.py`, `src/core/program_context.py`. Tests: `tests/unit/test_migrate_runtime_dir.py`, `tests/unit/test_doctor_decision_checks.py`, `tests/unit/test_decision_extractor_basic.py`, `tests/unit/test_program_context.py`.
 
 ## 2026-12-22
 
