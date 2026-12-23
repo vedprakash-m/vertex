@@ -161,6 +161,30 @@ def test_decisions_list_cli_csv(monkeypatch, tmp_path: Path) -> None:
     assert rows[0]["linked_action_ids"] == "action-demo-1"
 
 
+def test_decisions_list_undated_human_csv_and_json(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("src.commands.decisions.PROGRAMS_ROOT", tmp_path / "programs")
+    entry = DecisionEntry(
+        id="decision-undated", program_id="demo", title="Undated", context="Context",
+        decision="Decision", rationale=None, alternatives_considered=(), decided_by=None,
+        decision_date=None, status=DecisionStatus.PROPOSED, superseded_by=None,
+        linked_claim_id=None, linked_risk_id=None, linked_action_ids=(),
+        workstream_id=None, entity_refs=(),
+    )
+    monkeypatch.setattr("src.commands.decisions.load_program_facts", lambda *args, **kwargs: object())
+    monkeypatch.setattr("src.commands.decisions.project_decision_entries", lambda snapshot: (entry,))
+
+    human = runner.invoke(app, ["decisions", "list", "--program", "demo"])
+    csv_result = runner.invoke(app, ["decisions", "list", "--program", "demo", "--format", "csv"])
+    json_result = runner.invoke(app, ["decisions", "list", "--program", "demo", "--format", "json"])
+
+    assert human.exit_code == 0
+    assert "TBD | Undated" in human.stdout
+    assert csv_result.exit_code == 0
+    assert next(csv.DictReader(csv_result.stdout.splitlines()))["decision_date"] == "TBD"
+    assert json_result.exit_code == 0
+    assert json.loads(json_result.stdout)["decisions"][0]["decision_date"] is None
+
+
 def test_decisions_list_uses_fact_store_projection(monkeypatch) -> None:
     sentinel = object()
     observed: list[object] = []

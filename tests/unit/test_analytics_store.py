@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
 
+import pytest
 import yaml
 
 from src.core import analytics_store as analytics_store_module
@@ -240,6 +241,164 @@ def test_decision_rows_as_of_prefers_program_facts_when_available(monkeypatch, t
     assert captured == [("demo", datetime(2026, 5, 19, 18, 0, tzinfo=timezone.utc), tmp_path / "programs")]
 
 
+def test_decision_rows_skip_undated_entries_from_facts_snapshot_and_raw(monkeypatch, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    undated = DecisionEntry(
+        id="undated", program_id="demo", title="Undated", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by="operator", decision_date=None,
+        status=DecisionStatus.DECIDED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    dated = replace(undated, id="dated", decision_date=as_of.date())
+    future = replace(undated, id="future", decision_date=date(2026, 5, 20))
+    monkeypatch.setattr(analytics_store_module, "load_program_facts", lambda *args, **kwargs: object())
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (undated, future, dated))
+
+    def rows() -> list[ConfirmedDecisionProjection]:
+        return analytics_store_module._decision_rows_as_of(
+            program_id="demo", edition_id="demo_weekly", issue_number=1, as_of=as_of, programs_root=programs_root,
+        )
+
+    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "program_facts")]
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (undated,))
+    raw_loader = lambda *args, **kwargs: (undated, future, dated)
+    monkeypatch.setattr(analytics_store_module, "load_decisions", raw_loader)
+    monkeypatch.setattr(analytics_store_module, "_DEFAULT_LOAD_DECISIONS", raw_loader)
+    write_context_snapshot(
+        "demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[undated],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root,
+    )
+    snapshot = analytics_store_module.load_context_snapshot("demo", "demo_weekly", 1, programs_root=programs_root)
+    assert snapshot is not None
+    assert analytics_store_module._decision_rows_from_context_snapshot(snapshot, issue_number=1, as_of=as_of) == []
+    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "raw_decisions")]
+    monkeypatch.setattr(analytics_store_module, "load_context_snapshot", lambda *args, **kwargs: None)
+    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "raw_decisions")]
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (future,))
+    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "raw_decisions")]
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: ())
+    assert [(row.decision_id, row.source_tier) for row in rows()] == [("dated", "raw_decisions")]
+
+
+def test_decision_snapshot_missing_required_fields_still_raises_before_date(monkeypatch, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root)
+    snapshot = analytics_store_module.load_context_snapshot("demo", "demo_weekly", 1, programs_root=programs_root)
+    assert snapshot is not None
+    base = {"id": "decision", "title": "Title", "decided_by": "operator", "status": "decided", "decision_date": " "}
+    for field in ("id", "title", "status"):
+        invalid = dict(base)
+        invalid.pop(field)
+        with pytest.raises(ValueError, match="missing required historical fields"):
+            analytics_store_module._decision_rows_from_context_snapshot(
+                replace(snapshot, decisions=(invalid,)), issue_number=1, as_of=as_of,
+            )
+    assert analytics_store_module._decision_rows_from_context_snapshot(
+        replace(snapshot, decisions=(base,)), issue_number=1, as_of=as_of,
+    ) == []
+    ownerless = dict(base, decision_date=as_of.date().isoformat(), decided_by=None)
+    with pytest.raises(ValueError, match="missing required historical fields"):
+        analytics_store_module._decision_rows_from_context_snapshot(
+            replace(snapshot, decisions=(ownerless,)), issue_number=1, as_of=as_of,
+        )
+    ownerless_undated = dict(base, decision_date=None, decided_by=None)
+    assert analytics_store_module._decision_rows_from_context_snapshot(
+        replace(snapshot, decisions=(ownerless_undated,)), issue_number=1, as_of=as_of,
+    ) == []
+    assert analytics_store_module._decision_rows_from_context_snapshot(
+        replace(snapshot, decisions=(dict(ownerless, decision_date="2026-05-20"),)), issue_number=1, as_of=as_of,
+    ) == []
+    with pytest.raises(ValueError, match="Unsupported DecisionStatus"):
+        analytics_store_module._decision_rows_from_context_snapshot(
+            replace(snapshot, decisions=(dict(base, status="bad"),)), issue_number=1, as_of=as_of,
+        )
+
+
+def test_present_empty_historical_snapshot_falls_back_to_raw(monkeypatch, tmp_path: Path) -> None:
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root)
+    dated = DecisionEntry(
+        id="dated", program_id="demo", title="Dated", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by="operator", decision_date=as_of.date(),
+        status=DecisionStatus.DECIDED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    raw_loader = lambda *args, **kwargs: (dated,)
+    monkeypatch.setattr(analytics_store_module, "load_decisions", raw_loader)
+    monkeypatch.setattr(analytics_store_module, "_DEFAULT_LOAD_DECISIONS", raw_loader)
+    rows = analytics_store_module._decision_rows_as_of(
+        program_id="demo", edition_id="demo_weekly", issue_number=1, as_of=as_of, programs_root=programs_root,
+    )
+    assert [(row.decision_id, row.source_tier) for row in rows] == [("dated", "raw_decisions")]
+
+
+def test_future_facts_fall_through_to_eligible_snapshot(monkeypatch, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    dated = DecisionEntry(
+        id="dated", program_id="demo", title="Dated", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by="operator", decision_date=as_of.date(),
+        status=DecisionStatus.DECIDED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    raw = replace(dated, id="raw")
+    monkeypatch.setattr(analytics_store_module, "load_program_facts", lambda *args, **kwargs: object())
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (replace(dated, decision_date=date(2026, 5, 20)),))
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[], decisions=[dated],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root)
+    monkeypatch.setattr(analytics_store_module, "load_decisions", lambda *args, **kwargs: (raw,))
+    monkeypatch.setattr(analytics_store_module, "_DEFAULT_LOAD_DECISIONS", analytics_store_module.load_decisions)
+
+    rows = analytics_store_module._decision_rows_as_of(
+        program_id="demo", edition_id="demo_weekly", issue_number=1, as_of=as_of, programs_root=programs_root,
+    )
+
+    assert [(row.decision_id, row.source_tier) for row in rows] == [("dated", "context_snapshot_1_1")]
+
+
+@pytest.mark.parametrize("source", ["facts", "snapshot"])
+def test_raw_backdated_copy_of_historical_undated_decision_is_excluded(
+    monkeypatch, tmp_path: Path, source: str,
+) -> None:
+    from dataclasses import replace
+
+    programs_root = _seed_program_layout(tmp_path)
+    as_of = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    undated = DecisionEntry(
+        id="undated", program_id="demo", title="Undated", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by="operator", decision_date=None,
+        status=DecisionStatus.DECIDED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    raw_copy = replace(undated, decision_date=date(2026, 5, 18))
+    other = replace(raw_copy, id="other")
+    raw_loader = lambda *args, **kwargs: (raw_copy, other)
+    monkeypatch.setattr(analytics_store_module, "load_program_facts", lambda *args, **kwargs: object())
+    monkeypatch.setattr(analytics_store_module, "project_decision_entries", lambda snapshot: (undated,) if source == "facts" else ())
+    monkeypatch.setattr(analytics_store_module, "load_decisions", raw_loader)
+    monkeypatch.setattr(analytics_store_module, "_DEFAULT_LOAD_DECISIONS", raw_loader)
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[],
+        decisions=[undated] if source == "snapshot" else [],
+        confirmed_at=as_of, plane1_change_count_since_prior=0, archive_root=programs_root)
+
+    rows = analytics_store_module._decision_rows_as_of(
+        program_id="demo", edition_id="demo_weekly", issue_number=1, as_of=as_of, programs_root=programs_root,
+    )
+
+    assert [(row.decision_id, row.source_tier) for row in rows] == [("other", "raw_decisions")]
+
+
 def test_decision_rows_as_of_uses_context_snapshot_when_program_facts_are_empty(tmp_path: Path) -> None:
     programs_root = _seed_program_layout(tmp_path)
     write_context_snapshot(
@@ -391,6 +550,48 @@ def test_rebuild_program_analytics_uses_context_snapshot_decisions_without_progr
             "2026-05-19T18:00:00+00:00",
             "context_snapshot_1_1",
         )
+    ]
+
+
+def test_rebuild_confirmed_issue_with_only_dated_decisions_matches_main(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    programs_root = _seed_program_layout(tmp_path)
+    archive_root = programs_root / "demo" / "archive"
+    confirmed_at = datetime(2026, 5, 19, 18, 0, tzinfo=UTC)
+    snapshot = Snapshot(issue_number=1, generated_at=confirmed_at, ado_data_as_of=confirmed_at,
+        edition_type=EditionType.DETAILED, items=(), scorecards=())
+    snapshot_path = write_confirmed(edition="demo_weekly", issue_number=1, snapshot=snapshot,
+        archive_root=archive_root, promote=True)
+    edition_root = archive_root / "demo_weekly"
+    (edition_root / "index.json").write_text(json.dumps({"edition": "demo_weekly", "issues": [{
+        "issue_number": 1, "generated_at": confirmed_at.isoformat(), "kind": "confirmed",
+        "snapshot_path": str(snapshot_path), "manifest_path": None,
+    }]}), encoding="utf-8")
+    decided = DecisionEntry(
+        id="decided", program_id="demo", title="Decided", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by="operator", decision_date=date(2026, 5, 18),
+        status=DecisionStatus.DECIDED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    proposed = replace(decided, id="proposed", title="Proposed", status=DecisionStatus.PROPOSED,
+        decision_date=date(2026, 5, 19))
+    write_context_snapshot("demo", "demo_weekly", 1, milestones=[], risks=[], workstreams=[],
+        decisions=[decided, proposed], confirmed_at=confirmed_at, plane1_change_count_since_prior=0,
+        archive_root=programs_root)
+
+    artifacts = rebuild_program_analytics(program_id="demo", programs_root=programs_root)
+
+    with closing(sqlite3.connect(artifacts.database_path)) as connection:
+        rows = connection.execute(
+            "SELECT decision_id, issue_number, edition, text, owner, status, resolved_at, confirmed_at, source_tier "
+            "FROM confirmed_decisions ORDER BY decision_id"
+        ).fetchall()
+    assert rows == [
+        ("decided", 1, "demo_weekly", "Decided", "operator", "decided", "2026-05-18",
+         "2026-05-19T18:00:00+00:00", "context_snapshot_1_1"),
+        ("proposed", 1, "demo_weekly", "Proposed", "operator", "proposed", None,
+         "2026-05-19T18:00:00+00:00", "context_snapshot_1_1"),
     ]
 
 
