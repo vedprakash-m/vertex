@@ -114,9 +114,9 @@ def _decision_context(*, signal: Signal, sentence: str) -> str:
     return f"{provenance} Signal context: {normalized_signal_text}"
 
 
-def _decision_actor(signal: Signal) -> str:
+def _decision_actor(signal: Signal) -> str | None:
     if signal.metadata is not None:
         sender_alias = signal.metadata.get("sender_alias")
         if isinstance(sender_alias, str) and sender_alias.strip():
             return sender_alias.strip()
-    return "auto-extracted"
+    return None
