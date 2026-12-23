@@ -673,17 +673,16 @@ def load_program_context(
             except (ConfigError, OSError, KeyError, TypeError):
                 pass
 
-    # KPI-01: kpis workstream_ids must match workstream_registry IDs
-    registry_ws_ids = frozenset(lane.id for lane in registry_lanes)
+    # KPI-01: kpis workstream_ids must match authored workstream or registry IDs
     for kpi in kpis:
         for wid in kpi.workstream_ids:
-            if wid and wid not in registry_ws_ids:
+            if wid and wid not in all_ws_ids:
                 violations.append(InvariantViolation(
                     code="KPI-01",
                     severity=InvariantSeverity.ERROR,
                     file="kpis.yaml",
                     entity_id=kpi.id,
-                    detail=f"workstream_ids contains '{wid}' not found in workstream_registry",
+                    detail=f"workstream_ids contains '{wid}' not found in workstreams or registry",
                     blocker_for_level=1,
                 ))
 

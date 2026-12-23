@@ -7,6 +7,7 @@ import os
 import sqlite3
 import stat
 import warnings
+import zipfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -1562,3 +1563,338 @@ def test_checkpoint_cli_prints_last_windows_error(tmp_path: Path, monkeypatch: p
     assert "synthetic last OS error" in output.err
     assert "winerror=33" in output.err
     assert "Traceback" not in output.err
+
+
+def _archive_sidecar(path: Path) -> Path:
+    return path.with_name(path.name + ".sha256")
+
+
+def _rewrite_archive(path: Path, replace: str, data: bytes) -> None:
+    temporary = path.with_suffix(".tmp")
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(temporary, "w") as target:
+        for member in source.infolist():
+            target.writestr(member, data if member.filename == replace else source.read(member))
+    temporary.replace(path)
+
+
+def test_archive_round_trip_office_bytes_and_sidecar(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    office = {"report.docx": b"PK\x03\x04\x00\xffsynthetic-doc", "slides.pptx": b"PK\x03\x04\x00\xfeslides",
+              "paper.pdf": b"%PDF-1.7\x00\xffsynthetic"}
+    for name, data in office.items():
+        (source / "knowledge" / name).write_bytes(data)
+    archive = tmp_path / "archives" / "full.zip"
+    assert checkpoint_repository.main(["--archive", "--to", str(archive), "--source-root", str(source)]) == 0
+    output = json.loads(capsys.readouterr().out)
+    sidecar = json.loads(_archive_sidecar(archive).read_text(encoding="utf-8"))
+    assert sidecar["schema_version"] == "1.0"
+    assert sidecar["size_bytes"] == archive.stat().st_size
+    assert sidecar["sha256"] == "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert output["sidecar_path"] == str(_archive_sidecar(archive))
+    with zipfile.ZipFile(archive) as zipped:
+        assert zipped.testzip() is None
+        assert "backup_manifest.json" in zipped.namelist()
+        assert all(member.extract_version >= 45 for member in zipped.infolist())
+        for name, data in office.items():
+            assert zipped.read("knowledge/" + name) == data
+    restored = tmp_path / "restored"
+    assert checkpoint_repository.main(["--restore", "--archive", "--to", str(restored), "--checkpoint", str(archive)]) == 0
+    for name, data in office.items():
+        assert (restored / "knowledge" / name).read_bytes() == data
+
+
+def test_archive_chain_of_full_and_two_incrementals_and_folder_parents(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first, second = (tmp_path / f"{name}.zip" for name in ("base", "first", "second"))
+    full = create_recovery_checkpoint(base, source_root=source, archive=True)
+    _change(source, "2")
+    delta = create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,), archive=True)
+    _change(source, "3")
+    (source / "knowledge" / "shared.yaml").unlink()
+    last = create_recovery_checkpoint(second, source_root=source, parent_checkpoints=(base, first), archive=True)
+    assert delta.file_count < delta.effective_file_count
+    assert last.checkpoint_sha256 != full.checkpoint_sha256
+    restored = tmp_path / "restored"
+    assert restore_recovery_checkpoint(restored, checkpoints=(base, first, second)).checkpoint_sha256 == last.checkpoint_sha256
+    assert not (restored / "knowledge" / "shared.yaml").exists()
+    assert (restored / "programs" / "acme" / "journal" / "actions.jsonl").read_text().splitlines()[-1] == '{"sequence":3}'
+    folder = tmp_path / "folder"
+    assert create_recovery_checkpoint(folder, source_root=source, parent_checkpoints=(base, first, second)).file_count == 0
+    assert restore_recovery_checkpoint(tmp_path / "mixed", checkpoints=(base, first, second, folder)).file_count == last.effective_file_count
+
+
+@pytest.mark.parametrize("damage", ["zip", "sidecar", "missing-sidecar", "member", "unsafe", "duplicate", "symlink", "extra"])
+def test_archive_altered_or_unsafe_is_refused(tmp_path: Path, damage: str) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    create_recovery_checkpoint(archive, source_root=source, archive=True)
+    sidecar = _archive_sidecar(archive)
+    if damage == "zip":
+        archive.write_bytes(archive.read_bytes() + b"corrupt")
+    elif damage == "sidecar":
+        metadata = json.loads(sidecar.read_text())
+        metadata["size_bytes"] += 1
+        sidecar.write_text(json.dumps(metadata))
+    elif damage == "missing-sidecar":
+        sidecar.unlink()
+    elif damage == "member":
+        _rewrite_archive(archive, "knowledge/shared.yaml", b"altered")
+        metadata = json.loads(sidecar.read_text())
+        metadata.update(size_bytes=archive.stat().st_size, sha256="sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest())
+        sidecar.write_text(json.dumps(metadata))
+    else:
+        with (zipfile.ZipFile(archive, "a") as zipped,
+              pytest.warns(UserWarning) if damage == "duplicate" else warnings.catch_warnings()):
+            if damage == "symlink":
+                info = zipfile.ZipInfo("knowledge/link")
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zipped.writestr(info, b"../escape")
+            else:
+                name = {"duplicate": "knowledge/shared.yaml", "unsafe": "../escape", "extra": "knowledge/extra"}[damage]
+                zipped.writestr(name, b"unsafe")
+        metadata = json.loads(sidecar.read_text())
+        metadata.update(size_bytes=archive.stat().st_size, sha256="sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest())
+        sidecar.write_text(json.dumps(metadata))
+    target = tmp_path / "restored"
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(target, checkpoints=(archive,))
+    assert not target.exists()
+    assert not (tmp_path / "escape").exists()
+
+
+def test_archive_interrupted_publish_leaves_no_valid_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "archive.zip"
+    sidecar = _archive_sidecar(archive)
+    original = backup.os.rename if os.name == "nt" else backup.os.link
+
+    def interrupted(src, dst):
+        if dst == sidecar:
+            raise KeyboardInterrupt
+        return original(src, dst)
+
+    monkeypatch.setattr(backup.os, "rename" if os.name == "nt" else "link", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        create_recovery_checkpoint(archive, source_root=source, archive=True)
+    assert not archive.exists() and not sidecar.exists()
+    assert not list(tmp_path.glob(".vertex-*"))
+
+
+def test_archive_reordered_parent_and_existing_destination_refused(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first = tmp_path / "base.zip", tmp_path / "first.zip"
+    create_recovery_checkpoint(base, source_root=source, archive=True)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,), archive=True)
+    target = tmp_path / "second.zip"
+    with pytest.raises(StateError, match="full checkpoint"):
+        create_recovery_checkpoint(target, source_root=source, parent_checkpoints=(first, base), archive=True)
+    with pytest.raises(StateError, match="full checkpoint"):
+        restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(first, base))
+    assert not target.exists() and not _archive_sidecar(target).exists()
+    before = base.read_bytes(), _archive_sidecar(base).read_bytes()
+    with pytest.raises(StateError, match="new"):
+        create_recovery_checkpoint(base, source_root=source, archive=True)
+    assert (base.read_bytes(), _archive_sidecar(base).read_bytes()) == before
+
+
+def _resign_archive(archive: Path) -> None:
+    _archive_sidecar(archive).write_text(json.dumps({
+        "schema_version": "1.0", "size_bytes": archive.stat().st_size,
+        "sha256": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest(),
+    }))
+
+
+@pytest.mark.parametrize("damage", ["missing", "nonobject", "schema", "stored", "binding", "badzip"])
+def test_archive_manifest_and_container_failures_are_explicit(tmp_path: Path, damage: str) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    create_recovery_checkpoint(archive, source_root=source, archive=True)
+    with zipfile.ZipFile(archive) as zipped:
+        entries = {member.filename: zipped.read(member) for member in zipped.infolist()}
+    if damage == "missing":
+        del entries[BACKUP_MANIFEST_NAME]
+    elif damage == "nonobject":
+        entries[RECOVERY_CHECKPOINT_MANIFEST_NAME] = b"[]"
+    elif damage == "schema":
+        recovery = json.loads(entries[RECOVERY_CHECKPOINT_MANIFEST_NAME])
+        recovery["schema_version"] = "9.0"
+        entries[RECOVERY_CHECKPOINT_MANIFEST_NAME] = json.dumps(recovery).encode()
+    elif damage == "stored":
+        backup = json.loads(entries[BACKUP_MANIFEST_NAME])
+        backup.update(stored_files=["knowledge/missing"], deleted_files=[])
+        entries[BACKUP_MANIFEST_NAME] = json.dumps(backup).encode()
+        entries["knowledge/missing"] = b"extra"
+    elif damage == "binding":
+        recovery = json.loads(entries[RECOVERY_CHECKPOINT_MANIFEST_NAME])
+        recovery["backup_manifest_sha256"] = "sha256:wrong"
+        entries[RECOVERY_CHECKPOINT_MANIFEST_NAME] = json.dumps(recovery).encode()
+    if damage != "badzip":
+        with zipfile.ZipFile(archive, "w") as zipped:
+            for name, data in entries.items():
+                zipped.writestr(name, data)
+    else:
+        archive.write_bytes(b"not a zip")
+    _resign_archive(archive)
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(archive,))
+    assert not (tmp_path / "restored").exists()
+
+
+def test_archive_safe_directory_members_and_verified_staging(tmp_path: Path) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    create_recovery_checkpoint(archive, source_root=source, archive=True)
+    with zipfile.ZipFile(archive, "a") as zipped:
+        info = zipfile.ZipInfo("knowledge/")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFDIR | 0o755) << 16
+        zipped.writestr(info, b"")
+    _resign_archive(archive)
+    restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(archive,))
+    folder = tmp_path / "folder"
+    create_recovery_checkpoint(folder, source_root=source)
+    (folder / "knowledge" / "shared.yaml").write_bytes(b"different")
+    with zipfile.ZipFile(archive) as zipped, pytest.raises(StateError, match="differs"):
+        backup._verify_archive_payload(zipped, expected=folder)
+    with zipfile.ZipFile(archive) as zipped, pytest.raises(StateError, match="unsafe member"):
+        zipped.infolist()[0].flag_bits |= 1
+        backup._archive_members(zipped)
+    with pytest.raises(StateError, match="not a file"):
+        backup._check_archive_sidecar(tmp_path / "missing.zip")
+    with pytest.raises(StateError, match="outside"):
+        create_recovery_checkpoint(source / "nested.zip", source_root=source, archive=True)
+
+
+def test_archive_creation_and_rollback_errors_are_explicit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    original_rename = backup.os.rename if os.name == "nt" else backup.os.link
+
+    def rename(src, dst):
+        if dst == _archive_sidecar(archive):
+            raise StateError("synthetic sidecar failure")
+        return original_rename(src, dst)
+
+    original_unlink = Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path == archive:
+            raise OSError("synthetic cleanup failure")
+        return original_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup.os, "rename" if os.name == "nt" else "link", rename)
+        patch.setattr(Path, "unlink", unlink)
+        with pytest.raises(StateError, match="sidecar failure") as caught:
+            create_recovery_checkpoint(archive, source_root=source, archive=True)
+        assert "cleanup failure" in str(caught.value.__cause__)
+    assert archive.exists()
+    archive.unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "_verify_archive_payload", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("synthetic verification failure")))
+        with pytest.raises(StateError, match="creation failed"):
+            create_recovery_checkpoint(archive, source_root=source, archive=True)
+    assert not archive.exists() and not _archive_sidecar(archive).exists()
+
+
+@pytest.mark.parametrize("competing", ["archive", "sidecar"])
+def test_archive_publication_never_deletes_another_writers_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, competing: str,
+) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    sidecar = _archive_sidecar(archive)
+    target = archive if competing == "archive" else sidecar
+    original = backup.os.rename if os.name == "nt" else backup.os.link
+
+    def race(src, dst):
+        if dst == target:
+            dst.write_bytes(b"another writer's file")
+        return original(src, dst)
+
+    monkeypatch.setattr(backup.os, "rename" if os.name == "nt" else "link", race)
+    with pytest.raises(StateError, match="creation failed"):
+        create_recovery_checkpoint(archive, source_root=source, archive=True)
+    assert target.read_bytes() == b"another writer's file"
+    if competing == "archive":
+        assert not sidecar.exists()
+    else:
+        assert not archive.exists()
+
+
+def test_archive_posix_publication_is_no_replace_and_never_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    stage = tmp_path / "stage"
+    target = tmp_path / "target"
+    stage.write_bytes(b"ours")
+    target.write_bytes(b"theirs")
+    with pytest.raises(FileExistsError):
+        backup._publish_recovery_archive_file(stage, target, windows=False)
+    assert stage.read_bytes() == b"ours" and target.read_bytes() == b"theirs"
+    target.unlink()
+    backup._publish_recovery_archive_file(stage, target, windows=False)
+    assert not stage.exists() and target.read_bytes() == b"ours"
+    stage.write_bytes(b"ours")
+    target.unlink()
+    original = backup.os.link
+
+    def unsupported(src, dst):
+        raise OSError("synthetic hard-link unsupported")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("replacing rename must not be used on POSIX")
+
+    monkeypatch.setattr(backup.os, "link", unsupported)
+    monkeypatch.setattr(backup.os, "rename", forbidden)
+    with pytest.raises(StateError, match="hard.link"):
+        backup._publish_recovery_archive_file(stage, target, windows=False)
+    assert stage.read_bytes() == b"ours" and not target.exists()
+    monkeypatch.setattr(backup.os, "link", original)
+
+
+def test_archive_posix_interruption_between_link_and_unlink_rolls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    sidecar = _archive_sidecar(archive)
+    original_publish = backup._publish_recovery_archive_file
+    original_unlink = Path.unlink
+    interrupted_once = False
+
+    def posix(stage, target):
+        return original_publish(stage, target, windows=False)
+
+    def interrupted(path, *args, **kwargs):
+        nonlocal interrupted_once
+        if path.name == "archive.zip.sha256" and not interrupted_once:
+            interrupted_once = True
+            raise KeyboardInterrupt
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "_publish_recovery_archive_file", posix)
+    monkeypatch.setattr(Path, "unlink", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        create_recovery_checkpoint(archive, source_root=source, archive=True)
+    assert not archive.exists() and not sidecar.exists()

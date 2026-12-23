@@ -178,6 +178,50 @@ def test_dry_run_shows_moves_without_writing(tmp_path, capsys) -> None:
     assert not (program_dir / MANIFEST).exists()
 
 
+def test_dry_run_refuses_non_sqlite_overwrites_like_execute(tmp_path, capsys) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "gather_state.json"
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    canonical.parent.mkdir(parents=True)
+    legacy.write_text('{"legacy":true}', encoding="utf-8")
+    canonical.write_text('{"canonical":true}', encoding="utf-8")
+
+    for flags in ([], ["--execute"]):
+        rc, output = _run(["--program", "demo", *flags], programs_root, capsys)
+        assert rc == 1
+        assert "ABORT runtime/gather_state.json already exists (refusing overwrite)" in output
+        assert "would create" not in output
+        assert legacy.read_text(encoding="utf-8") == '{"legacy":true}'
+        assert canonical.read_text(encoding="utf-8") == '{"canonical":true}'
+    assert not (program_dir / MANIFEST).exists()
+
+
+def test_bare_rollback_is_read_only_but_explicit_execute_moves(tmp_path, capsys) -> None:
+    programs_root = tmp_path / "programs"
+    program_dir = _seed_program(programs_root)
+    legacy = program_dir / "gather_state.json"
+    legacy.write_text('{"original":true}', encoding="utf-8")
+    assert _run(["--program", "demo", "--execute"], programs_root, capsys)[0] == 0
+    canonical = get_runtime_dir("demo", programs_root=programs_root) / legacy.name
+    manifest = program_dir / MANIFEST
+    before = manifest.read_bytes()
+
+    for flags in ([], ["--dry-run"], ["--dry-run", "--execute"]):
+        rc, output = _run(["--rollback", "--program", "demo", *flags], programs_root, capsys)
+        assert rc == 0
+        assert "dry-run" in output
+        assert canonical.exists()
+        assert not legacy.exists()
+        assert manifest.read_bytes() == before
+
+    rc, output = _run(["--rollback", "--program", "demo", "--execute"], programs_root, capsys)
+    assert rc == 0
+    assert "rolled back" in output
+    assert legacy.exists()
+    assert not canonical.exists()
+
+
 def test_execute_moves_files_and_writes_root_manifest(tmp_path, capsys) -> None:
     programs_root = tmp_path / "programs"
     program_dir = _seed_program(programs_root)

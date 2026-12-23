@@ -12,6 +12,7 @@ from src.core.exceptions import ConfigError
 from src.core.program_fact_store import load_program_facts, project_action_items, project_decision_entries, project_risk_entries
 from src.core.risk_register_engine import get_risk_register_path
 from src.core.action_tracker import get_actions_path
+from src.core.workstream_registry import load_authored_workstream_registry
 
 
 def run_decision_doctor(
@@ -39,13 +40,16 @@ def run_decision_doctor(
     try:
         decisions = project_decision_entries(load_program_facts(program_id, programs_root=programs_root, fact_types=("decision.entry",)))
         owner_aliases = set(load_milestone_owner_aliases_fn(program_id))
+        workstream_ids = {workstream.id for workstream in resolved.workstreams}
+        workstream_ids.update(
+            lane.id for lane in load_authored_workstream_registry(program_id=program_id, programs_root=programs_root)
+        )
     except ConfigError as error:
         return DoctorReport(
             edition=edition_name,
             checks=(DoctorCheck("Decisions", "fail", str(error)),),
         )
 
-    workstream_ids = {workstream.id for workstream in resolved.workstreams}
     decision_ids = {entry.id for entry in decisions}
     decision_ask_ids = {entry.id for entry in load_decision_asks(program_id, programs_root=programs_root)}
     risk_ids = {risk.id for risk in project_risk_entries(load_program_facts(program_id, programs_root=programs_root, fact_types=("risk.entry",)))} if get_risk_register_path(program_id, programs_root=programs_root).exists() else set()

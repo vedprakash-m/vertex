@@ -17,13 +17,14 @@ Usage::
     python scripts/migrate_runtime_dir.py --verify
     python scripts/migrate_runtime_dir.py --all                 # dry-run: show moves
     python scripts/migrate_runtime_dir.py --all --execute       # do the moves
-    python scripts/migrate_runtime_dir.py --rollback [--force]
+    python scripts/migrate_runtime_dir.py --rollback            # dry-run: show rollback
+    python scripts/migrate_runtime_dir.py --rollback --execute [--force]
     python scripts/migrate_runtime_dir.py --cleanup-legacy [--program <id>]
 
 Flags:
     --program <id>   Operate on a single program (default with --execute/--rollback/--cleanup-legacy: all).
     --all             Operate on every program under PROGRAMS_ROOT that has legacy runtime files at root.
-    --execute         Actually perform writes; required for cleanup application.
+    --execute         Actually perform writes, including rollback and cleanup application.
     --dry-run         Show what would happen; no writes (default unless --execute).
     --verify          Report which programs have runtime files at root; no moves (read-only).
     --rollback        Reverse the migration using the root manifest.
@@ -897,6 +898,9 @@ def _migrate_program(
                 )
                 return log
             continue
+        if name not in SQLITE_ARTIFACT_NAMES:
+            log.append(f"  {pid}: ABORT runtime/{dest.name} already exists (refusing overwrite)")
+            return log
         try:
             if name == "vertex_analytics":
                 _validate_analytics_merge(legacy, dest)
@@ -1448,7 +1452,7 @@ def main(argv: list[str] | None = None) -> int:
         return _verify(programs_root, args.program)
 
     if args.rollback:
-        execute = args.execute or not args.dry_run
+        execute = args.execute and not args.dry_run
         targets = [programs_root / args.program] if args.program else _list_programs(programs_root)
         rc = 0
         for program_dir in targets:
