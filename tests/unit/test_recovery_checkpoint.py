@@ -1673,14 +1673,14 @@ def test_archive_interrupted_publish_leaves_no_valid_pair(tmp_path: Path, monkey
     _seed_source(source)
     archive = tmp_path / "archive.zip"
     sidecar = _archive_sidecar(archive)
-    original = backup.os.rename
+    original = backup.os.rename if os.name == "nt" else backup.os.link
 
     def interrupted(src, dst):
         if dst == sidecar:
             raise KeyboardInterrupt
         return original(src, dst)
 
-    monkeypatch.setattr(backup.os, "rename", interrupted)
+    monkeypatch.setattr(backup.os, "rename" if os.name == "nt" else "link", interrupted)
     with pytest.raises(KeyboardInterrupt):
         create_recovery_checkpoint(archive, source_root=source, archive=True)
     assert not archive.exists() and not sidecar.exists()
@@ -1784,7 +1784,7 @@ def test_archive_creation_and_rollback_errors_are_explicit(tmp_path: Path, monke
     source = tmp_path / "source"
     _seed_source(source)
     archive = tmp_path / "full.zip"
-    original_rename = backup.os.rename
+    original_rename = backup.os.rename if os.name == "nt" else backup.os.link
 
     def rename(src, dst):
         if dst == _archive_sidecar(archive):
@@ -1799,7 +1799,7 @@ def test_archive_creation_and_rollback_errors_are_explicit(tmp_path: Path, monke
         return original_unlink(path, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(backup.os, "rename", rename)
+        patch.setattr(backup.os, "rename" if os.name == "nt" else "link", rename)
         patch.setattr(Path, "unlink", unlink)
         with pytest.raises(StateError, match="sidecar failure") as caught:
             create_recovery_checkpoint(archive, source_root=source, archive=True)
@@ -1824,14 +1824,14 @@ def test_archive_publication_never_deletes_another_writers_files(
     archive = tmp_path / "full.zip"
     sidecar = _archive_sidecar(archive)
     target = archive if competing == "archive" else sidecar
-    original = backup.os.rename
+    original = backup.os.rename if os.name == "nt" else backup.os.link
 
     def race(src, dst):
         if dst == target:
             dst.write_bytes(b"another writer's file")
         return original(src, dst)
 
-    monkeypatch.setattr(backup.os, "rename", race)
+    monkeypatch.setattr(backup.os, "rename" if os.name == "nt" else "link", race)
     with pytest.raises(StateError, match="creation failed"):
         create_recovery_checkpoint(archive, source_root=source, archive=True)
     assert target.read_bytes() == b"another writer's file"
@@ -1839,3 +1839,62 @@ def test_archive_publication_never_deletes_another_writers_files(
         assert not sidecar.exists()
     else:
         assert not archive.exists()
+
+
+def test_archive_posix_publication_is_no_replace_and_never_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    stage = tmp_path / "stage"
+    target = tmp_path / "target"
+    stage.write_bytes(b"ours")
+    target.write_bytes(b"theirs")
+    with pytest.raises(FileExistsError):
+        backup._publish_recovery_archive_file(stage, target, windows=False)
+    assert stage.read_bytes() == b"ours" and target.read_bytes() == b"theirs"
+    target.unlink()
+    backup._publish_recovery_archive_file(stage, target, windows=False)
+    assert not stage.exists() and target.read_bytes() == b"ours"
+    stage.write_bytes(b"ours")
+    target.unlink()
+    original = backup.os.link
+
+    def unsupported(src, dst):
+        raise OSError("synthetic hard-link unsupported")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("replacing rename must not be used on POSIX")
+
+    monkeypatch.setattr(backup.os, "link", unsupported)
+    monkeypatch.setattr(backup.os, "rename", forbidden)
+    with pytest.raises(StateError, match="hard.link"):
+        backup._publish_recovery_archive_file(stage, target, windows=False)
+    assert stage.read_bytes() == b"ours" and not target.exists()
+    monkeypatch.setattr(backup.os, "link", original)
+
+
+def test_archive_posix_interruption_between_link_and_unlink_rolls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    archive = tmp_path / "full.zip"
+    sidecar = _archive_sidecar(archive)
+    original_publish = backup._publish_recovery_archive_file
+    original_unlink = Path.unlink
+    interrupted_once = False
+
+    def posix(stage, target):
+        return original_publish(stage, target, windows=False)
+
+    def interrupted(path, *args, **kwargs):
+        nonlocal interrupted_once
+        if path.name == "archive.zip.sha256" and not interrupted_once:
+            interrupted_once = True
+            raise KeyboardInterrupt
+        return original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "_publish_recovery_archive_file", posix)
+    monkeypatch.setattr(Path, "unlink", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        create_recovery_checkpoint(archive, source_root=source, archive=True)
+    assert not archive.exists() and not sidecar.exists()

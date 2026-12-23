@@ -516,6 +516,24 @@ def _publish_recovery_stage(stage: Path, destination: Path) -> None:
             delay = min(delay * 2, 1.0)
 
 
+def _publish_recovery_archive_file(stage: Path, destination: Path, *, windows: bool | None = None) -> None:
+    if windows is True or (windows is None and os.name == "nt"):
+        _publish_recovery_stage(stage, destination)
+        return
+    try:
+        os.link(stage, destination)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        raise StateError(f"Recovery checkpoint archive requires hard-link publication: {destination}: {error}") from error
+    stage.unlink()
+
+
+def _archive_publication_identity(path: Path) -> tuple[int, int]:
+    metadata = path.stat()
+    return metadata.st_dev, metadata.st_ino
+
+
 @contextmanager
 def _recovery_staging(prefix: str, parent: Path) -> Iterator[str]:
     temporary = tempfile.mkdtemp(prefix=prefix, dir=parent)
@@ -715,14 +733,18 @@ def _create_recovery_archive(
             _write_atomic_json(staged_sidecar, {
                 "schema_version": "1.0", "size_bytes": archive.stat().st_size, "sha256": _hash_file(archive),
             })
+            identities = {
+                destination: _archive_publication_identity(archive),
+                sidecar: _archive_publication_identity(staged_sidecar),
+            }
             try:
-                _publish_recovery_stage(archive, destination)
-                _publish_recovery_stage(staged_sidecar, sidecar)
+                _publish_recovery_archive_file(archive, destination)
+                _publish_recovery_archive_file(staged_sidecar, sidecar)
             except BaseException as original:
                 cleanup_error = None
-                for staged, published in ((staged_sidecar, sidecar), (archive, destination)):
+                for published in (sidecar, destination):
                     try:
-                        if not staged.exists() and published.is_file():
+                        if published.is_file() and _archive_publication_identity(published) == identities[published]:
                             published.unlink()
                     except OSError as error:
                         cleanup_error = error
