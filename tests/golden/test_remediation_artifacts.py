@@ -97,7 +97,7 @@ def _exd_performance_item(
         state="Active",
         assigned_to="Fixture Owner",
         assigned_to_email="fixture.owner@example.com",
-        area_path="One\\Adventure\\XDirect\\Storage",
+        area_path="One\\Adventure\\ExampleDirect\\Storage",
         iteration_path="FY26\\Sprint 20",
         target_date=target_date,
         risk_level=RiskLevel.HIGH,

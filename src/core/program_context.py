@@ -228,7 +228,7 @@ class InvariantViolation:
     code: str          # e.g. "WS-01", "DATE-01", "FILTER-01"
     severity: InvariantSeverity
     file: str         # e.g. "workstream_registry.yaml"
-    entity_id: str | None  # e.g. "acme.xsse_readiness" or None for file-level
+    entity_id: str | None  # e.g. "acme.example_readiness" or None for file-level
     detail: str        # human-readable description
     blocker_for_level: int | None = None  # e.g. 1 means this blocks L1
 

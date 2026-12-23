@@ -1014,7 +1014,7 @@ ado_fetch_timeout_seconds: 45
             bundle.chapter_contract.resolve_dimension("acme.exampleteam_gaps"),
             ("Acme Adventure/SYN-A 100% Ramp Readiness", "EXAMPLETEAM Gaps"),
         )
-        self.assertIn("acme.xsse_ops", bundle.chapter_contract.unmapped_dimensions)
+        self.assertIn("acme.example_ops", bundle.chapter_contract.unmapped_dimensions)
         self.assertIn("acme.repairs_safety", bundle.chapter_contract.unmapped_dimensions)
 
     def test_load_bundle_with_mode_rejects_missing_edition(self) -> None:

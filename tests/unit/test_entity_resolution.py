@@ -228,7 +228,7 @@ def test_load_alias_map_skips_entries_without_canonical(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def test_build_combined_directory_merges_person_and_alias_entries() -> None:
-    person = PersonDirectory(alias="pmehta", email="pmehta@example.com", display_name="Priya Mehta")
+    person = PersonDirectory(alias="pmehta", email="pmehta@example.com", display_name="Example Owner")
     alias_entry = AliasEntry(canonical="jsmith", aliases=("john.smith",))
     combined = build_combined_directory((person,), (alias_entry,))
     canonicals = {e.canonical for e in combined}

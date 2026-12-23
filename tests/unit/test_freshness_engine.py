@@ -32,7 +32,7 @@ def test_build_freshness_report_emits_core_findings() -> None:
             103,
             state="At Risk",
             risk_level=RiskLevel.MEDIUM,
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=2),
         ),
@@ -69,7 +69,7 @@ def test_build_freshness_report_emits_core_findings() -> None:
             107,
             state="At Risk",
             risk_level=RiskLevel.MEDIUM,
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=1),
             description="WIP, updating soon",
@@ -78,7 +78,7 @@ def test_build_freshness_report_emits_core_findings() -> None:
             108,
             state="Active",
             target_date=date(2026, 5, 8),
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=2),
         ),
@@ -93,11 +93,11 @@ def test_build_freshness_report_emits_core_findings() -> None:
     previous_snapshot = _snapshot(
         _snapshot_item(101, state="Active", risk_level=RiskLevel.LOW, target_date=date(2026, 5, 10), assigned_to="Jordan Rivera"),
         _snapshot_item(102, state="Active", risk_level=RiskLevel.LOW, target_date=date(2026, 6, 1), assigned_to="Jordan Rivera"),
-        _snapshot_item(103, state="Active", risk_level=RiskLevel.LOW, target_date=None, assigned_to="Priya Mehta"),
+        _snapshot_item(103, state="Active", risk_level=RiskLevel.LOW, target_date=None, assigned_to="Example Owner"),
         _snapshot_item(104, state="Active", risk_level=RiskLevel.MEDIUM, target_date=None, assigned_to="Vertex Maintainer"),
         _snapshot_item(106, state="Proposed", risk_level=RiskLevel.LOW, target_date=None, assigned_to="Sam Rivera"),
-        _snapshot_item(107, state="At Risk", risk_level=RiskLevel.MEDIUM, target_date=None, assigned_to="Priya Mehta"),
-        _snapshot_item(108, state="Active", risk_level=RiskLevel.LOW, target_date=date(2026, 5, 8), assigned_to="Priya Mehta"),
+        _snapshot_item(107, state="At Risk", risk_level=RiskLevel.MEDIUM, target_date=None, assigned_to="Example Owner"),
+        _snapshot_item(108, state="Active", risk_level=RiskLevel.LOW, target_date=date(2026, 5, 8), assigned_to="Example Owner"),
         _snapshot_item(109, state="Active", risk_level=RiskLevel.LOW, target_date=None, assigned_to=None),
     )
 
@@ -150,7 +150,7 @@ def test_build_dri_summaries_groups_findings_by_owner() -> None:
         _work_item(
             203,
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=18),
         ),
@@ -184,7 +184,7 @@ def test_build_dri_summaries_groups_findings_by_owner() -> None:
                 ),
                 ProgramPerson(
                     email="priya@example.com",
-                    display_name="Priya Mehta",
+                    display_name="Example Owner",
                     role=None,
                     workstreams=(),
                 ),
@@ -197,7 +197,7 @@ def test_build_dri_summaries_groups_findings_by_owner() -> None:
     assert by_email["jordan@example.com"].open_count == 2
     assert by_email["jordan@example.com"].overdue_count == 1
     assert by_email["jordan@example.com"].stale_count == 1
-    assert by_email["priya@example.com"].dri_name == "Priya Mehta"
+    assert by_email["priya@example.com"].dri_name == "Example Owner"
     assert by_email["priya@example.com"].open_count == 1
 
 
@@ -206,7 +206,7 @@ def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
         _work_item(
             301,
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=18),
             area_path="One\\Adventure\\Acme\\Deployment",
@@ -246,7 +246,7 @@ def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
         finding.message for finding in by_email["backup@example.com"].items if finding.rule_id == "FR-45"
     )
     assert "Alternate owner: Vertex Maintainer <backup@example.com>" in routed_message
-    assert "backup for Priya Mehta <priya@example.com>" in routed_message
+    assert "backup for Example Owner <priya@example.com>" in routed_message
 
 
 def test_build_dri_summaries_flags_missing_alternate_for_non_responder() -> None:
@@ -254,7 +254,7 @@ def test_build_dri_summaries_flags_missing_alternate_for_non_responder() -> None
         _work_item(
             302,
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=18),
         ),
@@ -278,7 +278,7 @@ def test_build_dri_summaries_flags_missing_alternate_for_non_responder() -> None
     summaries = build_dri_summaries(report, current_items, program_context=_program_context(alternate_owner=None))
 
     by_email = {summary.dri_email: summary for summary in summaries}
-    assert by_email["priya@example.com"].dri_name == "Priya Mehta"
+    assert by_email["priya@example.com"].dri_name == "Example Owner"
     assert by_email["priya@example.com"].items[0].message.endswith("Owner on PTO — no alternate assigned.")
 
 
@@ -287,7 +287,7 @@ def test_build_freshness_report_emits_non_responder_findings_from_previous_notif
         _work_item(
             303,
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=5),
             area_path="One\\Adventure\\Acme\\Deployment",
@@ -300,7 +300,7 @@ def test_build_freshness_report_emits_non_responder_findings_from_previous_notif
         as_of=AS_OF,
         stale_warn_days=14,
         stale_block_days=30,
-        previous_snapshot=_snapshot(_snapshot_item(303, assigned_to="Priya Mehta")),
+        previous_snapshot=_snapshot(_snapshot_item(303, assigned_to="Example Owner")),
         previous_notification_state=PriorNotificationState(
             notified_at=AS_OF - timedelta(days=2),
             items=(
@@ -326,7 +326,7 @@ def test_build_freshness_report_skips_non_responder_after_response_activity() ->
         _work_item(
             304,
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=5),
             comments=(
@@ -341,7 +341,7 @@ def test_build_freshness_report_skips_non_responder_after_response_activity() ->
         as_of=AS_OF,
         stale_warn_days=14,
         stale_block_days=30,
-        previous_snapshot=_snapshot(_snapshot_item(304, assigned_to="Priya Mehta")),
+        previous_snapshot=_snapshot(_snapshot_item(304, assigned_to="Example Owner")),
         previous_notification_state=PriorNotificationState(
             notified_at=AS_OF - timedelta(days=2),
             items=(
@@ -400,7 +400,7 @@ def test_build_freshness_report_emits_ghost_change_when_workstream_blurb_is_unch
             305,
             state="Active",
             target_date=date(2026, 5, 20),
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=1),
             area_path="One\\Adventure\\Acme\\Deployment",
@@ -418,7 +418,7 @@ def test_build_freshness_report_emits_ghost_change_when_workstream_blurb_is_unch
                 305,
                 state="Proposed",
                 target_date=date(2026, 5, 15),
-                assigned_to="Priya Mehta",
+                assigned_to="Example Owner",
             )
         ),
         program_context=_program_context(alternate_owner=None),
@@ -440,7 +440,7 @@ def test_build_freshness_report_emits_copy_paste_warning_from_previous_issue_tex
         _work_item(
             306,
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=1),
             description="<p>Rolled to 10 percent monitoring with no new blockers.</p>",
@@ -466,7 +466,7 @@ def test_build_freshness_report_emits_copy_paste_warning_from_previous_issue_tex
         as_of=AS_OF,
         stale_warn_days=14,
         stale_block_days=30,
-        previous_snapshot=_snapshot(_snapshot_item(306, assigned_to="Priya Mehta")),
+        previous_snapshot=_snapshot(_snapshot_item(306, assigned_to="Example Owner")),
     )
 
     findings = {(item.work_item_id, item.rule_id): item for item in report.items}
@@ -480,7 +480,7 @@ def test_build_freshness_report_emits_data_unavailable_when_activity_timestamp_i
             type="Feature",
             title="Work item 307",
             state="Active",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             area_path="One\\Adventure\\Acme\\Deployment",
             iteration_path="FY26\\Sprint 20",
@@ -500,7 +500,7 @@ def test_build_freshness_report_emits_data_unavailable_when_activity_timestamp_i
         as_of=AS_OF,
         stale_warn_days=14,
         stale_block_days=30,
-        previous_snapshot=_snapshot(_snapshot_item(307, assigned_to="Priya Mehta")),
+        previous_snapshot=_snapshot(_snapshot_item(307, assigned_to="Example Owner")),
     )
 
     findings = {(item.work_item_id, item.rule_id): item for item in report.items}
@@ -623,7 +623,7 @@ def _program_context(alternate_owner: str | None) -> NarrativeProgramContext:
         people=(
             ProgramPerson(
                 email="priya@example.com",
-                display_name="Priya Mehta",
+                display_name="Example Owner",
                 role=None,
                 workstreams=("Acme",),
             ),

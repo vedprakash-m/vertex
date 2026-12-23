@@ -1494,7 +1494,7 @@ def _seed_brief_people_entry(knowledge_root: Path) -> None:
         {
             "alias": "priya",
             "email": "priya@example.com",
-            "display_name": "Priya Mehta",
+            "display_name": "Example Owner",
         }
     )
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")

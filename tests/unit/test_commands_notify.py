@@ -258,7 +258,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             type="Risk",
             title="Networking readiness gap",
             state="At Risk",
-            assigned_to="Priya Mehta",
+            assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             area_path="One\\Adventure\\Acme\\Networking",
             iteration_path="FY26\\Sprint 20",

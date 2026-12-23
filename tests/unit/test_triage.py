@@ -61,7 +61,28 @@ def test_build_readiness_assessment_uses_quality_and_gap_counts() -> None:
     )
 
     assert readiness.score == 73
-    assert readiness.summary == "Draft readiness: 73% — 2 narratives missing, 3 signals unreviewed, 2 overrides missing, 4 coverage gaps."
+    assert readiness.summary == "Draft readiness: 73% — 2 narratives missing, 3 signals unreviewed, 2 overrides missing, 4 coverage gaps, 1 quality gate failed."
+
+
+def test_readiness_summary_distinguishes_failed_unevaluated_and_passing_gates() -> None:
+    def summary(results: tuple[GateEvaluation, ...]) -> str:
+        return build_readiness_assessment(
+            quality_gate_report=QualityGateReport(results=results),
+            unreviewed_signal_count=0, missing_narrative_count=0, total_narrative_count=0,
+            missing_override_count=0, total_override_count=0, coverage_gap_count=0,
+        ).summary
+
+    assert summary((GateEvaluation("QG-8", False, "Missing risk levels", 3),)) == (
+        "Draft readiness: 80% — 1 quality gate failed."
+    )
+    assert summary((
+        GateEvaluation("QG-8", False, "Missing risk levels", 3),
+        GateEvaluation("QG-5", False, "Verbosity", 3),
+    )) == "Draft readiness: 80% — 2 quality gates failed."
+    assert summary(()) == "Draft readiness: 100% — quality gates not evaluated."
+    assert summary((GateEvaluation("QG-8", True, "Passed", 3),)) == (
+        "Draft readiness: 100% — no outstanding blockers."
+    )
 
 
 def test_finalize_triage_report_surfaces_forecasts_and_gate_failures() -> None:

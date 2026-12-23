@@ -73,7 +73,7 @@ Optional payload fields:
 ### incident.opened.v1
 An incident was opened or escalated. Extract when prose describes a live incident, outage, Sev1/Sev2 event, or escalation.
 Required payload fields:
-  incident_id: kebab-case slug (e.g. "icm-91000006" if IcM ID available, otherwise "incident-gen8-bios-q2-2025")
+  incident_id: kebab-case slug (e.g. "icm-910000" if IcM ID available, otherwise "incident-gen8-bios-q2-2025")
   severity: one of: Sev1, Sev2, Sev3, Sev4, SEV1, SEV2, SEV3, SEV4, P0, P1, P2, P3 (preserve case from prose)
   title: brief incident title (under 150 chars)
 Optional payload fields:

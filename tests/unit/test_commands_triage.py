@@ -1517,7 +1517,7 @@ def test_generate_triage_report_skips_nudged_item_after_response(repo_root: Path
         Comment(
             work_item_id=1001,
             comment_id=3,
-            created_by="Priya Mehta",
+            created_by="Example Owner",
             created_by_email="priya@example.com",
             created_date=datetime(2026, 5, 18, 9, 0, tzinfo=timezone.utc),
             text="Updated rollout status and next steps.",

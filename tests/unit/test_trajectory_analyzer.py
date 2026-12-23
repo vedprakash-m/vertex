@@ -13,7 +13,7 @@ def test_analyze_trajectories_detects_high_severity_eta_drift() -> None:
     fixture_path = Path(__file__).resolve().parents[1] / "data" / "trajectory" / "sample_trajectory.jsonl"
     points = _load_points(fixture_path)
 
-    patterns = analyze_trajectories({36830830: points}, as_of=date(2026, 5, 31))
+    patterns = analyze_trajectories({91000001: points}, as_of=date(2026, 5, 31))
 
     assert len(patterns) == 1
     assert patterns[0].pattern == "eta_drift"

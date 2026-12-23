@@ -81,7 +81,7 @@ class OwnerPackArtifacts:
 
 def owner_pack_command(
     program: str = typer.Option(..., "--program", help="Program id, e.g. myprogram."),
-    owner: str = typer.Option(..., "--owner", help="Owner alias, for example priya."),
+    owner: str = typer.Option(..., "--owner", help="Owner alias, for example exampleowner."),
     format: str = typer.Option("human", "--format", help="Output format: human, json, or csv."),
 ) -> None:
     try:

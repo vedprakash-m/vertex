@@ -31,7 +31,7 @@ def test_bootstrap_trajectories_seeds_history_and_is_idempotent(monkeypatch, tmp
         ),
     )
     item = bootstrap_trajectories.BootstrapWorkItem(
-        id=36830830,
+        id=91000001,
         state="At Risk",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
@@ -62,8 +62,8 @@ def test_bootstrap_trajectories_seeds_history_and_is_idempotent(monkeypatch, tmp
         loader=lambda program, as_of: ((item,), 3),
     )
 
-    points = read_trajectory("acme", 36830830, programs_root=programs_root)
-    patterns = analyze_trajectories({36830830: points}, as_of=date(2026, 5, 10))
+    points = read_trajectory("acme", 91000001, programs_root=programs_root)
+    patterns = analyze_trajectories({91000001: points}, as_of=date(2026, 5, 10))
 
     assert first.appended_points == 4
     assert first.seeded_items == 1

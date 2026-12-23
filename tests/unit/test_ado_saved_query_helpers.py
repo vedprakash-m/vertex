@@ -16,7 +16,7 @@ def test_bound_saved_query_wiql_injects_date_when_changeddate_only_in_select() -
     wiql = (
         "select [System.Id], [System.Title], [System.ChangedDate] from WorkItems "
         "where [System.TeamProject] = @project "
-        "and [System.AreaPath] under 'One\\Adventure\\XDirect\\Scenarios' "
+        "and [System.AreaPath] under 'One\\Adventure\\ExampleDirect\\Scenarios' "
         "order by [System.ChangedDate] desc"
     )
     since = datetime(2026, 5, 8, tzinfo=timezone.utc)
@@ -47,10 +47,10 @@ def test_bound_saved_query_wiql_skips_date_bound_when_since_is_none() -> None:
 def test_bound_saved_query_wiql_since_none_still_applies_additional_clause() -> None:
     wiql = "select [System.Id] from WorkItems where [System.TeamProject] = @project order by [System.Id]"
 
-    result = bound_saved_query_wiql(wiql, since=None, additional_clause="[System.AreaPath] under 'One\\XCatalog'")
+    result = bound_saved_query_wiql(wiql, since=None, additional_clause="[System.AreaPath] under 'One\\ExampleCatalog'")
 
     assert "ChangedDate" not in result
-    assert "[System.AreaPath] under 'One\\XCatalog'" in result
+    assert "[System.AreaPath] under 'One\\ExampleCatalog'" in result
 
 
 def test_bound_saved_query_wiql_qualifies_scope_filters_for_work_item_links() -> None:

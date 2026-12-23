@@ -64,6 +64,11 @@ class ReadinessAssessment:
             details.append(_pluralize(self.missing_override_count, "override", suffix=" missing"))
         if self.coverage_gap_count:
             details.append(_pluralize(self.coverage_gap_count, "coverage gap"))
+        if self.quality_gate_total == 0:
+            details.append("quality gates not evaluated")
+        elif self.quality_gate_passed < self.quality_gate_total:
+            failed = self.quality_gate_total - self.quality_gate_passed
+            details.append(_pluralize(failed, "quality gate", suffix=" failed"))
         if not details:
             details.append("no outstanding blockers")
         return f"Draft readiness: {self.score}% — {', '.join(details)}."

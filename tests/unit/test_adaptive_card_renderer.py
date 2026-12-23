@@ -82,7 +82,7 @@ def test_render_nudge_alert_card_includes_update_link() -> None:
 
     payload = renderer.render_nudge_alert(
         program_name="Acme",
-        recipient_name="Priya Mehta",
+        recipient_name="Example Owner",
         items=(
             NudgeCardItem(
                 work_item_id=901001,

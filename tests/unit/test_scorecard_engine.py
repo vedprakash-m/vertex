@@ -301,7 +301,7 @@ def test_build_scorecard_uses_slice_contract_filters_instead_of_blank_ado_filter
         _build_work_item(
             21,
             item_type="Feature",
-            area_path="One\\Adventure\\XDirect\\Storage",
+            area_path="One\\Adventure\\ExampleDirect\\Storage",
             tags=["ExamplePilot", "PerfTesting"],
             risk_level=RiskLevel.HIGH,
             title="[Acme-EXD] Performance Signoff",
@@ -317,7 +317,7 @@ def test_build_scorecard_uses_slice_contract_filters_instead_of_blank_ado_filter
         _build_work_item(
             23,
             item_type="Feature",
-            area_path="One\\Adventure\\XDirect\\Storage",
+            area_path="One\\Adventure\\ExampleDirect\\Storage",
             tags=["ExamplePilot"],
             risk_level=RiskLevel.LOW,
             title="Unrelated EXD item",
@@ -532,7 +532,7 @@ def test_assign_dimension_items_manual_only_uses_explicit_item_ids() -> None:
         _build_work_item(
             31,
             item_type="Feature",
-            area_path="One\\Adventure\\XDirect\\Storage",
+            area_path="One\\Adventure\\ExampleDirect\\Storage",
             tags=["ExamplePilot"],
             risk_level=RiskLevel.HIGH,
             title="Performance Signoff",
@@ -540,7 +540,7 @@ def test_assign_dimension_items_manual_only_uses_explicit_item_ids() -> None:
         _build_work_item(
             32,
             item_type="Feature",
-            area_path="One\\Adventure\\XDirect\\Control",
+            area_path="One\\Adventure\\ExampleDirect\\Control",
             tags=["ExamplePilot"],
             risk_level=RiskLevel.MEDIUM,
             title="Manual only item",

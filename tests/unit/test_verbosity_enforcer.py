@@ -160,7 +160,7 @@ def test_enforce_verbosity_does_not_count_markdown_link_url_fragments_as_words()
         "ADO#900111 post-repair diagnostics, and ADO#900107 FC20160 hostname or IP mismatch.\n"
         "- P1 for the next 3 to 6 months, not the immediate ramp gate: "
         "[Example work item 900103](https://dev.azure.com/example-org/ExampleProject/_workitems/edit/900103), ADO#900110, "
-        "and the HFM, AMS, diagnostics, Riptide RM, certificate-provisioning, and Coolville or Titan backlog, "
+        "and the HFM, AMS, diagnostics, ExampleProject RM, certificate-provisioning, and Coolville or Titan backlog, "
         "including Boot into MOS and NVDIMM support."
     )
 
