@@ -1266,7 +1266,7 @@ def _decision_rows_as_of(
 ) -> list[ConfirmedDecisionProjection]:
     rows: list[ConfirmedDecisionProjection] = []
     for decision in _load_decisions_as_of(program_id, as_of=as_of, programs_root=programs_root):
-        if decision.decision_date > as_of.date():
+        if decision.decision_date is None or decision.decision_date > as_of.date():
             continue
         rows.append(
             ConfirmedDecisionProjection(
@@ -1294,7 +1294,7 @@ def _decision_rows_as_of(
             return context_rows
 
     for decision in load_decisions(program_id, programs_root=programs_root):
-        if decision.decision_date > as_of.date():  # type: ignore[operator]
+        if decision.decision_date is None or decision.decision_date > as_of.date():
             continue
         rows.append(
             ConfirmedDecisionProjection(
@@ -1303,7 +1303,7 @@ def _decision_rows_as_of(
                 text=decision.title,
                 owner=decision.decided_by,  # type: ignore[arg-type]
                 status=decision.status.value,
-                resolved_at=decision.decision_date.isoformat() if decision.status is not DecisionStatus.PROPOSED else None,  # type: ignore[union-attr]
+                resolved_at=decision.decision_date.isoformat() if decision.status is not DecisionStatus.PROPOSED else None,
                 source_tier="raw_decisions",
             )
         )
@@ -1346,7 +1346,9 @@ def _decision_rows_from_context_snapshot(
         decided_by = str(decision.get("decided_by") or "").strip()
         status_raw = str(decision.get("status") or "").strip()
         decision_date_raw = str(decision.get("decision_date") or "").strip()
-        if not decision_id or not title or not decided_by or not status_raw or not decision_date_raw:
+        if not decision_date_raw:
+            continue
+        if not decision_id or not title or not decided_by or not status_raw:
             raise ValueError("Context snapshot decision payload is missing required historical fields.")
         status = DecisionStatus.from_string(status_raw)
         decision_date = date.fromisoformat(decision_date_raw)

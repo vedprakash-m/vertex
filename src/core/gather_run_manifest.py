@@ -1066,10 +1066,29 @@ def validate_pinned_gather_run(
         )
 
     if pinned.required_scope_status is RequiredScopeStatus.PARTIAL:
+        causes: list[str] = []
+        if not pinned.query_results:
+            causes.append(
+                "no authoritative ADO query capture was recorded; discovery may have been skipped because it was still fresh"
+            )
+        else:
+            if any(
+                result.cap_reached or result.completeness_state != "FULL" or result.failure_category is not None
+                for result in pinned.query_results
+            ):
+                causes.append("query capture was incomplete")
+            captured = tuple(result.captured_at for result in pinned.query_results)
+            skew = (max(captured) - min(captured)).total_seconds()
+            if (pinned.query_capture_skew_seconds or skew) > 300:
+                causes.append("query capture skew exceeded the D-18 tolerance")
+        if any(outcome.channel == "ado" and outcome.degraded for outcome in pinned.channel_outcomes):
+            causes.append("ADO channel degraded")
+        if not causes:
+            causes.append("the manifest does not identify the degradation cause")
         return (
-            f"BLOCKED: Pinned gather run {gather_run_id} was PARTIAL scope (query capture "
-            "skew exceeded the D-18 tolerance). Confirm requires a FULL-scope committed run; "
-            "re-run 'vertex gather' then 'vertex report' before confirming.",
+            f"BLOCKED: Pinned gather run {gather_run_id} was PARTIAL scope ({'; '.join(causes)}). "
+            "Confirm requires a FULL-scope committed run; re-run "
+            f"'vertex gather --program {program_id} --force-discovery' then 'vertex report' before confirming.",
         )
 
     latest_full = resolve_latest_full_committed_manifest(program_id, programs_root=programs_root)

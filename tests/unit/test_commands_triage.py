@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from functools import partial
 import json
 import os
@@ -42,6 +42,31 @@ from tests.unit.test_config_loader import _write_demo_v2_layout
 
 
 runner = CliRunner()
+
+
+def test_decision_triage_orders_undated_last_and_renders_tbd() -> None:
+    from src.core.models_v2 import DecisionEntry, DecisionStatus
+
+    base = DecisionEntry(
+        id="base", program_id="demo", title="Base", context="Context", decision="Decision",
+        rationale=None, alternatives_considered=(), decided_by=None, decision_date=None,
+        status=DecisionStatus.PROPOSED, superseded_by=None, linked_claim_id=None,
+        linked_risk_id=None, linked_action_ids=(), workstream_id=None, entity_refs=(),
+    )
+    undated = replace(base, id="undated", title="A")
+    dated = replace(base, id="dated", title="Z", decision_date=date(2000, 1, 1))
+    decided = replace(base, id="decided", title="B", status=DecisionStatus.DECIDED)
+
+    lines, attention = triage._build_decision_triage_lines(
+        decisions=(undated, decided, dated), as_of=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+    assert lines == (
+        "PROPOSED | stale | Z (owner None, date 2000-01-01)",
+        "PROPOSED | current | A (owner None, date TBD)",
+        "DECIDED | current | B (owner None, date TBD)",
+    )
+    assert attention == ("1 proposed decision entry pending >14 days (see DECISIONS)",)
 
 
 def test_triage_active_context_gap_projection_and_corrupt_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
