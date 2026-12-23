@@ -43,6 +43,7 @@ BACKUP_MANIFEST_NAME = "backup_manifest.json"
 RECOVERY_CHECKPOINT_MANIFEST_NAME = "recovery_checkpoint_manifest.json"
 _BACKUP_ROOTS = ("programs", "knowledge", "editions", "reports")
 _RECOVERY_ATTEMPTS = 3
+_RECOVERY_PUBLISH_SECONDS = 60.0
 _WINDOWS_RESERVED = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"}
@@ -51,6 +52,18 @@ _WINDOWS_RESERVED = frozenset(
 
 class _GenerationChanged(StateError):
     pass
+
+
+class _RecoveryPublishTimeout(StateError):
+    pass
+
+
+def _recovery_publish_clock() -> float:
+    return time.monotonic()
+
+
+def _recovery_publish_sleep(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,7 +239,7 @@ def create_recovery_checkpoint(
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         for attempt in range(_RECOVERY_ATTEMPTS):
-            with tempfile.TemporaryDirectory(prefix=".vertex-checkpoint-", dir=destination.parent) as temporary:
+            with _recovery_staging(".vertex-checkpoint-", destination.parent) as temporary:
                 stage = Path(temporary) / "checkpoint"
                 try:
                     result = _create_recovery_checkpoint(
@@ -458,7 +471,36 @@ def _publish_recovery_stage(stage: Path, destination: Path) -> None:
     if destination.exists():
         _prepare_destination_root(destination)
         destination.rmdir()
-    os.rename(stage, destination)
+    started = _recovery_publish_clock()
+    delay = 0.1
+    while True:
+        try:
+            os.rename(stage, destination)
+            return
+        except OSError as error:
+            if not isinstance(error, PermissionError) and getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+            remaining = _RECOVERY_PUBLISH_SECONDS - (_recovery_publish_clock() - started)
+            if remaining <= 0:
+                raise _RecoveryPublishTimeout(
+                    f"Recovery publication timed out; verified staging retained at: {stage}"
+                ) from error
+            _recovery_publish_sleep(min(delay, remaining))
+            delay = min(delay * 2, 1.0)
+
+
+@contextmanager
+def _recovery_staging(prefix: str, parent: Path) -> Iterator[str]:
+    temporary = tempfile.mkdtemp(prefix=prefix, dir=parent)
+    try:
+        yield temporary
+    except _RecoveryPublishTimeout:
+        raise
+    except BaseException:
+        shutil.rmtree(temporary)
+        raise
+    else:
+        shutil.rmtree(temporary)
 
 
 def _capture_source_files(
@@ -941,7 +983,7 @@ def restore_recovery_checkpoint(
         _prepare_destination_root(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with tempfile.TemporaryDirectory(prefix=".vertex-restore-", dir=destination.parent) as temporary:
+        with _recovery_staging(".vertex-restore-", destination.parent) as temporary:
             stage = Path(temporary) / "restore"
             stage.mkdir()
             result = _restore_recovery_chain(stage, chain)

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import os
 import sqlite3
 import stat
+import warnings
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,6 +39,12 @@ from src.core.workspace_lease import (
 )
 
 
+@contextmanager
+def _connection(path: Path) -> Iterator[sqlite3.Connection]:
+    with closing(sqlite3.connect(path)) as connection, connection:
+        yield connection
+
+
 def _write_program(programs_root: Path) -> None:
     program_root = programs_root / "acme"
     (program_root / "journal").mkdir(parents=True)
@@ -54,10 +64,11 @@ def _write_program(programs_root: Path) -> None:
         '{"issue_number":1}\n',
         encoding="utf-8",
     )
-    with sqlite3.connect(program_root / "runtime" / "channel_registry.sqlite3") as connection:
+    with closing(sqlite3.connect(program_root / "runtime" / "channel_registry.sqlite3")) as connection:
         connection.execute("PRAGMA user_version=4")
         connection.execute("CREATE TABLE channels(name TEXT)")
         connection.execute("INSERT INTO channels VALUES ('weekly')")
+        connection.commit()
 
 
 def _seed_latest_run(programs_root: Path) -> GatherRunManifest:
@@ -87,7 +98,7 @@ def _seed_source(source_root: Path) -> tuple[Path, GatherRunManifest]:
     latest_run = _seed_latest_run(programs_root)
     fact_db = source_root / "vertex-db" / "acme" / "vertex.sqlite3"
     fact_db.parent.mkdir(parents=True)
-    with sqlite3.connect(fact_db) as connection:
+    with _connection(fact_db) as connection:
         connection.execute("PRAGMA user_version=7")
         connection.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO facts VALUES (1)")
@@ -175,7 +186,7 @@ def test_recovery_checkpoint_captures_committed_wal_state_with_online_backup(
     destination = tmp_path / "checkpoint"
     fact_db = source_root / "vertex-db" / "acme" / "vertex.sqlite3"
 
-    with sqlite3.connect(fact_db) as connection:
+    with _connection(fact_db) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("CREATE TABLE live_wal(value TEXT)")
         connection.execute("INSERT INTO live_wal VALUES ('committed')")
@@ -183,7 +194,7 @@ def test_recovery_checkpoint_captures_committed_wal_state_with_online_backup(
 
         create_recovery_checkpoint(destination, source_root=source_root)
 
-    with sqlite3.connect(
+    with _connection(
         destination / "vertex-db" / "acme" / "vertex.sqlite3"
     ) as restored:
         assert restored.execute("SELECT value FROM live_wal").fetchone()[0] == "committed"
@@ -246,9 +257,9 @@ def _change(source: Path, value: str) -> None:
         f'{{"sequence":{value}}}\n', encoding="utf-8",
     )
     (source / "knowledge" / "shared.yaml").write_text(f"value: {value}\n", encoding="utf-8")
-    with sqlite3.connect(source / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+    with _connection(source / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
         connection.execute("INSERT INTO facts VALUES (?)", (int(value),))
-    with sqlite3.connect(root / "runtime" / "channel_registry.sqlite3") as connection:
+    with _connection(root / "runtime" / "channel_registry.sqlite3") as connection:
         connection.execute("INSERT INTO channels VALUES (?)", (value,))
 
 
@@ -274,11 +285,11 @@ def _assert_restored(root: Path, value: str) -> None:
     assert (root / "programs" / "acme" / "journal" / "actions.jsonl").read_text(
         encoding="utf-8",
     ) == f'{{"sequence":{value}}}\n'
-    with sqlite3.connect(root / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+    with _connection(root / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
         assert connection.execute("SELECT id FROM facts ORDER BY id").fetchall() == [
             (1,), *((n,) for n in range(2, int(value) + 1))
         ]
-    with sqlite3.connect(root / "programs" / "acme" / "runtime" / "channel_registry.sqlite3") as connection:
+    with _connection(root / "programs" / "acme" / "runtime" / "channel_registry.sqlite3") as connection:
         assert connection.execute("SELECT name FROM channels ORDER BY rowid").fetchall() == [
             ("weekly",), *((str(n),) for n in range(2, int(value) + 1))
         ]
@@ -289,7 +300,7 @@ def test_two_incrementals_restore_exact_chain_and_deletions(tmp_path: Path) -> N
     _seed_source(source)
     (source / "knowledge" / "delete.md").write_text("old", encoding="utf-8")
     optional_db = source / "programs" / "acme" / "runtime" / "optional.sqlite3"
-    with sqlite3.connect(optional_db) as connection:
+    with _connection(optional_db) as connection:
         connection.execute("CREATE TABLE optional(id INTEGER PRIMARY KEY, value TEXT)")
         connection.execute("INSERT INTO optional VALUES (1, 'unchanged')")
     connection.close()
@@ -352,7 +363,7 @@ def test_two_incrementals_restore_exact_chain_and_deletions(tmp_path: Path) -> N
     _assert_restored(first_restore, "2")
     assert (first_restore / "reports" / "new.txt").read_text(encoding="utf-8") == "new"
     assert not (first_restore / "knowledge" / "delete.md").exists()
-    with sqlite3.connect(first_restore / "programs" / "acme" / "runtime" / "optional.sqlite3") as connection:
+    with _connection(first_restore / "programs" / "acme" / "runtime" / "optional.sqlite3") as connection:
         assert connection.execute("SELECT id, value FROM optional").fetchall() == [(1, "unchanged")]
     connection.close()
     with pytest.raises(StateError, match="incremental"):
@@ -428,7 +439,7 @@ def test_incremental_online_backup_includes_committed_wal_and_refuses_future_cha
     base, first = tmp_path / "base", tmp_path / "first"
     create_recovery_checkpoint(base, source_root=source)
     fact_db = source / "vertex-db" / "acme" / "vertex.sqlite3"
-    with sqlite3.connect(fact_db) as connection:
+    with _connection(fact_db) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("INSERT INTO facts VALUES (2)")
         connection.commit()
@@ -439,7 +450,7 @@ def test_incremental_online_backup_includes_committed_wal_and_refuses_future_cha
             )
         assert not first.exists() or not any(first.iterdir())
         create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
-        with sqlite3.connect(first / "vertex-db" / "acme" / "vertex.sqlite3") as copied:
+        with _connection(first / "vertex-db" / "acme" / "vertex.sqlite3") as copied:
             assert copied.execute("SELECT id FROM facts ORDER BY id").fetchall() == [(1,), (2,)]
         assert connection.execute("SELECT id FROM facts ORDER BY id").fetchall() == [(1,), (2,)]
 
@@ -643,7 +654,7 @@ def test_wal_commit_between_copies_retries_or_refuses(
             assert copies == 2
             restored = tmp_path / "restored"
             restore_recovery_checkpoint(restored, checkpoints=(base, target) if incremental else (target,))
-            with sqlite3.connect(restored / "vertex-db" / "acme" / "vertex.sqlite3") as result:
+            with _connection(restored / "vertex-db" / "acme" / "vertex.sqlite3") as result:
                 assert result.execute("SELECT id FROM facts ORDER BY id").fetchall() == [(1,), (2,)]
     finally:
         connection.close()
@@ -791,14 +802,14 @@ def test_initialize_missing_fact_database_in_next_incremental(tmp_path: Path) ->
     db.unlink()
     base, first = tmp_path / "base", tmp_path / "first"
     create_recovery_checkpoint(base, source_root=source)
-    with sqlite3.connect(db) as connection:
+    with _connection(db) as connection:
         connection.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO facts VALUES (5)")
     connection.close()
     create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
     restored = tmp_path / "restored"
     restore_recovery_checkpoint(restored, checkpoints=(base, first))
-    with sqlite3.connect(restored / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+    with _connection(restored / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
         assert connection.execute("SELECT id FROM facts").fetchall() == [(5,)]
 
 
@@ -966,7 +977,7 @@ def test_database_created_between_inventory_scans_retries(tmp_path: Path, monkey
         result = original(*args, **kwargs)
         if scans == 1:
             new = source / "knowledge" / "late.sqlite3"
-            with sqlite3.connect(new) as connection:
+            with _connection(new) as connection:
                 connection.execute("CREATE TABLE late(value TEXT)")
             connection.close()
         return result
@@ -1120,7 +1131,7 @@ def test_canonical_database_initialized_after_copy_retries(tmp_path: Path, monke
         calls += 1
         result = original(*args, **kwargs)
         if calls == 2:
-            with sqlite3.connect(database) as connection:
+            with _connection(database) as connection:
                 connection.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY)")
                 connection.execute("INSERT INTO facts VALUES (9)")
             connection.close()
@@ -1132,7 +1143,7 @@ def test_canonical_database_initialized_after_copy_retries(tmp_path: Path, monke
     assert _backup(target)["declared_scope"]["fact_reality_stores"][0]["source_state"] == "present"
     restored = tmp_path / "restored"
     restore_recovery_checkpoint(restored, checkpoints=(base, target) if incremental else (target,))
-    with sqlite3.connect(restored / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+    with _connection(restored / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
         assert connection.execute("SELECT id FROM facts").fetchall() == [(9,)]
 
 
@@ -1344,3 +1355,108 @@ def test_checkpoint_cli_reports_busy_database(tmp_path: Path, monkeypatch: pytes
     assert not output.out
     assert str(database) in output.err and "locked" in output.err
     assert "Traceback" not in output.err
+
+
+@pytest.mark.parametrize("restore", [False, True])
+@pytest.mark.parametrize("winerror", [5, 32, 33])
+def test_publish_retries_transient_windows_handles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restore: bool, winerror: int) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    original = backup.os.rename
+    sleeps = []
+
+    def rename(src, dst):
+        if dst == target and len(sleeps) < 2:
+            raise PermissionError(winerror, "temporary sharing violation")
+        return original(src, dst)
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(backup.os, "rename", rename)
+    monkeypatch.setattr(backup, "_recovery_publish_sleep", sleep)
+    if restore:
+        restore_recovery_checkpoint(target, checkpoints=(base,))
+    else:
+        create_recovery_checkpoint(target, source_root=source)
+    assert target.exists() and sleeps[:2] == [0.1, 0.2]
+    assert not list(tmp_path.glob(".vertex-*"))
+
+
+@pytest.mark.parametrize("restore", [False, True])
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_publish_timeout_keeps_verified_staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restore: bool, preexisting: bool) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    if preexisting:
+        target.mkdir()
+    now = [0.0]
+    original = backup.os.rename
+
+    def rename(src, dst):
+        if dst == target:
+            error = OSError("temporary sharing violation")
+            error.winerror = 5
+            raise error
+        return original(src, dst)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(backup, "_recovery_publish_clock", lambda: now[0])
+    monkeypatch.setattr(backup, "_recovery_publish_sleep", sleep)
+    monkeypatch.setattr(backup.os, "rename", rename)
+    with pytest.raises(StateError, match="staging") as raised:
+        if restore:
+            restore_recovery_checkpoint(target, checkpoints=(base,))
+        else:
+            create_recovery_checkpoint(target, source_root=source)
+    assert now[0] >= 60
+    assert not target.exists() if not preexisting else target.is_dir() and not any(target.iterdir())
+    stage = next(tmp_path.glob(".vertex-*/checkpoint" if not restore else ".vertex-*/restore"))
+    assert str(stage) in str(raised.value)
+    assert (stage / BACKUP_MANIFEST_NAME).exists() if not restore else (stage / "knowledge" / "shared.yaml").exists()
+
+
+def test_publish_nontransient_error_fails_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    target = tmp_path / "target"
+    original = backup.os.rename
+    attempts = []
+
+    def rename(src, dst):
+        if dst == target:
+            attempts.append(dst)
+            raise OSError(2, "synthetic nontransient failure")
+        return original(src, dst)
+
+    monkeypatch.setattr(backup.os, "rename", rename)
+    with pytest.raises(OSError, match="nontransient"):
+        create_recovery_checkpoint(target, source_root=source)
+    assert attempts == [target]
+    assert not list(tmp_path.glob(".vertex-*"))
+
+
+def test_capture_and_restore_close_sqlite_handles(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, restored = tmp_path / "base", tmp_path / "restored"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        create_recovery_checkpoint(base, source_root=source)
+        restore_recovery_checkpoint(restored, checkpoints=(base,))
+        gc.collect()
+    assert not [warning for warning in caught if issubclass(warning.category, ResourceWarning)]
