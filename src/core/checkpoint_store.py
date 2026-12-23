@@ -180,7 +180,10 @@ def _copy_sqlite(src: Path, dst: Path) -> None:
         try:
             _copy_sqlite_bounded(src, dst)
         except sqlite3.Error as error:
-            raise StateError(f"Checkpoint SQLite backup failed: {src}: {error}") from error
+            if (getattr(error, "sqlite_errorcode", 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                    or "locked" in str(error).lower() or "deadline exceeded" in str(error).lower()):
+                raise StateError(f"Checkpoint SQLite backup failed: {src}: {error}") from error
+            raise
 
 
 def _copy_sqlite_bounded(src: Path, dst: Path) -> None:
