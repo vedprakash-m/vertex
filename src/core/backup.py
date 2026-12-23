@@ -815,8 +815,6 @@ def _read_recovery_checkpoint(root: Path) -> _RecoveryCheckpoint:
                 or not parent["checkpoint_sha256"].startswith("sha256:")
                 or type(parent.get("sequence")) is not int or parent["sequence"] != sequence - 1):
             raise StateError("Recovery checkpoint parent binding is invalid.")
-    if kind == "incremental" and "backup_manifest_sha256" not in recovery:
-        raise StateError("Current recovery checkpoint backup manifest hash is required.")
     if not isinstance(recovery.get("program_watermarks"), list) or not isinstance(recovery.get("databases"), list):
         raise StateError("Recovery checkpoint watermarks or databases are missing.")
     if recovery.get("capture_scope") != "repository_subset" or not isinstance(recovery.get("recovery_invariants"), dict):

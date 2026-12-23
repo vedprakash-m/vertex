@@ -846,3 +846,100 @@ def test_main_synthetic_full_backup_format_restores_unchanged(tmp_path: Path) ->
     restored = tmp_path / "restored"
     backup.restore_repository_backup(base, restored)
     assert (restored / "knowledge" / "shared.yaml").read_bytes() == (source / "knowledge" / "shared.yaml").read_bytes()
+
+
+def test_recovery_guard_errors_and_path_conflicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    for key, value in (("schema_version", "2.0"), ("backup_manifest_sha256", None)):
+        recovery = _manifest(base)
+        if value is None:
+            del recovery[key]
+        else:
+            recovery[key] = value
+        (base / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+        with pytest.raises(StateError):
+            restore_recovery_checkpoint(tmp_path / "bad", checkpoints=(base,))
+    assert backup._stable_recovery_scope(None) is None
+    assert backup._stable_recovery_scope({}) == {}
+    with pytest.raises(StateError, match="collide by case"):
+        backup._validate_recovery_paths(tmp_path, frozenset({"A", "a"}), physical=False)
+    with pytest.raises(StateError, match="conflicts with a file"):
+        backup._validate_recovery_paths(tmp_path, frozenset({"A", "A/b"}), physical=False)
+    (tmp_path / "file").write_text("file", encoding="utf-8")
+    with pytest.raises(StateError, match="ancestor is not a directory"):
+        backup._validate_recovery_paths(tmp_path, frozenset({"file/child"}), physical=True)
+    calls = []
+    backup._writable_remove(lambda path: calls.append(path), str(tmp_path / "file"), None)
+    assert calls == [str(tmp_path / "file")]
+    monkeypatch.setattr(backup, "_RECOVERY_ATTEMPTS", 0)
+    with pytest.raises(StateError, match="attempts exhausted"):
+        create_recovery_checkpoint(tmp_path / "empty", source_root=source)
+
+
+def test_recovery_database_observer_errors_and_source_inventory_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    db = source / "vertex-db" / "acme" / "vertex.sqlite3"
+
+    class InvalidConnection:
+        def execute(self, sql: str) -> InvalidConnection:
+            return self
+
+        def fetchone(self) -> None:
+            return None
+
+    with pytest.raises(StateError, match="generation is unreadable"):
+        backup._DatabaseObservation(db, InvalidConnection()).value()
+    with monkeypatch.context() as patch, pytest.raises(StateError, match="observation failed"):
+        patch.setattr(backup.sqlite3, "connect", lambda *args, **kwargs: (_ for _ in ()).throw(sqlite3.Error("synthetic")))
+        with backup._observe_recovery_databases(source, backup._capture_scope(source), frozenset()):
+            pass
+    original = backup._capture_file_inventory
+    calls = 0
+
+    def changed(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls % 2 == 0:
+            return {}
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(backup, "_capture_file_inventory", changed)
+    with pytest.raises(StateError, match="generation changed"):
+        create_recovery_checkpoint(tmp_path / "target", source_root=source)
+
+
+def test_incremental_missing_hash_and_restore_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first = tmp_path / "base", tmp_path / "first"
+    create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    recovery = _manifest(first)
+    del recovery["backup_manifest_sha256"]
+    (first / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    with pytest.raises(StateError, match="backup manifest hash"):
+        restore_recovery_checkpoint(tmp_path / "refused", checkpoints=(base, first))
+    original = backup._recovery_program_watermarks
+
+    def failure(root: Path, *args):
+        if root.name == "restore":
+            (root / "temporary.txt").write_text("temporary", encoding="utf-8")
+            raise StateError("synthetic cleanup")
+        return original(root, *args)
+
+    monkeypatch.setattr(backup, "_recovery_program_watermarks", failure)
+    with pytest.raises(StateError, match="synthetic cleanup"):
+        restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(base,))
