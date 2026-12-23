@@ -706,14 +706,14 @@ and nested configuration key-order changes retain eligible cache reuse.
 
 ### 3.14 SharePoint editorial-newsletter surface
 
-This surface is configuration-driven and separate from the Outlook email archetypes. The POC page is the visual baseline; later editions reproduce its section order and field purpose while keeping all reader-visible strings in `edition.yaml`, item YAML and issue plan data. The current card layout has no alternate profile switch.
+This surface is configuration-driven and separate from the Outlook email archetypes. The POC page is the visual baseline; later editions reproduce its section order and field purpose while keeping all reader-visible strings in `edition.yaml`, item YAML and issue plan data. The current card layout has no alternate profile switch. The lane is built and mock-tested; no live SharePoint save, publish or send through it has been qualified. Ved stopped the trial before any save and rejected PowerShell approvals, typed prompts and script pasting; a new specification replaces that operator experience.
 
 **Page composition:**
 - The page must already use `Article` layout before the save script runs; the script refuses before checkout or any write and never changes the layout. Copy a previous `Article` page when creating a new one. Verify `Article` after save, at check, at publish and at send.
 - Retain one SharePoint title web part with the configured title, topic, banner URL and banner alt text. The banner's four GUIDs must identify the same image file. The page banner and topic fields remain empty; SharePoint supplies the automatic page description.
 - The current card layout has no scope bar, Foundations row or evidence footer. The optional scope bar remains historical, not part of this layout.
 - Render configured sections in order, each with its declared emphasis and primitive.
-- The current design uses a banner, section text controls built from tables, navigation tiles with in-page links, a featured card, section cards, numbered steps with help and article links, adoption rows, and an About block with a configured closing block. About group field labels and optional links come from configuration. A configured `about_latest` update can be About-only; it appears in that group card without adding a regular section count.
+- The current design uses a banner, section text controls built from tables, navigation tiles with in-page links, a featured card, section cards, numbered steps with help and article links, adoption rows, and an About block with a configured closing block. Issue `plan content` supplies `tiles`, `article_plugs` and `closing`; tile captions bind to the resolved reader-visible text. About group field labels and optional links come from configuration. A configured `about_latest` update can be About-only; it appears in that group card without adding a regular section count.
 - Story, practice and update prose supports source-bound fact placeholders. Evidence labels remain gated data but are not printed; an unknown fact ID blocks rendering. Edition static lines and footer copy support resolved person placeholders.
 - Optional empty sections are omitted completely. A required empty section is a release-blocking MG-6 error.
 

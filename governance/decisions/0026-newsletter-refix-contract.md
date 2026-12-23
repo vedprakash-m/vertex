@@ -1,7 +1,7 @@
 # ADR-0026: Newsletter Refix Command and Reconciliation Contract
 
 **Date:** 2026-12-12
-**Status:** Accepted for architecture; live qualification pending
+**Status:** Accepted for architecture; built and mock-tested, live qualification pending; operator experience to be replaced
 **Workstream:** AI Wins newsletter
 **Author(s):** Vertex engineering
 **Approver(s):** Owner (approval of refix decisions R4, R5, R6, R8, R12-R15)
@@ -47,10 +47,13 @@ this ADR supersedes it below.
 6. **Lifecycle state is derived.** One lifecycle function derives state and the
    next action from records. `status`, doctor, approval and send entry points
    consume that result rather than storing or reinterpreting independent state.
-7. **There is no automatic discard.** A failed or ambiguous save remains open.
-   Reconciliation uses a fresh pin read or the explicit human-only
-   `approve --abandon-save` command. An unchanged version label alone cannot
-   prove that a save had no effect.
+7. **Discard is limited to before a save request is sent.** Only after the
+   script's own checkout, when no save request was sent or rejected and the
+   last pre-save check still matches, it may discard once. After a send or
+   rejection it never discards. Recording a failed download closes the intent;
+   an unrecorded uncertain save remains open for a fresh pin read or the
+   human-only `approve --abandon-save` command. An unchanged version alone does
+   not prove that a save had no effect.
 8. **There is no legacy migration.** Current records use schema version 3.0.
    Pre-v3 files are refused with a clear `LEGACY RECORDS` result and no migration
    code is added.
@@ -81,13 +84,15 @@ rules remain in force.
 ## Consequences
 
 The command surface now has one route for each human decision and one derived
-lifecycle source. This removes automatic reconciliation shortcuts and requires
-an explicit Owner action for uncertain saves.
+lifecycle source. This removes unrestricted discard and requires an explicit Owner action for
+unrecorded uncertain saves.
 
 The architecture does not itself qualify live SharePoint identity, byte equality,
 reader-visible draft behavior, publish, send or intake status effects. D1, D4,
-D5, D6 and Q evidence remain `TODO-VERIFY`. Current integration code and its lane
-coverage must not be represented as live qualification.
+D5, D6 and Q evidence remain `TODO-VERIFY`. Ved stopped the live trial before
+any save and rejected PowerShell approvals, typed prompts and script pasting;
+a new specification replaces that experience. Current integration code and its
+mock lane coverage must not be represented as live qualification.
 
 ## References
 
