@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -89,6 +91,7 @@ def _seed_source(source_root: Path) -> tuple[Path, GatherRunManifest]:
         connection.execute("PRAGMA user_version=7")
         connection.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY)")
         connection.execute("INSERT INTO facts VALUES (1)")
+    connection.close()
     (source_root / "knowledge").mkdir()
     (source_root / "knowledge" / "shared.yaml").write_text("facts: []\n", encoding="utf-8")
     (source_root / "reports").mkdir()
@@ -403,7 +406,7 @@ def test_interrupted_incremental_keeps_previous_chain_and_source(tmp_path: Path,
     original = backup._write_atomic_json
 
     def interrupted(path: Path, payload: dict) -> None:
-        if path == second / RECOVERY_CHECKPOINT_MANIFEST_NAME:
+        if path.name == RECOVERY_CHECKPOINT_MANIFEST_NAME:
             raise StateError("synthetic interrupted incremental")
         original(path, payload)
 
@@ -527,7 +530,7 @@ def test_restore_refuses_overlap_and_failed_final_integrity(tmp_path: Path, monk
     original = backup._hash_file
 
     def corrupt(path: Path) -> str:
-        if path.parent.name == "knowledge" and path.parent.parent.name == "restored":
+        if path.parent.name == "knowledge" and path.parent.parent.name == "restore":
             return "sha256:bad"
         return original(path)
 
@@ -596,3 +599,250 @@ def test_inconsistent_checkpoint_chain_is_refused(tmp_path: Path, fault: str) ->
         (root / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
     with pytest.raises(StateError):
         restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(base, first))
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+@pytest.mark.parametrize("persistent", [False, True])
+def test_wal_commit_between_copies_retries_or_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, incremental: bool, persistent: bool,
+) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    db = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    connection = sqlite3.connect(db)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA wal_autocheckpoint=0")
+    connection.commit()
+    base = tmp_path / "base"
+    if incremental:
+        create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    original = backup._copy_checkpoint_file
+    copies = 0
+
+    def copy(src: Path, dst: Path) -> None:
+        nonlocal copies
+        original(src, dst)
+        if src == source / "programs" / "acme" / "runtime" / "channel_registry.sqlite3":
+            copies += 1
+            if copies == 1 or persistent:
+                connection.execute("INSERT INTO facts VALUES (?)", (copies + 1,))
+                connection.commit()
+
+    monkeypatch.setattr(backup, "_copy_checkpoint_file", copy)
+    try:
+        if persistent:
+            with pytest.raises(StateError, match="generation changed|changed during capture"):
+                create_recovery_checkpoint(target, source_root=source, parent_checkpoints=(base,) if incremental else ())
+            assert not target.exists()
+            assert 2 <= copies <= 3
+        else:
+            create_recovery_checkpoint(target, source_root=source, parent_checkpoints=(base,) if incremental else ())
+            assert copies == 2
+            restored = tmp_path / "restored"
+            restore_recovery_checkpoint(restored, checkpoints=(base, target) if incremental else (target,))
+            with sqlite3.connect(restored / "vertex-db" / "acme" / "vertex.sqlite3") as result:
+                assert result.execute("SELECT id FROM facts ORDER BY id").fetchall() == [(1,), (2,)]
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("field", ["stored_files", "deleted_files", "files"])
+@pytest.mark.parametrize("path", ["knowledge/../escape", "knowledge/Case.yaml", "knowledge/name.", "knowledge/name ", "knowledge/CON", "knowledge/name:stream", "knowledge/ABCDEF~1.YAM", "knowledge/link/escape"])
+def test_chain_paths_refuse_windows_aliases_and_reparse_before_restore(
+    tmp_path: Path, field: str, path: str,
+) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base, first = tmp_path / "base", tmp_path / "first"
+    create_recovery_checkpoint(base, source_root=source)
+    _change(source, "2")
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    root = first
+    payload = _backup(root)
+    if field == "files":
+        payload[field].append({"relative_path": path, "sha256": "sha256:" + "0" * 64, "size_bytes": 0})
+    else:
+        payload[field] = sorted([*payload[field], path])
+    backup_path = root / BACKUP_MANIFEST_NAME
+    backup_path.write_text(json.dumps(payload), encoding="utf-8")
+    recovery = _manifest(root)
+    recovery["backup_manifest_sha256"] = "sha256:" + hashlib.sha256(backup_path.read_bytes()).hexdigest()
+    (root / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    if path == "knowledge/Case.yaml":
+        (root / "knowledge" / "case.yaml").write_text("other", encoding="utf-8")
+    if path == "knowledge/link/escape":
+        (root / "knowledge" / "link").mkdir()
+        if os.name == "nt":
+            # Simulate a reparse point without requiring administrator privileges.
+            import ctypes
+            if ctypes.windll.kernel32.SetFileAttributesW(str(root / "knowledge" / "link"), 0x400) == 0:
+                pytest.skip("cannot plant reparse attribute")
+    target = tmp_path / "restored"
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(target, checkpoints=(base, first))
+    assert not target.exists() or not any(target.iterdir())
+
+
+@pytest.mark.parametrize("schema", ["1.0", "2.0", None])
+def test_chain_refuses_old_or_unknown_backup_schema(tmp_path: Path, schema: str | None) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    payload = _backup(base)
+    if schema is None:
+        payload.pop("schema_version")
+    else:
+        payload["schema_version"] = schema
+    (base / BACKUP_MANIFEST_NAME).write_text(json.dumps(payload), encoding="utf-8")
+    if schema is None:
+        # Unversioned backup is legacy and must not enter a chain either.
+        payload["schema_version"] = "1.0"
+        (base / BACKUP_MANIFEST_NAME).write_text(json.dumps(payload), encoding="utf-8")
+    recovery = _manifest(base)
+    recovery["backup_manifest_sha256"] = "sha256:" + hashlib.sha256((base / BACKUP_MANIFEST_NAME).read_bytes()).hexdigest()
+    (base / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    with pytest.raises(StateError):
+        restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(base,))
+
+
+def test_current_recovery_requires_hash_but_documented_legacy_full_works(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    recovery = _manifest(base)
+    del recovery["backup_manifest_sha256"]
+    (base / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    with pytest.raises(StateError, match="backup manifest hash"):
+        restore_recovery_checkpoint(tmp_path / "refused", checkpoints=(base,))
+    for key in ("kind", "sequence", "parent", "capture_started_at", "change_committed_at", "recovery_point_lag_seconds"):
+        recovery.pop(key, None)
+    assert set(recovery) == {
+        "schema_version", "created_at", "source_root", "backup_manifest", "capture_scope",
+        "excluded_ephemeral_paths", "exclusion_reasons", "program_watermarks", "databases", "recovery_invariants",
+    }
+    (base / RECOVERY_CHECKPOINT_MANIFEST_NAME).write_text(json.dumps(recovery), encoding="utf-8")
+    restored = tmp_path / "legacy"
+    restore_recovery_checkpoint(restored, checkpoints=(base,))
+    assert (restored / "programs" / "acme" / "program.yaml").exists()
+
+
+def test_parent_source_identity_checked_before_destination_creation(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    other = tmp_path / "other"
+    _seed_source(other)
+    with pytest.raises(StateError, match="source.*differ|source identity"):
+        create_recovery_checkpoint(tmp_path / "target", source_root=other, parent_checkpoints=(base,))
+    assert not (tmp_path / "target").exists()
+
+
+@pytest.mark.parametrize("failure", [StateError, KeyboardInterrupt])
+@pytest.mark.parametrize("restore", [False, True])
+def test_publication_stages_sibling_and_handles_interruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: type[BaseException], restore: bool,
+) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    target = tmp_path / "target"
+    original = backup._write_atomic_json
+    if restore:
+        original_copy = backup.shutil.copy2
+
+        def copy(src: Path, dst: Path) -> object:
+            assert not target.exists() and dst.parent.is_relative_to(tmp_path)
+            if src.name == "shared.yaml":
+                raise failure("synthetic interruption")
+            return original_copy(src, dst)
+
+        monkeypatch.setattr(backup.shutil, "copy2", copy)
+        with pytest.raises(failure, match="synthetic interruption"):
+            restore_recovery_checkpoint(target, checkpoints=(base,))
+    else:
+        def write(path: Path, payload: dict) -> None:
+            if path.name == RECOVERY_CHECKPOINT_MANIFEST_NAME:
+                assert not target.exists()
+                assert path.parent.parent.parent == target.parent
+                assert path.parent != target
+                raise failure("synthetic interruption")
+            original(path, payload)
+
+        monkeypatch.setattr(backup, "_write_atomic_json", write)
+        with pytest.raises(failure, match="synthetic interruption"):
+            create_recovery_checkpoint(target, source_root=source)
+    assert not target.exists()
+    assert not list(tmp_path.glob(".vertex-*"))
+
+
+def test_initialize_missing_fact_database_in_next_incremental(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _seed_source(source)
+    db = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    db.unlink()
+    base, first = tmp_path / "base", tmp_path / "first"
+    create_recovery_checkpoint(base, source_root=source)
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE facts(id INTEGER PRIMARY KEY)")
+        connection.execute("INSERT INTO facts VALUES (5)")
+    connection.close()
+    create_recovery_checkpoint(first, source_root=source, parent_checkpoints=(base,))
+    restored = tmp_path / "restored"
+    restore_recovery_checkpoint(restored, checkpoints=(base, first))
+    with sqlite3.connect(restored / "vertex-db" / "acme" / "vertex.sqlite3") as connection:
+        assert connection.execute("SELECT id FROM facts").fetchall() == [(5,)]
+
+
+def test_restore_keeps_staging_writable_until_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    create_recovery_checkpoint(base, source_root=source)
+    readonly = base / "knowledge" / "shared.yaml"
+    readonly.chmod(stat.S_IREAD)
+    original = backup.shutil.copy2
+    copied = []
+
+    def copy(src: Path, dst: Path) -> object:
+        result = original(src, dst)
+        if src == readonly:
+            copied.append(dst)
+        if src.name == "program.yaml" and copied:
+            assert copied[0].stat().st_mode & stat.S_IWRITE
+        return result
+
+    monkeypatch.setattr(backup.shutil, "copy2", copy)
+    try:
+        restored = tmp_path / "restored"
+        restore_recovery_checkpoint(restored, checkpoints=(base,))
+        assert copied
+        assert (restored / "knowledge" / "shared.yaml").stat().st_mode & stat.S_IWRITE == 0
+    finally:
+        readonly.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_main_synthetic_full_backup_format_restores_unchanged(tmp_path: Path) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    base = tmp_path / "base"
+    backup.create_repository_backup(base, source_root=source)
+    manifest = _backup(base)
+    assert manifest["schema_version"] == "1.1"
+    assert set(manifest) == {"schema_version", "created_at", "source_root", "included_roots", "declared_scope", "files"}
+    assert not {"stored_files", "deleted_files"} & set(manifest)
+    restored = tmp_path / "restored"
+    backup.restore_repository_backup(base, restored)
+    assert (restored / "knowledge" / "shared.yaml").read_bytes() == (source / "knowledge" / "shared.yaml").read_bytes()
