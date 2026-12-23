@@ -1469,6 +1469,51 @@ def test_capture_and_restore_close_sqlite_handles(tmp_path: Path) -> None:
     assert not [warning for warning in caught if issubclass(warning.category, ResourceWarning)]
 
 
+def test_recovery_observer_uses_shared_read_only_opener_without_creating_wal_sidecars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    with _connection(database) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+    wal = Path(f"{database}-wal")
+    shm = Path(f"{database}-shm")
+    assert not wal.exists() and not shm.exists()
+    original = backup.open_program_db
+    calls = []
+
+    def opened(path, **kwargs):
+        calls.append((path, kwargs))
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(backup, "open_program_db", opened)
+    with backup._observe_recovery_databases(source, backup._capture_scope(source), frozenset()) as observations:
+        assert not wal.exists() and not shm.exists()
+        assert all(kwargs["read_only"] for _, kwargs in calls)
+        assert not observations.changed()
+        assert any(path == database and kwargs["immutable"] for path, kwargs in calls)
+        assert any(database == observation.path and observation.connection.execute("PRAGMA data_version").fetchone()[0] > 0
+                   for observation in observations.databases)
+    assert not wal.exists() and not shm.exists()
+
+
+def test_recovery_observer_detects_wal_created_after_immutable_open(tmp_path: Path) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    database = source / "vertex-db" / "acme" / "vertex.sqlite3"
+    with _connection(database) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+    with backup._observe_recovery_databases(source, backup._capture_scope(source), frozenset()) as observations:
+        assert not observations.changed()
+        with _connection(database) as writer:
+            writer.execute("INSERT INTO facts VALUES (8)")
+            writer.commit()
+            assert observations.changed()
+
+
 def test_cleanup_failure_does_not_replace_original(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.core import backup
 

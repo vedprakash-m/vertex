@@ -614,6 +614,19 @@ class _DatabaseObservations:
         return any(self.initial[str(database.path)] != database.read() for database in self.databases)
 
 
+def _recovery_observer_immutable(path: Path) -> bool:
+    if Path(f"{path}-wal").exists() or Path(f"{path}-shm").exists():
+        return False
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(20)
+    except OSError as error:
+        raise StateError(f"Recovery checkpoint database observation failed: {path}: {error}") from error
+    # A dormant WAL database opened normally creates -wal/-shm. Immutable
+    # avoids that; new sidecars are still detected by _DatabaseObservation.value.
+    return len(header) == 20 and header[:16] == b"SQLite format 3\x00" and header[18:20] == b"\x02\x02"
+
+
 @contextmanager
 def _observe_recovery_databases(
     source_root: Path, declared_scope: dict[str, Any], excluded: frozenset[str],
@@ -627,10 +640,10 @@ def _observe_recovery_databases(
             if path.suffix.lower() not in SQLITE_BACKUP_SUFFIXES:
                 continue
             try:
-                connection = sqlite3.connect(
-                    f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS,
-                )
-                stack.callback(connection.close)
+                connection = stack.enter_context(open_program_db(
+                    path, read_only=True, immutable=_recovery_observer_immutable(path),
+                    busy_timeout_ms=int(_SQLITE_BUSY_TIMEOUT_SECONDS * 1000),
+                ))
             except sqlite3.Error as error:
                 raise StateError(f"Recovery checkpoint database observation failed: {path}: {error}") from error
             databases.append(_DatabaseObservation(path, connection))
