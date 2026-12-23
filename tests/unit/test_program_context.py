@@ -118,6 +118,25 @@ def test_load_program_context_frozen(tmp_path: Path) -> None:
         ctx.program_id = "mutated"  # type: ignore[misc]
 
 
+def test_kpi_workstream_ids_accept_authored_workstreams_and_reject_unknown(tmp_path: Path) -> None:
+    programs_root = _minimal_program(tmp_path)
+    program = programs_root / "test_prog"
+    _write_yaml(program / "workstreams.yaml", {
+        "schema_version": "1.0",
+        "workstreams": [{"id": "authored", "name": "Authored"}],
+    })
+    _write_yaml(program / "kpis.yaml", {
+        "kpis": [{"id": "kpi-one", "workstream_ids": ["authored", "ws1", "unknown"]}],
+    })
+
+    context = load_program_context("test_prog", programs_root=programs_root, raise_on_error=False)
+
+    violations = [entry for entry in context.invariant_violations if entry.code == "KPI-01"]
+    assert [(entry.entity_id, entry.detail) for entry in violations] == [
+        ("kpi-one", "workstream_ids contains 'unknown' not found in workstreams or registry"),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # §5 Invariant detection
 # ---------------------------------------------------------------------------
