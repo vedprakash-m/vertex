@@ -198,6 +198,8 @@ def iter_text_spans(
     )
     for path, text in edition_values:
         yield _span(TextOrigin.AUTHORED, path, text)
+    for name in ("title", "topic", "banner_alt"):
+        yield _span(TextOrigin.AUTHORED, f"page.title_web_part.{name}", getattr(edition.page.title_web_part, name))
 
     for section in edition.sections:
         yield _span(TextOrigin.AUTHORED, f"sections.{section.id}.title", section.title)

@@ -105,7 +105,7 @@ def stat(issue: Any, value: str, caption: str, *, featured: bool = False) -> str
 
 def marker(issue: Any, group: Any) -> str:
     return p(span(span("■", css=style(color=color(issue, group.id))) + "&nbsp;" +
-                  span(text(getattr(group, "story_label", None) or group.label), css=style(color=color(issue, "text_secondary"))), "fontSizeMedium"))
+                  span(resolved(issue, getattr(group, "story_label", None) or group.label, None), css=style(color=color(issue, "text_secondary"))), "fontSizeMedium"))
 
 
 def resolved(issue: Any, value: str | None, item: Any, *, escaped: bool = True) -> str:
@@ -238,10 +238,10 @@ def featured(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
     title = resolved(issue, item.title, resolved_item)
     eyebrow = resolved(issue, getattr(item, "eyebrow", None), resolved_item)
     if not eyebrow:
-        eyebrow = text(section.title.upper())
+        eyebrow = text(resolved(issue, section.title, None, escaped=False).upper())
     group_value = group(issue, item)
     if group_value and "&nbsp;&nbsp;·&nbsp;&nbsp;" not in eyebrow:
-        eyebrow += "&nbsp;&nbsp;·&nbsp;&nbsp;" + resolved(issue, group_value.label.upper(), None)
+        eyebrow += "&nbsp;&nbsp;·&nbsp;&nbsp;" + text(resolved(issue, group_value.label, None, escaped=False).upper())
     head = p(span("<strong>" + span(eyebrow, css=style(color=card)) + "</strong>", "fontSizeSmall"))
     head += f'<h3>{span(title, css=style(color=card))}</h3>'
     rows = [row(edge(issue, bg=band, rs=9) + cell(head, bg=band, pad="16px 24px 6px", cs=5) + edge(issue)),
@@ -271,7 +271,9 @@ def featured(issue: Any, section: Any, placed: tuple[Any, ...]) -> str:
     links = getattr(item, "footer_links", ())
     if links:
         content += p(body(issue, "&nbsp;&nbsp;·&nbsp;&nbsp;".join(action(issue, resolved_item, value, fragment=True) for value in links)), "margin-bottom:0;")
-    rows.extend((row(cell(content, bg=card, pad="14px 24px 16px", cs=5) + edge(issue)), row(edge(issue, cs=6))))
+    if content:
+        rows.append(row(cell(content, bg=card, pad="14px 24px 16px", cs=5) + edge(issue)))
+    rows.append(row(edge(issue, cs=6)))
     return table(rows, ("1%", "2%", "46%", "2%", "46.85%", "2%", "0.15%"))
 
 
@@ -324,7 +326,7 @@ def tiles(issue: Any) -> str:
                 anchor = anchor_slug(getattr(target.item, "title", target.item.id))
             validate_url("#" + anchor, fragment=True)
             value = p(span(span(f'<strong class="fontSizeXLargePlus" style="font-weight:700;">{text(fact.display)}</strong>', css=style(color=color(issue, "stat", color(issue, "accent")))), "fontSizeXLargePlus") +
-                      "<br>" + f'<a href="{attr("#" + anchor)}" style="{attr(style(color=color(issue, "ink", color(issue, "text_primary")), text_decoration="none"))}">{span(resolved(issue, tile.caption, None) + "&nbsp;›", "fontSizeMedium")}</a>', "margin-bottom:0;")
+                      "<br>" + f'<a href="{attr("#" + anchor)}" style="{attr(style(color=color(issue, "ink", color(issue, "text_primary")), text_decoration="none"))}">{span(resolved(issue, tile.caption, target) + "&nbsp;›", "fontSizeMedium")}</a>', "margin-bottom:0;")
             frames.append((rail, value))
         for frame_index in range(3):
             parts = []

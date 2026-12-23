@@ -927,16 +927,17 @@ def _next_issue_action(
     if (
         _issue_plan(records).get("publication") == "manual"
         and position["page"] == "pinned"
-        and not records.metrics
     ):
-        return LifecycleNext(
-            actor="agent",
-            kind="command",
-            argv=_issue_command(
-                records, config, ("read",), ("--purpose", "metrics"),
-            ),
-            why="Measure the pinned manual-publication baseline issue.",
-        )
+        if position.get("metrics") != "measured":
+            return LifecycleNext(
+                actor="agent",
+                kind="command",
+                argv=_issue_command(
+                    records, config, ("read",), ("--purpose", "metrics"),
+                ),
+                why="Measure the pinned manual-publication baseline issue.",
+            )
+        return None
     if latest_release is not None and content != "replied":
         return LifecycleNext(
             actor="agent",

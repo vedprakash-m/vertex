@@ -75,11 +75,16 @@ def _sha256(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _format_text(value: str, **values: object) -> str:
+    protected = re.sub(r"\{\{(person:[^{}]+)\}\}", r"{{{{\1}}}}", value)
+    return protected.format(**values)
+
+
 def _topic_text(issue: ResolvedIssue) -> str:
     send_date = issue.plan.target_send_date
     months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     full = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-    topic = issue.edition.page.topic.format(
+    topic = _format_text(issue.edition.page.topic,
         issue=issue.plan.issue,
         month=months[send_date.month - 1],
         MONTH=full[send_date.month - 1].upper(),
@@ -99,14 +104,14 @@ def _title_values(issue: ResolvedIssue) -> dict[str, str]:
     if template is None:
         return values
     return {
-        "title": str(getattr(template, "title", "{title}")).format(**values),
-        "topic": str(getattr(template, "topic", "{topic}")).format(**values),
-        "banner_url": str(
+        "title": cards.resolved(issue, _format_text(str(getattr(template, "title", "{title}")), **values), None, escaped=False),
+        "topic": cards.resolved(issue, _format_text(str(getattr(template, "topic", "{topic}")), **values), None, escaped=False),
+        "banner_url": _format_text(str(
             getattr(template, "banner_url", "{banner_url}")
-        ).format(**values),
-        "banner_alt": str(
+        ), **values),
+        "banner_alt": cards.resolved(issue, _format_text(str(
             getattr(template, "banner_alt", "{banner_alt}")
-        ).format(**values),
+        ), **values), None, escaped=False),
     }
 
 

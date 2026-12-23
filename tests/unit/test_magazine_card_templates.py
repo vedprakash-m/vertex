@@ -9,7 +9,7 @@ import pytest
 
 from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.magazine import card_templates as cards
-from src.core.magazine.gates import GateContext, evaluate_mg1, evaluate_mg3
+from src.core.magazine.gates import GateContext, evaluate_email_safe, evaluate_mg1, evaluate_mg3
 from src.core.magazine.models import (
     ActionLink,
     ArticlePlug,
@@ -48,6 +48,75 @@ def test_scaffold_featured_omits_empty_status_cell() -> None:
     html = cards.featured(issue, edition.sections[0], (featured,))
     assert 'padding:16px 24px 0;' not in html
     assert render_issue(issue, (), "1.0.0")
+
+
+def test_featured_omits_empty_how_it_works_try_it_and_footer_row() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    issue = resolve_issue(ROOT, edition, plan)
+    featured = issue.items[0]
+    item = replace(featured.item, how_it_works=None, try_it=None, footer_links=(), kind_fields={key: value for key, value in featured.item.kind_fields.items() if key not in {"how_it_works", "try_it"}})
+    featured = replace(featured, item=item)
+    html = cards.featured(replace(issue, items=(featured, *issue.items[1:])), edition.sections[0], (featured,))
+    assert 'padding:14px 24px 16px;' not in html
+    assert evaluate_email_safe(html).passed
+
+
+@pytest.mark.parametrize("field", [
+    "page.title", "page.topic", "page.banner.alt", "page.title_web_part.topic",
+    "sections.featured.title", "groups.team-a.label", "groups.team-a.story_label",
+    "groups.team-a.members_label", "groups.team-a.link.label",
+    "items.itm-featured.eyebrow", "items.itm-featured.started_as", "items.itm-featured.today",
+    "items.itm-featured.status_line", "items.itm-featured.status.note", "items.itm-featured.how_it_works",
+    "items.itm-featured.try_it", "items.itm-featured.footer_links.0.label",
+    "items.itm-featured.cta.label", "items.itm-featured.contact.label",
+    "items.itm-practice.help.links.0.label", "items.itm-practice.help.text",
+    "items.itm-update.row_label", "plan.tiles.0.caption", "plan.closing.text",
+    "plan.closing.link.label", "plan.article_plugs.0.label", "plan.article_plugs.0.description",
+])
+def test_every_reader_visible_person_field_resolves(field: str) -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "first-pass-time", "A caption"),),
+                   article_plugs=(ArticlePlug("Guide", "https://acme.invalid/guide", "Read Guide.", (ActionLink("Guide", "https://acme.invalid/link"),)),),
+                   closing=ClosingConfig("Next", "Shares", ActionLink("Contact", "https://acme.invalid"), "Forwards"))
+    issue = resolve_issue(ROOT, edition, plan)
+    token = "{{person:person_b}}"
+    def set_path(value, parts):
+        if not parts:
+            return token
+        key, *rest = parts
+        if isinstance(value, tuple):
+            if key.isdigit():
+                index = int(key)
+                return tuple(set_path(child, rest) if pos == index else child for pos, child in enumerate(value))
+            return tuple(set_path(child, rest) if getattr(child, "id", None) == key or getattr(getattr(child, "item", None), "id", None) == key else child for child in value)
+        if isinstance(value, dict):
+            return {child_key: set_path(child, rest) if child_key == key else child for child_key, child in value.items()}
+        if hasattr(value, "item") and hasattr(value.item, key):
+            return replace(value, item=set_path(value.item, parts))
+        if hasattr(value, key):
+            return replace(value, **{key: set_path(getattr(value, key), rest)})
+        raise AssertionError(f"Unknown test field {key}")
+    featured = next(row for row in issue.items if row.item.id == "itm-featured")
+    featured = replace(featured, item=replace(featured.item, status=replace(featured.item.status, note="Note"), contact=ContactLine("Contact", "person:person_a"), footer_links=(ActionLink("Guide", "https://acme.invalid"),)))
+    practice = next(row for row in issue.items if row.item.id == "itm-practice")
+    practice = replace(practice, item=replace(practice.item, help=replace(practice.item.help, links=(ActionLink("Guide", "https://acme.invalid"),))))
+    issue = replace(issue, items=tuple(featured if row.item.id == featured.item.id else practice if row.item.id == practice.item.id else row for row in issue.items))
+    parts = field.split(".")
+    if parts[0] in {"page", "sections", "groups"}:
+        edition = set_path(edition, parts)
+        issue = replace(issue, edition=edition)
+    elif parts[0] == "plan":
+        issue = replace(issue, plan=set_path(issue.plan, parts[1:]))
+    else:
+        issue = set_path(issue, parts)
+    if parts[0] == "items" and parts[1] == "itm-featured" and parts[2] == "eyebrow":
+        issue = replace(issue, edition=replace(issue.edition, groups=tuple(replace(group, label="Team") for group in issue.edition.groups)))
+    rendered = render_issue(issue, (), "1.0.0")
+    output = (rendered.preview_html + rendered.canvas_json.decode()).casefold()
+    assert "{{person:" not in output and "{person:" not in output
+    assert "person b" in output
 
 
 def test_person_tokens_in_closing_practice_contacts_and_article_links() -> None:

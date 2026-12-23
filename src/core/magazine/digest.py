@@ -15,6 +15,7 @@ from .models import (
     ResolvedItem,
     validate_placement_section_id,
 )
+from .primitives import resolve_item_plain_text
 
 
 def _jsonable(value: object) -> object:
@@ -71,7 +72,7 @@ def packet_digest(
     owned_tiles = [tile for tile in tiles if tile.item_id == resolved.item.id]
     if owned_tiles:
         payload["tiles"] = [
-            {"fact_id": tile.fact_id, "caption": tile.caption, "anchor_to": tile.anchor_to}
+            {"fact_id": tile.fact_id, "caption": resolve_item_plain_text(tile.caption, resolved, evidence_labels or {}, show_evidence=False), "anchor_to": tile.anchor_to}
             for tile in owned_tiles
         ]
     return _sha256(payload)

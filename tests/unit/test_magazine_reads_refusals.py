@@ -1241,6 +1241,24 @@ def test_manual_pin_is_publication_for_metrics_only(tmp_path: Path) -> None:
         record_read_summary(replace(metric, read_id="read-vertex"), summary, edition_root=tmp_path)
 
 
+@pytest.mark.parametrize("published", [None, "7.1", "6.0", "0.0"])
+def test_manual_metrics_refuse_pin_without_matching_positive_published_version(tmp_path: Path, published: str | None) -> None:
+    programs = _programs(tmp_path)
+    edition_root = programs / "acme" / "magazine" / "editions" / "acme_wins"
+    issue_root = edition_root / "issues" / "issue_001"
+    issue_root.mkdir(parents=True)
+    (issue_root / "plan.yaml").write_text("schema_version: '1.0'\nedition_id: acme_wins\nissue: 1\npublication: manual\n")
+    plan = replace(_plan(), read_id="read-pin", purpose="pin")
+    payload = _summary(plan)
+    payload.update(version="7.0" if published != "7.1" else "7.1", latest_published_version=published)
+    payload["summary_digest"] = hashlib.sha256(_canonical({key: value for key, value in payload.items() if key != "summary_digest"})).hexdigest()
+    record_read_summary(plan, load_read_summary(plan, payload), edition_root=edition_root)
+    metric = replace(plan, read_id="read-metrics", purpose="metrics")
+    summary = ReadSummary(metric.read_id, "metrics", 1, NOW, "agent", (), {"page": dict(plan.target), "lifetime": {"views": 1, "unique_viewers": 1, "complete": True}}, "")
+    with pytest.raises(ValueError, match="fresh pin"):
+        record_read_summary(metric, summary, edition_root=edition_root)
+
+
 def test_publish_same_second_is_accepted_but_earlier_second_refused(tmp_path: Path) -> None:
     plan = replace(_plan(), purpose="publish")
     payload = _summary(plan)

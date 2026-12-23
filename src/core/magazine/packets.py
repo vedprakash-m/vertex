@@ -841,7 +841,7 @@ def _render_owner_packet(
             lines.append(f"Status note: {_packet_text(resolve_item_plain_text(status.note, resolved, evidence_labels))}")
         for tile in tiles:
             if tile.item_id == resolved.item.id:
-                lines.append(f"Tile caption: {_packet_text(resolve_item_plain_text(tile.caption, resolved, evidence_labels))}")
+                lines.append(f"Tile caption: {_packet_text(resolve_item_plain_text(tile.caption, resolved, evidence_labels, show_evidence=False))}")
         lines.extend(f"Evidence: {fact}" for fact in facts)
         sections.append("\n".join(lines))
         html_sections.append(

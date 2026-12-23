@@ -261,6 +261,21 @@ def _issue_root(program_root: Path) -> Path:
     )
 
 
+@pytest.mark.parametrize("flow", ["save", "release"])
+def test_manual_publication_refuses_save_and_release_approval(tmp_path: Path, flow: str) -> None:
+    program_root = _copy_program(tmp_path)
+    plan = _issue_root(program_root) / "plan.yaml"
+    raw = yaml.safe_load(plan.read_text(encoding="utf-8"))
+    raw["publication"] = "manual"
+    plan.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    function = approval.approve_save if flow == "save" else approval.approve_release
+    with pytest.raises(ValueError, match="manual publication.*metrics only"):
+        function(program_root, program_id="acme", edition_id="acme_wins", issue=1, is_tty=lambda: True, prompt=lambda _: pytest.fail("must refuse before prompting"))
+    from src.commands.magazine_lifecycle import approve_command
+    with pytest.raises(ValueError, match="manual publication.*metrics only"):
+        approve_command("acme", "acme_wins", 1, stage=flow, programs_root=tmp_path / "programs", is_tty=lambda: True, prompt=lambda _: pytest.fail("must refuse before prompting"))
+
+
 def _prepare_save(program_root: Path) -> tuple[tuple[object, ...], object]:
     edition = load_edition(program_root, "acme_wins")
     plan = load_plan(program_root, "acme_wins", 1)

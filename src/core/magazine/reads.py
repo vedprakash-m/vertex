@@ -842,10 +842,17 @@ def _require_verified_publish(
             published_page.get(key) != page.get(key)
             for key in ("site", "list_id", "item_id", "file_name")
         )
-        or (manual and isinstance(latest, Mapping) and latest.get("latest_published_version") is not None
-            and latest.get("version") != latest.get("latest_published_version"))
     ):
         raise ValueError("Metrics require a matching manual publication pin" if manual else "Metrics require a verified publish observation")
+    if manual:
+        published_version = latest.get("latest_published_version")
+        if (
+            not isinstance(published_version, str)
+            or not _is_published_major_version(published_version)
+            or _page_version_tuple(published_version)[0] < 1
+            or latest.get("version") != published_version
+        ):
+            raise ValueError("Metrics require a matching manual publication pin for a published version; take a fresh pin.")
 
 
 def _valid_metric(row: Mapping[str, object]) -> bool:
