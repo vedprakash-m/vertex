@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-23
+
+| Feature | Change |
+|---|---|
+| Newsletter specification closure | Close the newsletter refix, superseded v4 and implemented v7 privately; align public contracts with the as-built command surface, save/discard reconciliation, manual issue send and command-time measurement. The lane is built and tested against mocks, not live-qualified: Ved stopped the trial before any save and rejected PowerShell approvals, typed prompts and script pasting. A new specification replaces that operator experience; no live save, publish or send is claimed. |
+
+Modified files: `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`, `governance/decisions/0026-newsletter-refix-contract.md` and `.github/copilot-instructions.md`. Checks: specification drift, citations, backlog citations, CLI reference, publication/disclosure and documentation contracts.
+
 ## 2026-12-22
 
 | Feature | Change |
