@@ -110,6 +110,17 @@ def test_person_link_labels_match_resolved_text_without_duplicates() -> None:
     assert "Person B guide" in html
 
 
+def test_status_note_escapes_person_and_literal_text_once() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    issue = resolve_issue(ROOT, edition, plan)
+    featured = issue.items[0]
+    featured = replace(featured, item=replace(featured.item, status=replace(featured.item.status, note="{{person:person_b}} & team")), references={**featured.references, "{{person:person_b}}": 'Person "B" & C'})
+    html = cards.status(issue, featured)
+    assert 'Person "B" &amp; C &amp; team' in html
+    assert "&amp;amp;" not in html
+
+
 def test_banner_full_property_set_and_default_settings() -> None:
     canvas = json.loads(_artifacts().canvas_json)
     banner = canvas[0]

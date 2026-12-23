@@ -154,7 +154,7 @@ def status(issue: Any, resolved_item: Any) -> str:
     pair = issue.edition.palette.status_tones.get(tone, issue.edition.palette.status_tones["green"])
     owner = getattr(getattr(item, "status", None), "note", None)
     if owner:
-        owner = resolved(issue, owner, resolved_item)
+        owner = resolved(issue, owner, resolved_item, escaped=False)
     else:
         owner = resolved_item.owner.display_name
         if getattr(item, "team", None):
