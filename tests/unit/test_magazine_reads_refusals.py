@@ -1212,6 +1212,47 @@ def test_recording_refuses_invalid_roots_and_unverified_metrics(
         )
 
 
+def test_manual_pin_is_publication_for_metrics_only(tmp_path: Path) -> None:
+    from src.core.magazine.metrics import resolve_metric_anchor
+    programs = _programs(tmp_path)
+    edition_root = programs / "acme" / "magazine" / "editions" / "acme_wins"
+    issue_root = edition_root / "issues" / "issue_001"
+    issue_root.mkdir(parents=True)
+    (issue_root / "plan.yaml").write_text("schema_version: '1.0'\nedition_id: acme_wins\nissue: 1\npublication: manual\n")
+    plan = _plan()
+    pin = replace(plan, read_id="read-pin", purpose="pin")
+    payload = _summary(pin)
+    payload["version"] = "7.0"
+    payload["summary_digest"] = hashlib.sha256(_canonical({key: value for key, value in payload.items() if key != "summary_digest"})).hexdigest()
+    record_read_summary(pin, load_read_summary(pin, payload), edition_root=edition_root)
+    metric = replace(plan, read_id="read-metrics", purpose="metrics")
+    summary = ReadSummary(metric.read_id, "metrics", 1, NOW, "agent", (), {"page": dict(plan.target), "lifetime": {"views": 1, "unique_viewers": 1, "complete": True}}, "")
+    record_read_summary(metric, summary, edition_root=edition_root)
+    rows = magazine_records.load_issue(programs / "acme", "acme_wins", 1)
+    assert not rows.releases and not rows.approvals
+    assert not any(row.get("kind") == "publish" for row in rows.receipts)
+    assert resolve_metric_anchor(issue_root, plan={"publication": "manual"}, release=None, pin=dict(rows.receipts[0])).isoformat().startswith("2026-12-12T21:00")
+    from src.commands.magazine_reads import _write_metrics_outputs
+    _write_metrics_outputs(programs, "acme", "acme_wins", 1, pin_epoch=1)
+    engagement = json.loads((issue_root / "engagement.json").read_text(encoding="utf-8"))
+    assert engagement["sent"] is False and engagement["publication"] == "manual publish"
+    assert "manual publish" in (edition_root / "engagement.md").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="verified publish"):
+        record_read_summary(replace(metric, read_id="read-vertex"), summary, edition_root=tmp_path)
+
+
+def test_publish_same_second_is_accepted_but_earlier_second_refused(tmp_path: Path) -> None:
+    plan = replace(_plan(), purpose="publish")
+    payload = _summary(plan)
+    payload.update(version="8.0", latest_published_version="8.0")
+    payload["summary_digest"] = hashlib.sha256(_canonical({key: value for key, value in payload.items() if key != "summary_digest"})).hexdigest()
+    summary = load_read_summary(plan, payload)
+    binding = {"render_digest": "a" * 64, "archive_digest": "b" * 64, "page": dict(plan.target), "page_version": "7.1", "approved_at": "2026-12-12T22:01:00.900000Z", "draft_observation_id": "intent-1"}
+    record_read_summary(plan, summary, edition_root=tmp_path, publish_binding=binding)
+    with pytest.raises(ValueError, match="predates"):
+        record_read_summary(replace(plan, read_id="earlier"), summary, edition_root=tmp_path, publish_binding={**binding, "approved_at": "2026-12-12T22:01:01Z"})
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [

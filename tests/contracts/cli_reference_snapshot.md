@@ -6025,7 +6025,7 @@ Create and verify SharePoint newsletter issues.
 | --program TEXT | text | Yes |  | Program id. |
 | --edition TEXT | text | Yes |  | Newsletter edition id. |
 | --issue INTEGER RANGE | integer range | Yes |  |  |
-| --check | boolean | No | False | Evaluate without writing. |
+| --check | boolean | No | False | Evaluate without writing; exit 1 for failed gates except pending MG-2. |
 
 #### `vertex magazine record`
 

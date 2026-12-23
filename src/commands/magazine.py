@@ -522,7 +522,7 @@ def render_command(
     program: str = typer.Option(..., "--program", help="Program id."),
     edition: str = typer.Option(..., "--edition", help="Newsletter edition id."),
     issue: int = typer.Option(..., "--issue", min=1),
-    check: bool = typer.Option(False, "--check", help="Evaluate without writing."),
+    check: bool = typer.Option(False, "--check", help="Evaluate without writing; exit 1 for failed gates except pending MG-2."),
 ) -> None:
     magazine_authoring.render_command(program, edition, issue, check)
 

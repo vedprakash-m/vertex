@@ -204,7 +204,7 @@ def evaluate(
         elif failed_draft:
             release = "draft_failed"
     if plan.get("publication") == "manual":
-        release = "measured" if page == "pinned" and current_metrics else "none"
+        release = "none"
 
     blockers: list[str] = []
     if state.refusal is not None and state.release is not None and state.refusal != "release was withdrawn" and not (
@@ -277,6 +277,8 @@ def evaluate(
         "side": "withdrawn" if withdrawn else "active",
         "pin_epoch": epoch,
     }
+    if plan.get("publication") == "manual":
+        position["metrics"] = "measured" if page == "pinned" and current_metrics else "none"
     next_action = _next_issue_action(
         records=records,
         config=config,

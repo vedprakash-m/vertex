@@ -102,6 +102,8 @@ def _authored_item_spans(resolved: ResolvedItem) -> Iterator[TextSpan]:
         values.extend((f"steps.{index}", step) for index, step in enumerate(item.steps))
         if item.help is not None:
             values.append(("help.text", item.help.text))
+            for index, link in enumerate(item.help.links):
+                values.append((f"help.links.{index}.label", link.label))
         if item.cta is not None:
             values.append(("cta.label", item.cta.label))
     elif isinstance(item, UpdateItem):
@@ -130,19 +132,21 @@ def _person_reference_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
                     f"groups.{group.id}.people.{group_index}.{person_index}",
                     person.display_name,
                 )
-    authored_values = (
-        issue.edition.about_closing,
-        *issue.edition.intro,
-        *issue.edition.footer,
-    )
-    for value in authored_values:
-        for ref in _PERSON_TOKEN.findall(value):
+    for span in _reader_authored_spans(issue):
+        for ref in _PERSON_TOKEN.findall(span.text):
+            if ref not in issue.registry_slice:
+                continue
             yield _span(
                 TextOrigin.REFERENCE,
                 f"placeholders.{ref}",
                 issue.registry_slice[ref].display_name,
             )
 
+
+def _reader_authored_spans(issue: ResolvedIssue) -> Iterator[TextSpan]:
+    for span in iter_text_spans(issue, include_references=False):
+        if span.origin == TextOrigin.AUTHORED:
+            yield span
 
 def _resolved_issue_from_parts(
     edition: EditionConfig,
@@ -172,6 +176,8 @@ def iter_text_spans(
     edition_or_issue: EditionConfig | ResolvedIssue,
     plan: IssuePlan | None = None,
     items: tuple[ResolvedItem, ...] | None = None,
+    *,
+    include_references: bool = True,
 ) -> Iterator[TextSpan]:
     """Yield every reader-visible string with its source origin."""
     if isinstance(edition_or_issue, ResolvedIssue):
@@ -282,4 +288,5 @@ def iter_text_spans(
 
     for group_id, count in group_counts.items():
         yield _span(TextOrigin.GENERATED, f"scope.{group_id}.count", str(count))
-    yield from _person_reference_spans(issue)
+    if include_references:
+        yield from _person_reference_spans(issue)

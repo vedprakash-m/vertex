@@ -1,13 +1,22 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from src.core.config_loader import EditorialRules, VerbositySettings
 from src.core.magazine import card_templates as cards
-from src.core.magazine.models import ActionLink, ArticlePlug, ClosingConfig, TileConfig
+from src.core.magazine.gates import GateContext, evaluate_mg1, evaluate_mg3
+from src.core.magazine.models import (
+    ActionLink,
+    ArticlePlug,
+    ClosingConfig,
+    ContactLine,
+    TileConfig,
+)
 from src.core.magazine.renderer import render_issue, validate_plan_content
 from src.core.magazine.store import load_edition, load_plan, resolve_issue
 
@@ -27,6 +36,78 @@ def test_optional_closing_and_titleless_update_are_safe() -> None:
     assert getattr(plan, "closing", None) is None
     assert any(not hasattr(row.item, "title") for row in issue.items)
     validate_plan_content(issue)
+
+
+def test_scaffold_featured_omits_empty_status_cell() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    issue = resolve_issue(ROOT, edition, plan)
+    featured = issue.items[0]
+    featured = replace(featured, item=replace(featured.item, status=None, status_line=None, cta=None))
+    issue = replace(issue, items=(featured, *issue.items[1:]))
+    html = cards.featured(issue, edition.sections[0], (featured,))
+    assert 'padding:16px 24px 0;' not in html
+    assert render_issue(issue, (), "1.0.0")
+
+
+def test_person_tokens_in_closing_practice_contacts_and_article_links() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    plan = replace(plan, article_plugs=(ArticlePlug("{{person:person_b}} guide", "https://acme.invalid", "{{person:person_b}} explains.",
+                   (ActionLink("{{person:person_a}} link", "https://acme.invalid/link"),)),),
+                   closing=ClosingConfig("Next", "{{person:person_a}} shares", ActionLink("{{person:person_b}} contact", "https://acme.invalid"), "{{person:person_a}} forwards"))
+    issue = resolve_issue(ROOT, edition, plan)
+    items = []
+    for item in issue.items:
+        if item.item.id == "itm-featured":
+            value = replace(item.item, contact=ContactLine("{{person:person_b}}", "person:person_a"))
+        elif item.item.id == "itm-practice":
+            value = replace(item.item, steps=("{{person:person_b}} starts",), help=replace(item.item.help, text="{{person:person_a}} helps", links=(ActionLink("{{person:person_b}} link", "https://acme.invalid/help"),)))
+        else:
+            value = item.item
+        refs = dict(item.references)
+        refs.update({"{{person:person_a}}": "Person A", "{{person:person_b}}": "Person B"})
+        items.append(replace(item, item=value, references=refs))
+    issue = replace(issue, items=tuple(items))
+    rules = EditorialRules("1.0", 14, 30, (), (), VerbositySettings(None, None, None, None, None))
+    context = GateContext(issue, (), (), rules, "render")
+    assert evaluate_mg1(context).passed
+    assert evaluate_mg3(context).passed
+    html = render_issue(issue, (), "1.0.0").preview_html
+    assert "{{person:" not in html
+    assert "Person B contact" in html and "Person A helps" in html and "Person B starts" in html
+
+
+def test_plan_only_person_is_registered_and_unknown_ref_fails(tmp_path: Path) -> None:
+    root = tmp_path / "acme"
+    shutil.copytree(ROOT, root)
+    directory = root / "people_directory.yaml"
+    import yaml
+    raw = yaml.safe_load(directory.read_text(encoding="utf-8"))
+    raw["people"].append({"entity_id": "person_c", "display_name": "Person C", "aliases": ["person_c"]})
+    directory.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    edition = load_edition(root, "acme_wins")
+    plan = load_plan(root, "acme_wins", 1)
+    plan = replace(plan, closing=ClosingConfig("Next", "{{person:person_c}} shares", ActionLink("Contact", "https://acme.invalid"), "{{person:person_c}} forwards"))
+    issue = resolve_issue(root, edition, plan)
+    assert issue.registry_slice["person:person_c"].display_name == "Person C"
+    assert "Person C shares" in cards.closing(issue) and "Person C forwards" in cards.closing(issue)
+    with pytest.raises(ValueError, match="Unresolved person reference.*person:missing"):
+        resolve_issue(root, edition, replace(plan, closing=replace(plan.closing, text="{{person:missing}}")))
+
+
+def test_person_link_labels_match_resolved_text_without_duplicates() -> None:
+    edition = load_edition(ROOT, "acme_wins")
+    plan = load_plan(ROOT, "acme_wins", 1)
+    issue = resolve_issue(ROOT, edition, plan)
+    action = ActionLink("{{person:person_b}} guide", "https://acme.invalid/guide")
+    assert cards.inline_links(issue, "Read Person B guide today.", (action,)).count("<a ") == 1
+    assert "{{person:" not in cards.inline_links(issue, "Read Person B guide today.", (action,))
+    update = next(item for item in issue.items if item.item.id == "itm-update")
+    update = replace(update, item=replace(update.item, summary="Read {{person:person_b}} guide today.", cta=action), references={**update.references, "{{person:person_b}}": "Person B"})
+    html = cards.rows(replace(issue, edition=replace(edition, static_lines=()), items=(update,)), edition.sections[3], (update,))
+    assert html.count("<a ") == 1
+    assert "Person B guide" in html
 
 
 def test_banner_full_property_set_and_default_settings() -> None:

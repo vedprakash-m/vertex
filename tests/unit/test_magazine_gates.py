@@ -174,6 +174,22 @@ def test_c6_padding_priority_property_case_and_banner_topic() -> None:
     assert not gates.evaluate_email_safe([{"webPartData": {"properties": {"topicHeader": "bad \u2014 mark"}}}]).passed
 
 
+def test_c6_identifies_statistics_by_role_not_numeric_text() -> None:
+    assert "stat-size" in " ".join(gates.evaluate_email_safe('<strong data-stat="true" class="fontSizeLarge">42%</strong>').diagnostics)
+    assert "stat-size" in " ".join(gates.evaluate_email_safe('<span data-stat="true"><strong class="fontSizeLarge">42%</strong></span>').diagnostics)
+    assert "stat-size" in " ".join(gates.evaluate_email_safe('<span class="fontSizeXxLargePlus"><strong class="fontSizeLarge">42%</strong></span>').diagnostics)
+    assert gates.evaluate_email_safe('<strong class="fontSizeLarge">42</strong>').passed
+    assert gates.evaluate_email_safe('<strong data-stat="true" class="fontSizeXLargePlus">42%</strong>').passed
+
+
+def test_mg4_names_exact_field_number_and_supported_token() -> None:
+    context = _fixture_context()
+    item = context.issue.items[0]
+    issue = replace(context.issue, items=(replace(item, item=replace(item.item, title="Synthetic intake 1")), *context.issue.items[1:]))
+    result = evaluate_mg4(replace(context, issue=issue))
+    assert any("items.itm-featured.title" in text and "'1'" in text and "{{fact:<id>}}" in text for text in result.diagnostics)
+
+
 def test_gates_validate_item_link_contexts_and_stat_pair(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gates, "_authored_spans", lambda context: ())
     monkeypatch.setattr(gates, "iter_text_spans", lambda *args: ())

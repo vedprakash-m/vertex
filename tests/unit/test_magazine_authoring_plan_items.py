@@ -274,6 +274,23 @@ def test_render_writes_preview_only_even_with_pending_owner_gate(
     }
 
 
+def test_render_check_failed_gate_exits_nonzero_but_pending_owner_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import typer
+    program_root = _program(tmp_path, monkeypatch)
+    path = program_root / "magazine/items/itm-featured.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["status_line"] = "Live with 99 users"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(typer.Exit) as error:
+        authoring.render_command("acme", "acme_wins", 1, check=True)
+    assert error.value.exit_code == 1
+    raw.pop("status_line")
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    authoring.render_command("acme", "acme_wins", 1, check=True)
+
+
 def test_lint_fact_proposals_are_stable_and_preserve_source_fidelity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

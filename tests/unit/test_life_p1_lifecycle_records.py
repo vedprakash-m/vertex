@@ -2076,7 +2076,8 @@ def test_manual_issue_moves_directly_from_pin_to_measured() -> None:
 
     result = evaluate(records, (), _config(), NOW)
 
-    assert result.position["release"] == "measured"
+    assert result.position["release"] == "none"
+    assert result.position["metrics"] == "measured"
 
 
 def test_manual_issue_pinned_without_metrics_nexts_to_metrics_read() -> None:

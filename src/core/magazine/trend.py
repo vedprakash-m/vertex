@@ -8,11 +8,11 @@ from pathlib import Path
 def render_engagement_trend(
     rows: tuple[Mapping[str, object], ...],
 ) -> str:
-    """Render one sent or withdrawn issue per row with same-window deltas."""
+    """Render sent, manual-publication or withdrawn issues with same-window deltas."""
     by_issue = {
         issue: row
         for row in rows
-        if row.get("sent")
+        if row.get("sent") or row.get("publication") == "manual publish"
         for issue in (_int_issue(row),)
     }
     ordered = tuple(by_issue[issue] for issue in sorted(by_issue))

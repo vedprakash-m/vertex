@@ -30,11 +30,19 @@ TYPE_CLASSES = frozenset({
     "fontSizeXLarge", "fontSizeXLargePlus", "fontSizeXxLarge", "fontSizeXxLargePlus",
     "fontSizeSuper",
 })
+STAT_TYPE_CLASSES = frozenset({"fontSizeXLargePlus", "fontSizeXxLargePlus", "fontSizeSuper"})
 
 
 def validate_type_class(value: str) -> str:
     if value not in TYPE_CLASSES:
         raise ValueError(f"Unknown SharePoint type class: {value!r}.")
+    return value
+
+
+def validate_stat_type_class(value: str) -> str:
+    validate_type_class(value)
+    if value not in STAT_TYPE_CLASSES:
+        raise ValueError(f"Newsletter statistic requires a large type class: {value!r}.")
     return value
 
 

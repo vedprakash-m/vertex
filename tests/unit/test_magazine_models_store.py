@@ -124,6 +124,20 @@ def test_stat_pair_rejects_unknown_duplicate_and_wrong_count(program_root: Path)
         item_from_payload(payload)
 
 
+def test_stat_type_role_rejects_known_small_class(program_root: Path) -> None:
+    from src.core.magazine.store import _typography
+    with pytest.raises(ValueError, match="large type class"):
+        _typography({"featured_stat": "fontSizeLarge"})
+    with pytest.raises(ValueError, match="large type class"):
+        _typography({"grid_stat": "fontSizeLarge"})
+    path = program_root / "magazine" / "items" / "itm-featured.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["stat_size"] = "fontSizeLarge"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="large type class"):
+        load_item(program_root, "itm-featured")
+
+
 def test_loads_synthetic_edition_and_all_item_kinds(program_root: Path) -> None:
     edition = load_edition(program_root, "acme_wins")
     assert edition.program_id == "acme"

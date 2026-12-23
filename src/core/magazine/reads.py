@@ -657,6 +657,10 @@ def _page_read_record(
         "result": "match",
         "reasons": [],
     }
+    if summary.purpose == "pin":
+        for key in ("published_at", "latest_published_version", "latest_published_version_at"):
+            if summary.fields.get(key) is not None:
+                record[key] = summary.fields[key]
     if summary.fields.get("checked_out") is not False:
         record["result"] = "mismatch"
         record["reasons"] = ["page is checked out"]
@@ -811,16 +815,18 @@ def _require_verified_publish(
     receipts: Path | tuple[Mapping[str, object], ...],
     plan: ReadPlan,
     summary: ReadSummary,
+    *,
+    manual: bool = False,
 ) -> None:
     if isinstance(receipts, Path):
         receipts = load_issue_records(receipts, issue=1, kind="receipt")
     if not receipts:
-        raise ValueError("Metrics require a verified publish observation")
+        raise ValueError("Metrics require a matching manual publication pin" if manual else "Metrics require a verified publish observation")
     latest = None
     for row in receipts:
         if (
             isinstance(row, Mapping)
-            and row.get("kind") == "publish"
+            and row.get("kind") == ("pin" if manual else "publish")
             and row.get("record_type") == "observation"
         ):
             latest = row
@@ -836,8 +842,10 @@ def _require_verified_publish(
             published_page.get(key) != page.get(key)
             for key in ("site", "list_id", "item_id", "file_name")
         )
+        or (manual and isinstance(latest, Mapping) and latest.get("latest_published_version") is not None
+            and latest.get("version") != latest.get("latest_published_version"))
     ):
-        raise ValueError("Metrics require a verified publish observation")
+        raise ValueError("Metrics require a matching manual publication pin" if manual else "Metrics require a verified publish observation")
 
 
 def _valid_metric(row: Mapping[str, object]) -> bool:
@@ -1253,7 +1261,7 @@ def record_read_summary(
             publish_binding.get("approved_at"),
             "approved_at",
         )
-        if summary.observed_at < approved_at:
+        if summary.observed_at.replace(microsecond=0) < approved_at.replace(microsecond=0):
             raise ValueError("Publish read predates the release approval")
         now_payload.update(
             render_digest=render_digest,
@@ -1266,7 +1274,9 @@ def record_read_summary(
             raise ValueError("Publish read pin epoch differs from the release")
     if summary.purpose == "metrics":
         receipts = _load_issue_receipts(edition_root, plan, issue)
-        _require_verified_publish(receipts, plan, summary)
+        plan_path = issue_root / "plan.yaml"
+        publication = load_yaml_mapping(plan_path).get("publication") if plan_path.exists() else None
+        _require_verified_publish(receipts, plan, summary, manual=publication == "manual")
         records_path = issue_root / "metrics.jsonl"
         records = _metric_records(summary)
     else:
