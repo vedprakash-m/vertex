@@ -720,9 +720,9 @@ def _create_recovery_archive(
                 _publish_recovery_stage(staged_sidecar, sidecar)
             except BaseException as original:
                 cleanup_error = None
-                for published in (sidecar, destination):
+                for staged, published in ((staged_sidecar, sidecar), (archive, destination)):
                     try:
-                        if published.is_file():
+                        if not staged.exists() and published.is_file():
                             published.unlink()
                     except OSError as error:
                         cleanup_error = error

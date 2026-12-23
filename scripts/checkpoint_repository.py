@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parent", action="append", type=Path, default=[], help="Ordered parent checkpoint; repeat full first.")
     parser.add_argument("--checkpoint", action="append", type=Path, default=[], help="Ordered restore checkpoint; repeat full first.")
     parser.add_argument("--restore", action="store_true", help="Restore the explicit checkpoint chain to an empty --to root.")
-    parser.add_argument("--archive", action="store_true", help="Publish one verified ZIP64 .zip file and its .sha256 sidecar.")
+    parser.add_argument("--archive", action="store_true", help="Publish one verified ZIP64 .zip and .sha256 sidecar; use a local non-synced destination, then copy the finished pair to a synced folder.")
     parser.add_argument("--change-committed-at", help="Known committed change time, as an ISO timestamp with timezone.")
     args = parser.parse_args(argv)
     try:
