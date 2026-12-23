@@ -406,7 +406,7 @@ def test_build_workstream_vitality_context_reads_sqlite_backed_signals_and_traje
             assigned_to="owner@example.com",
             target_date=AS_OF.date(),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
 
@@ -503,7 +503,7 @@ def test_build_workstream_vitality_context_reads_sqlite_backed_signals_and_traje
                 state="Active",
                 assigned_to="owner@example.com",
                 assigned_to_email="owner@example.com",
-                area_path="One\\Adventure\\Acme\\Deployment",
+                area_path="Example\\Contoso\\Acme\\Deployment",
                 iteration_path="Sprint 1",
                 target_date=AS_OF.date(),
                 risk_level=RiskLevel.HIGH,
@@ -757,7 +757,7 @@ def test_escalate_cli_dry_run_supports_sqlite_backed_milestone_rule_fields(monke
             assigned_to="Example Owner",
             target_date=(AS_OF + timedelta(days=10)).date(),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
     _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
@@ -841,7 +841,7 @@ def test_escalate_cli_writes_sqlite_backed_signal_for_milestone_rule_fields(monk
             assigned_to="Example Owner",
             target_date=(AS_OF + timedelta(days=10)).date(),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
     _set_workstream_accountable(programs_root, workstream_id="acme", accountable="priya")
@@ -1132,7 +1132,7 @@ def _stage_escalate_workspace(repo_root: Path, tmp_path: Path) -> tuple[Path, Pa
     workstreams = yaml.safe_load(workstreams_path.read_text(encoding="utf-8"))
     for workstream in workstreams["workstreams"]:
         if workstream["id"] == "acme":
-            workstream["area_paths"] = [r"One\Adventure\Acme"]
+            workstream["area_paths"] = [r"Example\Contoso\Acme"]
     workstreams_path.write_text(yaml.safe_dump(workstreams), encoding="utf-8")
     return reports_root, tmp_path / "programs", tmp_path / "publications"
 
@@ -1280,7 +1280,7 @@ def _seed_milestone_trajectory(programs_root: Path) -> None:
                 assigned_to="Example Owner",
                 target_date=(AS_OF + timedelta(days=10)).date(),
                 risk_level=RiskLevel.HIGH,
-                area_path="One\\Adventure\\Acme\\Deployment",
+                area_path="Example\\Contoso\\Acme\\Deployment",
             ),
         ),
         programs_root=programs_root,
@@ -1530,7 +1530,7 @@ def _sample_chronic_high_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Active",
             assigned_to="owner@example.com",
             assigned_to_email="owner@example.com",
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="Sprint 1",
             target_date=AS_OF.date(),
             risk_level=RiskLevel.HIGH,
@@ -1552,7 +1552,7 @@ def _sample_stale_high_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Active",
             assigned_to="owner@example.com",
             assigned_to_email="owner@example.com",
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="Sprint 1",
             target_date=AS_OF.date(),
             risk_level=RiskLevel.HIGH,

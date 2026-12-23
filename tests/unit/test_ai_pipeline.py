@@ -44,7 +44,7 @@ def _item(work_item_id: int, title: str) -> WorkItem:
         state="Active",
         assigned_to="Operator",
         assigned_to_email="operator@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="FY26\\Sprint 20",
         target_date=date(2026, 6, 1),
         risk_level=RiskLevel.MEDIUM,

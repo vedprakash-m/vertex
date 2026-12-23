@@ -166,7 +166,7 @@ def test_gather_command_is_idempotent_for_repeated_ado_runs(monkeypatch, tmp_pat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -177,7 +177,7 @@ def test_gather_command_is_idempotent_for_repeated_ado_runs(monkeypatch, tmp_pat
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
@@ -210,7 +210,7 @@ def test_gather_command_is_idempotent_for_repeated_ado_runs(monkeypatch, tmp_pat
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -725,7 +725,7 @@ def test_gather_command_can_refresh_dependency_scout(monkeypatch, tmp_path: Path
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -736,7 +736,7 @@ def test_gather_command_can_refresh_dependency_scout(monkeypatch, tmp_path: Path
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
@@ -757,7 +757,7 @@ def test_gather_command_can_refresh_dependency_scout(monkeypatch, tmp_path: Path
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -795,7 +795,7 @@ def test_gather_command_uses_sqlite_stores_when_program_configured(monkeypatch, 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -807,7 +807,7 @@ def test_gather_command_uses_sqlite_stores_when_program_configured(monkeypatch, 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
@@ -840,7 +840,7 @@ def test_gather_command_uses_sqlite_stores_when_program_configured(monkeypatch, 
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -897,7 +897,7 @@ def test_gather_program_auto_archives_stale_weekly_journal_files(monkeypatch, tm
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -908,7 +908,7 @@ def test_gather_program_auto_archives_stale_weekly_journal_files(monkeypatch, tm
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -988,7 +988,7 @@ def test_gather_program_auto_archives_using_retention_policy_when_authored(monke
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -999,7 +999,7 @@ def test_gather_program_auto_archives_using_retention_policy_when_authored(monke
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -1101,7 +1101,7 @@ def test_gather_program_dedupes_extracted_actions_across_repeated_runs(monkeypat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -1112,7 +1112,7 @@ def test_gather_program_dedupes_extracted_actions_across_repeated_runs(monkeypat
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -1131,7 +1131,7 @@ def test_gather_program_dedupes_extracted_actions_across_repeated_runs(monkeypat
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -1518,7 +1518,7 @@ def test_gather_program_writes_freshness_signals_for_all_active_items(monkeypatc
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -1529,7 +1529,7 @@ def test_gather_program_writes_freshness_signals_for_all_active_items(monkeypatc
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -1540,7 +1540,7 @@ def test_gather_program_writes_freshness_signals_for_all_active_items(monkeypatc
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -1566,7 +1566,7 @@ def test_gather_program_writes_freshness_signals_for_all_active_items(monkeypatc
         state="Active",
         assigned_to=None,
         assigned_to_email=None,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=None,
         risk_level=RiskLevel.MEDIUM,
@@ -1827,7 +1827,7 @@ def test_gather_program_emits_ado_comment_signals(monkeypatch, tmp_path: Path) -
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -1835,7 +1835,7 @@ def test_gather_program_emits_ado_comment_signals(monkeypatch, tmp_path: Path) -
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),
     )
     item = WorkItem(
         id=1234,
@@ -1844,7 +1844,7 @@ def test_gather_program_emits_ado_comment_signals(monkeypatch, tmp_path: Path) -
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -1897,7 +1897,7 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids(monke
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -1908,7 +1908,7 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids(monke
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 dependency_ado_queries=(
                     DependencyADOQuery(
@@ -1960,7 +1960,7 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids(monke
                         "System.WorkItemType": "Feature",
                         "System.Title": "ExampleNetwork owner action",
                         "System.State": "Active",
-                        "System.AreaPath": "One\\Adventure\\Acme",
+                        "System.AreaPath": "Example\\Contoso\\Acme",
                         "System.IterationPath": "One\\FY26\\Q4",
                         "System.AssignedTo": {"displayName": "Owner", "uniqueName": "owner@example.com"},
                         "Microsoft.VSTS.Scheduling.TargetDate": "2026-05-01",
@@ -2003,7 +2003,7 @@ def test_gather_program_emits_dependency_signals(monkeypatch, tmp_path: Path) ->
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -2011,7 +2011,7 @@ def test_gather_program_emits_dependency_signals(monkeypatch, tmp_path: Path) ->
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),
     )
     dependency_item = WorkItem(
         id=4321,
@@ -2082,7 +2082,7 @@ def test_gather_program_records_frozen_dependency_query_state_history(monkeypatc
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -2090,7 +2090,7 @@ def test_gather_program_records_frozen_dependency_query_state_history(monkeypatc
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),
     )
     dependency_item = WorkItem(
         id=4321,
@@ -4719,7 +4719,7 @@ def test_gather_program_appends_workiq_signals_without_auto_review(monkeypatch, 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -4738,7 +4738,7 @@ def test_gather_program_appends_workiq_signals_without_auto_review(monkeypatch, 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
@@ -4856,7 +4856,7 @@ def test_gather_program_threads_configured_workiq_total_budget_seconds(monkeypat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -4870,7 +4870,7 @@ def test_gather_program_threads_configured_workiq_total_budget_seconds(monkeypat
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",), dri_email="maintainer@example.com"),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",), dri_email="maintainer@example.com"),
     )
 
     captured_kwargs: dict = {}
@@ -4909,7 +4909,7 @@ def test_gather_program_workiq_total_budget_defaults_to_600_when_program_has_no_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -4922,7 +4922,7 @@ def test_gather_program_workiq_total_budget_defaults_to_600_when_program_has_no_
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",), dri_email="maintainer@example.com"),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",), dri_email="maintainer@example.com"),
     )
 
     captured_kwargs: dict = {}
@@ -4958,7 +4958,7 @@ def test_gather_program_discovers_registry_threads_and_marks_observed_thread_as_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -4976,7 +4976,7 @@ def test_gather_program_discovers_registry_threads_and_marks_observed_thread_as_
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork", "ramp review"),
             ),
@@ -5089,7 +5089,7 @@ def test_run_m365_discovery_pass_rediscovers_recently_rejected_registry_thread(t
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -5176,7 +5176,7 @@ def test_run_m365_discovery_pass_rediscovers_pm_rejected_registry_thread(tmp_pat
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -5263,7 +5263,7 @@ def test_run_m365_discovery_pass_rebinds_recreated_teams_chat_drift(tmp_path: Pa
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -5336,7 +5336,7 @@ def test_run_m365_discovery_pass_discovers_meeting_series_from_calendar(tmp_path
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -5415,7 +5415,7 @@ def test_gather_program_routes_discovered_thread_from_recent_confirmed_m365_corp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -5441,7 +5441,7 @@ def test_gather_program_routes_discovered_thread_from_recent_confirmed_m365_corp
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("example_network",),
             ),
@@ -5575,7 +5575,7 @@ def test_gather_program_uses_injected_m365_topic_router_for_discovery(monkeypatc
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -5601,7 +5601,7 @@ def test_gather_program_uses_injected_m365_topic_router_for_discovery(monkeypatc
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("example_network",),
             ),
@@ -5756,8 +5756,8 @@ def test_extract_work_item_refs_supports_common_ado_aliases() -> None:
 
 def test_signals_from_workiq_payload_splits_multi_ref_record_into_atomic_signals() -> None:
     workstreams = (
-        Workstream(id="acme", name="Store rollout", area_paths=("One\\Adventure\\Acme",)),
-        Workstream(id="contoso", name="Device delivery", area_paths=("One\\Adventure\\Contoso",)),
+        Workstream(id="acme", name="Store rollout", area_paths=("Example\\Contoso\\Acme",)),
+        Workstream(id="contoso", name="Device delivery", area_paths=("Example\\Contoso\\Contoso",)),
     )
     items_by_id = {
         12345: WorkItem(
@@ -5767,7 +5767,7 @@ def test_signals_from_workiq_payload_splits_multi_ref_record_into_atomic_signals
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -5784,7 +5784,7 @@ def test_signals_from_workiq_payload_splits_multi_ref_record_into_atomic_signals
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -5859,7 +5859,7 @@ def test_signals_from_workiq_payload_routes_fragmented_record_once_and_uses_sing
             )
 
     workstreams = (
-        Workstream(id="contoso", name="Device delivery", area_paths=("One\\Adventure\\Contoso",)),
+        Workstream(id="contoso", name="Device delivery", area_paths=("Example\\Contoso\\Contoso",)),
     )
 
     anchored_signals = gather._signals_from_workiq_payload(
@@ -5886,7 +5886,7 @@ def test_signals_from_workiq_payload_routes_fragmented_record_once_and_uses_sing
                 state="Active",
                 assigned_to=None,
                 assigned_to_email=None,
-                area_path="One\\Adventure\\Contoso",
+                area_path="Example\\Contoso\\Contoso",
                 iteration_path="One\\Sprint 30",
                 target_date=None,
                 risk_level=RiskLevel.MEDIUM,
@@ -5938,7 +5938,7 @@ def test_signals_from_workiq_payload_preserve_configured_thread_work_item_refs()
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(
                 teams_chats=(
                     TeamsChat(
@@ -5958,7 +5958,7 @@ def test_signals_from_workiq_payload_preserve_configured_thread_work_item_refs()
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -6001,7 +6001,7 @@ def test_signals_from_workiq_payload_merge_configured_and_textual_thread_work_it
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(
                 email_threads=(
                     EmailThreadSource(
@@ -6021,7 +6021,7 @@ def test_signals_from_workiq_payload_merge_configured_and_textual_thread_work_it
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -6038,7 +6038,7 @@ def test_signals_from_workiq_payload_merge_configured_and_textual_thread_work_it
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -6082,7 +6082,7 @@ def test_signals_from_workiq_payload_preserve_configured_meeting_work_item_refs(
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
                     TeamsMeetingSeries(
@@ -6102,7 +6102,7 @@ def test_signals_from_workiq_payload_preserve_configured_meeting_work_item_refs(
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -6145,7 +6145,7 @@ def test_signals_from_workiq_payload_normalize_configured_meeting_ids_for_work_i
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
                     TeamsMeetingSeries(
@@ -6165,7 +6165,7 @@ def test_signals_from_workiq_payload_normalize_configured_meeting_ids_for_work_i
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=None,
             risk_level=RiskLevel.MEDIUM,
@@ -6340,7 +6340,7 @@ def test_signals_from_workiq_payload_route_meeting_records_from_tracked_registry
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -6394,7 +6394,7 @@ def test_signals_from_workiq_payload_do_not_route_meeting_records_from_recently_
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -6510,7 +6510,7 @@ def test_gather_program_uses_ai_m365_topic_router_when_enabled(monkeypatch, tmp_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -6624,7 +6624,7 @@ def test_gather_program_caps_ai_routing_confidence_when_keyword_router_disagrees
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -6733,7 +6733,7 @@ def test_gather_program_passes_participant_aliases_to_discovery_router(monkeypat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -6841,7 +6841,7 @@ people:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -6930,7 +6930,7 @@ def test_gather_program_passes_structured_reassign_corrections_to_discovery_rout
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7029,7 +7029,7 @@ def test_gather_program_uses_participant_aliases_in_deterministic_discovery_rout
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7099,7 +7099,7 @@ def test_gather_program_uses_area_path_anchors_in_deterministic_discovery_routin
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7117,13 +7117,13 @@ def test_gather_program_uses_area_path_anchors_in_deterministic_discovery_routin
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ramp", "planning")),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
         ),
     )
     bridge = _FakeWorkIQBridge(
@@ -7138,7 +7138,7 @@ def test_gather_program_uses_area_path_anchors_in_deterministic_discovery_routin
                         "messageId": "search-mail-1",
                         "threadId": "observed-email-thread-8",
                         "subject": "Ramp review for Contoso networking",
-                        "snippet": "One\\Adventure\\Contoso\\Networking blockers remain on the critical path.",
+                        "snippet": "Example\\Contoso\\Contoso\\Networking blockers remain on the critical path.",
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
                 ]
@@ -7177,7 +7177,7 @@ def test_gather_program_uses_rejected_feedback_to_penalize_future_discovery_rout
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7195,13 +7195,13 @@ def test_gather_program_uses_rejected_feedback_to_penalize_future_discovery_rout
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ramp",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
         ),
     )
     historical_artifact = M365RegistryArtifact(
@@ -7249,7 +7249,7 @@ def test_gather_program_uses_rejected_feedback_to_penalize_future_discovery_rout
                         "messageId": "search-mail-1",
                         "threadId": "observed-email-thread-9",
                         "subject": "Ramp finance planning for Contoso networking",
-                        "snippet": "One\\Adventure\\Contoso\\Networking blockers remain active while finance planning is discussed.",
+                        "snippet": "Example\\Contoso\\Contoso\\Networking blockers remain active while finance planning is discussed.",
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
                 ]
@@ -7287,7 +7287,7 @@ def test_gather_program_ignores_stale_rejected_feedback_in_discovery_routing(mon
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7305,13 +7305,13 @@ def test_gather_program_ignores_stale_rejected_feedback_in_discovery_routing(mon
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ramp", "planning")),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
         ),
     )
     historical_artifact = M365RegistryArtifact(
@@ -7359,7 +7359,7 @@ def test_gather_program_ignores_stale_rejected_feedback_in_discovery_routing(mon
                         "messageId": "search-mail-1",
                         "threadId": "observed-email-thread-10",
                         "subject": "Ramp finance planning for Contoso networking",
-                        "snippet": "One\\Adventure\\Contoso\\Networking blockers remain active while finance planning is discussed.",
+                        "snippet": "Example\\Contoso\\Contoso\\Networking blockers remain active while finance planning is discussed.",
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
                 ]
@@ -7397,7 +7397,7 @@ def test_gather_program_uses_reassign_feedback_as_directional_negative_evidence(
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7420,7 +7420,7 @@ def test_gather_program_uses_reassign_feedback_as_directional_negative_evidence(
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
         ),
     )
     historical_artifact = M365RegistryArtifact(
@@ -7468,7 +7468,7 @@ def test_gather_program_uses_reassign_feedback_as_directional_negative_evidence(
                         "messageId": "search-mail-1",
                         "threadId": "observed-email-thread-11",
                         "subject": "EXD pilot readiness thread",
-                        "snippet": "EXD pilot execution remains blocked for One\\Adventure\\Contoso\\Networking.",
+                        "snippet": "EXD pilot execution remains blocked for Example\\Contoso\\Contoso\\Networking.",
                         "receivedDateTime": "2026-05-10T09:00:00Z",
                     }
                 ]
@@ -7506,7 +7506,7 @@ def test_gather_program_refreshes_registry_signal_yield_and_decays_stale_unconfi
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7524,7 +7524,7 @@ def test_gather_program_refreshes_registry_signal_yield_and_decays_stale_unconfi
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
             ),
@@ -7644,7 +7644,7 @@ def test_gather_program_reroutes_tracked_low_confidence_registry_threads_when_fr
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7662,13 +7662,13 @@ def test_gather_program_reroutes_tracked_low_confidence_registry_threads_when_fr
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=()),
         ),
     )
@@ -7700,7 +7700,7 @@ def test_gather_program_reroutes_tracked_low_confidence_registry_threads_when_fr
                         "messageId": "tracked-mail-1",
                         "threadId": "tracked-thread-1",
                         "subject": "EXD pilot readiness thread",
-                        "snippet": "EXD pilot execution remains blocked for One\\Adventure\\Contoso\\Networking.",
+                        "snippet": "EXD pilot execution remains blocked for Example\\Contoso\\Contoso\\Networking.",
                         "sender": {"emailAddress": {"address": "operator@example.com"}},
                         "toRecipients": [{"emailAddress": {"address": "priya@example.com"}}],
                         "receivedDateTime": "2026-05-10T09:00:00Z",
@@ -7777,7 +7777,7 @@ def test_reroute_low_confidence_registry_artifacts_skips_recently_rejected_threa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7795,13 +7795,13 @@ def test_reroute_low_confidence_registry_artifacts_skips_recently_rejected_threa
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=()),
         ),
     )
@@ -7844,7 +7844,7 @@ def test_reroute_low_confidence_registry_artifacts_skips_recently_rejected_threa
                 program_id="acme",
                 workstream_id="acme",
                 entity_refs=("WS:acme",),
-                text="EXD pilot execution remains blocked for One\\Adventure\\Contoso\\Networking.",
+                text="EXD pilot execution remains blocked for Example\\Contoso\\Contoso\\Networking.",
                 raw_ref="workiq:email:tracked-mail-rejected",
                 confidence=Confidence.MEDIUM,
                 metadata={"participant_aliases": "operator,priya", "message_id": "tracked-mail-rejected"},
@@ -7875,7 +7875,7 @@ def test_gather_program_attributes_tracked_registry_threads_to_registry_workstre
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -7893,13 +7893,13 @@ def test_gather_program_attributes_tracked_registry_threads_to_registry_workstre
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=()),
         ),
     )
@@ -7999,7 +7999,7 @@ def test_gather_program_routes_unanchored_workiq_hits_before_falling_back_to_que
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8017,13 +8017,13 @@ def test_gather_program_routes_unanchored_workiq_hits_before_falling_back_to_que
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("pilot",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=()),
         ),
     )
@@ -8083,7 +8083,7 @@ def test_gather_program_records_current_m365_promotion_candidates(monkeypatch, t
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8101,7 +8101,7 @@ def test_gather_program_records_current_m365_promotion_candidates(monkeypatch, t
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
             ),
@@ -8180,7 +8180,7 @@ def test_gather_program_excludes_recently_rejected_artifacts_from_promotion_cand
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8198,7 +8198,7 @@ def test_gather_program_excludes_recently_rejected_artifacts_from_promotion_cand
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
             ),
@@ -8274,7 +8274,7 @@ def test_gather_program_persists_structured_missing_id_promotion_blockers(monkey
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8292,7 +8292,7 @@ def test_gather_program_persists_structured_missing_id_promotion_blockers(monkey
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
             ),
@@ -8366,7 +8366,7 @@ def test_build_m365_discovery_state_uses_seeded_attempt_timestamp_for_first_comp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8466,7 +8466,7 @@ def test_build_m365_discovery_state_includes_adaptive_learning_snapshot(tmp_path
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8478,7 +8478,7 @@ def test_build_m365_discovery_state_includes_adaptive_learning_snapshot(tmp_path
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             pm_owner="operator",
             signal_sources=WorkstreamSignalSources(),
         ),
@@ -8491,8 +8491,8 @@ def test_build_m365_discovery_state_includes_adaptive_learning_snapshot(tmp_path
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Acme",
-            iteration_path="One\\Adventure\\Acme\\Sprint 1",
+            area_path="Example\\Contoso\\Acme",
+            iteration_path="Example\\Contoso\\Acme\\Sprint 1",
             target_date=None,
             risk_level=RiskLevel.UNKNOWN,
             tags=[],
@@ -8638,7 +8638,7 @@ def test_gather_program_promotes_high_confidence_non_confirmed_candidates(monkey
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8656,7 +8656,7 @@ def test_gather_program_promotes_high_confidence_non_confirmed_candidates(monkey
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
             ),
@@ -8736,7 +8736,7 @@ def test_gather_program_executes_thread_targeted_email_plans_for_authored_email_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8754,7 +8754,7 @@ def test_gather_program_executes_thread_targeted_email_plans_for_authored_email_
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 email_threads=(EmailThreadSource(display_name="ExampleNetwork Mail Thread", thread_id="thread-123"),),
@@ -8831,7 +8831,7 @@ def test_gather_program_executes_thread_targeted_teams_plans_for_authored_chats(
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8849,7 +8849,7 @@ def test_gather_program_executes_thread_targeted_teams_plans_for_authored_chats(
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 teams_chats=(TeamsChat(display_name="ExampleNetwork Chat", thread_id="thread-chat-123"),),
@@ -8930,7 +8930,7 @@ def test_gather_program_executes_targeted_calendar_plans_for_authored_meeting_se
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -8948,7 +8948,7 @@ def test_gather_program_executes_targeted_calendar_plans_for_authored_meeting_se
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 teams_meeting_series=(TeamsMeetingSeries(display_name="Acme Weekly Ops Review", series_id="meeting-123"),),
@@ -9034,7 +9034,7 @@ def test_gather_program_executes_targeted_calendar_plans_for_registry_meeting_se
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9052,7 +9052,7 @@ def test_gather_program_executes_targeted_calendar_plans_for_registry_meeting_se
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -9153,7 +9153,7 @@ def test_build_workiq_signals_resolves_workstream_from_linked_ado_items() -> Non
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9171,7 +9171,7 @@ def test_build_workiq_signals_resolves_workstream_from_linked_ado_items() -> Non
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -9183,7 +9183,7 @@ def test_build_workiq_signals_resolves_workstream_from_linked_ado_items() -> Non
             state="Active",
             assigned_to="ExampleUser",
             assigned_to_email="exampleuser@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\FY26\\Q4",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.MEDIUM,
@@ -9233,7 +9233,7 @@ def test_build_workiq_signals_uses_workstream_signal_source_keywords(monkeypatch
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme", "One\\Adventure\\Contoso"),
+            area_paths=("Example\\Contoso\\Acme", "Example\\Contoso\\Contoso"),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9252,7 +9252,7 @@ def test_build_workiq_signals_uses_workstream_signal_source_keywords(monkeypatch
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("Adventure Northwind", "ExampleNetwork gaps"),
                 workiq_exclude_keywords=("Example Drive Northwind",),
@@ -9261,7 +9261,7 @@ def test_build_workiq_signals_uses_workstream_signal_source_keywords(monkeypatch
         Workstream(
             id="diagnostics_surface",
             name="Example Drive on Northwind",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("Example Drive Northwind", "EXD performance"),
                 workiq_exclude_keywords=("Adventure Northwind",),
@@ -9323,7 +9323,7 @@ def test_build_workiq_signals_uses_confirmed_registry_artifacts_when_keywords_mi
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9339,7 +9339,7 @@ def test_build_workiq_signals_uses_confirmed_registry_artifacts_when_keywords_mi
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -9405,7 +9405,7 @@ def test_build_workiq_signals_runs_targeted_registry_email_thread_plans(tmp_path
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9421,7 +9421,7 @@ def test_build_workiq_signals_runs_targeted_registry_email_thread_plans(tmp_path
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -9506,7 +9506,7 @@ def test_build_workiq_signals_auto_resolves_unique_high_confidence_seeded_candid
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9594,7 +9594,7 @@ def test_gather_program_auto_resolves_seeded_meeting_series_from_same_cycle_cale
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9709,7 +9709,7 @@ def test_build_workiq_signals_suppresses_recently_rejected_seeded_candidates(tmp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9815,7 +9815,7 @@ def test_build_workiq_signals_persists_fresh_seeded_candidate_when_one_match_was
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9928,7 +9928,7 @@ def test_attempt_seeded_source_auto_resolution_returns_stale_plan_when_intent_ve
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -9994,7 +9994,7 @@ def test_build_workiq_signals_auto_resolves_unique_high_confidence_seeded_email_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10068,7 +10068,7 @@ def test_build_workiq_signals_suppresses_recently_rejected_seeded_email_thread_c
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10178,7 +10178,7 @@ def test_build_workiq_signals_keeps_same_message_for_different_workstreams() -> 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme", "One\\Adventure\\Contoso"),
+            area_paths=("Example\\Contoso\\Acme", "Example\\Contoso\\Contoso"),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10241,7 +10241,7 @@ def test_build_workiq_signals_honors_timeout_and_total_budget(monkeypatch) -> No
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10315,7 +10315,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10326,7 +10326,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -10350,7 +10350,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": None,
                     "CycleTimeDays": None,
                     "LeadTimeDays": None,
@@ -10361,7 +10361,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 4.0,
                     "LeadTimeDays": 7.0,
@@ -10372,7 +10372,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260510,
                     "CycleTimeDays": 6.0,
                     "LeadTimeDays": 9.0,
@@ -10383,7 +10383,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 4.0,
                     "LeadTimeDays": 7.0,
@@ -10425,7 +10425,7 @@ def test_load_analytics_signals_summarizes_snapshot_metrics(monkeypatch) -> None
     assert created_clients[0].calls == [
         (
             "query_work_item_snapshot",
-            "( startswith(Area/AreaPath, 'One\\Adventure\\Acme') ) and ( WorkItemType eq 'Feature' ) and DateSK ge 20260426 and DateSK le 20260510 and IsLastRevisionOfDay eq true and not ( State eq 'Removed' )",
+            "( startswith(Area/AreaPath, 'Example\\Contoso\\Acme') ) and ( WorkItemType eq 'Feature' ) and DateSK ge 20260426 and DateSK le 20260510 and IsLastRevisionOfDay eq true and not ( State eq 'Removed' )",
             gather._ANALYTICS_SNAPSHOT_FIELDS,
         )
     ]
@@ -10439,7 +10439,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10450,7 +10450,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -10469,7 +10469,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": None,
                     "CycleTimeDays": None,
                     "LeadTimeDays": None,
@@ -10480,7 +10480,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": None,
                     "CycleTimeDays": None,
                     "LeadTimeDays": None,
@@ -10491,7 +10491,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint C",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 2.0,
                     "LeadTimeDays": 3.0,
@@ -10502,7 +10502,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": None,
                     "CycleTimeDays": None,
                     "LeadTimeDays": None,
@@ -10513,7 +10513,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260509,
                     "CycleTimeDays": 4.0,
                     "LeadTimeDays": 6.0,
@@ -10524,7 +10524,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint C",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 2.0,
                     "LeadTimeDays": 3.0,
@@ -10535,7 +10535,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260510,
                     "CycleTimeDays": 5.0,
                     "LeadTimeDays": 8.0,
@@ -10546,7 +10546,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260509,
                     "CycleTimeDays": 4.0,
                     "LeadTimeDays": 6.0,
@@ -10557,7 +10557,7 @@ def test_load_analytics_signals_records_open_history_for_burndown(monkeypatch) -
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint C",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 2.0,
                     "LeadTimeDays": 3.0,
@@ -10593,7 +10593,7 @@ def test_load_analytics_signals_raises_query_error_on_snapshot_failure(monkeypat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10604,7 +10604,7 @@ def test_load_analytics_signals_raises_query_error_on_snapshot_failure(monkeypat
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -10666,14 +10666,14 @@ queries:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
 
     class _FakeADOClient:
         def __init__(self, *args, **kwargs) -> None:
@@ -10737,14 +10737,14 @@ queries:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     executed_wiql: list[str] = []
 
     class _FakeADOClient:
@@ -10811,7 +10811,7 @@ queries:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10819,7 +10819,7 @@ queries:
         ),
     )
     current_time = datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc)
-    monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)))
+    monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
 
     class _FakeADOClient:
@@ -10865,7 +10865,7 @@ def test_gather_program_records_frozen_ado_analytics_query_state_history(monkeyp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10876,7 +10876,7 @@ def test_gather_program_records_frozen_ado_analytics_query_state_history(monkeyp
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
         ),
     )
     as_of = datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc)
@@ -10894,7 +10894,7 @@ def test_gather_program_records_frozen_ado_analytics_query_state_history(monkeyp
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": None,
                     "CycleTimeDays": None,
                     "LeadTimeDays": None,
@@ -10905,7 +10905,7 @@ def test_gather_program_records_frozen_ado_analytics_query_state_history(monkeyp
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 4.0,
                     "LeadTimeDays": 7.0,
@@ -10916,7 +10916,7 @@ def test_gather_program_records_frozen_ado_analytics_query_state_history(monkeyp
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint A",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260510,
                     "CycleTimeDays": 6.0,
                     "LeadTimeDays": 9.0,
@@ -10927,7 +10927,7 @@ def test_gather_program_records_frozen_ado_analytics_query_state_history(monkeyp
                     "WorkItemType": "Feature",
                     "Title": "Checkpoint B",
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "CompletedDateSK": 20260508,
                     "CycleTimeDays": 4.0,
                     "LeadTimeDays": 7.0,
@@ -10975,7 +10975,7 @@ def test_gather_program_records_frozen_sprint_query_state_history(monkeypatch, t
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -10986,7 +10986,7 @@ def test_gather_program_records_frozen_sprint_query_state_history(monkeypatch, t
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
         ),
     )
     item = WorkItem(
@@ -10996,7 +10996,7 @@ def test_gather_program_records_frozen_sprint_query_state_history(monkeypatch, t
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\Sprint 24",
         target_date=date(2026, 5, 16),
         risk_level=RiskLevel.MEDIUM,
@@ -11045,14 +11045,14 @@ def test_gather_program_records_frozen_sprint_query_state_history(monkeypatch, t
                     "DateSK": 20260509,
                     "WorkItemId": 101,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260510,
                     "WorkItemId": 101,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -11090,7 +11090,7 @@ def test_gather_program_records_frozen_pull_request_query_state_history(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11101,7 +11101,7 @@ def test_gather_program_records_frozen_pull_request_query_state_history(monkeypa
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             ado_repository_ids=("repo-42",),
         ),
     )
@@ -11176,7 +11176,7 @@ def test_gather_program_records_zero_failure_pipeline_query_state_history(monkey
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11187,7 +11187,7 @@ def test_gather_program_records_zero_failure_pipeline_query_state_history(monkey
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             ado_pipeline_ids=("42",),
         ),
     )
@@ -11260,7 +11260,7 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11271,7 +11271,7 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -11283,7 +11283,7 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11300,7 +11300,7 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11396,7 +11396,7 @@ def test_load_sprint_signals_summarizes_current_iteration_metrics(monkeypatch) -
         ("list_iteration_capacities", "iteration-24"),
         (
             "query_work_item_snapshot",
-            "( startswith(Area/AreaPath, 'One\\Adventure\\Acme') ) and ( WorkItemType eq 'Feature' ) and DateSK ge 20260426 and DateSK le 20260510 and IsLastRevisionOfDay eq true and not ( State eq 'Removed' )",
+            "( startswith(Area/AreaPath, 'Example\\Contoso\\Acme') ) and ( WorkItemType eq 'Feature' ) and DateSK ge 20260426 and DateSK le 20260510 and IsLastRevisionOfDay eq true and not ( State eq 'Removed' )",
             gather._SPRINT_SNAPSHOT_FIELDS,
         ),
     ]
@@ -11410,7 +11410,7 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11421,7 +11421,7 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -11433,7 +11433,7 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11450,7 +11450,7 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11494,42 +11494,42 @@ def test_load_sprint_signals_records_current_sprint_burndown_history(monkeypatch
                     "DateSK": 20260508,
                     "WorkItemId": 101,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260508,
                     "WorkItemId": 202,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260509,
                     "WorkItemId": 101,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260509,
                     "WorkItemId": 202,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260510,
                     "WorkItemId": 101,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260510,
                     "WorkItemId": 202,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -11563,7 +11563,7 @@ def test_load_sprint_signals_falls_back_to_item_scoped_snapshot_queries(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11574,7 +11574,7 @@ def test_load_sprint_signals_falls_back_to_item_scoped_snapshot_queries(monkeypa
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -11586,7 +11586,7 @@ def test_load_sprint_signals_falls_back_to_item_scoped_snapshot_queries(monkeypa
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11653,7 +11653,7 @@ def test_load_sprint_signals_falls_back_to_item_scoped_snapshot_queries(monkeypa
         ("list_iteration_capacities", "iteration-24", None),
         (
             "query_work_item_snapshot",
-            "( startswith(Area/AreaPath, 'One\\Adventure\\Acme') ) and ( WorkItemType eq 'Feature' ) and DateSK ge 20260426 and DateSK le 20260510 and IsLastRevisionOfDay eq true and not ( State eq 'Removed' )",
+            "( startswith(Area/AreaPath, 'Example\\Contoso\\Acme') ) and ( WorkItemType eq 'Feature' ) and DateSK ge 20260426 and DateSK le 20260510 and IsLastRevisionOfDay eq true and not ( State eq 'Removed' )",
             gather._SPRINT_SNAPSHOT_FIELDS,
         ),
     ]
@@ -11668,7 +11668,7 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11679,7 +11679,7 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -11691,7 +11691,7 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11708,7 +11708,7 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11752,42 +11752,42 @@ def test_load_sprint_signals_records_recent_snapshot_throughput(monkeypatch) -> 
                     "DateSK": 20260511,
                     "WorkItemId": 101,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 202,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 101,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 202,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 101,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 202,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -11812,7 +11812,7 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11823,7 +11823,7 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -11835,7 +11835,7 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11852,7 +11852,7 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -11896,70 +11896,70 @@ def test_load_sprint_signals_records_previous_iteration_open_comparison(monkeypa
                     "DateSK": 20260509,
                     "WorkItemId": 201,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260509,
                     "WorkItemId": 202,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260510,
                     "WorkItemId": 201,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260510,
                     "WorkItemId": 202,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 301,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 301,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 302,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 301,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 302,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -11983,7 +11983,7 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -11994,7 +11994,7 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -12006,7 +12006,7 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12023,7 +12023,7 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12067,84 +12067,84 @@ def test_load_sprint_signals_records_previous_iteration_throughput_comparison(mo
                         "DateSK": 20260506,
                     "WorkItemId": 301,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                         "DateSK": 20260506,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                         "DateSK": 20260507,
                     "WorkItemId": 301,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                         "DateSK": 20260507,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                         "DateSK": 20260508,
                     "WorkItemId": 301,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                         "DateSK": 20260508,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 401,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 402,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 401,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 402,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 401,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 402,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -12168,7 +12168,7 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -12179,7 +12179,7 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -12191,7 +12191,7 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12208,7 +12208,7 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12252,84 +12252,84 @@ def test_load_sprint_signals_records_previous_iteration_history(monkeypatch) -> 
                     "DateSK": 20260506,
                     "WorkItemId": 301,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260506,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260507,
                     "WorkItemId": 301,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260507,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260508,
                     "WorkItemId": 301,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260508,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 401,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 402,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 401,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 402,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 401,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 402,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -12363,7 +12363,7 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=21,
@@ -12374,7 +12374,7 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -12386,7 +12386,7 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12403,7 +12403,7 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12420,7 +12420,7 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12464,189 +12464,189 @@ def test_load_sprint_signals_records_snapshot_backed_three_sprint_history_summar
                     "DateSK": 20260422,
                     "WorkItemId": 101,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260422,
                     "WorkItemId": 102,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260422,
                     "WorkItemId": 103,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260423,
                     "WorkItemId": 101,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260423,
                     "WorkItemId": 102,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260423,
                     "WorkItemId": 103,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260424,
                     "WorkItemId": 101,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260424,
                     "WorkItemId": 102,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260424,
                     "WorkItemId": 103,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 22",
                 },
                 {
                     "DateSK": 20260506,
                     "WorkItemId": 301,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260506,
                     "WorkItemId": 302,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260506,
                     "WorkItemId": 303,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260507,
                     "WorkItemId": 301,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260507,
                     "WorkItemId": 302,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260507,
                     "WorkItemId": 303,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260508,
                     "WorkItemId": 301,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260508,
                     "WorkItemId": 302,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260508,
                     "WorkItemId": 303,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 23",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 501,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 502,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260511,
                     "WorkItemId": 503,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 501,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 502,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260512,
                     "WorkItemId": 503,
                     "State": "Active",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 501,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 502,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
                 {
                     "DateSK": 20260513,
                     "WorkItemId": 503,
                     "State": "Closed",
-                    "AreaPath": "One\\Adventure\\Acme",
+                    "AreaPath": "Example\\Contoso\\Acme",
                     "IterationPath": "One\\Sprint 24",
                 },
             ]
@@ -12678,7 +12678,7 @@ def test_load_sprint_signals_records_snapshot_backed_broader_historical_sprint_w
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=28,
@@ -12689,7 +12689,7 @@ def test_load_sprint_signals_records_snapshot_backed_broader_historical_sprint_w
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -12701,7 +12701,7 @@ def test_load_sprint_signals_records_snapshot_backed_broader_historical_sprint_w
             state="Closed",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -12741,42 +12741,42 @@ def test_load_sprint_signals_records_snapshot_backed_broader_historical_sprint_w
             del filter_expression, top
             assert "IterationPath" in select_fields
             return [
-                {"DateSK": 20260414, "WorkItemId": 1, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260414, "WorkItemId": 2, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260414, "WorkItemId": 3, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260415, "WorkItemId": 1, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260415, "WorkItemId": 2, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260415, "WorkItemId": 3, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260416, "WorkItemId": 1, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260416, "WorkItemId": 2, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260416, "WorkItemId": 3, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 21"},
-                {"DateSK": 20260422, "WorkItemId": 101, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260422, "WorkItemId": 102, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260422, "WorkItemId": 103, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260423, "WorkItemId": 101, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260423, "WorkItemId": 102, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260423, "WorkItemId": 103, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260424, "WorkItemId": 101, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260424, "WorkItemId": 102, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260424, "WorkItemId": 103, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 22"},
-                {"DateSK": 20260506, "WorkItemId": 301, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260506, "WorkItemId": 302, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260506, "WorkItemId": 303, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260507, "WorkItemId": 301, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260507, "WorkItemId": 302, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260507, "WorkItemId": 303, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260508, "WorkItemId": 301, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260508, "WorkItemId": 302, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260508, "WorkItemId": 303, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 23"},
-                {"DateSK": 20260511, "WorkItemId": 501, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260511, "WorkItemId": 502, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260511, "WorkItemId": 503, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260512, "WorkItemId": 501, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260512, "WorkItemId": 502, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260512, "WorkItemId": 503, "State": "Active", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260513, "WorkItemId": 501, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260513, "WorkItemId": 502, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
-                {"DateSK": 20260513, "WorkItemId": 503, "State": "Closed", "AreaPath": "One\\Adventure\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260414, "WorkItemId": 1, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260414, "WorkItemId": 2, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260414, "WorkItemId": 3, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260415, "WorkItemId": 1, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260415, "WorkItemId": 2, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260415, "WorkItemId": 3, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260416, "WorkItemId": 1, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260416, "WorkItemId": 2, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260416, "WorkItemId": 3, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 21"},
+                {"DateSK": 20260422, "WorkItemId": 101, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260422, "WorkItemId": 102, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260422, "WorkItemId": 103, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260423, "WorkItemId": 101, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260423, "WorkItemId": 102, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260423, "WorkItemId": 103, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260424, "WorkItemId": 101, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260424, "WorkItemId": 102, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260424, "WorkItemId": 103, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 22"},
+                {"DateSK": 20260506, "WorkItemId": 301, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260506, "WorkItemId": 302, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260506, "WorkItemId": 303, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260507, "WorkItemId": 301, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260507, "WorkItemId": 302, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260507, "WorkItemId": 303, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260508, "WorkItemId": 301, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260508, "WorkItemId": 302, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260508, "WorkItemId": 303, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 23"},
+                {"DateSK": 20260511, "WorkItemId": 501, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260511, "WorkItemId": 502, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260511, "WorkItemId": 503, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260512, "WorkItemId": 501, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260512, "WorkItemId": 502, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260512, "WorkItemId": 503, "State": "Active", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260513, "WorkItemId": 501, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260513, "WorkItemId": 502, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
+                {"DateSK": 20260513, "WorkItemId": 503, "State": "Closed", "AreaPath": "Example\\Contoso\\Acme", "IterationPath": "One\\Sprint 24"},
             ]
 
     monkeypatch.setattr(gather, "ADOClient", _FakeSprintADOClient)
@@ -12805,7 +12805,7 @@ def test_load_pipeline_signals_summarizes_recent_failed_runs(monkeypatch) -> Non
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -12816,7 +12816,7 @@ def test_load_pipeline_signals_summarizes_recent_failed_runs(monkeypatch) -> Non
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             ado_pipeline_ids=("42",),
         ),
@@ -12889,7 +12889,7 @@ def test_load_pipeline_signals_appends_open_pull_request_summary(monkeypatch) ->
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -12900,7 +12900,7 @@ def test_load_pipeline_signals_appends_open_pull_request_summary(monkeypatch) ->
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             ado_repository_ids=("repo-42",),
             dri_email="maintainer@example.com",
         ),
@@ -12965,7 +12965,7 @@ def test_load_sprint_signals_degrades_when_capacity_query_fails(monkeypatch) -> 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -12976,7 +12976,7 @@ def test_load_sprint_signals_degrades_when_capacity_query_fails(monkeypatch) -> 
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -12988,7 +12988,7 @@ def test_load_sprint_signals_degrades_when_capacity_query_fails(monkeypatch) -> 
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -13047,7 +13047,7 @@ def test_load_sprint_signals_uses_team_specific_iterations_when_configured(monke
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme", "One\\Adventure\\Contoso"),
+            area_paths=("Example\\Contoso\\Acme", "Example\\Contoso\\Contoso"),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13058,14 +13058,14 @@ def test_load_sprint_signals_uses_team_specific_iterations_when_configured(monke
         Workstream(
             id="deployment_readiness",
             name="Deployment Readiness",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             ado_team="Acme Team",
             dri_email="maintainer@example.com",
         ),
         Workstream(
             id="exd_readiness",
             name="EXD Readiness",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             ado_team="EXD Team",
             dri_email="maintainer@example.com",
         ),
@@ -13078,7 +13078,7 @@ def test_load_sprint_signals_uses_team_specific_iterations_when_configured(monke
             state="Active",
             assigned_to="Priya",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
             iteration_path="One\\Sprint 24",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,
@@ -13095,7 +13095,7 @@ def test_load_sprint_signals_uses_team_specific_iterations_when_configured(monke
             state="Closed",
             assigned_to="Alex",
             assigned_to_email="alex@example.com",
-            area_path="One\\Adventure\\Contoso",
+            area_path="Example\\Contoso\\Contoso",
             iteration_path="One\\Sprint 30",
             target_date=date(2026, 5, 20),
             risk_level=RiskLevel.LOW,
@@ -13204,7 +13204,7 @@ def test_gather_command_with_analytics_appends_auto_approved_signals(monkeypatch
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13215,7 +13215,7 @@ def test_gather_command_with_analytics_appends_auto_approved_signals(monkeypatch
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -13277,7 +13277,7 @@ def test_gather_program_writes_extracted_proposed_decisions(monkeypatch, tmp_pat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13288,7 +13288,7 @@ def test_gather_program_writes_extracted_proposed_decisions(monkeypatch, tmp_pat
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -13307,7 +13307,7 @@ def test_gather_program_writes_extracted_proposed_decisions(monkeypatch, tmp_pat
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -13384,7 +13384,7 @@ def test_gather_command_with_sprints_appends_auto_approved_signals(monkeypatch, 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13395,7 +13395,7 @@ def test_gather_command_with_sprints_appends_auto_approved_signals(monkeypatch, 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -13461,7 +13461,7 @@ def test_gather_command_with_pipelines_appends_auto_approved_signals(monkeypatch
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13472,7 +13472,7 @@ def test_gather_command_with_pipelines_appends_auto_approved_signals(monkeypatch
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             ado_pipeline_ids=("42",),
         ),
@@ -13537,7 +13537,7 @@ def test_gather_command_with_pull_request_signals_records_distinct_pr_ingestion_
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13548,7 +13548,7 @@ def test_gather_command_with_pull_request_signals_records_distinct_pr_ingestion_
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             ado_repository_ids=("repo-42",),
         ),
@@ -13605,7 +13605,7 @@ def test_gather_program_appends_kusto_signals_and_auto_reviews_validated_queries
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13617,7 +13617,7 @@ def test_gather_program_appends_kusto_signals_and_auto_reviews_validated_queries
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -13703,7 +13703,7 @@ def test_gather_program_appends_program_activated_golden_query_even_when_program
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13716,7 +13716,7 @@ def test_gather_program_appends_program_activated_golden_query_even_when_program
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -13777,7 +13777,7 @@ def test_gather_program_renders_kusto_query_templates_before_execution(monkeypat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13826,7 +13826,7 @@ def test_gather_program_renders_kusto_query_templates_before_execution(monkeypat
     )
 
     assert rendered_kql == [
-        'Metrics | where Program == "acme" | where AreaPath == "One\\Adventure\\Acme" | where Timestamp > ago(14d) | take 1'
+        'Metrics | where Program == "acme" | where AreaPath == "Example\\Contoso\\Acme" | where Timestamp > ago(14d) | take 1'
     ]
 
 
@@ -13841,7 +13841,7 @@ def test_gather_program_degrades_gracefully_when_kusto_fails(monkeypatch, tmp_pa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13922,7 +13922,7 @@ def test_gather_program_persists_deduped_saved_query_runtime_failures(monkeypatc
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -13933,7 +13933,7 @@ def test_gather_program_persists_deduped_saved_query_runtime_failures(monkeypatc
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             ado_saved_query_ids=("query-1",),
         ),
@@ -13977,7 +13977,7 @@ def test_gather_program_persists_deduped_saved_query_runtime_failures(monkeypatc
                         "System.WorkItemType": "Feature",
                         "System.Title": "Primary row",
                         "System.State": "Active",
-                        "System.AreaPath": "One\\Adventure\\Acme",
+                        "System.AreaPath": "Example\\Contoso\\Acme",
                         "System.IterationPath": "One\\FY26\\Q4",
                         "System.ChangedDate": "2026-05-09T08:00:00Z",
                     },
@@ -14049,7 +14049,7 @@ def test_gather_program_scopes_kusto_queries_by_workstream_signal_sources(monkey
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme", "One\\Adventure\\Contoso"),
+            area_paths=("Example\\Contoso\\Acme", "Example\\Contoso\\Contoso"),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14061,13 +14061,13 @@ def test_gather_program_scopes_kusto_queries_by_workstream_signal_sources(monkey
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(kusto_query_ids=("velocity-p50",)),
         ),
         Workstream(
             id="diagnostics_surface",
             name="Contoso",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
             signal_sources=WorkstreamSignalSources(kusto_query_ids=("fleet-health",)),
         ),
     )
@@ -14217,7 +14217,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme", "One\\Adventure\\Contoso"),
+            area_paths=("Example\\Contoso\\Acme", "Example\\Contoso\\Contoso"),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14226,8 +14226,8 @@ kpis:
         kusto=KustoConfig(enabled=True),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),
-        Workstream(id="diagnostics_surface", name="Contoso", area_paths=("One\\Adventure\\Contoso",)),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),
+        Workstream(id="diagnostics_surface", name="Contoso", area_paths=("Example\\Contoso\\Contoso",)),
     )
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
@@ -14313,7 +14313,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14321,7 +14321,7 @@ kpis:
         ),
         kusto=KustoConfig(enabled=True),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
     monkeypatch.setattr(
@@ -14394,7 +14394,7 @@ kpis:
     workstream_ids: [acme]
     program_ids: [acme]
     engine: wiql
-    wiql: SELECT [System.Id] FROM WorkItems WHERE [System.AreaPath] UNDER 'One\\Adventure\\ExampleHealth\\Buildout'
+    wiql: SELECT [System.Id] FROM WorkItems WHERE [System.AreaPath] UNDER 'Example\\Contoso\\ExampleHealth\\Buildout'
     section: Fleet Health
     render_as: table
     confidence: medium
@@ -14412,7 +14412,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14420,7 +14420,7 @@ kpis:
         ),
         kusto=KustoConfig(enabled=True),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
     monkeypatch.setattr(
@@ -14455,7 +14455,7 @@ kpis:
                         "System.Id": 2001,
                         "System.Title": "Dock cluster A",
                         "System.State": "Active",
-                        "System.AreaPath": "One\\Adventure\\ExampleHealth\\Buildout",
+                        "System.AreaPath": "Example\\Contoso\\ExampleHealth\\Buildout",
                         "System.IterationPath": "One\\FY26\\Q4",
                         "System.ChangedDate": "2026-05-10T08:00:00Z",
                         "Microsoft.VSTS.Scheduling.TargetDate": "2026-05-17",
@@ -14468,7 +14468,7 @@ kpis:
                         "System.Id": 2002,
                         "System.Title": "Dock cluster B",
                         "System.State": "Committed",
-                        "System.AreaPath": "One\\Adventure\\ExampleHealth\\Buildout",
+                        "System.AreaPath": "Example\\Contoso\\ExampleHealth\\Buildout",
                         "System.IterationPath": "One\\FY26\\Q4",
                         "System.ChangedDate": "2026-05-10T09:00:00Z",
                         "Microsoft.VSTS.Scheduling.TargetDate": "2026-05-18",
@@ -14499,7 +14499,7 @@ kpis:
     assert kpi_signals[0].metadata["result_value"] is None
     assert kpi_signals[0].entity_refs == ("WI:2001", "WI:2002", "WS:acme")
     assert json.loads(kpi_signals[0].metadata["result_json"])["WorkItemId"] == 2001
-    assert executed_wiql == ["SELECT [System.Id] FROM WorkItems WHERE [System.AreaPath] UNDER 'One\\Adventure\\ExampleHealth\\Buildout'"]
+    assert executed_wiql == ["SELECT [System.Id] FROM WorkItems WHERE [System.AreaPath] UNDER 'Example\\Contoso\\ExampleHealth\\Buildout'"]
     gather_state = load_gather_state("acme", programs_root=programs_root)
     assert gather_state is not None
     query_state = gather_state.query_states["acme-buildout-pipeline"]
@@ -14537,7 +14537,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14549,7 +14549,7 @@ kpis:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             ado_repository_ids=("repo-42", "repo-99"),
         ),
     )
@@ -14681,7 +14681,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme", "One\\Adventure\\Contoso"),
+            area_paths=("Example\\Contoso\\Acme", "Example\\Contoso\\Contoso"),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14690,8 +14690,8 @@ kpis:
         kusto=KustoConfig(enabled=True),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),
-        Workstream(id="diagnostics_surface", name="Contoso", area_paths=("One\\Adventure\\Contoso",)),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),
+        Workstream(id="diagnostics_surface", name="Contoso", area_paths=("Example\\Contoso\\Contoso",)),
     )
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
@@ -14842,7 +14842,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -14850,7 +14850,7 @@ kpis:
         ),
         kusto=KustoConfig(enabled=True),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
     monkeypatch.setattr(
@@ -15006,7 +15006,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15014,7 +15014,7 @@ kpis:
         ),
         kusto=KustoConfig(enabled=True),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
     monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda program_id, programs_root: (14, 30))
     monkeypatch.setattr(
@@ -15084,7 +15084,7 @@ def test_gather_program_skips_unvalidated_kusto_candidates_without_probe(monkeyp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15178,7 +15178,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15251,7 +15251,7 @@ kpis:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15305,7 +15305,7 @@ def test_load_kusto_queries_keeps_legacy_sweep_when_no_signal_source_scope(monke
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15372,7 +15372,7 @@ def test_gather_program_degrades_gracefully_when_workiq_fails(monkeypatch, tmp_p
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15701,7 +15701,7 @@ def test_gather_program_persists_workiq_discovery_runtime_failures(monkeypatch, 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15719,7 +15719,7 @@ def test_gather_program_persists_workiq_discovery_runtime_failures(monkeypatch, 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
@@ -15790,7 +15790,7 @@ def test_gather_program_persists_previous_run_snapshot(monkeypatch, tmp_path: Pa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15851,7 +15851,7 @@ def test_gather_program_appends_icm_signals_and_auto_reviews_them(monkeypatch, t
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -15863,7 +15863,7 @@ def test_gather_program_appends_icm_signals_and_auto_reviews_them(monkeypatch, t
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -15874,7 +15874,7 @@ def test_gather_program_appends_icm_signals_and_auto_reviews_them(monkeypatch, t
             Team(
                 id="adventure-core",
                 name="Adventure Core",
-                area_paths=("One\\Adventure\\Acme",),
+                area_paths=("Example\\Contoso\\Acme",),
                 programs=("acme",),
             ),
         ),
@@ -15988,7 +15988,7 @@ def test_gather_program_prefers_direct_icm_client_when_configured(monkeypatch, t
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16000,7 +16000,7 @@ def test_gather_program_prefers_direct_icm_client_when_configured(monkeypatch, t
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -16011,7 +16011,7 @@ def test_gather_program_prefers_direct_icm_client_when_configured(monkeypatch, t
             Team(
                 id="adventure-core",
                 name="Adventure Core",
-                area_paths=("One\\Adventure\\Acme",),
+                area_paths=("Example\\Contoso\\Acme",),
                 programs=("acme",),
             ),
         ),
@@ -16068,7 +16068,7 @@ def test_gather_program_prefers_agency_icm_signals_when_list_incidents_is_discov
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16080,7 +16080,7 @@ def test_gather_program_prefers_agency_icm_signals_when_list_incidents_is_discov
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -16091,7 +16091,7 @@ def test_gather_program_prefers_agency_icm_signals_when_list_incidents_is_discov
             Team(
                 id="adventure-core",
                 name="Adventure Core",
-                area_paths=("One\\Adventure\\Acme",),
+                area_paths=("Example\\Contoso\\Acme",),
                 programs=("acme",),
             ),
         ),
@@ -16165,7 +16165,7 @@ def test_gather_program_skips_icm_when_agency_and_kusto_are_unavailable(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16177,7 +16177,7 @@ def test_gather_program_skips_icm_when_agency_and_kusto_are_unavailable(monkeypa
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -16288,7 +16288,7 @@ def test_gather_program_runs_background_synthesis_for_triggered_workstream(monke
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16306,7 +16306,7 @@ def test_gather_program_runs_background_synthesis_for_triggered_workstream(monke
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -16317,7 +16317,7 @@ def test_gather_program_runs_background_synthesis_for_triggered_workstream(monke
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -16364,7 +16364,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16382,7 +16382,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
@@ -16448,7 +16448,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16463,7 +16463,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",), dri_email="maintainer@example.com"),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",), dri_email="maintainer@example.com"),
     )
     signal = Signal(
         id="sig-teams-1",
@@ -16485,7 +16485,7 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -16557,7 +16557,7 @@ def test_gather_program_skips_ai_action_extractor_when_ai_is_disabled(monkeypatc
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16565,7 +16565,7 @@ def test_gather_program_skips_ai_action_extractor_when_ai_is_disabled(monkeypatc
         ),
     )
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",), dri_email="maintainer@example.com"),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",), dri_email="maintainer@example.com"),
     )
     item = WorkItem(
         id=1234,
@@ -16574,7 +16574,7 @@ def test_gather_program_skips_ai_action_extractor_when_ai_is_disabled(monkeypatc
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -16619,7 +16619,7 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
 
     program = Program(schema_version="2.0", id="acme", name="Acme")
     workstreams = (
-        Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",), dri_email="maintainer@example.com"),
+        Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",), dri_email="maintainer@example.com"),
     )
     item = WorkItem(
         id=1234,
@@ -16628,7 +16628,7 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -16643,9 +16643,9 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
         "src.commands.gather_pipeline.projection_stage.load_item_trajectories",
         lambda program_id, items, programs_root, storage_backend="file": {
             1234: (
-                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Priya", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Priya", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Priya", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="One\\Adventure\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Priya", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Priya", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Priya", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme"),
             )
         },
     )
@@ -16672,9 +16672,9 @@ def test_evaluate_background_synthesis_triggers_detects_leakage_and_eta_slips(mo
         resolve_workstream_id=lambda area_path, workstreams: "acme",
         trajectories_by_item={
             1234: (
-                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Priya", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Priya", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
-                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Priya", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="One\\Adventure\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="Priya", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="Priya", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+                TrajectoryPoint(date=date(2026, 5, 5), state="Active", assigned_to="Priya", target_date=date(2026, 5, 15), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme"),
             )
         },
     )
@@ -16891,7 +16891,7 @@ def _m365_query_plan_program() -> Program:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -16907,7 +16907,7 @@ def test_query_plans_email_subject_filters_emit_when_no_threads_or_keywords() ->
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 email_subject_filters=("Northwind ramp", "ExampleNetwork blocker"),
             ),
@@ -16937,7 +16937,7 @@ def test_query_plans_structured_discovery_uses_fixed_window_and_clamps_union_run
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("Northwind", "launch readiness")),
         ),
     )
@@ -16968,7 +16968,7 @@ def test_query_plans_structured_discovery_lane_override_precedes_program_config(
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("Northwind",),
                 workiq_discovery_mode="legacy_nl",
@@ -16997,7 +16997,7 @@ def test_build_workiq_signals_structured_discovery_validates_and_clamps_union_re
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("Northwind",)),
         ),
     )
@@ -17067,7 +17067,7 @@ def test_query_plans_email_subject_filters_coexist_with_keywords() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 email_subject_filters=("Northwind ramp",),
@@ -17087,7 +17087,7 @@ def test_query_plans_email_threads_supersede_subject_filters() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 email_subject_filters=("Northwind ramp",),
                 email_threads=(EmailThreadSource(display_name="Ramp Thread", thread_id="thread-1"),),
@@ -17107,7 +17107,7 @@ def test_query_plans_blank_subject_filters_emit_no_email_plan() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(email_subject_filters=("  ", "")),
         ),
     )
@@ -17121,7 +17121,7 @@ def test_query_plans_teams_chats_emit_targeted_message_searches() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 teams_chats=(TeamsChat(display_name="Ramp Chat", thread_id="thread-1"),),
@@ -17142,7 +17142,7 @@ def test_query_plans_meeting_series_emit_targeted_calendar_searches() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 teams_meeting_series=(TeamsMeetingSeries(display_name="Ramp Weekly", series_id="meeting-1"),),
@@ -17164,7 +17164,7 @@ def test_query_plans_meeting_series_preserve_transcript_opt_out() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 workiq_keywords=("ExampleNetwork",),
                 teams_meeting_series=(
@@ -17188,7 +17188,7 @@ def test_query_plans_registry_artifacts_emit_targeted_plans_when_unconfigured() 
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -17259,7 +17259,7 @@ def test_query_plans_registry_artifacts_skip_unsustained_high_confidence_candida
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -17296,7 +17296,7 @@ def test_query_plans_registry_artifacts_skip_recently_rejected_candidates() -> N
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -17344,7 +17344,7 @@ def test_query_plans_feedback_search_excludes_recently_rejected_registry_keyword
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -17360,7 +17360,7 @@ def test_query_plans_feedback_search_excludes_recently_rejected_registry_keyword
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -17407,7 +17407,7 @@ def test_query_plans_feedback_search_learns_keywords_from_approved_signals() -> 
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -17433,7 +17433,7 @@ def test_query_plans_feedback_search_learns_exclusions_from_rejected_signals() -
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ExampleNetwork",)),
         ),
     )
@@ -17461,7 +17461,7 @@ def test_query_plans_emit_exploration_plan_from_work_item_titles_when_keywords_m
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -17473,8 +17473,8 @@ def test_query_plans_emit_exploration_plan_from_work_item_titles_when_keywords_m
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Acme",
-            iteration_path="One\\Adventure\\Acme\\Sprint 1",
+            area_path="Example\\Contoso\\Acme",
+            iteration_path="Example\\Contoso\\Acme\\Sprint 1",
             target_date=None,
             risk_level=RiskLevel.UNKNOWN,
             tags=[],
@@ -17488,8 +17488,8 @@ def test_query_plans_emit_exploration_plan_from_work_item_titles_when_keywords_m
             state="Active",
             assigned_to=None,
             assigned_to_email=None,
-            area_path="One\\Adventure\\Acme",
-            iteration_path="One\\Adventure\\Acme\\Sprint 1",
+            area_path="Example\\Contoso\\Acme",
+            iteration_path="Example\\Contoso\\Acme\\Sprint 1",
             target_date=None,
             risk_level=RiskLevel.UNKNOWN,
             tags=[],
@@ -17517,7 +17517,7 @@ def test_query_plans_emit_exploration_plan_from_milestone_names_when_item_keywor
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -17550,7 +17550,7 @@ def test_m365_discovery_query_excludes_recently_rejected_registry_keywords() -> 
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(),
         ),
     )
@@ -17613,7 +17613,7 @@ def test_build_m365_discovery_queries_preserves_workstream_specific_seeded_terms
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 teams_meeting_series=(
                     TeamsMeetingSeries(display_name="Acme Weekly Ops Review", series_id=None),
@@ -17645,7 +17645,7 @@ def test_query_plans_registry_artifacts_skip_ids_already_configured() -> None:
         Workstream(
             id="ws1",
             name="Ramp",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 teams_chats=(TeamsChat(display_name="Configured Ramp Chat", thread_id="chat-1"),),
             ),

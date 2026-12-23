@@ -282,8 +282,8 @@ def test_claim_extractor_rejects_ai_workstream_id_mismatched_area_path(tmp_path:
             items=(_sample_item(1001),),
             valid_workstream_ids=("deployment_readiness", "platform_ops"),
             workstream_area_paths={
-                "deployment_readiness": (r"One\Adventure\Acme",),
-                "platform_ops": (r"One\Adventure\Platform",),
+                "deployment_readiness": (r"Example\Contoso\Acme",),
+                "platform_ops": (r"Example\Contoso\Platform",),
             },
             programs_root=tmp_path,
         )
@@ -341,7 +341,7 @@ def test_claim_extractor_uses_area_path_evidence_for_regex_workstream_inference_
         narratives={"exec_summary.md": "WI:1001 Deployment readiness expected by June 15."},
         items=(_sample_item(1001),),
         valid_workstream_ids=("deployment_readiness",),
-        workstream_area_paths={"deployment_readiness": (r"One\Adventure\Acme",)},
+        workstream_area_paths={"deployment_readiness": (r"Example\Contoso\Acme",)},
     )
 
     assert len(result.claims) == 1
@@ -725,7 +725,7 @@ def _sample_item(item_id: int) -> WorkItem:
         state="Active",
         assigned_to="owner@example.com",
         assigned_to_email="owner@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="Sprint 1",
         target_date=date(2026, 6, 15),
         risk_level=RiskLevel.MEDIUM,

@@ -954,41 +954,45 @@ ado_fetch_timeout_seconds: 45
         self.assertEqual(config.ai.exec_summary_deployment, "primary-exec")
         self.assertEqual(config.ai.exec_summary_backup_deployment, "backup-exec")
 
-    @pytest.mark.operator
     def test_load_report_bundle_includes_program_context_and_rules(self) -> None:
-        from src.core.edition_resolver import EDITIONS_ROOT
-        if not (EDITIONS_ROOT / "acme_weekly.yaml").exists():
-            self.skipTest("Requires local edition data")
-        bundle = load_report_bundle("acme_weekly")
+        with TemporaryDirectory() as temp_dir:
+            editions_root, programs_root = _write_demo_v2_layout(Path(temp_dir))
+            program_dir = programs_root / "demo"
+            (program_dir / "scorecards.yaml").write_text("""
+schema_version: "2.0"
+scorecards:
+  - name: Adventure Readiness
+    dimensions:
+      - name: Deployment Velocity
+        workstream_id: ws_demo
+        ado_filter: "tag contains 'Deployment'"
+  - name: Contoso Pilot Readiness
+    dimensions:
+      - name: Example Ops
+        workstream_id: ws_demo
+        linked_scorecard: Adventure Readiness
+        linked_dimension: Deployment Velocity
+""".strip(), encoding="utf-8")
+            (program_dir / "slice_contracts.yaml").write_text(yaml.safe_dump({
+                "schema_version": "1.0",
+                "slices": [{
+                    "id": key, "scorecard_name": scorecard, "title": title, "section": "health",
+                    "workstream": "Demo WS", "slice_kind": "workstream", "owners": {"primary": "demo"},
+                    "source_contract": {}, "freshness": {"warn_days": 14, "block_days": 30},
+                    "degradation": {"blank_filter_is_error": False},
+                } for key, scorecard, title in (
+                    ("velocity", "Adventure Readiness", "Deployment Velocity"),
+                    ("ops", "Contoso Pilot Readiness", "Example Ops"),
+                )],
+            }), encoding="utf-8")
+            bundle = load_report_bundle("demo_weekly", editions_root=editions_root, programs_root=programs_root)
         self.assertIsNotNone(bundle.program_context)
-        self.assertIsNotNone(bundle.template_contract)
         self.assertIsNotNone(bundle.slice_contracts)
-        self.assertIsNotNone(bundle.chapter_contract)
         assert bundle.program_context is not None
-        assert bundle.template_contract is not None
         assert bundle.slice_contracts is not None
-        assert bundle.chapter_contract is not None
-        self.assertEqual(bundle.program_context.program_name, "Acme Platform Migration")
+        self.assertEqual(bundle.program_context.program_name, "Demo Program")
         self.assertEqual(bundle.editorial_rules.stale_warn_days, 14)
         self.assertEqual(bundle.editorial_rules.stale_block_days, 30)
-        self.assertIn("due to", bundle.editorial_rules.banned_phrases)
-        self.assertEqual(bundle.config.kusto.queries[2].id, "icm-mttr")
-        self.assertFalse(bundle.config.kusto.queries[2].kusto_section_validates_slice)
-        self.assertTrue(bundle.review.required)
-        self.assertEqual(bundle.review.reviewers[0].name, "Lead PM")
-        focused = bundle.template_contract.family_for("focused")
-        condensed = bundle.template_contract.family_for("condensed")
-        deck = bundle.template_contract.family_for("deck")
-        lookback = bundle.template_contract.family_for("lookback")
-        nudge = bundle.template_contract.family_for("nudge")
-        self.assertIsNotNone(focused)
-        self.assertIsNotNone(condensed)
-        self.assertIsNotNone(deck)
-        self.assertIsNotNone(lookback)
-        self.assertIsNotNone(nudge)
-        assert focused is not None
-        self.assertEqual(focused.order[0], "health")
-        self.assertEqual(focused.rules["selected_changes"].render_only_if, "baseline_available")
         self.assertEqual(
             len(bundle.slice_contracts),
             sum(len(scorecard.dimensions) for scorecard in bundle.config.scorecards),
@@ -997,25 +1001,9 @@ ado_fetch_timeout_seconds: 45
         self.assertIn(("Contoso Pilot Readiness", "Example Ops"), contracts)
         # Example Ops is a linked dimension (inherits filter from Acme); blank filter is not an error
         self.assertFalse(contracts[("Contoso Pilot Readiness", "Example Ops")].degradation.blank_filter_is_error)
-        self.assertEqual(
-            contracts[("Acme Adventure/SYN-A 100% Ramp Readiness", "Deployment Velocity")].source_of_truth,
-            "hybrid",
-        )
-        telemetry = contracts[("Acme Adventure/SYN-A 100% Ramp Readiness", "Deployment Velocity")].source_contract.telemetry
-        self.assertIsNotNone(telemetry)
-        assert telemetry is not None
-        self.assertEqual(telemetry.query_id, "velocity-p50")
-        self.assertEqual(telemetry.expected_grain, "daily")
-        chapters = bundle.chapter_contract.chapters_for("focused")
-        self.assertEqual(chapters[0].id, "exampleteam_map_day_gaps")
-        self.assertEqual(chapters[1].id, "exd_data_control_plane")
-        self.assertEqual(bundle.chapter_contract.chapters_for("deck")[0].id, "exampleteam_map_day_gaps")
-        self.assertEqual(
-            bundle.chapter_contract.resolve_dimension("acme.exampleteam_gaps"),
-            ("Acme Adventure/SYN-A 100% Ramp Readiness", "EXAMPLETEAM Gaps"),
-        )
-        self.assertIn("acme.example_ops", bundle.chapter_contract.unmapped_dimensions)
-        self.assertIn("acme.repairs_safety", bundle.chapter_contract.unmapped_dimensions)
+        linked = bundle.config.scorecards[1].dimensions[0]
+        self.assertEqual(linked.linked_scorecard_name, "Adventure Readiness")
+        self.assertEqual(linked.linked_dimension_name, "Deployment Velocity")
 
     def test_load_bundle_with_mode_rejects_missing_edition(self) -> None:
       self.assertRaises(FileNotFoundError, load_bundle_with_mode, "removed_edition")
@@ -1053,7 +1041,7 @@ objective: "Keep routing metadata together."
 workstreams:
   - name: "Acme"
     area_paths:
-      - One\\Adventure\\Acme
+      - Example\\Contoso\\Acme
     dri_email: "primary@example.com"
     alternate_owner: "backup@example.com"
 people: []
@@ -1129,7 +1117,7 @@ program:
 workstreams:
   - name: "EXAMPLETEAM Gaps"
     aliases: ["exampleteam"]
-    area_paths: ['One\\Adventure\\EXAMPLETEAM']
+    area_paths: ['Example\\Contoso\\EXAMPLETEAM']
     dri_email: "owner@example.com"
     why_it_matters: "Blocks the ramp decision."
     history_summary: "High risk for 3 consecutive issues."

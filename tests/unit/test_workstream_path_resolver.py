@@ -15,13 +15,13 @@ class _WorkstreamStub:
 
 def test_resolve_workstream_id_loose_longest_prefers_longest_prefix() -> None:
     workstreams = (
-        _WorkstreamStub(id="broad", area_paths=("One\\Adventure",)),
-        _WorkstreamStub(id="specific", area_paths=("One\\Adventure\\Acme",)),
+        _WorkstreamStub(id="broad", area_paths=("Example\\Contoso",)),
+        _WorkstreamStub(id="specific", area_paths=("Example\\Contoso\\Acme",)),
     )
 
     assert (
         workstream_path_resolver.resolve_workstream_id_loose_longest(
-            "One\\Adventure\\Acme\\Checkout",
+            "Example\\Contoso\\Acme\\Checkout",
             workstreams,
         )
         == "specific"
@@ -46,13 +46,13 @@ def test_resolve_workstream_id_loose_longest_accepts_none() -> None:
 
 def test_resolve_workstream_id_strict_longest_prefers_longest_separator_match() -> None:
     workstreams = (
-        _WorkstreamStub(id="broad", area_paths=("One\\Adventure",)),
-        _WorkstreamStub(id="specific", area_paths=("One\\Adventure\\Acme",)),
+        _WorkstreamStub(id="broad", area_paths=("Example\\Contoso",)),
+        _WorkstreamStub(id="specific", area_paths=("Example\\Contoso\\Acme",)),
     )
 
     assert (
         workstream_path_resolver.resolve_workstream_id_strict_longest(
-            "One\\Adventure\\Acme\\Checkout",
+            "Example\\Contoso\\Acme\\Checkout",
             workstreams,
         )
         == "specific"
@@ -72,11 +72,11 @@ def test_resolve_workstream_id_strict_longest_requires_separator_boundary() -> N
 
 
 def test_resolve_workstream_id_strict_longest_normalizes_trailing_slashes() -> None:
-    workstreams = (_WorkstreamStub(id="acme", area_paths=("One\\Adventure\\Acme\\",)),)
+    workstreams = (_WorkstreamStub(id="acme", area_paths=("Example\\Contoso\\Acme\\",)),)
 
     assert (
         workstream_path_resolver.resolve_workstream_id_strict_longest(
-            "One\\Adventure\\Acme\\",
+            "Example\\Contoso\\Acme\\",
             workstreams,
         )
         == "acme"

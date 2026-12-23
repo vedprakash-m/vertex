@@ -290,7 +290,7 @@ def _point(point_date: date, target_date: date) -> TrajectoryPoint:
         assigned_to="owner@example.com",
         target_date=target_date,
         risk_level=RiskLevel.LOW,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme",),
     )
 

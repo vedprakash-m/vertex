@@ -165,10 +165,10 @@ def test_diff_cli_since_last_confirmed_renders_semantic_v2_sections(
     )
 
     for point in (
-        TrajectoryPoint(date=date(2026, 5, 6), state="Active", assigned_to="owner-a", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme\\Deployment"),
-        TrajectoryPoint(date=date(2026, 5, 7), state="Active", assigned_to="owner-b", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme\\Deployment"),
-        TrajectoryPoint(date=date(2026, 5, 8), state="Active", assigned_to="owner-c", target_date=date(2026, 5, 14), risk_level=RiskLevel.HIGH, area_path="One\\Adventure\\Acme\\Deployment"),
-        TrajectoryPoint(date=date(2026, 5, 9), state="Active", assigned_to="owner-d", target_date=date(2026, 5, 16), risk_level=RiskLevel.HIGH, area_path="One\\Adventure\\Acme\\Deployment"),
+        TrajectoryPoint(date=date(2026, 5, 6), state="Active", assigned_to="owner-a", target_date=date(2026, 5, 10), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme\\Deployment"),
+        TrajectoryPoint(date=date(2026, 5, 7), state="Active", assigned_to="owner-b", target_date=date(2026, 5, 12), risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme\\Deployment"),
+        TrajectoryPoint(date=date(2026, 5, 8), state="Active", assigned_to="owner-c", target_date=date(2026, 5, 14), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme\\Deployment"),
+        TrajectoryPoint(date=date(2026, 5, 9), state="Active", assigned_to="owner-d", target_date=date(2026, 5, 16), risk_level=RiskLevel.HIGH, area_path="Example\\Contoso\\Acme\\Deployment"),
     ):
         append_trajectory_point("acme", 900001, point, programs_root=programs_root)
 
@@ -355,7 +355,7 @@ def _seed_v2_report_layout(repo_root: Path, tmp_path: Path) -> tuple[Path, Path,
             "schema_version": "2.0",
             "workstreams": [{
                 "id": "deployment_readiness", "name": "Deployment Readiness",
-                "area_paths": ["One\\Adventure\\Acme\\Deployment"], "dri_email": "owner@example.com",
+                "area_paths": ["Example\\Contoso\\Acme\\Deployment"], "dri_email": "owner@example.com",
             }],
         }),
         encoding="utf-8",
@@ -398,7 +398,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Active",
             assigned_to="Vertex Maintainer",
             assigned_to_email="maintainer@example.com",
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 10),
             risk_level=RiskLevel.MEDIUM,
@@ -424,7 +424,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="At Risk",
             assigned_to="Vertex Maintainer",
             assigned_to_email="maintainer@example.com",
-            area_path="One\\Adventure\\Contoso\\Networking",
+            area_path="Example\\Contoso\\Contoso\\Networking",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 8),
             risk_level=RiskLevel.HIGH,
@@ -459,7 +459,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Proposed",
             assigned_to="Vertex Maintainer",
             assigned_to_email="maintainer@example.com",
-            area_path="One\\Adventure\\Fabrikam\\Acme\\Scenarios",
+            area_path="Example\\Contoso\\Fabrikam\\Acme\\Scenarios",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.LOW,
@@ -472,7 +472,7 @@ def _sample_items(as_of: datetime) -> tuple[WorkItem, ...]:
                     changed_by="Vertex Maintainer",
                     changed_by_email="maintainer@example.com",
                     changed_date=as_of,
-                    fields_changed={"AreaPath": (None, "One\\Adventure\\Fabrikam\\Acme\\Scenarios")},
+                    fields_changed={"AreaPath": (None, "Example\\Contoso\\Fabrikam\\Acme\\Scenarios")},
                 )
             ],
             comments=[],
@@ -499,7 +499,7 @@ def _sample_items_with_diff(as_of: datetime) -> tuple[WorkItem, ...]:
             state="Active",
             assigned_to="Vertex Maintainer",
             assigned_to_email="maintainer@example.com",
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 16),
             risk_level=RiskLevel.MEDIUM,

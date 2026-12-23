@@ -50,7 +50,7 @@ def test_render_freshness_alert_card_includes_actions() -> None:
         state="Active",
         assigned_to="Jordan Rivera",
         assigned_to_email="jordan@example.com",
-        area_path="One\\Adventure\\Acme\\Deployment",
+        area_path="Example\\Contoso\\Acme\\Deployment",
         iteration_path="FY26\\Sprint 20",
         target_date=date(2026, 5, 1),
         risk_level=RiskLevel.LOW,

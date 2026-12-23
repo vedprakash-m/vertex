@@ -10,7 +10,7 @@ teams:
     status: active
     parent_team_id: null
     area_paths:
-      - "One\\Adventure\\Fabrikam\\Platform"
+      - "Example\\Contoso\\Fabrikam\\Platform"
     legacy_programs: []  # Migration-only carrier; not v2 authority.
     verifications:
       - field_name: "name"

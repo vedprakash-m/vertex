@@ -15,7 +15,7 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids() -> 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -26,7 +26,7 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids() -> 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(
                 dependency_ado_queries=(
                     DependencyADOQuery(
@@ -79,7 +79,7 @@ def test_load_dependency_program_items_reads_configured_area_paths_and_ids() -> 
                         "System.WorkItemType": "Feature",
                         "System.Title": "EXAMPLETEAM owner action",
                         "System.State": "Active",
-                        "System.AreaPath": "One\\Adventure\\Acme",
+                        "System.AreaPath": "Example\\Contoso\\Acme",
                         "System.IterationPath": "One\\FY26\\Q4",
                         "System.AssignedTo": {"displayName": "Owner", "uniqueName": "owner@example.com"},
                         "System.ChangedDate": "2026-05-07T09:00:00+00:00",
@@ -152,7 +152,7 @@ def test_build_dependency_signals_records_frozen_query_state_history() -> None:
         resolution_path="cross_org_onedeploy",
         items=(dependency_item,),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     state_sink: dict[str, dict[str, object]] = {}
     previous_state: dict[str, dict[str, object]] = {}
 

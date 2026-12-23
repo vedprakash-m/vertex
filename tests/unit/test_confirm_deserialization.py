@@ -48,7 +48,7 @@ def _minimal_work_item_payload() -> dict:
         "type": "Deliverable",
         "title": "Ship it",
         "state": "Active",
-        "area_path": "One\\Adventure\\Acme",
+        "area_path": "Example\\Contoso\\Acme",
         "iteration_path": "One\\Sprint 1",
         "risk_level": "low",
         "fetched_at": "2026-06-05T00:00:00",

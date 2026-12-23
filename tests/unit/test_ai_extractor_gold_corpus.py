@@ -145,7 +145,7 @@ def _sample_item(item_id: int) -> WorkItem:
         state="Active",
         assigned_to="owner@example.com",
         assigned_to_email="owner@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="Sprint 1",
         target_date=date(2026, 6, 15),
         risk_level=RiskLevel.MEDIUM,

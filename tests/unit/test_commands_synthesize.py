@@ -345,7 +345,7 @@ def test_synthesize_workstream_writes_pending_proposal_and_supersedes_prior_pend
             assigned_to="operator",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -358,7 +358,7 @@ def test_synthesize_workstream_writes_pending_proposal_and_supersedes_prior_pend
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -458,7 +458,7 @@ def test_synthesize_workstream_expires_stale_pending_proposals_via_ttl(monkeypat
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -524,7 +524,7 @@ def test_synthesize_cli_invokes_command(monkeypatch, tmp_path: Path) -> None:
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -588,7 +588,7 @@ def test_synthesize_workstream_stamps_edition_issue_lineage(monkeypatch, tmp_pat
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -1087,7 +1087,7 @@ def test_synthesize_workstream_reads_sqlite_backed_signals_and_trajectories(monk
             assigned_to="operator",
             target_date=date(2026, 5, 10),
             risk_level=RiskLevel.MEDIUM,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
     )
     trajectory_store.append(
@@ -1099,7 +1099,7 @@ def test_synthesize_workstream_reads_sqlite_backed_signals_and_trajectories(monk
             assigned_to="operator",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
     )
     trajectory_store.append(
@@ -1111,7 +1111,7 @@ def test_synthesize_workstream_reads_sqlite_backed_signals_and_trajectories(monk
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
     )
 
@@ -1175,7 +1175,7 @@ def test_synthesize_workstream_passes_cached_contradictions_for_workstream_items
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -1346,7 +1346,7 @@ people:
             assigned_to="operator",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -1359,7 +1359,7 @@ people:
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -1470,7 +1470,7 @@ people:
             assigned_to="operator",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Networking",
+            area_path="Example\\Contoso\\Acme\\Networking",
         ),
         programs_root=programs_root,
     )
@@ -1551,7 +1551,7 @@ workstreams:
   - id: networking
     name: Networking
     area_paths:
-      - One\\Adventure\\Acme\\Networking
+      - Example\\Contoso\\Acme\\Networking
 """.strip()
         + "\n",
         encoding="utf-8",

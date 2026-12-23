@@ -69,7 +69,7 @@ def test_summarize_command_writes_summary_from_approved_signals_only(monkeypatch
             assigned_to="priya@example.com",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
         ),
         programs_root=programs_root,
     )
@@ -82,7 +82,7 @@ def test_summarize_command_writes_summary_from_approved_signals_only(monkeypatch
             assigned_to="priya@example.com",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
         ),
         programs_root=programs_root,
     )
@@ -174,7 +174,7 @@ def test_summarize_command_reads_signals_and_trajectories_from_sqlite_backend(mo
             assigned_to="priya@example.com",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.MEDIUM,
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
         ),
     )
     trajectory_store.append(
@@ -186,7 +186,7 @@ def test_summarize_command_reads_signals_and_trajectories_from_sqlite_backend(mo
             assigned_to="priya@example.com",
             target_date=date(2026, 5, 17),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme",
+            area_path="Example\\Contoso\\Acme",
         ),
     )
 
@@ -579,7 +579,7 @@ def test_build_default_summary_generator_returns_disabled_generator_without_call
     assert isinstance(generator, summarize.SummaryGenerator)
     assert generator.generate(
         program=summarize.Program(schema_version="2.0", id="acme", name="Acme Demo"),
-        workstream=summarize.Workstream(id="acme", name="Deployment Readiness", area_paths=("One\\Adventure\\Acme",)),
+        workstream=summarize.Workstream(id="acme", name="Deployment Readiness", area_paths=("Example\\Contoso\\Acme",)),
         prior_summary=None,
         signals=(),
         drift_patterns=(),
@@ -625,7 +625,7 @@ name: Acme Demo
 ado:
   organization: your-org
   project: One
-  area_paths: ['One\\Adventure\\Acme']
+  area_paths: ['Example\\Contoso\\Acme']
   work_item_types: ["Feature"]
   excluded_states: ["Removed"]
   date_window_days: 14
@@ -639,14 +639,14 @@ ado:
         'workstreams:',
         '  - id: acme',
         '    name: Deployment Readiness',
-        "    area_paths: ['One\\Adventure\\Acme']",
+        "    area_paths: ['Example\\Contoso\\Acme']",
     ]
     if include_second_workstream:
         workstreams_yaml.extend(
             [
                 '  - id: exd',
                 '    name: EXD on EXN',
-                "    area_paths: ['One\\Adventure\\Contoso']",
+                "    area_paths: ['Example\\Contoso\\Contoso']",
             ]
         )
     (program_dir / "workstreams.yaml").write_text("\n".join(workstreams_yaml), encoding="utf-8")

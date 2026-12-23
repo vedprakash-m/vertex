@@ -209,7 +209,7 @@ def test_build_dri_summaries_routes_non_responder_to_alternate_owner() -> None:
             assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=18),
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
     report = FreshnessReport(
@@ -290,7 +290,7 @@ def test_build_freshness_report_emits_non_responder_findings_from_previous_notif
             assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=5),
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
 
@@ -403,7 +403,7 @@ def test_build_freshness_report_emits_ghost_change_when_workstream_blurb_is_unch
             assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
             changed_date=AS_OF - timedelta(days=1),
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
 
@@ -482,7 +482,7 @@ def test_build_freshness_report_emits_data_unavailable_when_activity_timestamp_i
             state="Active",
             assigned_to="Example Owner",
             assigned_to_email="priya@example.com",
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="FY26\\Sprint 20",
             target_date=None,
             risk_level=RiskLevel.LOW,
@@ -518,7 +518,7 @@ def _work_item(
     target_date: date | None = None,
     assigned_to: str | None = None,
     assigned_to_email: str | None = None,
-    area_path: str = "One\\Adventure\\Acme\\Deployment",
+    area_path: str = "Example\\Contoso\\Acme\\Deployment",
     changed_date: datetime | None = None,
     description: str | None = None,
     comments: tuple[Comment, ...] = (),
@@ -573,7 +573,7 @@ def _snapshot_item(
         title=f"Work item {work_item_id}",
         state=state,
         assigned_to=assigned_to,
-        area_path="One\\Adventure\\Acme\\Deployment",
+        area_path="Example\\Contoso\\Acme\\Deployment",
         target_date=target_date,
         risk_level=risk_level,
         tags=[],
@@ -614,7 +614,7 @@ def _program_context(alternate_owner: str | None) -> NarrativeProgramContext:
             ProgramWorkstream(
                 name="Acme",
                 aliases=("acme",),
-                area_paths=("One\\Adventure\\Acme",),
+                area_paths=("Example\\Contoso\\Acme",),
                 dri_email="priya@example.com",
                 alternate_owner=alternate_owner,
                 description=None,

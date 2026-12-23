@@ -25,7 +25,7 @@ def test_append_trajectory_point_skips_timestamp_only_duplicates(tmp_path: Path)
         assigned_to="Operator",
         target_date=date(2026, 5, 30),
         risk_level=RiskLevel.MEDIUM,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme", "release"),
     )
     duplicate_snapshot = TrajectoryPoint(
@@ -34,7 +34,7 @@ def test_append_trajectory_point_skips_timestamp_only_duplicates(tmp_path: Path)
         assigned_to="Operator",
         target_date=date(2026, 5, 30),
         risk_level=RiskLevel.MEDIUM,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme", "release"),
     )
     changed_snapshot = TrajectoryPoint(
@@ -43,7 +43,7 @@ def test_append_trajectory_point_skips_timestamp_only_duplicates(tmp_path: Path)
         assigned_to="Operator",
         target_date=date(2026, 6, 6),
         risk_level=RiskLevel.HIGH,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme", "release"),
     )
 

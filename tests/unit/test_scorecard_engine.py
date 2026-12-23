@@ -118,7 +118,7 @@ def test_build_scorecard_aggregates_signals_and_carries_prior_risk() -> None:
         _build_work_item(
             1,
             item_type="Feature",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["blocked"],
             risk_level=RiskLevel.HIGH,
             revisions=[stale_revision],
@@ -127,7 +127,7 @@ def test_build_scorecard_aggregates_signals_and_carries_prior_risk() -> None:
         _build_work_item(
             2,
             item_type="Risk",
-            area_path="One\\Adventure\\Networking",
+            area_path="Example\\Contoso\\Networking",
             tags=["EXAMPLETEAM"],
             risk_level=RiskLevel.MEDIUM,
             assigned_to=None,
@@ -137,7 +137,7 @@ def test_build_scorecard_aggregates_signals_and_carries_prior_risk() -> None:
         _build_work_item(
             3,
             item_type="Risk",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["Velocity"],
             risk_level=RiskLevel.LOW,
             revisions=high_activity_revisions,
@@ -155,7 +155,7 @@ def test_build_scorecard_aggregates_signals_and_carries_prior_risk() -> None:
                 title="Old",
                 state="Active",
                 assigned_to="Vertex Maintainer",
-                area_path="One\\Adventure\\Deployment",
+                area_path="Example\\Contoso\\Deployment",
                 target_date=None,
                 risk_level=RiskLevel.LOW,
                 tags=[],
@@ -301,7 +301,7 @@ def test_build_scorecard_uses_slice_contract_filters_instead_of_blank_ado_filter
         _build_work_item(
             21,
             item_type="Feature",
-            area_path="One\\Adventure\\ExampleDirect\\Storage",
+            area_path="Example\\Contoso\\ExampleDirect\\ExampleStorage",
             tags=["ExamplePilot", "PerfTesting"],
             risk_level=RiskLevel.HIGH,
             title="[Acme-EXD] Performance Signoff",
@@ -309,7 +309,7 @@ def test_build_scorecard_uses_slice_contract_filters_instead_of_blank_ado_filter
         _build_work_item(
             22,
             item_type="Feature",
-            area_path="One\\Adventure\\HWHealth\\Example",
+            area_path="Example\\Contoso\\ExampleHealth\\Example",
             tags=["ExampleBackend"],
             risk_level=RiskLevel.MEDIUM,
             title="[EXD on Acme] GDCO Ticket Automation Validation",
@@ -317,7 +317,7 @@ def test_build_scorecard_uses_slice_contract_filters_instead_of_blank_ado_filter
         _build_work_item(
             23,
             item_type="Feature",
-            area_path="One\\Adventure\\ExampleDirect\\Storage",
+            area_path="Example\\Contoso\\ExampleDirect\\ExampleStorage",
             tags=["ExamplePilot"],
             risk_level=RiskLevel.LOW,
             title="Unrelated EXD item",
@@ -356,7 +356,7 @@ def test_assign_dimension_items_prefers_saved_query_url_when_slice_is_anchored()
         _build_work_item(
             41,
             item_type="Feature",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["Acme Deployment"],
             risk_level=RiskLevel.MEDIUM,
             title="Deployment blocker",
@@ -390,7 +390,7 @@ def test_assign_dimension_items_limits_saved_query_slices_to_their_query_scope()
         _build_work_item(
             41,
             item_type="Feature",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["Acme Deployment"],
             risk_level=RiskLevel.MEDIUM,
             title="Deployment blocker",
@@ -406,7 +406,7 @@ def test_assign_dimension_items_limits_saved_query_slices_to_their_query_scope()
         _build_work_item(
             43,
             item_type="Feature",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["Acme Deployment"],
             risk_level=RiskLevel.LOW,
             title="Deployment item missing provenance",
@@ -437,7 +437,7 @@ def test_assign_dimension_items_keeps_explicit_ids_outside_saved_query_scope() -
         _build_work_item(
             61,
             item_type="Feature",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["Acme Deployment"],
             risk_level=RiskLevel.MEDIUM,
             title="Scoped deployment blocker",
@@ -445,7 +445,7 @@ def test_assign_dimension_items_keeps_explicit_ids_outside_saved_query_scope() -
         _build_work_item(
             62,
             item_type="Feature",
-            area_path="One\\Adventure\\Networking",
+            area_path="Example\\Contoso\\Networking",
             tags=["Acme Deployment"],
             risk_level=RiskLevel.LOW,
             title="Explicit networking follow-through",
@@ -477,7 +477,7 @@ def test_assign_dimension_items_intersects_dimension_and_slice_contract_filters(
         _build_work_item(
             51,
             item_type="Feature",
-            area_path="One\\Adventure\\Deployment",
+            area_path="Example\\Contoso\\Deployment",
             tags=["Acme Deployment"],
             risk_level=RiskLevel.MEDIUM,
             title="Deployment blocker",
@@ -532,7 +532,7 @@ def test_assign_dimension_items_manual_only_uses_explicit_item_ids() -> None:
         _build_work_item(
             31,
             item_type="Feature",
-            area_path="One\\Adventure\\ExampleDirect\\Storage",
+            area_path="Example\\Contoso\\ExampleDirect\\ExampleStorage",
             tags=["ExamplePilot"],
             risk_level=RiskLevel.HIGH,
             title="Performance Signoff",
@@ -540,7 +540,7 @@ def test_assign_dimension_items_manual_only_uses_explicit_item_ids() -> None:
         _build_work_item(
             32,
             item_type="Feature",
-            area_path="One\\Adventure\\ExampleDirect\\Control",
+            area_path="Example\\Contoso\\ExampleDirect\\ExampleControl",
             tags=["ExamplePilot"],
             risk_level=RiskLevel.MEDIUM,
             title="Manual only item",

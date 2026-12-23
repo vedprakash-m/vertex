@@ -240,7 +240,7 @@ def _program_context() -> NarrativeProgramContext:
             ProgramWorkstream(
                 name="Deployment Velocity",
                 aliases=("deployment",),
-                area_paths=("One\\Adventure\\Acme\\Deployment",),
+                area_paths=("Example\\Contoso\\Acme\\Deployment",),
                 dri_email="owner@example.com",
                 alternate_owner=None,
                 description="Deployment stream",
@@ -258,7 +258,7 @@ def _item(work_item_id: int) -> WorkItem:
         state="Active",
         assigned_to="Owner",
         assigned_to_email="owner@example.com",
-        area_path="One\\Adventure\\Acme\\Deployment",
+        area_path="Example\\Contoso\\Acme\\Deployment",
         iteration_path="One\\Iteration",
         target_date=date(2026, 5, 30),
         risk_level=RiskLevel.MEDIUM,

@@ -32,7 +32,7 @@ def test_watch_program_once_appends_incremental_ado_signals(monkeypatch, tmp_pat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -43,7 +43,7 @@ def test_watch_program_once_appends_incremental_ado_signals(monkeypatch, tmp_pat
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -56,7 +56,7 @@ def test_watch_program_once_appends_incremental_ado_signals(monkeypatch, tmp_pat
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -123,7 +123,7 @@ def test_watch_program_requires_l2_maturity(tmp_path: Path) -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -134,7 +134,7 @@ def test_watch_program_requires_l2_maturity(tmp_path: Path) -> None:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -160,7 +160,7 @@ def test_watch_program_once_uses_sqlite_stores_when_program_configured(tmp_path:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -172,7 +172,7 @@ def test_watch_program_once_uses_sqlite_stores_when_program_configured(tmp_path:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -185,7 +185,7 @@ def test_watch_program_once_uses_sqlite_stores_when_program_configured(tmp_path:
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -250,7 +250,7 @@ def test_watch_program_fails_fast_when_workiq_source_is_not_configured(monkeypat
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -261,7 +261,7 @@ def test_watch_program_fails_fast_when_workiq_source_is_not_configured(monkeypat
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -296,7 +296,7 @@ def test_watch_program_fails_fast_when_kusto_source_has_no_queries(monkeypatch, 
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -308,7 +308,7 @@ def test_watch_program_fails_fast_when_kusto_source_has_no_queries(monkeypatch, 
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -336,7 +336,7 @@ def test_watch_program_fails_fast_when_icm_source_has_no_available_path(monkeypa
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -347,7 +347,7 @@ def test_watch_program_fails_fast_when_icm_source_has_no_available_path(monkeypa
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -490,7 +490,7 @@ def test_watch_program_defaults_intraday_sources_to_ado_and_icm_when_icm_ready(m
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -502,7 +502,7 @@ def test_watch_program_defaults_intraday_sources_to_ado_and_icm_when_icm_ready(m
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -551,7 +551,7 @@ def test_watch_program_defaults_intraday_sources_to_ado_only_when_icm_not_ready(
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -562,7 +562,7 @@ def test_watch_program_defaults_intraday_sources_to_ado_only_when_icm_not_ready(
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -608,7 +608,7 @@ def test_watch_program_once_daily_cadence_uses_freshness_and_dependency_signals(
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -619,7 +619,7 @@ def test_watch_program_once_daily_cadence_uses_freshness_and_dependency_signals(
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -631,7 +631,7 @@ def test_watch_program_once_daily_cadence_uses_freshness_and_dependency_signals(
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,
@@ -725,7 +725,7 @@ def test_watch_program_once_dedupes_workiq_signals_across_polls(monkeypatch, tmp
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -736,7 +736,7 @@ def test_watch_program_once_dedupes_workiq_signals_across_polls(monkeypatch, tmp
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )

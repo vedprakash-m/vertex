@@ -34,14 +34,14 @@ def test_load_wiql_golden_query_signals_emits_wiql_and_graph_signals() -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     executed_wiql: list[str] = []
 
     class _FakeADOClient:
@@ -94,14 +94,14 @@ def test_load_wiql_golden_query_signals_marks_capped_result_degraded() -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
 
     class _CappedADOClient:
         def __init__(self, *args, **kwargs) -> None:
@@ -139,14 +139,14 @@ def test_load_wiql_golden_query_signals_under_cap_is_not_degraded() -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
             api_timeout_seconds=30,
         ),
     )
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
 
     class _SmallADOClient:
         def __init__(self, *args, **kwargs) -> None:

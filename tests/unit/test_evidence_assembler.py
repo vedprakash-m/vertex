@@ -40,7 +40,7 @@ def test_assemble_section_evidence_brief_for_workstream_includes_deltas_signals_
                 title="Deployment gate",
                 state="Active",
                 assigned_to="Operator",
-                area_path="One\\Adventure\\Acme",
+                area_path="Example\\Contoso\\Acme",
                 target_date=date(2026, 5, 18),
                 risk_level=RiskLevel.MEDIUM,
                 tags=[],
@@ -151,8 +151,8 @@ def test_assemble_section_evidence_brief_for_workstream_includes_deltas_signals_
 def test_assemble_section_evidence_brief_for_exec_summary_aggregates_and_omits_kpis() -> None:
     as_of = datetime(2026, 5, 17, 12, 0, tzinfo=timezone.utc)
     items = (
-        _work_item(101, title="Acme gate", risk_level=RiskLevel.HIGH, target_date=date(2026, 5, 20), area_path="One\\Adventure\\Acme"),
-        _work_item(201, title="EXD gate", risk_level=RiskLevel.MEDIUM, target_date=date(2026, 5, 22), area_path="One\\Adventure\\Contoso"),
+        _work_item(101, title="Acme gate", risk_level=RiskLevel.HIGH, target_date=date(2026, 5, 20), area_path="Example\\Contoso\\Acme"),
+        _work_item(201, title="EXD gate", risk_level=RiskLevel.MEDIUM, target_date=date(2026, 5, 22), area_path="Example\\Contoso\\Contoso"),
     )
     signals = (
         Signal(
@@ -291,7 +291,7 @@ def _work_item(
     title: str,
     risk_level: RiskLevel,
     target_date: date,
-    area_path: str = "One\\Adventure\\Acme",
+    area_path: str = "Example\\Contoso\\Acme",
 ) -> WorkItem:
     return WorkItem(
         id=work_item_id,

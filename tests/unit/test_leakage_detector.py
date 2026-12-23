@@ -14,8 +14,8 @@ def test_detect_leakage_flags_workiq_signals_without_post_signal_ado_update() ->
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
     pre_signal_update = datetime(2026, 5, 7, 9, 0, tzinfo=timezone.utc)
     items = (
-        _item(1001, area_path="One\\Adventure\\Acme", changed_at=pre_signal_update, owner="operator@example.com"),
-        _item(1002, area_path="One\\Adventure\\Acme", changed_at=pre_signal_update, owner="operator@example.com"),
+        _item(1001, area_path="Example\\Contoso\\Acme", changed_at=pre_signal_update, owner="operator@example.com"),
+        _item(1002, area_path="Example\\Contoso\\Acme", changed_at=pre_signal_update, owner="operator@example.com"),
     )
     signals = (
         Signal(
@@ -55,7 +55,7 @@ def test_detect_leakage_flags_workiq_signals_without_post_signal_ado_update() ->
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 20),
                     risk_level=RiskLevel.MEDIUM,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
             ),
             1002: (),
@@ -88,7 +88,7 @@ def test_detect_leakage_ignores_preview_only_workiq_signals() -> None:
     )
 
     report = detect_leakage(
-        (_item(1001, area_path="One\\Adventure\\Acme", changed_at=datetime(2026, 5, 7, tzinfo=timezone.utc), owner="operator@example.com"),),
+        (_item(1001, area_path="Example\\Contoso\\Acme", changed_at=datetime(2026, 5, 7, tzinfo=timezone.utc), owner="operator@example.com"),),
         (signal,),
         trajectory_loader=lambda work_item_id: (),
     )
@@ -131,7 +131,7 @@ def test_load_approved_workiq_signals_excludes_legacy_preview_identity(
 def test_detect_leakage_cancels_when_ado_update_happens_after_signal_within_window() -> None:
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
     items = (
-        _item(1001, area_path="One\\Adventure\\Acme", changed_at=datetime(2026, 5, 9, 9, 0, tzinfo=timezone.utc), owner="operator@example.com"),
+        _item(1001, area_path="Example\\Contoso\\Acme", changed_at=datetime(2026, 5, 9, 9, 0, tzinfo=timezone.utc), owner="operator@example.com"),
     )
     signals = (
         Signal(
@@ -163,7 +163,7 @@ def test_detect_leakage_cancels_when_ado_update_happens_after_signal_within_wind
 def test_detect_leakage_ignores_low_confidence_entity_links() -> None:
     as_of = datetime(2026, 5, 10, 18, 0, tzinfo=timezone.utc)
     items = (
-        _item(1002, area_path="One\\Adventure\\Acme", changed_at=as_of, owner="operator@example.com"),
+        _item(1002, area_path="Example\\Contoso\\Acme", changed_at=as_of, owner="operator@example.com"),
     )
     signals = (
         Signal(
@@ -195,7 +195,7 @@ def test_detect_leakage_ignores_low_confidence_entity_links() -> None:
 def test_detect_leakage_cancels_when_owner_comment_happens_after_signal() -> None:
     item = _item(
         1003,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         changed_at=datetime(2026, 5, 1, 9, 0, tzinfo=timezone.utc),
         owner="operator@example.com",
     )

@@ -1,0 +1,3 @@
+Draft readiness: 100% — Preview checks not evaluated; publish gates not evaluated.
+Draft readiness: 100% — Preview checks passed; publish gates not evaluated.
+Draft readiness: 80% — 1 quality gate failed; publish gates not evaluated.

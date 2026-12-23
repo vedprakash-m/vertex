@@ -222,6 +222,8 @@ def test_generate_report_draft_computes_readiness_from_v2_signal_context(repo_ro
     assert artifacts.draft_readiness.coverage_gap_count == 1
     assert artifacts.draft_readiness.missing_narrative_count > 0
     assert artifacts.draft_readiness.summary.startswith("Draft readiness:")
+    assert "publish gates not evaluated" in artifacts.draft_readiness.summary
+    assert "no outstanding blockers" not in artifacts.draft_readiness.summary
 
 
 def test_generate_report_draft_persists_scorecard_eta_override(repo_root: Path, tmp_path: Path) -> None:

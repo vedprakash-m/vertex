@@ -1699,6 +1699,8 @@ def test_triage_cli_prints_readiness_summary(monkeypatch, repo_root: Path, tmp_p
     assert result.exit_code in {2, 3}
     assert "Triage: acme_weekly" in result.stdout
     assert "Draft readiness:" in result.stdout
+    assert "publish gates not evaluated" in result.stdout
+    assert "no outstanding blockers" not in result.stdout
     assert "NEEDS ATTENTION:" in result.stdout
     assert "ADO VITALITY:" in result.stdout
     assert "1/2 items updated this week (50%)" in result.stdout
