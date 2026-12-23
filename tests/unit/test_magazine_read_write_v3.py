@@ -27,7 +27,7 @@ TEMPLATE_ROOT = (
 @pytest.mark.parametrize(("provider", "rows", "expected", "published_at"), [
     (None, [("7.0", "major"), *((f"7.{index}", f"draft-{index}") for index in range(1, 26))], ("7.0", "major"), "major"),
     ("7.0", [("6.0", "six"), ("7.0", "seven")], ("7.0", "seven"), "provider"),
-    ("8.0", [("6.0", "six"), ("7.0", "seven")], ("8.0", "provider"), "provider"),
+    ("8.0", [("6.0", "six"), ("7.0", "seven")], ("8.0", None), "provider"),
     ("8.0", [("6.0", "six"), ("7.0", "seven")], ("8.0", None), "seven"),
     ("8.0", [("7.0", "seven"), ("8.0", None)], ("8.0", None), "provider"),
 ])

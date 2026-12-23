@@ -606,9 +606,7 @@
     const publishedVersion = providerVersion ?? latestPublished?.version ?? null;
     const publishedRow = publishedVersion == null ? null : history.find(row => row.version === String(publishedVersion));
     const providerPublishedAt = sitePage.PublishedAt ?? sitePage.LastPublishedAt ?? null;
-    const publishedVersionAt = publishedRow
-      ? publishedRow.created
-      : providerVersion != null ? providerPublishedAt : null;
+    const publishedVersionAt = publishedRow?.created ?? null;
     const resolved = responseBody(responses, "pin-resolve") || {};
     const page = {
       site: String(plan.target.site),

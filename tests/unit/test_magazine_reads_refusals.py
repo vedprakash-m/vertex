@@ -1309,6 +1309,7 @@ def test_manual_pin_preserves_explicit_null_publication_time(tmp_path: Path) -> 
     rows = magazine_records.load_issue(programs / "acme", "acme_wins", 1)
     assert "latest_published_version_at" in rows.receipts[0]
     assert rows.receipts[0]["latest_published_version_at"] is None
+    assert rows.receipts[0]["published_at"] == "2026-12-12T21:00:00Z"
     metric = replace(plan, read_id="read-metrics", purpose="metrics")
     summary = ReadSummary(metric.read_id, "metrics", 1, NOW, "agent", (), {"page": dict(plan.target), "lifetime": {"views": 1, "unique_viewers": 1, "complete": True}}, "")
     with pytest.raises(ValueError, match="fresh pin"):
