@@ -588,20 +588,25 @@
     };
     const versionsBody = responseBody(responses, "versions") || {};
     const currentUser = responseBody(responses, "current-user") || {};
-    const versions = (versionsBody.value || [])
+    const history = (versionsBody.value || [])
       .filter(row => row && row.VersionLabel)
       .sort((left, right) => compareVersions(
         left.VersionLabel,
         right.VersionLabel
       ))
-      .slice(-20)
       .map(row => ({
         version: String(row.VersionLabel),
         created: row.Created ?? null
       }));
-    const latestPublished = versions
+    const versions = history.slice(-20);
+    const latestPublished = history
       .filter(row => String(row.version).endsWith(".0"))
       .at(-1) || null;
+    const providerVersion = sitePage.LatestPublishedVersion ?? sitePage.PublishedVersion ?? null;
+    const publishedVersion = providerVersion ?? latestPublished?.version ?? null;
+    const publishedRow = publishedVersion == null ? null : history.find(row => row.version === String(publishedVersion));
+    const providerPublishedAt = sitePage.PublishedAt ?? sitePage.LastPublishedAt ?? null;
+    const publishedVersionAt = publishedRow?.created ?? null;
     const resolved = responseBody(responses, "pin-resolve") || {};
     const page = {
       site: String(plan.target.site),
@@ -634,16 +639,9 @@
           : sitePage.IsPageCheckedOutToCurrentUser ||
             fileState.CheckOutType !== 2,
       versions,
-      latest_published_version:
-        sitePage.LatestPublishedVersion ??
-        sitePage.PublishedVersion ??
-        latestPublished?.version ??
-        null,
-      published_at:
-        sitePage.PublishedAt ??
-        sitePage.LastPublishedAt ??
-        latestPublished?.created ??
-        null,
+      latest_published_version: publishedVersion,
+      latest_published_version_at: publishedVersionAt,
+      published_at: providerPublishedAt ?? latestPublished?.created ?? null,
       promoted_state: sitePage.PromotedState ?? item.PromotedState ?? null,
       page_layout_type: sitePage.PageLayoutType ?? null,
       moderation: sitePage.ModerationStatus ?? item.ModerationStatus ?? null,

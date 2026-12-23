@@ -543,6 +543,11 @@ def render_command(
         for result in evaluate_for_mode(context, "preview")
         if result.gate_id != "QG-4"
     )
+    if check and any(not result.passed for result in preliminary):
+        for result in preliminary:
+            if not result.passed:
+                print(f"{result.gate_id}: {'; '.join(result.diagnostics)}")
+        raise typer.Exit(code=1)
     artifacts = render_issue(resolved, preliminary, "1.0.0")
     final = evaluate_for_mode(
         _gate_context(
@@ -561,6 +566,8 @@ def render_command(
             continue
         print(f"{result.gate_id}: {'; '.join(result.diagnostics)}")
     if check:
+        if any(not result.passed for result in final):
+            raise typer.Exit(code=1)
         return
     meta = {
         "schema_version": "1.0",

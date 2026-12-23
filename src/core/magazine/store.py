@@ -18,7 +18,7 @@ from src.core.people_entity_schema import (AliasStatus, CanonicalEntity,
 from src.core.people_namespace_bridge import resolve_ref_to_canonical_entity_id
 from src.core.yaml_utils import load_yaml_mapping
 from .models import (ActionLink, ArticlePlug, AudienceConfig, BannerConfig, ClosingConfig, ContactLine,
-    KIND_FIELDS, PRIMITIVE_KINDS, validate_stat_capacity, validate_type_class, validate_url,
+    KIND_FIELDS, PRIMITIVE_KINDS, validate_stat_capacity, validate_stat_type_class, validate_type_class, validate_url,
     EditionConfig, EvidenceLabel, FactPeriod, GroupConfig,
     HelpConfig, IssuePlan, ItemFact, ItemStatus, MagazineItem, PageConfig,
     PaletteConfig, Placement, PracticeItem, ResolvedIssue, ResolvedItem,
@@ -135,11 +135,14 @@ def _typography(value: object) -> TypographyConfig:
     unknown = sorted(set(raw) - allowed)
     if unknown:
         raise ValueError(f"typography has unknown field {unknown[0]!r}.")
-    return TypographyConfig(**{
+    result = TypographyConfig(**{
         name: (_str(raw.get(name, getattr(defaults, name)), f"typography.{name}") if name == "font_family"
                else validate_type_class(_str(raw.get(name, getattr(defaults, name)), f"typography.{name}")))
         for name in allowed
     })
+    validate_stat_type_class(result.featured_stat)
+    validate_stat_type_class(result.grid_stat)
+    return result
 def _id(value: object, pattern: re.Pattern[str], name: str) -> str:
     text = _str(value, name)
     if not pattern.fullmatch(text):
@@ -483,7 +486,7 @@ def item_from_payload(payload: Mapping[str, Any]) -> MagazineItem:
             try_it=_optional_str(raw.get("try_it"), "try_it"),
             footer_links=tuple(_card_link(value, "footer_links") for value in
                                _list(raw.get("footer_links") or [], "footer_links")),
-            stat_size=(None if raw.get("stat_size") is None else validate_type_class(_str(raw["stat_size"], "stat_size"))),
+            stat_size=(None if raw.get("stat_size") is None else validate_stat_type_class(_str(raw["stat_size"], "stat_size"))),
         )
     if kind == "practice":
         steps = _strings(raw.get("steps"), "step")
@@ -728,7 +731,7 @@ def resolve_issue(program_root: Path, edition: EditionConfig,
         ref for group in edition.groups
         for people_group in group.people for ref in people_group
     }
-    for ref in group_refs | set(_person_refs(edition)):
+    for ref in group_refs | set(_person_refs(edition)) | set(_person_refs(plan)):
         person = resolve(ref)
         registry[ref] = registry[person.entity_id] = person
     placed_ids = {resolved.item.id for resolved in resolved_items}

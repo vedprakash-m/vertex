@@ -75,38 +75,43 @@ def _sha256(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _format_text(value: str, **values: object) -> str:
+    protected = re.sub(r"\{\{(person:[^{}]+)\}\}", r"{{{{\1}}}}", value)
+    return protected.format(**values)
+
+
 def _topic_text(issue: ResolvedIssue) -> str:
     send_date = issue.plan.target_send_date
     months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     full = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-    topic = issue.edition.page.topic.format(
+    topic = _format_text(issue.edition.page.topic,
         issue=issue.plan.issue,
         month=months[send_date.month - 1],
         MONTH=full[send_date.month - 1].upper(),
         year=send_date.strftime("%Y"),
     )
-    return topic
+    return cards.resolved(issue, topic, None, escaped=False)
 
 
 def _title_values(issue: ResolvedIssue) -> dict[str, str]:
     values = {
-        "title": issue.edition.page.title,
+        "title": cards.resolved(issue, issue.edition.page.title, None, escaped=False),
         "topic": _topic_text(issue),
         "banner_url": issue.edition.page.banner.url,
-        "banner_alt": issue.edition.page.banner.alt,
+        "banner_alt": cards.resolved(issue, issue.edition.page.banner.alt, None, escaped=False),
     }
     template = getattr(issue.edition.page, "title_web_part", None)
     if template is None:
         return values
     return {
-        "title": str(getattr(template, "title", "{title}")).format(**values),
-        "topic": str(getattr(template, "topic", "{topic}")).format(**values),
-        "banner_url": str(
+        "title": cards.resolved(issue, _format_text(str(getattr(template, "title", "{title}")), **values), None, escaped=False),
+        "topic": cards.resolved(issue, _format_text(str(getattr(template, "topic", "{topic}")), **values), None, escaped=False),
+        "banner_url": _format_text(str(
             getattr(template, "banner_url", "{banner_url}")
-        ).format(**values),
-        "banner_alt": str(
+        ), **values),
+        "banner_alt": cards.resolved(issue, _format_text(str(
             getattr(template, "banner_alt", "{banner_alt}")
-        ).format(**values),
+        ), **values), None, escaped=False),
     }
 
 
@@ -393,7 +398,7 @@ def _scope_bar_html(issue: ResolvedIssue) -> str:
             detail = issue.edition.ui_labels["empty_group"]
         elif group.id in issue.plan.scope_labels:
             detail = (
-                f"{count} {escape(issue.plan.scope_labels[group.id], quote=True)}"
+                f"{count} {cards.resolved(issue, issue.plan.scope_labels[group.id], None)}"
             )
         else:
             noun = (
@@ -401,7 +406,7 @@ def _scope_bar_html(issue: ResolvedIssue) -> str:
                 if count == 1
                 else issue.edition.ui_labels["story_many"]
             )
-            detail = f"{count} {escape(noun, quote=True)}"
+            detail = f"{count} {cards.resolved(issue, noun, None)}"
         color = issue.edition.palette.groups.get(
             group.id, issue.edition.palette.accent
         )
@@ -421,7 +426,7 @@ def _scope_bar_html(issue: ResolvedIssue) -> str:
             f'{ink_style}'
             f'white-space:nowrap;">'
             f'<span style="color:{escape(color, quote=True)};">■</span>&nbsp;'
-            f"<strong>{escape(group.label, quote=True)}</strong>&nbsp;"
+            f"<strong>{cards.resolved(issue, group.label, None)}</strong>&nbsp;"
             f'<span style="color:{escape(secondary, quote=True)};">· '
             f"{detail.replace(' ', '&nbsp;')}</span></span>"
         )
@@ -446,7 +451,7 @@ def _intro_html(issue: ResolvedIssue) -> str:
         rendered = [
             f'<span class="{large}">'
             f"<span {primary_style}>"
-                f"{escape(issue.edition.intro[0], quote=False)}</span></span>"
+                f"{cards.resolved(issue, issue.edition.intro[0], None)}</span></span>"
         ]
         for text in issue.edition.intro[1:]:
             rendered.extend(
@@ -454,7 +459,7 @@ def _intro_html(issue: ResolvedIssue) -> str:
                     "<br>",
                     f'<span class="{small}">'
                     f'<span style="color:{escape(secondary, quote=True)};">'
-                    f"{escape(text, quote=True)}</span></span>",
+                    f"{cards.resolved(issue, text, None)}</span></span>",
                 )
             )
         intro = '<p style="margin-top:6px;">' + "".join(rendered) + "</p>"

@@ -608,7 +608,7 @@ def _write_metrics_outputs(
         issue_root,
         release=release,
         plan=metrics_plan,
-        sent=True,
+        sent=bool(release),
         withdrawn=bool(release and release.get("withdrawn") is True),
     )
     _write_bytes_atomic(

@@ -47,6 +47,27 @@ def test_packet_includes_card_claims_and_tile_captions_in_digest() -> None:
     assert packet_digest(resolved, resolved.placement, tiles=()) == packet_digest(resolved, resolved.placement, tiles=(replace(plan.tiles[0], item_id="itm-local"),))
 
 
+def test_tile_person_changes_packet_digest_but_tokenless_digest_is_stable() -> None:
+    from src.core.magazine.packets import _render_owner_packet
+    root = FIXTURE_ROOT / "acme"
+    edition = load_edition(root, "acme_wins")
+    plan = load_plan(root, "acme_wins", 1)
+    plan = replace(plan, tiles=(TileConfig("itm-featured", "first-pass-time", "A {{person:person_b}} caption"),))
+    issue = resolve_issue(root, edition, plan)
+    resolved = issue.items[0]
+    packet = replace(_packet(), resolved_item=resolved)
+    plain, html = _render_owner_packet((packet,), resolved_by_item={resolved.item.id: resolved}, intro=None, instructions=None, closing=None, evidence_labels={}, tiles=plan.tiles)
+    assert "A Person B caption" in plain and "A Person B caption" in html
+    original = packet_digest(resolved, resolved.placement, tiles=plan.tiles)
+    changed = replace(resolved, issue_references={**resolved.issue_references, "person:person_b": replace(resolved.issue_references["person:person_b"], display_name="Different Person")})
+    assert original != packet_digest(changed, changed.placement, tiles=plan.tiles)
+    plain, _ = _render_owner_packet((packet,), resolved_by_item={changed.item.id: changed}, intro=None, instructions=None, closing=None, evidence_labels={}, tiles=plan.tiles)
+    assert "A Different Person caption" in plain
+    tokenless = (replace(plan.tiles[0], caption="A stable caption"),)
+    assert packet_digest(resolved, resolved.placement, tiles=tokenless) == "322d7c070f8e8eedb9561d3ead055e5e173a0d94aabad77f2d3f86a762990625"
+    assert packet_digest(resolved, resolved.placement, tiles=tokenless) == packet_digest(changed, changed.placement, tiles=tokenless)
+
+
 def test_packet_includes_contact_and_status_note() -> None:
     from src.core.magazine.models import ContactLine, ItemStatus
     from src.core.magazine.packets import _render_owner_packet

@@ -274,6 +274,46 @@ def test_render_writes_preview_only_even_with_pending_owner_gate(
     }
 
 
+def test_render_check_failed_gate_exits_nonzero_but_pending_owner_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import typer
+    program_root = _program(tmp_path, monkeypatch)
+    path = program_root / "magazine/items/itm-featured.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["status_line"] = "Live with 99 users"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(typer.Exit) as error:
+        authoring.render_command("acme", "acme_wins", 1, check=True)
+    assert error.value.exit_code == 1
+    raw.pop("status_line")
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    authoring.render_command("acme", "acme_wins", 1, check=True)
+
+
+@pytest.mark.parametrize("with_packet", [False, True])
+def test_render_check_names_unknown_tile_caption_fact_without_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], with_packet: bool) -> None:
+    import typer
+    root = _program(tmp_path, monkeypatch)
+    if with_packet:
+        directory = root / "people_directory.yaml"
+        people = yaml.safe_load(directory.read_text(encoding="utf-8"))
+        for person in people["people"]:
+            person["email"] = person["entity_id"] + "@example.invalid"
+        directory.write_text(yaml.safe_dump(people), encoding="utf-8")
+        authoring.packets_command("acme", "acme_wins", 1)
+    path = root / "magazine/editions/acme_wins/issues/issue_001/plan.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["tiles"] = [{"item_id": "itm-featured", "fact_id": "first-pass-time", "caption": "A {{fact:missing}} caption"}]
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(typer.Exit) as error:
+        authoring.render_command("acme", "acme_wins", 1, check=True)
+    assert error.value.exit_code == 1
+    output = capsys.readouterr().out
+    assert "MG-3: plan.tiles.0.caption: references missing fact 'missing'." in output
+    assert "Traceback" not in output
+
+
 def test_lint_fact_proposals_are_stable_and_preserve_source_fidelity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

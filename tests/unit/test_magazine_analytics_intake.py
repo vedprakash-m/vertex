@@ -38,6 +38,8 @@ PAGE = {
     "file_name": "issue-001.aspx",
 }
 
+MANUAL_PIN = {"version": "7.0", "latest_published_version": "7.0"}
+
 
 def _canonical(value: object) -> bytes:
     return json.dumps(
@@ -188,8 +190,9 @@ def test_metrics_record_refuses_withdrawn_release_or_wrong_page(tmp_path: Path) 
 
 def test_manual_anchor_is_fixed_at_first_pin(tmp_path: Path) -> None:
     plan = _plan(publication="manual", issue=1)
-    first = {"published_at": ANCHOR.isoformat(), "page": PAGE}
+    first = {**MANUAL_PIN, "published_at": ANCHOR.isoformat(), "page": PAGE}
     later = {
+        "version": "8.0", "latest_published_version": "8.0",
         "published_at": (ANCHOR + timedelta(days=2)).isoformat(),
         "page": PAGE,
     }
@@ -206,6 +209,15 @@ def test_manual_anchor_is_fixed_at_first_pin(tmp_path: Path) -> None:
             plan=plan,
             release=None,
             pin={**first, "page": {**PAGE, "item_id": "changed"}},
+        )
+    assert resolve_metric_anchor(
+        tmp_path, plan=plan, release=None,
+        pin={**first, "version": "0.1", "latest_published_version": None},
+    ) == ANCHOR
+    with pytest.raises(ValueError, match="missing published version"):
+        resolve_metric_anchor(
+            tmp_path / "unpublished", plan=plan, release=None,
+            pin={"version": "0.1", "latest_published_version": None, "published_at": ANCHOR.isoformat(), "page": PAGE},
         )
 
 
@@ -263,7 +275,7 @@ def test_engagement_accepts_real_zero_and_manual_counts_are_not_applicable(
     tmp_path: Path,
 ) -> None:
     plan = _plan(publication="manual", issue=1)
-    pin = {"published_at": ANCHOR.isoformat(), "page": PAGE}
+    pin = {**MANUAL_PIN, "published_at": ANCHOR.isoformat(), "page": PAGE}
     summary = _summary(
         daily=[
             {
@@ -1364,7 +1376,7 @@ def test_metrics_rejects_unpinned_manual_duplicate_mismatch_and_early_read(
         tmp_path,
         plan=manual,
         release=None,
-        pin={"published_at": ANCHOR.isoformat(), "page": PAGE},
+        pin={**MANUAL_PIN, "published_at": ANCHOR.isoformat(), "page": PAGE},
     )
     with pytest.raises(ValueError, match="precedes"):
         record_metric_summary(
@@ -2055,15 +2067,16 @@ def test_metric_anchor_supports_pin_time_variants_and_nested_release_shape(
         tmp_path / "latest",
         plan=manual,
         release=None,
-        pin={"latest_published_version_at": ANCHOR.isoformat(), "page": PAGE},
+        pin={**MANUAL_PIN, "latest_published_version_at": ANCHOR.isoformat(), "page": PAGE},
     )
-    observed = resolve_metric_anchor(
-        tmp_path / "observed",
-        plan=manual,
-        release=None,
-        pin={"observed_at": ANCHOR.isoformat(), "page": PAGE},
-    )
-    assert latest == observed == ANCHOR
+    assert latest == ANCHOR
+    with pytest.raises(ValueError, match="missing published_at"):
+        resolve_metric_anchor(
+            tmp_path / "observed",
+            plan=manual,
+            release=None,
+            pin={**MANUAL_PIN, "observed_at": ANCHOR.isoformat(), "page": PAGE},
+        )
     with pytest.raises(ValueError, match="missing published_at"):
         resolve_metric_anchor(
             tmp_path / "missing",
@@ -2102,7 +2115,7 @@ def test_metrics_bindings_reject_naive_time_invalid_page_pin_and_unknown_counts(
             tmp_path / "naive",
             plan=_plan(publication="manual", issue=1),
             release=None,
-            pin={"published_at": "2027-01-01T12:00:00", "page": PAGE},
+            pin={**MANUAL_PIN, "published_at": "2027-01-01T12:00:00", "page": PAGE},
         )
     with pytest.raises(ValueError, match="another page"):
         resolve_metric_anchor(

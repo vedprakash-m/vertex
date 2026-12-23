@@ -23,7 +23,7 @@ from src.core.ledger.source_refs import (
     source_ref_from_dict,
     source_ref_to_dict,
 )
-from src.core.magazine.digest import packet_digest
+from src.core.magazine.digest import packet_digest, resolve_tile_caption
 from src.core.magazine.models import (
     Placement,
     ResolvedItem,
@@ -841,7 +841,7 @@ def _render_owner_packet(
             lines.append(f"Status note: {_packet_text(resolve_item_plain_text(status.note, resolved, evidence_labels))}")
         for tile in tiles:
             if tile.item_id == resolved.item.id:
-                lines.append(f"Tile caption: {_packet_text(resolve_item_plain_text(tile.caption, resolved, evidence_labels))}")
+                lines.append(f"Tile caption: {_packet_text(resolve_tile_caption(tile.caption, resolved, evidence_labels))}")
         lines.extend(f"Evidence: {fact}" for fact in facts)
         sections.append("\n".join(lines))
         html_sections.append(

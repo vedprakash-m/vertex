@@ -796,6 +796,8 @@ def approve_command(
         loaded, config, derived = _derive_issue(
             program_root, edition, issue, now()
         )
+        if loaded.plan and loaded.plan.get("publication") == "manual":
+            raise ValueError("This is a manual publication; metrics only are supported. Save and release approval are unavailable.")
         if (
             loaded.plan
             and (
@@ -831,6 +833,8 @@ def approve_command(
         loaded, config, derived = _derive_issue(
             program_root, edition, issue, now()
         )
+        if loaded.plan and loaded.plan.get("publication") == "manual":
+            raise ValueError("This is a manual publication; metrics only are supported. Save and release approval are unavailable.")
         if derived.position.get("release") != "draft_verified":
             raise ValueError(
                 "RELEASE NOT READY: "

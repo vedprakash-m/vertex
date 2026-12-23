@@ -209,6 +209,17 @@ def evaluate_mg2(context: GateContext) -> GateResult:
         if latest_packet is None:
             diagnostics.append(f"{item.id}: no packet exists for this placement.")
             continue
+        fact_ids = {fact.id for fact in getattr(item, "facts", ())}
+        missing = [
+            fact_id
+            for tile in getattr(context.issue.plan, "tiles", ())
+            if tile.item_id == item.id
+            for fact_id in _FACT_TOKEN_RE.findall(tile.caption)
+            if fact_id not in fact_ids
+        ]
+        if missing:
+            diagnostics.extend(f"{item.id}: tile caption references missing fact {fact_id!r}." for fact_id in missing)
+            continue
         expected_digest = packet_digest(
             resolved,
             resolved.placement,
@@ -334,12 +345,14 @@ def evaluate_mg4(context: GateContext) -> GateResult:
                 text = pattern.sub("", text)
         if span.path.endswith("status.text"):
             text = _STATUS_MONTH_RE.sub("", text)
-        if _unreferenced_number_matches(
+        matches = _unreferenced_number_matches(
             span.text,
             span.path,
             selected_formats,
-        ):
-            diagnostics.append(f"{span.path}: unreferenced number in authored prose: {span.text!r}.")
+        )
+        if matches:
+            numbers = ", ".join(repr(match.group()) for match in matches)
+            diagnostics.append(f"{span.path}: unreferenced number in authored prose: {span.text!r}. Found: {numbers}. Use {{{{fact:<id>}}}} for a sourced fact; if it is only an identifier, remove the digit or use a supported identifier format.")
         for label in evidence_labels:
             if re.search(rf"\(\s*{re.escape(label)}\s*\)", text, flags=re.IGNORECASE):
                 diagnostics.append(f"{span.path}: evidence label {label!r} is typed in authored prose.")
@@ -669,7 +682,7 @@ class _EmailHTML(HTMLParser):
         if tag == "strong":
             self.strong.append((values, [], any(self.spans)))
         if tag == "span":
-            self.spans.append(bool(re.search(r"\bfontSize(?:XxLargePlus|XLargePlus|Super)\b", values.get("class") or "")))
+            self.spans.append(values.get("data-stat") == "true" or bool(re.search(r"\bfontSize(?:XxLargePlus|XLargePlus|Super)\b", values.get("class") or "")))
         if any(value.casefold() == "solid" or " solid " in f" {value.casefold()} " for value in self._edges(values.get("style")).values()):
             self.diagnostics.append("solid-border: solid borders are not email-safe.")
         for name, value in css.items():

@@ -91,6 +91,12 @@ from src.core.workspace_lease import acquire_lease, release_lease
 from src.core.yaml_utils import load_yaml_mapping
 
 
+def _require_vertex_publication(program_root: Path, edition_id: str, issue: int) -> None:
+    path = _issue_root(program_root, edition_id, issue) / "plan.yaml"
+    if path.is_file() and load_yaml_mapping(path).get("publication") == "manual":
+        raise ValueError("This is a manual publication; metrics only are supported. Save and release approval are unavailable.")
+
+
 def approve_save(
     program_root: Path,
     *,
@@ -103,6 +109,7 @@ def approve_save(
     """Run the human-only save approval flow and issue the approved save bundle."""
     _require_tty(is_tty, "approve save")
     program_root = _program_root(program_root, program_id, edition_id, issue)
+    _require_vertex_publication(program_root, edition_id, issue)
     edition = load_edition(program_root, edition_id)
     resolved = resolve_issue(
         program_root, edition, load_plan(program_root, edition_id, issue)
@@ -356,6 +363,7 @@ def approve_release(
     """Run the human-only release approval flow and create the bound archive revision."""
     _require_tty(is_tty, "approve release")
     program_root = _program_root(program_root, program_id, edition_id, issue)
+    _require_vertex_publication(program_root, edition_id, issue)
     try:
         edition = load_edition(program_root, edition_id)
         resolved = resolve_issue(

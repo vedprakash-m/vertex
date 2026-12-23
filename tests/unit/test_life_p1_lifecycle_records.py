@@ -2076,7 +2076,8 @@ def test_manual_issue_moves_directly_from_pin_to_measured() -> None:
 
     result = evaluate(records, (), _config(), NOW)
 
-    assert result.position["release"] == "measured"
+    assert result.position["release"] == "none"
+    assert result.position["metrics"] == "measured"
 
 
 def test_manual_issue_pinned_without_metrics_nexts_to_metrics_read() -> None:
@@ -2091,6 +2092,22 @@ def test_manual_issue_pinned_without_metrics_nexts_to_metrics_read() -> None:
     assert result.position["release"] == "none"
     assert result.next is not None
     assert result.next.argv[2] == "read"
+    assert result.next.argv[result.next.argv.index("--purpose") + 1] == "metrics"
+
+
+def test_manual_issue_with_replies_and_current_metrics_never_offers_save() -> None:
+    base = _replied_records()
+    records = replace(base, plan={"publication": "manual", "slots": {"featured": ("itm-one",)}},
+                      receipts=(_observation("pin"),),
+                      reads=({"read_id": "metrics-1", "purpose": "metrics", "pin_epoch": 1},),
+                      metrics=({"read_id": "metrics-1", "views": 1},))
+    result = evaluate(records, {"itm-one": _item()}, _config(), NOW)
+    assert result.position["release"] == "none"
+    assert result.position["metrics"] == "measured"
+    assert result.next is None
+    stale = replace(records, reads=({"read_id": "metrics-1", "purpose": "metrics", "pin_epoch": 2},))
+    result = evaluate(stale, {"itm-one": _item()}, _config(), NOW)
+    assert result.next is not None and "--purpose" in result.next.argv
     assert result.next.argv[result.next.argv.index("--purpose") + 1] == "metrics"
 
 
