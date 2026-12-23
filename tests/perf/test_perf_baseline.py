@@ -57,7 +57,7 @@ def _make_program() -> Program:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -71,7 +71,7 @@ def _make_workstreams() -> tuple[Workstream, ...]:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -109,7 +109,7 @@ def _make_items(n: int, as_of: datetime) -> tuple[WorkItem, ...]:
                 state="Active",
                 assigned_to="User",
                 assigned_to_email="user@example.com",
-                area_path="One\\Adventure\\Acme",
+                area_path="Example\\Contoso\\Acme",
                 iteration_path="One\\FY26\\Q4",
                 target_date=(as_of + timedelta(days=30)).date(),
                 risk_level=RiskLevel.MEDIUM,

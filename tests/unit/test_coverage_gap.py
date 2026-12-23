@@ -97,7 +97,7 @@ def _item(
     *,
     state: str = "Active",
     changed_date: str,
-    area_path: str = "One\\Adventure\\Acme",
+    area_path: str = "Example\\Contoso\\Acme",
 ) -> WorkItem:
     return WorkItem(
         id=work_item_id,

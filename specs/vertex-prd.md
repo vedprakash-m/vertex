@@ -642,8 +642,8 @@ vertex/
 │   │   │   ├── kb_edits.jsonl      # KB edit audit trail
 │   │   │   └── signal_threads.jsonl # Signal correlation links
 │   │   ├── trajectories/           # Per-item ADO field history (JSONL)
-│   │   │   ├── 36830830.jsonl
-│   │   │   └── 37777351.jsonl
+│   │   │   ├── 91000001.jsonl
+│   │   │   └── 91000002.jsonl
 │   │   ├── overrides/              # Per-issue risk overrides (YAML)
 │   │   │   └── issue_077.yaml
 │   │   ├── narratives/             # Per-issue narrative files (Markdown)
@@ -1142,7 +1142,7 @@ For newsletter editions, `--dry-run --projector-preview` emits a separate projec
 - **📋 Coverage Gaps:** Active items with no signals or narrative mention
 - **📊 ADO Vitality:** Items updated this week, owners with stale items, freshness average
 - **🟢 Ready:** Completed narratives, set overrides, passing quality gates
-- **Draft readiness score:** Percentage with breakdown
+- **Draft readiness score:** Percentage with breakdown; failed preview checks are surfaced, and paths without a publish-gate result must say publish gates were not evaluated, never no outstanding blockers.
 
 **Maintained-context attention (RELO-W4.11x):** Triage, cockpit and reviewer surfaces project existing active context-gap observations alongside pending context revisions. The shared projection uses the selected program root and an explicit evaluation time. Gaps remain distinct from proposals, with unknown owner/due information explicit. A reply is bound to its packet, gap, source hash and retained baseline; origin verification and approval remain separate. `context close-reply` records closure only after an authorized OS principal verifies that the accepted reply value is present in the manually maintained target. A later target reversion reopens the gap. Evaluation, import and draft creation alone never renew review or close a gap. Unreadable gap history is visibly unavailable, not healthy/empty. Context limitations do not change business-health scoring.
 

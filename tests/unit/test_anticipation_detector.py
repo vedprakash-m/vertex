@@ -31,7 +31,7 @@ def test_detect_anticipated_questions_flags_eta_drift_for_timeline_reader() -> N
                         state="Active",
                         assigned_to="Vertex Maintainer",
                         assigned_to_email="maintainer@example.com",
-                        area_path="One\\Adventure\\Acme\\Deployment",
+                        area_path="Example\\Contoso\\Acme\\Deployment",
                         iteration_path="FY26\\Sprint 20",
                         target_date=None,
                         risk_level=RiskLevel.MEDIUM,

@@ -23,7 +23,7 @@ def _program() -> Program:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -137,7 +137,7 @@ def test_execute_wiql_kpi_query_builds_table_rows_in_wiql_order() -> None:
     rows = ado_kpi_stage.execute_wiql_kpi_query(
         _wiql_query(render_as="table", query_id="buildout-pipeline"),
         program=_program(),
-        workstreams=(Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),),
+        workstreams=(Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),),
         client=cast(Any, _FakeADOClient()),
         as_of=datetime(2026, 5, 10, 10, 0, tzinfo=timezone.utc),
         current_iteration_path_by_team={},
@@ -179,7 +179,7 @@ def test_execute_ado_pr_kpi_query_aggregates_pr_age_and_entity_refs() -> None:
             Workstream(
                 id="acme",
                 name="Acme",
-                area_paths=("One\\Adventure\\Acme",),
+                area_paths=("Example\\Contoso\\Acme",),
                 ado_repository_ids=("repo-42",),
             ),
         ),
@@ -208,7 +208,7 @@ def test_execute_ado_pr_kpi_query_aggregates_pr_age_and_entity_refs() -> None:
 
 
 def test_build_kusto_kpi_signals_records_query_state_and_entity_refs() -> None:
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     query_state_sink: dict[str, dict[str, Any]] = {}
     seen_entity_refs: list[tuple[str, ...] | None] = []
 
@@ -416,7 +416,7 @@ def test_build_kusto_kpi_signals_marks_capped_wiql_result_degraded() -> None:
     same cap_reached treatment the production gather WIQL path already had -- a
     WIQL result at exactly ADO_WIQL_DEFAULT_TOP surfaces as cap_reached=True /
     is_degraded=True through the query-state sink, not just a log line."""
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     query_state_sink: dict[str, dict[str, Any]] = {}
 
     capped_ids = list(range(1, ADO_WIQL_DEFAULT_TOP + 1))
@@ -464,7 +464,7 @@ def test_build_kusto_kpi_signals_marks_capped_wiql_result_degraded() -> None:
 
 def test_build_kusto_kpi_signals_under_cap_is_not_degraded() -> None:
     """A WIQL result under the cap must NOT set cap_reached."""
-    workstreams = (Workstream(id="acme", name="Acme", area_paths=("One\\Adventure\\Acme",)),)
+    workstreams = (Workstream(id="acme", name="Acme", area_paths=("Example\\Contoso\\Acme",)),)
     query_state_sink: dict[str, dict[str, Any]] = {}
 
     class _UnderCapADOClient:

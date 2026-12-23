@@ -13,7 +13,7 @@ def test_analyze_trajectories_detects_high_severity_eta_drift() -> None:
     fixture_path = Path(__file__).resolve().parents[1] / "data" / "trajectory" / "sample_trajectory.jsonl"
     points = _load_points(fixture_path)
 
-    patterns = analyze_trajectories({36830830: points}, as_of=date(2026, 5, 31))
+    patterns = analyze_trajectories({91000001: points}, as_of=date(2026, 5, 31))
 
     assert len(patterns) == 1
     assert patterns[0].pattern == "eta_drift"
@@ -42,12 +42,12 @@ def test_analyze_trajectories_requires_net_forward_eta_slip() -> None:
 
 def test_analyze_trajectories_requires_three_reassignments_for_pattern() -> None:
     two_reassignments = (
-        TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="a", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
-        TrajectoryPoint(date=date(2026, 5, 2), state="Active", assigned_to="b", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
-        TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="c", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
+        TrajectoryPoint(date=date(2026, 5, 1), state="Active", assigned_to="a", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+        TrajectoryPoint(date=date(2026, 5, 2), state="Active", assigned_to="b", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
+        TrajectoryPoint(date=date(2026, 5, 3), state="Active", assigned_to="c", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
     )
     three_reassignments = two_reassignments + (
-        TrajectoryPoint(date=date(2026, 5, 4), state="Active", assigned_to="d", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="One\\Adventure\\Acme"),
+        TrajectoryPoint(date=date(2026, 5, 4), state="Active", assigned_to="d", target_date=None, risk_level=RiskLevel.MEDIUM, area_path="Example\\Contoso\\Acme"),
     )
 
     below_threshold = analyze_trajectories({1001: two_reassignments}, as_of=date(2026, 5, 10))
@@ -67,7 +67,7 @@ def _target_point(point_date: date, target_date: date) -> TrajectoryPoint:
         assigned_to="owner",
         target_date=target_date,
         risk_level=RiskLevel.MEDIUM,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
     )
 
 

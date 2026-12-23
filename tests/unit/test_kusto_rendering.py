@@ -1067,13 +1067,13 @@ def test_build_kusto_sections_renders_query_templates_before_execution() -> None
         _capture_query,
         template_context=KustoTemplateContext(
             program_id="acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             date_window_days=14,
         ),
     )
 
     assert rendered_kql == [
-        'Telemetry | where Program == "acme" | where AreaPath == "One\\Adventure\\Acme" | where Timestamp > ago(14d) | take 1'
+        'Telemetry | where Program == "acme" | where AreaPath == "Example\\Contoso\\Acme" | where Timestamp > ago(14d) | take 1'
     ]
 
 

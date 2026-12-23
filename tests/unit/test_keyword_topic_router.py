@@ -99,13 +99,13 @@ def test_route_m365_artifact_uses_area_path_anchors_to_override_weaker_keyword_m
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ramp",)),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
         ),
     )
 
@@ -113,7 +113,7 @@ def test_route_m365_artifact_uses_area_path_anchors_to_override_weaker_keyword_m
         display_name="Ramp review",
         subject_or_title="Contoso networking blockers",
         participant_aliases=(),
-        sample_text="One\\Adventure\\Contoso\\Networking remains blocked for the pilot.",
+        sample_text="Example\\Contoso\\Contoso\\Networking remains blocked for the pilot.",
         workstreams=workstreams,
     )
 
@@ -128,13 +128,13 @@ def test_route_m365_artifact_uses_rejected_feedback_to_penalize_stale_match() ->
         Workstream(
             id="acme",
             name="Store rollout",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("ramp", "planning")),
         ),
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso\\Networking",),
+            area_paths=("Example\\Contoso\\Contoso\\Networking",),
         ),
     )
 
@@ -142,7 +142,7 @@ def test_route_m365_artifact_uses_rejected_feedback_to_penalize_stale_match() ->
         display_name="Ramp finance planning review",
         subject_or_title="Contoso networking blockers",
         participant_aliases=(),
-        sample_text="One\\Adventure\\Contoso\\Networking remains blocked while finance planning is discussed.",
+        sample_text="Example\\Contoso\\Contoso\\Networking remains blocked while finance planning is discussed.",
         workstreams=workstreams,
     )
 
@@ -150,7 +150,7 @@ def test_route_m365_artifact_uses_rejected_feedback_to_penalize_stale_match() ->
         display_name="Ramp finance planning review",
         subject_or_title="Contoso networking blockers",
         participant_aliases=(),
-        sample_text="One\\Adventure\\Contoso\\Networking remains blocked while finance planning is discussed.",
+        sample_text="Example\\Contoso\\Contoso\\Networking remains blocked while finance planning is discussed.",
         workstreams=workstreams,
         recent_rejected_signals_by_workstream={
             "acme": (
@@ -258,7 +258,7 @@ def test_route_m365_artifact_uses_structured_reassign_corrections_to_override_st
         Workstream(
             id="contoso",
             name="Device delivery",
-            area_paths=("One\\Adventure\\Contoso",),
+            area_paths=("Example\\Contoso\\Contoso",),
         ),
     )
 

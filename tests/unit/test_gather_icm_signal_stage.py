@@ -30,7 +30,7 @@ def _program(*, kusto_enabled: bool = True, icm_incidents_url: str | None = None
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -46,7 +46,7 @@ def _teams() -> tuple[Team, ...]:
         Team(
             id="adventure-core",
             name="Adventure Core",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             programs=("acme",),
         ),
     )
@@ -57,7 +57,7 @@ def _workstreams() -> tuple[Workstream, ...]:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
         ),
     )
 

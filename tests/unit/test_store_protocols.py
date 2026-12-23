@@ -166,7 +166,7 @@ def _build_point() -> TrajectoryPoint:
         assigned_to="operator",
         target_date=date(2026, 5, 20),
         risk_level=RiskLevel.MEDIUM,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme",),
     )
 
@@ -322,7 +322,7 @@ def test_sqlite_trajectory_store_round_trips_points(tmp_path: Path) -> None:
         assigned_to="operator",
         target_date=date(2026, 5, 21),
         risk_level=RiskLevel.HIGH,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         tags=("acme", "blocked"),
     )
 

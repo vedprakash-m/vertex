@@ -248,7 +248,7 @@ def test_merge_overrides_preserves_adds_and_marks_removed(tmp_path: Path) -> Non
             Top3NowEntry(
                 type="decision",
                 text="Need LT call.",
-                owner="Priya Mehta",
+                owner="Example Owner",
                 ado_link="https://dev.azure.com/your-org/One/_workitems/edit/123",
                 anchor="exampleteam-gaps",
             ),

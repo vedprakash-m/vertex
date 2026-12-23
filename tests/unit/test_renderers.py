@@ -38,7 +38,7 @@ def _work_item(work_item_id: int, title: str, risk_level: RiskLevel, target_date
         state="Active",
         assigned_to="Vertex Maintainer",
         assigned_to_email="maintainer@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=target_date,
         risk_level=risk_level,
@@ -93,7 +93,7 @@ def _render_context() -> RenderContext:
             Workstream(
                 name="Deployment",
                 aliases=("Acme",),
-                area_paths=("One\\Adventure\\Acme",),
+                area_paths=("Example\\Contoso\\Acme",),
                 dri_email="maintainer@example.com",
                 description="Deployment workstream",
             ),

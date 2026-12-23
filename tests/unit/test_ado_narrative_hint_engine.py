@@ -36,8 +36,8 @@ def test_generate_delta_hints() -> None:
             state="Closed",
             assigned_to="Alice Testowner",
             assigned_to_email="alice.testowner@example.com",
-            area_path="One\\Adventure\\Acme",
-            iteration_path="One\\Adventure\\Iteration1",
+            area_path="Example\\Contoso\\Acme",
+            iteration_path="Example\\Contoso\\Iteration1",
             target_date=date(2026, 6, 1),
             risk_level=RiskLevel.DONE,
             tags=[],
@@ -50,8 +50,8 @@ def test_generate_delta_hints() -> None:
             state="In Progress",
             assigned_to="Bob Testdev",
             assigned_to_email="bob.testdev@example.com",
-            area_path="One\\Adventure\\Acme",
-            iteration_path="One\\Adventure\\Iteration1",
+            area_path="Example\\Contoso\\Acme",
+            iteration_path="Example\\Contoso\\Iteration1",
             target_date=date(2026, 6, 15),
             risk_level=RiskLevel.HIGH,
             tags=[],
@@ -64,8 +64,8 @@ def test_generate_delta_hints() -> None:
             state="In Progress",
             assigned_to="Carol Testeng",
             assigned_to_email="carol.testeng@example.com",
-            area_path="One\\Adventure\\Acme",
-            iteration_path="One\\Adventure\\Iteration1",
+            area_path="Example\\Contoso\\Acme",
+            iteration_path="Example\\Contoso\\Iteration1",
             target_date=date(2026, 6, 20),
             risk_level=RiskLevel.MEDIUM,
             tags=[],
@@ -225,12 +225,12 @@ def test_generate_delta_hints_with_pr_and_icm_signals() -> None:
         source="icm",
         program_id="acme",
         workstream_id="ws-z",
-        entity_refs=("icm:767811306",),
+        entity_refs=("icm:910000",),
         text="[Sev 2] CA connectivity issue",
         raw_ref="icm/incident/somehash",
         confidence=Confidence.HIGH,
         metadata={
-            "incident_id": "767811306",
+            "incident_id": "910000",
             "severity": 2,
             "status": "active",
             "owning_team": "Adventure Contoso",
@@ -264,8 +264,8 @@ def test_generate_delta_hints_with_pr_and_icm_signals() -> None:
     assert pr_hint.workstream_id == "ws-y"
     
     icm_hint = next(h for h in hints if h.hint_kind == HintKind.ICM_ACTIVE)
-    assert icm_hint.work_item_id == 767811306
-    assert icm_hint.suggested_sentence == "IcM 767811306 (Sev2) is active: CA connectivity issue. Workstream: ws-z."
+    assert icm_hint.work_item_id == 910000
+    assert icm_hint.suggested_sentence == "IcM 910000 (Sev2) is active: CA connectivity issue. Workstream: ws-z."
     assert icm_hint.workstream_id == "ws-z"
 
 def test_generate_delta_hints_skips_malformed_pr_and_icm_signals() -> None:

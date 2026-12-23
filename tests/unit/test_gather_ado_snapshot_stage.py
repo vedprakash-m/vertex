@@ -34,7 +34,7 @@ def test_build_analytics_snapshot_filter_escapes_values() -> None:
 
 def test_build_analytics_snapshot_filter_without_last_revision_of_day() -> None:
     ado = SimpleNamespace(
-        area_paths=("One\\Adventure\\Acme",),
+        area_paths=("Example\\Contoso\\Acme",),
         work_item_types=("Feature",),
         excluded_states=("Removed",),
     )
@@ -54,7 +54,7 @@ def test_build_analytics_snapshot_filter_without_last_revision_of_day() -> None:
 
 def test_load_analytics_signals_retries_without_last_revision_on_vs403522() -> None:
     ado = SimpleNamespace(
-        area_paths=("One\\Adventure\\Acme",),
+        area_paths=("Example\\Contoso\\Acme",),
         work_item_types=("Feature",),
         excluded_states=("Removed",),
         api_timeout_seconds=30,
@@ -64,7 +64,7 @@ def test_load_analytics_signals_retries_without_last_revision_on_vs403522() -> N
     )
 
     class _ProgAdo:
-        area_paths = ("One\\Adventure\\Acme",)
+        area_paths = ("Example\\Contoso\\Acme",)
         work_item_types = ("Feature",)
         excluded_states = ("Removed",)
         api_timeout_seconds = 30
@@ -111,7 +111,7 @@ def test_load_analytics_signals_retries_across_multiple_unavailable_fields() -> 
     select field across successive attempts, rather than only handling one."""
 
     class _ProgAdo:
-        area_paths = ("One\\Adventure\\Acme",)
+        area_paths = ("Example\\Contoso\\Acme",)
         work_item_types = ("Feature",)
         excluded_states = ("Removed",)
         api_timeout_seconds = 30
@@ -164,7 +164,7 @@ def test_load_analytics_signals_reraises_when_vs403522_field_already_removed() -
     the retry loop must give up instead of looping forever."""
 
     class _ProgAdo:
-        area_paths = ("One\\Adventure\\Acme",)
+        area_paths = ("Example\\Contoso\\Acme",)
         work_item_types = ("Feature",)
         excluded_states = ("Removed",)
         api_timeout_seconds = 30

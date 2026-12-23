@@ -55,7 +55,7 @@ def _stage_pipeline_workspace(workspace_root: Path) -> Path:
     program_path = program_dir / "program.yaml"
     program = yaml.safe_load(program_path.read_text(encoding="utf-8"))
     program.update(id="acme", name="Synthetic Acme", storage_backend="file")
-    program["ado"]["area_paths"] = ["One\\Adventure\\Acme"]
+    program["ado"]["area_paths"] = ["Example\\Contoso\\Acme"]
     program["kusto"]["enabled"] = False
     program_path.write_text(yaml.safe_dump(program, sort_keys=False), encoding="utf-8")
 
@@ -76,13 +76,13 @@ def _stage_pipeline_workspace(workspace_root: Path) -> Path:
                 {
                     "id": "deployment_readiness",
                     "name": "Deployment Readiness",
-                    "area_paths": ["One\\Adventure\\Acme\\Deployment"],
+                    "area_paths": ["Example\\Contoso\\Acme\\Deployment"],
                     "dri_email": "demo@example.com",
                 },
                 {
                     "id": "networking",
                     "name": "Networking",
-                    "area_paths": ["One\\Adventure\\Contoso\\Networking"],
+                    "area_paths": ["Example\\Contoso\\Contoso\\Networking"],
                     "dri_email": "demo@example.com",
                 },
             ],
@@ -1778,7 +1778,7 @@ def test_milestone_stage_reads_sqlite_backed_trajectories(repo_root: Path, tmp_p
             assigned_to="Vertex Maintainer",
             target_date=date(2026, 5, 28),
             risk_level=RiskLevel.HIGH,
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
         ),
     )
 

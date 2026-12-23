@@ -35,7 +35,7 @@ def test_detect_dependency_cascades_matches_signal_and_drift_triggers() -> None:
             state="Active",
             assigned_to="Vertex Maintainer",
             assigned_to_email="maintainer@example.com",
-            area_path="One\\Adventure\\Acme\\Deployment",
+            area_path="Example\\Contoso\\Acme\\Deployment",
             iteration_path="FY26\\Sprint 20",
             target_date=date(2026, 5, 12),
             risk_level=RiskLevel.HIGH,

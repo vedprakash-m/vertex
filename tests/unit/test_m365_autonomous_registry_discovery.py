@@ -81,7 +81,7 @@ def test_run_m365_discovery_pass_discovers_meeting_series_from_calendar(tmp_path
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("EXAMPLETEAM",)),
         ),
     )
@@ -141,7 +141,7 @@ def test_run_m365_discovery_pass_dedupes_same_thread_across_email_and_teams(tmp_
         Workstream(
             id="acme",
             name="Adventure on Northwind",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             signal_sources=WorkstreamSignalSources(workiq_keywords=("EXAMPLETEAM",)),
         ),
     )

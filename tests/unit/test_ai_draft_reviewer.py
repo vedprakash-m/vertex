@@ -1190,7 +1190,7 @@ def _work_item(*, work_item_id: int, title: str, risk: RiskLevel, fetched_at: da
         state="Active",
         assigned_to="Vertex Maintainer",
         assigned_to_email="maintainer@example.com",
-        area_path="One\\Adventure\\Acme\\Deployment",
+        area_path="Example\\Contoso\\Acme\\Deployment",
         iteration_path="FY26\\Sprint 20",
         target_date=None,
         risk_level=risk,

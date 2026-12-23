@@ -710,7 +710,7 @@ def _work_item(
         state=state,
         assigned_to=None,
         assigned_to_email=None,
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\Sprint 24",
         target_date=date(2026, 5, 20),
         risk_level=risk_level,

@@ -250,7 +250,7 @@ def test_run_catchup_leaves_new_signals_pending_review(tmp_path: Path) -> None:
         ado=ADOConfig(
             organization="your-org",
             project="One",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             work_item_types=("Feature",),
             excluded_states=("Removed",),
             date_window_days=14,
@@ -261,7 +261,7 @@ def test_run_catchup_leaves_new_signals_pending_review(tmp_path: Path) -> None:
         Workstream(
             id="acme",
             name="Acme",
-            area_paths=("One\\Adventure\\Acme",),
+            area_paths=("Example\\Contoso\\Acme",),
             dri_email="maintainer@example.com",
         ),
     )
@@ -272,7 +272,7 @@ def test_run_catchup_leaves_new_signals_pending_review(tmp_path: Path) -> None:
         state="Active",
         assigned_to="Priya",
         assigned_to_email="priya@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="One\\FY26\\Q4",
         target_date=date(2026, 5, 17),
         risk_level=RiskLevel.MEDIUM,

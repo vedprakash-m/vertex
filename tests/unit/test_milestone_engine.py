@@ -225,7 +225,7 @@ def test_assess_milestone_health_classifies_at_risk() -> None:
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 12),
                     risk_level=RiskLevel.MEDIUM,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
                 TrajectoryPoint(
                     date=date(2026, 5, 8),
@@ -233,7 +233,7 @@ def test_assess_milestone_health_classifies_at_risk() -> None:
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 19),
                     risk_level=RiskLevel.HIGH,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
             )
         },
@@ -365,7 +365,7 @@ def test_describe_milestone_schedule_variance_reports_late_tracking() -> None:
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 22),
                     risk_level=RiskLevel.MEDIUM,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
                 TrajectoryPoint(
                     date=date(2026, 5, 8),
@@ -373,7 +373,7 @@ def test_describe_milestone_schedule_variance_reports_late_tracking() -> None:
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 28),
                     risk_level=RiskLevel.HIGH,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
             )
         },
@@ -398,7 +398,7 @@ def test_describe_milestone_schedule_variance_reports_completion_variance() -> N
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 25),
                     risk_level=RiskLevel.MEDIUM,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
                 TrajectoryPoint(
                     date=date(2026, 5, 24),
@@ -406,7 +406,7 @@ def test_describe_milestone_schedule_variance_reports_completion_variance() -> N
                     assigned_to="Vertex Maintainer",
                     target_date=date(2026, 5, 25),
                     risk_level=RiskLevel.LOW,
-                    area_path="One\\Adventure\\Acme",
+                    area_path="Example\\Contoso\\Acme",
                 ),
             )
         },
@@ -461,7 +461,7 @@ def _work_item(*, item_id: int, state: str, risk_level: RiskLevel, target_date: 
         state=state,
         assigned_to="Vertex Maintainer",
         assigned_to_email="maintainer@example.com",
-        area_path="One\\Adventure\\Acme",
+        area_path="Example\\Contoso\\Acme",
         iteration_path="Sprint 1",
         target_date=target_date,
         risk_level=risk_level,

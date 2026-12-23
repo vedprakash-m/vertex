@@ -38,7 +38,7 @@ def _snapshot() -> Snapshot:
                 title="Deployment rollout tooling",
                 state="Active",
                 assigned_to="Vertex Maintainer",
-                area_path="One\\Adventure\\Acme",
+                area_path="Example\\Contoso\\Acme",
                 target_date=date(2026, 5, 12),
                 risk_level=RiskLevel.MEDIUM,
                 tags=["acme"],
