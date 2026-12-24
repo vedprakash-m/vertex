@@ -269,6 +269,7 @@ def test_declared_validation_and_freshness_refuse_invalid_local_evidence() -> No
 
 
 def _parity_run() -> None:
+    import base64
     import hashlib
     import json
     import sys
@@ -366,9 +367,11 @@ def _parity_run() -> None:
             for row in rows:
                 for field in ("chart_png_base64", "image_data_url"):
                     if row.get(field):
-                        value = row[field]
-                        prefix, separator, data = value.partition(",") if field == "image_data_url" else ("", "", value)
-                        row[field] = prefix + separator + "sha256:" + hashlib.sha256(data.encode()).hexdigest()
+                        png = base64.b64decode(row[field].rpartition(",")[2])
+                        assert png.startswith(b"\x89PNG")
+                        row[field] = "png"
+                if row.get("chart_png_size_bytes"):
+                    row["chart_png_size_bytes"] = "nonzero"
             return rows, list(warnings)
         output[name] = {"gather": gathered, "kpi": kpi, "uil": uil, "icm": icm, "report": outcome(report),
                         "saved": saved(state), "kpi_saved": saved(kpi_state), "uil_saved": saved(uil_state)}
