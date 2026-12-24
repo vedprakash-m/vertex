@@ -858,10 +858,13 @@ def _promote_directory_with_rollback(
     final_path: Path,
     rollback_root: Path,
     rollback_entries: list[_RollbackEntry],
+    *,
+    track_promotions: bool = True,
 ) -> None:
     backup_path = _backup_existing_path(final_path, rollback_root, is_dir=True)
     rollback_entries.append(_RollbackEntry(final_path=final_path, backup_path=backup_path, is_dir=True))
-    record_promotion(rollback_root.parent, final_path, backup_path, is_dir=True)
+    if track_promotions:
+        record_promotion(rollback_root.parent, final_path, backup_path, is_dir=True)
     _promote_directory(staged_path, final_path)
 
 

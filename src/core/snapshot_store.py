@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 import shutil
+import sys
 from typing import Any
 
 import portalocker
@@ -75,7 +76,26 @@ class ArchiveLock:
 
 
 def _pid_alive(pid: int) -> bool | None:
-    if os.name != "nt":
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel.GetExitCodeProcess.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x1000 | 0x0400, False, pid)
+        if handle:
+            try:
+                code = wintypes.DWORD()
+                return code.value == 259 if kernel.GetExitCodeProcess(handle, ctypes.byref(code)) else None
+            finally:
+                kernel.CloseHandle(handle)
+        error = ctypes.get_last_error()
+        return False if error == 87 else None
+    else:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -83,24 +103,6 @@ def _pid_alive(pid: int) -> bool | None:
         except PermissionError:
             return True
         return True
-    import ctypes
-    from ctypes import wintypes
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
-    kernel.GetExitCodeProcess.restype = wintypes.BOOL
-    handle = kernel.OpenProcess(0x1000 | 0x0400, False, pid)
-    if handle:
-        try:
-            code = wintypes.DWORD()
-            return code.value == 259 if kernel.GetExitCodeProcess(handle, ctypes.byref(code)) else None
-        finally:
-            kernel.CloseHandle(handle)
-    error = ctypes.get_last_error()
-    return False if error == 87 else None
 
 
 def get_archive_root(

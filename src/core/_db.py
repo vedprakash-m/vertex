@@ -96,7 +96,7 @@ def database_read_snapshot() -> Iterator[None]:
             else:
                 target = root_path / "configured" / "vertex-db"
                 if source.exists():
-                    shutil.copytree(source, target)
+                    shutil.copytree(source, target, ignore=shutil.ignore_patterns("*.lock"))
                 else:
                     target.mkdir(parents=True, exist_ok=True)
         root_token = _database_snapshot_root.set(root_path)

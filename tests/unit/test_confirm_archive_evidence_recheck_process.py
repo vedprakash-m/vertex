@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 
 from src.commands import confirm as confirm_module
 from src.commands.confirm_stages import archive_transaction
+from src.core._db import database_read_snapshot
 from src.core.fact_sor_state import get_fact_sor_state_path, load_fact_sor_state, save_fact_sor_state
 from src.core.knowledge_candidate_store import load_triage_decisions
 from src.core.knowledge_store import get_shared_knowledge_root
@@ -90,6 +92,26 @@ else:
     )
 Path(committed).write_text("committed", encoding="utf-8")
 """
+
+
+def test_database_read_snapshot_excludes_lock_files_but_keeps_database_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "database"
+    nested = source / "nested"
+    nested.mkdir(parents=True)
+    for name in ("vertex.sqlite3", "vertex.sqlite3-wal", "vertex.sqlite3-shm", "vertex.sqlite3-journal"):
+        (nested / name).write_bytes(name.encode())
+    (source / "root.lock").write_bytes(b"root lock")
+    (nested / "vertex.sqlite3.capture.lock").write_bytes(b"capture lock")
+    monkeypatch.setenv("VERTEX_DB_PATH", str(source))
+    with database_read_snapshot():
+        target = Path(os.environ["VERTEX_DB_PATH"])
+        assert (target / "nested" / "vertex.sqlite3").read_bytes() == b"vertex.sqlite3"
+        for name in ("vertex.sqlite3-wal", "vertex.sqlite3-shm", "vertex.sqlite3-journal"):
+            assert (target / "nested" / name).read_bytes() == name.encode()
+        assert not list(target.rglob("*.lock"))
+    assert (nested / "vertex.sqlite3.capture.lock").read_bytes() == b"capture lock"
 
 
 @pytest.mark.parametrize(("writer", "source_mode"), [

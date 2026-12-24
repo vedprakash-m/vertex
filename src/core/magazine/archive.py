@@ -168,6 +168,7 @@ def confirm_release(
                 final,
                 rollback_root,
                 rollback_entries,
+                track_promotions=False,
             )
         except BaseException:
             _rollback_promotions(rollback_entries)
@@ -233,6 +234,7 @@ def withdraw_release(
                 revision_path,
                 rollback_root,
                 rollback_entries,
+                track_promotions=False,
             )
         except BaseException:
             _rollback_promotions(rollback_entries)
