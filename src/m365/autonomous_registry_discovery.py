@@ -194,7 +194,7 @@ def run_m365_discovery_pass(
             not_started[row.query_name] = not_started.get(row.query_name, 0) + 1
             if row.query_name in {f"discovery:{source}" for source, _ in sources}:
                 source_not_started[row.query_name] = source_not_started.get(row.query_name, 0) + 1
-    def skipped(name: str, source: str, query_index: int) -> int:
+    def times_skipped(name: str, source: str, query_index: int) -> int:
         if name in seen_queries:
             return not_started.get(name, 0)
         return source_not_started.get(f"discovery:{source}", 0) if supplied_history and query_index == 0 else 0
@@ -203,7 +203,7 @@ def run_m365_discovery_pass(
              for source_index, (source, loader) in enumerate(sources)]
     pairs.sort(key=lambda item: (
         workiq_query_id(item[1], item[0]) in attempts,
-        -skipped(workiq_query_id(item[1], item[0]), item[1], item[3]) if workiq_query_id(item[1], item[0]) not in attempts else -attempts[workiq_query_id(item[1], item[0])],
+        -times_skipped(workiq_query_id(item[1], item[0]), item[1], item[3]) if workiq_query_id(item[1], item[0]) not in attempts else -attempts[workiq_query_id(item[1], item[0])],
         item[3], item[4],
     ))
     source_limits = {source: result_limit // len(sources) + int(index >= 1 and index <= result_limit % len(sources))
