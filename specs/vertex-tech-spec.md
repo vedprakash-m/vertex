@@ -1444,6 +1444,8 @@ def build_odata_filter(
 | `GET /_apis/wit/workItems/{id}/comments?api-version=7.1-preview.4` | Discussion comments |
 | `POST /_apis/wit/workItemsBatch?api-version=7.1` (≤200 IDs) | Batch field expansion |
 
+`ADOClient.query_work_items_batch` splits larger reads into requests of at most
+200 IDs and appends each batch's rows in the order ADO returns them.
 REST enrichment batches work items in chunks of 200; revision/comment detail is
 bounded independently by the shared pagination page cap.
 
@@ -1753,6 +1755,8 @@ Three-tier citation system:
 | Tier 2 (section) | Narrative trailer: `Sources: #a #b #c` | Unbounded |
 | Tier 3 (reviewer) | Full evidence packet | Never published |
 ### 4.7 Program Verdict Engine (`src/core/program_verdict.py`)
+
+`vertex health explain --program <id>` (`src/commands/health.py`, `src/core/health_explanation.py`) is a read-only diagnostic that shows the saved rating beside a separate proposed rating, with reasons and warnings. It does not change published ratings.
 
 Zone-A engine that every program-status surface consumes. Retained observation, input binding and report-comparison details are specified under "Program verdict observation" in §10; this section states the engine contract.
 
@@ -4816,6 +4820,38 @@ Resume checks actual state and hashes rather than replaying completed moves; int
 ### 11.0 Context refresh exchange
 
 `vertex context refresh begin|check|finish|status` is offline. `src/core/exchange/` owns request parsing, draft checks, guarded publishing and the versioned private receipt; it imports neither commands nor providers. `begin` issues staged work orders; `check` reads drafts and independent review records without publishing; `finish` freezes required requests, publishes ordered hash-bound bytes and verifies local read-back. A completed receipt is verified again without rewriting. Exit codes are 0 complete, 1 incomplete or unsafe, 3 disabled and 4 unavailable. Only configured, guarded local targets are written; local read-back is not cloud delivery.
+
+**Modules and seam types.** The listed record types are frozen, slotted dataclasses; `DraftRole`, `PublishStatus` and `Outcome` are string enums.
+
+| Module | Role | Types |
+|---|---|---|
+| `src/core/exchange/requests.py` | Parse requests; find open ones and replacements | `KindRule`, `Question`, `Request`, `Problem`, `Inbox` |
+| `src/core/exchange/checks.py` | Draft and review-record checks; stubs | `DraftRole`, `ProgramName`, `Finding`, `ReviewRecord` |
+| `src/core/exchange/publish.py` | Settings, path guards, lock, writes | `ExchangeConfig`, `PublishItem`, `PublishStatus`, `PublishResult` |
+| `src/core/exchange/refresh.py` | Runs, receipt, recovery, notice data | `Outcome`, `RefreshPaths`, `WorkOrder`, `OpenItem`, `RefreshReport`, `DraftResult`, `CheckReport`, `Notice` |
+| `src/commands/context_refresh.py` | CLI output, exit codes, notices | |
+
+**Requests and checks.** `questions/REQ-YYYYMMDD-NN.md` is strict UTF-8 with a header of `id` (matching the name), `kind`, offset-aware `asked`, and optional `since` and `from`; other or duplicate keys and gaps in question numbers make it malformed. Names containing `conflict`, `conflicted copy` or `copy of` are reported and never count. A request is open until `answers/` holds a file of that name with the same `id` and a last non-empty line of `END OF ANSWER`. `kind_rule` maps `status_update` to `status.md`, `profile_update` to `profile.md`, `map_check` to the map check with no rolling file, and any other kind to the full check.
+
+Staged answer and rolling drafts must be UTF-8, under 150 KiB, with a header (`id`, `source: vertex`, offset-aware `updated` and `data_as_of`), the end line, no em dash or secret pattern, and a heading for each question in order. The bare 8-digit ID check skips code fences, HTML comments, link and reference syntax, URLs and request IDs. Each staged draft requires a passing `<stem>.review.json` record bound to its SHA-256; generated replacement stubs do not. `status.md` is limited to 15,000 characters. Full drafts name every configured program (name or alias) in every section. A `map_check` answer instead has one `yaml` block before the notes, validated against a closed key set with `confirmed: true`, and a non-empty note per question; the sibling work map must be readable.
+
+**Settings and receipt.** Private state is `programs/.exchange/`: `config.yaml` (`sync`, `root`), `programs.yaml`, `receipt.json`, `exchange.lock` and `staging/<id>-<12 hash characters>/`. A missing or unreadable `config.yaml`, invalid YAML, an invalid `sync` value or a missing or blank `root` turns the exchange off. A refused root reports incomplete; missing or invalid program configuration blocks draft checks without disabling the exchange. `receipt.json` is versioned and bound to the resolved root. It records per request its ID, kind, SHA-256, attempts, last failure, void reason, planned bytes and target hashes, plus replacement edges and verified, frozen and completed state. A receipt that is missing, unparseable or for another version or root is treated as absent. A receipt with malformed entries stops `check` and `finish`; no command repairs it.
+
+**Write boundary.** The root must end in `vertex-link` under the profile's `OneDrive` folder; symlinks, junctions and non-cloud reparse points are refused. The only targets are `answers/<id>.md`, `status.md` and `profile.md`; `answers/` is the only folder created. Writes use an exclusive temporary file, `fsync`, rename and hash read-back, with the request and settings rechecked before each rename; a locked rename is retried twice. An existing answer is replaced only if it is incomplete and its hash is one Vertex recorded. The two rolling files are replaced without an ownership test. Vertex can adopt a complete external answer if it has no recorded targets for that request. An incomplete answer blocks publication unless its hash is recorded for the target.
+
+**Publish order and recovery.** The first `finish` of a run freezes its request set; later arrivals are reported as `Later`. For each request, the plan puts any rolling file before the answer. The main publication batch stops at the first refusal or failure; a refusal or failure in the later per-stub pass is recorded without stopping that pass. A later run resumes the frozen plan, skips targets that already have the intended hash, and voids an entry whose request changed or whose staged bytes were lost; `begin` reissues its work order. A missing frozen request keeps the run incomplete.
+
+**Replacement.** An older request is replaced only when its kind and its numbered question texts (ignoring case and whitespace) equal a newer one's. It receives a stub, `replaced by <id>`, written after the newer answer is verified. Different questions are each answered.
+
+**Notices.** `cli.py` wraps `gather` with `with_open_request_notice`. After the callback, the wrapper waits up to two seconds for the notice worker and may emit one stderr line without changing stdout or the exit code. The notice estimates open requests from filenames, not answer contents. Default human `doctor` output can show that estimate, the oldest request's filename-based age if over three days, an unfinished refresh or an unreadable inbox.
+
+**Tests:** `tests/unit/test_exchange_requests.py`, `tests/unit/test_exchange_checks.py`, `tests/unit/test_exchange_publish.py`, `tests/unit/test_exchange_refresh.py`, `tests/unit/test_exchange_refresh_recovery.py` and `tests/unit/test_commands_context_refresh.py`.
+
+**Related behaviour shipped on 2026-12-23.**
+
+- `health explain --surfaces` compares the report's retained rating with the shared saved rating. Cockpit, brief, escalate and review values are labelled expected, not read; a missing status value is a note.
+- Meeting retrieval keeps transcript, occurrence and series IDs separately. A configured series ID may admit a meeting that was refused, but never reroutes an admitted one. A missing native identity stays quarantined.
+- Offline outbound reconciliation prints exactly `Invalid supplied evidence.` for malformed evidence and requires a non-empty intended-recipient list.
 
 ### 11.1 Report Pipeline (`src/commands/report.py`)
 
