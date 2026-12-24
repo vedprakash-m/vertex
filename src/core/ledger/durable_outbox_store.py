@@ -294,6 +294,9 @@ def load_entry(db_path: Path, outbox_id: str) -> OutboxEntry | None:
     if not db_path.exists():
         return None
     with open_program_db(db_path, read_only=True) as connection:
+        # Another writer may have created the file but not its first table yet.
+        if connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
+            return None
         row = connection.execute(
             "SELECT outbox_id, domain, correlation_id, payload_json, status, lease_owner, "
             "lease_fencing_token, lease_expires_at, attempt_count, next_attempt_at, "

@@ -13,7 +13,6 @@ from src.commands import doctor as doctor_cmd
 from src.commands import escalate as escalate_cmd
 from src.commands import report as report_cmd
 from src.commands import review_full as review_full_cmd
-from src.commands.report_health import _build_health_summary
 from tests.support.archive_write_fixture import write_confirmed_issue
 from src.core.cockpit_builder import build_cockpit_snapshot
 from src.core.exceptions import ConfigError
@@ -26,7 +25,6 @@ from src.core.models import (
     EditionType,
     RiskLevel,
     RunEvidenceSnapshot,
-    RunManifest,
     Snapshot,
     SnapshotItem,
 )
@@ -43,6 +41,7 @@ from src.core.models_v2 import (
 from src.core.program_verdict import (
     assert_cross_surface_verdict_parity,
     evaluate_program_verdict,
+    load_authoritative_program_risk,
     load_latest_program_verdict,
     observe_program_verdict,
     resolve_authoritative_program_risk,
@@ -269,82 +268,59 @@ def _seed_confirmed_and_draft_workspace(tmp_path: Path) -> tuple[Path, Path, Pat
         milestone["linked_work_item_ids"] = []
     milestones_path.write_text(yaml.safe_dump(milestones), encoding="utf-8")
 
-    # Confirm issue 1 with HIGH verdict
-    snap1 = _snapshot(item_risk=RiskLevel.HIGH, dim_risk=RiskLevel.LOW)
-    cap1 = _capture(snap1)
-    obs1 = observe_program_verdict(cap1, snap1, (), risks=(_high_risk(),))
-    pub1 = programs_root / "acme" / "publications" / EDITION_NAME / "issue_001"
-    pub1.mkdir(parents=True, exist_ok=True)
-    (pub1 / "issue_001.manifest.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "edition": EDITION_NAME,
-                "issue_number": 1,
-                "started_at": NOW.isoformat(),
-                "metadata": {"program_verdict_observation": asdict(obs1)},
-            },
-            default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v),
-        ),
-        encoding="utf-8",
+    from src.core.overrides_store import get_overrides_path
+
+    seed = get_overrides_path(EDITION_NAME, reports_root, programs_root=programs_root)
+    overrides = yaml.safe_load(seed.read_text(encoding="utf-8"))
+    for issue in (1, 2):
+        path = get_overrides_path(EDITION_NAME, reports_root, issue_number=issue, programs_root=programs_root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for scorecard in overrides["scorecards"].values():
+            for dimension in scorecard.values():
+                dimension["risk"] = "low"
+        path.write_text(yaml.safe_dump(overrides), encoding="utf-8")
+
+    confirmed = report_cmd.generate_report_draft(
+        EDITION_NAME, issue_number=1, reports_root=reports_root, archive_root=archive_root,
+        programs_root=programs_root, dry_run=True, as_of=NOW,
+        work_item_loader=lambda _b, ts: (_sample_items(ts)[1:2], 0), open_browser=False,
     )
+    assert confirmed.manifest_path is not None
+    assert confirmed.manifest.metadata["program_verdict_comparison"].risk_values_equal
     write_confirmed_issue(
         edition=EDITION_NAME,
         issue_number=1,
-        snapshot=snap1,
-        html_body="<html><body>Issue 1</body></html>",
-        markdown_body="# Issue 1",
-        manifest=RunManifest(
-            manifest_id="m-1",
-            issue_number=1,
-            edition=EDITION_NAME,
-            started_at=NOW,
-            ended_at=NOW,
-            config_hash="sha256:" + "b" * 64,
-            snapshot_hash="sha256:" + "a" * 64,
-            html_hash="sha256:" + "c" * 64,
-            md_hash="sha256:" + "d" * 64,
-            ado_calls=0,
-            ai_calls=0,
-            ai_cost_usd=0.0,
-            freshness_summary={},
-            qg_results={"QG-8": True},
-            git_sha=None,
-            metadata={"program_verdict_observation": asdict(obs1)},
-        ),
+        snapshot=confirmed.snapshot,
+        html_body=confirmed.html_body,
+        markdown_body=confirmed.markdown_body,
+        manifest=confirmed.manifest,
         archive_root=archive_root,
+        programs_root=programs_root,
     )
 
-    # Create unconfirmed newer draft issue 2 with optimistic LOW verdict
     later = NOW + timedelta(days=7)
-    snap2 = replace(_snapshot(item_risk=RiskLevel.LOW, dim_risk=RiskLevel.LOW), issue_number=2, generated_at=later, ado_data_as_of=later)
-    cap2 = replace(
-        _capture(snap2),
-        as_of=later,
-        valid_at=later,
-        report_snapshot_hash=hash_jsonable(snap2),
-        sha256="",
+    draft = report_cmd.generate_report_draft(
+        EDITION_NAME, issue_number=2, reports_root=reports_root, archive_root=archive_root,
+        programs_root=programs_root, dry_run=True, as_of=later,
+        work_item_loader=lambda _b, ts: ((replace(_sample_items(ts)[0], target_date=ts.date() + timedelta(days=10), risk_level=RiskLevel.MEDIUM),), 0),
+        open_browser=False,
     )
-    cap2_p = asdict(cap2)
-    cap2_p.pop("sha256")
-    cap2 = replace(cap2, sha256=hash_jsonable(cap2_p))
-    obs2 = observe_program_verdict(cap2, snap2, ())
-    pub2 = programs_root / "acme" / "publications" / EDITION_NAME / "issue_002"
-    pub2.mkdir(parents=True, exist_ok=True)
-    (pub2 / "issue_002.manifest.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "edition": EDITION_NAME,
-                "issue_number": 2,
-                "started_at": later.isoformat(),
-                "metadata": {"program_verdict_observation": asdict(obs2)},
-            },
-            default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v),
-        ),
-        encoding="utf-8",
-    )
+    assert draft.manifest.metadata["program_verdict_comparison"].risk_values_equal
     return ws, programs_root, reports_root, archive_root
+
+
+def _confirmed_report_verdict(path: Path, retained) -> tuple[RiskLevel, str]:
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    observation = manifest["metadata"]["program_verdict_observation"]
+    comparison = manifest["metadata"]["program_verdict_comparison"]
+    assert manifest["edition"] == EDITION_NAME and manifest["issue_number"] == 1
+    assert observation["verdict"]["snapshot_id"] == retained.snapshot_id
+    assert observation["inputs"]["capture"]["sha256"] == retained.snapshot_id
+    assert comparison["capture_sha256"] == retained.snapshot_id
+    assert comparison["observation_inputs_sha256"] == observation["inputs_sha256"]
+    assert comparison["verdict_risk"] == retained.health.value
+    assert comparison["risk_values_equal"] is (comparison["report_risk"] == comparison["verdict_risk"])
+    return RiskLevel(comparison["report_risk"]), comparison["report_health_state"]
 
 
 def test_w41_confirmed_verdict_never_shadowed_by_unconfirmed_draft(tmp_path: Path) -> None:
@@ -385,16 +361,40 @@ def test_w42_all_five_surfaces_agree_on_published_verdict_without_conflicts(
     ws, programs_root, reports_root, archive_root = _seed_confirmed_and_draft_workspace(tmp_path)
     monkeypatch.setenv("VERTEX_DB_PATH", str(ws / "vertex-db"))
 
-    # 1. report health summary raises overall_risk & health_state conservatively for optimistic scorecards
-    health = _build_health_summary(
-        (DimensionRisk("Synthetic", RiskLevel.LOW, "Lane-0", None),),  # type: ignore[arg-type]
-        None,
-        risks=(_high_risk(),),
-        as_of=NOW,
+    from src.core.archive_store import read_archive_index
+
+    retained = load_latest_program_verdict(
+        "acme", programs_root=programs_root, archive_root=archive_root, confirmed_only=True,
     )
-    assert health.overall_risk == RiskLevel.HIGH
-    assert health.health_state == "AT RISK"
-    assert health.verdict_contradiction_count >= 1
+    assert retained is not None and retained.health == RiskLevel.HIGH
+    archive_entry, = read_archive_index(EDITION_NAME, archive_root, programs_root=programs_root).issues
+    assert archive_entry.issue_number == 1 and archive_entry.manifest_path is not None
+    report_path = Path(archive_entry.manifest_path)
+    assert report_path == retained.manifest_path
+    report_risk, report_state = _confirmed_report_verdict(report_path, retained)
+    assert (report_risk, report_state) == (RiskLevel.HIGH, "AT RISK")
+    assert load_authoritative_program_risk("acme", programs_root=programs_root, archive_root=archive_root) == report_risk
+    doctor = doctor_cmd.run_doctor(
+        edition_name=EDITION_NAME, reports_root=reports_root, programs_root=programs_root,
+        archive_root=archive_root, ado_probe=lambda _: doctor_cmd.ADOProbeResult(True, "synthetic", 1, None, "Synthetic ADO"),
+    )
+    doctor_verdict = next(row for row in doctor.checks if row.label == "Retained Verdict")
+    assert doctor_verdict.status == "warn" and doctor_verdict.metadata is not None
+    assert doctor_verdict.metadata["snapshot_id"] == retained.snapshot_id
+    assert doctor_verdict.metadata["health"] == report_risk.value
+    assert doctor_verdict.metadata["as_of"] == retained.as_of.isoformat()
+    assert f"health={report_risk.value.upper()}" in doctor_verdict.detail
+    assert "Program Verdict" in doctor_verdict.detail and retained.snapshot_id in doctor_verdict.detail
+
+    draft_path = programs_root / "acme" / "publications" / EDITION_NAME / "issue_002" / "issue_002.manifest.json"
+    draft = json.loads(draft_path.read_text(encoding="utf-8"))
+    draft_verdict = draft["metadata"]["program_verdict_observation"]["verdict"]
+    assert draft_verdict["health"] == "medium" != retained.health.value
+    assert draft_verdict["snapshot_id"] != retained.snapshot_id
+    assert draft["metadata"]["program_verdict_comparison"]["report_risk"] == draft_verdict["health"]
+    assert draft["metadata"]["program_verdict_comparison"]["capture_sha256"] == draft_verdict["snapshot_id"]
+    assert datetime.fromisoformat(draft_verdict["as_of"]) > retained.as_of
+    assert load_latest_program_verdict("acme", programs_root=programs_root, archive_root=archive_root) == retained
 
     # End-to-end report draft compare_report_health matches on optimistic scorecards + adverse item risk
     draft_issue = report_cmd.generate_report_draft(
@@ -467,16 +467,40 @@ def test_w42_all_five_surfaces_agree_on_published_verdict_without_conflicts(
     assert "HIGH" in review_html.upper()
 
     # Cross-surface parity oracle across all 5 surfaces
-    retained = load_latest_program_verdict("acme", programs_root=programs_root, archive_root=archive_root)
-    assert retained is not None
     assert_cross_surface_verdict_parity(
         published=retained,
-        report_risk=health.overall_risk,
+        report_risk=report_risk,
         cockpit_overall_risk=cockpit.program_summary.overall_risk,
         brief_verdict=brief_report.published_verdict,
         escalate_verdict=escalate_artifacts.published_verdict,
         review_verdict=review_ctx.published_verdict,
     )
+    assert brief_report.published_verdict.snapshot_id == retained.snapshot_id
+    assert escalate_artifacts.published_verdict.snapshot_id == retained.snapshot_id
+    assert review_ctx.published_verdict.snapshot_id == retained.snapshot_id
+    assert load_authoritative_program_risk("acme", programs_root=programs_root, archive_root=archive_root) == retained.health
+    assert next(row for row in doctor_cmd.run_doctor(
+        edition_name=EDITION_NAME, reports_root=reports_root, programs_root=programs_root,
+        archive_root=archive_root, ado_probe=lambda _: doctor_cmd.ADOProbeResult(True, "synthetic", 1, None, "Synthetic ADO"),
+    ).checks if row.label == "Retained Verdict") == doctor_verdict
+
+    original = report_path.read_bytes()
+    try:
+        altered = json.loads(original)
+        altered["metadata"]["program_verdict_comparison"].update(report_risk="low", risk_values_equal=False)
+        report_path.write_text(json.dumps(altered), encoding="utf-8")
+        changed_risk, _ = _confirmed_report_verdict(report_path, retained)
+        with pytest.raises(ConfigError, match="report_risk=low != published=high"):
+            assert_cross_surface_verdict_parity(
+                published=retained, report_risk=changed_risk,
+                cockpit_overall_risk=cockpit.program_summary.overall_risk,
+                brief_verdict=brief_report.published_verdict,
+                escalate_verdict=escalate_artifacts.published_verdict,
+                review_verdict=review_ctx.published_verdict,
+            )
+    finally:
+        report_path.write_bytes(original)
+    assert _confirmed_report_verdict(report_path, retained) == (report_risk, report_state)
 
 
 def test_w42_corrupt_verdict_manifest_fails_closed_across_brief_escalate_and_review(

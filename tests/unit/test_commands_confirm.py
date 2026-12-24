@@ -1750,8 +1750,9 @@ def test_draft_and_confirm_count_vitality_touches_at_data_as_of(
         assert "1 ADO touch in the last 7 days" in html
 
 
+@pytest.mark.parametrize("hide_exec_summary", [False, True])
 def test_confirm_issue_v2_records_claims_and_decision_asks(
-    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hide_exec_summary: bool,
 ) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
@@ -1777,6 +1778,8 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(
     for scorecard in overrides_payload["scorecards"].values():
         for dimension in scorecard.values():
             dimension["risk"] = "low"
+    if hide_exec_summary:
+        overrides_payload["removed_sections"] = ["exec-summary"]
     _ack_decision_strip(overrides_payload)
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
@@ -1793,6 +1796,12 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(
         encoding="utf-8",
     )
     _write_authored_workstream_narratives(reports_root, 1, edition_name="acme_weekly")
+    if hide_exec_summary:
+        visible = narratives_dir / "ws_deployment_readiness.md"
+        visible.write_text(
+            "WI:900001 Visible commitment expected by June 16. Need LT decision on the visible timeline.\n",
+            encoding="utf-8",
+        )
 
     result = confirm_issue(
         ready_fixture=True,
@@ -1811,8 +1820,12 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(
     assert result.archive_paths is not None
     assert result.archive_paths.vitality_path is not None and result.archive_paths.vitality_path.exists()
     vitality_payload = json.loads(result.archive_paths.vitality_path.read_text(encoding="utf-8"))
-    assert any(claim.text == "WI:900001 Deployment readiness expected by June 15" for claim in claims)
-    assert any(ask.text == "Need LT decision on EXGATE timeline" for ask in asks)
+    if hide_exec_summary:
+        assert [claim.text for claim in claims] == ["WI:900001 Visible commitment expected by June 16"]
+        assert [ask.text for ask in asks] == ["Need LT decision on the visible timeline"]
+    else:
+        assert any(claim.text == "WI:900001 Deployment readiness expected by June 15" for claim in claims)
+        assert any(ask.text == "Need LT decision on EXGATE timeline" for ask in asks)
     assert any("Claim tracker recorded 1 claim(s) and 1 decision ask(s)." in warning for warning in result.warnings)
     assert vitality_payload["entries"][0]["issue_number"] == 1
     assert "per_workstream" in vitality_payload["entries"][0]

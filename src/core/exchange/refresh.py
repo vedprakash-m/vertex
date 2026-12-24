@@ -18,6 +18,7 @@ from src.core.eml_writer import write_eml_atomic
 from src.core.exceptions import ConfigError, StateError
 from src.core.exchange.checks import (
     DraftRole,
+    Fact,
     Finding,
     ProgramName,
     answer_structure,
@@ -28,7 +29,7 @@ from src.core.exchange.checks import (
     extract_facts,
     load_review,
 )
-from src.core.exchange.facts import FactAnswer, apply, next_numbers, read_index, save as save_index, validate
+from src.core.exchange.facts import MARKER, Citation, FactAnswer, FactRecord, apply, next_numbers, read_index, save as save_index, validate
 from src.core.exchange.publish import (
     LockBusy,
     PublishItem,
@@ -117,6 +118,15 @@ class CheckReport:
     outcome: Outcome
     message: str
     drafts: tuple[DraftResult, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FactsReport:
+    outcome: Outcome
+    message: str
+    facts: tuple[FactRecord, ...] = ()
+    citations: tuple[Citation, ...] = ()
+    empty_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,6 +444,119 @@ def _previous(paths: RefreshPaths, root: Path, request: Request, inbox: Any, ent
 
 def _fact_index(paths: RefreshPaths, root: Path) -> dict:
     return read_index(paths.state_dir / "facts.json", root)
+
+
+def _checked_facts(root: Path, program: str, index: dict[str, FactRecord]) -> dict[str, Fact]:
+    known = {program, *(record.fact.program for record in index.values())}
+    programs = tuple(ProgramName(ident, (), ident) for ident in known)
+    checked = {}
+    for ident, record in index.items():
+        if record.fact.program != program or record.root != str(root):
+            continue
+        data = _read_target(root, f"{record.request_id}.md")
+        if data is None or _sha(data) != record.answer_sha256:
+            continue
+        request = Request(record.request_id, "", datetime.min.replace(tzinfo=UTC), None, (), record.answer_sha256)
+        parsed, errors = extract_facts(data, request, programs, strict=False)
+        if not errors and any(item.id == ident and (item.date, item.label, item.claim, item.source) ==
+                              (record.fact.date, record.fact.label, record.fact.claim, record.fact.source) for item in parsed):
+            checked[ident] = record.fact
+    return checked
+
+
+def _citation_text(lines: list[str], position: int) -> str:
+    def prose(line: str) -> str:
+        return MARKER.sub("", line).strip()
+
+    if prose(lines[position]):
+        return prose(lines[position])
+    for step in (-1, 1):
+        current = position + step
+        while 0 <= current < len(lines) and not lines[current].strip():
+            current += step
+        if 0 <= current < len(lines) and prose(lines[current]):
+            first = last = current
+            while first > 0 and lines[first - 1].strip():
+                first -= 1
+            while last + 1 < len(lines) and lines[last + 1].strip():
+                last += 1
+            return " ".join(text for line in lines[first:last + 1] if (text := prose(line)))
+    return ""
+
+
+def _draft_path(paths: RefreshPaths, path: Path) -> Path:
+    message = "Draft path refused: only regular .md files under the programs root or exchange staging are allowed."
+    original = path if path.is_absolute() else Path.cwd() / path
+    try:
+        if path.suffix.casefold() != ".md":
+            raise RootRefused(message)
+        for current in (*reversed(original.parents), original):
+            metadata = current.lstat()
+            reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            if stat.S_ISLNK(metadata.st_mode) or (getattr(metadata, "st_file_attributes", 0) & reparse
+                    and getattr(metadata, "st_reparse_tag", 0) not in (0x9000001A, 0x9000001B)):
+                raise RootRefused(message)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise RootRefused(message)
+        resolved = original.resolve(strict=True)
+        allowed = (paths.state_dir.parent, paths.state_dir / "staging")
+        if not any(resolved.is_relative_to(base.resolve()) for base in allowed):
+            raise RootRefused(message)
+        return resolved
+    except (OSError, RuntimeError) as error:
+        raise RootRefused(message) from error
+
+
+def facts(paths: RefreshPaths, program: str, *, files: tuple[Path, ...] = ()) -> FactsReport:
+    if re.fullmatch(r"[A-Za-z0-9]+", program) is None:
+        return FactsReport(Outcome.INCOMPLETE, "Invalid program ID.")
+    program = program.casefold()
+    try:
+        root = _root(paths)
+        if root is None:
+            return FactsReport(Outcome.DISABLED, "Exchange disabled.")
+        index = _fact_index(paths, root)
+        checked = _checked_facts(root, program, index)
+        records = tuple(record for ident, record in sorted(index.items()) if ident in checked)
+        if not files:
+            return FactsReport(Outcome.COMPLETE, "Checked facts.", records)
+        citations = []
+        empty = []
+        for path in files:
+            try:
+                lines = _draft_path(paths, path).read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeError):
+                return FactsReport(Outcome.INCOMPLETE, f"Draft cannot be read: {path}", records)
+            accepted = False
+            for position, line in enumerate(lines):
+                for match in MARKER.finditer(line):
+                    ident = match.group(1).casefold()
+                    fact = checked.get(ident)
+                    reason = None
+                    if ident.rsplit("-", 1)[0] != program:
+                        reason = "wrong program"
+                    elif ident not in index:
+                        reason = "missing fact"
+                    elif fact is None:
+                        reason = "published answer changed"
+                    else:
+                        accepted = True
+                    citations.append(Citation(str(path), position + 1, ident, _citation_text(lines, position), fact, reason))
+            if not accepted:
+                empty.append(str(path))
+        if any(item.reason for item in citations):
+            message = "Some citations were refused."
+            if not any(item.fact is not None for item in citations):
+                message += " no checked citations found"
+            return FactsReport(Outcome.INCOMPLETE, message, records, tuple(citations), tuple(empty))
+        return FactsReport(Outcome.COMPLETE, "Checked citations." if citations else "no checked citations found",
+                           records, tuple(citations), tuple(empty))
+    except RootRefused as error:
+        return FactsReport(Outcome.INCOMPLETE, str(error))
+    except ValueError as error:
+        return FactsReport(Outcome.INCOMPLETE, str(error))
+    except OSError:
+        return FactsReport(Outcome.UNAVAILABLE, "The fact index cannot be read.")
 
 
 def _fact_numbers(paths: RefreshPaths, root: Path) -> tuple[tuple[str, int], ...]:

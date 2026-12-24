@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-24 - Show checked fact citations in the exchange operator review, without reader-visible markers (§12.1).
 - Last updated: 2026-12-24 - Show reasons, counts and limit advice on gather's WorkIQ receipt lines (§12.6.4).
 - Last updated: 2026-12-24 - Document the gather warning and exit status when the vitality side step is unavailable (§12.12).
 - Last updated: 2026-12-24 - Note source-time warnings and declared-window change figures for declared Kusto evidence (§3.13).
@@ -138,9 +139,7 @@ Focused-edition exception: when a section still carries authored continuity cont
 
 ### 1.5 Attribution Earns Trust
 
-Two mechanisms:
-- **Inline:** `🔗` icon per table row → ADO work item URL
-- **Section-level:** "View N items in ADO →" aggregate link at section footer
+Workstream item attribution uses ADO links on the citation line or, when citations do not already link section items, on a separate `Details:` line.
 
 Tier 4 — Catalog provenance. For Kusto-sourced tiles, the footer appends a single line in 11px secondary text: `Source: Dashboard "<dashboard_name>" page "<page_name>" query <query_ref>.` Hidden when `catalog_source` is null. Dashboard name links to `https://dataexplorer.azure.com/dashboards/<dashboard_id>` when present.
 
@@ -333,6 +332,7 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 - **Forecast:** 13px, `color: #111827` — optional ETA forecast summary
 - **Leadership ask:** 14px/700, `color: #374151`
 - **Read time:** 12px, `color: #4B5563`
+- **Risk register:** When the draft banner shows a risk register summary, it names the owner of the highest-ranked active risk by directory name, then alias, then `Unknown`.
 
 **Counter tiles:** Four 72px-wide tiles for High/Medium/Low/Done counts.
 
@@ -627,11 +627,11 @@ remain plain text.
 locator must retain the dry-run-only and direct-edit-path constraints rather
 than appear in reader-facing confirmed output.
 
-**Item details:** The reader section shows no item table. It shows one line
-(13px, `#374151`) with up to five ADO links (`#2563EB`, underline), separated
-by `·`, then `+N more` for the rest. If the citation line already lists section
-items, it carries these links and the count; there is no separate `Details:`
-line. Existing cited links are kept once, and only unshown items count as more.
+**Item details:** The reader section shows no item table. A standalone `Details:`
+line shows the first five items and a `+N more` count. A merged citation line
+keeps existing citations, adds uncited items from the first five, and counts only
+section items not shown. Links are `#2563EB` and underlined; the text is 13px
+`#374151`, with items separated by `·`. Existing cited links are kept once.
 An item without a URL appears as plain `ADO#<id>`. The reviewer page keeps each
 item's title, owner and status.
 
@@ -694,7 +694,7 @@ three-speed model or sparkline key.
 
 Section order is driven by `template_contract.yaml → families.<name>.order[]` when present, otherwise by default order.
 
-**Note on archetypes:** The legacy `digest.j2` alias was removed at the 2026-12-31 sunset; use `condensed.j2` instead. The `focused` edition type routes to the same templates as `detailed` but may use a different `template_contract` family with different section ordering and visibility rules.
+**Note on archetypes:** The legacy `digest.j2` template and `digest` edition type are no longer accepted; use `condensed.j2` and `condensed`. The `focused` edition type routes to the same templates as `detailed` but may use a different `template_contract` family with different section ordering and visibility rules.
 
 ### 3.13 Kusto Telemetry Section (`partials/kusto_section.j2`)
 
@@ -1157,6 +1157,8 @@ Weekly status confirmation has a narrow chat exception to the CLI/TUI-only rule:
 Show `Fix it`, `Publish and show it openly`, and `Not now` for a past-due blocker. Do not count an item twice when freshness and past-due both apply; suppress a duplicate only while the other blocker remains shown. Item IDs and dates are available in JSON detail. Section approval is separate and never a force option. Show `Nothing blocks this issue. Is this the final version?` with `Yes, this is final` and `Not yet`; list selected exceptions plainly above that question: `1 item will go out marked as past due.` or `N items will go out without a current check.` A forced freshness or past-due item shows actual dates and a neutral reader sentence, for example: `16 target dates are past due and have not been updated.` The preview Ved sees is byte-for-byte the archived HTML, Markdown and EML. On a changed version or expired exception, show that it cannot be used and ask for a fresh choice. Final wording: `Issue 2 is final and saved. Nothing was sent. The email is ready to open in Outlook.` Only actionable warnings follow; JSON includes the EML path. Only Ved sends in Outlook. No Teams post is performed by confirm.
 
 `vertex context refresh` reports `complete`, `incomplete`, `disabled` or `unavailable`; work orders quote request text as data. Gather emits at most one stderr line for open exchange requests or an unfinished refresh, without changing stdout or exit status. The default human doctor output can add an advisory outside its checks for open requests, old requests or an unreadable inbox; structured output and health counters stay unchanged.
+
+`vertex context refresh facts --program <id>` lists checked IDs, dates, labels, claims and sources. `--check <file>...` shows the draft text around the marker beside the checked fact's claim, date, label and source; it does not retrieve the original source passage. Missing, changed and other-program facts are visibly refused with exit 1. A draft with no markers says `no checked citations found`. This is operator-only review, not a gate or a truth endorsement. Fact markers are not visible in HTML, Markdown or EML.
 
 The first output line is `<outcome>: <message>`:
 
@@ -1728,7 +1730,7 @@ This is the minimum-viable trust surface for the "judgment, not discovery" thesi
 
 **Degraded-to-legacy banner (milestone render path, added 2026-07-07):** if the milestone section's `ProgramReality` read path fails while the family's source-of-record mode is non-legacy, it does **not** silently fall back — the operator must explicitly set `VERTEX_REPORT_ALLOW_LEGACY_MILESTONE_ROLLBACK=1`, and doing so renders a visible degraded banner on the affected section (and blocks the AG-1 activation-sentence gate for that render). This is the "no silent fallback" rule: a migrated render surface either reads real data or visibly says it didn't.
 
-**Milestone sentence (report and deck milestone rows):** Each milestone opens with one sentence: `<name>: <status>; target <Mon DD, YYYY>; owner <name>.` An unknown state reads `status not known`; for example, the page shows `May 18, 2026`. The owner is the directory display name, else the alias, else `Unknown`. `Observed completion: <date>` follows only when recorded history supplies completion for every linked work item. A current closed state alone uses the separate `Complete by` fallback, labelled as today, never `Observed completion`. The reader omits blocked signals, slip probability, confidence and target history; the reviewer and deck detail retain them.
+**Milestone sentence (report and deck milestone rows):** Each milestone opens with one sentence: `<name>: <status>; target <Mon DD, YYYY>; owner <name>.` An unknown state reads `status not known`; for example, the page shows `May 18, 2026`. The owner is the directory display name, else the alias, else `Unknown`. `Observed completion: <date>` follows only when recorded history supplies completion for every linked work item. If every linked item has a recorded completion or is currently closed, but at least one lacks a recorded completion date, show `Complete by <date>` using the latest of the recorded dates and the report as-of date. The reader omits blocked signals, slip probability, confidence and target history; the reviewer and deck detail retain them.
 
 **`vertex ledger verify --program <prog>`** — chain integrity:
 ```
@@ -2025,8 +2027,9 @@ Text, links and metadata wrap in place; fixed-width columns are reserved for
 small tokens and counts.
 
 Health banners and scorecards preserve their table structure at every width.
-Narrow scorecards use the existing row-fallback mode rather than hiding risk,
-trend or evidence columns. Workstream content remains table-based in email;
+Scorecards wrap after five tiles and keep their table structure at every width.
+The configured row option changes tile width only for scorecards with at most
+two dimensions. Workstream content remains table-based in email;
 Teams and other native text surfaces use their own non-table rendering.
 Navigation labels wrap to the next line instead of relying on horizontal
 scrolling. Outlook reading-pane behavior remains constrained by its table

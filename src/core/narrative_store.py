@@ -42,6 +42,7 @@ _SCAFFOLD_PLACEHOLDER_COMMENT = re.compile(
     r"^\s*<!--\s*(?:SCAFFOLD|\{[A-Z0-9_]+\})\s*-->\s*$",
     re.MULTILINE,
 )
+_FACT_COMMENT = re.compile(r"<!--\s*fact:\s*[A-Za-z0-9]+-[0-9]+\s*-->", re.IGNORECASE)
 _PLACEHOLDER_LINES = {
     "[Your narrative here]",
     "[WHAT MOVED paragraph]",
@@ -538,7 +539,13 @@ def strip_scaffold_comments(text: str) -> str:
     lines = text.splitlines(keepends=True)
     filtered_lines: list[str] = []
     removed_any = False
+    changed_fact = False
     for line in lines:
+        if _FACT_COMMENT.search(line):
+            changed_fact = True
+            if not _FACT_COMMENT.sub("", line).strip():
+                continue
+            line = _FACT_COMMENT.sub("", line)
         stripped_line = line.strip()
         if _SCAFFOLD_COMMENT.match(line) or _SEEDED_COMMENT.match(line) or _SCAFFOLD_PLACEHOLDER_COMMENT.match(line):
             removed_any = True
@@ -548,7 +555,7 @@ def strip_scaffold_comments(text: str) -> str:
             continue
         filtered_lines.append(line)
     if not removed_any:
-        return text
+        return "".join(filtered_lines) if changed_fact else text
     while filtered_lines and not filtered_lines[0].strip():
         filtered_lines.pop(0)
     while filtered_lines and not filtered_lines[-1].strip():

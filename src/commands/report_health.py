@@ -4,11 +4,13 @@ from datetime import date, datetime
 from typing import Literal, TypedDict
 from pathlib import Path
 
+from src.commands.report_detail import _owner_display_name
 from src.commands.risks import _risk_review_label
 from src.core.forecast_engine import ETAForecast, ForecastAssessment
+from src.core.knowledge_store import load_program_knowledge
 from src.core.milestone_engine import describe_milestone_schedule_variance, load_milestone_completion_date_history_map, load_milestone_target_date_history_map, summarize_milestone_completion_date_history, summarize_milestone_target_date_history
 from src.core.models import Confidence, DimensionRisk, EditionType, RiskLevel, Snapshot, WorkItem
-from src.core.models_v2 import Milestone, MilestoneAssessment, MilestoneStatus, RiskEntry, RiskStatus
+from src.core.models_v2 import Milestone, MilestoneAssessment, MilestoneStatus, PersonDirectory, RiskEntry, RiskStatus
 from src.core.overrides_store import OverridesDocument
 from src.core.program_reality import FactAssessment, ProgramReality
 from src.core.program_verdict import resolve_authoritative_program_risk
@@ -296,6 +298,11 @@ def _build_health_summary(
             resolved_risks,
             stale_risk_ids=resolved_stale_risk_ids,
             as_of=as_of.date() if as_of is not None else None,
+            people=(
+                load_program_knowledge(program_id, programs_root=programs_root).people_directory
+                if resolved_risks and program_id is not None and programs_root is not None
+                else ()
+            ),
         ),
         telemetry_summary=(
             build_program_telemetry_summary(
@@ -468,6 +475,7 @@ def _build_risk_register_summary(
     *,
     stale_risk_ids: tuple[str, ...] = (),
     as_of: date | None = None,
+    people: tuple[PersonDirectory, ...] = (),
 ) -> str | None:
     if not risks:
         return None
@@ -502,6 +510,6 @@ def _build_risk_register_summary(
         summary += ", reviews current."
     summary += (
         f" Highest active: {highest_risk.title} "
-        f"(owner {highest_risk.owner_alias}, score {compute_risk_score(highest_risk)})."
+        f"(owner {_owner_display_name(highest_risk.owner_alias, people)}, score {compute_risk_score(highest_risk)})."
     )
     return summary

@@ -463,7 +463,7 @@ def test_record_confirmed_claims_for_v2_skips_resolution_when_result_is_precompu
         "resolve_edition",
         lambda edition_name, editions_root, programs_root: resolved,
     )
-    monkeypatch.setattr(claim_resolution, "load_narratives", lambda *args, **kwargs: {"exec_summary": "ok"})
+    monkeypatch.setattr(claim_resolution, "load_claim_narratives", lambda *args, **kwargs: {"exec_summary": "ok"})
 
     def _unexpected_resolution(**_kwargs):
         nonlocal resolution_called
@@ -502,6 +502,207 @@ def test_record_confirmed_claims_for_v2_skips_resolution_when_result_is_precompu
     )
 
 
+@pytest.mark.parametrize("hidden_name", ["ws_hidden-section.md", "ws_hidden_section.md", "chapter_hidden-section.md"])
+def test_hidden_claims_are_reextracted_for_persistence_but_gate_keeps_original(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, hidden_name: str,
+) -> None:
+    reports_root = tmp_path / "reports"
+    resolved = SimpleNamespace(
+        program=SimpleNamespace(id="acme"), raw_program={},
+        workstreams=(SimpleNamespace(id="visible", area_paths=()),),
+    )
+    monkeypatch.setattr(claim_resolution, "resolve_edition", lambda *args, **kwargs: resolved)
+    narratives = {
+        hidden_name: "WI:999 Hidden commitment expected by June 15.",
+        "ws_visible.md": "WI:1001 Visible commitment expected by June 16.",
+        "exec_summary.md": "Need LT decision on the visible timeline.",
+    }
+    monkeypatch.setattr(claim_resolution, "load_narratives", lambda *args, **kwargs: dict(narratives))
+    monkeypatch.setattr(claim_resolution, "load_claim_narratives", lambda *args, **kwargs: dict(narratives))
+    monkeypatch.setattr(claim_resolution, "ClaimExtractor", SimpleNamespace(from_program=lambda program: SimpleNamespace(
+        extract_claims=lambda **kwargs: claim_resolution.extract_claims_from_confirmed_narratives(
+            program_id="acme", edition_id="acme_weekly", issue_number=2, claim_date=datetime(2026, 6, 5).date(),
+            narratives=kwargs["narratives"],
+        ),
+    )))
+    monkeypatch.setattr(claim_resolution, "claim_extractor_mode", lambda raw: "production")
+    from src.core.claim_tracker import load_claim_entries, load_decision_asks
+    from src.core.models import RiskLevel, WorkItem
+
+    item = WorkItem(id=1001, title="Visible", type="Task", state="Active", area_path="Area\\A",
+                    assigned_to=None, assigned_to_email=None, iteration_path="Area\\A", target_date=None,
+                    risk_level=RiskLevel.LOW, tags=[], custom_fields={})
+    calls = []
+    real_extract = claim_resolution.extract_claims_from_confirmed_narratives
+
+    def extract(**kwargs):
+        calls.append(kwargs["narratives"])
+        return real_extract(**kwargs)
+
+    monkeypatch.setattr(claim_resolution, "extract_claims_from_confirmed_narratives", extract)
+    original, _, _, _ = prepare_confirm_claim_extraction_for_v2(
+        edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+        reports_root=reports_root, items=(item,),
+    )
+    assert original is not None and len(original.claims) == 2
+    assert not evaluate_claim_evidence_gate(original, items=(item,)).passed
+    assert evaluate_claim_evidence_gate(
+        claim_resolution.ClaimExtractionResult(claims=original.claims[1:], decision_asks=original.decision_asks),
+        items=(item,),
+    ).passed
+    warnings = record_confirmed_claims_for_v2(
+        edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+        reports_root=reports_root, items=(item,), extraction_result=original, extraction_mode="production",
+        resolve_extraction_if_missing=False, removed_sections=("hidden_section",),
+    )
+    assert calls[-1] == {key: value for key, value in narratives.items() if key != hidden_name}
+    assert [claim.text for claim in load_claim_entries("acme", tmp_path / "programs")] == [
+        "WI:1001 Visible commitment expected by June 16",
+    ]
+    assert [ask.text for ask in load_decision_asks("acme", tmp_path / "programs")] == [
+        "Need LT decision on the visible timeline",
+    ]
+    assert any("1 claim(s) and 1 decision ask(s)" in warning for warning in warnings)
+
+
+def test_hidden_paraphrase_and_ask_are_not_persisted_from_precomputed_result(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from src.core.claim_tracker import load_claim_entries, load_decision_asks
+
+    reports_root = tmp_path / "reports"
+    resolved = SimpleNamespace(program=SimpleNamespace(id="acme"), raw_program={}, workstreams=())
+    monkeypatch.setattr(claim_resolution, "resolve_edition", lambda *args, **kwargs: resolved)
+    monkeypatch.setattr(claim_resolution, "load_claim_narratives", lambda *args, **kwargs: {
+        "ws_hidden-section.md": "Hidden text", "ws_visible.md": "Visible text",
+    })
+    original = claim_resolution.ClaimExtractionResult(
+        claims=(SimpleNamespace(text="Hidden paraphrase"),), decision_asks=(SimpleNamespace(text="Hidden ask"),),
+    )
+    seen = []
+
+    def resolve(**kwargs):
+        seen.append(kwargs["narratives"])
+        return claim_resolution.ClaimExtractionResult(claims=(), decision_asks=()), "production", ("reran",)
+
+    monkeypatch.setattr(claim_resolution, "resolve_confirm_claim_extraction", resolve)
+    warnings = record_confirmed_claims_for_v2(
+        edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+        reports_root=reports_root, items=(), extraction_result=original, extraction_mode="production",
+        resolve_extraction_if_missing=False, removed_sections=("hidden_section",),
+    )
+    assert seen == [{"ws_visible.md": "Visible text"}]
+    assert "reran" in warnings
+    assert not load_claim_entries("acme", tmp_path / "programs")
+    assert not load_decision_asks("acme", tmp_path / "programs")
+
+
+def test_removed_section_without_narrative_preserves_precomputed_result(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    resolved = SimpleNamespace(program=SimpleNamespace(id="acme"), workstreams=())
+    monkeypatch.setattr(claim_resolution, "resolve_edition", lambda *args, **kwargs: resolved)
+    monkeypatch.setattr(claim_resolution, "load_claim_narratives", lambda *args, **kwargs: {"ws_visible.md": "Visible"})
+    monkeypatch.setattr(claim_resolution, "resolve_confirm_claim_extraction", lambda **kwargs: pytest.fail("must not rerun"))
+    recorded = []
+    monkeypatch.setattr(claim_resolution, "record_confirmed_claims", lambda **kwargs: recorded.append(kwargs) or SimpleNamespace(
+        warnings=(), written_claims=(), written_decision_asks=(),
+    ))
+    original = claim_resolution.ClaimExtractionResult(claims=(), decision_asks=())
+    record_confirmed_claims_for_v2(
+        edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+        reports_root=tmp_path / "reports", items=(), extraction_result=original, extraction_mode="production",
+        resolve_extraction_if_missing=False, removed_sections=("hidden-section",),
+    )
+    assert recorded[0]["extraction_result"] is original
+
+
+def test_claim_retry_uses_archived_narratives_not_live_edits_or_deletes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from src.core.claim_tracker import load_claim_entries
+
+    reports_root = tmp_path / "reports"
+    archive_root = tmp_path / "archive"
+    live = reports_root / "acme_weekly" / "narratives" / "issue_002"
+    archived = archive_root / "acme_weekly" / "narratives" / "issue_002"
+    live.mkdir(parents=True)
+    archived.mkdir(parents=True)
+    (live / "ws_hidden.md").write_text("WI:999 Live hidden commitment expected by June 15.")
+    (archived / "ws_hidden.md").write_text("WI:999 Archived hidden commitment expected by June 15.")
+    (archived / "ws_visible.md").write_text("WI:1001 Archived visible commitment expected by June 16.")
+    (live / "ws_visible.md").write_text("WI:1001 Live visible commitment expected by June 17.")
+    resolved = SimpleNamespace(program=SimpleNamespace(id="acme"), raw_program={}, workstreams=())
+    monkeypatch.setattr(claim_resolution, "resolve_edition", lambda *args, **kwargs: resolved)
+    initial = claim_resolution.ClaimExtractionResult(claims=(), decision_asks=())
+    seen = []
+
+    def resolve(**kwargs):
+        seen.append(kwargs["narratives"])
+        return claim_resolution.extract_claims_from_confirmed_narratives(
+            program_id="acme", edition_id="acme_weekly", issue_number=2, claim_date=datetime(2026, 6, 5).date(),
+            narratives=kwargs["narratives"],
+        ), "regex", ()
+
+    monkeypatch.setattr(claim_resolution, "resolve_confirm_claim_extraction", resolve)
+    kwargs = dict(edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+                  reports_root=reports_root, archive_root=archive_root, items=(),
+                  extraction_result=initial, extraction_mode="regex", resolve_extraction_if_missing=False,
+                  removed_sections=("hidden",))
+    record_confirmed_claims_for_v2(**kwargs)
+    (live / "ws_hidden.md").unlink()
+    (live / "ws_visible.md").write_text("WI:1001 Changed live commitment expected by June 18.")
+    record_confirmed_claims_for_v2(**kwargs)
+    assert seen == [{"ws_visible.md": "WI:1001 Archived visible commitment expected by June 16."}] * 2
+    assert [claim.text for claim in load_claim_entries("acme", tmp_path / "programs")] == [
+        "WI:1001 Archived visible commitment expected by June 16",
+    ]
+
+
+def test_qualified_hidden_ids_keep_other_sections_distinct(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    reports_root = tmp_path / "reports"
+    archive = tmp_path / "archive" / "acme_weekly" / "narratives" / "issue_002"
+    archive.mkdir(parents=True)
+    for name in ("ws_foo.md", "chapter_foo.md", "ws_bar.md"):
+        (archive / name).write_text(name, encoding="utf-8")
+    resolved = SimpleNamespace(program=SimpleNamespace(id="acme"), raw_program={}, workstreams=())
+    monkeypatch.setattr(claim_resolution, "resolve_edition", lambda *args, **kwargs: resolved)
+    seen = []
+    monkeypatch.setattr(claim_resolution, "resolve_confirm_claim_extraction", lambda **kwargs: (
+        seen.append(kwargs["narratives"]) or claim_resolution.ClaimExtractionResult(claims=(), decision_asks=()), "regex", (),
+    ))
+    original = claim_resolution.ClaimExtractionResult(claims=(), decision_asks=())
+    record_confirmed_claims_for_v2(
+        edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+        reports_root=reports_root, archive_root=tmp_path / "archive", items=(),
+        extraction_result=original, resolve_extraction_if_missing=False, removed_sections=("workstream:foo",),
+    )
+    assert seen == [{"chapter_foo.md": "chapter_foo.md", "ws_bar.md": "ws_bar.md"}]
+
+
+def test_claim_rerun_keeps_structured_runner_choice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    archive = tmp_path / "archive" / "acme_weekly" / "narratives" / "issue_002"
+    archive.mkdir(parents=True)
+    (archive / "ws_hidden.md").write_text("Hidden")
+    resolved = SimpleNamespace(program=SimpleNamespace(id="acme"), raw_program={}, workstreams=())
+    monkeypatch.setattr(claim_resolution, "resolve_edition", lambda *args, **kwargs: resolved)
+    seen = []
+    monkeypatch.setattr(claim_resolution, "resolve_confirm_claim_extraction", lambda **kwargs: (
+        seen.append(kwargs["use_structured_runner"]) or claim_resolution.ClaimExtractionResult(claims=(), decision_asks=()), "regex", (),
+    ))
+    record_confirmed_claims_for_v2(
+        edition_name="acme_weekly", issue_number=2, confirmed_at=datetime(2026, 6, 5),
+        reports_root=tmp_path / "reports", archive_root=tmp_path / "archive", items=(),
+        extraction_result=claim_resolution.ClaimExtractionResult(claims=(), decision_asks=()),
+        resolve_extraction_if_missing=False, removed_sections=("hidden",), use_structured_runner=True,
+    )
+    assert seen == [True]
+
+
 def test_record_confirmed_claims_for_v2_does_not_reextract_without_precomputed_gate_decision(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -514,7 +715,7 @@ def test_record_confirmed_claims_for_v2_does_not_reextract_without_precomputed_g
         "resolve_edition",
         lambda *args, **kwargs: resolved,
     )
-    monkeypatch.setattr(claim_resolution, "load_narratives", lambda *args, **kwargs: {})
+    monkeypatch.setattr(claim_resolution, "load_claim_narratives", lambda *args, **kwargs: {})
     monkeypatch.setattr(
         claim_resolution,
         "resolve_confirm_claim_extraction",
@@ -562,7 +763,7 @@ def test_record_confirmed_claims_for_v2_uses_explicit_programs_root(
 
     monkeypatch.setattr(claim_resolution, "resolve_edition", resolve)
     monkeypatch.setattr(
-        claim_resolution, "load_narratives",
+        claim_resolution, "load_claim_narratives",
         lambda *args, **kwargs: narrative_calls.append((args, kwargs)) or {"exec_summary": "selected"},
     )
     monkeypatch.setattr(
@@ -608,7 +809,7 @@ def test_record_confirmed_claims_for_v2_does_not_swallow_missing_explicit_progra
     monkeypatch.setattr(claim_resolution, "resolve_edition", fail_resolution)
     monkeypatch.setattr(
         claim_resolution,
-        "load_narratives",
+        "load_claim_narratives",
         lambda *args, **kwargs: provider_calls.append(("narratives", args, kwargs)) or {},
     )
     monkeypatch.setattr(
@@ -672,6 +873,11 @@ def test_explicit_claim_root_rejects_invalid_selection_before_resolution_or_io(
     )
     monkeypatch.setattr(
         claim_resolution,
+        "load_claim_narratives",
+        lambda *args, **kwargs: provider_calls.append(("narratives", args, kwargs)) or {},
+    )
+    monkeypatch.setattr(
+        claim_resolution,
         "resolve_confirm_claim_extraction",
         lambda **kwargs: provider_calls.append(("extract", kwargs)) or (None, "regex", ()),
     )
@@ -725,7 +931,7 @@ def test_record_confirmed_claims_for_v2_resolves_missing_extraction_and_merges_w
         "resolve_edition",
         lambda edition_name, editions_root, programs_root: resolved,
     )
-    monkeypatch.setattr(claim_resolution, "load_narratives", lambda *args, **kwargs: {"exec_summary": "ok"})
+    monkeypatch.setattr(claim_resolution, "load_claim_narratives", lambda *args, **kwargs: {"exec_summary": "ok"})
     monkeypatch.setattr(
         claim_resolution,
         "resolve_confirm_claim_extraction",

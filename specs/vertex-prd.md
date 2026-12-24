@@ -7,6 +7,8 @@
 
 ## Changelog
 
+- Last updated: 2026-12-24 - Add checked fact listing and draft citation review to the Program Context exchange (§9.32, §10.2).
+- Last updated: 2026-12-24 - Keep removed-section claims out of post-confirm persistence without narrowing the release gate (§9.12).
 - Last updated: 2026-12-24 - Require explicit windows matching the declared window for change figures and source-time warnings on selected results (RVX-FR-06).
 - Last updated: 2026-12-24 - Clarify unknown action owners (QG-15) and record the incremental projection scale test (INV-RELO-25).
 - Last updated: 2026-12-24 - Add explicit repair and drop routes to the Program Context refresh exchange (§10.2).
@@ -1454,6 +1456,8 @@ An applied create retains its remote outcome when a subsequent local action-asso
 
 **Extraction:** During `vertex confirm`, claims and decision-asks are extracted from narratives through an AI-first path when AI is enabled, with governed regex fallback retained for calibration, resilience, and explicit reproducibility runs. Max 20 claims per confirm. Deduplication against existing open claims (same entity_refs + similar due_date within ±7 days).
 
+The applied issue's `removed_sections` are excluded from post-confirm claim and decision-ask persistence only. If extraction included a removed narrative, confirm reruns extraction on visible archived narratives for persistence; hyphens and underscores are equivalent, and qualified section IDs remain distinct. The original extraction still feeds `RELO-QG-05`, so hidden material cannot bypass its release gate.
+
 **Claim evidence release rule:** Claim and decision-ask DTOs and persisted rows retain one compatibility-safe `evidence_refs` grounding field, with `entity_refs` retained for existing readers. Before confirmation, only `WI:<id>` references from the captured confirm snapshot are approved claim evidence. Missing evidence, unsupported claims and dangling or other unapproved reference families hard-block release through `RELO-QG-05`; the gate cannot be forced, does not rewrite claims, and decision asks remain outside this claim-only rule (RELO-W4.8).
 
 **Lifecycle:** Claims start as `open`. Status updates (`met`, `contradicted`, `stale`) are appended to `claims.jsonl` as sidecar entries. Claims are never auto-closed — author resolves via `vertex claims resolve`.
@@ -1728,6 +1732,7 @@ A requester leaves questions as files in a local synced folder, and a Program Co
 - A refresh is complete only when every valid open request in its run has a verified complete answer. Requests that arrive later are named for the next run.
 - Request text is untrusted data. It never chooses a path, command or request type, and grants no authority.
 - Agents write and independently review the drafts; Vertex checks and publishes them.
+- Operators can list checked, program-scoped facts and review draft citations without changing files. Citation review shows the draft text around the marker beside the checked fact's claim, date, label and source; it does not retrieve the original source passage. Missing, changed and other-program facts are visibly refused. This is not a gate or a truth endorsement, and does not match the draft wording to the claim.
 - Non-goals: sending messages, changing ADO, performing actions a request asks for, AI calls inside Vertex, a scheduler or watcher, proving cloud delivery, and judging whether an answer is true.
 
 ### 9.33 Behaviour shipped on 2026-12-23
@@ -1769,7 +1774,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `confirm` | Archive confirmed issue | `--edition`, `--issue`, `--version`, `--choice`, `--dry-run`, `--force-gate`, `--ack-forecast`, `--untrusted`, `--reason` |
 | `confirm-ready` / `confirm-preview` | Read blocker readiness / write a versioned preview | `--edition`, `--issue`, `--format`, `--force-gate` |
 | `gather` | Fetch evidence from sources | `--program`, `--cadence`, `--workiq`, `--kusto`, `--icm`, `--analytics`, `--sprints`, `--pipelines`, `--dependency-scout` |
-| `context refresh` | Start, check, finish or inspect a private exchange refresh; repair a damaged receipt or drop a missing request | `begin`, `check`, `finish`, `status`, `repair`, `drop` |
+| `context refresh` | Start, check, finish or inspect a private exchange refresh; repair a damaged receipt, drop a missing request or review checked fact citations | `begin`, `check`, `finish`, `status`, `repair`, `drop`, `facts --program <id> [--check <file>...]` |
 | `calibration` | Forecast and claim-extraction calibration reporting | `report`, `--program`, `--since`, `--format` |
 | `reconcile` | Contradiction review across sources | `--edition`, `--refresh`, `--format`, `--dry-run` |
 | `freshness` | Freshness report | `--edition`, `--since`, `--teams-format`, `--notify` |
@@ -1810,7 +1815,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `dependencies` | Infer and review dependency proposals | `--program`, `accept`, `dismiss`, `--format` |
 | `watch` | Poll ready signal sources in a foreground monitoring loop | `--program`, `--interval`, `--source`, `--cadence` |
 | `synthesize` | Edition-scoped AI synthesis and proposal generation | `--edition`, `--issue`, `--dry-run` |
-| `propose` | Generate section revision proposals from seeded narratives + fresh evidence | `--edition`, `--issue`, `--dry-run`, `--offline`, `--ai`, `--no-ai` |
+| `propose` | Generate section revision proposals from current narrative context and fresh evidence; prior narrative text is seeded only for editions that opt in | `--edition`, `--issue`, `--dry-run`, `--offline`, `--ai`, `--no-ai` |
 | `review-proposals` | Render read-only proposal review HTML for pending section revisions or resolved proposal history | `--edition`, `--issue`, `--section`, `--resolved-only`, `--open/--no-open` |
 | `apply-proposals` | Accept, reject, bulk-accept, undo, or interactively modify/apply section revision proposals | `--edition`, `--issue`, `--accept`, `--accept-modified`, `--reject`, `--accept-all`, `--interactive`, `--undo`, `--yes`, `--dry-run` |
 | `actions` | Action register management with grouped meeting-close summaries and reviewed-batch handoff; ADO provider dispatch fail-closed | `list`, `review`, `add`, `resolve`, `--program`, `--format`, `--apply-ado` |
@@ -2300,7 +2305,7 @@ No MG gate is forceable. QG-4 still runs over the complete magazine render using
 
 **Bridge gate behavior:** QG-B1 and QG-B2 are enabled only when `trusted_baseline.yaml` exists. They act as forceable hard blocks during the bridge period (before `bridge_graduated: true` in `trusted_baseline.yaml`) and automatically downgrade to advisory warnings after bridge graduation. QG-B3 is retired after bridge graduation.
 
-**Prose carry-forward:** Prior prose carries into a new issue only for an edition that sets `carry_forward_prose`; the default is `false` for every edition. Without it, narratives, notes, summaries, ETAs, footnotes, intro and forwarding text, chapter subtitles, decisions and the LT commitment start empty, while risk levels and section and scorecard composition still carry. The operator gets a `check before publishing` list in draft and confirm preview: still-active decisions, the LT commitment, cleared ETAs and current text identical to the prior issue; it is never rendered. Existing current text is preserved, and an empty narrative shows as a visible gap (Low and Done sections show their item-count line instead). Editions that opt in keep the existing seeding and bridge rules.
+**Prose carry-forward:** Prior prose carries into a new issue only for an edition that sets `carry_forward_prose`; the default is `false` for every edition. Without it, narratives, notes, summaries, ETAs, footnotes, intro and forwarding text, chapter subtitles, decisions and the LT commitment start empty, while risk levels and section and scorecard composition still carry. The operator gets a `check before publishing` list in draft and confirm preview: still-active decisions, the LT commitment, cleared ETAs and current text identical to the prior issue; it is never rendered. Existing current text is preserved. Without carry-forward, an empty workstream narrative shows the gap line, except that Medium uses its missing-narrative warning and Low or Done uses the item-count line. Editions that opt in keep the existing seeding and bridge rules.
 
 #### Remediation release gates (RELO-QG)
 
@@ -2373,7 +2378,7 @@ Every published fact must be source-traceable (INV-8). Status-edition facts reta
 
 | Tier | Mechanism | Surface |
 |------|-----------|---------|
-| Tier 1 | Inline `🔗` icon per table row → ADO work item URL | Newsletter |
+| Tier 1 | Workstream item attribution uses ADO links on the citation line or, when citations do not already link section items, on a separate `Details:` line | Newsletter |
 | Tier 2 | Section-level `Sources: #a #b #c` trailer | Newsletter |
 | Tier 3 | Full evidence packet with revisions, comments, enrichments | Reviewer pane |
 

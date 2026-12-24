@@ -20,6 +20,34 @@ def test_registered_routes_and_outcomes(monkeypatch, tmp_path: Path) -> None:
         assert "disabled" in result.output.lower()
 
 
+def test_facts_route_outputs_checked_citations_and_refusals(monkeypatch, tmp_path: Path) -> None:
+    import cli
+    from src.core.exchange.checks import Fact
+    from src.core.exchange.facts import FactRecord
+
+    paths = refresh.RefreshPaths(tmp_path, tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    record = FactRecord(Fact("alpha-1", "alpha", "2026-12-23", "confirmed", "The source sentence.", "source-one"),
+                        "REQ-20261223-01", str(tmp_path), "a" * 64)
+    from src.core.exchange.facts import Citation
+    checked = Citation("draft.md", 2, "alpha-1", "The draft sentence.", record.fact, None)
+    refused = Citation("draft.md", 3, "alpha-2", "The proposed sentence.", None, "missing fact")
+    seen = []
+
+    def facts(*args, **kwargs):
+        seen.append(kwargs["files"])
+        return refresh.FactsReport(refresh.Outcome.INCOMPLETE, "Some citations were refused.", (record,), (checked, refused))
+
+    monkeypatch.setattr(context_refresh, "facts", facts)
+    result = CliRunner().invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha",
+                                         "--check", "draft.md", "second.md", "--check", "third.md"])
+    assert result.exit_code == 1
+    assert seen == [(Path("draft.md"), Path("third.md"), Path("second.md"))]
+    assert "alpha-1 | 2026-12-23 | confirmed | The source sentence. | source: source-one" in result.output
+    assert "draft.md:2" in result.output and "The draft sentence." in result.output
+    assert "draft.md:3" in result.output and "missing fact" in result.output
+
+
 def test_notice_wraps_and_never_changes_result(monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(context_refresh, "notify_open_requests", lambda: calls.append(1))

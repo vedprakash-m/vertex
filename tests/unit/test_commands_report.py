@@ -3114,6 +3114,11 @@ def test_build_risk_register_summary_reports_highest_active_risk() -> None:
 
     assert summary == "Risk register: 1 active entry, 1 stale review. Highest active: Deployment telemetry may miss the weekly gate (owner operator, score 9)."
 
+    from src.core.models_v2 import PersonDirectory
+
+    named = report_module._build_risk_register_summary(risks, people=(PersonDirectory(alias="operator", display_name="Casey Example"),))
+    assert named is not None and "(owner Casey Example, score 9)" in named
+
 
 def _build_review_date_risk_summary(
     risks: tuple[RiskEntry, ...],

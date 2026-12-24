@@ -11,6 +11,9 @@ from src.core.eml_writer import write_eml_atomic
 from src.core.exchange.checks import Fact, normalized_claim
 
 
+MARKER = re.compile(r"<!--\s*fact:\s*([A-Za-z0-9]+-[0-9]+)\s*-->", re.IGNORECASE)
+
+
 @dataclass(frozen=True, slots=True)
 class FactRecord:
     fact: Fact
@@ -24,6 +27,16 @@ class FactAnswer:
     request_id: str
     data: bytes
     facts: tuple[Fact, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Citation:
+    file: str
+    line: int
+    id: str
+    text: str
+    fact: Fact | None
+    reason: str | None
 
 
 def _id(value: str) -> bool:

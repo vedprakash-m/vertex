@@ -322,6 +322,20 @@ def test_lease_refuses_legacy_pending_absent_actuation_receipt(tmp_path: Path) -
     assert json.loads(load_latest_receipt(db, "legacy") or "{}")["disposition"] == "absent"
 
 
+def test_load_entry_treats_only_an_empty_database_as_not_queued(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "outbox.sqlite3"
+    sqlite3.connect(db).close()
+    db.touch()
+    assert load_entry(db, "same-key") is None
+
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE unrelated (id INTEGER)")
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        load_entry(db, "same-key")
+
+
 def test_unbound_concurrent_enqueue_reuses_the_same_key(tmp_path: Path, monkeypatch) -> None:
     import src.core.actuation_outbox as service
 

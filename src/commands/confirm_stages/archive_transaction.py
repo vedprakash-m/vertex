@@ -32,6 +32,7 @@ from src.core.signal_classification import SignalClass
 from src.core.snapshot_store import ArchiveLock, get_archive_root, recover_staging, write_followthrough_record
 from src.core.gather_state_store import load_gather_state
 from src.core.maturity_engine import try_advance_earned_autonomy
+from src.core.overrides_store import _load_overrides_from_path
 from src.core.workspace_lease import cooperative_capture_fence
 
 if TYPE_CHECKING:
@@ -207,6 +208,8 @@ def execute_archive_transaction(
     review_status_bytes: bytes | None = None,
     followthrough_record: Any = None,
     acquire_lock: bool = True,
+    removed_sections: tuple[str, ...] | None = None,
+    use_structured_runner: bool = False,
 ) -> ArchiveTransactionResult:
     selected_root_kwargs = {"programs_root": programs_root} if resolved_v2 is not None else {}
     edition_root = get_archive_root(edition_name, archive_root, **selected_root_kwargs)
@@ -303,6 +306,8 @@ def execute_archive_transaction(
             suggested_subject=manifest.metadata.get("suggested_subject"),
             legacy_regex_extractor=legacy_regex_extractor, extraction_result=extraction_result,
             extraction_mode=extraction_mode,
+            removed_sections=removed_sections,
+            use_structured_runner=use_structured_runner,
             write_context_snapshot_for_issue_fn=write_context_snapshot_for_issue_fn,
             record_confirmed_claims_for_v2_fn=record_confirmed_claims_for_v2_fn,
             semantic_index_enabled_fn=semantic_index_enabled_fn,
@@ -337,6 +342,8 @@ def run_archive_followthrough(
     write_projection_snapshot_fn: LedgerSnapshotWriter = write_projection_snapshot,
     read_events_fn: LedgerEventReader = read_events,
     write_event_fn: LedgerEventWriter = write_event,
+    removed_sections: tuple[str, ...] | None = None,
+    use_structured_runner: bool = False,
 ) -> tuple[str, ...]:
     from src.core.models_v2 import SectionRevisionStatus
 
@@ -406,6 +413,9 @@ def run_archive_followthrough(
             warnings = warnings + (f"Ledger baseline hardlock/snapshot skipped: {exc}",)
 
     try:
+        if removed_sections is None:
+            archived_overrides = _load_overrides_from_path(archive_paths.overrides_path) if archive_paths.overrides_path is not None else None
+            removed_sections = archived_overrides.removed_sections if archived_overrides is not None else ()
         claim_tracking_warnings = record_confirmed_claims_for_v2_fn(
             edition_name=edition_name,
             issue_number=issue_number,
@@ -416,6 +426,9 @@ def run_archive_followthrough(
             extraction_result=extraction_result,
             extraction_mode=extraction_mode,
             resolve_extraction_if_missing=False,
+            removed_sections=removed_sections,
+            archive_root=archive_root,
+            use_structured_runner=use_structured_runner,
             **({"programs_root": programs_root} if resolved_v2 is not None else {}),
         )
     except Exception as exc:

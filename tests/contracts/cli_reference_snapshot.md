@@ -3058,6 +3058,7 @@ Check and complete Program Context refresh exchange requests.
 | `status` | Show open exchange requests and attempts. |
 | `repair` | Archive a damaged receipt without resuming it. |
 | `drop` | Drop a tracked request whose guarded file is missing. |
+| `facts` | List checked facts or review citations in draft files without writing. |
 
 #### `vertex context refresh begin`
 
@@ -3094,6 +3095,19 @@ Archive a damaged receipt without resuming it.
 **Usage:** `vertex context refresh drop [OPTIONS] REQUEST_ID`
 
 Drop a tracked request whose guarded file is missing.
+
+#### `vertex context refresh facts`
+
+**Usage:** `vertex context refresh facts [OPTIONS] [DRAFTS]...`
+
+List checked facts or review citations in draft files without writing.
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --check PATH | path | No |  | Draft files to check (repeat or give more paths). |
 
 ### `vertex config`
 

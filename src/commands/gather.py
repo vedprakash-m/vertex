@@ -4129,10 +4129,13 @@ def _build_workiq_signals(
                 )
                 provider_discarded = getattr(page, "discarded_count", 0)
                 if provider_discarded:
-                    discard_reasons["no_time"] = provider_discarded
+                    for reason, count in getattr(page, "discard_reasons", ()):
+                        discard_reasons[reason] = discard_reasons.get(reason, 0) + count
+                    if not getattr(page, "discard_reasons", ()):
+                        discard_reasons["no_time"] = provider_discarded
                 received = len(page.records) + provider_discarded
                 raw_count = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
-                if raw_count is not None:
+                if raw_count is not None and (raw_count > 1 or not page.records):
                     received = raw_count
                 if not page.records:
                     calendar_error = bridge_client.last_mcp_error()
@@ -4148,6 +4151,8 @@ def _build_workiq_signals(
                     record_meeting_id = normalize_thread_id(record.meeting_id or record.source_id or record.web_url)
                     record_series_id = normalize_thread_id(record.series_master_id)
                     if allowed_ids and record_meeting_id not in allowed_ids and record_series_id not in allowed_ids:
+                        record_counts["discarded"] += 1
+                        discard_reasons["scope_mismatch"] = discard_reasons.get("scope_mismatch", 0) + 1
                         continue
                     transcript_lookup_id = record.meeting_id or record.source_id
                     transcript = (
@@ -5179,7 +5184,7 @@ def _signals_from_workiq_payload(
             if record_counts is not None:
                 record_counts["discarded"] += 1
             if discard_reasons is not None:
-                discard_reasons["outside_window"] = discard_reasons.get("outside_window", 0) + 1
+                discard_reasons["scope_mismatch"] = discard_reasons.get("scope_mismatch", 0) + 1
             continue
         subject = _workiq_subject(record)
         preview = _workiq_preview(record) or _optional_string(record.get("summary"))
@@ -5188,7 +5193,7 @@ def _signals_from_workiq_payload(
             if record_counts is not None:
                 record_counts["discarded"] += 1
             if discard_reasons is not None:
-                discard_reasons["outside_window"] = discard_reasons.get("outside_window", 0) + 1
+                discard_reasons["excluded"] = discard_reasons.get("excluded", 0) + 1
             continue
         timestamp = _workiq_timestamp(record)
         message_id, source_identity_kind = _workiq_message_identity(record)

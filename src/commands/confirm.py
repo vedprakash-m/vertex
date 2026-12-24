@@ -750,6 +750,8 @@ def _confirm_issue_impl(
         approved_signals=approved_signals,
         bundle=bundle,
         overrides_document=overrides_document,
+        removed_sections=overrides_document.removed_sections,
+        use_structured_runner=use_structured_runner and not candidate,
         vitality_archive_entry=vitality_archive_entry,
         chart_cache_entries=chart_cache_entries,
         review_status_path=review_status_path, review_status_bytes=review_bytes[0] if review_bytes else None, narrative_dir=narrative_dir, program_id=program_id,
@@ -982,6 +984,9 @@ def _record_confirmed_claims_for_v2(
     extraction_mode: str = "regex",
     resolve_extraction_if_missing: bool = True,
     programs_root: Path | None = None,
+    removed_sections: tuple[str, ...] = (),
+    archive_root: Path | None = None,
+    use_structured_runner: bool = False,
 ) -> tuple[str, ...]:
     return _record_confirmed_claims_for_v2_impl(
         edition_name=edition_name,
@@ -993,6 +998,9 @@ def _record_confirmed_claims_for_v2(
         extraction_result=extraction_result,
         extraction_mode=extraction_mode,
         resolve_extraction_if_missing=resolve_extraction_if_missing,
+        removed_sections=removed_sections,
+        archive_root=archive_root,
+        use_structured_runner=use_structured_runner,
         **({"programs_root": programs_root} if programs_root is not None else {}),
     )
 
