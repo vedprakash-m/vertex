@@ -264,3 +264,6 @@ governance/relo-work-packages.yaml
 governance/relo-problem-statements.yaml
 governance/decisions/0020-*.md
 governance/baselines/relo_trusted_workflow_baseline_*.json
+
+# Local backups of private program data
+/backups/
