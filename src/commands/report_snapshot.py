@@ -60,6 +60,7 @@ def _build_snapshot(
             for item in report.items
         ),
         scorecards=tuple(confirmed_dimensions),
+        source_completeness=report.source_completeness,
     )
 
 

@@ -56,6 +56,7 @@ class RateLimited:
 class Incomplete(Generic[T]):
     value: T
     reason: str  # "budget_stop" | "page_cut" | "item_over_ceiling" | ...
+    query_names: tuple[str, ...] = ()
 
 
 PortResult = Success[T] | Unsupported | Forbidden | RateLimited | Incomplete[T]

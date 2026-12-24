@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from src.ai.client import NON_RETRYABLE_AI_ERRORS
+from src.ai.local_router_registry import ShadowRouterObservation, configured_shadow_router
 from src.ai.structured_feature_runner import (
     CacheIdentity,
     CallCeilingLedger,
@@ -138,6 +139,8 @@ def run_structured_feature_via_runner(
     max_input_tokens: int = 6000,
     max_remote_calls_per_run: int | None = None,
     max_frontier_calls_per_run: int | None = None,
+    shadow_router_observer: Callable[[ShadowRouterObservation], None] | None = None,
+    shadow_request: Any = None,
 ) -> ResultT | None:
     """Execute one structured AI feature call through StructuredFeatureRunner."""
     audit_program_id = program_id.strip() if isinstance(program_id, str) and program_id.strip() else None
@@ -409,6 +412,9 @@ def run_structured_feature_via_runner(
         deterministic_cache=DeterministicResultCache(
             deterministic_result_cache_path(storage_program_id, programs_root=programs_root)
         ),
+        shadow_router=configured_shadow_router(feature, task_class),
+        shadow_router_observer=shadow_router_observer,
+        shadow_request=shadow_request,
     )
     spec = StructuredFeatureSpec(
         feature=feature,

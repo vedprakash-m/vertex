@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core.ledger.candidate_store import PROGRAMS_ROOT
+from src.core.m365_identifiers import safe_workiq_provider_error, safe_workiq_query_name
 from src.core.rev.entity_types import EntityType
 from src.core.rev.identity import CanonicalItemIdentity, HydrationLocator
 from src.core.rev.normalizer import normalize
@@ -37,6 +38,7 @@ from src.core.rev.result import (
     Unsupported,
 )
 from src.core.rev.sync_state import SyncState, SyncStateStore
+from src.m365.agency_bridge import AgencyBridge
 from src.m365.workiq_retriever import WorkIQRunBudget
 from src.m365.rev.hydrator import RUNG_METADATA_ONLY
 
@@ -80,6 +82,7 @@ class WorkIQQueryPage:
     rejected_outside_window_count: int = 0
     response_usable: bool = True
     provider_error: str | None = None
+    continuation: bool = False
 
 
 WorkIQQuery = Callable[..., Sequence[Mapping[str, Any]] | WorkIQQueryPage | WorkIQPage]
@@ -181,6 +184,7 @@ class WorkIQEnumerator:
         programs_root: Path = PROGRAMS_ROOT,
         checkpoint_namespace: str = "",
         run_budget: WorkIQRunBudget | None = None,
+        reserve_in_enumerator: bool = True,
     ) -> None:
         if (
             not isinstance(window_days, int)
@@ -200,6 +204,7 @@ class WorkIQEnumerator:
         self._programs_root = programs_root
         self._checkpoint_namespace = checkpoint_namespace
         self._run_budget = run_budget
+        self._reserve_in_enumerator = reserve_in_enumerator
         self._checkpoint_store: SyncStateStore | None = None
         self._checkpoint_state: SyncState | None = None
         self._pending_cursor: str | None = None
@@ -224,19 +229,27 @@ class WorkIQEnumerator:
         records: list[Mapping[str, Any]] = []
         failures: list[str] = []
         window_cut = False
+        continuation = False
         rejected_identity = 0
         rejected_source_time = 0
         rejected_invalid_record = 0
         rejected_outside_window = 0
         budget_stop_reason = "budget_stop:max_windows" if budget_stopped else ""
+        if self._run_budget is not None:
+            self._run_budget.register_queries(tuple(self._query_name(window) for window in windowed))
         for window in windowed:
             try:
                 page_result = self._query_with_budget(window)
             except _WorkIQBudgetExhausted as exc:
                 budget_stop_reason = exc.reason
+                for remaining in windowed[windowed.index(window) + 1:]:
+                    if self._run_budget is not None:
+                        self._run_budget.mark_incomplete(self._query_name(remaining), "not_started")
                 break
             except Exception as exc:  # noqa: BLE001 - exceptions must not cross the port
                 failures.append(type(exc).__name__)
+                if self._run_budget is not None:
+                    self._run_budget.mark_incomplete(self._query_name(window), "provider_error")
                 continue
             if isinstance(page_result, (WorkIQPage, WorkIQQueryPage)):
                 rejected_identity += page_result.rejected_identity_count
@@ -245,8 +258,13 @@ class WorkIQEnumerator:
                 rejected_outside_window += page_result.rejected_outside_window_count
                 if not page_result.response_usable:
                     failures.append("structured_response_unusable")
+                    if self._run_budget is not None and self._run_budget.incomplete_queries.get(self._query_name(window)) not in {"cut_off", "not_started"}:
+                        self._run_budget.mark_incomplete(self._query_name(window), "provider_error")
                     continue
                 page_records = list(page_result.records)
+                next_cursor = _validated_cursor(page_result.next_cursor) if isinstance(page_result, WorkIQPage) else None
+                if next_cursor is not None or isinstance(page_result, WorkIQQueryPage) and page_result.continuation:
+                    continuation = True
             else:
                 page_records = list(page_result)
             records.extend(page_records)
@@ -259,15 +277,22 @@ class WorkIQEnumerator:
         outside_window = rejected_outside_window
         unqualified_source_time = rejected_source_time
         invalid_records = rejected_invalid_record
+        tombstones: set[str] = set()
         for record in records:
             if isinstance(record, Mapping) and _is_tombstone(record):
                 tombstone_id = _first_native_id(record, _ID_KEYS)
                 if tombstone_id:
-                    by_id.pop(tombstone_id, None)
+                    tombstones.add(tombstone_id)
+                    candidate = self._candidate(record, correlation_id)
+                    if candidate is not None:
+                        candidate.partial_metadata["deleted"] = True
+                        by_id[tombstone_id] = candidate
                 continue
             candidate = self._candidate(record, correlation_id)
             if candidate is None:
                 unidentified += 1
+                continue
+            if candidate.locator.resource_id in tombstones:
                 continue
             if intent.entity_ids and not _candidate_matches_exact_ids(candidate, intent.entity_ids):
                 mismatched_identity += 1
@@ -294,14 +319,22 @@ class WorkIQEnumerator:
             ),
         )
         page = tuple(ordered[: max(intent.limit, 0)])
-        if len(ordered) > len(page):
-            return Incomplete(value=page, reason="page_cut")
+        if continuation and intent.from_date is not None and intent.to_date is not None:
+            return Incomplete(value=page, reason="incomplete_coverage:continuation", query_names=self._incomplete_names())
+        if len(ordered) > len(page) or continuation:
+            return Incomplete(value=page, reason="page_cut", query_names=self._incomplete_names())
+        if budget_stop_reason.startswith("budget_stop:workiq"):
+            return Incomplete(value=page, reason=budget_stop_reason, query_names=self._incomplete_names())
         if failures:
-            return Incomplete(value=page, reason=f"provider_error:{failures[0]}")
+            return Incomplete(value=page, reason=f"provider_error:{failures[0]}", query_names=tuple(
+                self._run_budget.incomplete_queries if self._run_budget is not None else ()
+            ))
         if budget_stop_reason:
-            return Incomplete(value=page, reason=budget_stop_reason)
+            return Incomplete(value=page, reason=budget_stop_reason, query_names=tuple(
+                self._run_budget.incomplete_queries if self._run_budget is not None else ()
+            ))
         if window_cut and intent.from_date is not None and intent.to_date is not None:
-            return Incomplete(value=page, reason="page_cut:window")
+            return Incomplete(value=page, reason="page_cut:window", query_names=self._incomplete_names())
         admission_errors = tuple(
             (label, count)
             for label, count in (
@@ -340,9 +373,13 @@ class WorkIQEnumerator:
         try:
             result = self._query_page(intent)
         except _WorkIQBudgetExhausted as exc:
-            return Incomplete(value=(), reason=exc.reason)
+            return Incomplete(value=(), reason=exc.reason, query_names=tuple(
+                self._run_budget.incomplete_queries if self._run_budget is not None else ()
+            ))
         except Exception as exc:  # noqa: BLE001
-            return Incomplete(value=(), reason=f"provider_error:{type(exc).__name__}")
+            return Incomplete(value=(), reason=f"provider_error:{type(exc).__name__}", query_names=tuple(
+                self._run_budget.incomplete_queries if self._run_budget is not None else ()
+            ))
         by_id: dict[str, EnumeratedCandidate] = {}
         unidentified = 0
         rejected = result.rejected_source_time_count
@@ -350,24 +387,44 @@ class WorkIQEnumerator:
         invalid_records = result.rejected_invalid_record_count
         outside_window = result.rejected_outside_window_count
         mismatched_identity = 0
+        tombstones: set[str] = set()
         if not result.response_usable:
             self._discard_staged_checkpoint()
             detail = result.provider_error or "structured_response_unusable"
-            return Incomplete(value=(), reason=f"provider_error:{detail}")
+            name = self._query_name(intent, self._checkpoint_cursor())
+            if self._run_budget is not None:
+                reason = self._run_budget.incomplete_queries.get(name)
+                if reason in {"cut_off", "not_started"} or detail.startswith("budget_stop:"):
+                    if not detail.startswith("budget_stop:"):
+                        detail = (
+                            "budget_stop:workiq_calls"
+                            if self._run_budget.calls_made >= self._run_budget.max_calls
+                            else "budget_stop:workiq_wall_clock"
+                        )
+                    return Incomplete(value=(), reason=detail, query_names=self._incomplete_names())
+                self._run_budget.mark_incomplete(name, "provider_error")
+            return Incomplete(value=(), reason=f"provider_error:{safe_workiq_provider_error(detail, sensitive=self._checkpoint_cursor())}",
+                              query_names=self._incomplete_names())
         for record in result.records:
             if isinstance(record, Mapping) and _is_tombstone(record):
                 tombstone_id = _first_native_id(record, _ID_KEYS)
                 if tombstone_id:
-                    by_id.pop(tombstone_id, None)
+                    tombstones.add(tombstone_id)
+                    candidate = self._candidate(record, correlation_id)
+                    if candidate is not None:
+                        candidate.partial_metadata["deleted"] = True
+                        by_id[tombstone_id] = candidate
                 continue
             candidate = self._candidate(record, correlation_id)
             if candidate is None:
                 unidentified += 1
                 continue
+            if candidate.locator.resource_id in tombstones:
+                continue
             if intent.entity_ids and not _candidate_matches_exact_ids(candidate, intent.entity_ids):
                 mismatched_identity += 1
                 continue
-            if not candidate.partial_metadata.get("source_time_qualified"):
+            if not candidate.partial_metadata.get("source_time_qualified") and not candidate.partial_metadata.get("deleted"):
                 rejected += 1
             elif (
                 intent.from_date is not None
@@ -389,10 +446,10 @@ class WorkIQEnumerator:
         page = tuple(ordered[:intent.limit])
         if result.next_cursor is not None:
             self._stage_checkpoint(next_cursor=result.next_cursor, empty_page=False)
-            return Incomplete(value=page, reason="page_cut")
+            return Incomplete(value=page, reason="page_cut", query_names=self._incomplete_names())
         if len(ordered) > len(page):
             self._discard_staged_checkpoint()
-            return Incomplete(value=page, reason="page_cut")
+            return Incomplete(value=page, reason="page_cut", query_names=self._incomplete_names())
         initial_empty_page = not result.records and self._checkpoint_cursor() is None
         if rejected:
             self._discard_staged_checkpoint()
@@ -486,8 +543,25 @@ class WorkIQEnumerator:
         *,
         cursor: str | None = None,
     ) -> Sequence[Mapping[str, Any]] | WorkIQQueryPage | WorkIQPage:
-        timeout_seconds: float | None = None
+        name = self._query_name(intent, cursor)
         if self._run_budget is not None:
+            with self._run_budget.query_scope(name):
+                return self._query_with_budget_scope(intent, cursor=cursor, name=name)
+        return self._query_with_budget_scope(intent, cursor=cursor, name=name)
+
+    @staticmethod
+    def _query_name(intent: RetrievalIntent, cursor: str | None = None) -> str:
+        dates = f"{intent.from_date or '*'}:{intent.to_date or '*'}"
+        return safe_workiq_query_name(f"window:{dates}" + (f":cursor:{cursor}" if cursor is not None else ""))
+
+    def _incomplete_names(self) -> tuple[str, ...]:
+        return tuple(safe_workiq_query_name(name) for name in self._run_budget.incomplete_queries) if self._run_budget is not None else ()
+
+    def _query_with_budget_scope(
+        self, intent: RetrievalIntent, *, cursor: str | None, name: str,
+    ) -> Sequence[Mapping[str, Any]] | WorkIQQueryPage | WorkIQPage:
+        timeout_seconds: float | None = None
+        if self._run_budget is not None and self._reserve_in_enumerator:
             remaining = self._run_budget.reserve_call()
             if remaining is None:
                 reason = (
@@ -496,7 +570,9 @@ class WorkIQEnumerator:
                     else "budget_stop:workiq_wall_clock"
                 )
                 raise _WorkIQBudgetExhausted(reason)
-            timeout_seconds = remaining
+            timeout_seconds = min(AgencyBridge.WORKIQ_TIMEOUT, remaining)
+        elif self._run_budget is not None:
+            timeout_seconds = min(AgencyBridge.WORKIQ_TIMEOUT, self._run_budget.remaining_seconds())
         try:
             signature = inspect.signature(self._query)
         except (TypeError, ValueError):
@@ -515,7 +591,14 @@ class WorkIQEnumerator:
             kwargs["timeout_seconds"] = timeout_seconds
         if self._program_id is not None and cursor is not None and "cursor" not in parameters and not accepts_kwargs:
             raise ValueError("WorkIQ checkpoint requires a cursor-aware query")
-        return self._query(intent, **kwargs)
+        result = self._query(intent, **kwargs)
+        if self._run_budget is not None and (
+            isinstance(result, (WorkIQPage, WorkIQQueryPage)) and not result.response_usable
+        ):
+            self._run_budget.note_result(None)
+            if isinstance(result, (WorkIQPage, WorkIQQueryPage)):
+                self._run_budget.note_provider_error(result.provider_error)
+        return result
 
     def _prepare_checkpoint(self, intent: RetrievalIntent) -> None:
         if self._program_id is None:
@@ -651,6 +734,18 @@ class WorkIQHydrator:
     def hydrate(self, candidate: EnumeratedCandidate, *, correlation_id: str) -> PortResult[HydratedContent]:
         locator = candidate.locator
         meta = candidate.partial_metadata
+        if meta.get("deleted") is True:
+            return Success(HydratedContent(
+                identity=CanonicalItemIdentity(
+                    source_type=locator.source_type, tenant_id=locator.tenant_id,
+                    principal_mailbox=locator.principal_mailbox, container=locator.container,
+                    resource_id=locator.resource_id,
+                ),
+                canonical_text="", normalized_source_hash="", chunks=(),
+                route_metadata={"route": ENUMERATOR_LABEL, "deleted": True},
+                hydration_rung=RUNG_METADATA_ONLY, metadata_only=True,
+                retrieved_at=None, correlation_id=correlation_id,
+            ))
         source_time_qualified = meta.get("source_time_qualified") is True
         subject = str(meta.get("subject") or "")
         preview = str(meta.get("preview") or "")

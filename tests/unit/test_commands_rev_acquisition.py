@@ -77,6 +77,40 @@ def _write_sharepoint_fixture(tmp_path: Path) -> Path:
     return fixture
 
 
+def test_rev_sharepoint_fixture_reader_delta_restart_and_denial(tmp_path, monkeypatch) -> None:
+    from src.m365.rev import sharepoint_hydrator
+    fixture = _write_sharepoint_fixture(tmp_path)
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["delta_link"] = "fixture-1"
+    fixture.write_text(json.dumps(payload), encoding="utf-8")
+    calls = []
+    original = sharepoint_hydrator.LiveSharePointHydrator.hydrate
+    def hydrate(self, candidate, *, correlation_id):
+        calls.append(candidate.locator.resource_id)
+        return original(self, candidate, correlation_id=correlation_id)
+    monkeypatch.setattr(sharepoint_hydrator.LiveSharePointHydrator, "hydrate", hydrate)
+    args = ["run", "--program", "demo", "--mailbox", "tpm@example.com", "--sharepoint-fixture",
+            str(fixture), "--programs-root", str(tmp_path / "programs")]
+    first = runner.invoke(rev_app, args)
+    assert first.exit_code == 0, first.output
+    assert calls == ["drive-item-1"]
+    second = runner.invoke(rev_app, args)
+    assert second.exit_code == 0, second.output
+    assert json.JSONDecoder().raw_decode(second.output)[0]["enumerated"] == 0
+    assert calls == ["drive-item-1"]
+    payload["delta_link"] = "fixture-2"
+    payload["forbidden_ids"] = ["drive-item-1"]
+    fixture.write_text(json.dumps(payload), encoding="utf-8")
+    third = runner.invoke(rev_app, args)
+    assert third.exit_code == 1, third.output
+    assert "forbidden" in third.output
+    payload.pop("forbidden_ids")
+    fixture.write_text(json.dumps(payload), encoding="utf-8")
+    fourth = runner.invoke(rev_app, args)
+    assert fourth.exit_code == 0, fourth.output
+    assert json.JSONDecoder().raw_decode(fourth.output)[0]["enumerated"] == 1
+
+
 def test_rev_run_workiq_uses_bounded_rev_ports_and_preserves_lineage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

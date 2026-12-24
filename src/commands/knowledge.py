@@ -44,6 +44,9 @@ from src.core.knowledge_candidate_store import (
     candidate_knowledge_class,
     candidate_lifecycle_summary,
     candidate_payload_sha256,
+    candidate_staleness_state,
+    candidate_validity_state,
+    competing_candidate_ids,
     latest_candidate_terminal_decision,
     latest_verified_candidate_resolution,
     load_pending_candidates,
@@ -58,10 +61,12 @@ from src.core.knowledge_candidate_store import (
 from src.core.knowledge_claim_store import (
     append_claim_revision,
     claim_ids_referencing_vault_hash,
+    natural_key_for_claim,
     find_claim_redaction_by_id,
     find_claim_revision_by_id,
     find_claim_revision_storage_path,
     load_program_knowledge_scopes,
+    load_scoped_claim_revisions,
     redact_claim_revision,
     summarize_knowledge_status,
 )
@@ -70,7 +75,7 @@ from src.core.knowledge_store import get_shared_knowledge_root
 from src.core.ledger.candidate_store import CandidateEvent
 from src.core.ledger.candidate_store import append_candidate as append_ledger_candidate
 from src.core.ledger.event_log import ConfidenceTier
-from src.core.ledger.source_refs import OperatorAssertionRef
+from src.core.ledger.source_refs import OperatorAssertionRef, source_ref_to_dict
 from src.core.ledger.ulid import new_ulid
 from src.core.operator_identity import OperatorIdentity, capture_operator_identity
 from src.core.program_reality import ProgramReality
@@ -487,9 +492,12 @@ def show_claims(
                     "source_document_key": claim.source_document_key,
                     "overridden_claim_ids": list(claim.overridden_claim_ids),
                     "knowledge_class": claim.knowledge_class,
+                    **({"sensitivity": claim.sensitivity} if claim.sensitivity != "unknown" else {}),
                 }
                 for claim in entry.claims
             ],
+            **({"expired": context.to_dict(include_diagnostics=True)["entries"][0]["expired"]} if entry.expired else {}),
+            **({"competing": context.to_dict(include_diagnostics=True)["entries"][0]["competing"]} if entry.competing else {}),
         },
     }
     normalized_format = format.strip().lower()
@@ -501,9 +509,9 @@ def show_claims(
     typer.echo(f"KNOWLEDGE SHOW {entity}")
     if entry is None or not entry.claims:
         typer.echo("No claims found.")
-        return
-    typer.echo(f"projection_coverage={entry.projection_coverage}")
-    for claim in entry.claims:
+    if entry is not None and entry.claims:
+        typer.echo(f"projection_coverage={entry.projection_coverage}")
+    for claim in entry.claims if entry is not None else ():
         value_label = "null" if claim.value is None else str(claim.value)
         tombstone_suffix = " tombstoned=true" if claim.tombstoned else ""
         typer.echo(
@@ -511,6 +519,15 @@ def show_claims(
             f" knowledge_class={claim.knowledge_class}"
             f" source={claim.source_document_key}{tombstone_suffix}"
         )
+    if entry is None:
+        return
+    for label, claims in (("Expired claims:", entry.expired), ("Competing claims:", entry.competing)):
+        if not claims:
+            continue
+        typer.echo(label)
+        for claim in claims:
+            value_label = "null" if claim.value is None else str(claim.value)
+            typer.echo(f"- {claim.predicate}={value_label} scope={claim.scope} confidence={claim.confidence} source={claim.source_document_key} recorded_at={claim.recorded_at.isoformat()}")
 
 
 @app.command("predicates")
@@ -641,6 +658,7 @@ def triage_list(
     for candidate in candidates:
         resolution_summary = _render_candidate_resolution_summary(candidate, programs_root=programs_root)
         lifecycle = _candidate_read_lifecycle(candidate, programs_root=programs_root)
+        conflicts = competing_candidate_ids(candidate, candidates)
         typer.echo(
             f"- {candidate.candidate_id} scope={candidate.scope} subject={candidate.proposed_claim.subject}"
             f" predicate={candidate.proposed_claim.predicate} confidence={candidate.proposed_confidence}"
@@ -649,6 +667,9 @@ def triage_list(
             f" knowledge_class={candidate_knowledge_class(candidate)}"
             f" reviewed_subject={lifecycle.latest_review.reviewed_subject if lifecycle.latest_review is not None else '-'}"
             f" review_state={lifecycle.review_state.value} entity_resolution={resolution_summary}"
+            f" owner={candidate.owner or 'unknown'} sensitivity={candidate.sensitivity}"
+            f" validity={candidate_validity_state(candidate)} staleness={candidate_staleness_state(candidate)}"
+            f" competing_candidates={','.join(conflicts) or '-'}"
         )
 
 
@@ -732,6 +753,7 @@ def triage_approve(
         confidence=ConfidenceTier(candidate.proposed_confidence),
         source_ref=candidate.source_ref,
         knowledge_root=get_shared_knowledge_root(programs_root),
+        sensitivity=candidate.sensitivity,
     )
     append_triage_decision(
         KnowledgeCandidateDecisionRecord(
@@ -805,6 +827,7 @@ def triage_edit(
         actor=actor,
         context=reason or f"edited from candidate {candidate.candidate_id}",
         programs_root=programs_root,
+        sensitivity=candidate.sensitivity,
     )
     append_triage_decision(
         KnowledgeCandidateDecisionRecord(
@@ -844,6 +867,25 @@ def triage_batch_approve(
     if not candidates:
         typer.echo(f"Batch {batch_id} has no active candidates to approve.")
         return
+    if any(candidate.sensitivity == "restricted" for candidate in candidates):
+        typer.echo(f"Batch '{batch_id}' has competing values or restricted candidates; review each individually.")
+        raise typer.Exit(code=3)
+    def write_key(candidate: KnowledgeCandidate) -> str:
+        return natural_key_for_claim(scope=candidate.scope, subject=_effective_candidate_subject(candidate, programs_root=programs_root),
+            predicate=candidate.proposed_claim.predicate)
+    pending: dict[str, list[KnowledgeCandidate]] = {}
+    for candidate in active_knowledge_candidates(programs_root=programs_root):
+        key = write_key(candidate)
+        pending.setdefault(key, []).append(candidate)
+    for candidate in candidates:
+        key = write_key(candidate)
+        if any(other.candidate_id != candidate.candidate_id and other.proposed_claim.value != candidate.proposed_claim.value for other in pending.get(key, ())):
+            typer.echo(f"Batch '{batch_id}' has a conflict for {key}; review individually.")
+            raise typer.Exit(code=3)
+        for stored in load_scoped_claim_revisions((candidate.scope,), knowledge_root=get_shared_knowledge_root(programs_root)):
+            if stored.natural_key == key and stored.value != candidate.proposed_claim.value:
+                typer.echo(f"Batch '{batch_id}' conflicts with stored claim {stored.claim_id} for {key}; review individually.")
+                raise typer.Exit(code=3)
     batch_status = _build_batch_status(batch_id, programs_root=programs_root, min_confidence=min_confidence)
     if not batch_status["sample_gate"]:
         typer.echo(f"Batch '{batch_id}' failed sample gate.")
@@ -878,18 +920,30 @@ def triage_batch_approve(
             programs_root=programs_root,
         )
         review_bindings.append((candidate, identity, review))
+    bound_keys: dict[str, KnowledgeCandidate] = {}
+    checked_writes: dict[str, tuple[str, str]] = {}
+    for candidate, _identity, review in review_bindings:
+        subject = review.reviewed_subject if review is not None and review.reviewed_subject is not None else _effective_candidate_subject(candidate, programs_root=programs_root)
+        key = natural_key_for_claim(scope=candidate.scope, subject=subject, predicate=candidate.proposed_claim.predicate)
+        current = bound_keys.get(key)
+        if current is not None and current.proposed_claim.value != candidate.proposed_claim.value:
+            typer.echo(f"Batch '{batch_id}' has a conflict for {key}; review individually.")
+            raise typer.Exit(code=3)
+        for stored in load_scoped_claim_revisions((candidate.scope,), knowledge_root=get_shared_knowledge_root(programs_root)):
+            if stored.natural_key == key and stored.value != candidate.proposed_claim.value:
+                typer.echo(f"Batch '{batch_id}' conflicts with stored claim {stored.claim_id} for {key}; review individually.")
+                raise typer.Exit(code=3)
+        if any(other.batch_id != batch_id and other.proposed_claim.value != candidate.proposed_claim.value for other in pending.get(key, ())):
+            typer.echo(f"Batch '{batch_id}' has a conflict for {key}; review individually.")
+            raise typer.Exit(code=3)
+        bound_keys[key] = candidate
+        checked_writes[candidate.candidate_id] = (key, subject)
     approved = 0
     total = len(candidates)
     started_at = monotonic()
     last_report_at = started_at
     for candidate, identity, review in review_bindings:
-        if review is None:
-            reviewed_subject = _effective_candidate_subject(
-                candidate, programs_root=programs_root
-            )
-        else:
-            assert review.reviewed_subject is not None
-            reviewed_subject = review.reviewed_subject
+        _key, reviewed_subject = checked_writes[candidate.candidate_id]
         revision = append_claim_revision(
             scope=candidate.scope,
             subject=reviewed_subject,
@@ -900,6 +954,7 @@ def triage_batch_approve(
             confidence=ConfidenceTier(candidate.proposed_confidence),
             source_ref=candidate.source_ref,
             knowledge_root=get_shared_knowledge_root(programs_root),
+            sensitivity=candidate.sensitivity,
         )
         append_triage_decision(
             KnowledgeCandidateDecisionRecord(
@@ -959,12 +1014,14 @@ def triage_batch_status(
 
 
 def _collapse_extracted_knowledge_candidates(candidates: list[KnowledgeCandidate]) -> tuple[KnowledgeCandidate, ...]:
-    grouped: dict[str, list[KnowledgeCandidate]] = {}
+    grouped: dict[tuple[str, str | None, str, tuple[str, ...], int | None], list[KnowledgeCandidate]] = {}
     for candidate in candidates:
-        grouped.setdefault(candidate.dedupe_key, []).append(candidate)
+        key = (candidate.dedupe_key, candidate.owner, candidate.sensitivity, candidate.affected_consumers, candidate.staleness_days)
+        grouped.setdefault(key, []).append(candidate)
     collapsed: list[KnowledgeCandidate] = []
-    for dedupe_key in sorted(grouped):
-        collapsed.append(_merge_knowledge_candidate_group(grouped[dedupe_key]))
+    for group in grouped.values():
+        collapsed.append(_merge_knowledge_candidate_group(group))
+    collapsed.sort(key=lambda candidate: (candidate.dedupe_key, candidate.candidate_id))
     return tuple(collapsed)
 
 
@@ -997,6 +1054,10 @@ def _merge_knowledge_candidate_group(group: list[KnowledgeCandidate]) -> Knowled
         created_at=primary.created_at,
         knowledge_class=primary.knowledge_class,
         requires_authorized_review=primary.requires_authorized_review,
+        owner=primary.owner,
+        sensitivity=primary.sensitivity,
+        affected_consumers=primary.affected_consumers,
+        staleness_days=primary.staleness_days,
     )
 
 
@@ -1317,6 +1378,7 @@ def _write_operator_claim(
     context: str | None,
     programs_root: Path,
     recorded_at: datetime | None = None,
+    sensitivity: str = "unknown",
 ):
     try:
         validate_predicate_value(predicate, value)
@@ -1334,6 +1396,7 @@ def _write_operator_claim(
         source_ref=OperatorAssertionRef(asserted_by=actor, asserted_at=now, context=context),
         knowledge_root=get_shared_knowledge_root(programs_root),
         recorded_at=now,
+        sensitivity=sensitivity,
     )
 
 
@@ -1581,6 +1644,7 @@ def _ensure_candidate_triageable(candidate_id: str, *, programs_root: Path) -> N
 def _candidate_payload(candidate: KnowledgeCandidate, *, programs_root: Path) -> dict[str, Any]:
     effective_resolution = _effective_candidate_entity_resolution(candidate, programs_root=programs_root)
     lifecycle = _candidate_read_lifecycle(candidate, programs_root=programs_root)
+    peers = active_knowledge_candidates(programs_root=programs_root, scope=candidate.scope)
     return {
         "candidate_id": candidate.candidate_id,
         "scope": candidate.scope,
@@ -1626,6 +1690,16 @@ def _candidate_payload(candidate: KnowledgeCandidate, *, programs_root: Path) ->
             else None
         ),
         "resolution_verified": lifecycle.latest_verified_resolution is not None,
+        "owner": candidate.owner,
+        "sensitivity": candidate.sensitivity,
+        "affected_consumers": list(candidate.affected_consumers),
+        "staleness_days": candidate.staleness_days,
+        "staleness_state": candidate_staleness_state(candidate),
+        "validity_state": candidate_validity_state(candidate),
+        "valid_from": candidate.proposed_claim.valid_from.isoformat(),
+        "valid_until": candidate.proposed_claim.valid_until.isoformat() if candidate.proposed_claim.valid_until else None,
+        "source_ref": source_ref_to_dict(candidate.source_ref),
+        "competing_candidates": list(competing_candidate_ids(candidate, peers)),
     }
 
 

@@ -185,6 +185,7 @@ class M365TopicRouter(IM365TopicRouter):
                 workstream_profiles=workstream_profiles,
                 program_id=self.program_id,
                 programs_root=self.programs_root,
+                shadow_fallback_decision=fallback_decision,
             )
             return _combine_routing_decisions(fallback_decision=fallback_decision, ai_decision=ai_decision)
         except (AIClientError, M365TopicRouterError, StateError, TypeError, ValueError, OSError):
@@ -200,6 +201,7 @@ def _run_ai_route_via_runner(
     workstream_profiles: tuple[Workstream, ...],
     program_id: str,
     programs_root: Path,
+    shadow_fallback_decision: M365RoutingDecision | None = None,
 ) -> M365RoutingDecision:
     """RVX-D09 runner path for ``m365_topic_router`` via StructuredFeatureRunner."""
     policy = load_ai_feature_policy(_FEATURE)
@@ -227,6 +229,7 @@ def _run_ai_route_via_runner(
         user_prompt=user_prompt,
         output_schema_text='Respond with JSON: {"workstream_id": str|null, "confidence": float, "topics": [str], "reasoning": str}.',
         request_payload={"program_id": program_id, "user_prompt": user_prompt},
+        shadow_request=shadow_fallback_decision,
         deployment_fingerprint=str(deployment),
         validator_version=PROMPT_VERSION,
         invoke_provider=call_provider,

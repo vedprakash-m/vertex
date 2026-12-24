@@ -55,6 +55,54 @@ def _risk_status(program_id: str, risk_id: str, recorded_at: datetime, *, new_st
     )
 
 
+def test_dependency_identity_tracks_visible_inputs_and_verdict_binding(tmp_path: Path, caplog) -> None:
+    from src.core.program_verdict import observe_program_verdict, validate_retained_program_verdict
+    from src.core.manifest_writer import hash_jsonable
+    from tests.unit.test_program_verdict import _capture, _snapshot
+
+    t1 = datetime(2025, 3, 20, tzinfo=timezone.utc)
+    t2 = datetime(2025, 3, 21, tzinfo=timezone.utc)
+    dependency = build_event_envelope(
+        program_id="acme", event_type="dependency.declared.v1", occurred_at=t1, recorded_at=t1,
+        temporal_confidence=TemporalConfidence.EXACT, confidence=ConfidenceTier.SOURCE_AUTHORITATIVE,
+        actor="import", payload={"dependency_id": "dep:1", "from_entity": "RISK:r1", "to_entity": "RISK:r2"},
+        source_ref=_deck_ref(),
+    )
+    changed = replace(dependency, payload={**dependency.payload, "description": "changed"})
+    unrelated = _risk_raised("acme", "risk:r1", t2)
+    options = {"programs_root": tmp_path / "programs"}
+    path = tmp_path / "projection.sqlite3"
+    result = project_events_to_sqlite("acme", (dependency,), projection_path=path, as_of=t2, **options)
+    projected = program_views.dependency_projection_identity("acme", (dependency,), as_of=t2)
+    assert projected == program_views.dependency_projection_identity("acme", (dependency, unrelated), as_of=t2)
+    assert projected != program_views.dependency_projection_identity("acme", (changed,), as_of=t2)
+    assert projected != program_views.dependency_projection_identity("acme", (dependency,), as_of=t1.replace(day=19))
+    assert projected != program_views.dependency_projection_identity("acme", (dependency,), as_of=t2, knowledge_as_of=t1.replace(day=19))
+    assert projected != program_views.dependency_projection_identity("other", (dependency,), as_of=t2)
+    assert projected == result.dependency_identity
+    snapshot = _snapshot()
+    capture = _capture(snapshot)
+    observation = observe_program_verdict(capture, snapshot, (), dependency_identity=projected)
+    assert observation.dependency_identity == projected
+    payload = __import__("dataclasses").asdict(observation)
+    assert validate_retained_program_verdict(payload, capture=capture, report_snapshot_hash=hash_jsonable(snapshot), dependency_identity=projected) == observation.inputs_sha256
+    assert validate_retained_program_verdict(payload, capture=capture, report_snapshot_hash=hash_jsonable(snapshot), dependency_identity="changed") == observation.inputs_sha256
+    assert "may be out of date" in caplog.text
+
+
+def test_dependency_snapshot_identity_uses_only_retained_dependency_facts(tmp_path: Path) -> None:
+    from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
+
+    store = ProgramFactStore("acme", db_root=tmp_path)
+    store.append_fact(ProgramFactInput(fact_type="dependency.link", scope="program", entity_refs=("dep:1",), payload={"text": "first"}, natural_key="dep:1"))
+    snapshot = store.snapshot()
+    identity = program_views.dependency_snapshot_identity(snapshot)
+    store.append_fact(ProgramFactInput(fact_type="risk.entry", scope="program", entity_refs=("risk:1",), payload={"text": "unrelated"}, natural_key="risk:1"))
+    assert program_views.dependency_snapshot_identity(store.snapshot()) == identity
+    store.append_fact(ProgramFactInput(fact_type="dependency.link", scope="program", entity_refs=("dep:1",), payload={"text": "changed"}, natural_key="dep:1"))
+    assert program_views.dependency_snapshot_identity(store.snapshot()) != identity
+
+
 @pytest.mark.parametrize("changed", ["as_of", "knowledge_as_of", "prefix", "program", "removed", "empty"])
 def test_cache_reuse_requires_identical_projection_inputs(tmp_path: Path, changed: str) -> None:
     t1 = datetime(2025, 3, 20, tzinfo=timezone.utc)

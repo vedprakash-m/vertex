@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
-from typing import Any, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Iterable, Iterator
 
 import portalocker
 
@@ -23,6 +23,9 @@ from src.core.projections.program_projection import FieldCandidate, choose_field
 from src.core.protection.supersession import apply_supersession, find_tombstoned_targets
 from src.core.workspace_lease import cooperative_capture_fence
 from src.core.workspace_paths import PROGRAMS_ROOT
+
+if TYPE_CHECKING:
+    from src.core.program_fact_store import ProgramFactSnapshot
 
 
 PROJECTION_SCHEMA_VERSION = "2"
@@ -57,6 +60,7 @@ class ProjectionResult:
     coverage_earliest: str | None
     coverage_latest: str | None
     projection_sha256: str = ""
+    dependency_identity: str = ""
 
 
 _PROJECTION_STATE_QUERIES = {
@@ -287,6 +291,7 @@ def _project_events_to_sqlite_locked(
         coverage_earliest=coverage_earliest,
         coverage_latest=coverage_latest,
         projection_sha256=projection_sha256,
+        dependency_identity=dependency_projection_identity(program_id, visible_events, as_of=as_of, knowledge_as_of=knowledge_as_of),
     )
 
 
@@ -400,6 +405,7 @@ def _project_events_incremental_to_sqlite_locked(
         delta_events=delta_events,
         projection_path=projection_path,
         as_of=as_of,
+        knowledge_as_of=knowledge_as_of,
         triage_decisions=decisions,
         expected_meta=existing_meta,
     )
@@ -412,6 +418,7 @@ def _incremental_fold(
     delta_events: tuple[EventEnvelope, ...],
     projection_path: Path,
     as_of: datetime | None,
+    knowledge_as_of: datetime | None,
     triage_decisions: tuple[CandidateDecisionRecord, ...],
     expected_meta: list[dict[str, Any]],
 ) -> ProjectionResult:
@@ -533,6 +540,7 @@ def _incremental_fold(
         coverage_earliest=coverage_earliest,
         coverage_latest=coverage_latest,
         projection_sha256=str(projection_sha256),
+        dependency_identity=dependency_projection_identity(program_id, visible_events, as_of=as_of, knowledge_as_of=knowledge_as_of),
     )
 
 
@@ -1709,6 +1717,45 @@ def _dimensions_hash(dimensions: dict[str, Any]) -> str:
 
 def _event_input_digest(program_id: str, events: tuple[EventEnvelope, ...]) -> str:
     payload = (program_id, [event.to_dict() for event in events])
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def dependency_projection_identity(
+    program_id: str,
+    events: Iterable[EventEnvelope],
+    *,
+    as_of: datetime | None = None,
+    knowledge_as_of: datetime | None = None,
+) -> str:
+    ordered = tuple(sorted(events, key=lambda event: (event.recorded_at, event.event_id)))
+    visible = _filter_events(ordered, as_of=as_of, knowledge_as_of=knowledge_as_of)
+    selected_ids = {event.event_id for event in visible if event.event_type.startswith("dependency.")}
+    dependency_ids = {str(event.payload["dependency_id"]) for event in visible if event.event_id in selected_ids}
+    for event in visible:
+        if get_event_schema(event.event_type).is_control and str(event.payload.get("entity_id")) in dependency_ids:
+            selected_ids.add(event.event_id)
+    changed = True
+    while changed:
+        changed = False
+        for event in visible:
+            if event.event_type == "operator.correction.v1" and event.payload.get("corrects_event_id") in selected_ids and event.event_id not in selected_ids:
+                selected_ids.add(event.event_id)
+                changed = True
+    selected = tuple(event for event in visible if event.event_id in selected_ids)
+    payload = (
+        "dependency-projection.v1", program_id,
+        as_of.isoformat() if as_of is not None else None,
+        knowledge_as_of.isoformat() if knowledge_as_of is not None else None,
+        [event.to_dict() for event in apply_supersession(selected)],
+    )
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def dependency_snapshot_identity(snapshot: ProgramFactSnapshot) -> str:
+    from src.core.program_fact_store import fact_snapshot_content_sha256
+
+    facts = tuple(fact for fact in snapshot.facts if fact.fact_type == "dependency.link")
+    payload = ("dependency-facts.v1", snapshot.program_id, fact_snapshot_content_sha256(facts))
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 

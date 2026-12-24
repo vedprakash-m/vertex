@@ -50,16 +50,18 @@ from src.m365.rev.sharepoint_enumerator import SharePointEnumerator
 from src.m365.rev.sharepoint_hydrator import (
     FakeRevSharePointClient,
     GraphDriveItem,
+    LiveSharePointHydrator,
     SharePointContext,
-    SharePointHydrator,
 )
 from src.m365.rev.workiq_enumerator import (
     WorkIQContext,
     WorkIQEnumerator,
     WorkIQHydrator,
+    WorkIQPage,
     WorkIQQueryPage,
 )
 from src.m365.workiq_retriever import WorkIQRunBudget
+from src.m365 import workiq_retriever
 from src.m365.workiq_ask_support import (
     DiscoveryRequest,
     build_structured_discovery_question,
@@ -222,7 +224,7 @@ def _parse_acquisition_date(value: str | None, *, label: str) -> date | None:
     return parsed
 
 
-def _load_sharepoint_fixture(path: Path) -> dict[str, GraphDriveItem]:
+def _load_sharepoint_fixture(path: Path) -> tuple[dict[str, GraphDriveItem], str | None, frozenset[str]]:
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -233,6 +235,12 @@ def _load_sharepoint_fixture(path: Path) -> dict[str, GraphDriveItem]:
     if not isinstance(rows, list):
         raise typer.BadParameter("--sharepoint-fixture must contain an 'items' array.")
     items: dict[str, GraphDriveItem] = {}
+    delta_link = document.get("delta_link")
+    forbidden_ids = document.get("forbidden_ids", [])
+    if delta_link is not None and (not isinstance(delta_link, str) or not delta_link.strip()):
+        raise typer.BadParameter("SharePoint fixture delta_link must be a nonempty string.")
+    if not isinstance(forbidden_ids, list) or any(not isinstance(value, str) for value in forbidden_ids):
+        raise typer.BadParameter("SharePoint fixture forbidden_ids must be an array of strings.")
     for position, row in enumerate(rows):
         if not isinstance(row, dict):
             raise typer.BadParameter(f"SharePoint fixture item {position} must be an object.")
@@ -290,7 +298,7 @@ def _load_sharepoint_fixture(path: Path) -> dict[str, GraphDriveItem]:
             deleted=deleted,
             inaccessible=inaccessible,
         )
-    return items
+    return items, delta_link, frozenset(forbidden_ids)
 
 
 @app.command("run")
@@ -371,6 +379,7 @@ def rev_run(
     acquisition_to = _parse_acquisition_date(to_date, label="--to-date")
     _enumerator: CandidateEnumerator
     _hydrator: ContentHydrator
+    run_budget: WorkIQRunBudget | None = None
     if workiq_query is not None:
         configured_program = load_program(program, programs_root=programs_root)
         retrieval = configured_program.m365.retrieval if (
@@ -405,14 +414,7 @@ def rev_run(
     if workiq_query is not None:
         from src.m365.agency_bridge import AgencyBridge as WorkIQAgencyBridge
         from src.m365.graph_mail_client import GraphMailClient
-        from src.m365.rev.workiq_enumerator import WorkIQPage
-
         bridge = WorkIQAgencyBridge()
-        capabilities = bridge.probe()
-        if not capabilities.available or not capabilities.has_workiq:
-            typer.echo("ERROR: WorkIQ access unavailable.", err=True)
-            raise typer.Exit(code=2)
-        workiq_client = GraphMailClient(bridge)
         selected_program = load_program(program, programs_root=programs_root)
         retrieval = (
             selected_program.m365.retrieval
@@ -423,14 +425,14 @@ def rev_run(
         wall_clock = retrieval.max_wall_clock_seconds if retrieval is not None else 600
         per_call_timeout = min(WorkIQAgencyBridge.WORKIQ_TIMEOUT, wall_clock)
 
-        run_budget = WorkIQRunBudget(
-            max_calls=(
-                getattr(retrieval, "max_calls_per_cycle", 40)
-                if retrieval is not None
-                else 40
-            ),
-            max_wall_clock_seconds=wall_clock,
-        )
+        run_budget = WorkIQRunBudget.from_retrieval_config(retrieval)
+        from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge
+        bounded_bridge = DeadlineBoundWorkIQBridge(bridge, run_budget)
+        workiq_client = GraphMailClient(bounded_bridge)
+        capabilities = bounded_bridge.probe()
+        if not workiq_retriever.workiq_access_available(capabilities):
+            typer.echo("ERROR: WorkIQ access unavailable.", err=True)
+            raise typer.Exit(code=2)
 
         def query_workiq(
             retrieval_intent: RetrievalIntent,
@@ -444,7 +446,7 @@ def rev_run(
                 cursor=cursor,
                 timeout_seconds=min(per_call_timeout, timeout_seconds),
             )
-            last_mcp_error = getattr(bridge, "last_mcp_error", None)
+            last_mcp_error = getattr(bounded_bridge, "last_mcp_error", None)
             provider_error = last_mcp_error() if callable(last_mcp_error) else None
             return WorkIQPage(
                 records=tuple(
@@ -481,6 +483,7 @@ def rev_run(
             programs_root=programs_root,
             checkpoint_namespace=workiq_query,
             run_budget=run_budget,
+            reserve_in_enumerator=False,
         )
         _hydrator = WorkIQHydrator()
         deps = RevPipelineDeps(
@@ -497,11 +500,6 @@ def rev_run(
         )
     elif workiq:
         bridge = AgencyBridge()
-        capabilities = bridge.probe()
-        if not capabilities.has_workiq and not capabilities.has_workiq_cli:
-            raise typer.BadParameter(
-                "WorkIQ is not available through the configured Agency connector."
-            )
         terms = tuple(dict.fromkeys((*subject, *body)))
         selected_program = load_program(program, programs_root=programs_root)
         retrieval = (
@@ -510,20 +508,17 @@ def rev_run(
             and selected_program.m365 is not None
             else None
         )
-        run_budget = WorkIQRunBudget(
-            max_calls=(
-                getattr(retrieval, "max_calls_per_cycle", 40)
-                if retrieval is not None
-                else 40
-            ),
-            max_wall_clock_seconds=(
-                retrieval.max_wall_clock_seconds if retrieval is not None else 600
-            ),
-        )
+        run_budget = WorkIQRunBudget.from_retrieval_config(retrieval)
+        from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge
+        capabilities = DeadlineBoundWorkIQBridge(bridge, run_budget).probe()
+        if not workiq_retriever.workiq_access_available(capabilities, allow_cli=True):
+            raise typer.BadParameter(
+                "WorkIQ is not available through the configured Agency connector."
+            )
 
         def query(
             window: RetrievalIntent, *, timeout_seconds: int,
-        ) -> WorkIQQueryPage:
+        ) -> WorkIQQueryPage | WorkIQPage:
             assert window.from_date is not None and window.to_date is not None
             request = DiscoveryRequest(
                 lane_name=program,
@@ -536,7 +531,7 @@ def rev_run(
             payload = bridge.ask_workiq(
                 build_structured_discovery_question(request),
                 use_cache=False,
-                timeout_seconds=timeout_seconds,
+                timeout_seconds=min(getattr(AgencyBridge, "WORKIQ_TIMEOUT", 120), timeout_seconds),
             )
             validated = validate_structured_discovery_payload_with_diagnostics(
                 payload,
@@ -545,6 +540,7 @@ def rev_run(
                 limit=request.limit,
                 senders=request.senders,
             )
+            raw_cursor = payload.get("nextCursor") if isinstance(payload, dict) else None
             return WorkIQQueryPage(
                 records=tuple(validated.payload.get("emails") or []),
                 rejected_source_time_count=validated.rejected_source_time_count,
@@ -552,6 +548,7 @@ def rev_run(
                 rejected_invalid_record_count=validated.rejected_invalid_record_count,
                 rejected_outside_window_count=validated.rejected_outside_window_count,
                 response_usable=validated.response_usable,
+                continuation=isinstance(raw_cursor, str) and bool(raw_cursor.strip()),
             )
 
         _enumerator = WorkIQEnumerator(
@@ -579,32 +576,37 @@ def rev_run(
             container=container,
         )
     elif sharepoint_fixture is not None:
-        fixture_items = _load_sharepoint_fixture(sharepoint_fixture)
+        fixture_items, delta_link, forbidden_ids = _load_sharepoint_fixture(sharepoint_fixture)
         knowledge = load_program_knowledge(program, programs_root=programs_root)
         pages = select_engms_pages(knowledge, program_id=program)
 
-        def resolve(page, _correlation_id):
+        client = FakeRevSharePointClient(tuple(fixture_items.values()), forbidden_ids=forbidden_ids)
+
+        def resolve(page, correlation_id):
             item = fixture_items.get(page.id)
             if item is None:
                 return Incomplete(
                     GraphDriveItem(item_id="", drive_id=""),
                     reason=f"fixture_item_missing:{page.id}",
                 )
-            return Success(item)
+            return client.get_drive_item(drive_id=item.drive_id, item_id=item.item_id, correlation_id=correlation_id)
 
-        client = FakeRevSharePointClient(tuple(fixture_items.values()))
         _enumerator = SharePointEnumerator(
             pages,
             resolve,
             tenant_id=tenant_id or "default",
             principal_mailbox=mailbox,
+            program_id=program,
+            programs_root=programs_root,
+            delta_link=delta_link,
         )
-        _hydrator = SharePointHydrator(
-            client,
-            SharePointContext(
+        _hydrator = LiveSharePointHydrator(
+            client=client,
+            context=SharePointContext(
                 tenant_id=tenant_id or "default",
                 principal_mailbox=mailbox,
             ),
+            fixture_access_authorized=True,
         )
         deps = RevPipelineDeps(
             enumerator=_enumerator,
@@ -708,6 +710,11 @@ def rev_run(
         budget_limits=BudgetLimits.from_rev_budgets(getattr(retrieval_profile, "budgets", None))
         if getattr(retrieval_profile, "budgets", None) is not None else BudgetLimits(),
     )
+    if run_budget is not None and run_budget.incomplete_queries:
+        typer.echo(
+            f"WorkIQ incomplete: {', '.join(run_budget.incomplete_queries)}",
+            err=True,
+        )
     typer.echo(json.dumps(report.to_dict(), indent=2, sort_keys=True))
     typer.echo(
         f"REV cycle {report.correlation_id}: staged={report.candidates_staged} "

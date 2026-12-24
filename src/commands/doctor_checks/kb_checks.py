@@ -218,6 +218,7 @@ def run_kb_doctor(
             checks.append(knowledge_predicate_registry_check())
             checks.append(knowledge_candidate_latency_check(programs_root=programs_root))
             checks.append(knowledge_claim_freshness_check(known_program_ids=known_program_ids, programs_root=programs_root))
+            checks.append(knowledge_sensitivity_check(known_program_ids=known_program_ids, programs_root=programs_root))
             checks.append(knowledge_operator_assertion_ttl_check(known_program_ids=known_program_ids, programs_root=programs_root))
             checks.append(knowledge_override_check(known_program_ids=known_program_ids, programs_root=programs_root))
             checks.append(knowledge_grounding_check(known_program_ids=known_program_ids, programs_root=programs_root))
@@ -554,6 +555,18 @@ def knowledge_claim_freshness_check(*, known_program_ids: tuple[str, ...], progr
         "No latest knowledge claim revisions are expired or nearing expiry.",
         metadata=metadata,
     )
+
+
+def knowledge_sensitivity_check(*, known_program_ids: tuple[str, ...], programs_root: Path) -> DoctorCheck:
+    unknown = [
+        {"program_id": program_id, "claim_id": revision.claim_id, "subject": revision.subject, "predicate": revision.predicate}
+        for program_id in known_program_ids
+        for revision in load_program_knowledge_claims(program_id, programs_root=programs_root)
+        if revision.sensitivity == "unknown"
+    ]
+    return DoctorCheck("Knowledge Sensitivity", "warn" if unknown else "ok",
+        f"{len(unknown)} knowledge claim(s) have unknown sensitivity; legacy entries stay visible.",
+        metadata={"unknown_claims": unknown[:20], "unknown_count": len(unknown)})
 
 
 def knowledge_operator_assertion_ttl_check(*, known_program_ids: tuple[str, ...], programs_root: Path) -> DoctorCheck:

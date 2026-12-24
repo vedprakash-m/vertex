@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from src.core.truth_model import TruthContext
 
 from src.core.truth_levels import TruthLevel
+from src.core.lifecycle_states import LIFECYCLE_EVENT_FACT_TYPES, LIFECYCLE_FACT_DOMAINS, is_terminal_lifecycle_status
 from src.core.exceptions import ConfigError
 from src.core.fact_sor_state import get_fact_sor_state_path
 from src.core.archive_store import find_latest_confirmed_entry, read_archive_index
@@ -1245,6 +1246,11 @@ class ProgramReality:
             tables={name: tuple(rows) for name, rows in projection_dump.items()},
         )
 
+    def dependency_projection_identity(self) -> str:
+        from src.core.ledger.program_views import dependency_snapshot_identity
+
+        return dependency_snapshot_identity(self._snapshot)
+
     def knowledge_context(
         self,
         entity_ids: tuple[str, ...] | list[str],
@@ -1296,24 +1302,9 @@ class ProgramReality:
         store = ProgramFactStore(
             self._program_id, db_root=_resolve_fact_db_root(self.__programs_root)
         )
-        fact_terminal_statuses = {
-            "milestone.entry": {"completed", "deferred"},
-            "risk.entry": {"closed", "mitigated", "accepted"},
-            "decision.entry": {"decided", "superseded", "reverted", "withdrawn"},
-            "dependency.link": {"resolved", "broken"},
-            "action.item": {"done", "cancelled"},
-            "claim.entry": {"resolved", "met", "deferred"},
-        }
-        lifecycle_fact_types = {
-            "risk.lifecycle",
-            "dependency.lifecycle",
-            "decision.lifecycle",
-            "action.lifecycle",
-            "claim.lifecycle",
-            "intervention.lifecycle",
-        }
+        lifecycle_fact_types = LIFECYCLE_EVENT_FACT_TYPES
         revisions = store.list_accepted_revisions_for_types(
-            tuple((*fact_terminal_statuses, *lifecycle_fact_types)),
+            tuple((*LIFECYCLE_FACT_DOMAINS, *sorted(lifecycle_fact_types))),
             as_of=selected_at,
             valid_at=selected_at,
             limit=max(40, max_items * 8),
@@ -1329,7 +1320,7 @@ class ProgramReality:
                 status = "closed"
             else:
                 status = str(payload.get("status") or "").strip().lower()
-                if status not in fact_terminal_statuses[revision.fact_type]:
+                if not is_terminal_lifecycle_status(LIFECYCLE_FACT_DOMAINS[revision.fact_type], status):
                     continue
             refs = tuple(revision.entity_refs)
             if requested and not requested.intersection(refs):

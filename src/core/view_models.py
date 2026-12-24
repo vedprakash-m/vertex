@@ -291,8 +291,8 @@ class AdoVitalitySectionData:
     section_id: str
     title: str
     items_updated: int
-    items_total: int
-    updated_percentage: int
+    items_total: int | None
+    updated_percentage: int | None
     freshness_average_days: float | None
     freshness_known_items: int
     leakage_events: int

@@ -4482,6 +4482,9 @@ def test_generate_report_draft_offline_uses_cached_snapshot_without_live_loader(
     _enable_v2_program_ai(programs_root)
     summary_builder = Mock(side_effect=AssertionError("offline report should not build AI reality context"))
     monkeypatch.setattr("src.commands.report_ai.build_reality_assessment_summary", summary_builder)
+    from src.core.stages import fetch_stage
+    offline_cache = Mock(wraps=fetch_stage._load_offline_snapshot)
+    monkeypatch.setattr(fetch_stage, "_load_offline_snapshot", offline_cache)
     offline_artifacts = generate_report_draft(
         edition_name=EDITION_NAME,
         reports_root=reports_root,
@@ -4509,6 +4512,7 @@ def test_generate_report_draft_offline_uses_cached_snapshot_without_live_loader(
     assert stale_as_of in offline_artifacts.markdown_body
     assert offline_artifacts.snapshot.items == seeded_artifacts.snapshot.items
     summary_builder.assert_not_called()
+    assert offline_cache.call_args.kwargs["programs_root"] == programs_root
 
 
 def test_generate_report_draft_timeout_suggests_offline_when_cache_exists(repo_root: Path, tmp_path: Path) -> None:
@@ -7379,6 +7383,9 @@ def test_generate_report_draft_builds_lookback_from_confirmed_archive(repo_root:
 
         assert artifacts.issue_number == 4
         assert artifacts.report.edition == EditionType.LOOKBACK
+        assert artifacts.report.source_completeness is None
+        assert artifacts.report.source_completeness == artifacts.snapshot.source_completeness
+        assert "items may be missing" not in artifacts.html_body
         assert any(delta.kind == DeltaKind.CLOSED for delta in artifacts.report.deltas.closed_items)
         assert any(delta.old_risk == RiskLevel.LOW and delta.new_risk == RiskLevel.HIGH for delta in artifacts.report.scorecard_deltas)
         assert "persistent risk" in artifacts.report.exec_summary_text.lower()

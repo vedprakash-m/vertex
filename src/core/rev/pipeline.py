@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.core.jsonl_utils import read_jsonl_records
+from src.core.m365_identifiers import safe_workiq_provider_error, safe_workiq_query_name
 from src.core.rev.cycle_history import InvalidCycleHistory, read_cycle_history_without_repair
 from src.core.ledger.candidate_store import (
     PROGRAMS_ROOT,
@@ -123,6 +124,12 @@ class RevCycleReport:
     family_divergence: dict[str, int] = field(default_factory=dict)
     # S-5c: flip gate results for each family evaluated this cycle
     family_flip_results: dict[str, str] = field(default_factory=dict)  # family → action
+    query_names: tuple[str, ...] = ()
+    deletions_recorded: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "query_names", tuple(safe_workiq_query_name(name) for name in self.query_names))
+        object.__setattr__(self, "stop_reason", safe_workiq_provider_error(self.stop_reason))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -156,6 +163,8 @@ class RevCycleReport:
             "extraction_degraded": self.extraction_degraded,
             "family_divergence": dict(self.family_divergence),
             "family_flip_results": dict(self.family_flip_results),
+            "query_names": list(self.query_names),
+            "deletions_recorded": self.deletions_recorded,
         }
 
 
@@ -278,6 +287,7 @@ def run_rev_cycle(
         policy_denied=0,
         explicitly_skipped=0,
         terminal_failures=0,
+        deletions_recorded=0,
     )
 
     # activation.md §6.14.6 / AG-15 — load the program EntityRegistry once per
@@ -288,6 +298,7 @@ def run_rev_cycle(
 
     # 1. Enumerate.
     enum_result = deps.enumerator.enumerate(intent, correlation_id=correlation_id)
+    query_names = enum_result.query_names if isinstance(enum_result, Incomplete) else ()
     decision = governor.decide_for_port_result(enum_result)
     if isinstance(enum_result, Incomplete):
         # A budget/page/count-truncated enumeration still carries a salvaged
@@ -311,6 +322,7 @@ def run_rev_cycle(
             wall_seconds=time.perf_counter() - _wall_t0,
             deps=deps,
             programs_root=programs_root,
+            query_names=query_names,
         )
     if isinstance(enum_result, Unsupported):
         report = _report(
@@ -404,6 +416,8 @@ def run_rev_cycle(
                 pass
             continue
         if hydrated.metadata_only:
+            if hydrated.route_metadata.get("deleted") is True:
+                counts["deletions_recorded"] += 1
             counts["metadata_only"] += 1
         else:
             counts["hydrated"] += 1
@@ -613,6 +627,7 @@ def run_rev_cycle(
         wall_seconds=time.perf_counter() - _wall_t0,
         deps=deps,
         programs_root=programs_root,
+        query_names=query_names,
     )
 
 
@@ -1079,6 +1094,7 @@ def _report(
         explicitly_skipped=counts.get("explicitly_skipped", 0),
         terminal_failures=counts.get("terminal_failures", 0),
         cycle_integrity_ok=cycle_integrity_ok,
+        deletions_recorded=counts.get("deletions_recorded", 0),
         cycle_status=_derive_cycle_status(
             stop_category=decision.category,
             shield_degrade=shield_degrade,
@@ -1453,6 +1469,7 @@ def _finalize_report(
     wall_seconds: float,
     deps: RevPipelineDeps,
     programs_root: Path,
+    query_names: tuple[str, ...] = (),
 ) -> RevCycleReport:
     """Build the final ``RevCycleReport`` with all Phase 1/2 telemetry fields and
     write the ``last_cycle.json`` + ``cycle_history.jsonl`` checkpoints."""
@@ -1518,6 +1535,8 @@ def _finalize_report(
         ),
         family_divergence=family_divergence,
         family_flip_results=family_flip_results,
+        query_names=query_names,
+        deletions_recorded=counts.get("deletions_recorded", 0),
     )
     _write_cycle_checkpoint(program_id, report, programs_root)
     return report
@@ -1566,6 +1585,7 @@ def _write_cycle_checkpoint(program_id: str, report: RevCycleReport, programs_ro
         "stop_reason": report.stop_reason,
         "breached_budget": report.breached_budget,
         "date_parse_failures": report.date_parse_failures,
+        "query_names": list(report.query_names),
     }
     last_path = rev_dir / "last_cycle.json"
     tmp_path = rev_dir / "last_cycle.json.tmp"
@@ -1603,6 +1623,7 @@ def _write_cycle_checkpoint(program_id: str, report: RevCycleReport, programs_ro
             "stop_reason": report.stop_reason,
             "breached_budget": report.breached_budget,
             "date_parse_failures": report.date_parse_failures,
+            "query_names": list(report.query_names),
         })
         # Bound to the last _CYCLE_HISTORY_MAX_ENTRIES cycles (oldest dropped).
         if len(existing) > _CYCLE_HISTORY_MAX_ENTRIES:

@@ -1,12 +1,35 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
 from src.core.models import Comment, Revision, RiskLevel, WorkItem
 from src.core.models_v2 import PersonDirectory, VitalityAggregate, VitalityArchiveEntry, VitalityArchiveWorkstream, VitalityScore, Workstream
 from src.core.vitality_reporting import build_vitality_archive_entry, build_vitality_section, build_vitality_snapshot, effective_vitality_exempt_aliases, vitality_settings_from_program
+
+
+@pytest.mark.parametrize("count", [0, 10])
+def test_unknown_population_suppresses_vitality_ratios_and_trend(count: int) -> None:
+    score = VitalityScore(1, "operator", "deployment", 2, "green", 90, (), 0, 0, 90, None)
+    snapshot = build_vitality_snapshot((score,) * count, (), population_known=False)
+    assert snapshot.updated_percentage is None
+    assert snapshot.aggregate_score is None
+    assert snapshot.items_fresh == count
+    section = build_vitality_section(
+        snapshot, as_of=datetime(2026, 5, 10, tzinfo=UTC), current_issue_number=1,
+        history_entries=(), items=(), include_individual_praise=False,
+    )
+    assert section.items_total is None
+    assert section.updated_percentage is None
+    assert section.trend_summary == "unknown"
+    archive = build_vitality_archive_entry(
+        snapshot, issue_number=1, confirmed_at=datetime(2026, 5, 10, tzinfo=UTC),
+        include_per_owner=True,
+    )
+    assert archive.items_total is None
+    assert archive.aggregate_score is None
+    assert not archive.per_workstream and not archive.per_owner
 
 
 def test_build_vitality_section_formats_trend_and_best_documented_copy() -> None:

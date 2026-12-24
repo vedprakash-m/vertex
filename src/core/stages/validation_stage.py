@@ -152,6 +152,7 @@ class ValidationStage:
             hygiene_warnings=hygiene_warnings,
             review_status=render_state.report.review_status,
             manifest_id=render_state.report.manifest_id,
+            source_completeness=render_state.report.source_completeness,
         )
         manifest_metadata = _build_manifest_metadata(ctx, render_state)
 

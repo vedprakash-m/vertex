@@ -4,10 +4,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import logging
 
 from src.ai._pipeline import AIPipelineError, process_generated_text
 from src.core.knowledge.predicate_registry import get_predicate_definition
 from src.core.knowledge_candidate_store import KnowledgeCandidate, KnowledgeCandidateEntityResolution, build_candidate
+from src.core.knowledge_candidate_store import SENSITIVITY_CLASSES
 from src.core.ledger.event_log import ConfidenceTier
 from src.core.ledger.source_refs import KnowledgeDocumentRef
 from src.core.ledger.ulid import new_ulid
@@ -57,6 +59,10 @@ def extract_claim_candidates_from_markdown(
             section=section,
         )
         resolution = _resolve_subject(subject)
+        sensitivity = parsed.get("sensitivity") or "unknown"
+        if sensitivity not in SENSITIVITY_CLASSES:
+            logging.getLogger(__name__).warning("Knowledge candidate line %s has malformed sensitivity; treating as unknown.", line_number)
+            sensitivity = "unknown"
         candidates.append(
             build_candidate(
                 candidate_id=new_ulid(datetime.now(timezone.utc)),
@@ -74,6 +80,10 @@ def extract_claim_candidates_from_markdown(
                 corroborating_refs=(),
                 batch_id=effective_batch_id,
                 requires_authorized_review=True,
+                sensitivity=sensitivity,
+                owner=parsed.get("owner") or None,
+                affected_consumers=tuple(item.strip() for item in (parsed.get("affected_consumers") or "").split(",") if item.strip()),
+                staleness_days=int(parsed["staleness_days"]) if parsed.get("staleness_days") else None,
             )
         )
     return ExtractedKnowledgeCandidateBatch(batch_id=effective_batch_id, candidates=tuple(candidates))

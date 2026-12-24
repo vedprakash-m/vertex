@@ -321,6 +321,7 @@ class AIClient:
             raise BudgetConfigurationError("AI model pricing configuration is invalid.") from None
 
         self._deployment = deployment
+        self._serving_model: str | None = None
         self._temperature = temperature
         self._budget_usd = budget_usd
         self._input_cost_per_1k_tokens = pricing.input_cost_per_1k_tokens
@@ -355,6 +356,10 @@ class AIClient:
     @property
     def deployment(self) -> str:
         return self._deployment
+
+    @property
+    def serving_model(self) -> str | None:
+        return self._serving_model
 
     @property
     def spent_usd(self) -> float:
@@ -534,6 +539,7 @@ class AIClient:
         mode: str,
         response_format: dict[str, Any] | None = None,
     ) -> Any:
+        self._serving_model = None
         if self._trace_context is None:
             raise AIClientError(
                 "A trace context is required for every remote AI provider call; "
@@ -646,6 +652,8 @@ class AIClient:
                 before_retry=reserve_retry,
                 on_pre_dispatch_failure=reject_before_dispatch,
             )
+            model = response.get("model") if isinstance(response, dict) else getattr(response, "model", None)
+            self._serving_model = model if isinstance(model, str) and model.strip() else None
             prompt_tokens, completion_tokens, cost_usd, budget_error = self._record_usage(
                 response,
                 reservation=reservation,

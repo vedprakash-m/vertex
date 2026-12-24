@@ -273,6 +273,7 @@ from src.core.pipeline import StageContext, run_pipeline
 from src.core.program_fact_store import ProgramFactSnapshot, ProgramFactStore
 from src.core.program_reality import ProgramReality
 from src.core.program_verdict import compare_report_health, observe_program_verdict
+from src.core.ledger.program_views import dependency_snapshot_identity
 from src.core.quality_gates import combine_gate_reports, evaluate_continuity_gates, evaluate_phase_1a_gates, evaluate_phase_1b_gates, evaluate_phase_1c_gates
 from src.core.quality_matrix_engine import QualityMatrix, build_quality_matrix, render_quality_matrix_markdown
 from src.core.query_builder import build_odata_filter
@@ -1172,6 +1173,7 @@ class _LookbackStage:
                 dry_run=ctx.dry_run,
                 gather_run_id=ctx.gather_run_id,
                 gather_run_hash=ctx.gather_run_hash,
+                gather_run_manifest=ctx.gather_run_manifest,
                 programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
                 kusto_query_executor=ctx.kusto_query_executor,
                 risk_entries=tuple(ctx.risks) if ctx.risks is not None else None,
@@ -1250,12 +1252,13 @@ class _OutputStage:
                     validation_state.manifest, render_state.snapshot,
                     effective_family_modes=report_family_selectors(ctx),
                 )
+                dependency_identity = dependency_snapshot_identity(ctx.fact_snapshot) if ctx.fact_snapshot is not None else None
                 verdict_observation = observe_program_verdict(
                     capture, render_state.snapshot, tuple((ctx.eta_forecasts or {}).values()),
                     risks=ctx.risks, risk_assessments=ctx.risk_assessments,
                     risk_warnings=ctx.risk_warnings, stale_risk_ids=ctx.stale_risk_ids,
                     milestones=ctx.milestones, milestone_assessments=ctx.milestone_assessments,
-                    milestone_warnings=ctx.milestone_warnings,
+                    milestone_warnings=ctx.milestone_warnings, dependency_identity=dependency_identity,
                 )
                 validation_state = replace(validation_state, manifest=replace(
                     validation_state.manifest, metadata={
@@ -1437,6 +1440,7 @@ class _OutputStage:
                 ),
                 top_3_now=ctx.top_3_now,
                 exec_summary_text=ctx.render_exec_summary_text,
+                source_completeness=render_state.report.source_completeness,
                 gather_run_id=ctx.gather_run_id,
                 gather_run_hash=ctx.gather_run_hash,
                 program_context_sha256=_program_context_sha256(ctx.bundle),

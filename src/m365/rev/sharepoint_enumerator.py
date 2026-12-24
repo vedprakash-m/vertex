@@ -19,13 +19,16 @@ OD-13). A live Graph resolver is operator-gated (RV-S1-SHAREPOINT).
 from __future__ import annotations
 
 import logging
+import hashlib
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from src.core.models_v2 import EngMsPage
 from src.core.rev.entity_types import EntityType
 from src.core.rev.identity import HydrationLocator
 from src.core.rev.ports import EnumeratedCandidate
 from src.core.rev.query_planner import RetrievalIntent
+from src.core.rev.sync_state import SyncState, SyncStateStore
 from src.core.rev.result import (
     Forbidden,
     Incomplete,
@@ -59,6 +62,9 @@ class SharePointEnumerator:
         principal_mailbox: str,
         max_pages: int = 50,
         max_candidates: int = 100,
+        program_id: str | None = None,
+        programs_root: Path | None = None,
+        delta_link: str | None = None,
     ) -> None:
         if max_pages < 1 or max_candidates < 1:
             raise ValueError("max_pages and max_candidates must be >= 1")
@@ -68,6 +74,15 @@ class SharePointEnumerator:
         self._principal_mailbox = principal_mailbox
         self._max_pages = max_pages
         self._max_candidates = max_candidates
+        self._program_id = program_id
+        self._programs_root = programs_root
+        self._delta_link = delta_link
+        self._checkpoint_store = (
+            SyncStateStore.load(program_id, programs_root=programs_root)
+            if program_id is not None and programs_root is not None else None
+        )
+        self._checkpoint: SyncState | None = None
+        self._pending_digest: str | None = None
 
     def enumerate(
         self,
@@ -75,10 +90,18 @@ class SharePointEnumerator:
         *,
         correlation_id: str,
     ) -> PortResult[tuple[EnumeratedCandidate, ...]]:
+        self._pending_digest = None
         if intent.entity_type is not EntityType.DRIVE_ITEM:
             return Unsupported(entity_type=intent.entity_type, reason="sharepoint_enumerator_drive_item_only")
         if not self._pages:
             return Unsupported(entity_type=EntityType.DRIVE_ITEM, reason="no_sharepoint_pages_configured")
+        if self._delta_link is not None and self._checkpoint_store is not None:
+            digest = hashlib.sha256(self._delta_link.encode("utf-8")).hexdigest()
+            self._checkpoint = self._checkpoint_store.get_or_create(
+                self._tenant_id, self._principal_mailbox, "sharepoint-fixture", "fixture-v1",
+            )
+            if self._checkpoint.delta_link == digest:
+                return Success(())
 
         candidates: list[EnumeratedCandidate] = []
         seen: set[str] = set()
@@ -112,7 +135,18 @@ class SharePointEnumerator:
             return Incomplete(value=kept, reason="budget_stop:max_pages")
         if len(candidates) > limit:
             return Incomplete(value=kept, reason="page_cut")
+        if self._delta_link is not None:
+            self._pending_digest = hashlib.sha256(self._delta_link.encode("utf-8")).hexdigest()
         return Success(kept)
+
+    def commit_enumeration_checkpoint(self) -> None:
+        if (self._pending_digest is not None and self._checkpoint is not None and self._checkpoint_store is not None
+                and self._program_id is not None and self._programs_root is not None):
+            self._checkpoint.delta_link = self._pending_digest
+            self._checkpoint.touch()
+            self._checkpoint_store.upsert(self._checkpoint)
+            self._checkpoint_store.save(self._program_id, programs_root=self._programs_root)
+            self._pending_digest = None
 
     def _candidate(self, page: EngMsPage, item: GraphDriveItem, correlation_id: str) -> EnumeratedCandidate:
         return EnumeratedCandidate(

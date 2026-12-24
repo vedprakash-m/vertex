@@ -79,6 +79,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import math
 import re
 import sqlite3
 from dataclasses import dataclass, replace
@@ -88,6 +90,7 @@ from pathlib import Path
 from typing import Any, Callable, Generic, Protocol, TypeVar
 
 from src.ai.client import AIPreflightError, BudgetConfigurationError, BudgetExceeded, BudgetStateError
+from src.ai.local_router_registry import LocalRouterRegistration, ShadowRouterObservation
 from src.ai.tiered_router import (
     RouteOutcome,
     Tier,
@@ -111,6 +114,7 @@ from src.core.workspace_paths import is_bare_identifier
 
 RequestT = TypeVar("RequestT")
 ResponseT = TypeVar("ResponseT")
+_LOG = logging.getLogger(__name__)
 
 
 class FeatureOutcomeStatus(str, Enum):
@@ -1120,6 +1124,10 @@ class StructuredFeatureRunner:
         deterministic_cache: DeterministicResultCache | None = None,
         local_routers: dict[str, LocalRouter] | None = None,
         decision_sink: Callable[[TierDecision], None] | None = None,
+        shadow_router: LocalRouterRegistration | None = None,
+        shadow_router_observer: Callable[[ShadowRouterObservation], None] | None = None,
+        shadow_request: Any = None,
+        serving_model: Callable[[], str | None] | None = None,
     ) -> None:
         self._context = context
         self._frontier_eligible = frontier_eligible
@@ -1135,6 +1143,10 @@ class StructuredFeatureRunner:
         )
         self._local_routers = local_routers if local_routers is not None else {}
         self._decision_sink = decision_sink
+        self._shadow_router = shadow_router
+        self._shadow_router_observer = shadow_router_observer
+        self._shadow_request = shadow_request
+        self._serving_model = serving_model
         self._tier_measurement_failure_count = 0
 
     def _with_tier_measurement_health(
@@ -1355,6 +1367,7 @@ class StructuredFeatureRunner:
                 self._record_decision(spec.feature, Tier.DETERMINISTIC, RouteOutcome.DETERMINISTIC_HIT, det_result.confidence)
                 return FeatureOutcome(status=FeatureOutcomeStatus.RELEASED, value=det_result.value, tier=Tier.DETERMINISTIC)
 
+        self._observe_shadow_router(spec, request)
         # Step 6: registered certified local handler.
         if spec.local_router_name is not None:
             router = self._local_routers.get(spec.local_router_name)
@@ -1367,6 +1380,45 @@ class StructuredFeatureRunner:
                     return FeatureOutcome(status=FeatureOutcomeStatus.RELEASED, value=local_result.value, tier=Tier.LOCAL)
 
         return None
+
+    def _observe_shadow_router(
+        self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT,
+    ) -> None:
+        registration = self._shadow_router
+        if registration is None:
+            return
+        if (registration.feature, registration.task_class) != (spec.feature, spec.task_class):
+            return
+        if spec.local_router_name == registration.name:
+            return
+        state = "abstain"
+        confidence = None
+        try:
+            result = registration.router.route(request if self._shadow_request is None else self._shadow_request)
+            if result is not None:
+                confidence = result.confidence
+                if (
+                    isinstance(confidence, (int, float))
+                    and not isinstance(confidence, bool)
+                    and math.isfinite(confidence)
+                    and registration.confidence_threshold <= confidence <= 1
+                ):
+                    state = "hit"
+                else:
+                    confidence = None
+        except Exception as error:  # noqa: BLE001 - shadow failures must not affect dispatch
+            state = "error"
+            _LOG.warning("Shadow local router %s failed (%s).", registration.name, type(error).__name__)
+        observation = ShadowRouterObservation(
+            spec.feature, registration.name, registration.artifact_identity, state, confidence,
+        )
+        if self._shadow_router_observer is not None:
+            try:
+                self._shadow_router_observer(observation)
+            except Exception as error:  # noqa: BLE001 - observer failures must not affect dispatch
+                _LOG.warning("Shadow local router observer failed (%s).", type(error).__name__)
+        else:
+            _LOG.info("Shadow local router %s: %s confidence=%s", registration.name, state, confidence)
 
     def run(
         self, spec: StructuredFeatureSpec[RequestT, ResponseT], request: RequestT
@@ -1835,6 +1887,13 @@ class StructuredFeatureRunner:
         return outcome
 
     def _record_decision(self, feature: str, tier: Tier, outcome: RouteOutcome, confidence: float) -> None:
+        serving_model = None
+        if self._context.model_id is not None and tier in {Tier.FRONTIER, Tier.REMOTE} and self._serving_model is not None:
+            value = self._serving_model()
+            if isinstance(value, str) and value.strip():
+                serving_model = value
+        if self._context.model_id is not None and tier in {Tier.FRONTIER, Tier.REMOTE} and serving_model is None:
+            serving_model = "unknown"
         decision = TierDecision(
             feature=feature,
             tier=tier,
@@ -1848,8 +1907,9 @@ class StructuredFeatureRunner:
                 if isinstance(self._context.execution_class, ExecutionClass)
                 else self._context.execution_class
             ),
-            model_version=self._context.model_id,
+            model_version=serving_model,
             deployment_id=self._context.deployment_id,
+            intended_model_id=self._context.model_id,
         )
         if self._decision_sink is not None:
             delivered = _notify_sink(self._decision_sink, decision)

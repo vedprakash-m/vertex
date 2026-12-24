@@ -180,6 +180,264 @@ def test_candidate_records_reject_mismatched_classes_and_review_flags(
             load_pending_candidates(programs_root=programs_root)
 
 
+def test_candidate_policy_round_trips_and_legacy_defaults_remain_unknown(tmp_path: Path) -> None:
+    programs_root = tmp_path / "programs"
+    candidate = replace(
+        _candidate(),
+        owner="team:synthetic",
+        sensitivity="restricted",
+        affected_consumers=("triage", "issue"),
+        staleness_days=14,
+    )
+    append_candidate(candidate, programs_root=programs_root)
+    stored = load_pending_candidates(programs_root=programs_root)[0]
+    assert stored.owner == "team:synthetic"
+    assert stored.sensitivity == "restricted"
+    assert stored.affected_consumers == ("triage", "issue")
+    assert stored.staleness_days == 14
+    path = tmp_path / "knowledge" / "candidates" / "pending.jsonl"
+    row = json.loads(path.read_text(encoding="utf-8"))
+    for field in ("owner", "sensitivity", "affected_consumers", "staleness_days"):
+        row.pop(field)
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    legacy = load_pending_candidates(programs_root=programs_root)[0]
+    assert (legacy.owner, legacy.sensitivity, legacy.affected_consumers, legacy.staleness_days) == (None, "unknown", (), None)
+    with pytest.raises(ValueError, match="sensitivity"):
+        append_candidate(replace(candidate, sensitivity="private"), programs_root=programs_root)
+    with pytest.raises(ValueError, match="staleness"):
+        append_candidate(replace(candidate, staleness_days=0), programs_root=programs_root)
+
+
+def test_candidate_triage_preserves_conflicts_sources_and_expiry(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    programs_root = tmp_path / "programs"
+    now = datetime.now(timezone.utc)
+    first = replace(_candidate(candidate_id="first"), owner="team:one", sensitivity="restricted")
+    second = replace(
+        _candidate(candidate_id="second"),
+        proposed_claim=replace(first.proposed_claim, value="2026-H1", valid_until=now - timedelta(days=1)),
+        source_ref=KnowledgeDocumentRef(vault_hash="b" * 64, original_filename="second.md", origin_kind="local_path",
+                                        origin_path=None, origin_url=None, ingested_at=now, section="line:2"),
+        source_document_key="second.md",
+    )
+    for candidate in (first, second):
+        append_candidate(candidate, programs_root=programs_root)
+    result = _invoke(["list", "--format", "json"], programs_root=programs_root)
+    assert result.exit_code == 0, result.output
+    rows = {row["candidate_id"]: row for row in json.loads(result.stdout)["candidates"]}
+    assert rows["first"]["competing_candidates"] == ["second"]
+    assert rows["second"]["competing_candidates"] == ["first"]
+    assert rows["first"]["value"] == "2025-H2"
+    assert rows["second"]["value"] == "2026-H1"
+    assert rows["first"]["sensitivity"] == "restricted"
+    assert rows["first"]["owner"] == "team:one"
+    assert rows["second"]["owner"] is None
+    assert rows["second"]["source_document_key"] == "second.md"
+    assert rows["second"]["validity_state"] == "expired"
+    assert rows["first"]["validity_state"] == "unknown"
+    assert rows["second"]["source_ref"]["ref_type"] == "knowledge_document"
+    blocked = _invoke(["batch-approve", "--batch-id", "batch-1", "--actor", "operator"], programs_root=programs_root)
+    assert blocked.exit_code == 3
+    assert "competing values or restricted" in blocked.stdout
+
+
+def test_restricted_candidate_approval_retains_sensitivity(monkeypatch, tmp_path: Path) -> None:
+    from src.core.knowledge_claim_store import load_scoped_claim_revisions, resolve_knowledge_context
+
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    programs_root = tmp_path / "programs"
+    candidate = replace(_candidate(), sensitivity="restricted", requires_authorized_review=False)
+    append_candidate(candidate, programs_root=programs_root)
+    result = _invoke(["approve", "--candidate", candidate.candidate_id, "--actor", "operator"], programs_root=programs_root)
+    assert result.exit_code == 0, result.output
+    revisions = load_scoped_claim_revisions((candidate.scope,), knowledge_root=get_shared_knowledge_root(programs_root))
+    assert revisions[0].sensitivity == "restricted"
+    args = ([candidate.proposed_claim.subject],)
+    general = resolve_knowledge_context(*args, scope_chain=(candidate.scope,), revisions=revisions)
+    assert general.entry(candidate.proposed_claim.subject).claims[0].sensitivity == "restricted"
+
+
+def test_batch_checks_stored_and_other_pending_claims_by_resolved_id(monkeypatch, tmp_path: Path) -> None:
+    from src.core.knowledge_claim_store import load_scoped_claim_revisions
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    programs_root = tmp_path / "programs"
+    candidate = replace(_candidate(), requires_authorized_review=False)
+    stored = append_claim_revision(scope=candidate.scope, subject=candidate.proposed_claim.subject,
+        predicate=candidate.proposed_claim.predicate, value="stored", valid_from=candidate.proposed_claim.valid_from,
+        valid_until=None, confidence=ConfidenceTier.OPERATOR_CONFIRMED, source_ref=candidate.source_ref,
+        knowledge_root=get_shared_knowledge_root(programs_root))
+    append_candidate(candidate, programs_root=programs_root)
+    result = _invoke(["batch-approve", "--batch-id", candidate.batch_id, "--actor", "operator"], programs_root=programs_root)
+    assert result.exit_code == 3, result.output
+    assert "stored claim" in result.stdout
+    assert load_scoped_claim_revisions((candidate.scope,), knowledge_root=get_shared_knowledge_root(programs_root))[0].claim_id == stored.claim_id
+    other = replace(candidate, candidate_id="other", batch_id="other-batch",
+        proposed_claim=replace(candidate.proposed_claim, subject="raw", value="other"),
+        entity_resolution=(KnowledgeCandidateEntityResolution("raw", candidate.proposed_claim.subject, "exact", 1),))
+    append_candidate(other, programs_root=programs_root)
+    assert "other" in _invoke(["list", "--format", "json"], programs_root=programs_root).stdout
+
+
+def test_batch_clashes_on_exact_registry_write_key_before_writes(monkeypatch, tmp_path: Path) -> None:
+    from src.core.knowledge_claim_store import load_scoped_claim_revisions
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    programs_root = tmp_path / "programs"
+    first = replace(_candidate(candidate_id="first"), requires_authorized_review=False)
+    second = replace(_candidate(candidate_id="second"), requires_authorized_review=False,
+        proposed_claim=replace(first.proposed_claim, subject="raw", value="other"),
+        entity_resolution=(KnowledgeCandidateEntityResolution("raw", "previous", "exact", 1),))
+    for candidate in (first, second):
+        append_candidate(candidate, programs_root=programs_root)
+    monkeypatch.setattr("src.commands.knowledge._effective_candidate_subject",
+        lambda candidate, **_kwargs: "sku_generation:gen9")
+    result = _invoke(["batch-approve", "--batch-id", first.batch_id, "--actor", "operator"], programs_root=programs_root)
+    assert result.exit_code == 3, result.output
+    assert "conflict" in result.stdout.lower()
+    assert load_scoped_claim_revisions((first.scope,), knowledge_root=get_shared_knowledge_root(programs_root)) == ()
+    assert load_triage_decisions(programs_root=programs_root) == ()
+
+
+def test_batch_compares_selected_against_all_pending_values_in_order(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    root = tmp_path / "programs"
+    first = replace(_candidate(candidate_id="outside-a"), batch_id="outside-a", requires_authorized_review=False)
+    selected = replace(first, candidate_id="selected", batch_id="selected")
+    third = replace(first, candidate_id="outside-b", batch_id="outside-b",
+        proposed_claim=replace(first.proposed_claim, value="third"))
+    for item in (first, selected, third):
+        append_candidate(item, programs_root=root)
+    result = _invoke(["batch-approve", "--batch-id", "selected", "--actor", "operator"], programs_root=root)
+    assert result.exit_code == 3 and "conflict" in result.stdout.lower(), result.output
+    assert load_triage_decisions(programs_root=root) == ()
+
+
+def test_batch_checks_stored_history_for_exact_key(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    root = tmp_path / "programs"
+    candidate = replace(_candidate(), requires_authorized_review=False)
+    for value, day in (("historical", 1), (candidate.proposed_claim.value, 2)):
+        append_claim_revision(scope=candidate.scope, subject=candidate.proposed_claim.subject,
+            predicate=candidate.proposed_claim.predicate, value=value, valid_from=candidate.proposed_claim.valid_from,
+            valid_until=None, confidence=ConfidenceTier.OPERATOR_CONFIRMED, source_ref=candidate.source_ref,
+            recorded_at=datetime(2026, 6, day, tzinfo=timezone.utc), knowledge_root=get_shared_knowledge_root(root))
+    append_candidate(candidate, programs_root=root)
+    result = _invoke(["batch-approve", "--batch-id", candidate.batch_id, "--actor", "operator"], programs_root=root)
+    assert result.exit_code == 3 and "stored claim" in result.stdout, result.output
+    assert load_triage_decisions(programs_root=root) == ()
+
+
+@pytest.mark.parametrize("conflict", ["stored", "another-batch", "same-batch"])
+def test_batch_refuses_review_bound_conflicts_without_writes(
+    conflict: str, monkeypatch, tmp_path: Path,
+) -> None:
+    from src.core.knowledge_claim_store import load_scoped_claim_revisions
+
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("src.commands.knowledge.capture_operator_identity", lambda *_args, **_kwargs: REVIEWER)
+    root = tmp_path / "programs"
+    _write_program_review_policy(root)
+    selected = _candidate(candidate_id="selected")
+    append_candidate(selected, programs_root=root)
+    for index in range(10):
+        filler = replace(_candidate(candidate_id=f"filler-{index}"),
+                         proposed_claim=replace(selected.proposed_claim, subject=f"sku_generation:filler-{index}"),
+                         entity_resolution=(), requires_authorized_review=False)
+        append_candidate(filler, programs_root=root)
+        append_triage_decision(KnowledgeCandidateDecisionRecord(
+            candidate_id=filler.candidate_id, kind="approved", decided_at=filler.created_at,
+            triage_actor="operator", batch_id=selected.batch_id,
+        ), programs_root=root)
+    reviewed = _invoke(["review", "--candidate", selected.candidate_id, "--actor", "reviewer", "--program", "acme",
+                        "--valid-until", "2099-01-01T00:00:00+00:00", "--reason", "entity checked"], programs_root=root)
+    assert reviewed.exit_code == 0, reviewed.output
+    if conflict == "same-batch":
+        second = replace(selected, candidate_id="second", proposed_claim=replace(selected.proposed_claim, value="different"))
+        append_candidate(second, programs_root=root)
+        reviewed = _invoke(["review", "--candidate", second.candidate_id, "--actor", "reviewer", "--program", "acme",
+                            "--valid-until", "2099-01-01T00:00:00+00:00", "--reason", "entity checked"], programs_root=root)
+        assert reviewed.exit_code == 0, reviewed.output
+    if conflict == "stored":
+        stored = append_claim_revision(
+            scope=selected.scope, subject=selected.proposed_claim.subject,
+            predicate=selected.proposed_claim.predicate, value="different",
+            valid_from=selected.proposed_claim.valid_from, valid_until=None,
+            confidence=ConfidenceTier.OPERATOR_CONFIRMED, source_ref=selected.source_ref,
+            knowledge_root=get_shared_knowledge_root(root),
+        )
+        before = (stored.claim_id,)
+    elif conflict == "another-batch":
+        other = replace(selected, candidate_id="other", batch_id="another-batch",
+                        proposed_claim=replace(selected.proposed_claim, value="different"),
+                        requires_authorized_review=False)
+        append_candidate(other, programs_root=root)
+        before = ()
+    else:
+        before = ()
+    decisions_path = tmp_path / "knowledge" / "candidates" / "triaged.jsonl"
+    decisions_before = decisions_path.read_bytes()
+    monkeypatch.setattr("src.commands.knowledge._effective_candidate_subject",
+                        lambda candidate, **_kwargs: f"sku_generation:changed-{candidate.candidate_id}" if candidate.candidate_id in {"selected", "second"} else candidate.proposed_claim.subject)
+    result = _invoke(["batch-approve", "--batch-id", selected.batch_id, "--actor", "reviewer", "--program", "acme"], programs_root=root)
+    assert result.exit_code == 3, result.output
+    assert ("stored claim" if conflict == "stored" else "conflict") in result.stdout
+    assert tuple(revision.claim_id for revision in load_scoped_claim_revisions((selected.scope,), knowledge_root=get_shared_knowledge_root(root))) == before
+    assert decisions_path.read_bytes() == decisions_before
+
+
+def test_show_expired_claims_and_malformed_sensitivity_stays_visible(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    root = tmp_path / "programs"
+    program = root / "acme"
+    program.mkdir(parents=True)
+    (program / "program.yaml").write_text("id: acme\nname: Synthetic\nknowledge_scopes:\n  - domain:storage-platform\n", encoding="utf-8")
+    candidate = _candidate()
+    revision = append_claim_revision(scope=candidate.scope, subject=candidate.proposed_claim.subject,
+        predicate=candidate.proposed_claim.predicate, value="expired", valid_from=datetime(2025, 1, 1, tzinfo=timezone.utc),
+        valid_until=datetime(2025, 2, 1, tzinfo=timezone.utc), confidence=ConfidenceTier.OPERATOR_CONFIRMED,
+        source_ref=candidate.source_ref, knowledge_root=get_shared_knowledge_root(root))
+    path = next((tmp_path / "knowledge").glob("**/claims-*.jsonl"))
+    row = json.loads(path.read_text(encoding="utf-8"))
+    row["sensitivity"] = None
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    result = runner.invoke(app, ["--no-catchup", "knowledge", "show", "--program", "acme", "--entity",
+        candidate.proposed_claim.subject, "--programs-root", str(root), "--format", "json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["entry"]["claims"] == []
+    claim = payload["entry"]["expired"][0]
+    assert claim["claim_id"] == revision.claim_id
+    assert claim["expired"] is True
+    assert claim["sensitivity"] == "unknown"
+    assert claim["source_document_key"]
+    assert claim["recorded_at"]
+    text = runner.invoke(app, ["--no-catchup", "knowledge", "show", "--program", "acme", "--entity",
+        candidate.proposed_claim.subject, "--programs-root", str(root)])
+    assert "Expired claims:" in text.stdout
+    assert "source=" in text.stdout
+
+
+def test_old_unknown_claim_selection_matches_baseline_and_competitors_are_separate(tmp_path: Path) -> None:
+    from src.core.knowledge_claim_store import resolve_knowledge_context
+    candidate = _candidate()
+    now = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    common = dict(subject=candidate.proposed_claim.subject, predicate=candidate.proposed_claim.predicate,
+        valid_from=now - timedelta(days=2), valid_until=None, confidence=ConfidenceTier.OPERATOR_CONFIRMED,
+        source_ref=candidate.source_ref, knowledge_root=get_shared_knowledge_root(tmp_path))
+    winner = append_claim_revision(scope="org", value="winner", **common)
+    other = append_claim_revision(scope=candidate.scope, value="other", **common)
+    expired = append_claim_revision(scope="operator", value="expired", **{**common, "valid_until": now - timedelta(days=1)})
+    context = resolve_knowledge_context((candidate.proposed_claim.subject,), scope_chain=(candidate.scope, "org", "operator"),
+        revisions=(winner, other, expired), as_of=now)
+    entry = context.entry(candidate.proposed_claim.subject)
+    assert [claim.claim_id for claim in entry.claims] == [other.claim_id]
+    assert [claim.claim_id for claim in entry.competing] == [winner.claim_id]
+    assert [claim.claim_id for claim in entry.expired] == [expired.claim_id]
+    assert set(context.to_dict()["entries"][0]["claims"][0]) == {
+        "claim_id", "scope", "subject", "predicate", "value", "tombstoned", "confidence",
+        "valid_from", "valid_until", "recorded_at", "source_document_key", "overridden_claim_ids", "knowledge_class",
+    }
+
+
 def test_status_distinguishes_all_active_candidate_review_states(
     tmp_path: Path,
 ) -> None:

@@ -353,6 +353,7 @@ def generate_dependency_blast_radius_proposal_via_runner(
             _released_cache_path(programs_root, program_id),
             record_release=record_release, verify_release=verify_release,
         ),
+        serving_model=lambda: getattr(client, "serving_model", None),
     )
     spec = StructuredFeatureSpec(
         feature=_FEATURE, task_class="synthesis", prompt_version=PROMPT_VERSION, schema_version=_OUTPUT_SCHEMA_VERSION,

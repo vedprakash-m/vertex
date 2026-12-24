@@ -34,6 +34,7 @@ TRIAGED_MAX_BYTES = 10 * 1024 * 1024
 REVIEW_EVENT_KINDS = frozenset({"reviewed", "review_renewed"})
 TERMINAL_DECISION_KINDS = frozenset({"approved", "rejected", "skipped"})
 RESOLUTION_VERIFIED_KIND = "resolution_verified"
+SENSITIVITY_CLASSES = frozenset({"unknown", "public", "internal", "restricted"})
 
 
 class KnowledgeCandidateReviewState(str, Enum):
@@ -78,6 +79,26 @@ class KnowledgeCandidate:
     created_at: datetime | None = None
     knowledge_class: str | None = None
     requires_authorized_review: bool = False
+    owner: str | None = None
+    sensitivity: str = "unknown"
+    affected_consumers: tuple[str, ...] = ()
+    staleness_days: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.owner is not None and (not isinstance(self.owner, str) or not self.owner.strip()):
+            raise ValueError("Knowledge candidate owner must be a non-empty string.")
+        if self.sensitivity not in SENSITIVITY_CLASSES:
+            raise ValueError("Knowledge candidate sensitivity must be unknown, public, internal or restricted.")
+        if not isinstance(self.affected_consumers, tuple) or any(
+            not isinstance(item, str) or not item.strip() for item in self.affected_consumers
+        ):
+            raise ValueError("Knowledge candidate affected consumers must be non-empty strings.")
+        if len(set(self.affected_consumers)) != len(self.affected_consumers):
+            raise ValueError("Knowledge candidate affected consumers must be unique.")
+        if self.staleness_days is not None and (
+            isinstance(self.staleness_days, bool) or not isinstance(self.staleness_days, int) or self.staleness_days <= 0
+        ):
+            raise ValueError("Knowledge candidate staleness days must be a positive integer.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,6 +441,39 @@ def candidate_knowledge_class(candidate: KnowledgeCandidate) -> str:
     return derived
 
 
+def candidate_validity_state(candidate: KnowledgeCandidate, *, as_of: datetime | None = None) -> str:
+    current = as_of or datetime.now(timezone.utc)
+    if candidate.proposed_claim.valid_until is not None and current >= candidate.proposed_claim.valid_until:
+        return "expired"
+    if candidate.proposed_claim.valid_from > current:
+        return "future"
+    if candidate.proposed_claim.valid_until is None:
+        return "unknown"
+    return "active"
+
+
+def candidate_staleness_state(candidate: KnowledgeCandidate, *, as_of: datetime | None = None) -> str:
+    if candidate.staleness_days is None or candidate.created_at is None:
+        return "unknown"
+    current = as_of or datetime.now(timezone.utc)
+    if current >= candidate.created_at + timedelta(days=candidate.staleness_days):
+        return "stale"
+    return "current"
+
+
+def competing_candidate_ids(candidate: KnowledgeCandidate, candidates: tuple[KnowledgeCandidate, ...]) -> tuple[str, ...]:
+    def subject(item: KnowledgeCandidate) -> str:
+        return next((entry.resolved_entity_id for entry in item.entity_resolution if entry.resolved_entity_id), item.proposed_claim.subject)
+    return tuple(sorted({
+        other.candidate_id
+        for other in candidates
+        if other.candidate_id != candidate.candidate_id
+        and (other.scope, subject(other), other.proposed_claim.predicate)
+        == (candidate.scope, subject(candidate), candidate.proposed_claim.predicate)
+        and other.proposed_claim.value != candidate.proposed_claim.value
+    }))
+
+
 def latest_candidate_review(
     candidate_id: str,
     *,
@@ -540,6 +594,10 @@ def build_candidate(
     batch_id: str,
     created_at: datetime | None = None,
     requires_authorized_review: bool = False,
+    owner: str | None = None,
+    sensitivity: str = "unknown",
+    affected_consumers: tuple[str, ...] = (),
+    staleness_days: int | None = None,
 ) -> KnowledgeCandidate:
     return KnowledgeCandidate(
         candidate_id=candidate_id,
@@ -563,11 +621,15 @@ def build_candidate(
         created_at=(created_at or datetime.now(timezone.utc)).astimezone(timezone.utc),
         knowledge_class=knowledge_class_for_predicate(predicate).value,
         requires_authorized_review=requires_authorized_review,
+        owner=owner,
+        sensitivity=sensitivity,
+        affected_consumers=affected_consumers,
+        staleness_days=staleness_days,
     )
 
 
 def _candidate_to_record(candidate: KnowledgeCandidate) -> dict[str, Any]:
-    return {
+    record = {
         "candidate_id": candidate.candidate_id,
         "scope": candidate.scope,
         "proposed_claim": {
@@ -598,6 +660,15 @@ def _candidate_to_record(candidate: KnowledgeCandidate) -> dict[str, Any]:
         "knowledge_class": candidate_knowledge_class(candidate),
         "requires_authorized_review": candidate.requires_authorized_review,
     }
+    if candidate.owner is not None:
+        record["owner"] = candidate.owner
+    if candidate.sensitivity != "unknown":
+        record["sensitivity"] = candidate.sensitivity
+    if candidate.affected_consumers:
+        record["affected_consumers"] = list(candidate.affected_consumers)
+    if candidate.staleness_days is not None:
+        record["staleness_days"] = candidate.staleness_days
+    return record
 
 
 def _candidate_from_record(record: dict[str, Any]) -> KnowledgeCandidate:
@@ -611,6 +682,18 @@ def _candidate_from_record(record: dict[str, Any]) -> KnowledgeCandidate:
     requires_review = record.get("requires_authorized_review", False)
     if not isinstance(requires_review, bool):
         raise ValueError(f"Knowledge candidate '{candidate_id}' has an invalid review requirement.")
+    sensitivity = record.get("sensitivity", "unknown")
+    if not isinstance(sensitivity, str) or sensitivity not in SENSITIVITY_CLASSES:
+        raise ValueError(f"Knowledge candidate '{candidate_id}' has an invalid sensitivity.")
+    affected = record.get("affected_consumers", [])
+    if not isinstance(affected, list) or any(not isinstance(item, str) for item in affected):
+        raise ValueError(f"Knowledge candidate '{candidate_id}' has invalid affected consumers.")
+    owner = record.get("owner")
+    if owner is not None and not isinstance(owner, str):
+        raise ValueError(f"Knowledge candidate '{candidate_id}' has an invalid owner.")
+    staleness = record.get("staleness_days")
+    if staleness is not None and (isinstance(staleness, bool) or not isinstance(staleness, int)):
+        raise ValueError(f"Knowledge candidate '{candidate_id}' has invalid staleness days.")
     return KnowledgeCandidate(
         candidate_id=candidate_id,
         scope=str(record["scope"]),
@@ -641,6 +724,10 @@ def _candidate_from_record(record: dict[str, Any]) -> KnowledgeCandidate:
         created_at=datetime.fromisoformat(str(record["created_at"])).astimezone(timezone.utc) if isinstance(record.get("created_at"), str) else None,
         knowledge_class=derived_class,
         requires_authorized_review=requires_review,
+        owner=owner,
+        sensitivity=sensitivity,
+        affected_consumers=tuple(affected),
+        staleness_days=staleness,
     )
 
 

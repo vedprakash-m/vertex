@@ -239,20 +239,23 @@ def create_recovery_checkpoint(
         raise StateError("Recovery checkpoint destination must be outside the source root.")
     if not source.is_dir():
         raise StateError(f"Recovery checkpoint source root is not a directory: {source}")
-    with _materialize_recovery_checkpoints(parent_checkpoints, destination.parent) as materialized:
+    private: set[Path] = set()
+    with _materialize_recovery_checkpoints(parent_checkpoints, destination.parent, private) as materialized:
         return _create_recovery_checkpoint_from_parents(
-            destination, source, materialized, change_committed_at,
+            destination, source, materialized, change_committed_at, private,
         )
 
 
 def _create_recovery_checkpoint_from_parents(
     destination: Path, source: Path, parents: Sequence[Path],
-    change_committed_at: datetime | None,
+    change_committed_at: datetime | None, private: set[Path],
 ) -> RepositoryRecoveryCheckpointResult:
     parent_records = _validate_recovery_chain(parents)
     for parent in parent_records:
         if parent.recovery.get("source_root") != str(source):
             raise StateError("Recovery checkpoint parent source identity differs; require a new full checkpoint.")
+    # Archive materialization is process-owned; external folder parents stay untrusted.
+    trusted = {parent.root: parent for parent in parent_records if parent.root in private}
     preexisting = destination.exists()
     if preexisting:
         _prepare_destination_root(destination)
@@ -264,7 +267,7 @@ def _create_recovery_checkpoint_from_parents(
                 try:
                     result = _create_recovery_checkpoint(
                         stage, source_root=source, parent_checkpoints=parents,
-                        change_committed_at=change_committed_at,
+                        change_committed_at=change_committed_at, trusted_parents=trusted,
                     )
                 except _GenerationChanged as error:
                     if attempt + 1 == _RECOVERY_ATTEMPTS:
@@ -288,6 +291,7 @@ def _create_recovery_checkpoint(
     source_root: Path,
     parent_checkpoints: Sequence[Path],
     change_committed_at: datetime | None,
+    trusted_parents: dict[Path, _RecoveryCheckpoint],
 ) -> RepositoryRecoveryCheckpointResult:
     resolved_source_root = source_root.resolve()
     resolved_destination_root = destination_root.resolve()
@@ -305,7 +309,7 @@ def _create_recovery_checkpoint(
         raise StateError("Recovery checkpoint destination must be outside the source root.")
     if not resolved_source_root.is_dir():
         raise StateError(f"Recovery checkpoint source root is not a directory: {resolved_source_root}")
-    parents = _validate_recovery_chain(parent_checkpoints)
+    parents = _validate_recovery_chain(parent_checkpoints, trusted_parents)
     parent = parents[-1] if parents else None
     if parent is not None:
         for checkpoint in parents:
@@ -445,7 +449,7 @@ def _create_recovery_checkpoint(
             )
             checkpoint_id = _checkpoint_id(resolved_destination_root)
             if parent is not None:
-                _validate_recovery_chain((*parent_checkpoints, resolved_destination_root))
+                _validate_recovery_chain((*parent_checkpoints, resolved_destination_root), trusted_parents)
             return RepositoryRecoveryCheckpointResult(
                 destination_root=resolved_destination_root,
                 manifest_path=manifest_path,
@@ -460,24 +464,33 @@ def _create_recovery_checkpoint(
             )
 
 
-def _path_kind(path: Path) -> str | None:
+def _path_kind(path: Path, kinds: dict[Path, str | None] | None = None) -> str | None:
     try:
         for candidate in (*reversed(path.parents), path):
+            if kinds is not None and candidate in kinds:
+                if kinds[candidate] is None:
+                    return None
+                if candidate == path:
+                    return kinds[candidate]
+                continue
             try:
                 metadata = candidate.lstat()
             except FileNotFoundError:
+                if kinds is not None:
+                    kinds[candidate] = None
                 return None
             if stat.S_ISLNK(metadata.st_mode) or (
                 getattr(metadata, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
                 and (candidate == path or not _cloud_reparse_tag(getattr(metadata, "st_reparse_tag", 0)))
             ):
                 raise StateError("Backup scope cannot traverse links or reparse points.")
-            if candidate != path and not stat.S_ISDIR(metadata.st_mode):
+            kind = "dir" if stat.S_ISDIR(metadata.st_mode) else "file" if stat.S_ISREG(metadata.st_mode) else None
+            if kinds is not None and kind == "dir":
+                kinds[candidate] = kind
+            if candidate != path and kind != "dir":
                 raise StateError("Backup scope ancestors must be directories.")
-        if stat.S_ISDIR(metadata.st_mode):
-            return "dir"
-        if stat.S_ISREG(metadata.st_mode):
-            return "file"
+        if kind is not None:
+            return kind
         raise StateError("Backup scope contains an unsupported filesystem entry.")
     except OSError as error:
         raise StateError("Backup scope metadata is inaccessible.") from error
@@ -672,13 +685,14 @@ def _extract_recovery_archive(path: Path, root: Path) -> None:
         root.mkdir()
         with zipfile.ZipFile(path) as zipped:
             _verify_archive_payload(zipped, root)
-        _read_recovery_checkpoint(root)
     except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
         raise StateError(f"Recovery checkpoint archive is invalid: {path}: {error}") from error
 
 
 @contextmanager
-def _materialize_recovery_checkpoints(paths: Sequence[Path], parent: Path) -> Iterator[tuple[Path, ...]]:
+def _materialize_recovery_checkpoints(
+    paths: Sequence[Path], parent: Path, private: set[Path] | None = None,
+) -> Iterator[tuple[Path, ...]]:
     if not any(_is_recovery_archive(path) for path in paths):
         yield tuple(paths)
         return
@@ -690,6 +704,8 @@ def _materialize_recovery_checkpoints(paths: Sequence[Path], parent: Path) -> It
                 root = Path(temporary) / str(index)
                 _extract_recovery_archive(path, root)
                 materialized.append(root)
+                if private is not None:
+                    private.add(root)
             else:
                 materialized.append(path)
         yield tuple(materialized)
@@ -712,12 +728,18 @@ def _create_recovery_archive(
     with tempfile.TemporaryDirectory(prefix=".vertex-checkpoint-archive-", dir=destination.parent) as temporary:
         stage = Path(temporary)
         checkpoint = stage / "checkpoint"
-        with _materialize_recovery_checkpoints(parent_checkpoints, destination.parent) as parents:
-            result = create_recovery_checkpoint(
-                checkpoint, source_root=source_root, parent_checkpoints=parents, change_committed_at=change_committed_at,
+        private: set[Path] = set()
+        with _materialize_recovery_checkpoints(parent_checkpoints, destination.parent, private) as parents:
+            result = _create_recovery_checkpoint_from_parents(
+                checkpoint, source_root.resolve(), parents, change_committed_at, private,
             )
-        record = _read_recovery_checkpoint(checkpoint)
-        paths = [BACKUP_MANIFEST_NAME, RECOVERY_CHECKPOINT_MANIFEST_NAME, *sorted(record.stored_files)]
+        if parent_checkpoints:
+            # The final chain check already read this private incremental checkpoint.
+            manifest = _load_manifest(checkpoint / BACKUP_MANIFEST_NAME)
+            stored = manifest["stored_files"]
+        else:
+            stored = _read_recovery_checkpoint(checkpoint).stored_files
+        paths = [BACKUP_MANIFEST_NAME, RECOVERY_CHECKPOINT_MANIFEST_NAME, *sorted(stored)]
         archive = stage / "archive.zip"
         staged_sidecar = stage / "archive.zip.sha256"
         try:
@@ -1095,6 +1117,8 @@ def _validate_recovery_path(path: str) -> None:
 
 def _validate_recovery_paths(root: Path, paths: frozenset[str], *, physical: bool, tombstones: bool = False) -> None:
     names: dict[str, str] = {}
+    kinds: dict[Path, str | None] = {}
+    listings: dict[Path, dict[str, list[Path]]] = {}
     for path in sorted(paths):
         _validate_recovery_path(path)
         key = path.casefold()
@@ -1108,19 +1132,25 @@ def _validate_recovery_paths(root: Path, paths: frozenset[str], *, physical: boo
         if not physical:
             continue
         current = root
-        for index, part in enumerate(parts):
-            if _path_kind(current) is None:
+        for part in parts:
+            kind = _path_kind(current, kinds)
+            if kind is None:
                 break
-            if not current.is_dir():
+            if kind != "dir":
                 if tombstones:
                     break
                 raise StateError(f"Recovery checkpoint path ancestor is not a directory: {path}")
-            matches = [entry for entry in current.iterdir() if entry.name.casefold() == part.casefold()]
+            if current not in listings:
+                entries: dict[str, list[Path]] = {}
+                for entry in current.iterdir():
+                    entries.setdefault(entry.name.casefold(), []).append(entry)
+                listings[current] = entries
+            matches = listings[current].get(part.casefold(), [])
             if len(matches) > 1 or (matches and matches[0].name != part):
                 raise StateError(f"Recovery checkpoint path contains a case alias: {path}")
             current = current / part
             if matches:
-                _path_kind(current)
+                _path_kind(current, kinds)
 
 
 def _read_recovery_checkpoint(root: Path) -> _RecoveryCheckpoint:
@@ -1183,12 +1213,16 @@ def _read_recovery_checkpoint(root: Path) -> _RecoveryCheckpoint:
     )
 
 
-def _validate_recovery_chain(checkpoints: Sequence[Path]) -> tuple[_RecoveryCheckpoint, ...]:
+def _validate_recovery_chain(
+    checkpoints: Sequence[Path], trusted: dict[Path, _RecoveryCheckpoint] | None = None,
+) -> tuple[_RecoveryCheckpoint, ...]:
     if not checkpoints:
         return ()
     result: list[_RecoveryCheckpoint] = []
     for path in checkpoints:
-        checkpoint = _read_recovery_checkpoint(path)
+        checkpoint = trusted.get(path.resolve()) if trusted is not None else None
+        if checkpoint is None:
+            checkpoint = _read_recovery_checkpoint(path)
         if not result:
             if checkpoint.kind != "full":
                 raise StateError("Recovery checkpoint chain must start with a full checkpoint.")

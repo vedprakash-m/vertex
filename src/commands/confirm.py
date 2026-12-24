@@ -78,6 +78,7 @@ from src.core.config_loader import EDITIONS_ROOT as _CONFIRM_EDITIONS_ROOT, PROG
 from src.core.continuation_contract import build_bridge_section_roster_ids, build_continuation_contract
 from src.core.delta_engine import build_deltas
 from src.core.edition_resolver import get_program_output_dir, resolve_edition, resolve_edition_paths as _resolve_edition_paths
+from src.core.effective_completeness import ado_population_known, parse_effective_completeness, source_completeness_notice
 from src.core.evidence_engine import build_evidence
 from src.core.exceptions import ConfigError, ConfirmError, StateError as _AlertStateError
 from src.core.workspace_paths import REPO_ROOT, resolve_report_workspace_roots, validate_report_workspace
@@ -536,7 +537,11 @@ def _confirm_issue_impl(
         + tuple(f"Forced past {result.gate_id}: {result.message}" for result in forced_results)
         + stale_warnings
         + decision_warnings
+        + draft_manifest.verdict_warnings
     )
+    source_notice = source_completeness_notice(artifacts[6].source_completeness)
+    if source_notice is not None:
+        warnings += (source_notice,)
     if failures:
         return ConfirmResult(
             issue_number=issue_number,
@@ -1216,6 +1221,7 @@ def _build_confirm_artifacts(
         hygiene_warnings=(),
         review_status=review_status,
         manifest_id=__import__("uuid").uuid4().hex,
+        source_completeness=parse_effective_completeness(draft_state.get("source_completeness")),
     )
     item_urls = _build_item_urls(bundle, items)
     workstream_data = _build_workstream_data(
@@ -1295,6 +1301,7 @@ def _build_confirm_artifacts(
             items=items,
             as_of=data_as_of,
             programs_root=programs_root,
+            population_known=report.source_completeness is None or ado_population_known(report.source_completeness),
         )
         if vitality_settings.newsletter_aggregate:
             ado_vitality = build_vitality_section(
@@ -1415,6 +1422,7 @@ def _build_confirm_artifacts(
         hygiene_warnings=hygiene_warnings,
         review_status=report.review_status,
         manifest_id=report.manifest_id,
+        source_completeness=report.source_completeness,
     )
     manifest_metadata = {
         "suggested_subject": email_subject,

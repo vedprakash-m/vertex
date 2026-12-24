@@ -11,14 +11,17 @@ from typing import Callable
 
 import typer
 
+from src.core._db import database_read_snapshot
 from src.core.adoption_telemetry import GoldenWorkflow, record_adoption
 from src.core.journal import PROGRAMS_ROOT
 from src.core.exceptions import ConfigError
 from src.core.program_reality import FactAssessment, ProgramReality
 from src.core.raid_graph import RaidChainResult, build_raid_chain_index
 from src.core.models_v2 import RiskCategory, RiskEntry, RiskImpact, RiskProbability, RiskStatus
+from src.core.risk_dedupe import plan_risk_merges
 from src.core.risk_register_engine import assess_risk_staleness, build_risk_id, compute_risk_score, link_risk_action, load_archived_risk_history, load_risk_history, record_risk_update, save_risk_register
 from src.core.truth_levels import TruthLevel
+from src.core.workspace_lease import suppress_capture_fence_writes
 
 
 app = typer.Typer(help="Manage the program risk register.", invoke_without_command=True)
@@ -149,6 +152,30 @@ def risk_history_command(
                 f"{update.get('old_status', '-')} -> {update.get('new_status', '-')} | "
                 f"{update.get('author', '-')} | {update.get('note') or '-'}"
             )
+    raise typer.Exit(code=0)
+
+
+@app.command("merge")
+def merge_risk_command(
+    program: str = typer.Option(..., "--program", help="Program id."),
+) -> None:
+    with database_read_snapshot(), suppress_capture_fence_writes():
+        proposals = plan_risk_merges(_load_current_risks(program, programs_root=PROGRAMS_ROOT))
+    for old, new in proposals:
+        typer.echo(f"{old} -> {new}")
+    if not proposals:
+        typer.echo("No unapproved risk merge proposals.")
+    raise typer.Exit(code=0)
+
+
+@app.command("advisory")
+def risk_advisory_command(
+    program: str = typer.Option(..., "--program", help="Program id."),
+) -> None:
+    from src.core.risk_lifecycle_advisory import risk_advisory_lines
+
+    for line in risk_advisory_lines(program, programs_root=PROGRAMS_ROOT):
+        typer.echo(line)
     raise typer.Exit(code=0)
 
 

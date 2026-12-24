@@ -281,6 +281,16 @@ def _extract_deterministic_actions(
     return None, 0.0, preserved_actions, extraction_signals
 
 
+def observe_deterministic_actions(
+    *, program_id: str, signals: tuple[Signal, ...],
+) -> tuple[ActionItem, ...]:
+    """Observe the generic deterministic path without routing or calling AI."""
+    actions, _confidence, preserved, _remaining = _extract_deterministic_actions(
+        program_id=program_id, signals=signals,
+    )
+    return preserved + tuple(action for action in (actions or ()) if action.id not in {item.id for item in preserved})
+
+
 def _normalize_heuristic_action_item(
     action: ActionItem,
     *,

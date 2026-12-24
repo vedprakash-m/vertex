@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -18,8 +19,14 @@ from src.core.integration_types import (
     ScopeStatusKind,
 )
 
+_LOG = logging.getLogger(__name__)
+
 
 def _registration_from_row(row: sqlite3.Row) -> ChannelRegistration:
+    metadata = json.loads(row["metadata_json"] or "{}")
+    watermarks = _parse_hydration_watermarks(metadata)
+    if isinstance(metadata, dict):
+        metadata = {key: value for key, value in metadata.items() if key != "ado_hydration_watermarks"}
     return ChannelRegistration(
         channel=str(row["channel"]),
         program_id=str(row["program_id"]),
@@ -38,8 +45,9 @@ def _registration_from_row(row: sqlite3.Row) -> ChannelRegistration:
         promoted=bool(row["promoted"]),
         signal_yield_last_3=(int(row["signal_yield_0"]), int(row["signal_yield_1"]), int(row["signal_yield_2"])),
         ref_title=row["ref_title"],
-        metadata=json.loads(row["metadata_json"] or "{}"),
+        metadata=metadata,
         work_item_ids=_parse_work_item_ids_json(row["work_item_ids_json"]),
+        hydration_watermarks=watermarks,
     )
 
 
@@ -198,6 +206,27 @@ def _parse_work_item_ids_json(value: Any) -> tuple[int, ...]:
     if not isinstance(parsed, list):
         return ()
     return tuple(int(item) for item in parsed if isinstance(item, int))
+
+
+def _parse_hydration_watermarks(metadata: Any) -> tuple[tuple[str, datetime], ...]:
+    if not isinstance(metadata, dict):
+        return ()
+    raw = metadata.get("ado_hydration_watermarks")
+    if not isinstance(raw, dict):
+        return ()
+    result: list[tuple[str, datetime]] = []
+    for key, value in sorted(raw.items()):
+        if not isinstance(key, str) or key not in {"item", "revisions", "comments", "relations", "attachment_meta"}:
+            continue
+        try:
+            parsed = _parse_datetime(value)
+        except (ValueError, OverflowError):
+            parsed = None
+        if parsed is None:
+            _LOG.warning("ADO hydration watermark for %s is invalid; treating it as unknown.", key)
+        else:
+            result.append((key, parsed))
+    return tuple(result)
 
 
 def _format_datetime(value: datetime | None) -> str | None:

@@ -4,10 +4,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import logging
 import math
 from pathlib import Path
+import sqlite3
 from typing import TYPE_CHECKING, Literal
 
+from src.core._db import database_read_snapshot_only
 from src.core.edition_resolver import list_editions_for_program
 from src.core.exceptions import ConfigError
 from src.core.forecast_engine import ETAForecast
@@ -31,6 +34,7 @@ _UNEVALUATED = (
     "trust_unevaluated", "dependencies_unevaluated", "completion_validation_unevaluated",
     "overrides_unevaluated", "contradictions_unevaluated", "horizon_outcomes_unevaluated",
 )
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +112,7 @@ class ProgramVerdictObservation:
     inputs_sha256: str
     verdict: ProgramVerdict
     verdict_sha256: str
+    dependency_identity: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +255,7 @@ def load_latest_program_verdict(
         if not archive_candidates:
             return None
         _, path, verdict = max(archive_candidates, key=lambda row: (row[0], str(row[1])))
+        _warn_current_dependency(program_id, path, selected_root)
         return _published_verdict_from_payload(program_id, path, verdict)
 
     publications = selected_root / program_root / "publications"
@@ -268,7 +274,18 @@ def load_latest_program_verdict(
     if not pub_all:
         return None
     _, path, verdict = max(pub_all, key=lambda row: (row[0], str(row[1])))
+    _warn_current_dependency(program_id, path, selected_root)
     return _published_verdict_from_payload(program_id, path, verdict)
+
+
+def _warn_current_dependency(program_id: str, path: Path, programs_root: Path) -> None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return
+    metadata = payload.get("metadata") if isinstance(payload, dict) else None
+    observation = metadata.get("program_verdict_observation") if isinstance(metadata, dict) else None
+    dependency_verdict_warning(observation, current_dependency_identity(program_id, programs_root))
 
 
 def load_authoritative_program_risk(
@@ -377,7 +394,10 @@ def observe_program_verdict(
     milestones: tuple[Milestone, ...] | None = None,
     milestone_assessments: tuple[MilestoneAssessment, ...] | None = None,
     milestone_warnings: tuple[str, ...] = (),
+    dependency_identity: str | None = None,
 ) -> ProgramVerdictObservation:
+    if dependency_identity is None:
+        _LOG.warning("Program verdict dependency identity is unavailable; it may be out of date.")
     forecast_rows = tuple(forecasts)
     if any(type(row.work_item_id) is not int or row.work_item_id <= 0 for row in forecast_rows):
         raise ConfigError("Program verdict forecast identity is invalid.")
@@ -392,7 +412,7 @@ def observe_program_verdict(
     )
     verdict = evaluate_program_verdict(inputs)
     return ProgramVerdictObservation(
-        "observe", inputs, hash_jsonable(inputs), verdict, hash_jsonable(verdict),
+        "observe", inputs, hash_jsonable(inputs), verdict, hash_jsonable(verdict), dependency_identity,
     )
 
 
@@ -401,6 +421,7 @@ def validate_retained_program_verdict(
     *,
     capture: RunEvidenceSnapshot,
     report_snapshot_hash: str,
+    dependency_identity: str | None = None,
 ) -> str:
     if not isinstance(payload, Mapping):
         raise ConfigError("The retained program verdict observation is invalid.")
@@ -429,6 +450,8 @@ def validate_retained_program_verdict(
         raise ConfigError("The retained program verdict observation capture binding is invalid.")
     if hash_jsonable(inputs) != inputs_sha256 or hash_jsonable(verdict) != verdict_sha256:
         raise ConfigError("The retained program verdict observation content binding is invalid.")
+    if dependency_identity is not None:
+        dependency_verdict_warning(payload, dependency_identity)
     if (
         verdict.get("schema_version") != "program-verdict.v1"
         or verdict.get("program_id") != capture.program_id
@@ -436,6 +459,31 @@ def validate_retained_program_verdict(
     ):
         raise ConfigError("The retained program verdict observation identity is invalid.")
     return inputs_sha256
+
+
+def dependency_verdict_warning(payload: object, current_identity: str | None) -> str | None:
+    retained = payload.get("dependency_identity") if isinstance(payload, Mapping) else None
+    if isinstance(retained, str) and retained and current_identity == retained:
+        return None
+    warning = "Program verdict dependency identity may be out of date."
+    _LOG.warning(warning)
+    return warning
+
+
+@database_read_snapshot_only
+def current_dependency_identity(program_id: str, programs_root: Path, snapshot_id: str | None = None) -> str | None:
+    from src.core.fact_db_root import _resolve_fact_db_root
+    from src.core.ledger.program_views import dependency_snapshot_identity
+    from src.core.program_fact_store import ProgramFactStore
+
+    try:
+        store = ProgramFactStore(program_id, db_root=_resolve_fact_db_root(programs_root))
+        if not store.db_path.exists():
+            return None
+        snapshot = store.load_pinned_snapshot(snapshot_id) if snapshot_id is not None else store.snapshot(read_only=True)
+        return dependency_snapshot_identity(snapshot)
+    except (ConfigError, OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError, AttributeError):
+        return None
 
 
 def validate_retained_program_verdict_comparison(

@@ -9,11 +9,13 @@ this registry and carries the resulting classification into tier telemetry.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable
+from pathlib import Path
 
-from src.core.model_registry import ModelPin
+from src.core.exceptions import StateError
+from src.core.model_registry import ModelPin, read_model_pin
 
 
 class ExecutionClass(str, Enum):
@@ -120,3 +122,30 @@ def check_model_use(entries: Iterable[ModelRegistryEntry], model_id: str) -> tup
     if not matches[0].enabled:
         return (RegistryFinding(RegistryFindingCode.DISABLED_MODEL, model_id, "model is disabled"),)
     return ()
+
+
+def resolve_model_execution(
+    feature: str,
+    deployments: Iterable[str],
+    *,
+    programs_root: Path,
+    provider: str,
+    purpose: str,
+    execution_class: ExecutionClass | str,
+) -> tuple[ModelPin, ModelRegistryEntry]:
+    """Resolve exactly one configured deployment against its existing feature pin."""
+    configured = tuple(deployments)
+    if len(configured) != 1 or not isinstance(configured[0], str) or not configured[0].strip():
+        raise StateError("Model registry requires exactly one configured deployment.")
+    pin = read_model_pin(feature, programs_root=programs_root)
+    if pin is None:
+        raise StateError("Model registry has no pin for the feature.")
+    if pin.deployment_id != configured[0] or not pin.model_id or pin.feature_name != feature:
+        raise StateError("Model registry pin does not match the configured deployment.")
+    entry = model_pin_to_registry_entry(
+        pin, provider=provider, purpose=purpose, execution_class=execution_class, enabled=True,
+    )
+    findings = validate_registry((entry,)) + check_model_use((entry,), pin.model_id)
+    if findings:
+        raise StateError(f"Model registry policy refused the pin: {findings[0].code.value}.")
+    return pin, entry

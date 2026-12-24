@@ -39,7 +39,7 @@ import yaml
 from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.migration_log import append_migration_log
 from src.core.models_v2 import RiskEntry, RiskKind
-from src.core.risk_dedupe import merge_inactive_duplicate_provenance
+from src.core.risk_dedupe import plan_risk_merges
 from src.core.risk_register_engine import (
     _risk_entry_to_record,
     get_risk_register_path,
@@ -104,15 +104,13 @@ def select_archive_candidates(
     register -- returns empty lists.
     """
     entries = tuple(load_risk_register(program_id, programs_root=programs_root))
-    merged_entries, merged_into = merge_inactive_duplicate_provenance(entries)
     to_archive: list[RiskEntry] = []
     to_keep: list[RiskEntry] = []
-    for entry, original in zip(merged_entries, entries):
+    for entry in entries:
         is_machine = entry.kind in (RiskKind.CANDIDATE.value, RiskKind.HYGIENE.value)
         is_terminal = entry.status.value in _TERMINAL_STATUSES
-        is_merged_duplicate = original.id in merged_into
-        if (is_machine and is_terminal) or is_merged_duplicate:
-            to_archive.append(original)
+        if is_machine and is_terminal:
+            to_archive.append(entry)
         else:
             to_keep.append(entry)
     return to_archive, to_keep
@@ -127,9 +125,6 @@ def plan_archive(
     to_archive, _to_keep = select_archive_candidates(program_id, programs_root=programs_root)
     archived_records = []
     archived_summaries: list[ArchivedRisk] = []
-    _kept, merged_into = merge_inactive_duplicate_provenance(
-        tuple(load_risk_register(program_id, programs_root=programs_root))
-    )
     for entry in to_archive:
         record = _risk_entry_to_record(entry)
         archived_records.append(record)
@@ -140,7 +135,6 @@ def plan_archive(
                 kind=entry.kind,
                 status=entry.status.value,
                 content_hash=_content_hash(record),
-                merged_into_risk_id=merged_into.get(entry.id),
             )
         )
     created_at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -277,6 +271,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Program: {args.program}")
     print(f"Mode: {'EXECUTE' if args.execute else 'DRY-RUN'}")
     print(f"Rows to archive: {manifest.archived_count}")
+    if not args.execute:
+        proposals = plan_risk_merges(tuple(load_risk_register(args.program, programs_root=args.programs_root)))
+        print(f"Retained duplicate proposals: {len(proposals)}")
+        for old, new in proposals:
+            print(f"  - {old} -> {new}")
     print(f"Archive path: {manifest.archive_path}")
     for summary in manifest.archived[:20]:
         print(f"  - {summary.risk_id} [{summary.kind}/{summary.status}] {summary.title[:60]}")

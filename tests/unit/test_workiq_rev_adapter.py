@@ -128,7 +128,8 @@ def test_enumerate_tombstone_removes_prior_edit_in_same_page() -> None:
     ]).enumerate(_intent(), correlation_id="x")
 
     assert isinstance(result, Success)
-    assert _ids(result) == ["kept"]
+    assert _ids(result) == ["kept", "deleted"]
+    assert result.value[1].partial_metadata["deleted"] is True
 
 
 def test_enumerate_empty_noncheckpoint_page_is_not_verified() -> None:
@@ -136,6 +137,63 @@ def test_enumerate_empty_noncheckpoint_page_is_not_verified() -> None:
 
     assert isinstance(result, Incomplete)
     assert result.reason == "coverage_unverified:empty"
+
+
+def test_noncheckpoint_typed_cursor_remains_incomplete() -> None:
+    result = WorkIQEnumerator(
+        lambda intent: WorkIQPage(
+            ({"id": "native-1", "receivedDateTime": "2026-11-01T00:00:00Z"},), "next"
+        ), CTX,
+    ).enumerate(_intent(), correlation_id="cursor")
+    assert isinstance(result, Incomplete)
+    assert result.reason == "page_cut"
+    assert _ids(result) == ["native-1"]
+
+
+def test_windowed_typed_cursor_reports_incomplete_without_resuming() -> None:
+    calls = []
+    def query(intent, *, cursor):
+        calls.append((intent.from_date, cursor))
+        if cursor is None:
+            return WorkIQPage(({"id": "first"},), "next")
+        assert cursor == "next"
+        return WorkIQPage(({"id": "second"},), None)
+    enumerator = WorkIQEnumerator(query, CTX, window_days=7, max_windows=2)
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
+    first = enumerator.enumerate(intent, correlation_id="first")
+    assert isinstance(first, Incomplete)
+    second = enumerator.enumerate(intent, correlation_id="second")
+    assert isinstance(second, Incomplete)
+    assert second.reason == "incomplete_coverage:continuation"
+    assert calls == [(date(2026, 11, 1), None), (date(2026, 11, 1), None)]
+    assert _ids(second) == ["first"]
+
+
+def test_checkpoint_tombstone_reaches_hydrator_and_survives_replay(tmp_path) -> None:
+    def query(_intent, *, cursor):
+        if cursor is None:
+            return WorkIQPage(({"id": "native-1", "receivedDateTime": "2026-11-01T00:00:00Z"},), "next")
+        return WorkIQPage(({"id": "native-1", "@removed": {"reason": "deleted"}},), None)
+
+    first = WorkIQEnumerator(query, CTX, program_id="acme", programs_root=tmp_path)
+    assert _ids(first.enumerate(_intent(), correlation_id="first")) == ["native-1"]
+    first.commit_enumeration_checkpoint()
+    second = WorkIQEnumerator(query, CTX, program_id="acme", programs_root=tmp_path)
+    result = second.enumerate(_intent(), correlation_id="second")
+    assert _ids(result) == ["native-1"]
+    assert result.value[0].partial_metadata["deleted"] is True
+    hydrated = WorkIQHydrator().hydrate(result.value[0], correlation_id="second")
+    assert isinstance(hydrated, Success)
+    assert hydrated.value.metadata_only
+    assert hydrated.value.route_metadata["deleted"] is True
+    assert hydrated.value.canonical_text == ""
+
+
+def test_windowed_tombstone_is_visible_to_consumers() -> None:
+    result = _enumerator([{"id": "native-1", "status": "cancelled"}]).enumerate(_intent(), correlation_id="x")
+    assert isinstance(result, Success)
+    assert result.value[0].partial_metadata["deleted"] is True
+    assert isinstance(WorkIQHydrator().hydrate(result.value[0], correlation_id="x"), Success)
 
 
 @pytest.mark.parametrize(
@@ -276,7 +334,7 @@ def test_run_budget_exhaustion_and_checkpoint_cursor_refusal(tmp_path) -> None:
     assert second.reason == "budget_stop:workiq_calls"
 
 
-def test_checkpoint_page_preserves_latest_edit_and_suppresses_tombstone() -> None:
+def test_checkpoint_page_preserves_latest_edit_and_keeps_tombstone() -> None:
     records = (
         {"id": "edited", "subject": "old", "receivedDateTime": "2026-11-01T00:00:00Z"},
         {"id": "deleted", "receivedDateTime": "2026-11-01T00:00:00Z"},
@@ -292,8 +350,9 @@ def test_checkpoint_page_preserves_latest_edit_and_suppresses_tombstone() -> Non
     result = enumerator.enumerate(_intent(), correlation_id="x")
 
     assert isinstance(result, Success)
-    assert [candidate.locator.resource_id for candidate in result.value] == ["edited"]
+    assert [candidate.locator.resource_id for candidate in result.value] == ["edited", "deleted"]
     assert result.value[0].partial_metadata["subject"] == "new"
+    assert result.value[1].partial_metadata["deleted"] is True
 
 
 def test_occurrence_ids_are_not_collapsed_by_series_identity() -> None:

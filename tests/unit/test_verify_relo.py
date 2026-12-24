@@ -63,6 +63,30 @@ def test_test_path_regex_uses_left_boundary_and_windows_separators() -> None:
     ]
 
 
+def test_orphan_work_mapping_warns_without_enforcing_or_hiding_existing_failures(tmp_path) -> None:
+    spec = _write_traceability_spec(
+        tmp_path,
+        "| RELO-FR-03 | W2.1 | QG-04 | evidence | RELO-2 |\n"
+        "| RELO-NFR-09 | W6.5 | QG-04 | evidence | RELO-6 |",
+    )
+    content = spec.read_text(encoding="utf-8")
+    content = content.replace(
+        "## 11 Work\n",
+        "## 11 Work\n### 11.3 Other\n\n| ID | Work item |\n|---|---|\n"
+        "| RELO-W3.9 | Orphan |\n\nOther definitions:\n",
+    )
+    spec.write_text(content, encoding="utf-8")
+    result = lint_specification(spec)
+    assert result.passed
+    assert "WARNING: orphan work-item mapping: RELO-W3.9" in result.detail
+    content += "\n## 5 Duplicate\n"
+    spec.write_text(content, encoding="utf-8")
+    result = lint_specification(spec)
+    assert not result.passed
+    assert "duplicate section" in result.detail
+    assert "WARNING: orphan work-item mapping: RELO-W3.9" in result.detail
+
+
 def test_completed_card_cannot_cite_missing_test(tmp_path) -> None:
     governance = tmp_path / "governance"
     governance.mkdir()

@@ -21,6 +21,7 @@ Registered in ``state_reader_registry`` as the 27th state.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -44,6 +45,7 @@ DEFAULT_RECERT_WINDOW_DAYS = 90
 # Deprecation review horizon: 90 days. After the model's
 # ``deprecation_review_at`` passes, the owner must recertify or retire it.
 DEFAULT_DEPRECATION_REVIEW_DAYS = 90
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +105,7 @@ class ModelPinLifecycle:
     past_review: bool
     synthetic_harness_eligible: bool
     owner_action: str
+    recert_known: bool = True
 
 
 class ModelBumpDetectedError(RuntimeError):
@@ -183,9 +186,13 @@ def assess_model_pin_lifecycle(
     _require_utc_datetime(now, field_name="now")
 
     recert_at = pin.recert_at
+    recert_known = recert_at is not None
+    if recert_at is not None and (recert_at.tzinfo is None or recert_at.utcoffset() is None):
+        LOGGER.warning("model recertification is unknown; owner review required")
+        recert_known = False
+        recert_at = None
     needs_recert = recert_at is None or recert_at > now
     if recert_at is not None:
-        _require_utc_datetime(recert_at, field_name="recert_at")
         needs_recert = needs_recert or now >= recert_at + timedelta(days=recert_window_days)
     past_review = now >= pin.deprecation_review_at
     synthetic_harness_eligible = not needs_recert and not past_review
@@ -196,12 +203,18 @@ def assess_model_pin_lifecycle(
         needs_recert=needs_recert,
         past_review=past_review,
         synthetic_harness_eligible=synthetic_harness_eligible,
+        recert_known=recert_known,
         owner_action=(
             "synthetic harness only; owner recertification and live qualification required"
             if synthetic_harness_eligible
             else "model-owner recertification and deprecation review required"
         ),
     )
+
+
+def observe_model_recertification(pin: ModelPin, *, now: datetime) -> ModelPinLifecycle:
+    """Observe eligibility without blocking a caller or claiming qualification."""
+    return assess_model_pin_lifecycle(pin, now=now)
 
 
 def read_model_registry(
@@ -224,6 +237,8 @@ def read_model_registry(
                 payload = json.loads(line)
             except json.JSONDecodeError as error:
                 raise StateError(f"Invalid model_registry row: {line[:80]!r}: {error}") from error
+            if not isinstance(payload, dict):
+                raise StateError("Invalid model_registry row: expected an object.")
             if payload.get("kind") != "pin":
                 continue
             try:
@@ -307,13 +322,18 @@ def _pin_from_payload(payload: Mapping[str, Any], *, now: datetime) -> ModelPin:
     review = _parse_dt(payload.get("deprecation_review_at"))
     if pinned is None or review is None:
         raise StateError("model_registry pin missing pinned_at / deprecation_review_at")
+    raw_recert = payload.get("recert_at")
+    recert = _parse_dt(raw_recert)
+    if raw_recert is not None and (recert is None or recert.tzinfo is None or recert.utcoffset() is None):
+        LOGGER.warning("model recertification is unknown; owner review required")
+        recert = None
     return ModelPin(
         feature_name=str(payload.get("feature_name") or "").strip(),
         model_id=str(payload.get("model_id") or "").strip(),
         deployment_id=str(payload.get("deployment_id") or "").strip(),
         pinned_at=pinned,
         deprecation_review_at=review,
-        recert_at=_parse_dt(payload.get("recert_at")),
+        recert_at=recert,
         policy_block_on_bump=bool(payload.get("policy_block_on_bump", DEFAULT_POLICY_BLOCK_ON_BUMP)),
     )
 

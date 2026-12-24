@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -22,6 +22,132 @@ from src.core.risk_register_engine import assess_risk_staleness, load_risk_histo
 
 
 runner = CliRunner()
+
+
+def test_risks_merge_cli_lists_proposals_and_never_writes(monkeypatch, tmp_path: Path) -> None:
+    root = tmp_path / "programs"
+    monkeypatch.setattr("src.commands.risks.PROGRAMS_ROOT", root)
+    _seed_risk_register(root)
+    active = load_risk_register("demo", root)[0]
+    inactive = replace(active, id="old", status=RiskStatus.CLOSED, dedupe_key="same")
+    active = replace(active, dedupe_key="same")
+    save_risk_register("demo", (active, inactive), root)
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    proposed = runner.invoke(app, ["risks", "merge", "--program", "demo"])
+    assert proposed.exit_code == 0, proposed.output
+    assert f"old -> {active.id}" in proposed.output
+    missing = runner.invoke(app, ["risks", "merge", "--program", "demo", "--source", "old", "--target", active.id])
+    assert missing.exit_code == 2
+    assert load_risk_register("demo", root) == (active, inactive)
+    approved = runner.invoke(app, ["risks", "merge", "--program", "demo", "--source", "old", "--target", active.id, "--approved-by", "reviewer"])
+    assert approved.exit_code == 2
+    assert before == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+
+def test_risk_advisory_before_after_report_preserves_fact_only_and_duplicate_rows(monkeypatch, tmp_path: Path) -> None:
+    from src.core.models_v2 import LifecycleEventKind
+    from src.core.program_fact_store import (
+        FactPrecedence,
+        ProgramFactInput,
+        ProgramFactStore,
+        build_natural_key,
+    )
+    from src.core.risk_register_engine import record_risk_lifecycle
+
+    root = tmp_path / "programs"
+    monkeypatch.setattr("src.commands.risks.PROGRAMS_ROOT", root)
+    _seed_risk_register(root)
+    active = load_risk_register("demo", root)[0]
+    inactive = replace(active, id="old", status=RiskStatus.CLOSED, dedupe_key="same")
+    active = replace(active, dedupe_key="same", linked_action_ids=("missing-action",), last_reviewed_date=date(2020, 1, 1))
+    save_risk_register("demo", (active, inactive), root)
+    record_risk_lifecycle("demo", active.id, LifecycleEventKind.REVISIT, actor="reviewer",
+                          next_review_at=datetime(2020, 1, 2, tzinfo=UTC),
+                          occurred_at=datetime(2020, 1, 1, tzinfo=UTC), programs_root=root)
+    store = ProgramFactStore("demo", db_root=tmp_path / "vertex-db")
+    key = build_natural_key("risk.entry", entity_refs=("RISK:fact-only",), scope="program")
+    store.append_fact(ProgramFactInput(
+        fact_type="risk.entry", scope="program", entity_refs=("RISK:fact-only",), natural_key=key,
+        payload={"id": "fact-only", "program_id": "demo", "title": "Fact only", "description": "Retained",
+                 "probability": "likely", "impact": "high", "category": "schedule", "owner_alias": "owner",
+                 "status": "open", "identified_date": "2026-01-01"}, precedence=FactPrecedence.ACTIVE_PM_JUDGMENT,
+    ))
+    before = runner.invoke(app, ["risks", "list", "--program", "demo", "--format", "json"])
+    assert before.exit_code == 0, before.output
+    baseline = json.loads(before.stdout)
+    assert {row["id"] for row in baseline["risks"]} >= {"fact-only", active.id, "old"}
+    files = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    advisory = runner.invoke(app, ["risks", "advisory", "--program", "demo"])
+    assert advisory.exit_code == 0, advisory.output
+    assert "missing-action" in advisory.stdout and "missing link" in advisory.stdout
+    assert "2020-01-02" in advisory.stdout and "stale" in advisory.stdout
+    assert "effectiveness=unknown" in advisory.stdout and "fact-only" in advisory.stdout
+    assert "provenance=unknown" in advisory.stdout and "disputed=False" in advisory.stdout
+    after = runner.invoke(app, ["risks", "list", "--program", "demo", "--format", "json"])
+    assert json.loads(after.stdout) == baseline
+    assert files == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+
+def test_risk_advisory_shows_linked_overdue_actions_and_recorded_effectiveness(monkeypatch, tmp_path: Path) -> None:
+    from src.core.models_v2 import LifecycleEventKind
+    from src.core.risk_register_engine import record_risk_lifecycle
+
+    root = tmp_path / "programs"
+    monkeypatch.setattr("src.commands.risks.PROGRAMS_ROOT", root)
+    _seed_risk_register(root)
+    risk = load_risk_register("demo", root)[0]
+    save_risk_register("demo", (replace(risk, linked_action_ids=("action-1", "missing")),), root)
+    append_action("demo", ActionItem(
+        id="action-1", program_id="demo", text="Mitigate", owner_alias="owner",
+        due_date=date(2020, 1, 1), status=ActionStatus.OPEN, source_signal_id=None,
+        source_type=ActionSourceType.MANUAL, linked_work_item_ids=(), linked_claim_id=None,
+        linked_risk_id=risk.id, workstream_id=None, created_at=datetime(2020, 1, 1, tzinfo=UTC),
+        resolved_at=None, resolution_note=None,
+    ), root)
+    record_risk_lifecycle("demo", risk.id, LifecycleEventKind.MITIGATION_EFFECTIVENESS,
+                          actor="reviewer", effective=False, occurred_at=datetime(2020, 1, 2, tzinfo=UTC),
+                          programs_root=root)
+    result = runner.invoke(app, ["risks", "advisory", "--program", "demo"])
+    assert result.exit_code == 0, result.output
+    assert "links=action-1,missing" in result.stdout
+    assert "missing link=missing" in result.stdout
+    assert "overdue=action-1" in result.stdout
+    assert "effectiveness=ineffective" in result.stdout
+
+
+def test_risk_advisory_without_fact_database_creates_no_schema_or_files(monkeypatch, tmp_path: Path) -> None:
+    root = tmp_path / "programs"
+    monkeypatch.setattr("src.commands.risks.PROGRAMS_ROOT", root)
+    _seed_risk_register(root)
+    db = tmp_path / "vertex-db" / "demo" / "vertex.sqlite3"
+    for path in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm")):
+        if path.exists():
+            path.unlink()
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    result = runner.invoke(app, ["risks", "advisory", "--program", "demo"])
+    assert result.exit_code == 0, result.output
+    assert "mitigation=" in result.stdout
+    assert "effectiveness=unknown" in result.stdout
+    assert not db.exists()
+    assert before == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+
+def test_risk_advisory_latest_effectiveness_without_result_is_unknown(monkeypatch, tmp_path: Path) -> None:
+    from src.core.models_v2 import LifecycleEventKind
+    from src.core.risk_register_engine import record_risk_lifecycle
+
+    root = tmp_path / "programs"
+    monkeypatch.setattr("src.commands.risks.PROGRAMS_ROOT", root)
+    _seed_risk_register(root)
+    risk = load_risk_register("demo", root)[0]
+    save_risk_register("demo", (replace(risk, effectiveness="effective"),), root)
+    for day, effective in ((1, True), (2, None)):
+        record_risk_lifecycle("demo", risk.id, LifecycleEventKind.MITIGATION_EFFECTIVENESS,
+                              actor="reviewer", effective=effective, occurred_at=datetime(2020, 1, day, tzinfo=UTC),
+                              programs_root=root)
+    result = runner.invoke(app, ["risks", "advisory", "--program", "demo"])
+    assert result.exit_code == 0, result.output
+    assert "effectiveness=unknown" in result.stdout
 
 
 @pytest.mark.parametrize("archive,journal", [(True, False), (False, True), (True, True)])

@@ -206,6 +206,7 @@ class ChannelRegistration:
     metadata: dict[str, str | int | float | bool | None] | None = None
     workstream_ids: tuple[str, ...] = ()
     work_item_ids: tuple[int, ...] = ()
+    hydration_watermarks: tuple[tuple[str, datetime], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

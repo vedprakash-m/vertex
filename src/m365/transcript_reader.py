@@ -20,6 +20,7 @@ class TranscriptRecord:
     captured_at: str | None
     web_url: str | None
     content: str
+    transcript_id: str | None = None
 
 
 class TranscriptReader:
@@ -99,12 +100,14 @@ class TranscriptReader:
 
 def _transcript_record_from_payload(payload: dict[str, Any]) -> TranscriptRecord:
     """Build one TranscriptRecord from a WorkIQ transcript payload dict."""
+    transcript_id = _as_optional_str(payload.get("transcriptId") or payload.get("transcript_id") or payload.get("id"))
     return TranscriptRecord(
         meeting_id=_as_optional_str(payload.get("meeting_id") or payload.get("meetingId") or payload.get("id")),
         title=_as_optional_str(payload.get("title") or payload.get("subject")),
         captured_at=_as_optional_str(payload.get("captured_at") or payload.get("createdDateTime") or payload.get("timestamp")),
         web_url=_as_optional_str(payload.get("webUrl") or payload.get("url") or payload.get("link")),
         content=_transcript_content(payload),
+        transcript_id=transcript_id,
     )
 
 

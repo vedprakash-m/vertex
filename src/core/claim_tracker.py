@@ -29,6 +29,7 @@ from src.core.jsonl_utils import (
     validate_jsonl_row,
     write_checksum_file,
 )
+from src.core.lifecycle_states import is_terminal_lifecycle_status
 from src.core.models import Confidence
 from src.core.models import WorkItem
 from src.core.models_v2 import ClaimEntry, ClaimStatusUpdate, DecisionAsk, LifecycleEvent, LifecycleEventKind, ResurfacingPolicy
@@ -191,7 +192,7 @@ def append_claim_status_update(program_id: str, update: ClaimStatusUpdate, progr
             as_of=update.updated_at,
         )
     )
-    if update.new_status in {"met", "deferred", "resolved"} and not existing_closure:
+    if is_terminal_lifecycle_status("claim", update.new_status) and not existing_closure:
         from src.core.risk_register_engine import _write_lifecycle_event
 
         _write_lifecycle_event(
@@ -257,11 +258,9 @@ def load_claim_lifecycle(
     programs_root: Path = PROGRAMS_ROOT,
     as_of: datetime | None = None,
 ) -> tuple[LifecycleEvent, ...]:
-    from src.core.risk_register_engine import _load_lifecycle_events
-    return _load_lifecycle_events(
-        program_id,
-        "claim.lifecycle",
-        claim_id,
+    from src.core.risk_register_engine import load_domain_lifecycle
+    return load_domain_lifecycle(
+        program_id, "claim", claim_id,
         programs_root=programs_root,
         as_of=as_of,
     )

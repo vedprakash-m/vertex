@@ -20,12 +20,16 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.core.effective_completeness import EffectiveCompleteness, load_effective_completeness
+from src.core.effective_completeness import (
+    EffectiveCompleteness, configured_optional_sources, load_effective_completeness, project_effective_completeness,
+    render_effective_completeness,
+)
+from src.core.gather_run_manifest import GatherRunManifest
 from src.core.jsonl_utils import read_jsonl_records
 from src.core.ledger.candidate_store import PROGRAMS_ROOT, load_pending_candidates, load_triage_decisions
 from src.core.ledger.rev_evidence import RETENTION_CLASS_ACCEPTED_EVENT, load_rev_evidence_metadata
@@ -279,7 +283,10 @@ class RevHealthReport:
             "quality_floor_not_established_warn": self.quality_floor_not_established_warn,
             "vault_size_warn": self.vault_size_warn,
             "warnings": list(self.warnings),
-            "completeness_vector": self.completeness_vector.to_dict() if self.completeness_vector is not None else None,
+            "completeness_vector": (
+                _surface_completeness_vector(self.completeness_vector, self.effective_completeness).to_dict()
+                if self.completeness_vector is not None else None
+            ),
             "effective_completeness": (
                 {
                     "base": self.effective_completeness.base,
@@ -293,12 +300,27 @@ class RevHealthReport:
         }
 
 
+def _surface_completeness_vector(
+    vector: RealityCompletenessVector, effective: EffectiveCompleteness | None,
+) -> RealityCompletenessVector:
+    if effective is None or effective.value is not None:
+        return vector
+    if vector.context_coverage.enumeration_completeness is None:
+        return vector
+    return replace(
+        vector, context_coverage=replace(vector.context_coverage, enumeration_completeness=None),
+        unknown_metrics=tuple(dict.fromkeys((*vector.unknown_metrics, "enumeration_completeness"))),
+    )
+
+
 def _compute_effective_completeness(
     program_id: str,
     *,
     programs_root: Path,
     last_cycle: LastCycleSummary | None,
     inbox: InboxTelemetry | None,
+    manifest: GatherRunManifest | None = None,
+    use_latest: bool = True,
 ) -> tuple[RealityCompletenessVector | None, EffectiveCompleteness]:
     try:
         vector = compute_reality_completeness_vector(
@@ -312,11 +334,16 @@ def _compute_effective_completeness(
     except Exception as exc:
         log.warning("rev-health: failed to compute completeness vector for %s: %s", program_id, exc)
         vector = None
-    return vector, load_effective_completeness(vector, program_id, programs_root=programs_root)
+    if use_latest:
+        return vector, load_effective_completeness(vector, program_id, programs_root=programs_root)
+    return vector, project_effective_completeness(
+        vector, manifest, optional_sources=configured_optional_sources(program_id, programs_root),
+    )
 
 
 def build_program_effective_completeness(
-    program_id: str, *, programs_root: Path = PROGRAMS_ROOT
+    program_id: str, *, programs_root: Path = PROGRAMS_ROOT,
+    manifest: GatherRunManifest | None = None, use_latest: bool = True,
 ) -> EffectiveCompleteness:
     last_cycle = _read_last_cycle(program_id, programs_root)
     inbox = _inbox_telemetry(
@@ -326,7 +353,8 @@ def build_program_effective_completeness(
         purge_days=DEFAULT_QUARANTINE_PURGE_DAYS,
     )
     _, effective = _compute_effective_completeness(
-        program_id, programs_root=programs_root, last_cycle=last_cycle, inbox=inbox
+        program_id, programs_root=programs_root, last_cycle=last_cycle, inbox=inbox,
+        manifest=manifest, use_latest=use_latest,
     )
     return effective
 
@@ -627,16 +655,14 @@ def render_rev_health_human(report: RevHealthReport) -> str:
             lines.append(f"    - {w}")
     # W3-3: completeness vector section
     if report.completeness_vector is not None:
-        lines.append(render_completeness_vector_human(report.completeness_vector).rstrip("\n"))
+        vector = _surface_completeness_vector(report.completeness_vector, report.effective_completeness)
+        lines.append(render_completeness_vector_human(vector).rstrip("\n"))
     effective = report.effective_completeness
     if effective is not None and effective.reasons:
-        if effective.value is None:
-            value = "unavailable" if effective.base is None else "unknown"
-        else:
-            value = f"{effective.value:.0%}"
+        value = render_effective_completeness(effective)
         qualification = "downgraded; " if effective.downgraded else ""
         lines.append(
-            f"    effective_completeness={value} "
+            f"    effective_completeness={value.split(' (', 1)[0]} "
             f"({qualification}reasons: {', '.join(effective.reasons)})"
         )
     return "\n".join(lines) + "\n"

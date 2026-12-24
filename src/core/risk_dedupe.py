@@ -90,6 +90,26 @@ def merge_inactive_duplicate_provenance(
     )
 
 
+def plan_risk_merges(entries: tuple[RiskEntry, ...]) -> tuple[tuple[str, str], ...]:
+    groups: dict[str, list[RiskEntry]] = {}
+    for entry in entries:
+        groups.setdefault(entry.dedupe_key or derive_risk_dedupe_key(entry), []).append(entry)
+    proposals: list[tuple[str, str]] = []
+    for group in groups.values():
+        active = [entry for entry in group if entry.status in {RiskStatus.OPEN, RiskStatus.ESCALATED}]
+        if len(active) != 1:
+            continue
+        target = active[0]
+        for entry in group:
+            if entry.status not in {RiskStatus.CLOSED, RiskStatus.MITIGATED, RiskStatus.ACCEPTED}:
+                continue
+            if entry.superseded_by is None and entry.id not in (
+                target.supersedes, *[item.id for item in group if item.superseded_by == target.id]
+            ):
+                proposals.append((entry.id, target.id))
+    return tuple(sorted(proposals))
+
+
 def _merge_unique(current: tuple[_T, ...], retained: tuple[_T, ...]) -> tuple[_T, ...]:
     return tuple(dict.fromkeys((*current, *retained)))
 

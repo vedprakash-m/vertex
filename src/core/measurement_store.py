@@ -115,6 +115,7 @@ class TierDecisionRecord:
     execution_mode: str
     recorded_at: str
     execution_class: str | None = None
+    intended_model_id: str | None = None
 
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -141,6 +142,8 @@ class TierDecisionRecord:
             "recorded_at": self.recorded_at,
             "execution_class": self.execution_class,
         }
+        if self.intended_model_id is not None:
+            payload["intended_model_id"] = self.intended_model_id
         payload["record_checksum"] = compute_record_checksum(payload)
         return payload
 
@@ -346,6 +349,7 @@ def make_tier_decision_sink(config: TierDecisionSinkConfig):
             execution_mode=config.execution_mode,
             recorded_at=decision.recorded_at,
             execution_class=getattr(decision, "execution_class", None),
+            intended_model_id=getattr(decision, "intended_model_id", None),
         )
         try:
             append_measurement(store_path, record)

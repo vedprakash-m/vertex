@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import inspect
 import json
-from dataclasses import dataclass
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from math import ceil
 from pathlib import Path
 from queue import Empty, Queue
 import threading
 from time import monotonic
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from src.core.models import Enrichment
 from src.core.workiq_freshness import (
@@ -33,6 +35,18 @@ if TYPE_CHECKING:
 _CALL_NOT_ATTEMPTED = object()
 
 
+def workiq_access_available(capabilities: Any, *, allow_cli: bool = False) -> bool:
+    if allow_cli:
+        return bool(getattr(capabilities, "has_workiq", False) or getattr(capabilities, "has_workiq_cli", False))
+    return bool(getattr(capabilities, "available", False) and getattr(capabilities, "has_workiq", False))
+
+
+@dataclass(slots=True)
+class _QueryScope:
+    name: str
+    deadline: float
+
+
 @dataclass(frozen=True, slots=True)
 class WorkIQRetrievalResult:
     enrichments: tuple[Enrichment, ...]
@@ -45,6 +59,7 @@ class WorkIQRetrievalResult:
     rejected_invalid_record_count: int = 0
     budget_exhausted: bool = False
     retained_unknown_source_time_count: int = 0
+    incomplete_queries: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -56,6 +71,22 @@ class WorkIQRunBudget:
     calls_made: int = 0
     started_at: float | None = None
     clock: Callable[[], float] | None = None
+    minimum_query_seconds: float = 15
+    pending_queries: dict[str, None] = field(default_factory=dict, init=False)
+    incomplete_queries: dict[str, str] = field(default_factory=dict, init=False)
+    _scope: ContextVar[_QueryScope | None] = field(init=False)
+    _lock: Any = field(default_factory=threading.RLock, init=False)
+    _last_observed_at: float | None = field(default=None, init=False)
+
+    @property
+    def _active_query(self) -> str | None:
+        scope = self._scope.get()
+        return scope.name if scope is not None else None
+
+    @property
+    def _query_deadline(self) -> float | None:
+        scope = self._scope.get()
+        return scope.deadline if scope is not None else None
 
     def __post_init__(self) -> None:
         if (
@@ -71,6 +102,8 @@ class WorkIQRunBudget:
             self.clock = monotonic
         if self.started_at is None:
             self.started_at = self.clock()
+        self._last_observed_at = self.started_at
+        self._scope = ContextVar("workiq_query_scope", default=None)
 
     @classmethod
     def from_retrieval_config(
@@ -82,9 +115,9 @@ class WorkIQRunBudget:
         clock: Callable[[], float] | None = None,
     ) -> "WorkIQRunBudget":
         """Build the shared call/wall-clock budget from one program policy."""
-        max_calls = config.max_calls_per_cycle if config is not None else 40
+        max_calls = getattr(config, "max_calls_per_cycle", 40)
         max_wall_clock_seconds = (
-            config.max_wall_clock_seconds if config is not None else 600
+            getattr(config, "max_wall_clock_seconds", 600)
         )
         if wall_clock_override is not None:
             max_wall_clock_seconds = min(
@@ -103,16 +136,98 @@ class WorkIQRunBudget:
     def remaining_seconds(self) -> float:
         assert self.started_at is not None
         assert self.clock is not None
-        return self.max_wall_clock_seconds - (self.clock() - self.started_at)
+        self._last_observed_at = self.clock()
+        return self.max_wall_clock_seconds - (self._last_observed_at - self.started_at)
+
+    def register_queries(self, names: tuple[str, ...]) -> None:
+        with self._lock:
+            for name in names:
+                if name not in self.pending_queries and name not in self.incomplete_queries:
+                    self.pending_queries[name] = None
+
+    @contextmanager
+    def query_scope(self, name: str) -> Iterator[None]:
+        if self._active_query is not None:
+            yield
+            return
+        self.start_query(name)
+        try:
+            yield
+        finally:
+            self.finish_query()
+
+    def start_query(self, name: str) -> None:
+        if self._active_query is not None:
+            return
+        with self._lock:
+            self.register_queries((name,))
+            assert self.started_at is not None
+            assert self.clock is not None
+            self._last_observed_at = self.clock()
+            remaining = max(0.0, self.max_wall_clock_seconds - (self._last_observed_at - self.started_at))
+            pending = len(self.pending_queries) - int(name in self.pending_queries)
+            reserve = min(
+                remaining - remaining / (pending + 1),
+                self.minimum_query_seconds * max(0, pending),
+            )
+            self._scope.set(_QueryScope(name, self._last_observed_at + remaining - reserve))
+
+    def finish_query(self) -> None:
+        if self._active_query is not None:
+            with self._lock:
+                self.pending_queries.pop(self._active_query, None)
+            self._scope.set(None)
+
+    def mark_incomplete(self, name: str, reason: str) -> None:
+        with self._lock:
+            self.register_queries((name,))
+            self.incomplete_queries[name] = reason
+            self.pending_queries.pop(name, None)
+
+    def mark_pending_incomplete(self) -> None:
+        for name in tuple(self.pending_queries):
+            self.mark_incomplete(name, "not_started")
 
     def reserve_call(self) -> float | None:
-        if self.calls_made >= self.max_calls:
-            return None
-        remaining = self.remaining_seconds()
-        if remaining <= 0:
-            return None
-        self.calls_made += 1
-        return remaining
+        with self._lock:
+            remaining = self.remaining_seconds()
+            if self._query_deadline is not None and remaining > 0:
+                assert self._last_observed_at is not None
+                if self._last_observed_at >= self._query_deadline:
+                    if self._active_query is not None:
+                        self.mark_incomplete(self._active_query, "cut_off")
+                    return None
+            if self.calls_made >= self.max_calls:
+                if self._active_query is not None:
+                    self.mark_incomplete(self._active_query, "not_started")
+                return None
+            if remaining <= 0:
+                if self._active_query is not None:
+                    self.mark_incomplete(self._active_query, "not_started")
+                return None
+            if self._query_deadline is not None:
+                assert self._last_observed_at is not None
+                remaining = min(remaining, max(0.0, self._query_deadline - self._last_observed_at))
+            self.calls_made += 1
+            return remaining
+
+    def query_deadline_reached(self) -> bool:
+        assert self.clock is not None
+        if self._query_deadline is None:
+            return False
+        self._last_observed_at = self.clock()
+        return self._last_observed_at >= self._query_deadline
+
+    def note_result(self, result: Any) -> Any:
+        if result is None and self._active_query is not None and self.query_deadline_reached():
+            self.mark_incomplete(self._active_query, "cut_off")
+        return result
+
+    def note_provider_error(self, error: str | None) -> None:
+        if error and self._active_query is not None:
+            lowered = error.casefold()
+            if any(word in lowered for word in ("timed out", "timeout", "deadline", "budget exhausted")):
+                self.mark_incomplete(self._active_query, "cut_off")
 
 
 @dataclass(slots=True)
@@ -123,6 +238,20 @@ class DeadlineBoundWorkIQBridge:
     budget: WorkIQRunBudget
     max_call_timeout_seconds: int = 120
     deadline_error: str | None = None
+    _query_errors: ContextVar[dict[str | None, str] | None] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._query_errors = ContextVar("workiq_query_errors", default=None)
+
+    def _clear_query_error(self) -> None:
+        errors = dict(self._query_errors.get() or {})
+        errors.pop(self.budget._active_query, None)
+        self._query_errors.set(errors)
+
+    def _set_query_error(self, error: str) -> None:
+        errors = dict(self._query_errors.get() or {})
+        errors[self.budget._active_query] = error
+        self._query_errors.set(errors)
 
     @property
     def exhausted(self) -> bool:
@@ -165,11 +294,17 @@ class DeadlineBoundWorkIQBridge:
         requested: float | None,
         transport: Callable[..., Any],
     ) -> int | float | None:
+        self._clear_query_error()
         remaining = self.budget.reserve_call()
         if remaining is None:
-            self.deadline_error = (
-                "WorkIQ phase deadline or call budget exhausted before transport."
-            )
+            if self.budget._active_query is None or self.budget.incomplete_queries.get(
+                self.budget._active_query
+            ) != "cut_off":
+                self.deadline_error = (
+                    "WorkIQ phase deadline or call budget exhausted before transport."
+                )
+            else:
+                self._set_query_error("WorkIQ query deadline exhausted before transport.")
             return None
         cap = (
             self.max_call_timeout_seconds
@@ -249,16 +384,17 @@ class DeadlineBoundWorkIQBridge:
         if timeout is None:
             return None
         try:
-            return self.delegate.ask_workiq(
+            result = self.delegate.ask_workiq(
                 question,
                 timeout_seconds=timeout,
                 **kwargs,
             )
         except TypeError:
-            return self.delegate.ask_workiq(
+            result = self.delegate.ask_workiq(
                 question,
                 timeout_seconds=timeout,
             )
+        return self.budget.note_result(result)
 
     def invoke_mcp_tool(
         self,
@@ -289,21 +425,34 @@ class DeadlineBoundWorkIQBridge:
         )
         if timeout is None:
             return None
-        return self.delegate.invoke_mcp_tool(
+        result = self.delegate.invoke_mcp_tool(
             server,
             tool,
             args,
             timeout_seconds=timeout,
         )
+        return self.budget.note_result(result)
 
     def last_mcp_error(self) -> str | None:
         if self.deadline_error is not None:
             return self.deadline_error
+        error = (self._query_errors.get() or {}).get(self.budget._active_query)
+        if error is not None:
+            return error
         getter = getattr(self.delegate, "last_mcp_error", None)
-        return getter() if callable(getter) else None
+        error = getter() if callable(getter) else None
+        self.budget.note_provider_error(error)
+        return error
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.delegate, name)
+
+
+def workiq_query_scope(bridge: Any, name: str) -> Any:
+    budget = getattr(bridge, "budget", None)
+    if isinstance(budget, WorkIQRunBudget):
+        return budget.query_scope(name)
+    return nullcontext()
 
 
 def retrieve_workiq_threads(
@@ -324,6 +473,11 @@ def retrieve_workiq_threads(
         raise ValueError("Invalid WorkIQ per-thread retrieval budget")
     run_budget = budget or WorkIQRunBudget(max_calls, max_wall_clock_seconds)
     calls = 0
+    incomplete: dict[str, str] = {}
+
+    def _record_incomplete(name: str, reason: str) -> None:
+        incomplete[name] = reason
+        run_budget.mark_incomplete(name, reason)
 
     def _ask(question: str) -> Any:
         nonlocal calls
@@ -333,20 +487,31 @@ def retrieve_workiq_threads(
         calls += 1
         timeout_seconds = remaining
         try:
-            return bridge.ask_workiq(
+            result = bridge.ask_workiq(
                 question, use_cache=False, timeout_seconds=timeout_seconds,
             )
         except TypeError:
-            return bridge.ask_workiq(question, use_cache=False)
+            result = bridge.ask_workiq(question, use_cache=False)
+        return run_budget.note_result(result)
 
-    payload = _ask(build_structured_discovery_question(request))
+    discovery_name = f"discovery:{request.lane_name}"
+    with run_budget.query_scope(discovery_name):
+        payload = _ask(build_structured_discovery_question(request))
+        if payload is None:
+            getter = getattr(bridge, "last_mcp_error", None)
+            if callable(getter):
+                run_budget.note_provider_error(getter())
+            if discovery_name in run_budget.incomplete_queries:
+                incomplete[discovery_name] = run_budget.incomplete_queries[discovery_name]
     if payload is _CALL_NOT_ATTEMPTED:
+        _record_incomplete(discovery_name, "not_started")
         return WorkIQRetrievalResult(
             enrichments=(),
             enumeration_count=0,
             calls_made=calls,
             skipped_unchanged=0,
             budget_exhausted=True,
+            incomplete_queries=tuple(incomplete),
         )
     validated = validate_structured_discovery_payload_with_diagnostics(
         payload,
@@ -362,17 +527,25 @@ def retrieve_workiq_threads(
     rejected = validated.rejected_identity_count
     budget_exhausted = False
     seen_source_ids: set[str] = set()
-    for record in records[:top_k]:
-        if run_budget.calls_made >= run_budget.max_calls or run_budget.remaining_seconds() <= 0:
-            budget_exhausted = True
-            break
+    selected = records[:top_k]
+    run_budget.register_queries(tuple(
+        f"thread:{source_id}" for record in selected
+        if (source_id := _canonical_source_id(record)) is not None
+    ))
+    for record in selected:
         source_id = _canonical_source_id(record)
         if source_id is None:
-            rejected += 1
+            if not budget_exhausted and run_budget.calls_made < run_budget.max_calls:
+                rejected += 1
             continue
         if source_id in seen_source_ids:
             continue
         seen_source_ids.add(source_id)
+        name = f"thread:{source_id}"
+        if budget_exhausted or run_budget.calls_made >= run_budget.max_calls or run_budget.remaining_seconds() <= 0:
+            budget_exhausted = True
+            _record_incomplete(name, "not_started")
+            continue
         newest_identity = _freshness_identity(record)
         message_count = _bounded_message_count(record.get("messageCount"))
         freshness = workiq_thread_freshness_hash(
@@ -392,12 +565,20 @@ def retrieve_workiq_threads(
         if "receivedDateTime" in record and timestamp is None:
             raise ValueError("Invalid validated WorkIQ source time")
         question = _thread_extraction_question(record, request=request, one_hop=one_hop)
-        raw = _ask(question)
+        with run_budget.query_scope(name):
+            raw = _ask(question)
+            if raw is None:
+                getter = getattr(bridge, "last_mcp_error", None)
+                if callable(getter):
+                    run_budget.note_provider_error(getter())
         if raw is _CALL_NOT_ATTEMPTED:
             budget_exhausted = True
-            break
+            _record_incomplete(name, "not_started")
+            continue
         body = _response_text(raw)
         if not body:
+            if name in run_budget.incomplete_queries:
+                incomplete[name] = run_budget.incomplete_queries[name]
             continue
         enrichments.append(
             Enrichment(
@@ -427,6 +608,7 @@ def retrieve_workiq_threads(
         rejected_invalid_record_count=validated.rejected_invalid_record_count,
         budget_exhausted=budget_exhausted,
         retained_unknown_source_time_count=validated.retained_unknown_source_time_count,
+        incomplete_queries=tuple(incomplete),
     )
 
 

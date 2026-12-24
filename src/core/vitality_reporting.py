@@ -92,6 +92,7 @@ def build_vitality_snapshot(
     workstream_aggregates: tuple[VitalityAggregate, ...],
     *,
     leakage_signal_threshold: int = 5,
+    population_known: bool = True,
 ) -> VitalityProgramSnapshot:
     if not scores:
         return VitalityProgramSnapshot(
@@ -99,17 +100,17 @@ def build_vitality_snapshot(
             workstream_aggregates=workstream_aggregates,
             total_items=0,
             items_fresh=0,
-            updated_percentage=0,
+            updated_percentage=0 if population_known else None,
             freshness_average_days=None,
             freshness_known_items=0,
             avg_richness=0,
             leakage_events=0,
-            aggregate_score=0,
+            aggregate_score=0 if population_known else None,
         )
 
     total_items = len(scores)
     items_fresh = sum(1 for score in scores if score.freshness_grade == "green")
-    updated_percentage = round((items_fresh / total_items) * 100)
+    updated_percentage = round((items_fresh / total_items) * 100) if population_known else None
     known_ages = tuple(score.freshness_days for score in scores if score.freshness_days is not None)
     freshness_average_days = round(sum(known_ages) / len(known_ages), 1) if known_ages else None
     avg_richness = round(sum(score.richness_score for score in scores) / total_items)
@@ -117,7 +118,9 @@ def build_vitality_snapshot(
     workiq_signal_count = sum(score.workiq_signal_count for score in scores)
     leakage_available = workiq_signal_count >= max(1, leakage_signal_threshold)
     leakage_component = round((1.0 - min(max(leakage_events / workiq_signal_count, 0.0), 1.0)) * 100) if workiq_signal_count else 100
-    if leakage_available:
+    if updated_percentage is None:
+        aggregate_score = None
+    elif leakage_available:
         aggregate_score = round((updated_percentage * 0.4) + (avg_richness * 0.3) + (leakage_component * 0.3))
     else:
         aggregate_score = round((updated_percentage * 0.6) + (avg_richness * 0.4))
@@ -149,14 +152,14 @@ def build_vitality_archive_entry(
             scope_type="owner",
             leakage_signal_threshold=leakage_signal_threshold,
         )
-        if include_per_owner
+        if include_per_owner and snapshot.updated_percentage is not None
         else ()
     )
     return VitalityArchiveEntry(
         issue_number=issue_number,
         confirmed_at=_ensure_utc(confirmed_at),
         aggregate_score=snapshot.aggregate_score,
-        items_total=snapshot.total_items,
+        items_total=snapshot.total_items if snapshot.updated_percentage is not None else None,
         items_fresh=snapshot.items_fresh,
         avg_richness=snapshot.avg_richness,
         leakage_events=snapshot.leakage_events,
@@ -167,7 +170,7 @@ def build_vitality_archive_entry(
                 fresh=aggregate.fresh_items,
             )
             for aggregate in snapshot.workstream_aggregates
-        },
+        } if snapshot.updated_percentage is not None else {},
         per_owner={
             aggregate.scope_id: VitalityArchiveWorkstream(
                 score=aggregate.composite_score,
@@ -191,8 +194,8 @@ def parse_vitality_archive_entry(payload: Mapping[str, Any]) -> VitalityArchiveE
         return VitalityArchiveEntry(
             issue_number=int(payload["issue_number"]),
             confirmed_at=_ensure_utc(confirmed_at),
-            aggregate_score=int(payload["aggregate_score"]),
-            items_total=int(payload["items_total"]),
+            aggregate_score=int(payload["aggregate_score"]) if payload["aggregate_score"] is not None else None,
+            items_total=int(payload["items_total"]) if payload["items_total"] is not None else None,
             items_fresh=int(payload["items_fresh"]),
             avg_richness=int(payload["avg_richness"]),
             leakage_events=int(payload["leakage_events"]),
@@ -247,7 +250,7 @@ def build_vitality_section(
         section_id="ado-vitality",
         title="ADO Vitality This Week",
         items_updated=snapshot.items_fresh,
-        items_total=snapshot.total_items,
+        items_total=snapshot.total_items if snapshot.updated_percentage is not None else None,
         updated_percentage=snapshot.updated_percentage,
         freshness_average_days=snapshot.freshness_average_days,
         freshness_known_items=snapshot.freshness_known_items,
@@ -384,16 +387,18 @@ def _recent_touch_count(item: WorkItem, *, as_of: datetime, days: int = 7) -> in
 def _build_trend_summary(
     *,
     current_issue_number: int,
-    current_score: int,
+    current_score: int | None,
     history_entries: tuple[VitalityArchiveEntry, ...],
 ) -> str:
+    if current_score is None:
+        return "unknown"
     recent_entries = tuple(
         sorted(
-            (entry for entry in history_entries if entry.issue_number < current_issue_number),
+            (entry for entry in history_entries if entry.issue_number < current_issue_number and entry.aggregate_score is not None),
             key=lambda entry: entry.issue_number,
         )
     )
-    scores = [entry.aggregate_score for entry in recent_entries[-3:]]
+    scores = [entry.aggregate_score for entry in recent_entries[-3:] if entry.aggregate_score is not None]
     scores.append(current_score)
     trend_line = " -> ".join(f"{score}%" for score in scores)
     if len(scores) <= 1:

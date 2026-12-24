@@ -649,6 +649,36 @@ class TestStructuredSourceEvidence:
         assert vector.context_coverage.observed_required_surfaces == 1
         assert vector.context_coverage.enumeration_completeness is None
 
+    @pytest.mark.parametrize(("page_count", "cap", "oracle", "expected"), [
+        (1, False, None, "complete"),
+        (1, False, "operator_source_export:mismatch:reported=1:observed=0", "partial"),
+        (1, True, None, "partial"),
+        (None, False, None, "unknown"),
+    ])
+    def test_ado_query_visibility_uses_paged_capture_without_channel(
+        self, tmp_path: Path, page_count: int | None, cap: bool, oracle: str | None, expected: str,
+    ) -> None:
+        from dataclasses import replace
+
+        from src.core.gather_run_manifest import (
+            compute_manifest_hash,
+            read_manifest,
+            write_manifest,
+        )
+        from src.core.reality_completeness import compute_reality_completeness_vector
+
+        programs_root, prog_dir = _make_programs_root(tmp_path)
+        _write_minimal_program_yaml(prog_dir, ado=True)
+        path = _write_gather_evidence(programs_root, channel=None)
+        manifest = read_manifest(path.parent)
+        query = replace(manifest.query_results[0], page_count=page_count, cap_reached=cap, oracle_result=oracle)
+        manifest = replace(manifest, query_results=(query,))
+        manifest = replace(manifest, manifest_hash=compute_manifest_hash(manifest))
+        write_manifest(path.parent, manifest)
+        vector = compute_reality_completeness_vector("test-prog", programs_root=programs_root)
+        visibility = next(v for v in vector.context_coverage.source_visibility if v.surface == "ado")
+        assert visibility.status == expected
+
     @pytest.mark.parametrize("error", [PermissionError("private-location"), ValueError("private-value"), KeyError("private-key"), TypeError("private-shape")])
     def test_reader_failure_is_unknown(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception,

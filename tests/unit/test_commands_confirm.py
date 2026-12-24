@@ -58,6 +58,7 @@ from src.core.trusted_baseline_store import load_trusted_baseline
 from src.core.workstream_association_store import read_workstream_association_records
 from tests.support.report_test_setup import disable_kusto_in_report_copy, reset_overrides_to_seed_state, stage_v2_report_workspace
 from tests.unit.test_commands_report import _forecast_items as _report_forecast_items, _lookback_snapshot, _manifest, _sample_items as _report_sample_items, _seed_v2_report_layout, _set_override_risks_for_section, _set_v2_program_artifact_base_url, _snapshot_item_from_work_item
+from tests.unit.test_effective_completeness import _record_failed_ado_run
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
 runner = CliRunner()
@@ -564,6 +565,7 @@ def _prepare_confirmable_weekly_issue(
     *,
     webhook_url: str | None = None,
     artifact_base_url: str | None = None,
+    failed_ado: bool = False,
 ) -> tuple[Path, Path, Path]:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     archive_root = tmp_path / "archive"
@@ -573,6 +575,8 @@ def _prepare_confirmable_weekly_issue(
         _set_v2_program_teams_webhook_url(programs_root, webhook_url=webhook_url)
     if artifact_base_url is not None:
         _set_v2_program_artifact_base_url(programs_root, artifact_base_url=artifact_base_url)
+    if failed_ado:
+        _record_failed_ado_run(programs_root)
 
     as_of = __import__("datetime", fromlist=["datetime", "timezone"]).datetime(
         2026,
@@ -606,6 +610,17 @@ def _prepare_confirmable_weekly_issue(
     exec_summary_path.write_text("Confirmed executive summary.\n", encoding="utf-8")
     _write_authored_workstream_narratives(reports_root, 1)
     return reports_root, archive_root, (tmp_path / "programs" / "acme" / "publications")
+
+
+def test_confirm_issue_warns_for_recorded_failed_ado_read(repo_root: Path, tmp_path: Path) -> None:
+    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, failed_ado=True)
+    result = confirm_issue(
+        edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
+        archive_root=archive_root, programs_root=reports_root.parent / "programs", force=True,
+    )
+    assert result.exit_code == 3
+    assert any("Pinned gather run" in failure for failure in result.failures)
+    assert "ADO could not be read for this issue, so its items may be missing." in result.warnings
 
 
 def _set_program_storage_backend(programs_root: Path, *, storage_backend: str) -> None:
@@ -764,6 +779,9 @@ def test_confirm_issue_archives_outputs_and_resets_active_state(
     )
 
     assert result.exit_code == 0, result.failures
+    assert result.snapshot.source_completeness == draft_artifacts.report.source_completeness
+    assert draft_artifacts.report.source_completeness is None
+    assert not any("items may be missing" in warning for warning in result.warnings)
     assert result.manifest.metadata["milestone_assessments"] == draft_artifacts.manifest.metadata["milestone_assessments"]
     assert (
         result.manifest.metadata["milestone_trajectory_snapshot"]

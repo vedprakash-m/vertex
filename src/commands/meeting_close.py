@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from html import escape
 from io import StringIO
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -31,6 +32,7 @@ from src.core.edition_resolver import load_program
 from src.core.exceptions import QueryError
 from src.core.models import Confidence, RiskLevel, WorkItem
 from src.core.models_v2 import ActionItem, ActionSourceType, ActionStatus, Program, Signal, Workstream
+from src.core.meeting_action_parity import check_action_parity, normalize_action_items, normalize_meeting_actions
 from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_action_items, project_workstreams
 from src.core.teams_renderer import TeamsRenderer
 from src.core.work_item_states import TERMINAL_WORK_ITEM_STATES
@@ -41,6 +43,7 @@ from src.core.workspace_paths import PROGRAMS_ROOT
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _WI_REF_PATTERN = re.compile(r"\bWI:(\d+)\b", re.IGNORECASE)
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,6 +394,18 @@ def _extract_actions_from_transcript(program: Program, signal: Signal) -> tuple[
             meeting_ref=meeting_ref,
             transcript_text=signal.text,
         )
+    from src.ai.action_extractor import observe_deterministic_actions
+    try:
+        generic_actions = observe_deterministic_actions(program_id=program.id, signals=(signal,))
+    except ValueError:
+        log.warning("Meeting action extraction parity unavailable for generic deterministic observation.")
+    else:
+        findings = check_action_parity(
+            normalize_meeting_actions(meeting_actions), normalize_action_items(generic_actions),
+        )
+        if findings:
+            kinds = dict.fromkeys(finding.kind for finding in findings)
+            log.warning("Meeting action extraction parity: %s", ", ".join(kinds))
     actions = tuple(
         ActionItem(
             id=action.id,

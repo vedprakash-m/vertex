@@ -1012,7 +1012,7 @@
       <p class="subtitle">{{ subtitle }}</p>
       {% if published_verdict_line is defined and published_verdict_line %}
       <p class="review-note">Program Verdict: {{ published_verdict_line }}</p>
-      {% endif %}
+      {% endif %}{% if source_completeness_notice | default(none) %}<p class="review-note">{{ source_completeness_notice }}</p>{% endif %}
       <p class="review-note">This is a pre-publication review. Please reply with corrections.</p>
     </header>
 

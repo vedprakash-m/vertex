@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 
@@ -37,6 +38,37 @@ from src.core.governed_feedback_lifecycle import (
 
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=timezone.utc)
+
+
+def test_legacy_saved_approval_digest_omits_absent_evidence_fields(tmp_path: Path) -> None:
+    from src.core.governed_feedback_lifecycle import get_feedback_proposals_path
+    proposal_id = _propose(tmp_path, value=FeedbackValue.enum("replacement"))
+    _evaluate(proposal_id, programs_root=tmp_path)
+    approve_feedback_proposal("synthetic-program", proposal_id=proposal_id, approved_by="synthetic-approver",
+        actor_role="release_owner", approved_at=NOW, expires_at=NOW + timedelta(days=30), kill_switch="kill:synth",
+        rollback_to_version=None, rollback_plan="disable", programs_root=tmp_path)
+    path = get_feedback_proposals_path("synthetic-program", programs_root=tmp_path)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    row = rows[-1]
+    for item in row["evaluations"]:
+        item.pop("evidence_path", None)
+        item.pop("evidence_sha256", None)
+    for key in ("question_shown", "owner_choice", "recorded_by"):
+        row["approval"].pop(key, None)
+    names = ("proposal_id", "program_id", "subject", "version", "parent_proposal_id", "kind", "target",
+        "proposed_value", "observation_ids", "owner", "evidence_refs", "reason", "privacy_class",
+        "retention_class", "created_at")
+    digest_payload = {key: row[key] for key in names}
+    digest_payload["evaluations"] = row["evaluations"]
+    expected = hashlib.sha256(json.dumps(digest_payload, sort_keys=True).encode()).hexdigest()
+    row["approval"]["proposal_digest"] = expected
+    path.write_text("\n".join(json.dumps(item) for item in rows) + "\n")
+    loaded = load_feedback_proposal("synthetic-program", proposal_id, programs_root=tmp_path)
+    assert loaded.payload_digest() == expected
+    assert loaded.approval.proposal_digest == expected
+    record_shadow_result("synthetic-program", proposal_id=proposal_id, passed=True, dataset_hash="shadow",
+        slice_results=(FeedbackSliceResult(name="s", sample_count=1, passed=True, metric="m", value=1),),
+        review_burden_reduction=1, evaluator="synthetic", evaluated_at=NOW, programs_root=tmp_path)
 
 
 def _observation(*, observation_id: str = "observation-1") -> FeedbackTelemetry:

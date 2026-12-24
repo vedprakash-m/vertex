@@ -111,6 +111,7 @@ Vertex hybrid journal automation CLI.
 | `editor` | Editorial evaluation commands. |
 | `entity-aliases` | Inspect unresolved entity aliases in a program's fact store. |
 | `facts` | Manage program fact store (export, import, rebuild). |
+| `feedback` | Review governed correction proposals without changing runtime behavior. |
 | `kb` | Knowledge base diagnostics and history. |
 | `knowledge` | Knowledge plane authoring and inspection commands. |
 | `ledger` | Manage append-only program ledger state. |
@@ -1447,6 +1448,8 @@ Review AI-generated proposals: risk, meeting action, top-three, governance decis
 | --risk-if-broken TEXT | text | No |  | [dependency_blast_radius] Risk if this dependency breaks. |
 | --current-status TEXT | text | No |  | [dependency_blast_radius] Current dependency status. |
 | --deployment TEXT | text | No |  | Override Azure OpenAI deployment name; defaults to VERTEX_AI_DEPLOYMENT/VERTEX_EXEC_DEPLOYMENT/AZURE_OPENAI_DEPLOYMENT. |
+| --model-registry | boolean | No | False | [dependency_blast_radius] Opt into pinned model policy and telemetry; requires one deployment. |
+| --model-recertification | boolean | No | False | [dependency_blast_radius] Opt into registry policy and require current owner recertification. |
 | --dry-run | boolean | No | False | Run the AI generation but do not stage the result for review. |
 
 #### `vertex ai-proposals accept`
@@ -3801,6 +3804,92 @@ path. Re-runs are idempotent: the fact natural key encodes
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id. |
 | --dry-run | boolean | No | False | Discover and print judgments without writing them to the fact store. |
+
+### `vertex feedback`
+
+**Usage:** `vertex feedback [OPTIONS] COMMAND [ARGS]...`
+
+Review governed correction proposals without changing runtime behavior.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `review` |  |
+| `evaluate` |  |
+| `approve` |  |
+| `shadow` |  |
+| `promote` |  |
+
+#### `vertex feedback review`
+
+**Usage:** `vertex feedback review [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --proposal / --proposal-id TEXT | text | No |  |  |
+| --format TEXT | text | No | text |  |
+
+#### `vertex feedback evaluate`
+
+**Usage:** `vertex feedback evaluate [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --proposal / --proposal-id TEXT | text | Yes |  |  |
+| --kind [privacy\|contamination\|development\|frozen_holdout\|shadow] | choice | Yes |  |  |
+| --evidence PATH | path | Yes |  |  |
+| --evidence-hash TEXT | text | Yes |  |  |
+
+#### `vertex feedback approve`
+
+**Usage:** `vertex feedback approve [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --proposal / --proposal-id TEXT | text | Yes |  |  |
+| --approved-by TEXT | text | Yes |  |  |
+| --expires-at TEXT | text | Yes |  |  |
+| --kill-switch TEXT | text | Yes |  |  |
+| --rollback-plan TEXT | text | Yes |  |  |
+| --rollback-to-version INTEGER RANGE | integer range | No |  |  |
+| --question TEXT | text | Yes |  |  |
+| --owner-choice TEXT | text | Yes |  |  |
+| --proposal-hash TEXT | text | Yes |  |  |
+
+#### `vertex feedback shadow`
+
+**Usage:** `vertex feedback shadow [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --proposal / --proposal-id TEXT | text | Yes |  |  |
+| --evidence PATH | path | Yes |  |  |
+| --evidence-hash TEXT | text | Yes |  |  |
+
+#### `vertex feedback promote`
+
+**Usage:** `vertex feedback promote [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --proposal / --proposal-id TEXT | text | Yes |  |  |
+| --actor TEXT | text | Yes |  |  |
 
 ### `vertex kb`
 
@@ -7551,6 +7640,8 @@ Manage the program risk register.
 | `list` |  |
 | `add` |  |
 | `history` |  |
+| `merge` |  |
+| `advisory` |  |
 | `update` |  |
 | `review` |  |
 | `link` |  |
@@ -7604,6 +7695,26 @@ Manage the program risk register.
 |---|---|---|---|---|
 | --program TEXT | text | Yes |  | Program id, e.g. myprogram. |
 | --risk-id TEXT | text | No |  | Optional retained risk id. |
+
+#### `vertex risks merge`
+
+**Usage:** `vertex risks merge [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
+
+#### `vertex risks advisory`
+
+**Usage:** `vertex risks advisory [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  | Program id. |
 
 #### `vertex risks update`
 

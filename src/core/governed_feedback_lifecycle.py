@@ -228,6 +228,9 @@ class FeedbackEvaluation:
     review_burden_reduction: float | None
     evaluator: str
     evaluated_at: datetime
+    evidence_path: str | None = None
+    evidence_sha256: str | None = None
+    evidence_verification: str | None = None
 
     def __post_init__(self) -> None:
         if not self.evaluator.strip() or self.evaluated_at.tzinfo is None:
@@ -258,6 +261,9 @@ class FeedbackApproval:
     rollback_to_version: int | None
     rollback_plan: str
     proposal_digest: str
+    question_shown: str | None = None
+    owner_choice: str | None = None
+    recorded_by: str | None = None
 
     def __post_init__(self) -> None:
         if any(not value.strip() for value in (
@@ -507,6 +513,9 @@ def record_feedback_evaluation(
     evaluator: str,
     evaluated_at: datetime,
     programs_root: Path = PROGRAMS_ROOT,
+    evidence_path: str | None = None,
+    evidence_sha256: str | None = None,
+    evidence_verification: str | None = None,
 ) -> GovernedFeedbackProposal:
     proposal = _require_proposal(program_id, proposal_id, programs_root=programs_root)
     if proposal.status not in {
@@ -527,6 +536,9 @@ def record_feedback_evaluation(
         review_burden_reduction=review_burden_reduction,
         evaluator=evaluator,
         evaluated_at=_require_utc(evaluated_at),
+        evidence_path=evidence_path,
+        evidence_sha256=evidence_sha256,
+        evidence_verification=evidence_verification,
     )
     evaluations = _replace_evaluation(proposal.evaluations, evaluation)
     status = (
@@ -558,8 +570,14 @@ def approve_feedback_proposal(
     rollback_to_version: int | None,
     rollback_plan: str,
     programs_root: Path = PROGRAMS_ROOT,
+    proposal_hash: str | None = None,
+    question_shown: str | None = None,
+    owner_choice: str | None = None,
+    recorded_by: str | None = None,
 ) -> GovernedFeedbackProposal:
     proposal = _require_proposal(program_id, proposal_id, programs_root=programs_root)
+    if proposal_hash is not None and proposal_hash != proposal.payload_digest():
+        raise ValueError("Proposal changed since the owner choice was shown.")
     if proposal.status is not ProposalStatus.AWAITING_APPROVAL:
         raise ValueError("Approval requires a fully evaluated proposal awaiting approval.")
     if not _required_evaluations_pass(proposal.evaluations):
@@ -577,6 +595,9 @@ def approve_feedback_proposal(
         rollback_to_version=rollback_to_version,
         rollback_plan=rollback_plan,
         proposal_digest=proposal.payload_digest(),
+        question_shown=question_shown,
+        owner_choice=owner_choice,
+        recorded_by=recorded_by,
     )
     updated = replace(
         proposal,
@@ -584,7 +605,7 @@ def approve_feedback_proposal(
         approval=approval,
         updated_at=approval.approved_at,
         transition_actor=approved_by,
-        transition_reason="human approval",
+        transition_reason="owner choice recorded by agent" if recorded_by is not None else "human approval",
     )
     _append_proposals(program_id, (updated,), programs_root=programs_root)
     return updated
@@ -601,6 +622,9 @@ def record_shadow_result(
     evaluator: str,
     evaluated_at: datetime,
     programs_root: Path = PROGRAMS_ROOT,
+    evidence_path: str | None = None,
+    evidence_sha256: str | None = None,
+    evidence_verification: str | None = None,
 ) -> GovernedFeedbackProposal:
     proposal = _require_proposal(program_id, proposal_id, programs_root=programs_root)
     if proposal.status is not ProposalStatus.APPROVED or proposal.approval is None:
@@ -615,6 +639,9 @@ def record_shadow_result(
         review_burden_reduction=review_burden_reduction,
         evaluator=evaluator,
         evaluated_at=_require_utc(evaluated_at),
+        evidence_path=evidence_path,
+        evidence_sha256=evidence_sha256,
+        evidence_verification=evidence_verification,
     )
     updated = replace(
         proposal,
@@ -648,6 +675,8 @@ def promote_feedback_proposal(
         for evaluation in proposal.evaluations
     ):
         raise ValueError("Promotion requires passing shadow evidence with positive review-burden reduction.")
+    if any(item.evidence_verification == "supplied, not independently verified" for item in proposal.evaluations):
+        raise ValueError("Activation refused: evidence hash supplied, not independently verified.")
     appended: list[GovernedFeedbackProposal] = []
     for active in load_active_feedback_proposals(program_id, programs_root=programs_root, as_of=_require_utc(promoted_at)):
         if active.subject == proposal.subject and active.proposal_id != proposal.proposal_id:
@@ -1072,6 +1101,9 @@ def _proposal_from_record(record: dict[str, Any]) -> GovernedFeedbackProposal:
             rollback_to_version=approval_record.get("rollback_to_version"),
             rollback_plan=str(approval_record["rollback_plan"]),
             proposal_digest=str(approval_record["proposal_digest"]),
+            question_shown=approval_record.get("question_shown"),
+            owner_choice=approval_record.get("owner_choice"),
+            recorded_by=approval_record.get("recorded_by"),
         )
         if isinstance(approval_record, dict)
         else None
@@ -1103,7 +1135,7 @@ def _proposal_from_record(record: dict[str, Any]) -> GovernedFeedbackProposal:
 
 
 def _evaluation_to_record(evaluation: FeedbackEvaluation) -> dict[str, Any]:
-    return {
+    record = {
         "kind": evaluation.kind.value,
         "passed": evaluation.passed,
         "dataset_hash": evaluation.dataset_hash,
@@ -1114,6 +1146,13 @@ def _evaluation_to_record(evaluation: FeedbackEvaluation) -> dict[str, Any]:
         "evaluator": evaluation.evaluator,
         "evaluated_at": _utc(evaluation.evaluated_at).isoformat(),
     }
+    if evaluation.evidence_path is not None:
+        record["evidence_path"] = evaluation.evidence_path
+    if evaluation.evidence_sha256 is not None:
+        record["evidence_sha256"] = evaluation.evidence_sha256
+    if evaluation.evidence_verification is not None:
+        record["evidence_verification"] = evaluation.evidence_verification
+    return record
 
 
 def _evaluation_from_record(record: dict[str, Any]) -> FeedbackEvaluation:
@@ -1127,6 +1166,9 @@ def _evaluation_from_record(record: dict[str, Any]) -> FeedbackEvaluation:
         review_burden_reduction=record.get("review_burden_reduction"),
         evaluator=str(record["evaluator"]),
         evaluated_at=_parse_datetime(str(record["evaluated_at"])),
+        evidence_path=record.get("evidence_path"),
+        evidence_sha256=record.get("evidence_sha256"),
+        evidence_verification=record.get("evidence_verification"),
     )
 
 

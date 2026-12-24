@@ -16,6 +16,7 @@ from src.core.fact_db_root import _resolve_fact_db_root
 from src.core.exceptions import ConfigError
 from src.core.journal import PROGRAMS_ROOT
 from src.core.jsonl_utils import append_jsonl_line, parse_jsonl_line, read_jsonl_records
+from src.core.lifecycle_states import LIFECYCLE_EVENT_FACT_TYPES, is_terminal_lifecycle_status
 from src.core.models import RiskLevel, WorkItem
 from src.core.models_v2 import LifecycleEvent, LifecycleEventKind, RiskCategory, RiskDerivedLevel, RiskEntry, RiskImpact, RiskKind, RiskProbability, RiskStatus
 from src.core.risk_dedupe import parse_risk_lifecycle_fields, risk_lifecycle_record
@@ -448,7 +449,7 @@ def record_risk_update(
         LifecycleEventKind.ESCALATION
         if next_status is RiskStatus.ESCALATED
         else LifecycleEventKind.CLOSURE
-        if next_status in {RiskStatus.CLOSED, RiskStatus.MITIGATED, RiskStatus.ACCEPTED}
+        if is_terminal_lifecycle_status("risk", next_status)
         else None
     )
     if kind is not None:
@@ -537,12 +538,22 @@ def load_risk_lifecycle(
     programs_root: Path = PROGRAMS_ROOT,
     as_of: datetime | None = None,
 ) -> tuple[LifecycleEvent, ...]:
-    return _load_lifecycle_events(
-        program_id,
-        "risk.lifecycle",
-        risk_id,
+    return load_domain_lifecycle(
+        program_id, "risk", risk_id,
         programs_root=programs_root,
         as_of=as_of,
+    )
+
+
+def load_domain_lifecycle(
+    program_id: str, domain: str, object_id: str, *,
+    programs_root: Path = PROGRAMS_ROOT, as_of: datetime | None = None,
+) -> tuple[LifecycleEvent, ...]:
+    fact_type = f"{domain}.lifecycle"
+    if fact_type not in LIFECYCLE_EVENT_FACT_TYPES:
+        raise ValueError(f"Unknown lifecycle domain '{domain}'.")
+    return _load_lifecycle_events(
+        program_id, fact_type, object_id, programs_root=programs_root, as_of=as_of,
     )
 
 
