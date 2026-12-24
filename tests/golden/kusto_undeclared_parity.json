@@ -462,9 +462,11 @@
     "kpi_saved": {
       "provider": {
         "expected_max_age_hours": 24,
+        "failure_category": "unknown",
+        "failure_exception": "QueryError",
         "is_degraded": true,
         "last_cycle_succeeded": false,
-        "last_error": "synthetic provider failure",
+        "last_error": "KPI query failed.",
         "row_count": 0,
         "zero_rows_ok": true
       }

@@ -87,8 +87,8 @@ _RETRYABLE_CATEGORIES: frozenset[FailureCategory] = frozenset({
 _PATTERN_TABLE: tuple[tuple[FailureCategory, tuple[str, ...], bool], ...] = (
     # category, substring patterns, retryable
     (FailureCategory.RATE_LIMIT, ("rate limit", "429", "too many requests", "throttled", "throttling"), True),
-    (FailureCategory.TRANSIENT_AUTH, ("401", "unauthorized", "token expired", "auth", "credential"), True),
     (FailureCategory.PERMISSION, ("403", "forbidden", "insufficient privileges", "scope"), False),
+    (FailureCategory.TRANSIENT_AUTH, ("401", "unauthorized", "token expired", "authentication", "auth failed", "auth error", "auth required", "credential"), True),
     (
         FailureCategory.COMPLETION,
         (
@@ -150,6 +150,7 @@ _PATTERN_TABLE: tuple[tuple[FailureCategory, tuple[str, ...], bool], ...] = (
             "unexpected field",
             "field not found",
             "unknown column",
+            "finite numeric value",
         ),
         False,
     ),
@@ -208,7 +209,7 @@ _PYTHON_TYPE_CATEGORIES: dict[str, FailureCategory] = {
 }
 
 _SAFE_PATTERN_BY_CATEGORY: dict[FailureCategory, str] = {
-    FailureCategory.TRANSIENT_AUTH: "auth",
+    FailureCategory.TRANSIENT_AUTH: "authentication",
     FailureCategory.RATE_LIMIT: "429",
     FailureCategory.NETWORK: "connection",
     FailureCategory.QUERY_TIMEOUT: "query timeout",
@@ -236,6 +237,11 @@ def classify_exception(exc: BaseException | str) -> FailureClassification:
         category = _classify_structured_exception(candidate)
         if category is not None and category is not FailureCategory.UNKNOWN:
             return _classification(category, "matched structured exception metadata")
+    text = _exception_text(chain)
+    status = re.search(r"(?<!\w)(401|403)(?!\w)", text)
+    if status is not None:
+        category = _STRUCTURED_CODE_CATEGORIES[status.group(1)]
+        return _classification(category, f"matched pattern: {status.group(1)!r}")
     for candidate in chain:
         if not isinstance(candidate, BaseException):
             continue
@@ -243,7 +249,6 @@ def classify_exception(exc: BaseException | str) -> FailureClassification:
         if category is not None:
             return _classification(category, "matched structured exception type")
 
-    text = _exception_text(chain)
     for category, substrings, retryable in _PATTERN_TABLE:
         for substring in substrings:
             if _pattern_matches(text, substring):
@@ -253,6 +258,11 @@ def classify_exception(exc: BaseException | str) -> FailureClassification:
                     next_command=_NEXT_COMMANDS[category],
                     detail=f"matched pattern: {substring!r}",
                 )
+    for candidate in chain:
+        if isinstance(candidate, BaseException) and any(
+            kind.__name__.lower() in {"autherror", "credentialexpired"} for kind in type(candidate).__mro__
+        ):
+            return _classification(FailureCategory.TRANSIENT_AUTH, "matched authentication exception type")
     return FailureClassification(
         category=FailureCategory.UNKNOWN,
         retryable=False,
@@ -428,7 +438,7 @@ def _call_structured_getter(exc: BaseException, name: str) -> Any:
 
 
 def _pattern_matches(text: str, pattern: str) -> bool:
-    if re.fullmatch(r"[a-z0-9]+", pattern):
+    if re.fullmatch(r"[a-z0-9]+(?: [a-z0-9]+)*", pattern):
         return re.search(rf"(?<!\w){re.escape(pattern)}(?!\w)", text) is not None
     return pattern in text
 

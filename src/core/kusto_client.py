@@ -20,6 +20,14 @@ from src.core.models_v2 import KustoQuery
 log = logging.getLogger(__name__)
 
 
+class KustoTargetNotRun(QueryError):
+    """A target was already classified as unavailable for subsequent queries."""
+
+    def __init__(self, message: str, category: str) -> None:
+        super().__init__(message)
+        self.category = category
+
+
 @dataclass(frozen=True, slots=True)
 class KustoColumn:
     name: str
@@ -262,8 +270,8 @@ def build_live_kusto_query_probe(
     """Returns a probe function that pre-flights each distinct (cluster, db) target.
 
     The returned function returns a frozenset of (cluster, db) pairs whose pre-flight
-    failed.  Callers should skip queries that target a failing pair and record the
-    errors as integration failures.  An empty frozenset means all clusters passed.
+    failed. Callers can retry the real query on that target. An empty frozenset
+    means all clusters passed.
     """
     client = KustoClient()
 
@@ -280,7 +288,7 @@ def build_live_kusto_query_probe(
             except (AuthError, QueryError):
                 failed_targets.add(target)
                 if log_failures:
-                    log.warning("Kusto pre-flight failed; queries on this target will be skipped.")
+                    log.warning("Kusto pre-flight failed for %s/%s; real queries will be attempted.", *target)
         return frozenset(failed_targets)
 
     return probe

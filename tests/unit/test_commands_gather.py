@@ -13739,14 +13739,16 @@ def test_gather_program_appends_kusto_signals_and_auto_reviews_validated_queries
     reviews = read_review_log("acme", programs_root=programs_root)
     signals_by_query = {signal.metadata["query_id"]: signal for signal in signals if signal.metadata is not None}
 
-    assert artifacts.discovered_signals == 1
-    assert artifacts.new_signals == 1
+    assert artifacts.discovered_signals == 2
+    assert artifacts.new_signals == 2
     assert artifacts.pending_review == 0
-    assert artifacts.auto_reviews_written == 1
-    assert len(reviews) == 1
+    assert artifacts.auto_reviews_written == 2
+    assert len(reviews) == 2
     assert {review.signal_id for review in reviews} == {signal.id for signal in signals_by_query.values()}
-    assert set(signals_by_query) == {"velocity-p50"}
+    assert set(signals_by_query) == {"velocity-p50", "fleet-health"}
     assert signals_by_query["velocity-p50"].metadata["validated"] is True
+    assert signals_by_query["fleet-health"].metadata["validated"] is True
+    assert not artifacts.integration_errors
     assert typed_executor_requests
     assert all(typed_executor_requests)
 def test_gather_program_appends_program_activated_golden_query_even_when_program_ids_do_not_match(monkeypatch, tmp_path: Path) -> None:

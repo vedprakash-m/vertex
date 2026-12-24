@@ -8,8 +8,10 @@ from typing import Any, Callable
 from src.commands.gather_pipeline.ado_pipeline_stage import _parse_datetime, _parse_int
 from src.commands.gather_pipeline.ado_wiql_stage import TeamNameNormalizer, record_ado_wiql_query_state, resolve_wiql_query_text
 from src.core.ado_client import ADO_WIQL_DEFAULT_TOP, ADOClient
-from src.core.exceptions import QueryError
+from src.core.exceptions import CredentialExpired, QueryError
+from src.core.failure_taxonomy import classify_exception
 from src.core.integration_types import KustoResultSet
+from src.core.kusto_client import KustoTargetNotRun
 from src.core.kusto_result_contract import admit_kusto_execution
 from src.core.kusto_declared import check_local_limits, declared_metric_result_error
 from src.core.m365_payload_support import optional_string as _optional_string
@@ -67,6 +69,7 @@ def build_kusto_kpi_signals(
     for query in queries:
         started_at = perf_counter()
         result_schema = None
+        execution_returned = False
         try:
             if query.engine == "wiql":
                 if wiql_client is None:
@@ -107,6 +110,7 @@ def build_kusto_kpi_signals(
                 )
             else:
                 execution = executor(query)
+                execution_returned = True
                 if query.evidence_contract is not None:
                     check_local_limits(execution.rows if isinstance(execution, KustoResultSet) else execution, query.evidence_contract)
                 rows, admitted_schema = admit_kusto_execution(
@@ -117,10 +121,26 @@ def build_kusto_kpi_signals(
                 )
                 if isinstance(execution, KustoResultSet):
                     result_schema = admitted_schema
+        except CredentialExpired:
+            error = "Credential expired; renew the token and re-run gather. Run: vertex doctor --adapter-cert"
+            duration_ms = int(round((perf_counter() - started_at) * 1000))
+            if query.engine == "wiql":
+                record_ado_wiql_query_state(query_state_sink, query, work_item_count=0, as_of=as_of,
+                    duration_ms=duration_ms, error=error, previous_state=previous_states.get(query.id))
+            else:
+                record_kusto_query_state_fn(query_state_sink, query, rows=[], as_of=as_of, duration_ms=duration_ms,
+                    error=error, previous_state=previous_states.get(query.id))
+            if query_state_sink is not None and query.id in query_state_sink:
+                query_state_sink[query.id].update(failure_category="transient_auth", failure_exception="CredentialExpired")
+            continue
         except Exception as exc:
             duration_ms = int(round((perf_counter() - started_at) * 1000))
             log.warning("KPI query failed; skipping.")
-            error = str(exc) or "KPI query failed."
+            numeric_refusal = f"Kusto query {query.id} requires a finite numeric value in its declared result column for metric {query.metric_id}."
+            error = (str(exc) if isinstance(exc, KustoTargetNotRun) or str(exc) == numeric_refusal
+                     or (execution_returned and isinstance(exc, QueryError))
+                     else "KPI query failed.")
+            cause = exc.__cause__ or exc
             if query.engine == "wiql":
                 record_ado_wiql_query_state(
                     query_state_sink,
@@ -141,6 +161,10 @@ def build_kusto_kpi_signals(
                     error=error,
                     previous_state=previous_states.get(query.id),
                 )
+            if query_state_sink is not None and query.id in query_state_sink:
+                category = exc.category if isinstance(exc, KustoTargetNotRun) else classify_exception(exc).category.value
+                query_state_sink[query.id].update(failure_category=category,
+                                                   failure_exception=type(cause).__name__)
             continue
         duration_ms = int(round((perf_counter() - started_at) * 1000))
         if query.engine == "wiql":

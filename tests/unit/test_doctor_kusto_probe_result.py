@@ -174,7 +174,8 @@ def test_injected_probe_failure_remains_explicit(
 
     check = _access(tmp_path, (_query("one", _GOOD, "HealthyDb"),), probe=fail)
     assert check.status == "fail"
-    assert check.detail == "Kusto access probe failed. Check access and retry."
+    suffix = "; matched pattern: 'authentication'" if error_type is AuthError else ""
+    assert check.detail == f"Kusto access probe failed{suffix}. Check access and retry."
 
 
 def test_injected_probe_success_and_unexpected_failure_are_unchanged(tmp_path: Path) -> None:

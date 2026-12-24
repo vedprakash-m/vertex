@@ -311,7 +311,7 @@ def test_build_kusto_kpi_signals_records_kusto_errors_via_callback() -> None:
         {
             "query_id": "latency-p50",
             "rows": [],
-            "error": "boom",
+            "error": "KPI query failed.",
             "previous_state": {"value_last_4": [4.2]},
         }
     ]
@@ -358,11 +358,12 @@ def test_failed_kpi_warning_omits_query_and_exception(
     assert all(record.exc_info is None for record in caplog.records)
     assert [signal.id for signal in signals] == ["acme:successful-query"]
     if engine == "wiql":
-        assert sink[failed.id]["last_error"] == "synthetic private provider detail"
+        assert sink[failed.id]["last_error"] == "KPI query failed."
         assert sink[failed.id]["is_degraded"] is True
     else:
-        assert (failed.id, "synthetic private provider detail") in recorded
+        assert (failed.id, "KPI query failed.") in recorded
     assert ("successful-query", None) in recorded
+    assert "synthetic private provider detail" not in repr((sink, recorded))
 
 
 @pytest.mark.parametrize("engine", ("kusto", "wiql", "ado_pr"))
