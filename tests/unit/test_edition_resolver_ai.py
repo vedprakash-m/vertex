@@ -13,6 +13,7 @@ from src.core.edition_resolver import (
     load_program,
 )
 from src.core.exceptions import ConfigError
+from src.core.models import EditionType
 from src.core.models_v2 import GatherActivationConfig, Program
 from src.core.program_reality import _resolve_committed_gather_run_requirement
 
@@ -36,6 +37,14 @@ def test_parse_edition_config_defaults_audience_scope_ids_to_empty() -> None:
     )
 
     assert config.audience_scope_ids == ()
+
+
+def test_digest_edition_type_names_replacement_for_config_and_cli() -> None:
+    raw = {"id": "demo", "program_id": "demo", "name": "Demo", "type": "digest", "altitude": "detailed", "cadence": "weekly"}
+    with pytest.raises(ConfigError, match="Edition type 'digest' was removed; use 'condensed' instead"):
+        _parse_edition_config(raw, Path("editions/demo.yaml"))
+    with pytest.raises(ValueError, match="Edition type 'digest' was removed; use 'condensed' instead"):
+        EditionType.from_string("digest")
 
 
 def test_parse_ai_reads_requests_per_minute() -> None:

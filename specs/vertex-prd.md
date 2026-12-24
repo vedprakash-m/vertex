@@ -715,14 +715,13 @@ vertex/
 │   ├── base.deck.j2                # Markdown deck shell
 │   ├── base.reviewer.j2            # Reviewer dashboard HTML
 │   ├── base.teams.j2               # Teams message format
-│   ├── archetypes/                 # 7 archetype templates
+│   ├── archetypes/                 # 6 archetype templates
 │   │   ├── detailed.j2             # Weekly newsletter
 │   │   ├── continuity.j2           # Band scorecard layout
 │   │   ├── condensed.j2            # Daily digest
 │   │   ├── narrative.j2            # Narrative-driven
 │   │   ├── deck.j2                 # LT deck Markdown
-│   │   ├── lookback.j2             # Quarterly retrospective
-│   │   └── digest.j2               # Digest variant
+│   │   └── lookback.j2             # Quarterly retrospective
 │   └── partials/                   # 25 reusable partial templates
 │
 ├── tests/                          # Test suite (count derived by derive_spec_counts.py)

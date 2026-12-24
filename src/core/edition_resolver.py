@@ -10,6 +10,7 @@ from src.core.chart_policy import parse_chart_blocks_publish, parse_chart_cache_
 from src.core.exceptions import ConfigError, VertexMigrationError
 from src.core.kusto_result_limits import parse_kusto_result_limits
 from src.core.kusto_declared import parse_declaration
+from src.core.models import EditionType
 from src.core.models_v2 import ADOCoverageRequirement, ADOConfig, AIConfig, AuthorConfig, DependencyADOQuery, DistributionConfig, EditionConfig, EmailThreadSource, LegacyDependency
 from src.core.models_v2 import GatherActivationConfig, KustoConfig, KustoQuery, LeadershipReader, M365Config, Program, Scorecard, ScorecardDimension
 from src.core.models_v2 import TeamsChat, TeamsMeetingSeries, ToneCalibration, WorkstreamFilter, Workstream, WorkstreamSignalSources, WritingStyle
@@ -503,12 +504,18 @@ def filter_workstreams(
 
 
 def _parse_edition_config(raw_edition: dict[str, Any], path: Path) -> EditionConfig:
+    edition_type = _required_string(raw_edition.get("type"), path, "type")
+    if edition_type.strip().lower() == "digest":
+        try:
+            EditionType.from_string(edition_type)
+        except ValueError as error:
+            raise ConfigError(str(error)) from error
     return EditionConfig(
         schema_version=str(raw_edition.get("schema_version", "2.0")),
         id=_required_string(raw_edition.get("id"), path, "id"),
         program_id=_required_string(raw_edition.get("program_id"), path, "program_id"),
         name=_required_string(raw_edition.get("name"), path, "name"),
-        type=_required_string(raw_edition.get("type"), path, "type"),
+        type=edition_type,
         altitude=_required_string(raw_edition.get("altitude"), path, "altitude"),
         cadence=_required_string(raw_edition.get("cadence"), path, "cadence"),
         send_day=_optional_string(raw_edition.get("send_day")),

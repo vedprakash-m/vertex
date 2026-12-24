@@ -9079,7 +9079,20 @@ def test_run_doctor_ids_warns_on_raw_anchor_gap(repo_root: Path, tmp_path: Path)
         assert "raw anchor gap" in checks["Anchor acme.deployment_velocity"].detail
 
 
-def test_run_doctor_ids_accepts_filter_only_waiver_with_expiry(repo_root: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("clock", [None, date(2027, 1, 15)])
+def test_run_doctor_ids_accepts_filter_only_waiver_with_expiry(
+        repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: date | None,
+) -> None:
+        from src.commands.doctor_checks import id_checks
+
+        if clock is not None:
+                class FrozenDate(date):
+                        @classmethod
+                        def today(cls) -> date:
+                                return clock
+
+                monkeypatch.setattr(id_checks, "date", FrozenDate)
+        today = clock or date.today()
         reports_root = stage_v2_report_workspace(repo_root, tmp_path)
         editions_root = reports_root.parent / "editions"
         programs_root = reports_root.parent / "programs"
@@ -9089,7 +9102,7 @@ def test_run_doctor_ids_accepts_filter_only_waiver_with_expiry(repo_root: Path, 
         slice_contracts_doc["slices"][0]["source_contract"]["ado"]["saved_queries"] = []
         slice_contracts_doc["slices"][0]["source_contract"]["ado"]["explicit_work_item_ids"] = []
         slice_contracts_doc["slices"][0]["source_contract"]["ado"]["intentional_filter_only"] = True
-        slice_contracts_doc["slices"][0]["source_contract"]["ado"]["intentional_filter_only_expires_on"] = "2026-12-31"
+        slice_contracts_doc["slices"][0]["source_contract"]["ado"]["intentional_filter_only_expires_on"] = (today + timedelta(days=7)).isoformat()
         slice_contracts_path.write_text(
                 yaml.safe_dump(slice_contracts_doc, sort_keys=False, allow_unicode=False),
                 encoding="utf-8",

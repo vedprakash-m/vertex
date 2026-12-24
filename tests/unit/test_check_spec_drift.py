@@ -107,8 +107,6 @@ def _build_good_repo(root: Path) -> None:
         from __future__ import annotations
 
         def render(name: str) -> str:
-            if name.endswith("digest.j2"):
-                pass  # deprecated: digest.j2 will be removed after 2026-12-31.
             return name
         """,
     )
@@ -602,12 +600,55 @@ def test_check_retired_authority_paths_fails_in_changelog(tmp_path: Path) -> Non
     assert "specs/plan.md" in by_id["p12c-retired-authority-paths"].detail
 
 
-def test_check_digest_sunset_fails_after_sunset_when_shim_still_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("today", [datetime.date(2026, 12, 31), datetime.date(2027, 1, 1)])
+def test_check_digest_sunset_fails_after_sunset_when_shim_still_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, today: datetime.date) -> None:
     """Proves the date-gated sunset enforcement actually fires: if
     `digest.j2`'s deprecation shim is still present after the stated
     2026-12-31 sunset, the check must fail, not silently pass forever."""
     module = _load_module()
     _build_good_repo(tmp_path)
+    _write_file(
+        tmp_path, "src/core/html_renderer.py",
+        'def _warn_if_deprecated_template(name):\n    if name.endswith("digest.j2"):\n        pass\n',
+    )
+
+    class _FrozenDate(datetime.date):
+        @classmethod
+        def today(cls):
+            return today
+
+    monkeypatch.setattr(datetime, "date", _FrozenDate)
+
+    results = module.run_checks(repo_root=tmp_path)
+    by_id = {result.check_id: result for result in results}
+    if today == datetime.date(2026, 12, 31):
+        assert by_id["p13-digest-sunset"].status == "pass"
+    else:
+        assert by_id["p13-digest-sunset"].status == "fail"
+        assert "still present after sunset" in by_id["p13-digest-sunset"].detail
+
+
+@pytest.mark.parametrize("today", [datetime.date(2026, 12, 24), datetime.date(2027, 1, 15)])
+def test_check_digest_sunset_reports_shim_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, today: datetime.date) -> None:
+    module = _load_module()
+    _build_good_repo(tmp_path)
+
+    class _FrozenDate(datetime.date):
+        @classmethod
+        def today(cls):
+            return today
+
+    monkeypatch.setattr(datetime, "date", _FrozenDate)
+
+    result = module._check_digest_sunset(tmp_path)
+    assert result.status == "pass"
+    assert "shim removed" in result.detail
+
+
+def test_check_digest_sunset_rejects_retained_template_after_sunset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_module()
+    _build_good_repo(tmp_path)
+    _write_file(tmp_path, "templates/archetypes/digest.j2", "legacy alias")
 
     class _FrozenDate(datetime.date):
         @classmethod
@@ -616,8 +657,27 @@ def test_check_digest_sunset_fails_after_sunset_when_shim_still_present(tmp_path
 
     monkeypatch.setattr(datetime, "date", _FrozenDate)
 
-    results = module.run_checks(repo_root=tmp_path)
-    by_id = {result.check_id: result for result in results}
-    assert by_id["p13-digest-sunset"].status == "fail"
-    assert "still present after sunset" in by_id["p13-digest-sunset"].detail
+    result = module._check_digest_sunset(tmp_path)
+    assert result.status == "fail"
+    assert "template still present after sunset" in result.detail
+
+
+def test_check_digest_sunset_allows_explicit_refusal_before_and_after_sunset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_module()
+    _build_good_repo(tmp_path)
+    _write_file(
+        tmp_path, "src/core/html_renderer.py",
+        'if name == "digest.j2":\n    raise RenderError("removed; use condensed.j2 instead")\n',
+    )
+
+    class _FrozenDate(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls(2027, 1, 15)
+
+    monkeypatch.setattr(datetime, "date", _FrozenDate)
+
+    result = module._check_digest_sunset(tmp_path)
+    assert result.status == "pass"
+    assert "shim removed" in result.detail
 
