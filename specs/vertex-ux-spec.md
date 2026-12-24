@@ -1131,6 +1131,23 @@ Show `Fix it`, `Publish and show it openly`, and `Not now` for a past-due blocke
 
 `vertex context refresh` reports `complete`, `incomplete`, `disabled` or `unavailable`; work orders quote request text as data. Gather emits at most one stderr line for open exchange requests or an unfinished refresh, without changing stdout or exit status. The default human doctor output can add an advisory outside its checks for open requests, old requests or an unreadable inbox; structured output and health counters stay unchanged.
 
+The first output line is `<outcome>: <message>`:
+
+- `complete: Refresh complete.` (or `Nothing open.`, or `Draft checks passed.` from `check`).
+- `incomplete: <message>` (some `finish` failures use `Refresh incomplete: <reason>`; open items or draft findings follow when available).
+- `disabled: Exchange disabled.`
+- `unavailable: The questions folder cannot be read.`
+
+Output wording shipped on 2026-12-23:
+
+- Report HTML and Teams show one plain sentence when completeness evidence identifies a source that warrants a reader notice. Optional, waived and manual sources are silent, and WorkIQ is called "email and meetings".
+- Search cut-offs show query IDs and what did not finish, never raw search text or continuation tokens. Partial evidence stays visible.
+- A declared Kusto query over its local limit is shown as degraded with a warning; missing or duplicate identities warn.
+- Knowledge triage lists competing candidate IDs and their sources; JSON output also includes validity dates. Expired claims stay visible as expired; unknown owner or sensitivity stays unknown.
+- `vertex feedback review` is read-only and marks supplied evidence as not independently verified.
+- A result reported absent after dispatch is shown as uncertain. ADO rollback reports offline compensation only for eligible retained effects when the intent is recorded or already retained. It performs no inverse provider write.
+- Rolling measurement prints `not_enough_data` below four verified cycles.
+
 Feedback governance is an operator-only CLI/internal lifecycle surface. Confirm reports a hash-only typed-feedback path when a generated/final difference was captured. It never displays the retained prose because none is stored. Policy promotion with no active governed version fails visibly; expiry disables the active feedback-derived rule without silently falling back to an ungoverned legacy rule.
 
 `vertex health explain --program <id>` shows today's saved rating beside a separate proposed rating, with plain reasons and warnings. It never prints private override or note text. `--surfaces` explicitly labels cockpit, brief, escalate and review as expected from the shared saved rating, not directly read; status absence is a note, not a disagreement. The comparison is partial and never changes existing surfaces. `vertex actuate reconcile-outbound --evidence <file>` reads supplied evidence only, never invokes a provider, and uses one fixed refusal for malformed input; no outbound operation is enabled.

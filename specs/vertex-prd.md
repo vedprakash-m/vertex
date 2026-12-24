@@ -1718,6 +1718,31 @@ The SharePoint editorial-newsletter capability is a separate, opt-in output fami
 **Magazine gates MG-1 through MG-6:** MG-1 validates schema and references; MG-2 validates the current `yes` reply and matching Owner approval for section and `about:<group>` placements; MG-3 rejects placeholders and missing referenced facts; MG-4 validates unreferenced digits and evidence labels in authored spans; MG-5 blocks restricted items; MG-6 validates layout, section cardinality, About placement consistency, required fields, primitive compatibility and style literals. These gates are additive to the program's existing QG-4 ban-list and cannot be disabled by edition configuration. Exact evaluators and payloads are in Tech Spec §14.1a.
 
 
+### 9.32 Program Context refresh exchange (`vertex context refresh`)
+
+A requester leaves questions as files in a local synced folder, and a Program Context refresh answers them. The exchange is off until the owner turns it on in private settings.
+
+- A refresh is complete only when every valid open request in its run has a verified complete answer. Requests that arrive later are named for the next run.
+- Request text is untrusted data. It never chooses a path, command or request type, and grants no authority.
+- Agents write and independently review the drafts; Vertex checks and publishes them.
+- Non-goals: sending messages, changing ADO, performing actions a request asks for, AI calls inside Vertex, a scheduler or watcher, proving cloud delivery, and judging whether an answer is true.
+
+### 9.33 Behaviour shipped on 2026-12-23
+
+Merged and tested behaviour. Live qualification is separate.
+
+- **Completeness:** an unknown source population is never zero and never produces a percentage or fetched-item ratio. Missing completeness records produce no report notice, but diagnostic output can show that completeness was not recorded. Diagnostics distinguish permission, target, checkpoint and quarantine; the report notice summarizes affected sources and omits checkpoint-only warnings for proven reads.
+- **Search budget:** gather, REV and per-thread retrieval share one call and time budget when they run together. Unfinished queries keep partial evidence and do not count as empty results.
+- **M365 path:** typed REV needs connector and WorkIQ access. Only the deprecated natural-language REV route may use its explicit CLI fallback. File hydration stays on fixtures; live reading is refused.
+- **ADO:** items, revisions, comments, relations and attachment metadata have separate watermarks. Attachment content is not read.
+- **Kusto:** a query can opt in to declared evidence. Local row and byte limits then apply. Missing or invalid declared source timestamps leave freshness unknown and preserve the previous watermark. Declared entity identities warn when missing or duplicated. Delta calculation requires a declared window and a matching metric and unit, but does not verify that the two values cover the same window. Undeclared queries keep their earlier behaviour.
+- **Sources and health:** `vertex sources explain` reads saved runs only. `vertex health explain` never changes a published rating. Observed capture across all sources and use by every surface remain open.
+- **Risk and feedback:** risk merge is a proposal and carries no merge authority. Feedback review is read-only, and evidence supplied by a caller cannot activate a policy.
+- **Outbox:** a result reported absent after dispatch stays uncertain and is not a new attempt. Unknown idempotency, consistency, retry safety or rate limits never permit an automatic retry. Teams and email markers bind content, target and audience. Outbound reconciliation needs at least one intended recipient and refuses malformed evidence.
+- **Compensation:** an ADO rollback may record an offline intent only when proposal, target, effect and workspace match. Inverse provider writes stay disabled.
+- **Measurement:** the rolling window uses the latest eight distinct verified confirmations and reports `not_enough_data` below four. Its thresholds are proposals, not gates.
+- **Requirement mapping:** an orphan work item gives an advisory warning without changing the lint result. A missing requirement traceability row or a requirement mapping without a work-item reference fails lint.
+
 ## §10 CLI Reference
 
 ### 10.1 Entry Point
