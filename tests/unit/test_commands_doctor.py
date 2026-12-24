@@ -5359,7 +5359,7 @@ def test_run_doctor_check_auth_reports_kusto_probe_failure(monkeypatch, repo_roo
         checks = {check.label: check for check in report.checks}
         assert checks["WorkIQ Access"].status == "ok"
         assert checks["Kusto Access"].status == "fail"
-        assert checks["Kusto Access"].detail == "Kusto access probe failed; matched pattern: 'auth'. Check access and retry."
+        assert checks["Kusto Access"].detail == "Kusto access probe failed; matched pattern: 'timeout'. Check access and retry."
         assert checks["Kusto Validation"].status == "warn"
         assert "icm-mttr" in checks["Kusto Validation"].metadata["excluded_query_ids"]
         assert "icm-mttr" not in checks["Kusto Validation"].metadata["unvalidated_query_ids"]

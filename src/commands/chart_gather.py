@@ -79,6 +79,7 @@ def gather_chart_data(
     executor: KustoQueryExecutor,
     current_time: datetime | None = None,
     integration_error_sink: list[IntegrationError] | None = None,
+    target_skip_reasons: dict[tuple[str, str], str] | None = None,
 ) -> tuple[tuple[ChartGatherResult, ...], tuple[IntegrationError, ...]]:
     """
     Execute chart-configured KPI queries and populate the chart cache.
@@ -118,6 +119,8 @@ def gather_chart_data(
         pass
 
     for query in queries:
+        target = (query.cluster.strip().rstrip("/").lower(), query.database.strip().lower())
+        reason = (target_skip_reasons or {}).get(target)
         result = _gather_single_chart(
             query,
             program_id,
@@ -125,6 +128,7 @@ def gather_chart_data(
             now,
             cache_loader,
             programs_root,
+            target_skip_reason=reason,
         )
         results.append(result)
         if result.error:
@@ -133,10 +137,11 @@ def gather_chart_data(
                 stage="gather",
                 message=result.error,
                 retryable=True,
-                operator_action=(
-                    f"Check Kusto access for {result.cluster}/{result.database} "
-                    "or run 'vertex admin auth setup'"
-                ),
+                operator_action=("Run 'vertex admin auth setup' and verify Kusto cluster access."
+                                 if reason == "transient_auth" else "Review the failed Kusto target before retrying."
+                                 if reason is not None else
+                                 f"Check Kusto access for {result.cluster}/{result.database} "
+                                 "or run 'vertex admin auth setup'"),
             )
             errors.append(err)
             if integration_error_sink is not None:
@@ -194,6 +199,7 @@ def _gather_single_chart(
     now: datetime,
     cache_loader: ChartCacheLoader | None,
     programs_root: Path,
+    target_skip_reason: str | None = None,
 ) -> ChartGatherResult:
     """Execute one chart query and write to cache."""
 
@@ -240,9 +246,14 @@ def _gather_single_chart(
                 database=query.database,
                 rows_written=None,
                 cache_hit=True,
-                error=None,
+                error=(f"Kusto query not run: target failure ({target_skip_reason}); cached chart retained."
+                       if target_skip_reason is not None else None),
             )
         logger.warning("gather_chart_data: cached chart rows require privacy refresh for %s/%s", program_id, query.id)
+
+    if target_skip_reason is not None:
+        return ChartGatherResult(query.id, query.cluster, query.database, None, False,
+                                 f"Kusto query not run: target failure ({target_skip_reason}).")
 
     # Execute live query
     rows: list[dict[str, Any]]

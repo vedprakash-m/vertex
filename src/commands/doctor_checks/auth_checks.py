@@ -266,7 +266,7 @@ def kusto_auth_check(
                     metadata=metadata,
                 )
     except (AuthError, QueryError) as error:
-        detail = f"Kusto access probe failed{safe_failure_suffix(str(error))}. Check access and retry."
+        detail = f"Kusto access probe failed{safe_failure_suffix(error)}. Check access and retry."
         return DoctorCheck("Kusto Access", "fail", detail, metadata=metadata)
 
     return DoctorCheck(

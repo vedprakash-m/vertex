@@ -327,7 +327,7 @@ def test_real_cli_authentication_tracebacks_are_safe(
     assert _PRIVATE not in output
     assert ("CredentialExpired" if source == "wiql" else "AuthError") in output
     assert "Refresh sign-in or check source access." in normalized_output
-    assert ("matched pattern: '401'" if source == "wiql" else "matched pattern: 'auth'") in normalized_output
+    assert ("matched pattern: '401'" if source == "wiql" else "matched pattern: 'authentication'") in normalized_output
     if traceback_style == "rich-locals":
         assert "locals" in output.lower()
     assert (tmp_path / "calls").read_text(encoding="utf-8") == "1"

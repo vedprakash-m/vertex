@@ -236,7 +236,7 @@ def test_actual_gather_kpi_signal_unit_zero_empty_and_failure_controls(
         assert signals[0].metadata["unit"] == unit
         assert signals[0].metadata["result_value"] == expected_value
         assert state["rate"]["last_cycle_succeeded"] is True
-    assert state["rate"].get("last_error") == error
+    assert state["rate"].get("last_error") == ("KPI query failed." if error else None)
 
 
 @pytest.mark.parametrize("legacy", [False, True])

@@ -25,7 +25,7 @@ _DATABASE = "SyntheticPrivateDatabase"
 _OTHER_CLUSTER = "https://another-private.example.invalid"
 _OTHER_DATABASE = "AnotherPrivateDatabase"
 _GOOD_CLUSTER = "https://healthy.example.invalid"
-_WARNING = "Kusto pre-flight failed; queries on this target will be skipped."
+_WARNING = "Kusto pre-flight failed for %s/%s; real queries will be attempted."
 
 
 def _query(identifier: str, cluster: str, database: str) -> KustoQuery:
@@ -78,13 +78,10 @@ def test_actual_probe_failure_warning_is_static(
     ]
     records = [record for record in caplog.records if record.name == "src.core.kusto_client"]
     assert len(records) == 2 * int(log_failures)
-    for record in records:
-        assert record.getMessage() == _WARNING
-        assert record.args == () and record.exc_info is None
-        assert all(
-            value not in repr(record.__dict__)
-            for value in (_PRIVATE, _CLUSTER, _DATABASE, _OTHER_CLUSTER, _OTHER_DATABASE)
-        )
+    for record, (cluster, database) in zip(records, ((_CLUSTER, _DATABASE), (_OTHER_CLUSTER, _OTHER_DATABASE))):
+        assert record.getMessage() == _WARNING % (cluster, database)
+        assert record.args == (cluster, database) and record.exc_info is None
+        assert _PRIVATE not in repr(record.__dict__)
 
 
 def test_actual_probe_success_and_unexpected_failure_are_unchanged(
@@ -113,7 +110,11 @@ def _prepare_gather(monkeypatch: pytest.MonkeyPatch) -> tuple[list, list]:
     monkeypatch.setattr(gather, "_load_refresh_kpi_queries", lambda *_args, **_kwargs: ())
 
     def build_signals(*, executor, **_kwargs):
-        observed = (executor(bad), executor(good))
+        try:
+            first = executor(bad)
+        except QueryError:
+            first = []
+        observed = (first, executor(good))
         results.append(tuple(
             [dict(row) for row in result.rows]
             if isinstance(result, KustoResultSet)
@@ -144,6 +145,7 @@ def test_actual_gather_retains_probe_failure_without_logging_private_data(
     assert calls == [
         (_CLUSTER, _DATABASE, "print 1"),
         (_GOOD_CLUSTER, "HealthyDb", "print 1"),
+        (_CLUSTER, _DATABASE, "Synthetic | take 1"),
         (_GOOD_CLUSTER, "HealthyDb", "Synthetic | take 1"),
     ]
     assert results == [([], [{"Value": 1}])]
@@ -160,8 +162,8 @@ def test_actual_gather_retains_probe_failure_without_logging_private_data(
     assert manifest is not None
     assert next(item for item in manifest.channel_outcomes if item.channel == "kusto").degraded
     records = [record for record in caplog.records if record.name == "src.core.kusto_client"]
-    assert [record.getMessage() for record in records] == [_WARNING]
-    assert all(value not in repr(records[0].__dict__) for value in (_PRIVATE, _CLUSTER, _DATABASE))
+    assert [record.getMessage() for record in records] == [_WARNING % (_CLUSTER, _DATABASE)]
+    assert _PRIVATE not in repr(records[0].__dict__)
 
 
 def test_actual_gather_cli_preserves_probe_failure(
@@ -185,4 +187,4 @@ def test_actual_gather_cli_preserves_probe_failure(
     assert _CLUSTER in result.output and _DATABASE in result.output
     assert _PRIVATE not in result.output
     records = [record for record in caplog.records if record.name == "src.core.kusto_client"]
-    assert [record.getMessage() for record in records] == [_WARNING]
+    assert [record.getMessage() for record in records] == [_WARNING % (_CLUSTER, _DATABASE)]

@@ -254,7 +254,8 @@ from src.core.incident_journal_store import append_incident_entry
 from src.core.journal import archive_weekly_journal_files, archive_weekly_journal_files_by_retention, get_week_key
 from src.core.journal_retention import load_signal_retention_policy
 from src.core.knowledge_store import load_program_knowledge
-from src.core.kusto_client import build_live_kusto_query_executor, build_live_kusto_query_probe
+from src.core.kusto_client import KustoTargetNotRun, build_live_kusto_query_executor, build_live_kusto_query_probe
+from src.core.kusto_declared import check_local_limits, declared_metric_result_error
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_ref_utils import extract_kusto_entity_refs as _extract_kusto_entity_refs
 from src.core.keyword_topic_router import KeywordM365TopicRouter
@@ -298,7 +299,7 @@ from src.core.integration_types import (
     RunContext,
 )
 from src.core.kusto_signal_extractor import format_kusto_result_text
-from src.core.kusto_result_contract import build_kusto_result_schema
+from src.core.kusto_result_contract import admit_kusto_execution, build_kusto_result_schema
 from src.core.kusto_hydration import compute_kusto_slo_breach
 from src.core.metric_binding_validator import coerce_metric_value
 from src.core.models import Comment, Confidence, Revision, RiskLevel, SnapshotItem, WorkItem
@@ -581,7 +582,7 @@ def gather_command(
         typer.echo(f"[{event.step_index}/{event.step_count}] {event.step_name} {event.elapsed_seconds:.2f}s | {event.detail}")
         if trace_logger is not None:
             trace_logger.info(
-                "gather stage completed",
+                "gather stage degraded" if event.detail.startswith("degraded") else "gather stage completed",
                 extra={
                     "stage": event.step_name,
                     "step_index": event.step_index,
@@ -1130,6 +1131,7 @@ def _gather_program_impl(
     workiq_signals: tuple[Signal, ...] = ()
     kusto_signals: tuple[Signal, ...] = ()
     kusto_kpi_signals: tuple[Signal, ...] = ()
+    dead_kusto_targets: dict[tuple[str, str], str] = {}
     icm_signals: tuple[Signal, ...] = ()
     previous_gather_state = load_gather_state(program_id, programs_root=resolved_programs_root)
     previous_query_states = previous_gather_state.query_states if previous_gather_state is not None else {}
@@ -1604,6 +1606,9 @@ def _gather_program_impl(
         mark_step("kusto")
         kusto_started_at = perf_counter()
         kusto_error_start = len(integration_error_details)
+        failed_kusto_query_ids: set[str] = set()
+        failed_kusto_targets: set[str] = set()
+        skipped_kusto_queries: dict[str, str] = {}
         try:
             query_executor_for_signals = (
                 kusto_query_executor or build_live_kusto_query_executor(typed=True)
@@ -1631,6 +1636,7 @@ def _gather_program_impl(
                     accept_shrinkage=accept_shrinkage,
                 )
             else:
+                failed_targets: frozenset[tuple[str, str]] = frozenset()
                 if kusto_query_executor is None:
                     live_kusto_queries = tuple(
                         dict.fromkeys(
@@ -1657,28 +1663,10 @@ def _gather_program_impl(
                     )
                     if live_kusto_queries:
                         failed_targets = build_live_kusto_query_probe()(live_kusto_queries)
-                        if failed_targets:
-                            for cluster, db in sorted(failed_targets):
-                                integration_error_details.append(
-                                    _build_integration_error(
-                                        source="kusto",
-                                        stage="probe",
-                                        error=(
-                                            f"Kusto pre-flight failed for {cluster}/{db}. "
-                                            "Run 'vertex admin auth setup' and verify cluster access or JIT."
-                                        ),
-                                    )
-                                )
-                            # Remove queries on inaccessible clusters so the rest can proceed.
-                            live_kusto_queries = tuple(
-                                q for q in live_kusto_queries
-                                if (q.cluster.strip(), q.database.strip()) not in failed_targets
-                            )
-                            # Wrap executor to silently skip queries on failed clusters.
-                            query_executor_for_signals = _make_cluster_filtered_executor(
-                                query_executor_for_signals,
-                                failed_targets,
-                            )
+                query_executor_for_signals = _make_cluster_filtered_executor(
+                    query_executor_for_signals, failed_targets, failed_kusto_query_ids, integration_error_details,
+                    dead_kusto_targets, failed_kusto_targets, skipped_kusto_queries,
+                )
                 kusto_signals = _build_kusto_signals(
                     program=program,
                     program_id=program_id,
@@ -1702,10 +1690,17 @@ def _gather_program_impl(
                 query_state_sink=query_states,
                 previous_query_states=previous_query_states,
             )
+            for query_id, reason in skipped_kusto_queries.items():
+                if query_id in query_states:
+                    query_states[query_id]["last_error"] = reason
+            if failed_kusto_query_ids and not kusto_signals and not kusto_kpi_signals:
+                detail = next((item.message for item in integration_error_details[kusto_error_start:] if item.source == "kusto"), "Kusto gather failed")
+                kusto_signals = (classify_signal(_build_integration_error_signal(program_id=program_id, source="kusto",
+                    error=detail, as_of=current_time)),)
             current_kusto_errors = [
                 str(state["last_error"])
-                for state in query_states.values()
-                if state.get("last_attempted_at") == current_time
+                for query_id, state in query_states.items()
+                if query_id not in failed_kusto_query_ids and state.get("last_attempted_at") == current_time
                 and state.get("last_error")
             ]
             if current_kusto_errors:
@@ -1717,8 +1712,9 @@ def _gather_program_impl(
                     "Renew the token and re-run gather. Run: vertex doctor --adapter-cert",
                     err=True,
                 )
-            message = f"Kusto gather failed{safe_failure_suffix(exc)}"
             classification = classify_exception(exc)
+            suffix = safe_failure_suffix(exc)
+            message = f"Kusto gather failed{suffix}"
             integration_error_details.append(
                 _build_integration_error(
                     source="kusto",
@@ -1726,6 +1722,9 @@ def _gather_program_impl(
                     error=message,
                     retryable=classification.retryable,
                     failure_category=classification.category,
+                    operator_action=("Renew the token and re-run gather. Run: vertex doctor --adapter-cert"
+                                     if "Credential expired" in str(exc) else
+                                     classification.next_command if classification.category is not FailureCategory.TRANSIENT_AUTH else None),
                 )
             )
             kusto_signals = (
@@ -1750,7 +1749,10 @@ def _gather_program_impl(
             kusto_started_at,
             error_start_index=kusto_error_start,
         )
-        _complete_progress_step("kusto", kusto_started_at, f"signals={len(kusto_signals) + len(kusto_kpi_signals)}")
+        detail = f"signals={len(kusto_signals) + len(kusto_kpi_signals)}"
+        if failed_kusto_targets:
+            detail = f"degraded; failed_targets={','.join(sorted(failed_kusto_targets))}; {detail}"
+        _complete_progress_step("kusto", kusto_started_at, detail)
 
     # Phase 2: Chart gather — independent of kusto signal gathering
     chart_gather_results: tuple[Any, ...] = ()
@@ -1766,9 +1768,10 @@ def _gather_program_impl(
                 programs_root=resolved_programs_root,
                 program=program,
                 workstreams=workstreams,
-                executor=kusto_query_executor,  # may be None if --kusto was not set
+                executor=query_executor_for_signals if include_kusto else kusto_query_executor,
                 current_time=current_time,
                 integration_error_sink=integration_error_details,  # type: ignore[arg-type]
+                target_skip_reasons=dead_kusto_targets,
             )
             chart_gather_results = chart_results
             # chart_errors already appended to integration_error_sink inside gather_chart_data
@@ -3252,25 +3255,70 @@ def _execute_ado_pr_kpi_query(
 def _make_cluster_filtered_executor(
     executor: KustoQueryExecutor,
     failed_targets: frozenset[tuple[str, str]],
+    failed_query_ids: set[str] | None = None,
+    errors: list[IntegrationError] | None = None,
+    dead_targets: dict[tuple[str, str], str] | None = None,
+    failed_target_labels: set[str] | None = None,
+    skipped_queries: dict[str, str] | None = None,
 ) -> KustoQueryExecutor:
-    """Wrap an executor to return empty rows for queries on pre-flight-failed clusters."""
-    normalized_failed_targets = frozenset(
-        (cluster.strip().rstrip("/").lower(), database.strip().lower())
-        for cluster, database in failed_targets
-    )
-    normalized_failed_clusters = frozenset(
-        cluster for cluster, _database in normalized_failed_targets
-    )
+    """Run each target identically; only target-wide failures suppress later work."""
+    targets = {(cluster.strip().rstrip("/").lower(), database.strip().lower()) for cluster, database in failed_targets}
+    reported: set[tuple[tuple[str, str], FailureCategory]] = set()
+    failed_query_ids = failed_query_ids if failed_query_ids is not None else set()
+    dead_targets = dead_targets if dead_targets is not None else {}
+    failed_target_labels = failed_target_labels if failed_target_labels is not None else set()
 
     def filtered(
         query: KustoQuery,
     ) -> list[dict[str, Any]] | tuple[dict[str, Any], ...] | KustoResultSet:
-        if (
-            query.cluster.strip().rstrip("/").lower(),
-            query.database.strip().lower(),
-        ) in normalized_failed_targets or query.cluster.strip().rstrip("/").lower() in normalized_failed_clusters:
-            return []
-        return executor(query)
+        target = (query.cluster.strip().rstrip("/").lower(), query.database.strip().lower())
+        if target in dead_targets:
+            failed_query_ids.add(query.id)
+            reason = f"Kusto query not run: target failure ({dead_targets[target]})."
+            if skipped_queries is not None:
+                skipped_queries[query.id] = reason
+            raise KustoTargetNotRun(reason, dead_targets[target])
+        try:
+            execution = executor(query)
+            if query.evidence_contract is not None:
+                check_local_limits(execution.rows if isinstance(execution, KustoResultSet) else execution, query.evidence_contract)
+            rows, _ = admit_kusto_execution(execution, query_id=query.id, expected_cardinality=query.expected_cardinality,
+                                            result_limits=query.result_limits)
+            metric_error = declared_metric_result_error(query, rows)
+            if metric_error is not None:
+                raise QueryError(metric_error)
+            return execution
+        except (AuthError, QueryError, TimeoutError, ConnectionError) as exc:
+            failed_query_ids.add(query.id)
+            failed_target_labels.add(f"{query.cluster.strip()}/{query.database.strip()}")
+            classification = classify_exception(exc)
+            if classification.category in {FailureCategory.TRANSIENT_AUTH, FailureCategory.PERMISSION, FailureCategory.NETWORK}:
+                dead_targets[target] = classification.category.value
+            if errors is not None and (target, classification.category) not in reported:
+                reported.add((target, classification.category))
+                log.warning(f"Kusto gather failed{safe_failure_suffix(exc)}")
+                cause = exc.__cause__ or exc.__context__
+                name = type(exc).__name__ + (f"; cause={type(cause).__name__}" if cause is not None else "")
+                action = (classification.next_command if classification.category is not FailureCategory.TRANSIENT_AUTH else None)
+                if isinstance(exc, CredentialExpired):
+                    action = "Renew the token and re-run gather. Run: vertex doctor --adapter-cert"
+                numeric = "requires a finite numeric value in its declared result column" in str(exc)
+                message = (f"Kusto pre-flight failed for {query.cluster.strip()}/{query.database.strip()}; real query failed; "
+                           f"category={classification.category.value}; exception={name}" if target in targets
+                           else str(exc) if numeric else f"Kusto gather failed{safe_failure_suffix(exc)}")
+                errors.append(_build_integration_error(
+                    source="kusto", stage="probe" if target in targets else "gather", error=message,
+                    retryable=classification.retryable, failure_category=classification.category,
+                    operator_action=action,
+                ))
+            if isinstance(exc, CredentialExpired):
+                typer.echo("[ACTION REQUIRED] A credential for Kusto gathering expired. Renew the token and re-run gather. Run: vertex doctor --adapter-cert", err=True)
+                if skipped_queries is not None:
+                    skipped_queries[query.id] = "Credential expired; renew the token and re-run gather. Run: vertex doctor --adapter-cert"
+                raise QueryError("Credential expired; renew the token and re-run gather. Run: vertex doctor --adapter-cert") from exc
+            if "requires a finite numeric value in its declared result column" in str(exc):
+                raise QueryError(str(exc)) from exc
+            raise QueryError(f"Kusto query failed{safe_failure_suffix(exc)}.") from exc
     return filtered
 
 
