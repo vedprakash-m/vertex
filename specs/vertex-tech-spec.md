@@ -2248,14 +2248,13 @@ Jinja2 `FileSystemLoader` search path (in order):
 Standalone root templates additionally include `escalation.j2`,
 `meeting_close.teams.j2`, and `_kusto_tile.j2`.
 
-**Archetype templates (7):**
+**Archetype templates (6):**
 - `archetypes/detailed.j2` — full weekly newsletter
 - `archetypes/continuity.j2` — band scorecard + chapter layout
 - `archetypes/condensed.j2` — daily digest
 - `archetypes/narrative.j2` — narrative-driven
 - `archetypes/deck.j2` — LT deck Markdown
 - `archetypes/lookback.j2` — quarterly retrospective
-- `archetypes/digest.j2` — digest variant
 
 **Partial templates (38):** the `templates/partials/*.j2` inventory is generated
 by `scripts/derive_spec_counts.py`-style filesystem inventory rather than a
@@ -2277,7 +2276,7 @@ DETAILED/FOCUSED (default)  → archetypes/detailed.j2
 
 For `DECK` edition type, `DeckRenderer` is used instead of `HTMLRenderer`.
 
-**Note:** `FOCUSED` routes to the same templates as `DETAILED` — the difference is in the ordering and visibility rules, not the archetype. Explicit section filters still win, but when no explicit filter is present the focused path may keep authored sections visible if registry preview relevance plus authored narrative show that the section still carries live reporting context. `digest.j2` is a legacy alias for `condensed.j2` and is targeted for removal after 2026-12-31 once legacy references are cleaned up.
+**Note:** `FOCUSED` routes to the same templates as `DETAILED` — the difference is in the ordering and visibility rules, not the archetype. Explicit section filters still win, but when no explicit filter is present the focused path may keep authored sections visible if registry preview relevance plus authored narrative show that the section still carries live reporting context. The legacy `digest.j2` alias and edition type `digest` were removed at the 2026-12-31 sunset; use `condensed.j2` and edition type `condensed` instead.
 
 ### 8.3 RenderContext (`src/core/html_renderer.py`)
 

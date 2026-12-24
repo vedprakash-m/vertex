@@ -86,6 +86,12 @@ class EditionType(EnumParserMixin, str, Enum):
     DECK = "deck"
     LOOKBACK = "lookback"
 
+    @classmethod
+    def from_string(cls, value: str | None) -> Self:
+        if value is not None and value.strip().lower() == "digest":
+            raise ValueError("Edition type 'digest' was removed; use 'condensed' instead.")
+        return super().from_string(value)
+
 
 @dataclass(frozen=True, slots=True)
 class Revision:

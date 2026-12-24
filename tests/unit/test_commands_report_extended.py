@@ -72,6 +72,13 @@ runner = CliRunner()
 EDITION_NAME = "acme_weekly"
 
 
+def test_report_cli_rejects_digest_edition_type_with_replacement() -> None:
+    result = runner.invoke(app, ["report", "--edition", EDITION_NAME, "--edition-type", "digest"])
+
+    assert result.exit_code == 2
+    assert "Edition type 'digest' was removed; use 'condensed' instead." in result.output
+
+
 from tests.unit.test_commands_report import (
     _append_approved_v2_signal,
     _enable_v2_program_ai,

@@ -552,27 +552,35 @@ def _check_backlog_table_heading_parity(repo_root: Path) -> CheckResult:
 
 
 def _check_digest_sunset(repo_root: Path) -> CheckResult:
-    """fix-data-flow.md Track G / PR-2 item 6: the `digest.j2` deprecation shim
-    in html_renderer.py has a stated sunset of 2026-12-31. After that date the
-    branch must be removed; until then this check passes with an informational
-    note. Converts a prose promise into an enforced deadline.
-    """
+    """fix-data-flow.md Track G / PR-2 item 6: enforce the 2026-12-31 sunset."""
     import datetime
     sunset = datetime.date(2026, 12, 31)
     today = datetime.date.today()
     renderer = _read_text(repo_root, "src/core/html_renderer.py")
-    has_shim = "digest.j2" in renderer and "deprecated" in renderer.lower()
+    has_shim = "digest.j2" in renderer and (
+        "deprecated" in renderer.lower() or "deprecation" in renderer.lower()
+    )
+    has_template = (repo_root / "templates" / "archetypes" / "digest.j2").exists()
     if today <= sunset:
+        if not has_shim and not has_template:
+            return CheckResult(
+                "p13-digest-sunset", "digest.j2 sunset enforcement", "pass",
+                f"digest.j2 shim removed before sunset {sunset.isoformat()}.",
+            )
         note = (
-            f"digest.j2 deprecation shim present; sunset {sunset.isoformat()} "
+            f"digest.j2 shim or template present; sunset {sunset.isoformat()} "
             f"({(sunset - today).days} days remaining)."
         )
         return CheckResult("p13-digest-sunset", "digest.j2 sunset enforcement", "pass", note)
-    # Sunset has passed — the shim must be gone.
-    if has_shim:
+    if has_shim or has_template:
+        failures = []
+        if has_shim:
+            failures.append("deprecation shim still present")
+        if has_template:
+            failures.append("template still present")
         return CheckResult(
             "p13-digest-sunset", "digest.j2 sunset enforcement", "fail",
-            f"digest.j2 deprecation shim still present after sunset {sunset.isoformat()} — remove it.",
+            f"digest.j2 {' and '.join(failures)} after sunset {sunset.isoformat()}; remove it.",
         )
     return CheckResult(
         "p13-digest-sunset", "digest.j2 sunset enforcement", "pass",

@@ -694,7 +694,7 @@ three-speed model or sparkline key.
 
 Section order is driven by `template_contract.yaml → families.<name>.order[]` when present, otherwise by default order.
 
-**Note on archetypes:** `digest.j2` is a legacy alias with identical structure to `condensed.j2` and is targeted for removal after 2026-12-31 once legacy references are cleaned up. The `focused` edition type routes to the same templates as `detailed` but may use a different `template_contract` family with different section ordering and visibility rules.
+**Note on archetypes:** The legacy `digest.j2` alias was removed at the 2026-12-31 sunset; use `condensed.j2` instead. The `focused` edition type routes to the same templates as `detailed` but may use a different `template_contract` family with different section ordering and visibility rules.
 
 ### 3.13 Kusto Telemetry Section (`partials/kusto_section.j2`)
 

@@ -152,10 +152,10 @@ CITATIONS: tuple[Citation, ...] = (
         must_contain="def append_bridged_risk_event",
     ),
     Citation(
-        claim="PS-6: digest.j2 deprecation shim with 2026-12-31 sunset",
+        claim="PS-6: digest.j2 shim removed; retired template names are refused with the condensed.j2 replacement",
         path="src/core/html_renderer.py",
-        line=273,
-        must_contain="digest.j2",
+        line=263,
+        must_contain="Template digest.j2 was removed; use archetypes/condensed.j2 instead.",
     ),
     Citation(
         claim="PS-10 / Track J: AI narrative context now derives a reality assessment summary from loaded ProgramReality, carried to blurb and executive-summary prompt context",

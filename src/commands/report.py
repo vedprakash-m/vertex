@@ -495,7 +495,10 @@ def report_command(
         raise typer.BadParameter("--reseed requires --dry-run.")
     if reseed and no_seed:
         raise typer.BadParameter("--reseed cannot be combined with --no-seed.")
-    resolved_option_type = EditionType.from_string(edition_type) if edition_type is not None else None
+    try:
+        resolved_option_type = EditionType.from_string(edition_type) if edition_type is not None else None
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from error
     if projector_preview and (not dry_run or resolved_option_type in {EditionType.DECK, EditionType.LOOKBACK}): raise typer.BadParameter("--projector-preview requires a newsletter --dry-run.")
     programs_root, reports_root, archive_root = _preflight_report_workspace()
     with database_read_snapshot() if dry_run else nullcontext():

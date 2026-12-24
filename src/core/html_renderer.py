@@ -5,7 +5,6 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
-import warnings
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFound, select_autoescape
 
@@ -260,23 +259,14 @@ class HTMLRenderer:
             raise RenderError(f"Missing template: {template_name}") from exc
 
     def _get_template(self, template_name: str):
-        _warn_if_deprecated_template(template_name)
+        if template_name.replace("\\", "/").rsplit("/", 1)[-1] == "digest.j2":
+            raise RenderError("Template digest.j2 was removed; use archetypes/condensed.j2 instead.")
         return self.environment.get_template(template_name)
 
 
 def render_projector_variant(renderer: HTMLRenderer, context: RenderContext) -> str:
     """Render the opt-in 1920x1080 >=16px projector profile without altering the default 14px newsletter."""
     return renderer.render(replace(context, projector_profile=True))
-
-
-def _warn_if_deprecated_template(template_name: str) -> None:
-    normalized_name = template_name.replace("\\", "/")
-    if normalized_name.endswith("digest.j2"):
-        warnings.warn(
-            "digest.j2 is deprecated and will be removed after 2026-12-31; use condensed.j2 instead.",
-            DeprecationWarning,
-            stacklevel=3,
-        )
 
 
 def _resolve_render_prose_setting(context: RenderContext, reports_root: Path) -> RenderContext:

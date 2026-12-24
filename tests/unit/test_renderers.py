@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
 from src.core.delta_engine import build_deltas
-from src.core.exceptions import ConfigError
+from src.core.exceptions import ConfigError, RenderError
 from src.core.html_renderer import HTMLRenderer, RenderContext, build_render_payload
 from src.core.models import AttributionTier, Confidence, DeltaKind, DeltaSet, DimensionRisk, EditionType
 from src.core.models import EvidencePacket, FreshnessItem, FreshnessReport, ItemDelta, PersonProfile, ProgramContext, ReportData
@@ -433,15 +434,18 @@ def test_html_renderer_renders_condensed_digest_without_scorecards_or_workstream
     assert "Deployment velocity regressed this week" not in rendered
 
 
-def test_html_renderer_warns_when_digest_template_is_selected() -> None:
+@pytest.mark.parametrize("template_name", ["archetypes/digest.j2", "digest.j2", r"archetypes\digest.j2"])
+def test_html_renderer_rejects_digest_template_even_if_a_custom_copy_exists(tmp_path: Path, template_name: str) -> None:
     renderer = HTMLRenderer("acme_weekly")
     context = _render_context()
     payload = build_render_payload(context)
+    (tmp_path / "archetypes").mkdir()
+    (tmp_path / "archetypes" / "digest.j2").write_text("custom fallback", encoding="utf-8")
+    (tmp_path / "digest.j2").write_text("custom fallback", encoding="utf-8")
+    renderer.environment.loader.searchpath.insert(0, str(tmp_path))
 
-    with pytest.warns(DeprecationWarning, match=r"digest\.j2 is deprecated"):
-        rendered = renderer.render_fragment("archetypes/digest.j2", **payload)
-
-    assert "Daily Digest" in rendered
+    with pytest.raises(RenderError, match=r"digest\.j2.*removed.*archetypes/condensed\.j2"):
+        renderer.render_fragment(template_name, **payload)
 
 
 def test_html_renderer_renders_focused_newsletter_without_baseline_changes() -> None:
