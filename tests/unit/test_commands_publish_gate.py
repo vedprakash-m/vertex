@@ -24,6 +24,7 @@ from src.core.snapshot_store import get_archive_root
 from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
 from tests.unit.test_commands_confirm import _confirmable_items, _seed_high_risk_signal_coverage
 from tests.unit.test_commands_report import _issue_077_snapshot_items, _lookback_snapshot, _manifest, _snapshot_item_from_work_item
+from tests.unit.test_effective_completeness import _record_failed_ado_run
 
 
 runner = CliRunner()
@@ -281,8 +282,8 @@ def test_publish_gate_blocks_when_review_sections_are_pending(monkeypatch, repo_
     assert result.exit_code == 3
     assert "Publish gate blocked for issue 001." in result.stdout
     assert "Review gate failed" in result.stdout
-    assert "ADO could not be read for this issue, so its items may be missing." in result.stdout
-    assert draft.report.source_completeness.value is None
+    assert "items may be missing" not in result.stdout
+    assert draft.report.source_completeness is None
 
 
 def test_publish_gate_supports_json_and_csv(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -291,6 +292,7 @@ def test_publish_gate_supports_json_and_csv(monkeypatch, repo_root: Path, tmp_pa
     programs_root = reports_root.parent / "programs"
     disable_kusto_in_report_copy(reports_root)
     _seed_high_risk_signal_coverage(programs_root, captured_at=datetime(2026, 5, 5, 18, 0, tzinfo=UTC))
+    _record_failed_ado_run(programs_root)
     generate_report_draft(
         edition_name=EDITION_NAME, reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
         as_of=datetime(2026, 5, 5, 18, 0, tzinfo=UTC),

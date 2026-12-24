@@ -1613,7 +1613,7 @@ def _generate_lookback_draft(
                 resolved_edition.program.id, programs_root=programs_root,
                 manifest=gather_run_manifest, use_latest=False,
             )
-            if resolved_edition is not None else None
+            if resolved_edition is not None and gather_run_manifest is not None else None
         ),
     )
     quality_matrix = build_quality_matrix(

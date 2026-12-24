@@ -7383,10 +7383,9 @@ def test_generate_report_draft_builds_lookback_from_confirmed_archive(repo_root:
 
         assert artifacts.issue_number == 4
         assert artifacts.report.edition == EditionType.LOOKBACK
-        assert artifacts.report.source_completeness is not None
+        assert artifacts.report.source_completeness is None
         assert artifacts.report.source_completeness == artifacts.snapshot.source_completeness
-        assert artifacts.report.source_completeness.value is None
-        assert "ADO" in artifacts.html_body and "items may be missing" in artifacts.html_body
+        assert "items may be missing" not in artifacts.html_body
         assert any(delta.kind == DeltaKind.CLOSED for delta in artifacts.report.deltas.closed_items)
         assert any(delta.old_risk == RiskLevel.LOW and delta.new_risk == RiskLevel.HIGH for delta in artifacts.report.scorecard_deltas)
         assert "persistent risk" in artifacts.report.exec_summary_text.lower()

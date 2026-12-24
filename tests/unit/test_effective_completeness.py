@@ -91,6 +91,24 @@ def _manifest(**overrides) -> GatherRunManifest:
     return replace(base, **overrides)
 
 
+def _record_failed_ado_run(programs_root: Path) -> GatherRunManifest:
+    from src.core.gather_run_manifest import commit_staging_run, create_staging_manifest
+
+    manifest = _manifest(
+        program_id="acme",
+        run_id="gather-failed-ado",
+        status=GatherRunStatus.RUNNING,
+        required_scope_status=RequiredScopeStatus.PARTIAL,
+        query_results=(),
+        channel_outcomes=(ChannelOutcomeEntry(
+            "ado", True, "synthetic ADO failure", 0.0, source_permission_status="denied",
+            exact_target_status="unknown", checkpoint_status="unknown",
+        ),),
+    )
+    create_staging_manifest(manifest, programs_root=programs_root)
+    return commit_staging_run(manifest, finished_at=T0, programs_root=programs_root)
+
+
 _TRUNCATED = (QueryResultEntry("q", "scope-a", "wiql", T0, 200, (), "h", True, "FULL", page_count=1),)
 _ERRORED = (QueryResultEntry("q", "scope-a", "wiql", T0, 0, (), "h", False, "ERROR", None, "timeout", 1),)
 _DEGRADED = (ChannelOutcomeEntry(

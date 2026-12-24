@@ -43,6 +43,7 @@ from src.core.workspace_paths import REPO_ROOT
 from tests.unit.test_commands_report import _append_approved_v2_signal, _forecast_items, _lookback_snapshot, _manifest, _sample_items, _set_v2_program_artifact_base_url, _snapshot_item_from_work_item
 from tests.unit.test_config_loader import _write_demo_v2_layout
 from tests.support.slice_contract_fixtures import build_test_ado_source_contract, build_test_slice_contract
+from tests.unit.test_effective_completeness import _record_failed_ado_run
 
 
 runner = CliRunner()
@@ -73,6 +74,7 @@ def test_actual_reviewer_html_context_gap_and_unavailable_projection(tmp_path: P
     reports, archive = _seed_v2_report_layout(tmp_path, tmp_path)
     root = tmp_path / "programs"
     _set_v2_program_vitality_surface(root, surface="reviewer_pane", enabled=True)
+    _record_failed_ado_run(root)
     now = datetime(2026, 11, 1, tzinfo=timezone.utc)
     generate_report_draft(
         edition_name=EDITION_NAME, reports_root=reports, archive_root=archive, programs_root=root,
