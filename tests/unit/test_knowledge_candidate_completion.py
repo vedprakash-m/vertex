@@ -326,6 +326,64 @@ def test_batch_checks_stored_history_for_exact_key(monkeypatch, tmp_path: Path) 
     assert load_triage_decisions(programs_root=root) == ()
 
 
+@pytest.mark.parametrize("conflict", ["stored", "another-batch", "same-batch"])
+def test_batch_refuses_review_bound_conflicts_without_writes(
+    conflict: str, monkeypatch, tmp_path: Path,
+) -> None:
+    from src.core.knowledge_claim_store import load_scoped_claim_revisions
+
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("src.commands.knowledge.capture_operator_identity", lambda *_args, **_kwargs: REVIEWER)
+    root = tmp_path / "programs"
+    _write_program_review_policy(root)
+    selected = _candidate(candidate_id="selected")
+    append_candidate(selected, programs_root=root)
+    for index in range(10):
+        filler = replace(_candidate(candidate_id=f"filler-{index}"),
+                         proposed_claim=replace(selected.proposed_claim, subject=f"sku_generation:filler-{index}"),
+                         entity_resolution=(), requires_authorized_review=False)
+        append_candidate(filler, programs_root=root)
+        append_triage_decision(KnowledgeCandidateDecisionRecord(
+            candidate_id=filler.candidate_id, kind="approved", decided_at=filler.created_at,
+            triage_actor="operator", batch_id=selected.batch_id,
+        ), programs_root=root)
+    reviewed = _invoke(["review", "--candidate", selected.candidate_id, "--actor", "reviewer", "--program", "acme",
+                        "--valid-until", "2099-01-01T00:00:00+00:00", "--reason", "entity checked"], programs_root=root)
+    assert reviewed.exit_code == 0, reviewed.output
+    if conflict == "same-batch":
+        second = replace(selected, candidate_id="second", proposed_claim=replace(selected.proposed_claim, value="different"))
+        append_candidate(second, programs_root=root)
+        reviewed = _invoke(["review", "--candidate", second.candidate_id, "--actor", "reviewer", "--program", "acme",
+                            "--valid-until", "2099-01-01T00:00:00+00:00", "--reason", "entity checked"], programs_root=root)
+        assert reviewed.exit_code == 0, reviewed.output
+    if conflict == "stored":
+        stored = append_claim_revision(
+            scope=selected.scope, subject=selected.proposed_claim.subject,
+            predicate=selected.proposed_claim.predicate, value="different",
+            valid_from=selected.proposed_claim.valid_from, valid_until=None,
+            confidence=ConfidenceTier.OPERATOR_CONFIRMED, source_ref=selected.source_ref,
+            knowledge_root=get_shared_knowledge_root(root),
+        )
+        before = (stored.claim_id,)
+    elif conflict == "another-batch":
+        other = replace(selected, candidate_id="other", batch_id="another-batch",
+                        proposed_claim=replace(selected.proposed_claim, value="different"),
+                        requires_authorized_review=False)
+        append_candidate(other, programs_root=root)
+        before = ()
+    else:
+        before = ()
+    decisions_path = tmp_path / "knowledge" / "candidates" / "triaged.jsonl"
+    decisions_before = decisions_path.read_bytes()
+    monkeypatch.setattr("src.commands.knowledge._effective_candidate_subject",
+                        lambda candidate, **_kwargs: f"sku_generation:changed-{candidate.candidate_id}" if candidate.candidate_id in {"selected", "second"} else candidate.proposed_claim.subject)
+    result = _invoke(["batch-approve", "--batch-id", selected.batch_id, "--actor", "reviewer", "--program", "acme"], programs_root=root)
+    assert result.exit_code == 3, result.output
+    assert ("stored claim" if conflict == "stored" else "conflict") in result.stdout
+    assert tuple(revision.claim_id for revision in load_scoped_claim_revisions((selected.scope,), knowledge_root=get_shared_knowledge_root(root))) == before
+    assert decisions_path.read_bytes() == decisions_before
+
+
 def test_show_expired_claims_and_malformed_sensitivity_stays_visible(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
     root = tmp_path / "programs"

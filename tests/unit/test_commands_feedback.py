@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from cli import app
@@ -163,3 +164,92 @@ def test_evidence_rejects_other_proposal_or_version_hash(monkeypatch, tmp_path: 
         assert result.exit_code != 0 and "proposal" in result.output.lower(), result.output
     Path(path).write_text(json.dumps(original))
     assert _invoke(tmp_path, *args, "--evidence", path, "--evidence-hash", digest).exit_code == 0
+
+
+@pytest.mark.parametrize(("case", "message"), [
+    ("wrong-hash", "hash mismatch"), ("wrong-kind", "kind does not match"),
+    ("other-proposal", "exact proposal"), ("wrong-proposal-hash", "exact proposal"),
+    ("no-slices", "requires slice results"), ("invalid-slices", "name, metric and boolean passed"),
+    ("bad-passed", "requires passed and evaluator"), ("bad-evaluator", "requires passed and evaluator"),
+    ("bad-flag", "flags must be boolean"), ("bad-slice-name", "name, metric and boolean passed"),
+    ("bad-slice-metric", "name, metric and boolean passed"), ("bad-slice-passed", "name, metric and boolean passed"),
+    ("bad-slice-count", "integer sample count"), ("bad-slice-value", "numeric value"),
+    ("shadow-burden", "review burden reduction"), ("shadow-dataset", "dataset hash"),
+    ("bad-time-type", "must be an ISO timestamp"), ("time-no-zone", "must include a timezone"),
+    ("approval-no-zone", "must include a timezone"), ("approval-no-choice", "owner choice 'approved'"),
+    ("approval-empty-question", "exact question"), ("bad-format", "--format must be text or json"),
+    ("missing-proposal", "Unknown governed feedback proposal"), ("empty-list", "No governed feedback proposals"),
+])
+def test_feedback_cli_refuses_invalid_evidence_without_mutation(
+    case: str, message: str, monkeypatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setattr("cli.maybe_run_scheduled_compaction", lambda *_args, **_kwargs: None)
+    proposal = _setup(tmp_path)
+    stored_path = tmp_path / "synthetic" / "_feedback" / "feedback_proposals.jsonl"
+    before = stored_path.read_bytes()
+    prefix = ("--program", "synthetic", "--proposal", proposal)
+    if case == "empty-list":
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        result = _invoke(empty, "review", "--program", "synthetic")
+        assert not (empty / "synthetic").exists()
+    elif case == "bad-format":
+        result = _invoke(tmp_path, "review", "--program", "synthetic", "--format", "yaml")
+    elif case == "missing-proposal":
+        result = _invoke(tmp_path, "review", "--program", "synthetic", "--proposal", "missing")
+    elif case.startswith("approval-"):
+        approval = ("approve", *prefix, "--approved-by", "human", "--actor-role", "release_owner",
+                    "--expires-at", "2099-01-01T00:00:00" if case == "approval-no-zone" else "2099-01-01T00:00:00+00:00",
+                    "--kill-switch", "kill:synthetic", "--rollback-plan", "disable",
+                    "--question", "" if case == "approval-empty-question" else "Approve?",
+                    "--owner-choice", "declined" if case == "approval-no-choice" else "approved",
+                    "--proposal-hash", load_feedback_proposal("synthetic", proposal, programs_root=tmp_path).payload_digest())
+        result = _invoke(tmp_path, *approval)
+    else:
+        kind = "shadow" if case.startswith("shadow-") else "privacy"
+        path, digest = _evidence(tmp_path, kind)
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if case == "wrong-hash":
+            digest = "0" * 64
+        elif case == "wrong-kind":
+            data["kind"] = "wrong"
+        elif case == "other-proposal":
+            data["proposal_id"] = "different"
+        elif case == "wrong-proposal-hash":
+            data["proposal_hash"] = "different"
+        elif case == "no-slices":
+            data["slice_results"] = []
+        elif case == "invalid-slices":
+            data["slice_results"] = ["invalid"]
+        elif case == "bad-passed":
+            data["passed"] = "yes"
+        elif case == "bad-evaluator":
+            data["evaluator"] = 1
+        elif case == "bad-flag":
+            data["frozen"] = "yes"
+        elif case.startswith("bad-slice-"):
+            field, value = {
+                "bad-slice-name": ("name", 1), "bad-slice-metric": ("metric", 1),
+                "bad-slice-passed": ("passed", "yes"), "bad-slice-count": ("sample_count", True),
+                "bad-slice-value": ("value", True),
+            }[case]
+            data["slice_results"][0][field] = value
+        elif case == "shadow-burden":
+            del data["review_burden_reduction"]
+        elif case == "shadow-dataset":
+            del data["dataset_hash"]
+        elif case == "bad-time-type":
+            data["evaluated_at"] = 1
+        elif case == "time-no-zone":
+            data["evaluated_at"] = "2026-01-01T00:00:00"
+        Path(path).write_text(json.dumps(data), encoding="utf-8")
+        if case != "wrong-hash":
+            digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        if kind == "shadow":
+            command = ("shadow", *prefix)
+        else:
+            command = ("evaluate", *prefix, "--kind", kind)
+        result = _invoke(tmp_path, *command, "--evidence", path, "--evidence-hash", digest)
+    assert result.exit_code == (0 if case == "empty-list" else 2), result.output
+    assert message in result.output, result.output
+    assert stored_path.read_bytes() == before

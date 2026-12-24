@@ -953,6 +953,70 @@ def test_w62_rolling_checks_archive_confirmation_not_rehearsals(tmp_path: Path) 
     assert result.measurements["cycle_count"] == 1
 
 
+@pytest.mark.parametrize(("case", "expected"), [
+    ("no-confirmation", 0), ("malformed-index", 0), ("wrong-index-shape", 0),
+    ("outside-archive", 0), ("case-different-folder", 1), ("wrong-record", 0),
+    ("explicit-no-archive", 1), ("invalid-ref", 0), ("explicit-archive-identity", 1),
+    ("program-archive", 1),
+])
+def test_w62_archive_confirmation_boundaries(case: str, expected: int, tmp_path: Path, monkeypatch) -> None:
+    packet = _passing_packets()["RELO-W6.2"]
+    packet["protocol"]["mode"] = "rolling"
+    packet["cycles"] = packet["cycles"][:1]
+    row = packet["cycles"][0]
+    row.update(edition_id="fixture", issue_number=1, confirmation_ref="receipt-1")
+    folder = "FIXTURE" if case == "case-different-folder" else "fixture"
+    archive = tmp_path / "archive" / folder
+    archive.mkdir(parents=True)
+    index = archive / "index.json"
+    data = {"issues": [{"issue_number": 1, "kind": "confirmed", "record_id": "receipt-1"}]}
+    if case == "no-confirmation":
+        data["issues"][0]["kind"] = "draft"
+    elif case == "malformed-index":
+        index.write_text("{invalid", encoding="utf-8")
+    elif case == "wrong-index-shape":
+        data["issues"] = {}
+    elif case == "outside-archive":
+        row["edition_id"] = "../outside"
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "index.json").write_text(json.dumps(data), encoding="utf-8")
+    elif case == "wrong-record":
+        row["confirmation_ref"] = "different"
+    elif case == "explicit-no-archive":
+        index.unlink(missing_ok=True)
+        row["confirmation_ref"] = "explicit"
+    elif case == "invalid-ref":
+        row["confirmation_ref"] = " "
+    elif case == "explicit-archive-identity":
+        row["confirmation_ref"] = "explicit"
+    elif case == "program-archive":
+        row["program_id"] = "synthetic"
+        program_index = tmp_path / "programs" / "synthetic" / "archive" / "fixture" / "index.json"
+        program_index.parent.mkdir(parents=True)
+        program_index.write_text(json.dumps(data), encoding="utf-8")
+    if case != "malformed-index" and case != "explicit-no-archive" and case != "outside-archive":
+        if case != "program-archive":
+            index.write_text(json.dumps(data), encoding="utf-8")
+    records = {"explicit": {"edition_id": "fixture", "issue_number": 1, "kind": "confirmed"}} if case == "explicit-no-archive" else None
+    if case == "explicit-archive-identity":
+        records = {"explicit": {"edition_id": "fixture", "issue_number": 1, "kind": "confirmed", "archive_identity": "archive:fixture"}}
+    if case == "case-different-folder":
+        original_is_file = Path.is_file
+        checked = False
+
+        def case_sensitive_index(path: Path) -> bool:
+            nonlocal checked
+            if path.name == "index.json" and path.parent.name.casefold() == "fixture" and not checked:
+                checked = True
+                return False
+            return original_is_file(path)
+
+        monkeypatch.setattr(Path, "is_file", case_sensitive_index)
+    result = verify_w6_packet(packet, repo_root=tmp_path, confirmation_records=records)
+    assert result.measurements["cycle_count"] == expected, result.to_payload()
+
+
 def test_w62_aliases_share_archive_identity_and_overlap_uses_admitted_rows(tmp_path: Path) -> None:
     packet = _passing_packets()["RELO-W6.2"]
     packet["protocol"]["mode"] = "rolling"
