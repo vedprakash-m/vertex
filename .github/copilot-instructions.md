@@ -32,6 +32,8 @@ Architecture decision records, superseded plans, and completed feature specs: `.
 - **Magazine lifecycle records:** status, doctor, approval and send derive state from current version 3 records. Pre-v3 records are refused with `LEGACY RECORDS`; no migration is provided. Keep live D1-D6 and Q qualification claims `TODO-VERIFY`.
 - **Magazine operator experience:** the lane is built and mock-tested, but no live SharePoint save, publish or send through it is qualified. Ved stopped the trial before any save and rejected PowerShell approvals, typed prompts and script pasting; a new specification replaces that experience.
 - **No test detection in product code:** production code must not branch on pytest, unit-test environments, fixture names, test-only call stacks or similar test detection. Harness seams belong only in `tests/`; `tests/contracts/test_magazine_no_test_detection.py` enforces this for the magazine lane.
+- Every agent session in this repository runs `vertex context refresh status` at start.
+- A Program Context refresh is done only when `vertex context refresh finish` reports complete.
 - **ADO data:** use `ADOClient` (`src/core/ado_client.py`) directly via script or CLI for all work items, area paths, queries, etc. It provides exact OData/REST/WIQL results; do not use WorkIQ's non-deterministic M365 NL search. Use WorkIQ only for M365 data without a direct API path (emails, Teams messages, meeting transcripts).
 - **CLI:** Typer subcommands, not argparse flags:
   ```
