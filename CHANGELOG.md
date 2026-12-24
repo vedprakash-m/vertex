@@ -4,6 +4,7 @@
 
 | Feature | Change |
 |---|---|
+| Context refresh exchange | Add offline begin, check, finish and status commands, private hash-bound receipts and guarded draft publication; show bounded gather and default human doctor advisories. |
 | Read-only risk proposals and lifecycle parity | Add proposal-only risk merge and opt-in risk advisory without writes; preserve canonical meeting action ownership and share a state vocabulary without changing stored values. |
 | Knowledge and governed feedback safeguards | Retain competing knowledge candidates and bounded triage conflicts; expose read-only feedback review and proposal evaluation, approval and shadow commands while refusing activation from caller-supplied evidence. |
 | Bounded M365 identity and fixture hydration | Preserve typed WorkIQ continuation incompleteness and tombstones, explicit meeting identities, and the original gather access predicate; keep live SharePoint hydration refused and commit only successful fixture marker digests. |
@@ -19,6 +20,7 @@
 | Weekly source completeness | Show unknown source populations and unverified permission, target, checkpoint and quarantine evidence across report HTML/Teams, issue snapshots, review, status, doctor and cockpit. Preserve legacy snapshots without migration; retain advisory publish-gate output without changing gate policy. Use reader-safe source notices and suppress fetched-item ratios when the population is unknown. Treat weak independent evidence and successful channel defaults as diagnostic only; honor configured optional sources and keep old drafts silent. Keep checkpoint diagnostics silent when reads are proven complete and name WorkIQ as email and meetings. |
 
 Modified files: `specs/vertex-prd.md`, `specs/vertex-tech-spec.md`, `specs/vertex-ux-spec.md`, `governance/decisions/0026-newsletter-refix-contract.md` and `.github/copilot-instructions.md`. Checks: specification drift, citations, backlog citations, CLI reference, publication/disclosure and documentation contracts.
+Exchange files: `cli.py`, `src/commands/context_refresh.py`, `src/commands/doctor.py`, `src/core/exchange/`, `tests/unit/test_exchange_refresh.py`, `tests/unit/test_commands_context_refresh.py` and `tests/contracts/cli_reference_snapshot.md`.
 Modified files: `src/core/backup.py`, `scripts/checkpoint_repository.py`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_recovery_checkpoint.py`.
 Plan-defect files: `scripts/migrate_runtime_dir.py`, `src/commands/doctor_checks/decision_checks.py`, `src/core/decision_extractor_basic.py`, `src/core/program_context.py`. Tests: `tests/unit/test_migrate_runtime_dir.py`, `tests/unit/test_doctor_decision_checks.py`, `tests/unit/test_decision_extractor_basic.py`, `tests/unit/test_program_context.py`.
 Checkpoint validation files: `src/core/backup.py`, `specs/vertex-tech-spec.md`. Tests: `tests/unit/test_recovery_checkpoint.py`.

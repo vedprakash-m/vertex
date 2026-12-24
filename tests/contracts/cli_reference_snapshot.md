@@ -2821,6 +2821,7 @@ NCFL context proposal extraction and review.
 | `apply` | Apply one accepted NCFL proposal to its Plane 1 target store. |
 | `apply-batch` | Apply all accepted NCFL proposals for an issue (batch mode). |
 | `synthesize` | Zone B (Phase 5): synthesize a knowledge-doc proposal from accepted proposals + narrative. |
+| `refresh` | Check and complete Program Context refresh exchange requests. |
 
 #### `vertex context import-reply`
 
@@ -2993,6 +2994,45 @@ and apply with ``vertex context apply``.
 | --dry-run | boolean | No | False | Preview the proposal without staging it. |
 | --knowledge-doc TEXT | text | No | program_context.md | Knowledge-doc filename to target (under programs/<id>/knowledge/). |
 | --actor TEXT | text | No | operator | Actor recorded as the synthesizer. |
+
+#### `vertex context refresh`
+
+**Usage:** `vertex context refresh [OPTIONS] COMMAND [ARGS]...`
+
+Check and complete Program Context refresh exchange requests.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `begin` | Start or resume a refresh and list work orders. |
+| `check` | Check staged drafts without publishing. |
+| `finish` | Publish and verify the frozen refresh plan. |
+| `status` | Show open exchange requests and attempts. |
+
+#### `vertex context refresh begin`
+
+**Usage:** `vertex context refresh begin [OPTIONS]`
+
+Start or resume a refresh and list work orders.
+
+#### `vertex context refresh check`
+
+**Usage:** `vertex context refresh check [OPTIONS]`
+
+Check staged drafts without publishing.
+
+#### `vertex context refresh finish`
+
+**Usage:** `vertex context refresh finish [OPTIONS]`
+
+Publish and verify the frozen refresh plan.
+
+#### `vertex context refresh status`
+
+**Usage:** `vertex context refresh status [OPTIONS]`
+
+Show open exchange requests and attempts.
 
 ### `vertex config`
 

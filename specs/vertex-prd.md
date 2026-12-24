@@ -8,6 +8,7 @@
 ## Changelog
 
 - Last updated: 2026-12-23 - Document deterministic actuation fault evidence, rolling confirmed-cycle measurement, advisory specification mapping, default-off AI model/shadow safeguards, ADO dependency/watermark hardening, bounded M365 identities, knowledge/feedback safeguards and read-only risk/lifecycle behavior.
+- Last updated: 2026-12-23 - Add a private opt-in exchange hook for Program Context refresh; agents write and review drafts, and completion requires verified publication.
 - Last updated: 2026-12-22 - Align the SharePoint newsletter lane with Article layout, title-banner identity, deterministic save normalization and human-only Share > Send as email; retain evidence gates without printing their labels. Live qualification remains separate.
 - Last updated: 2026-12-12 - Ratify the v35 refix newsletter decisions: agent reads, human-run writes, hash-summary observations, one release approval path, required reply excerpts and Owner confirmation, derived lifecycle, reconciliation rather than automatic discard, and no legacy-record migration. D1-D6 and Q live evidence remains `TODO-VERIFY`.
 - Last updated: 2026-12-12 - Extend the SharePoint editorial-newsletter capability with the human-run intent lane, source-safe authoring preview, owner-email admission and governed status trail defined by ADR-0025; live qualification remains separate.
@@ -1729,6 +1730,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `report` / `draft` | Render newsletter draft | `--edition`, `--dry-run`, `--offline`, `--reseed`, `--no-seed`, `--diff`, `--ai-review`, `--no-ai`, `--as-of`, `--format` |
 | `confirm` | Archive confirmed issue | `--edition`, `--dry-run`, `--force`, `--ack-forecast`, `--untrusted`, `--reason` |
 | `gather` | Fetch evidence from sources | `--program`, `--cadence`, `--workiq`, `--kusto`, `--icm`, `--analytics`, `--sprints`, `--pipelines`, `--dependency-scout` |
+| `context refresh` | Start, check, finish or inspect a private exchange refresh | `begin`, `check`, `finish`, `status` |
 | `calibration` | Forecast and claim-extraction calibration reporting | `report`, `--program`, `--since`, `--format` |
 | `reconcile` | Contradiction review across sources | `--edition`, `--refresh`, `--format`, `--dry-run` |
 | `freshness` | Freshness report | `--edition`, `--since`, `--teams-format`, `--notify` |
