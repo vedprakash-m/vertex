@@ -65,6 +65,7 @@ from src.commands.capture_lt_deck import capture_lt_deck_command
 from src.commands.commitment import app as commitment_app
 from src.commands.confirm import _preflight_confirm_workspace, confirm_command
 from src.commands.context import app as context_app
+from src.commands.context_refresh import refresh_app, with_open_request_notice
 from src.commands.config import app as config_app
 from src.commands.connectors import app as connectors_app
 from src.commands.deck_companion import deck_companion_command
@@ -389,7 +390,7 @@ class VertexRootGroup(TyperGroup):
                         and options.get("help") is not True
                     )
             if resolved[0] == "context" and resolved[2] and resolved[2][0] in {
-                "import-reply", "solicit", "extract", "verify-reply-origin",
+                "import-reply", "solicit", "extract", "verify-reply-origin", "refresh",
             }:
                 ctx.meta["offline_context_command"] = True
             elif resolved[0] == "cockpit" and (
@@ -886,6 +887,7 @@ app.add_typer(cockpit_app, name="cockpit")
 app.add_typer(calibration_app, name="calibration")
 app.add_typer(commitment_app, name="commitment")
 app.add_typer(context_app, name="context")
+context_app.add_typer(refresh_app, name="refresh")
 app.add_typer(config_app, name="config")
 app.add_typer(decision_brief_pilot_app, name="decision-brief-pilot")
 app.add_typer(program_synthesizer_pilot_app, name="program-synthesizer-pilot")
@@ -961,7 +963,7 @@ app.command("escalate")(escalate_command)
 app.command("evidence")(evidence_command)
 app.command("freshness")(freshness_command)
 app.command("fleet")(fleet_command)
-app.command("gather")(gather_command)
+app.command("gather")(with_open_request_notice(gather_command))
 app.command("prefetch")(prefetch_command)
 app.command("history")(history_command)
 app.command("investigate")(investigate_command)

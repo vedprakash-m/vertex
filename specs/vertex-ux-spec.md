@@ -8,6 +8,7 @@
 ## Changelog
 
 - Last updated: 2026-12-23 - Document read-only risk merge/advisory commands and meeting-close parity diagnostics.
+- Last updated: 2026-12-23 - Add advisory exchange notices and explicit refresh completion on CLI surfaces.
 - Last updated: 2026-12-22 - Specify the Article newsletter send card, title-banner identity, email-safe canvas checks and card layout; keep evidence labels as gated data without printing them.
 - Last updated: 2026-12-12 - Replace screenshot-file review with an always-available preview banner, structural QA and the Owner's desktop and 390 px confirmation at release approval; live visual qualification remains `TODO-VERIFY`.
 - Last updated: 2026-12-12 - Add configured SharePoint typography and styled authoring preview for the human-run newsletter lane.
@@ -1121,6 +1122,8 @@ Per-DRI message with item list, ADO links including "Edit in ADO" deep links.
 - Quiet by default; `--verbose` / `--debug` for more detail
 - Color in terminal only; stripped when piped
 - Semantic exit codes (§12.3)
+
+`vertex context refresh` reports `complete`, `incomplete`, `disabled` or `unavailable`; work orders quote request text as data. Gather emits at most one stderr line for open exchange requests or an unfinished refresh, without changing stdout or exit status. The default human doctor output can add an advisory outside its checks for open requests, old requests or an unreadable inbox; structured output and health counters stay unchanged.
 
 Feedback governance is an operator-only CLI/internal lifecycle surface. Confirm reports a hash-only typed-feedback path when a generated/final difference was captured. It never displays the retained prose because none is stored. Policy promotion with no active governed version fails visibly; expiry disables the active feedback-derived rule without silently falling back to an ungoverned legacy rule.
 

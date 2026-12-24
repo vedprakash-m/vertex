@@ -17,6 +17,7 @@ from src.core._db import database_read_snapshot
 
 from src.commands.metric import _build_metric_rollout_status, _build_program_metric_binding_probe, _resolve_runtime_db_root, validate_metric_bindings_command
 from src.commands import watch as watch_command
+from src.commands.context_refresh import exchange_doctor_advisory
 from src.commands.doctor_checks.output import build_doctor_payload, doctor_tip, render_doctor_output
 from src.commands.doctor_checks.chart_checks import run_charts_doctor as _run_charts_doctor
 from src.commands.doctor_checks.nudge_checks import run_nudge_doctor as _run_nudge_doctor
@@ -472,6 +473,17 @@ def doctor_command(
         typer.echo(f"\nOverall: {report.overall}{suffix}")
         if tip is not None:
             typer.echo(tip)
+        if not any((fix, check_auth, operator_gates, platform_readiness, kb, ids, cadence, channels, privacy,
+                    kusto, milestones, dependencies, actions, risks, escalations, decisions, assumptions,
+                    readiness, semantic_index, personas, metric_bindings, consistency, checkpoints, storage,
+                    ai_proposals, flip_status, flip_parity, fact_parity, fact_bridge, fact_deserialization,
+                    confirm_readiness, adapter_cert, charts, source_waivers, watch_sources, catchup_log,
+                    nudge, circuit_breakers, context, schedule_health, magazine, sharepoint)):
+            advisory = exchange_doctor_advisory(
+                programs_root=effective_programs_root, today=datetime.now(timezone.utc).date(),
+            )
+            if advisory:
+                typer.echo(advisory)
     else:
         typer.echo(
             render_doctor_output(

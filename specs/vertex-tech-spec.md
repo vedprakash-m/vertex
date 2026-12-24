@@ -9,6 +9,7 @@
 ## Changelog
 
 - Last updated: 2026-12-23 - Document deterministic fault replay, rolling confirmed-cycle measurement, advisory orphan mapping, default-off AI model/shadow observation, ADO watermark/dependency hardening, bounded M365 identities, knowledge/feedback safeguards and read-only risk/lifecycle behavior.
+- Last updated: 2026-12-23 - Specify the opt-in exchange receipt, guarded publication and offline refresh command seam.
 - Last updated: 2026-12-23 - Bound checkpoint path listings and private archive parent validation to each applicable operation (§9.21).
 - Last updated: 2026-12-23 - Document force-record limitations, unknown decision actors and explicit runtime migration rollback behavior (§9.16, §10.2, §11.1, §11.2).
 - Last updated: 2026-12-23 - Add verified ZIP64 checkpoint publication and ordered archive restore alongside folder checkpoints (§9.21).
@@ -4805,6 +4806,10 @@ Resume checks actual state and hashes rather than replaying completed moves; int
 
 
 ## §11 Command Implementations
+
+### 11.0 Context refresh exchange
+
+`vertex context refresh begin|check|finish|status` is offline. `src/core/exchange/` owns request parsing, draft checks, guarded publishing and the versioned private receipt; it imports neither commands nor providers. `begin` issues staged work orders; `check` reads drafts and independent review records without publishing; `finish` freezes required requests, publishes ordered hash-bound bytes and verifies local read-back. A completed receipt is verified again without rewriting. Exit codes are 0 complete, 1 incomplete or unsafe, 3 disabled and 4 unavailable. Only configured, guarded local targets are written; local read-back is not cloud delivery.
 
 ### 11.1 Report Pipeline (`src/commands/report.py`)
 
