@@ -260,8 +260,17 @@ def test_bridge_deadline_reaps_real_process_tree(tmp_path: Path, monkeypatch: py
         listing = subprocess.run(["tasklist", "/FI", f"PID eq {child_pid}", "/FO", "CSV"], capture_output=True, text=True, check=False)
         assert str(child_pid) not in listing.stdout
     else:
-        stat = Path(f"/proc/{child_pid}/stat")
-        assert not stat.exists() or stat.read_text().split()[2] == "Z"
+        def _child_state() -> str:
+            try:
+                return Path(f"/proc/{child_pid}/stat").read_text().split()[2]
+            except (FileNotFoundError, ProcessLookupError):
+                return "gone"
+
+        # The kill signal is asynchronous; the endless child can only stop because of it.
+        limit = time.monotonic() + 5
+        while _child_state() not in {"Z", "X", "gone"} and time.monotonic() < limit:
+            time.sleep(0.05)
+        assert _child_state() in {"Z", "X", "gone"}
 
 
 def test_bridge_deadline_process_group_flags_are_platform_specific(monkeypatch: pytest.MonkeyPatch) -> None:
