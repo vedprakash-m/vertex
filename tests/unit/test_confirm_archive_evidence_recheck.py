@@ -10,6 +10,9 @@ import portalocker
 import pytest
 import yaml
 
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
+from tests.support.confirm_test_flow import cli_choice
+
 from src.commands import confirm as confirm_module
 import src.commands.confirm_stages.archive_transaction as archive_transaction
 from src.core.draft_artifact_store import load_draft_state
@@ -188,6 +191,9 @@ def test_actual_confirm_refuses_source_selector_drift_before_archive_transaction
 
     def load_then_change_selector(*args, **kwargs):
         manifest = original_loader(*args, **kwargs)
+        from src.core._db import database_read_snapshot_active
+        if database_read_snapshot_active():
+            return manifest
         save_fact_sor_state(
             "acme", mode="primary", recorded_at=datetime(2026, 5, 6, tzinfo=timezone.utc),
             programs_root=programs_root,
@@ -433,7 +439,7 @@ def test_confirm_cli_reports_evidence_fence_contention_before_archive_writes(
 
     monkeypatch.setattr(archive_transaction, "ArchiveLock", contend_after_archive_lock)
     result = confirm_tests.runner.invoke(
-        confirm_tests.app, ["confirm", "--edition", "acme_weekly", "--issue", "1", "--force"],
+        confirm_tests.app, cli_choice(["confirm", "--edition", "acme_weekly", "--issue", "1"], "acme_weekly", 1, reports_root, archive_root, programs_root),
     )
 
     assert result.exit_code == 2, result.output
@@ -568,12 +574,12 @@ def test_lookback_confirm_fence_preserves_selector_compatibility(
         if context_bound:
             with pytest.raises(ConfigError, match="Capture fence unavailable"):
                 confirm_module.confirm_issue(
-                    edition_name="acme_weekly", issue_number=4, force=True,
+                    edition_name="acme_weekly", issue_number=4, ready_fixture=True, force=True,
                     reports_root=reports, archive_root=archive, programs_root=programs,
                 )
         else:
             result = confirm_module.confirm_issue(
-                edition_name="acme_weekly", issue_number=4, force=True,
+                edition_name="acme_weekly", issue_number=4, ready_fixture=True, force=True,
                 reports_root=reports, archive_root=archive, programs_root=programs,
             )
     if context_bound:
@@ -614,7 +620,7 @@ def test_bound_lookback_allows_selector_change_when_projection_is_unchanged(
     monkeypatch.setattr(archive_transaction, "ArchiveLock", switch_after_lock)
     caplog.clear()
     result = confirm_module.confirm_issue(
-        edition_name="acme_weekly", issue_number=4, force=True,
+        edition_name="acme_weekly", issue_number=4, ready_fixture=True, force=True,
         reports_root=reports, archive_root=archive, programs_root=programs,
     )
     assert result.exit_code == 0, "\n".join(result.failures)
@@ -780,7 +786,7 @@ def test_actual_confirm_rejects_assessed_trajectory_drift_under_archive_lock(
             reports_root=reports_root,
             archive_root=archive_root,
             programs_root=programs_root,
-            force=True,
+            ready_fixture=True,
         )
 
     assert len(lock_entries) == 1

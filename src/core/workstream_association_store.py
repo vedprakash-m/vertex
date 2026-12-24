@@ -37,6 +37,8 @@ def append_workstream_association_records(
     records: tuple[WorkstreamAssociationRecord, ...],
     programs_root: Path = PROGRAMS_ROOT,
     gather_run_id: str | None = None,
+    *,
+    deduplicate: bool = False,
 ) -> Path:
     committed_gather_run_ids = None
     if gather_run_id is not None:
@@ -51,7 +53,7 @@ def append_workstream_association_records(
             )
     target = get_workstream_association_log_path(program_id, programs_root)
     for record in records:
-        _append_jsonl(target, _record_to_dict(record))
+        _append_jsonl(target, _record_to_dict(record), deduplicate=deduplicate)
     _mirror_records_to_fact_store(
         program_id,
         records,
@@ -134,15 +136,19 @@ def _record_to_dict(record: WorkstreamAssociationRecord) -> dict[str, Any]:
     }
 
 
-def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
+def _append_jsonl(path: Path, record: dict[str, Any], *, deduplicate: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(record, separators=(",", ":"), ensure_ascii=False) + os.linesep
-    with path.open("a", encoding="utf-8") as handle:
+    payload = json.dumps(record, separators=(",", ":"), ensure_ascii=False)
+    with path.open("a+", encoding="utf-8", newline="") as handle:
         portalocker.lock(handle, portalocker.LockFlags.EXCLUSIVE)
-        handle.write(payload)
-        handle.flush()
-        os.fsync(handle.fileno())
-        portalocker.unlock(handle)
+        try:
+            handle.seek(0)
+            if not deduplicate or payload not in handle.read().splitlines():
+                handle.write(payload + os.linesep)
+                handle.flush()
+                os.fsync(handle.fileno())
+        finally:
+            portalocker.unlock(handle)
 
 
 def _read_jsonl(path: Path) -> tuple[dict[str, Any], ...]:

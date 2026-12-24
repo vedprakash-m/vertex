@@ -79,6 +79,17 @@ def test_idempotent_does_not_duplicate_pending(tmp_path: Path, monkeypatch) -> N
     assert len(load_feedback_proposals("acme", programs_root=tmp_path)) == 1
 
 
+def test_replaying_confirmation_does_not_duplicate_observations(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(optimization_proposals, "get_override_streaks", lambda *a, **k: (_streak("Velocity", "High"),))
+    for _ in range(2):
+        write_optimization_proposals(
+            "acme", edition_id="acme_weekly", issue_number=2,
+            approved_by="synthetic-operator", programs_root=tmp_path,
+        )
+    assert len(load_feedback_observations("acme", programs_root=tmp_path)) == 1
+    assert len(load_feedback_proposals("acme", programs_root=tmp_path)) == 1
+
+
 def test_appends_new_distinct_proposal(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(
         optimization_proposals,

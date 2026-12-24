@@ -131,6 +131,35 @@ def test_write_confirmed_issue_requires_canonical_snapshot_source(tmp_path: Path
     assert not archive_root.exists()
 
 
+def test_interrupted_promotion_retries_without_index_commit(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    script = """
+import os, sys
+from pathlib import Path
+from src.core import archive_store
+from src.core.snapshot_store import write_confirmed
+from tests.unit.test_archive_store import _build_manifest, _build_snapshot
+root=Path(sys.argv[1]); edition='acme_weekly'; issue=78
+promote=archive_store._promote_file
+def kill(staged, final):
+    if final.name == 'scorecards.json':
+        os._exit(23)
+    return promote(staged, final)
+archive_store._promote_file=kill
+snapshot=write_confirmed(edition,issue,_build_snapshot(),root,promote=False)
+archive_store.write_confirmed_issue(edition=edition,issue_number=issue,snapshot=_build_snapshot(),html_body='html',markdown_body='md',manifest=_build_manifest(),archive_root=root,snapshot_source=snapshot,snapshot_is_staged=True,acquire_lock=False)
+"""
+    root = tmp_path / "archive"
+    child = subprocess.run([sys.executable, "-c", script, str(root)], capture_output=True, text=True, check=False)
+    assert child.returncode == 23, child.stderr
+    assert not (root / EDITION_NAME / "index.json").exists()
+    paths = write_confirmed_issue(edition=EDITION_NAME, issue_number=78, snapshot=_build_snapshot(), html_body="retry", markdown_body="retry", manifest=_build_manifest(), archive_root=root)
+    assert paths.html_path.read_text() == "retry\n"
+    assert read_archive_index(EDITION_NAME, root).issues[0].issue_number == 78
+
+
 def test_write_confirmed_issue_archives_outputs_and_updates_index(tmp_path: Path) -> None:
     archive_root = tmp_path / "archive"
     overrides_source = tmp_path / "overrides.yaml"
@@ -200,6 +229,24 @@ def test_write_confirmed_issue_archives_outputs_and_updates_index(tmp_path: Path
     assert vitality_history[0].aggregate_score == 73
     assert vitality_history[0].per_workstream["deployment_readiness"].fresh == 12
     assert vitality_history[0].per_owner["operator"].score == 88
+
+
+def test_next_confirmation_preserves_unknown_vitality_history(tmp_path: Path) -> None:
+    archive_root = tmp_path / "archive"
+    for issue_number, score, total in ((1, None, None), (2, 73, 52)):
+        write_confirmed_issue(
+            edition=EDITION_NAME, issue_number=issue_number, snapshot=_build_snapshot(issue_number),
+            html_body="rendered", markdown_body="rendered", manifest=_build_manifest(issue_number),
+            vitality_record=VitalityArchiveEntry(
+                issue_number=issue_number, confirmed_at=datetime(2026, 5, 5, 9, 0, tzinfo=timezone.utc),
+                aggregate_score=score, items_total=total, items_fresh=0, avg_richness=0, leakage_events=0, per_workstream={},
+            ),
+            archive_root=archive_root,
+        )
+    history = read_vitality_history(EDITION_NAME, archive_root)
+    assert [(entry.issue_number, entry.aggregate_score, entry.items_total) for entry in history] == [
+        (1, None, None), (2, 73, 52),
+    ]
 
 
 def test_write_skipped_issue_updates_index_and_preserves_previous_confirmed_snapshot(tmp_path: Path) -> None:

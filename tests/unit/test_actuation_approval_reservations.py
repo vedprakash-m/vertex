@@ -155,6 +155,40 @@ def _preflight(*, request: ActuationAdmissionRequest) -> ActuationPreflightObser
     )
 
 
+def test_approval_retains_recorder_separately_from_owner(tmp_path: Path) -> None:
+    request = _request()
+    owner = _identity()
+    recorder = OperatorIdentity("agent", "LOCAL\\agent", "agent-host", "agent-session")
+    approval = create_actuation_approval(tmp_path, request=request, approver=owner, recorder=recorder,
+                                          approved_at=_NOW, expires_at=_NOW + timedelta(hours=1),
+                                          approval_id="approval:intent-1")
+    assert approval.approver == owner
+    assert approval.recorder == recorder
+    assert approval.provenance == "owner choice recorded by agent"
+    _enqueue(tmp_path, request, approval)
+    forged = replace(approval, recorder=replace(recorder, session="different"))
+    with pytest.raises(OutboxError, match="missing, changed"):
+        _enqueue(tmp_path, request, forged)
+
+
+def test_legacy_approval_schema_is_not_altered_for_recorder(tmp_path: Path) -> None:
+    from src.core._db import open_program_db_with_retry
+
+    request = _request()
+    approval = _approve(tmp_path, request)
+    db = outbox_db_path(_PROGRAM, programs_root=tmp_path)
+    with open_program_db_with_retry(db, durability="strict") as connection:
+        assert "recorder_json" not in {row["name"] for row in connection.execute("PRAGMA table_info(outbox_approvals)")}
+        assert connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'outbox_approval_recorders'").fetchone() is None
+    assert approval.provenance == "provenance unknown"
+    recorder = OperatorIdentity("agent", "LOCAL\\agent", "agent-host", "agent-session")
+    create_actuation_approval(tmp_path, request=request, approver=_identity(), recorder=recorder,
+                              approved_at=_NOW, expires_at=_NOW + timedelta(hours=1))
+    with open_program_db_with_retry(db, durability="strict") as connection:
+        assert "recorder_json" not in {row["name"] for row in connection.execute("PRAGMA table_info(outbox_approvals)")}
+        assert connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'outbox_approval_recorders'").fetchone()
+
+
 def _success(entry, remote_id: int = 42, *, remote_rev: int = 2) -> DispatchResult:
     authorized = json.loads(entry.payload_json)["authorized_effect"]
     return DispatchResult(
@@ -443,6 +477,111 @@ def test_tampered_approval_object_is_not_an_approval(
             approval=replace(approval, **{field: value}),
             now=_NOW,
         )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("approver", _identity(principal="CONTOSO\\different")),
+    ("approved_at", _NOW + timedelta(seconds=1)),
+    ("expires_at", _NOW + timedelta(hours=2)),
+    ("evidence_expires_at", _NOW + timedelta(minutes=20)),
+])
+def test_supplied_approval_identity_and_times_must_match_stored_row(
+    tmp_path: Path, field: str, value: object,
+) -> None:
+    root = tmp_path / "programs"
+    request = _request()
+    approval = _approve(root, request)
+    with pytest.raises(OutboxError, match="missing, changed"):
+        enqueue_approved_actuation_intent(
+            root, request=request, approval=replace(approval, **{field: value}), now=_NOW,
+        )
+    db = outbox_db_path(_PROGRAM, programs_root=root)
+    assert load_entry(db, "fixture:contoso/One:add_comment.v1:42:intent-1") is None
+
+
+def test_teams_admission_requires_its_provider_marker_contract(tmp_path: Path) -> None:
+    request = _request(operation="teams_message.v1", target_identity="channel-1")
+    payload = json.loads(request.payload_json)
+    payload.update({"text": "synthetic", "audience_manifest": {"entries": [{"person_entity_id": "alice", "disposition": "included"}]}})
+    payload["authorized_effect"]["desired_value"] = {"text": "synthetic"}
+    payload["desired_effect"] = {"text": "synthetic"}
+    payload["authorized_effect"]["audience_manifest"] = payload["audience_manifest"]
+    payload["authorized_effect"]["intended_recipients"] = ["alice"]
+    request = replace(
+        request, provider="teams", expected_revision=None, expected_state=None,
+        payload_json=json.dumps(payload), desired_effect={"text": "synthetic"},
+    )
+    with pytest.raises(OutboxError, match="audience manifest"):
+        missing = dict(payload)
+        missing.pop("audience_manifest")
+        missing["authorized_effect"] = {**missing["authorized_effect"]}
+        missing["authorized_effect"].pop("audience_manifest")
+        _approve(tmp_path / "programs", replace(request, payload_json=json.dumps(missing)))
+    approval = _approve(tmp_path / "programs", request)
+    assert approval.semantic_effect_key.startswith("sek1:")
+
+
+@pytest.mark.parametrize("change,match", [
+    ({"content_hash": "wrong"}, "content hash"),
+    ({"target_identity": "other-channel"}, "target identity"),
+    ({"audience_manifest": {"entries": "invalid"}}, "audience manifest"),
+])
+def test_teams_marker_binding_refuses_changed_content_destination_or_audience(tmp_path: Path, change: dict, match: str) -> None:
+    request = _request(operation="teams_message.v1", target_identity="channel-1")
+    payload = json.loads(request.payload_json)
+    payload.update({"text": "synthetic", "audience_manifest": {"entries": [{"person_entity_id": "alice", "disposition": "included"}]}})
+    payload["authorized_effect"]["desired_value"] = {"text": "synthetic"}
+    payload["desired_effect"] = {"text": "synthetic"}
+    payload["authorized_effect"]["audience_manifest"] = payload["audience_manifest"]
+    payload["authorized_effect"]["intended_recipients"] = ["alice"]
+    payload.update(change)
+    request = replace(request, provider="teams", expected_revision=None, expected_state=None,
+                      payload_json=json.dumps(payload), desired_effect={"text": "synthetic"})
+    with pytest.raises(OutboxError, match=match):
+        _approve(tmp_path / "programs", request)
+
+
+def test_teams_marker_binding_is_retained_on_enqueued_row(tmp_path: Path) -> None:
+    request = _request(operation="teams_message.v1", target_identity="channel-1")
+    payload = json.loads(request.payload_json)
+    payload.update({"text": "synthetic", "audience_manifest": {"entries": [{"person_entity_id": "alice", "disposition": "included"}]}})
+    payload["authorized_effect"]["provider"] = "teams"
+    payload["authorized_effect"]["desired_value"] = {"text": "synthetic"}
+    payload["desired_effect"] = {"text": "synthetic"}
+    payload["authorized_effect"]["audience_manifest"] = payload["audience_manifest"]
+    payload["authorized_effect"]["intended_recipients"] = ["alice"]
+    request = replace(request, provider="teams", expected_revision=None, expected_state=None,
+                      payload_json=json.dumps(payload), desired_effect={"text": "synthetic"})
+    entry, _ = _enqueue(tmp_path / "programs", request)
+    retained = json.loads(entry.payload_json)
+    assert retained["provider_marker_evidence"]["target_identity"] == "channel-1"
+    assert retained["provider_marker_evidence"]["content_hash"] == desired_effect_hash({"text": "synthetic"})
+
+
+@pytest.mark.parametrize("change", ["empty", "different", "duplicate", "missing_recipients", "empty_recipients"])
+def test_marker_uses_approved_effect_content_destination_and_audience(tmp_path: Path, change: str) -> None:
+    from src.core.operation_capabilities import provider_marker_evidence
+
+    manifest = {"entries": [{"person_entity_id": "alice", "disposition": "included"}]}
+    payload = {"text": "synthetic", "target_identity": "channel", "audience_manifest": manifest,
+               "authorized_effect": {"desired_value": {"text": "synthetic"}, "target_identity": "channel",
+                                     "audience_manifest": manifest, "intended_recipients": ["alice"]}}
+    if change == "empty":
+        payload["authorized_effect"]["audience_manifest"] = {"entries": []}
+    elif change == "different":
+        payload["audience_manifest"] = {"entries": [{"person_entity_id": "bob", "disposition": "included"}]}
+    elif change == "duplicate":
+        payload["authorized_effect"]["audience_manifest"] = {"entries": [
+            {"person_entity_id": "alice", "disposition": "included"},
+            {"person_entity_id": "alice", "disposition": "excluded"},
+        ]}
+    elif change == "missing_recipients":
+        payload["authorized_effect"].pop("intended_recipients")
+        payload["intended_recipients"] = ["alice"]
+    else:
+        payload["authorized_effect"]["intended_recipients"] = []
+    with pytest.raises(ValueError):
+        provider_marker_evidence("teams_message.v1", payload)
 
 
 @pytest.mark.parametrize("expired_at", ["approval", "evidence"])
@@ -1074,6 +1213,10 @@ def test_provider_compensation_request_uses_approved_offline_policy(
     entry, _ = _enqueue(root, request)
     monkeypatch.setattr(
         "src.core.actuation_outbox.require_offline_compensation_operation",
+        lambda operation: "offline_compensation.v1",
+    )
+    monkeypatch.setattr(
+        "src.core.actuation_reconciliation.require_offline_compensation_operation",
         lambda operation: "offline_compensation.v1",
     )
 

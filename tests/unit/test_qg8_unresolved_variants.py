@@ -6,6 +6,8 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+
+from tests.support.confirm_test_flow import cli_choice, confirm_test_flow  # noqa: F401
 import yaml
 
 from src.commands.confirm import _has_unresolved_override_risks
@@ -104,9 +106,10 @@ def test_confirm_force_blocks_every_unresolved_risk_representation_without_write
                 "sys.stderr.write(r.stderr or '')\n"
                 "raise SystemExit(r.exit_code)\n"
             ),
-            json.dumps(
-                ["confirm", "--edition", EDITION_NAME, "--issue", "1", "--force"]
-            ),
+            json.dumps(cli_choice(
+                ["confirm", "--edition", EDITION_NAME, "--issue", "1", "--force"],
+                EDITION_NAME, 1, _workspace / "reports", _workspace / "archive", program_home.parent,
+            )),
         ],
         cwd=_REPO_ROOT,
     )

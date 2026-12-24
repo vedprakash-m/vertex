@@ -9,6 +9,8 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 import dotenv
 from typer import Typer
 from typer.testing import CliRunner
@@ -482,7 +484,7 @@ def test_report_command_runs_offline_dry_run_in_external_workspace(
     overrides_path.write_text(yaml.safe_dump(overrides_payload, sort_keys=False), encoding="utf-8")
     confirm_result = confirm.confirm_issue(
         "acme_weekly", issue, dry_run=True, reports_root=reports_root,
-        archive_root=archive_root, programs_root=programs_root, force=True,
+        archive_root=archive_root, programs_root=programs_root, ready_fixture=True, force=True,
     )
     assert confirm_result.exit_code == 0, confirm_result.failures
     assert not any(path.is_file() for root in archive_roots for path in root.rglob("*"))

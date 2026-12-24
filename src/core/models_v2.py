@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core.failure_taxonomy import FailureCategory
 from src.core.kusto_result_limits import KustoResultLimits
+from src.core.kusto_declared import KustoEvidenceContract
 from src.core.hypothesis_models import (
     AssertionEvaluation,
     AssertionOperator,
@@ -231,6 +232,7 @@ class KustoQuery:
     ado_filter: str | None = None
     ado_select: str | None = None
     result_limits: KustoResultLimits | None = None
+    evidence_contract: "KustoEvidenceContract | None" = None
 
     @property
     def is_authoritative_delivery_scope(self) -> bool:

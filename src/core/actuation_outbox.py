@@ -31,7 +31,7 @@ import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 from src.core._db import open_program_db
 from src.core.actuation_approval_store import (
@@ -54,6 +54,7 @@ from src.core.actuation_reconciliation import (
     desired_effect_hash,
     reconcile_effect,
     reconcile_uncertain_effect,
+    request_compensation,
     require_offline_compensation_operation,
 )
 from src.core.exceptions import CredentialExpired
@@ -73,7 +74,6 @@ from src.core.ledger.durable_outbox_store import (
     load_success_receipt,
     mark_audited,
     mark_completed,
-    mark_compensation_required,
     mark_dispatched_with_workspace_lease,
     mark_failed_terminal,
     mark_succeeded,
@@ -301,6 +301,7 @@ def create_actuation_approval(
     approved_at: datetime,
     expires_at: datetime,
     approval_id: str | None = None,
+    recorder: OperatorIdentity | None = None,
 ) -> ActuationApproval:
     return _create_actuation_approval(
         outbox_db_path(request.program_id, programs_root=programs_root),
@@ -309,6 +310,7 @@ def create_actuation_approval(
         approved_at=approved_at,
         expires_at=expires_at,
         approval_id=approval_id,
+        recorder=recorder,
     )
 
 
@@ -434,14 +436,14 @@ def _require_retained_dispatchable_operation(
         else None
     )
     if (
-        require_effect_binding
-        and semantic_effect_id is not None
+        semantic_effect_id is not None
         and (
-            (
-                semantic_owner is None
+            semantic_owner not in {None, entry.outbox_id}
+            or (
+                require_effect_binding
+                and semantic_owner is None
                 and not has_effect_binding(db_path, entry.outbox_id)
             )
-            or semantic_owner not in {None, entry.outbox_id}
         )
     ):
         raise OutboxError(
@@ -505,8 +507,7 @@ def enqueue_create_task_intent(
     normal crash-retry path, since ``operation_intent_id`` is persisted to
     the proposal manifest before the first dispatch attempt) gets back the
     already-enqueued row instead of a duplicate. Concurrent enqueue of the
-    *same* key from two processes is prevented upstream by the proposal
-    manifest's own file lock, not by this function.
+    *same* key is serialized by the outbox transaction.
 
     When ``effect_id`` is given and already bound to an outbox row, that row
     is returned and no second effect is enqueued.
@@ -901,6 +902,9 @@ def _drive_one(
     org = str(metadata.get("org") or "")
     project = str(metadata.get("project") or "")
 
+    _require_retained_dispatchable_operation(
+        leased, db_path=db_path, program_id=program_id, require_effect_binding=False,
+    )
     if qualified_context is None:
         dispatched = mark_dispatched_with_workspace_lease(
             db_path,
@@ -1167,10 +1171,9 @@ def _drive_one(
         raise OutboxError("Create success receipt is missing or changed; manual reconciliation required")
     if result.compensation_required:
         assert compensation_operation is not None
-        compensated_entry = mark_compensation_required(
+        compensated_entry = request_compensation(
             db_path, leased.outbox_id, owner=owner, fencing_token=fencing,
             reason=result.failure_reason or "provider effect requires compensation",
-            compensation_operation=compensation_operation,
             workspace_lease=workspace_lease, programs_root=programs_root,
         )
         receipt = json.loads(retained_receipt)
@@ -1229,20 +1232,19 @@ def _resume_success(
     if receipt.get("compensation_required") is True:
         payload_fields = json.loads(observed.payload_json)
         try:
-            compensation_operation = require_offline_compensation_operation(
+            require_offline_compensation_operation(
                 str(payload_fields.get("operation") or "")
             )
         except OutboxError as error:
             raise OutboxError(
                 "Retained compensation request has no approved compensation operation"
             ) from error
-        retained = mark_compensation_required(
+        retained = request_compensation(
             db_path,
             retained.outbox_id,
             owner=owner,
             fencing_token=retained.lease_fencing_token,
             reason="Retained provider effect requires compensation",
-            compensation_operation=compensation_operation,
             workspace_lease=workspace_lease,
             programs_root=programs_root,
         )
@@ -1494,10 +1496,13 @@ def reconcile_uncertain_create_task(
     reconciled_by: str,
     reconciliation: EffectReconciliation | None = None,
     programs_root: Path = PROGRAMS_ROOT,
+    expected_entry: OutboxEntry | None = None,
 ) -> ActuationDispatchOutcome:
     """Production create-task adapter for the capability-bound reconciler."""
     db_path = outbox_db_path(program_id, programs_root=programs_root)
     entry = load_entry(db_path, idempotency_key)
+    if expected_entry is not None and entry != expected_entry:
+        raise OutboxError("Retained create row changed during provider lookup")
     if entry is None or entry.status != "uncertain_remote_state":
         raise OutboxError(
             "Marker reconciliation applies only to an uncertain_remote_state row"
@@ -1522,6 +1527,7 @@ def reconcile_uncertain_create_task(
         idempotency_key,
         reconciled_by=reconciled_by,
         provider_lookup=observe,
+        expected_entry=entry,
     )
     if outcome.status == "completed":
         payload_fields = json.loads(entry.payload_json)

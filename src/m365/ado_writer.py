@@ -30,6 +30,7 @@ from src.core.actuation_reconciliation import (
     audience_manifest_hash,
     desired_effect_hash,
     reconcile_effect,
+    request_compensation,
 )
 from src.core.ledger.durable_outbox_store import OutboxError, load_entry, load_success_receipt
 from src.core.operation_capabilities import (
@@ -49,7 +50,9 @@ from src.core.models_v2 import Signal, SignalReviewDecision
 from src.core.signal_dedup import is_duplicate_signal
 from src.core.signal_classification import classify_signal as _classify_signal
 from src.core.store_factory import build_signal_store_for_program_id
-from src.core.workspace_lease import ACTUATION_DISPATCH_DOMAIN, LeaseHeldByAnotherOwner
+from src.core.workspace_lease import (
+    ACTUATION_DISPATCH_DOMAIN, LeaseHandle, LeaseHeldByAnotherOwner, is_lease_expired, read_lease_state,
+)
 
 
 log = logging.getLogger(__name__)
@@ -215,6 +218,7 @@ class ADOWriter:
         *,
         action_id: str,
         rolled_back_at: datetime | None = None,
+        workspace_lease: LeaseHandle | None = None,
     ) -> ADORollbackArtifacts:
         with open_locked_proposal_manifest(manifest_path) as manifest_handle:
             proposal, _ = read_proposal_manifest_from_handle(manifest_handle)
@@ -229,6 +233,7 @@ class ADOWriter:
                         entry,
                         action_id=action_id,
                         rolled_back_at=resolved_rolled_back_at,
+                        workspace_lease=workspace_lease,
                     )
                 )
             except LeaseHeldByAnotherOwner as error:
@@ -375,6 +380,7 @@ class ADOWriter:
                         entry, entry_status="failed",
                         status_reason="Create intent or destination changed; reconciliation required before recovery.",
                     )
+                retained = None
                 if entry.outbox_id is not None:
                     retained = load_entry(
                         outbox_db_path(proposal.program_id, programs_root=self._programs_root),
@@ -426,6 +432,11 @@ class ADOWriter:
                     if entry.outbox_id is not None
                     else None
                 )
+                if retained is not None and retained_outbox != retained:
+                    return replace(
+                        entry, entry_status="failed", operation_intent_id=operation_intent_id,
+                        status_reason="Retained create row changed during provider lookup; reconciliation required.",
+                    )
                 if existing_id is None:
                     if retained_outbox is None or retained_outbox.status not in {
                         "pending", "uncertain_remote_state",
@@ -446,6 +457,7 @@ class ADOWriter:
                             marker_lookup=lambda _entry: None,
                             reconciled_by="ado_writer:verified-absent",
                             programs_root=self._programs_root,
+                            expected_entry=retained_outbox,
                         )
                         if absent.status != "pending":
                             return replace(
@@ -490,6 +502,7 @@ class ADOWriter:
                             reconciled_by="ado_writer:provider-readback",
                             reconciliation=reconciliation,
                             programs_root=self._programs_root,
+                            expected_entry=retained_outbox,
                         )
                         if closeout.status != "completed":
                             return replace(
@@ -744,6 +757,7 @@ class ADOWriter:
         *,
         action_id: str,
         rolled_back_at: datetime,
+        workspace_lease: LeaseHandle | None = None,
     ) -> ADORollbackEntryResult:
         if entry.entry_status != "applied":
             return ADORollbackEntryResult(
@@ -760,6 +774,90 @@ class ADOWriter:
                 status="skipped",
                 status_reason="rollback of task creation is not supported",
             )
+
+        operation = {
+            "add_comment": "add_comment.v1",
+            "add_tag": "add_tag.v1",
+            "remove_tag": "add_tag.v1",
+            "set_tags": "add_tag.v1",
+            "set_field": "set_field.v1",
+        }.get(entry.action)
+        if operation is not None and entry.action in {"add_comment", "add_tag", "set_field"} and entry.outbox_id is not None:
+            db = outbox_db_path(proposal.program_id, programs_root=self._programs_root)
+            retained = load_entry(db, entry.outbox_id)
+            if retained is not None and retained.status in {"succeeded", "audited", "compensation_required"}:
+                try:
+                    retained_payload = json.loads(retained.payload_json)
+                except (TypeError, ValueError):
+                    retained_payload = None
+                if not isinstance(retained_payload, dict) or retained_payload.get("operation") != operation:
+                    return ADORollbackEntryResult(
+                        work_item_id=entry.work_item_id, action=entry.action, status="failed",
+                        status_reason="Retained compensation operation does not match the proposal; inverse provider write remains disabled.",
+                    )
+                if entry.action == "add_comment":
+                    effect = {"text": entry.proposed_value}
+                elif entry.action == "add_tag":
+                    effect = {"tag": entry.proposed_value}
+                else:
+                    effect = {"field": entry.field_or_tag, "value": entry.proposed_value}
+                try:
+                    desired = normalize_semantic_payload(operation, effect)
+                except (TypeError, ValueError):
+                    desired = None
+                if (
+                    retained_payload.get("proposal_id") != proposal.id
+                    or retained_payload.get("target_identity") != str(entry.work_item_id)
+                    or desired is None
+                    or json.dumps(retained_payload.get("desired_effect"), sort_keys=True, separators=(",", ":")) !=
+                    json.dumps(desired, sort_keys=True, separators=(",", ":"))
+                    or (entry.operation_intent_id is not None
+                        and retained_payload.get("operation_intent_id") != entry.operation_intent_id)
+                ):
+                    return ADORollbackEntryResult(
+                        work_item_id=entry.work_item_id, action=entry.action, status="failed",
+                        status_reason="Retained compensation proposal, target or effect does not match; inverse provider write remains disabled.",
+                    )
+                if (
+                    workspace_lease is None
+                    or workspace_lease.program_id != proposal.program_id
+                    or workspace_lease.mutation_domain != ACTUATION_DISPATCH_DOMAIN
+                ):
+                    return ADORollbackEntryResult(
+                        work_item_id=entry.work_item_id, action=entry.action, status="failed",
+                        status_reason="Retained compensation could not be recorded; inverse provider write remains disabled.",
+                    )
+                if retained.status == "compensation_required":
+                    current = read_lease_state(proposal.program_id, mutation_domain=ACTUATION_DISPATCH_DOMAIN,
+                                               programs_root=self._programs_root)
+                    recorded = current is not None and current == workspace_lease and not is_lease_expired(current)
+                elif retained.lease_owner is not None:
+                    try:
+                        request_compensation(
+                            db, retained.outbox_id, owner=retained.lease_owner,
+                            fencing_token=retained.lease_fencing_token,
+                            reason="Retained ADO rollback requests offline compensation",
+                            expected_entry=retained,
+                            workspace_lease=workspace_lease, programs_root=self._programs_root,
+                        )
+                    except OutboxError:
+                        return ADORollbackEntryResult(
+                            work_item_id=entry.work_item_id, action=entry.action, status="failed",
+                            status_reason="Retained compensation could not be recorded; inverse provider write remains disabled.",
+                        )
+                    else:
+                        recorded = True
+                else:
+                    recorded = False
+                if recorded:
+                    return ADORollbackEntryResult(
+                        work_item_id=entry.work_item_id, action=entry.action, status="failed",
+                        status_reason=f"{operation} compensation recorded; inverse provider write remains disabled.",
+                    )
+                return ADORollbackEntryResult(
+                    work_item_id=entry.work_item_id, action=entry.action, status="failed",
+                    status_reason="Retained compensation could not be recorded; inverse provider write remains disabled.",
+                )
 
         if entry.action == "add_comment":
             return ADORollbackEntryResult(

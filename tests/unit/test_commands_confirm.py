@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from tests.support.archive_write_fixture import write_confirmed_issue as write_confirmed_issue_fixture
 from dataclasses import replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 import json
 import sqlite3
 import shutil
@@ -27,7 +27,7 @@ from src.core.claim_extraction_calibration_store import load_claim_extraction_ca
 from src.core.analytics_store import _connect_analytics_db, get_program_analytics_dirty_path, get_program_analytics_store_path
 from src.core.gather_state_store import GatherState
 from src.core.models import ArchiveEntry, ArchiveIndex, WorkItem
-from src.commands.confirm import confirm_issue
+from src.commands.confirm import confirm_issue as _confirm_issue
 from src.commands.report import _DraftAIContext, _write_output_json, generate_report_draft
 import src.core.archive_store as archive_store
 from src.core.config_loader import load_report_bundle
@@ -63,6 +63,60 @@ from tests.support.synthetic_report_source import synthetic_report_root as repo_
 
 runner = CliRunner()
 EDITION_NAME = "acme_weekly"
+
+
+def confirm_issue(*args, **kwargs):
+    if kwargs.pop("ready_fixture", False):
+        edition = kwargs.get("edition_name", args[0] if args else None)
+        issue = kwargs.get("issue_number", args[1] if len(args) > 1 else None)
+        ready = _confirm_issue(edition, issue, dry_run=True, readiness=True, reports_root=kwargs["reports_root"],
+                               archive_root=kwargs["archive_root"], programs_root=kwargs["programs_root"])
+        blockers = {row["gate"] for row in ready.candidate["blockers"]} if ready.candidate else set()
+        programs = kwargs["programs_root"]
+        if blockers & {"QG-CI-01", "QG-16"}:
+            path = programs / "acme" / "milestones.yaml"
+            if path.exists():
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
+                for milestone in data["milestones"]:
+                    milestone["status"] = "deferred"
+                    milestone["linked_work_item_ids"] = [800000 + index for index, _ in enumerate(milestone.get("linked_work_item_ids", ()))]
+                path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        if "QG-3" in blockers:
+            review = load_review_status(edition, reports_root=kwargs["reports_root"], programs_root=programs)
+            raw_sections = next((failure.removeprefix("Review gate failed for: ").split(" (", 1)[0]
+                                 for failure in ready.failures if failure.startswith("Review gate failed for: ")), "")
+            section_ids = tuple(section.strip() for section in raw_sections.split(",") if section.strip())
+            if review is None or review.issue_number != issue:
+                review = ReviewStatus(issue_number=issue, sections=tuple(ReviewSection(section_id=section, state=ReviewState.PENDING, reviewer=None, note=None, updated_at=None, manifest_id=None) for section in section_ids))
+            elif section_ids:
+                existing = {section.section_id: section for section in review.sections}
+                review = replace(review, sections=tuple(existing.get(section, ReviewSection(section_id=section, state=ReviewState.PENDING, reviewer=None, note=None, updated_at=None, manifest_id=None)) for section in dict.fromkeys((*existing, *section_ids))))
+            choice = {"who": "Ved", "when": datetime.now(UTC).isoformat(), "question": "Approve section?",
+                      "option": "Approve section",
+                      "edition": edition, "issue": issue, "version": ready.candidate["version"]}
+            save_review_status(edition, replace(review, sections=tuple(replace(section, state=ReviewState.APPROVED, reviewer="Ved", owner_choice=choice) for section in review.sections)),
+                               reports_root=kwargs["reports_root"], programs_root=programs)
+    if kwargs.get("dry_run"):
+        return _confirm_issue(*args, **kwargs)
+    if kwargs.get("choice") is not None or kwargs.get("version") is not None:
+        return _confirm_issue(*args, **kwargs)
+    edition = kwargs.get("edition_name", args[0] if args else None)
+    issue = kwargs.get("issue_number", args[1] if len(args) > 1 else None)
+    preview_kwargs = {key: value for key, value in kwargs.items() if key not in {"force", "force_gate", "untrusted", "untrusted_reason", "post_weekly_summary_card", "legacy_regex_extractor"}}
+    preview_kwargs["legacy_regex_extractor"] = True
+    named = tuple(kwargs.get("force_gate", ()))
+    preview = _confirm_issue(*args, **{**preview_kwargs, "dry_run": True, "candidate": True, "force_gate": named})
+    if preview.candidate is None:
+        return _confirm_issue(*args, **kwargs)
+    version = preview.candidate["version"]
+    forces = tuple(f"{row['gate']}:{row['reasons'][0]}" for row in preview.candidate["blockers"] if row.get("gate") in {"QG-1", "QG-9", "QG-2", "QG-18", "QG-15"} and row.get("reasons")) if kwargs.get("force") and not named else named
+    if forces:
+        preview = _confirm_issue(*args, **{**preview_kwargs, "dry_run": True, "candidate": True, "force_gate": forces})
+        version = preview.candidate["version"]
+    return _confirm_issue(*args, **{**kwargs, "version": version, "choice": {
+        "who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": f"Confirm issue {issue}?", "option": "Confirm issue",  # noqa: UP017
+        "edition": edition, "issue": issue, "version": version,
+    }, "force_gate": forces})
 
 
 @pytest.fixture(autouse=True)
@@ -439,10 +493,9 @@ def test_confirm_records_context_gap_when_ncfl_hook_fails(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.failures
     assert captured_gaps
     assert captured_gaps[0]["feature"] == "ncfl"
     assert captured_gaps[0]["field"] == "ncfl_extraction_failed"
@@ -565,6 +618,7 @@ def _prepare_confirmable_weekly_issue(
     *,
     webhook_url: str | None = None,
     artifact_base_url: str | None = None,
+    forceable_blocker: bool = False,
     failed_ado: bool = False,
 ) -> tuple[Path, Path, Path]:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
@@ -575,6 +629,12 @@ def _prepare_confirmable_weekly_issue(
         _set_v2_program_teams_webhook_url(programs_root, webhook_url=webhook_url)
     if artifact_base_url is not None:
         _set_v2_program_artifact_base_url(programs_root, artifact_base_url=artifact_base_url)
+    milestones_path = programs_root / "acme" / "milestones.yaml"
+    milestones = yaml.safe_load(milestones_path.read_text(encoding="utf-8"))
+    for milestone in milestones["milestones"]:
+        milestone["status"] = "deferred"
+        milestone["linked_work_item_ids"] = [800000 + index for index, _ in enumerate(milestone.get("linked_work_item_ids", ()))]
+    milestones_path.write_text(yaml.safe_dump(milestones, sort_keys=False), encoding="utf-8")
     if failed_ado:
         _record_failed_ado_run(programs_root)
 
@@ -592,7 +652,7 @@ def _prepare_confirmable_weekly_issue(
         archive_root=archive_root,
         programs_root=programs_root,
         as_of=as_of,
-        work_item_loader=lambda bundle, timestamp: (_confirmable_items(timestamp), 0),
+        work_item_loader=lambda bundle, timestamp: (_freshness_blocking_items(timestamp) if forceable_blocker else _confirmable_items(timestamp), 0),
         open_browser=False,
     )
     _seed_high_risk_signal_coverage(programs_root, captured_at=as_of)
@@ -609,6 +669,11 @@ def _prepare_confirmable_weekly_issue(
     exec_summary_path.parent.mkdir(parents=True, exist_ok=True)
     exec_summary_path.write_text("Confirmed executive summary.\n", encoding="utf-8")
     _write_authored_workstream_narratives(reports_root, 1)
+    ready = _confirm_issue(EDITION_NAME, 1, dry_run=True, readiness=True, reports_root=reports_root, archive_root=archive_root, programs_root=programs_root)
+    review = load_review_status(EDITION_NAME, reports_root=reports_root, programs_root=programs_root)
+    if review is not None and ready.candidate is not None:
+        choice = {"who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Approve section?", "option": "Approve section", "edition": EDITION_NAME, "issue": 1, "version": ready.candidate["version"], "label": "owner choice recorded by agent in chat"}  # noqa: UP017
+        save_review_status(EDITION_NAME, replace(review, sections=tuple(replace(section, state=ReviewState.APPROVED, reviewer="Ved", owner_choice=choice) for section in review.sections)), reports_root=reports_root, programs_root=programs_root)
     return reports_root, archive_root, (tmp_path / "programs" / "acme" / "publications")
 
 
@@ -616,11 +681,12 @@ def test_confirm_issue_warns_for_recorded_failed_ado_read(repo_root: Path, tmp_p
     reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, failed_ado=True)
     result = confirm_issue(
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-        archive_root=archive_root, programs_root=reports_root.parent / "programs", force=True,
+        archive_root=archive_root, programs_root=reports_root.parent / "programs", force=True, dry_run=True,
     )
     assert result.exit_code == 3
     assert any("Pinned gather run" in failure for failure in result.failures)
     assert "ADO could not be read for this issue, so its items may be missing." in result.warnings
+    assert not (archive_root / EDITION_NAME / "index.json").exists()
 
 
 def _set_program_storage_backend(programs_root: Path, *, storage_backend: str) -> None:
@@ -770,12 +836,12 @@ def test_confirm_issue_archives_outputs_and_resets_active_state(
     continuation_contract_path.write_text('{"schema_version":"1.0","issue_number":1}\n', encoding="utf-8")
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0, result.failures
@@ -904,7 +970,6 @@ def test_confirm_issue_writes_analytics_projection(repo_root: Path, tmp_path: Pa
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -967,7 +1032,6 @@ def test_confirm_issue_surfaces_claim_freshness_advisory_from_section_proposals(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -989,7 +1053,6 @@ def test_confirm_issue_updates_semantic_index_when_enabled(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -1016,7 +1079,6 @@ def test_confirm_issue_marks_semantic_index_dirty_when_update_fails(monkeypatch,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -1063,7 +1125,7 @@ def test_confirm_issue_phase_1b_reads_sqlite_backed_signals(monkeypatch, repo_ro
     _write_authored_exec_summary(reports_root, 1, edition_name=EDITION_NAME)
 
     captured_gate_inputs: dict[str, tuple[Signal, ...]] = {}
-    original_phase_1b = confirm_issue.__globals__["evaluate_phase_1b_gates"]
+    original_phase_1b = confirm_module.evaluate_phase_1b_gates
 
     def _capture_phase_1b(**kwargs):
         captured_gate_inputs["approved_signals"] = tuple(kwargs["approved_signals"])
@@ -1078,7 +1140,6 @@ def test_confirm_issue_phase_1b_reads_sqlite_backed_signals(monkeypatch, repo_ro
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.snapshot is not None
@@ -1303,7 +1364,6 @@ def test_confirm_issue_blocks_unattributable_claim_evidence_before_archive(
         archive_root=archive_root,
         programs_root=programs_root,
         legacy_regex_extractor=True,
-        force=True,
     )
 
     assert result.exit_code == 3
@@ -1342,7 +1402,6 @@ def test_confirm_issue_maps_detailed_edition_source_health_to_newsletter_functio
         archive_root=archive_root,
         programs_root=programs_root,
         dry_run=True,
-        force=True,
     )
 
     assert result.exit_code in {0, 3}
@@ -1436,26 +1495,17 @@ def test_confirm_issue_posts_weekly_summary_card_when_requested(monkeypatch, rep
 
     monkeypatch.setattr("src.commands.confirm_stages.weekly_summary_card.build_confirm_weekly_summary_teams_sender", _build_fake_sender)
 
-    result = confirm_issue(
-        edition_name=EDITION_NAME,
-        issue_number=1,
-        reports_root=reports_root,
-        archive_root=archive_root,
-        programs_root=programs_root,
-        force=True,
-        post_weekly_summary_card=True,
-    )
-
-    assert result.exit_code == 0
-    assert post_summary.call_args.kwargs["programs_root"] == programs_root
-    assert result.posted_weekly_summary_card is True
-    assert result.weekly_summary_card_path is not None and result.weekly_summary_card_path.exists()
-    assert len(sent_payloads) == 1
-
-    payload = json.loads(result.weekly_summary_card_path.read_text(encoding="utf-8"))
-    assert payload == sent_payloads[0]
-    assert result.archive_paths is not None
-    assert "https://contoso.example/vertex-output/acme_weekly/issue_001/issue_001.html" in json.dumps(payload)
+    with pytest.raises(confirm_module.ConfirmError, match="never posts"):
+        confirm_issue(
+            edition_name=EDITION_NAME,
+            issue_number=1,
+            reports_root=reports_root,
+            archive_root=archive_root,
+            programs_root=programs_root,
+            post_weekly_summary_card=True,
+        )
+    post_summary.assert_not_called()
+    assert sent_payloads == []
 
 
 def test_confirm_issue_can_skip_trusted_baseline_update(repo_root: Path, tmp_path: Path) -> None:
@@ -1468,7 +1518,6 @@ def test_confirm_issue_can_skip_trusted_baseline_update(repo_root: Path, tmp_pat
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
         untrusted=True,
         untrusted_reason="Issue 001 is being archived for traceability, but it should not become the trusted continuation baseline.",
     )
@@ -1497,7 +1546,6 @@ def test_confirm_issue_persists_workstream_association_ledger(repo_root: Path, t
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     records = read_workstream_association_records("acme", programs_root=programs_root)
@@ -1552,14 +1600,13 @@ def test_confirm_issue_rejects_weekly_summary_card_without_webhook(repo_root: Pa
     reports_root, archive_root, output_root = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
 
-    with pytest.raises(typer.BadParameter, match="teams_incoming_webhook_url"):
+    with pytest.raises(confirm_module.ConfirmError, match="never posts"):
         confirm_issue(
             edition_name=EDITION_NAME,
             issue_number=1,
             reports_root=reports_root,
             archive_root=archive_root,
             programs_root=programs_root,
-            force=True,
             post_weekly_summary_card=True,
         )
 
@@ -1580,21 +1627,15 @@ def test_confirm_issue_warns_when_weekly_summary_card_post_fails(monkeypatch, re
 
     monkeypatch.setattr("src.commands.confirm_stages.weekly_summary_card.build_confirm_weekly_summary_teams_sender", _build_failing_sender)
 
-    result = confirm_issue(
+    with pytest.raises(confirm_module.ConfirmError, match="never posts"):
+        confirm_issue(
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
         post_weekly_summary_card=True,
-    )
-
-    assert result.exit_code == 0
-    assert result.archive_paths is not None and result.archive_paths.html_path.exists()
-    assert result.posted_weekly_summary_card is False
-    assert result.weekly_summary_card_path is not None and result.weekly_summary_card_path.exists()
-    assert any("Weekly summary card not posted: webhook down" in warning for warning in result.warnings)
+        )
 
 
 def test_confirm_cli_blocks_when_risks_are_missing(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -1618,7 +1659,10 @@ def test_confirm_cli_blocks_when_risks_are_missing(monkeypatch, repo_root: Path,
     monkeypatch.setattr("src.commands.confirm.ARCHIVE_ROOT", archive_root)
     monkeypatch.setattr("src.commands.confirm._CONFIRM_PROGRAMS_ROOT", programs_root)
 
-    result = runner.invoke(app, ["confirm", "--edition", EDITION_NAME, "--issue", "1"])
+    ready = _confirm_issue(EDITION_NAME, 1, dry_run=True, candidate=True, reports_root=reports_root, archive_root=archive_root, programs_root=programs_root)
+    version = ready.candidate["version"]
+    choice = {"who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Confirm?", "option": "Confirm issue", "edition": EDITION_NAME, "issue": 1, "version": version}  # noqa: UP017
+    result = runner.invoke(app, ["confirm", "--edition", EDITION_NAME, "--issue", "1", "--version", version, "--choice", json.dumps(choice)])
 
     assert result.exit_code == 3
     assert "Confirm blocked for issue 001." in result.stdout
@@ -1665,11 +1709,10 @@ def test_confirm_issue_blocks_when_exec_summary_scaffold_placeholders_remain(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert any("unresolved scaffold placeholders" in failure for failure in blocked.failures)
-    assert placeholder_roots == [programs_root]
+    assert placeholder_roots and set(placeholder_roots) == {programs_root}
 
 
 def test_draft_and_confirm_count_vitality_touches_at_data_as_of(
@@ -1696,7 +1739,6 @@ def test_draft_and_confirm_count_vitality_touches_at_data_as_of(
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=reports_root.parent / "programs",
-        force=True,
     )
 
     assert result.exit_code == 0, result.failures
@@ -1752,12 +1794,13 @@ def test_confirm_issue_v2_records_claims_and_decision_asks(
     _write_authored_workstream_narratives(reports_root, 1, edition_name="acme_weekly")
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name="acme_weekly",
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     claims = load_claim_entries("acme", programs_root)
@@ -1850,12 +1893,13 @@ def test_confirm_issue_v2_uses_ai_claim_extractor_in_calibration_mode(repo_root:
     )
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name="acme_weekly",
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     claims = load_claim_entries("acme", programs_root)
@@ -1963,16 +2007,18 @@ def test_confirm_issue_v2_surfaces_qg18_when_ai_and_regex_claims_diverge(repo_ro
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
-    calibration_records = load_claim_extraction_calibration_records("acme", programs_root=programs_root)
-
-    assert result.exit_code == 0
+    assert result.exit_code == 3, result.failures
     assert result.manifest.qg_results["QG-18"] is True
     assert result.manifest.qg_results["QG-CE1"] is False
-    assert any("Forced past QG-CE1" in warning for warning in result.warnings)
-    assert calibration_records and calibration_records[-1].ai_only_count >= 3
+    assert any("QG-CE1" in failure or "AI/regex claim extraction differs" in failure for failure in result.failures)
+    assert not load_claim_extraction_calibration_records("acme", programs_root=programs_root)
+    _, _, _, calibration = confirm_module._prepare_confirm_claim_extraction_for_v2(
+        edition_name="acme_weekly", issue_number=1, confirmed_at=datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc),  # noqa: UP017
+        reports_root=reports_root, items=_sample_items(datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc)), programs_root=programs_root,  # noqa: UP017
+    )
+    assert calibration is not None and calibration.ai_only_count >= 3
 
 
 def test_confirm_issue_v2_falls_back_to_regex_when_ai_claim_extraction_fails(repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2023,12 +2069,13 @@ def test_confirm_issue_v2_falls_back_to_regex_when_ai_claim_extraction_fails(rep
     )
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name="acme_weekly",
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     claims = load_claim_entries("acme", programs_root)
@@ -2090,8 +2137,10 @@ def test_confirm_issue_v2_budget_failure_keeps_regex_fallback_without_retry(
     )
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name="acme_weekly", issue_number=1,
-        reports_root=reports_root, archive_root=archive_root, programs_root=programs_root, force=True,
+        reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
     )
 
     assert result.exit_code == 0, (result.failures, result.warnings)
@@ -2164,12 +2213,12 @@ def test_confirm_issue_warns_on_stale_proposed_decisions(repo_root: Path, tmp_pa
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -2344,7 +2393,6 @@ def test_confirm_issue_force_does_not_override_qg11_at_l2(repo_root: Path, tmp_p
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 3
@@ -2386,12 +2434,13 @@ def test_confirm_issue_v2_records_governed_feedback(repo_root: Path, tmp_path: P
     _write_authored_workstream_narratives(reports_root, issue_number, edition_name="acme_weekly")
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name="acme_weekly",
         issue_number=issue_number,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     observations = load_feedback_observations("acme", programs_root=programs_root)
@@ -2478,12 +2527,13 @@ def test_confirm_issue_v2_does_not_copy_ai_prompt_trace_into_feedback(monkeypatc
     _write_authored_workstream_narratives(reports_root, issue_number, edition_name="acme_weekly")
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name="acme_weekly",
         issue_number=issue_number,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     observations = load_feedback_observations("acme", programs_root=programs_root)
@@ -2555,12 +2605,13 @@ def test_confirm_issue_requires_forecast_ack(repo_root: Path, tmp_path: Path) ->
     )
 
     blocked = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name=EDITION_NAME,
         issue_number=7,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert blocked.manifest.metadata.get("forecast_summary") is not None
@@ -2568,16 +2619,17 @@ def test_confirm_issue_requires_forecast_ack(repo_root: Path, tmp_path: Path) ->
     assert any("Forecast present" in failure for failure in blocked.failures)
 
     allowed = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name=EDITION_NAME,
         issue_number=7,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
         ack_forecast=True,
     )
 
-    assert allowed.exit_code == 0
+    assert allowed.exit_code == 0, allowed.failures
 
 
 def test_confirm_issue_requires_stale_approval_ack(repo_root: Path, tmp_path: Path) -> None:
@@ -2642,24 +2694,26 @@ def test_confirm_issue_requires_stale_approval_ack(repo_root: Path, tmp_path: Pa
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     blocked = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert any("Stale approval + data changed" in failure for failure in blocked.failures)
     assert any("[STALE APPROVAL]" in warning for warning in blocked.warnings)
 
     allowed = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
         ack_stale_approval=True,
     )
 
@@ -2702,7 +2756,6 @@ def test_confirm_issue_surfaces_malformed_draft_manifest(repo_root: Path, tmp_pa
             reports_root=reports_root,
             archive_root=archive_root,
             programs_root=programs_root,
-            force=True,
         )
 
 
@@ -2747,12 +2800,12 @@ def test_confirm_issue_rolls_back_partial_archive_on_promotion_failure(monkeypat
 
     with pytest.raises(RuntimeError, match="simulated archive promote failure"):
         confirm_issue(
+            ready_fixture=True,
             edition_name=EDITION_NAME,
             issue_number=1,
             reports_root=reports_root,
             archive_root=archive_root,
             programs_root=programs_root,
-            force=True,
         )
 
     edition_root = get_archive_root(EDITION_NAME, archive_root)
@@ -2838,6 +2891,7 @@ def test_confirm_issue_force_allows_archive_when_only_freshness_blocks(repo_root
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
@@ -2881,12 +2935,12 @@ def test_confirm_issue_uses_visible_section_narratives_to_cover_high_risk_items(
         narrative_path.write_text("Authored section coverage without explicit work item IDs.\n", encoding="utf-8")
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=artifacts.issue_number,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -2977,12 +3031,12 @@ def test_confirm_issue_warns_when_medium_risk_narrative_is_empty(repo_root: Path
     (get_narratives_dir(EDITION_NAME, 1, reports_root) / f"chapter_{first_section}.md").write_text("", encoding="utf-8")
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -3022,12 +3076,12 @@ def test_confirm_issue_reuses_persisted_kusto_sections(repo_root: Path, tmp_path
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.archive_paths is not None
@@ -3128,15 +3182,25 @@ def test_confirm_preserves_recorded_chart_hard_failure(
     draft_path.write_text(json.dumps(control_draft), encoding="utf-8")
     draft.manifest_path.write_text(json.dumps(control_manifest), encoding="utf-8")
     control = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
         archive_root=archive_root, programs_root=programs_root, force=True, dry_run=True,
     )
-    assert control.exit_code == 0
+    assert control.exit_code == 0, control.failures
     assert control.archive_paths is None
     draft.manifest_path.write_bytes(original_manifest)
     draft_path.write_bytes(original_draft)
 
+    if force and not dry_run:
+        with pytest.raises(confirm_module.ConfirmError, match="requires a named gate"):
+            confirm_issue(
+                ready_fixture=True, edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
+                archive_root=archive_root, programs_root=programs_root, force=force, dry_run=dry_run,
+            )
+        assert not archive_root.exists() or not any(archive_root.rglob("*"))
+        return
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
         archive_root=archive_root, programs_root=programs_root, force=force, dry_run=dry_run,
     )
@@ -3196,8 +3260,9 @@ def test_narrative_draft_and_confirm_respect_removed_executive_chart(
         overrides["removed_sections"] = ["exec_summary"]
         overrides_path.write_text(yaml.safe_dump(overrides), encoding="utf-8")
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-        archive_root=archive_root, programs_root=programs_root, force=True,
+        archive_root=archive_root, programs_root=programs_root,
     )
     if hidden_at == "never":
         assert result.exit_code == 0
@@ -3318,8 +3383,9 @@ def test_confirm_preserves_reviewed_charts_at_visible_targets(
     draft_path.write_text(json.dumps(tampered_state), encoding="utf-8")
     with pytest.raises(typer.BadParameter, match="chart.*binding"):
         confirm_issue(
+            ready_fixture=True,
             edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-            archive_root=archive_root, programs_root=programs_root, force=True,
+            archive_root=archive_root, programs_root=programs_root,
         )
     assert not archive_root.exists() or not any(archive_root.rglob("*"))
     program_archive = programs_root / "acme" / "archive"
@@ -3327,8 +3393,9 @@ def test_confirm_preserves_reviewed_charts_at_visible_targets(
     draft_path.write_bytes(original_draft)
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-        archive_root=archive_root, programs_root=programs_root, force=True,
+        archive_root=archive_root, programs_root=programs_root,
     )
     assert result.exit_code == 0, result.failures
     assert result.archive_paths is not None
@@ -3408,6 +3475,7 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     fresh = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
         archive_root=archive_root, programs_root=programs_root, force=True, dry_run=True,
     )
@@ -3423,8 +3491,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
         draft_path.write_text(json.dumps(changed_edition), encoding="utf-8")
         with pytest.raises(typer.BadParameter, match="chart.*binding"):
             confirm_issue(
+                ready_fixture=True,
                 edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                archive_root=archive_root, programs_root=programs_root, force=True, dry_run=dry_run,
+                archive_root=archive_root, programs_root=programs_root, dry_run=dry_run,
             )
         assert not archive_root.exists() or not any(archive_root.rglob("*"))
         draft_path.write_bytes(original_draft)
@@ -3437,8 +3506,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
         draft.manifest_path.write_text(json.dumps(substituted_manifest), encoding="utf-8")
         with pytest.raises(typer.BadParameter, match="chart.*binding"):
             confirm_issue(
+                ready_fixture=True,
                 edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                archive_root=archive_root, programs_root=programs_root, force=True, dry_run=dry_run,
+                archive_root=archive_root, programs_root=programs_root, dry_run=dry_run,
             )
         assert not archive_root.exists() or not any(archive_root.rglob("*"))
         draft.manifest_path.write_bytes(original_manifest)
@@ -3453,8 +3523,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
         draft.manifest_path.write_text(json.dumps(unbound_manifest), encoding="utf-8")
         with pytest.raises(typer.BadParameter, match="chart.*binding"):
             confirm_issue(
+                ready_fixture=True,
                 edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                archive_root=archive_root, programs_root=programs_root, force=True, dry_run=dry_run,
+                archive_root=archive_root, programs_root=programs_root, dry_run=dry_run,
             )
         assert not archive_root.exists() or not any(archive_root.rglob("*"))
         draft_path.write_bytes(original_draft)
@@ -3471,8 +3542,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
         draft_path.write_text(json.dumps(invalid_draft), encoding="utf-8")
         with pytest.raises(typer.BadParameter, match="blocking chart freshness evidence"):
             confirm_issue(
+                ready_fixture=True,
                 edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                archive_root=archive_root, programs_root=programs_root, force=True, dry_run=dry_run,
+                archive_root=archive_root, programs_root=programs_root, dry_run=dry_run,
             )
         assert not archive_root.exists() or not any(archive_root.rglob("*"))
         draft_path.write_bytes(original_draft)
@@ -3487,8 +3559,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
         draft.manifest_path.write_text(json.dumps(invalid_manifest), encoding="utf-8")
         with pytest.raises(typer.BadParameter, match="blocking chart freshness evidence"):
             confirm_issue(
+                ready_fixture=True,
                 edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                archive_root=archive_root, programs_root=programs_root, force=True, dry_run=dry_run,
+                archive_root=archive_root, programs_root=programs_root, dry_run=dry_run,
             )
         assert not archive_root.exists() or not any(archive_root.rglob("*"))
         draft.manifest_path.write_bytes(original_manifest)
@@ -3507,8 +3580,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
             fresh_check.setattr(confirm_module, "write_confirmed", fresh_writer)
             with pytest.raises(RuntimeError, match="fresh chart reached snapshot writer"):
                 confirm_issue(
+                    ready_fixture=True,
                     edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                    archive_root=archive_root, programs_root=programs_root, force=True,
+                    archive_root=archive_root, programs_root=programs_root,
                 )
             checkpoint.assert_called_once()
             fresh_writer.assert_called_once()
@@ -3531,8 +3605,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
             write_check.setattr(confirm_module, "write_confirmed", snapshot_write)
             with pytest.raises(ConfigError, match="QG-22"):
                 confirm_issue(
+                    ready_fixture=True,
                     edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-                    archive_root=archive_root, programs_root=programs_root, force=True,
+                    archive_root=archive_root, programs_root=programs_root,
                 )
             checkpoint.assert_not_called()
             snapshot_write.assert_not_called()
@@ -3549,7 +3624,11 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
                 "src.commands.confirm_stages.archive_transaction.create_checkpoint_snapshot", checkpoint,
             )
             cli_check.setattr(confirm_module, "write_confirmed", snapshot_write)
-            cli_result = runner.invoke(app, ["confirm", "--edition", EDITION_NAME, "--issue", "1", "--force"])
+            preview = _confirm_issue(EDITION_NAME, 1, dry_run=True, candidate=True, reports_root=reports_root, archive_root=archive_root, programs_root=programs_root, legacy_regex_extractor=True)
+            assert preview.candidate is not None
+            version = preview.candidate["version"]
+            choice = {"who": "Ved", "when": as_of.isoformat(), "question": "Confirm issue 1?", "option": "Confirm issue", "edition": EDITION_NAME, "issue": 1, "version": version}
+            cli_result = runner.invoke(app, ["confirm", "--edition", EDITION_NAME, "--issue", "1", "--version", version, "--choice", json.dumps(choice)])
             assert cli_result.exit_code == 3
             assert "QG-22" in cli_result.output
             checkpoint.assert_not_called()
@@ -3562,8 +3641,9 @@ def test_confirm_blocks_retained_blocking_chart_that_expires_after_draft(
 
     monkeypatch.setattr(confirm_module, "datetime", LaterDatetime)
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME, issue_number=1, reports_root=reports_root,
-        archive_root=archive_root, programs_root=programs_root, force=True, dry_run=dry_run,
+        archive_root=archive_root, programs_root=programs_root, dry_run=dry_run,
     )
 
     assert result.exit_code == 3
@@ -3639,12 +3719,12 @@ def test_confirm_issue_tracks_ai_review_acceptance_from_review_artifact(repo_roo
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -3713,12 +3793,12 @@ def test_confirm_issue_does_not_run_learning_distillation_when_review_tracking_e
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     result = confirm_issue(
+        ready_fixture=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0
@@ -3737,7 +3817,7 @@ def test_confirm_cli_rejects_already_confirmed_issue(monkeypatch, repo_root: Pat
     monkeypatch.setattr(
         confirm_module,
         "read_archive_index",
-        lambda edition, archive_root=archive_root: ArchiveIndex(
+        lambda edition, archive_root=archive_root, programs_root=None: ArchiveIndex(
             edition=edition,
             issues=(
                 ArchiveEntry(

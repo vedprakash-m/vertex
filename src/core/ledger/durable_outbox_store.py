@@ -202,6 +202,23 @@ def enqueue(
     with open_program_db(db_path, durability="strict") as connection:
         connection.executescript(_SCHEMA_SQL)
         if effect_id is None:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT outbox_id, domain, correlation_id, payload_json, status, lease_owner, "
+                "lease_fencing_token, lease_expires_at, attempt_count, next_attempt_at, "
+                "remote_request_hash, remote_response_hash, failure_reason, created_at, updated_at "
+                "FROM outbox WHERE outbox_id = ?",
+                (outbox_id,),
+            ).fetchone()
+            if existing is not None:
+                entry = _entry_from_row(tuple(existing))
+                if (
+                    entry.domain != domain
+                    or entry.correlation_id != correlation_id
+                    or entry.payload_json != payload_json
+                ):
+                    raise OutboxError("Existing outbox key has different domain, correlation or payload")
+                return entry
             connection.execute(
                 """
                 INSERT INTO outbox (
@@ -492,6 +509,9 @@ def lease_next(
         now = _now()
         row = None
         oldest_created_at = None
+        receipt_table = domain == ACTUATION_DISPATCH_DOMAIN and connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbox_state_receipts'"
+        ).fetchone() is not None
         for candidate in connection.execute(
             """
             SELECT outbox_id, lease_fencing_token, status, lease_expires_at,
@@ -507,6 +527,18 @@ def lease_next(
             """,
             (domain, eligible_operation, eligible_operation),
         ):
+            if receipt_table and connection.execute(
+                "SELECT 1 FROM outbox_state_receipts WHERE outbox_id = ? AND terminal_status = 'pending' "
+                "AND json_valid(receipt_json) = 1 AND json_type(receipt_json, '$.disposition') = 'text' "
+                "AND json_extract(receipt_json, '$.disposition') = 'absent' LIMIT 1",
+                (candidate["outbox_id"],),
+            ).fetchone() is not None:
+                continue
+            if domain == ACTUATION_DISPATCH_DOMAIN and candidate["status"] == "failed_retryable":
+                payload = connection.execute("SELECT payload_json FROM outbox WHERE outbox_id = ?",
+                                             (candidate["outbox_id"],)).fetchone()
+                if not _automatic_retry_qualified(payload[0]):
+                    continue
             created_at = _scheduling_timestamp(candidate["created_at"])
             deadline = candidate["lease_expires_at"] if candidate["status"] == "leased" else candidate["next_attempt_at"]
             if deadline is None:
@@ -627,6 +659,7 @@ def _transition(
     compensation_operation: str | None = None,
     workspace_lease: LeaseHandle | None = None,
     programs_root: Path | None = None,
+    expected_entry: OutboxEntry | None = None,
 ) -> OutboxEntry:
     now = _now()
     columns = dict(extra_columns or {})
@@ -687,6 +720,14 @@ def _transition(
         ) = row
         if current_owner != owner or int(current_token) != fencing_token:
             raise LeaseNoLongerCurrent(outbox_id)
+        if expected_entry is not None:
+            observed = connection.execute(
+                "SELECT outbox_id, domain, correlation_id, payload_json, status, lease_owner, lease_fencing_token, "
+                "lease_expires_at, attempt_count, next_attempt_at, remote_request_hash, remote_response_hash, "
+                "failure_reason, created_at, updated_at FROM outbox WHERE outbox_id = ?", (outbox_id,),
+            ).fetchone()
+            if observed is None or _entry_from_row(tuple(observed)) != expected_entry:
+                raise OutboxError("outbox row changed during compensation")
         if current_status in _TRUE_TERMINALS:
             raise OutboxError(f"outbox row {outbox_id!r} is terminal ({current_status!r}); automatic transition refused")
         if current_status not in _TRANSITION_PREDECESSORS[new_status] or (
@@ -695,6 +736,8 @@ def _transition(
             raise OutboxError(
                 f"outbox row {outbox_id!r}: transition {current_status!r} -> {new_status!r} refused"
             )
+        if new_status == "failed_retryable" and domain == ACTUATION_DISPATCH_DOMAIN and not _automatic_retry_qualified(payload_json):
+            raise OutboxError("Actuation automatic retry is not qualified by the operation contract")
         if success_receipt_json is not None:
             connection.execute(_SUCCESS_RECEIPTS_SQL)
             connection.execute(
@@ -850,6 +893,19 @@ def mark_failed_retryable(
     )
 
 
+def _automatic_retry_qualified(payload_json: str) -> bool:
+    from src.core.operation_capabilities import automatic_retry_allowed
+
+    try:
+        payload = json.loads(payload_json)
+    except (TypeError, ValueError):
+        return False
+    operation = payload.get("operation") if isinstance(payload, dict) else None
+    return isinstance(operation, str) and automatic_retry_allowed(
+        operation, native_idempotency=False, complete_readback=False,
+    )
+
+
 def mark_failed_terminal(
     db_path: Path, outbox_id: str, *, owner: str, fencing_token: int, reason: str,
     workspace_lease: LeaseHandle | None = None, programs_root: Path | None = None,
@@ -911,6 +967,7 @@ def mark_compensation_required(
     compensation_operation: str | None = None,
     workspace_lease: LeaseHandle | None = None,
     programs_root: Path | None = None,
+    expected_entry: OutboxEntry | None = None,
 ) -> OutboxEntry:
     return _transition(
         db_path,
@@ -922,6 +979,7 @@ def mark_compensation_required(
         compensation_operation=compensation_operation,
         workspace_lease=workspace_lease,
         programs_root=programs_root,
+        expected_entry=expected_entry,
     )
 
 
@@ -1177,16 +1235,16 @@ def mark_reconciled_absent(
     state_receipt: dict[str, object] | None = None,
     expected_entry: OutboxEntry,
 ) -> OutboxEntry:
-    """uncertain_remote_state -> pending, only after a marker lookup verified the remote effect is absent."""
+    """Record absence without reopening an already-dispatched uncertain effect."""
     return _reconcile_uncertain(
         db_path, outbox_id,
-        set_sql="status = 'pending', lease_owner = NULL, lease_expires_at = NULL, next_attempt_at = NULL, failure_reason = ?",
-        params=(f"{reason} (by {reconciled_by})",), receipt_json=None,
+        set_sql="status = 'uncertain_remote_state'",
+        params=(), receipt_json=None,
         expected_entry=expected_entry,
         state_receipt=state_receipt or {
             "schema_version": "1",
             "outbox_id": outbox_id,
-            "terminal_status": "pending",
+            "terminal_status": "uncertain_remote_state",
             "reconciled_by": reconciled_by,
             "disposition": "absent",
             "reason": reason,

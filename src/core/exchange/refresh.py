@@ -658,8 +658,8 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                 if not _membership(receipt, inbox) or not _completed_verified(paths, root, receipt):
                     return _report(Outcome.INCOMPLETE, "Completed targets could not be verified.", later=tuple(request.request_id for request in inbox.open))
                 inbox = _inbox(root)
-                if not _membership(receipt, inbox):
-                    return _report(Outcome.INCOMPLETE, "A frozen request is missing or changed.", later=tuple(request.request_id for request in inbox.open))
+                if not _membership(receipt, inbox) or not set(receipt["entries"]) <= set(inbox.answered):
+                    return _report(Outcome.INCOMPLETE, "A frozen request is missing, changed or unanswered.", later=tuple(request.request_id for request in inbox.open))
                 return _report(Outcome.COMPLETE, "Refresh complete.", answered=tuple(receipt["entries"]),
                                later=tuple(request.request_id for request in inbox.open))
             inbox = _inbox(root)
@@ -795,7 +795,7 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
             inbox = _inbox(root)
             later = tuple(request.request_id for request in inbox.open if request.request_id not in frozen)
             _adopt(root, receipt, inbox)
-            if _membership(receipt, inbox) and _complete(root, receipt):
+            if _membership(receipt, inbox) and set(receipt["entries"]) <= set(inbox.answered) and _complete(root, receipt):
                 receipt["completed"] = True
                 _save(paths, receipt)
                 return _report(Outcome.COMPLETE, "Refresh complete.", answered=tuple(receipt["entries"]), later=later,

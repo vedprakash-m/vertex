@@ -31,6 +31,7 @@ from src.core.operation_capabilities import (
     normalize_semantic_payload,
     semantic_effect_key,
 )
+from src.core.workspace_lease import LeaseHandle
 
 ReconciliationStatus = Literal[
     "completed",
@@ -80,11 +81,12 @@ class AuthorizedEffect:
     execution_principal: str
     audience_manifest: AudienceManifest
     intended_recipients: tuple[str, ...]
-    preflight_revision: int
+    preflight_revision: int | None
     precondition_observed_at: datetime
     evidence_version: str
     policy_version: str
     rollback_mechanism: str
+    provider_correlation_id: str | None = None
 
     @classmethod
     def from_dict(cls, value: Mapping[str, object]) -> "AuthorizedEffect":
@@ -135,7 +137,9 @@ class AuthorizedEffect:
                 raise ValueError(f"Authorized effect {name} must be a string")
             text_values[name] = text
         revision = value["preflight_revision"]
-        if type(revision) is not int:
+        if revision is not None and type(revision) is not int:
+            raise ValueError("Authorized effect preflight_revision must be an integer")
+        if revision is None and not _provider_revision_optional(text_values["operation"]):
             raise ValueError("Authorized effect preflight_revision must be an integer")
         observed_at = value["precondition_observed_at"]
         if not isinstance(observed_at, str):
@@ -144,6 +148,9 @@ class AuthorizedEffect:
             parsed_observed_at = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
         except ValueError as error:
             raise ValueError("Authorized effect precondition_observed_at is invalid") from error
+        correlation = value.get("provider_correlation_id")
+        if correlation is not None and (not isinstance(correlation, str) or not correlation.strip()):
+            raise ValueError("Authorized effect provider correlation must be a nonempty string")
         return cls(
             program_id=text_values["program_id"],
             intent_id=text_values["intent_id"],
@@ -162,6 +169,7 @@ class AuthorizedEffect:
             evidence_version=text_values["evidence_version"],
             policy_version=text_values["policy_version"],
             rollback_mechanism=text_values["rollback_mechanism"],
+            provider_correlation_id=correlation,
         )
 
 
@@ -176,8 +184,8 @@ class ProviderEffectEvidence:
     recipient: str | None
     target_identity: str
     remote_effect_id: str
-    resulting_revision: int
-    preflight_revision: int
+    resulting_revision: int | None
+    preflight_revision: int | None
     observed_value: Mapping[str, object]
     execution_principal: str
     provider_request_id: str
@@ -199,7 +207,7 @@ class PerRecipientReceipt:
     project: str
     operation: str
     desired_effect_hash: str
-    preflight_revision: int
+    preflight_revision: int | None
     provider_request_id: str | None
     provider_correlation_id: str | None
     target_identity: str | None
@@ -375,7 +383,12 @@ def _preflight_mismatches(expected: AuthorizedEffect) -> list[str]:
     unauthorized = set(expected.intended_recipients) - authorized
     if unauthorized:
         mismatches.append("audience manifest does not authorize intended recipient set")
-    if type(expected.preflight_revision) is not int or expected.preflight_revision <= 0:
+    if (
+        expected.preflight_revision is None and not _provider_revision_optional(expected.operation)
+    ) or (
+        expected.preflight_revision is not None
+        and (type(expected.preflight_revision) is not int or expected.preflight_revision <= 0)
+    ):
         mismatches.append("preflight revision is invalid")
     if _as_utc(expected.precondition_observed_at) is None:
         mismatches.append("precondition timestamp is not timezone-aware")
@@ -416,7 +429,12 @@ def _evidence_mismatches(
         mismatches.append("audience mismatch")
     if evidence.preflight_revision != expected.preflight_revision:
         mismatches.append("preflight revision mismatch")
-    if type(evidence.resulting_revision) is not int or evidence.resulting_revision <= 0:
+    if (
+        evidence.resulting_revision is None and not _provider_revision_optional(expected.operation)
+    ) or (
+        evidence.resulting_revision is not None
+        and (type(evidence.resulting_revision) is not int or evidence.resulting_revision <= 0)
+    ):
         mismatches.append("resulting revision invalid")
     if type(evidence.attempt_count) is not int or evidence.attempt_count <= 0:
         mismatches.append("attempt count invalid")
@@ -526,6 +544,11 @@ def _as_utc(value: datetime) -> datetime | None:
     if value.utcoffset() is None:
         return None
     return value.astimezone(timezone.utc)
+
+
+def _provider_revision_optional(operation: str) -> bool:
+    capability = lookup_capability(operation)
+    return isinstance(capability, OperationCapability) and capability.marker_strategy == "provider_correlation"
 
 
 def _audience_manifest_from_dict(value: Mapping[str, object]) -> AudienceManifest:
@@ -809,13 +832,18 @@ def reconcile_uncertain_effect(
     *,
     reconciled_by: str,
     provider_lookup: Callable[[OutboxEntry], ReconciliationObservation],
+    expected_entry: OutboxEntry | None = None,
 ) -> EffectReconciliationOutcome:
     entry = load_entry(db_path, outbox_id)
     if entry is None:
         raise OutboxError(f"unknown outbox row {outbox_id!r}")
+    if expected_entry is not None and entry != expected_entry:
+        raise OutboxError(f"outbox row {outbox_id!r} changed during reconciliation")
     if entry.status != "uncertain_remote_state":
         raise OutboxError("Effect reconciliation applies only to an uncertain_remote_state row")
-    _qualified_reconciliation_capability(entry)
+    capability = _qualified_reconciliation_capability(entry)
+    if not capability.dispatchable:
+        raise OutboxError(f"Operation {capability.operation!r} is disabled; provider lookup refused")
     _, retained_payload = _retained_operation(entry)
     retained_effect_id = retained_payload.get("semantic_effect_id")
     exact_effect_binding = (
@@ -911,7 +939,7 @@ def reconcile_uncertain_effect(
         receipt = _outbox_receipt(
             entry,
             disposition=observation.disposition,
-            terminal_status="pending",
+            terminal_status="uncertain_remote_state",
             reconciled_by=reconciled_by,
             reason=observation.reason,
         )
@@ -926,7 +954,7 @@ def reconcile_uncertain_effect(
         return EffectReconciliationOutcome(
             entry=absent,
             remote_id=None,
-            status="pending",
+            status="uncertain_remote_state",
         )
 
     receipt = _outbox_receipt(
@@ -980,10 +1008,15 @@ def request_compensation(
     owner: str,
     fencing_token: int,
     reason: str,
+    workspace_lease: LeaseHandle | None = None,
+    programs_root: Path | None = None,
+    expected_entry: OutboxEntry | None = None,
 ) -> OutboxEntry:
     entry = load_entry(db_path, outbox_id)
     if entry is None:
         raise OutboxError(f"unknown outbox row {outbox_id!r}")
+    if expected_entry is not None and entry != expected_entry:
+        raise OutboxError("outbox row changed during compensation")
     operation, _ = _retained_operation(entry)
     compensation_operation = require_offline_compensation_operation(operation)
     return mark_compensation_required(
@@ -993,6 +1026,9 @@ def request_compensation(
         fencing_token=fencing_token,
         reason=reason,
         compensation_operation=compensation_operation,
+        workspace_lease=workspace_lease,
+        programs_root=programs_root,
+        expected_entry=expected_entry,
     )
 
 

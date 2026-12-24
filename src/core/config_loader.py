@@ -15,6 +15,7 @@ from src.core.chart_policy import parse_chart_blocks_publish, parse_chart_cache_
 from src.core.communication_budget import communication_budget_policy_from_edition
 from src.core.exceptions import ConfigError, PersonaSchemaError, StateError
 from src.core.kusto_result_limits import KustoResultLimits, parse_kusto_result_limits
+from src.core.kusto_declared import KustoEvidenceContract, parse_declaration
 from src.core.models import EditionType
 from src.core.persona_models import (
     PersonaCheck,
@@ -169,6 +170,10 @@ class KustoQuerySettings:
     result_limits: KustoResultLimits | None = None
     expected_cardinality: str = "zero_ok"
     kpi_chart: bool = False
+    evidence_contract: "KustoEvidenceContract | None" = None
+    metric_id: str | None = None
+    unit: str | None = None
+    result_column: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1599,6 +1604,10 @@ def _parse_report_config(raw_config: dict[str, Any]) -> ReportConfig:
                     result_limits=parse_kusto_result_limits(query.get("result_limits")),
                     expected_cardinality=str(query.get("expected_cardinality", "zero_ok")),
                     kpi_chart=bool(query.get("kpi_chart", False)),
+                    evidence_contract=parse_declaration(query.get("evidence_contract")),
+                    metric_id=query.get("metric_id"),
+                    unit=query.get("unit"),
+                    result_column=query.get("result_column"),
                 )
                 for query in kusto.get("queries", [])
             ),

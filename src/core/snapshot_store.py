@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 import shutil
+import sys
 from typing import Any
 
 import portalocker
@@ -22,6 +23,7 @@ from src.core.models import ConfirmedDimension, EditionType, RiskLevel, Snapshot
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE_ROOT = REPO_ROOT / "archive"
 LOCK_MAX_AGE = timedelta(minutes=30)
+FOLLOWTHROUGH_RECORD = ".confirm-followthrough.json"
 
 
 class ArchiveLock:
@@ -47,7 +49,9 @@ class ArchiveLock:
             if self._lock_path.exists():
                 existing = _read_lock_metadata(self._lock_path)
                 started_at = _parse_datetime(existing.get("started_at"))
-                if started_at is not None and datetime.now(timezone.utc) - started_at < LOCK_MAX_AGE:
+                pid = existing.get("pid")
+                alive = _pid_alive(pid) if type(pid) is int and pid > 0 else None
+                if started_at is not None and datetime.now(timezone.utc) - started_at < LOCK_MAX_AGE and alive is not False:
                     raise StateError(
                         f"Archive is locked by PID {existing.get('pid', 'unknown')} at {self._lock_path}"
                     )
@@ -71,6 +75,36 @@ class ArchiveLock:
             self._guard.close()
 
 
+def _pid_alive(pid: int) -> bool | None:
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel.GetExitCodeProcess.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x1000 | 0x0400, False, pid)
+        if handle:
+            try:
+                code = wintypes.DWORD()
+                return code.value == 259 if kernel.GetExitCodeProcess(handle, ctypes.byref(code)) else None
+            finally:
+                kernel.CloseHandle(handle)
+        error = ctypes.get_last_error()
+        return False if error == 87 else None
+    else:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+
 def get_archive_root(
     edition: str, archive_root: Path = ARCHIVE_ROOT, *, programs_root: Path | None = None,
 ) -> Path:
@@ -86,9 +120,85 @@ def find_orphaned_staging(
     staging_root = get_archive_root(edition, archive_root, programs_root=programs_root) / "staging"
     if not staging_root.exists():
         return None
-    if any(staging_root.rglob("*")):
+    if any(path.is_file() and path.name != ".confirm-owner.json" for path in staging_root.rglob("*")):
         return staging_root
     return None
+
+
+def recover_staging(edition: str, issue_number: int, archive_root: Path = ARCHIVE_ROOT, *, programs_root: Path | None = None) -> int | None:
+    edition_root = get_archive_root(edition, archive_root, programs_root=programs_root)
+    staging = edition_root / "staging"
+    retired = edition_root / ".staging-cleanup"
+    if retired.exists():
+        shutil.rmtree(retired)
+    marker = staging / ".confirm-owner.json"
+    if not staging.exists() or not marker.exists():
+        return None
+    owner = json.loads(marker.read_text(encoding="utf-8"))
+    if owner.get("edition") != edition or type(owner.get("issue")) is not int:
+        return None
+    index = edition_root / "index.json"
+    if index.exists():
+        issues = json.loads(index.read_text(encoding="utf-8")).get("issues", [])
+        if isinstance(issues, list) and any(row.get("issue_number") == owner["issue"] and row.get("kind", "confirmed") == "confirmed" for row in issues):
+            if (staging / FOLLOWTHROUGH_RECORD).is_file():
+                return int(owner["issue"])
+            finish_staging(staging)
+            return None
+    if owner["issue"] != issue_number:
+        return None
+    journal = staging / ".promotions.json"
+    if journal.exists():
+        for entry in reversed(json.loads(journal.read_text(encoding="utf-8"))["entries"]):
+            final = edition_root / entry["path"]
+            if not final.resolve().is_relative_to(edition_root.resolve()):
+                raise StateError(f"Invalid confirmation recovery path: {entry['path']}")
+            backup = staging / entry["backup"] if entry.get("backup") else None
+            if backup is not None and not backup.resolve().is_relative_to(staging.resolve()):
+                raise StateError(f"Invalid confirmation recovery backup: {entry['backup']}")
+            if backup is not None and not backup.exists():
+                raise StateError(f"Missing confirmation recovery backup: {entry['backup']}")
+            restore = staging / ".restore"
+            if restore.is_dir():
+                shutil.rmtree(restore)
+            elif restore.exists():
+                restore.unlink()
+            if backup is not None:
+                if entry["dir"]:
+                    shutil.copytree(backup, restore)
+                else:
+                    shutil.copy2(backup, restore)
+            if entry["dir"] and final.exists():
+                shutil.rmtree(final)
+            elif backup is None and final.exists():
+                final.unlink()
+            if backup is not None:
+                final.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(restore, final)
+    finish_staging(staging)
+    return None
+
+
+def finish_staging(staging: Path) -> None:
+    retired = staging.parent / ".staging-cleanup"
+    staging.rename(retired)
+    shutil.rmtree(retired)
+
+
+def write_followthrough_record(staging: Path, payload: Any) -> None:
+    _write_atomic_json(staging / FOLLOWTHROUGH_RECORD, _to_jsonable(payload))
+
+
+def mark_staging(edition: str, issue_number: int, staging: Path) -> None:
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / ".confirm-owner.json").write_text(json.dumps({"edition": edition, "issue": issue_number}), encoding="utf-8")
+
+
+def record_promotion(staging: Path, final: Path, backup: Path | None, *, is_dir: bool) -> None:
+    journal = staging / ".promotions.json"
+    rows = json.loads(journal.read_text(encoding="utf-8"))["entries"] if journal.exists() else []
+    rows.append({"path": str(final.relative_to(staging.parent)), "backup": str(backup.relative_to(staging)) if backup else None, "dir": is_dir})
+    _write_atomic_json(journal, {"entries": rows})
 
 
 def write_confirmed(
@@ -110,6 +220,7 @@ def write_confirmed(
 
     lock_context = ArchiveLock(edition_root) if acquire_lock else nullcontext()
     with lock_context:
+        recover_staging(edition, issue_number, archive_root, programs_root=programs_root)
         orphaned_staging = find_orphaned_staging(edition, archive_root, programs_root=programs_root)
         if orphaned_staging is not None:
             raise StateError(
@@ -117,6 +228,7 @@ def write_confirmed(
             )
 
         try:
+            mark_staging(edition, issue_number, staging_root)
             _write_atomic_json(staged_snapshot_path, _to_jsonable(snapshot))
             if not promote:
                 return staged_snapshot_path

@@ -982,13 +982,14 @@ def record_override(
     original_value: str | None,
     override_value: str,
     programs_root: Path = PROGRAMS_ROOT,
+    recorded_at: datetime | None = None,
 ) -> None:
     """Record a single dimension override and maintain streak_count (FR-SG-37)."""
-    now = datetime.now(timezone.utc).isoformat()
+    now = (recorded_at or datetime.now(timezone.utc)).isoformat()
     with _connect_analytics_db(program_id, programs_root=programs_root) as conn:
         prev = conn.execute(
-            "SELECT streak_count FROM override_streak_log WHERE program_id=? AND dimension=? ORDER BY issue_number DESC LIMIT 1",
-            (program_id, dimension),
+            "SELECT streak_count FROM override_streak_log WHERE program_id=? AND dimension=? AND issue_number<? ORDER BY issue_number DESC LIMIT 1",
+            (program_id, dimension, issue_number),
         ).fetchone()
         streak = (int(prev["streak_count"]) + 1) if prev else 1
         conn.execute(

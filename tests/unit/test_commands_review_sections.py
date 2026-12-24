@@ -36,7 +36,19 @@ runner = CliRunner()
 EDITION_NAME = "acme_weekly"
 
 
-def test_review_sections_set_updates_active_review_status(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
+def _approval_args() -> list[str]:
+    return ["--version", "sha256:" + "a" * 64, "--choice", json.dumps({
+        "who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Approve section?", "option": "Approve section",  # noqa: UP017
+        "edition": EDITION_NAME, "issue": 1, "version": "sha256:" + "a" * 64,
+    })]
+
+
+@pytest.fixture
+def _mock_section_version(monkeypatch):
+    monkeypatch.setattr("src.commands.confirm.confirm_issue", lambda *args, **kwargs: None)
+
+
+def test_review_sections_set_updates_active_review_status(_mock_section_version, monkeypatch, repo_root: Path, tmp_path: Path) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
 
     generate_report_draft(
@@ -66,6 +78,7 @@ def test_review_sections_set_updates_active_review_status(monkeypatch, repo_root
             "approved",
             "--note",
             "LGTM",
+            *_approval_args(),
         ],
     )
 
@@ -76,6 +89,7 @@ def test_review_sections_set_updates_active_review_status(monkeypatch, repo_root
     assert exec_summary.state.value == "approved"
     assert exec_summary.note == "LGTM"
     assert exec_summary.manifest_id is not None
+    assert exec_summary.owner_choice["label"] == "owner choice recorded by agent in chat"
 
 
 def test_review_sections_show_requires_seeded_review_status(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
@@ -503,7 +517,7 @@ def test_review_sections_show_supports_json_and_csv(monkeypatch, repo_root: Path
 
 @pytest.mark.parametrize("program_backed", (False, True))
 def test_review_sections_commands_keep_one_artifact_context(
-    monkeypatch: pytest.MonkeyPatch, repo_root: Path, tmp_path: Path, program_backed: bool,
+    _mock_section_version, monkeypatch: pytest.MonkeyPatch, repo_root: Path, tmp_path: Path, program_backed: bool,
 ) -> None:
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = tmp_path / "programs"
@@ -531,7 +545,7 @@ def test_review_sections_commands_keep_one_artifact_context(
         monkeypatch.setattr(review_sections, name, capture, raising=False)
     status_path = get_review_status_path(EDITION_NAME, reports_root, programs_root=expected_root)
     commands = [
-        ["set", "--section", "exec_summary", "--state", "approved", "--note", "selected note"],
+        ["set", "--section", "exec_summary", "--state", "approved", "--note", "selected note", *_approval_args()],
         ["show", "--format", "human"], ["show", "--format", "json"], ["show", "--format", "csv"],
         ["set", "--section", "exec_summary", "--state", "pending"],
         ["clear", "--section", "exec_summary"],

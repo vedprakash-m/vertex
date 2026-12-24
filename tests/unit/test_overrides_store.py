@@ -123,18 +123,19 @@ def test_reset_does_not_replace_program_override_created_during_reset(
     root = _selected_artifact_root(tmp_path)
     target = root / "fixture" / "overrides" / "issue_008.yaml"
     authored = b"issue_number: 8\nhealth_bluf: concurrent author\n"
-    original_open = Path.open
+    from src.core import overrides_store as store
+
+    install = store._install_next_issue_overrides
     raced = False
 
-    def competing_create(path: Path, mode: str = "r", *args, **kwargs):
+    def competing_create(staged: Path, path: Path) -> None:
         nonlocal raced
-        if path == target and mode in {"w", "x"} and not raced:
+        if path == target:
             raced = True
-            with original_open(path, "wb") as stream:
-                stream.write(authored)
-        return original_open(path, mode, *args, **kwargs)
+            path.write_bytes(authored)
+        install(staged, path)
 
-    monkeypatch.setattr(Path, "open", competing_create)
+    monkeypatch.setattr(store, "_install_next_issue_overrides", competing_create)
     result = reset_overrides_for_next_issue("fixture_weekly", 8, (), tmp_path / "reports", programs_root=root)
 
     assert raced
@@ -174,14 +175,12 @@ def test_reset_preserves_nonfile_program_target(
     target.mkdir(parents=True)
     (target / "sentinel").write_bytes(b"synthetic")
     if simulate_file_exists:
-        original_open = Path.open
+        from src.core import overrides_store as store
 
-        def existing_directory(path: Path, mode: str = "r", *args, **kwargs):
-            if path == target and mode == "x":
-                raise FileExistsError("synthetic existing directory")
-            return original_open(path, mode, *args, **kwargs)
+        def existing_directory(staged: Path, path: Path) -> None:
+            raise FileExistsError("synthetic existing directory")
 
-        monkeypatch.setattr(Path, "open", existing_directory)
+        monkeypatch.setattr(store, "_install_next_issue_overrides", existing_directory)
 
     with pytest.raises(IsADirectoryError, match="Next-issue overrides target is a directory"):
         reset_overrides_for_next_issue("fixture_weekly", 8, (), tmp_path / "reports", programs_root=root)
@@ -195,17 +194,34 @@ def test_reset_propagates_program_override_creation_error(
 
     root = _selected_artifact_root(tmp_path)
     target = root / "fixture" / "overrides" / "issue_008.yaml"
-    original_open = Path.open
+    from src.core import overrides_store as store
 
-    def denied_create(path: Path, mode: str = "r", *args, **kwargs):
-        if path == target and mode in {"w", "x"}:
-            raise PermissionError("synthetic write refusal")
-        return original_open(path, mode, *args, **kwargs)
+    def denied_create(staged: Path, path: Path) -> None:
+        raise PermissionError("synthetic write refusal")
 
-    monkeypatch.setattr(Path, "open", denied_create)
+    monkeypatch.setattr(store, "_install_next_issue_overrides", denied_create)
     with pytest.raises(PermissionError, match="synthetic write refusal"):
         reset_overrides_for_next_issue("fixture_weekly", 8, (), tmp_path / "reports", programs_root=root)
     assert not target.exists()
+
+
+def test_next_issue_override_write_failure_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.unit.test_narrative_store import _selected_artifact_root
+
+    root = _selected_artifact_root(tmp_path)
+    target = root / "fixture" / "overrides" / "issue_008.yaml"
+    write = Path.write_text
+
+    def partial_write(path: Path, content: str, **kwargs) -> int:
+        write(path, content[:5], **kwargs)
+        raise OSError("synthetic incomplete write")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", partial_write)
+        with pytest.raises(OSError, match="synthetic incomplete write"):
+            reset_overrides_for_next_issue("fixture_weekly", 8, (), tmp_path / "reports", programs_root=root)
+    assert not list(target.parent.iterdir())
+    assert reset_overrides_for_next_issue("fixture_weekly", 8, (), tmp_path / "reports", programs_root=root)
 
 
 def test_reset_replaces_flat_active_override_for_the_next_issue(tmp_path: Path) -> None:

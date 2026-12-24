@@ -1199,7 +1199,7 @@ def _compute_maturity_level(
     has_snapshot = any(archive_dir.rglob("*.context.json")) if archive_dir.exists() else False
     if not has_snapshot:
         l4_blockers.append(
-            "no context snapshots found in archive/ (run vertex confirm once after E2 is wired)"
+            "no context snapshots found in archive/ (use vertex confirm-ready and confirm-preview, then a real vertex confirm with the approved version and recorded choice after E2 is wired)"
         )
 
     if not l4_blockers:

@@ -79,7 +79,11 @@ def database_read_snapshot() -> Iterator[None]:
         yield
         return
     configured = os.environ.get("VERTEX_DB_PATH")
-    with TemporaryDirectory(prefix="vertex-db-read-") as root:
+    runtime = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_RUNTIME_DIR")
+    scratch = Path(runtime) if runtime and Path(runtime).is_dir() else Path(os.path.expanduser("~"))
+    if not scratch.is_absolute() or not scratch.is_dir():
+        scratch = Path.cwd()
+    with TemporaryDirectory(dir=scratch, prefix="vertex-db-read-") as root:
         root_path = Path(root)
         target: Path | None = None
         if configured:
@@ -92,7 +96,7 @@ def database_read_snapshot() -> Iterator[None]:
             else:
                 target = root_path / "configured" / "vertex-db"
                 if source.exists():
-                    shutil.copytree(source, target)
+                    shutil.copytree(source, target, ignore=shutil.ignore_patterns("*.lock"))
                 else:
                     target.mkdir(parents=True, exist_ok=True)
         root_token = _database_snapshot_root.set(root_path)
@@ -181,6 +185,8 @@ def open_program_db(
     setup_complete = False
     try:
         connection.row_factory = sqlite3.Row
+        if snapshot_path is not None:
+            connection.execute("PRAGMA temp_store = MEMORY")
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
         if not read_only:

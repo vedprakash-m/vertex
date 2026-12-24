@@ -9,6 +9,8 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
+
 from src.commands import confirm
 import src.commands.confirm_stages.archive_transaction as archive_transaction
 from src.core.exceptions import ConfigError
@@ -93,7 +95,7 @@ def test_confirm_path_shaped_gather_pin_blocks_before_archive(
 
     result = confirm.confirm_issue(
         EDITION_NAME, 1, reports_root=reports_root, archive_root=archive_root,
-        programs_root=programs_root, force=True, dry_run=dry_run,
+        programs_root=programs_root, dry_run=dry_run,
     )
 
     assert result.exit_code != 0
@@ -176,7 +178,7 @@ def test_confirm_gather_pin_identity_gates_archive(
 
     result = confirm.confirm_issue(
         EDITION_NAME, 1, reports_root=reports_root, archive_root=archive_root,
-        programs_root=programs_root, force=True, dry_run=dry_run,
+        programs_root=programs_root, dry_run=dry_run,
     )
 
     if value == "acme":
@@ -219,7 +221,7 @@ def test_confirm_gather_pin_identity_gates_archive(
 def test_forced_confirm_rechecks_gather_pin_after_archive_lock(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
 ) -> None:
-    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, forceable_blocker=True)
     programs_root = tmp_path / "programs"
     committed = _commit_gather_run(programs_root)
     draft_path = programs_root / "acme" / "publications" / EDITION_NAME / "issue_001" / "issue_001.draft.json"
@@ -333,7 +335,7 @@ def test_confirm_does_not_mark_valid_pin_stale_for_newer_failed_full_run(
     with pytest.raises(ValueError, match="program/run/status/schema mismatch"):
         confirm.confirm_issue(
             EDITION_NAME, 1, reports_root=reports_root, archive_root=archive_root,
-            programs_root=programs_root, force=True,
+            programs_root=programs_root,
         )
 
     assert failed_path.exists()

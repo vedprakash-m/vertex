@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -12,6 +14,7 @@ from src.core.actuation_outbox import (
     dispatch_leased_create_task,
     enqueue_create_task_intent,
     outbox_db_path,
+    reconcile_uncertain_create_task,
 )
 from src.core.actuation_reconciliation import (
     AuthorizedEffect,
@@ -148,7 +151,7 @@ def test_uncertain_reconciliation_refuses_rebound_semantic_identity(
                 disposition=ReconciliationDisposition.ABSENT,
                 reason="complete lookup found no marker",
             ),
-            "pending",
+            "uncertain_remote_state",
             None,
         ),
     ],
@@ -234,22 +237,10 @@ def test_stale_reconciliation_cannot_resolve_a_later_attempt(
                 "complete lookup found no effect",
             ),
         )
-        assert absent.status == "pending"
-        second = dispatch_leased_create_task(
-            program_id="fixture",
-            idempotency_key=key,
-            owner="replacement-worker",
-            dispatch_fn=lambda current: (
-                callbacks.append(current.outbox_id)
-                or DispatchResult(
-                    succeeded=False,
-                    uncertain=True,
-                    failure_reason="second response loss",
-                )
-            ),
-            programs_root=tmp_path,
-        )
-        assert second.status == "uncertain_remote_state"
+        assert absent.status == "uncertain_remote_state"
+        with open_program_db_with_retry(db_path, durability="strict") as connection:
+            connection.execute("UPDATE outbox SET lease_fencing_token = lease_fencing_token + 1, "
+                               "attempt_count = attempt_count + 1 WHERE outbox_id = ?", (key,))
         return ReconciliationObservation(
             ReconciliationDisposition.ABSENT,
             "stale first lookup",
@@ -267,7 +258,176 @@ def test_stale_reconciliation_cannot_resolve_a_later_attempt(
     assert retained is not None
     assert retained.status == "uncertain_remote_state"
     assert retained.attempt_count == 2
-    assert callbacks == [key]
+    assert callbacks == []
+
+
+def test_adapter_does_not_reconcile_a_new_attempt_after_its_initial_read(tmp_path: Path, monkeypatch) -> None:
+    import src.core.actuation_outbox as service
+
+    root = tmp_path / "programs"
+    key, db_path = _uncertain_create(root)
+    original = service.reconcile_uncertain_effect
+    calls: list[str] = []
+
+    def replace_attempt(*args, **kwargs):
+        assert original(
+            db_path, key, reconciled_by="winner",
+            provider_lookup=lambda _entry: ReconciliationObservation(
+                ReconciliationDisposition.ABSENT, "verified absent",
+            ),
+        ).status == "uncertain_remote_state"
+        with open_program_db_with_retry(db_path, durability="strict") as connection:
+            connection.execute("UPDATE outbox SET lease_fencing_token = lease_fencing_token + 1, "
+                               "attempt_count = attempt_count + 1 WHERE outbox_id = ?", (key,))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "reconcile_uncertain_effect", replace_attempt)
+    with pytest.raises(OutboxError, match="changed during reconciliation"):
+        reconcile_uncertain_create_task(
+            program_id="fixture", idempotency_key=key, reconciled_by="stale",
+            marker_lookup=lambda entry: calls.append(entry.outbox_id),
+            programs_root=root,
+        )
+    assert calls == []
+    retained = load_entry(db_path, key)
+    assert retained is not None and retained.attempt_count == 2
+
+
+def test_absent_after_dispatch_stays_uncertain_and_records_observation(tmp_path: Path) -> None:
+    key, db = _uncertain_create(tmp_path)
+    outcome = reconcile_uncertain_effect(
+        db, key, reconciled_by="operator",
+        provider_lookup=lambda entry: ReconciliationObservation(ReconciliationDisposition.ABSENT, "verified absent"),
+    )
+    assert outcome.status == "uncertain_remote_state"
+    assert outcome.entry.status == "uncertain_remote_state"
+    receipt = json.loads(load_latest_receipt(db, key) or "{}")
+    assert receipt["disposition"] == "absent"
+    assert receipt["terminal_status"] == "uncertain_remote_state"
+
+
+def test_lease_refuses_legacy_pending_absent_actuation_receipt(tmp_path: Path) -> None:
+    db = tmp_path / "outbox.db"
+    row = enqueue(db, "legacy", domain=ACTUATION_DISPATCH_DOMAIN, correlation_id="legacy",
+                  payload_json=json.dumps({"operation": "create_task.v1"}))
+    with open_program_db_with_retry(db, durability="strict") as connection:
+        connection.executescript(_STATE_RECEIPTS_SQL)
+        connection.execute(
+            "INSERT INTO outbox_state_receipts(outbox_id, terminal_status, recorded_at, receipt_json) VALUES (?, ?, ?, ?)",
+            ("legacy", "pending", "2026-01-01T00:00:00Z",
+             json.dumps({"terminal_status": "pending", "disposition": "absent"})),
+        )
+    assert lease_next(db, ACTUATION_DISPATCH_DOMAIN, owner="worker") is None
+    assert load_entry(db, "legacy") == row
+    assert json.loads(load_latest_receipt(db, "legacy") or "{}")["disposition"] == "absent"
+
+
+def test_unbound_concurrent_enqueue_reuses_the_same_key(tmp_path: Path, monkeypatch) -> None:
+    import src.core.actuation_outbox as service
+
+    root = tmp_path / "programs"
+    db = outbox_db_path("fixture", programs_root=root)
+    key = "same-key"
+    payload = '{"operation":"create_task.v1","operation_intent_id":"intent","unbound":true}'
+    original = service.load_entry
+    seen = Event()
+    ready = Event()
+
+    def racing_load(path, outbox_id):
+        result = original(path, outbox_id)
+        if not seen.is_set():
+            seen.set()
+            assert ready.wait(5)
+        return result
+
+    monkeypatch.setattr(service, "load_entry", racing_load)
+
+    def enqueue_one(index: int):
+        if index == 1:
+            assert seen.wait(5)
+            ready.set()
+        return enqueue_create_task_intent(
+            program_id="fixture", idempotency_key=key, operation_intent_id="intent",
+            proposal_id="proposal", payload_json=payload, programs_root=root,
+        )
+
+    # A deliberately unnormalizable legacy row still has an idempotent key.
+    monkeypatch.setattr(service, "_semantic_effect_id", lambda **kwargs: None)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(enqueue_one, index) for index in range(2)]
+        entries = [future.result(timeout=10) for future in futures]
+    assert entries[0] == entries[1]
+    assert load_entry(db, key) == entries[0]
+
+
+def test_drain_refuses_an_older_unbound_effect_before_provider(tmp_path: Path) -> None:
+    from src.core.ledger.durable_outbox_store import bind_effect, enqueue
+    from src.core.operation_capabilities import normalize_semantic_payload, semantic_effect_key
+
+    root = tmp_path / "programs"
+    db = outbox_db_path("fixture", programs_root=root)
+    key = "loser"
+    payload_json = json.dumps({
+        "program_id": "fixture", "operation": "create_task.v1",
+        "operation_intent_id": "intent-1", "org": "org", "project": "project",
+        "title": "Synthetic item", "authorized_effect": synthetic_authorized_effect_document(),
+    })
+    original = enqueue(
+        db, key, domain=ACTUATION_DISPATCH_DOMAIN, correlation_id=key, payload_json=payload_json,
+    )
+    payload = json.loads(original.payload_json)
+    effect = semantic_effect_key(
+        program_id="fixture", provider="ado", tenant="org", project="project",
+        operation="create_task.v1", target_identity="new", causal_occurrence_id="intent-1",
+        payload=normalize_semantic_payload("create_task.v1", payload),
+    )
+    assert bind_effect(db, effect, "winner") == "winner"
+    winner = enqueue(
+        db, "winner", domain=ACTUATION_DISPATCH_DOMAIN, correlation_id="winner",
+        payload_json=original.payload_json,
+    )
+    calls: list[str] = []
+
+    def dispatch(entry):
+        calls.append(entry.outbox_id)
+        return DispatchResult(succeeded=False, uncertain=True)
+
+    outcome = dispatch_leased_create_task(
+        program_id="fixture", idempotency_key=winner.outbox_id, owner="worker",
+        dispatch_fn=dispatch,
+        programs_root=root,
+    )
+    assert calls == ["winner"]
+    assert outcome.status == "uncertain_remote_state"
+    retained = load_entry(db, key)
+    assert retained is not None and retained.status == "failed_terminal"
+
+
+@pytest.mark.parametrize("operation", [
+    "add_comment.v1", "add_tag.v1", "set_field.v1", "teams_message.v1",
+    "email_message.v1", "email.v1", "delete_comment.v1", "remove_tag.v1",
+    "restore_field.v1",
+])
+def test_disabled_operations_are_registered_and_never_call_provider(tmp_path: Path, operation: str) -> None:
+    from src.core.operation_capabilities import OperationCapability, lookup_capability
+
+    capability = lookup_capability(operation)
+    assert isinstance(capability, OperationCapability) and not capability.dispatchable
+    root = tmp_path / "programs"
+    key = operation
+    entry = enqueue_create_task_intent(
+        program_id="fixture", idempotency_key=key, operation_intent_id="intent",
+        proposal_id="proposal", payload_json=json.dumps({"operation": operation}),
+        programs_root=root, operation=operation, target_identity="target",
+    )
+    assert entry.status == "pending"
+    with pytest.raises(OutboxError, match="draft/manual"):
+        dispatch_leased_create_task(
+            program_id="fixture", idempotency_key=key, owner="worker",
+            dispatch_fn=lambda _entry: pytest.fail("disabled operation reached provider"),
+            programs_root=root,
+        )
+    assert load_entry(outbox_db_path("fixture", programs_root=root), key) == entry
 
 
 def test_reconcile_uncertain_effect_contains_lookup_exception_type_only(
@@ -335,6 +495,24 @@ def test_reconcile_uncertain_effect_refuses_unqualified_operation_before_lookup(
     assert calls == []
     retained = load_entry(db_path, entry.outbox_id)
     assert retained is not None and retained.status == "uncertain_remote_state"
+
+
+def test_disabled_ado_reconciliation_refuses_provider_lookup(tmp_path: Path) -> None:
+    db = tmp_path / "outbox.db"
+    entry = enqueue(
+        db, "comment-1", domain=ACTUATION_DISPATCH_DOMAIN, correlation_id="comment-1",
+        payload_json=json.dumps({"operation": "add_comment.v1"}),
+    )
+    leased = lease_next(db, ACTUATION_DISPATCH_DOMAIN, owner="worker")
+    assert leased is not None
+    mark_dispatched(db, entry.outbox_id, owner="worker", fencing_token=leased.lease_fencing_token)
+    mark_uncertain_remote_state(db, entry.outbox_id, owner="worker", fencing_token=leased.lease_fencing_token,
+                                reason="synthetic uncertainty")
+    with pytest.raises(OutboxError, match="disabled"):
+        reconcile_uncertain_effect(
+            db, entry.outbox_id, reconciled_by="operator",
+            provider_lookup=lambda entry: pytest.fail("disabled provider lookup reached"),
+        )
 
 
 def test_failure_transition_persists_terminal_receipt(tmp_path: Path) -> None:

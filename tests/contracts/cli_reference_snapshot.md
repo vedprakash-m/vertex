@@ -40,6 +40,8 @@ Vertex hybrid journal automation CLI.
 | `catchup` |  |
 | `capture-lt-deck` | Validate and write an LT deck snapshot (Gamma-Read Phase 3). |
 | `confirm` |  |
+| `confirm-ready` |  |
+| `confirm-preview` |  |
 | `deck-companion` |  |
 | `diff` |  |
 | `doctor` |  |
@@ -112,6 +114,7 @@ Vertex hybrid journal automation CLI.
 | `entity-aliases` | Inspect unresolved entity aliases in a program's fact store. |
 | `facts` | Manage program fact store (export, import, rebuild). |
 | `feedback` | Review governed correction proposals without changing runtime behavior. |
+| `health` | Read-only program health explanations. |
 | `kb` | Knowledge base diagnostics and history. |
 | `knowledge` | Knowledge plane authoring and inspection commands. |
 | `ledger` | Manage append-only program ledger state. |
@@ -134,6 +137,7 @@ Vertex hybrid journal automation CLI.
 | `risks` | Manage the program risk register. |
 | `salience` | Inspect author salience feedback state. |
 | `signals` | List and review journal signals. |
+| `sources` | Explain recorded source evidence. |
 | `storage` | Inspect and validate Vertex storage (read-only). |
 
 ### `vertex context-diff`
@@ -346,8 +350,38 @@ Run vertex doctor --context to see the LT deck freshness status.
 | --reason TEXT | text | No |  | Reason for confirming with --untrusted. |
 | --legacy-regex-extractor | boolean | No | False | Force the legacy regex claim extractor instead of the AI claim extractor. |
 | --structured-runner | boolean | No | False | Opt into the W1.6 structured claim extractor; legacy/default claim extraction remains unchanged. |
-| --post-weekly-summary-card | boolean | No | False | After a successful confirm, write and post the weekly summary Adaptive Card to Teams. |
+| --post-weekly-summary-card | boolean | No | False | Compatibility flag; real confirmation never posts to Teams. |
 | --skip-ncfl | boolean | No | False | Skip best-effort NCFL proposal extraction after confirm. |
+| --version TEXT | text | No |  | Exact version hash shown to the owner. |
+| --choice TEXT | text | No |  | JSON record of the owner choice in chat. |
+| --force-gate TEXT | text | No |  | Named force: GATE:REASON (repeatable). |
+| --format TEXT | text | No | human | Output format: human or json. |
+
+### `vertex confirm-ready`
+
+**Usage:** `vertex confirm-ready [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --edition TEXT | text | Yes |  | Edition name. |
+| --issue INTEGER | integer | No |  | Issue to prepare; defaults to next issue. |
+| --format TEXT | text | No | human | Output format: human or json. |
+| --force-gate TEXT | text | No |  | Named force: GATE:REASON (repeatable). |
+
+### `vertex confirm-preview`
+
+**Usage:** `vertex confirm-preview [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --edition TEXT | text | Yes |  | Edition name. |
+| --issue INTEGER | integer | No |  | Issue to prepare; defaults to next issue. |
+| --format TEXT | text | No | human | Output format: human or json. |
+| --force-gate TEXT | text | No |  | Named force: GATE:REASON (repeatable). |
 
 ### `vertex deck-companion`
 
@@ -1261,8 +1295,21 @@ Governed actuation — review proposals and execute approved ones.
 
 | Command | Description |
 |---|---|
+| `reconcile-outbound` | Reconcile outbound recipient observations without contacting a provider. |
 | `review` | Show pending actuation proposals for a program. |
 | `execute` | Execute an approved actuation proposal. |
+
+#### `vertex actuate reconcile-outbound`
+
+**Usage:** `vertex actuate reconcile-outbound [OPTIONS]`
+
+Reconcile outbound recipient observations without contacting a provider.
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --evidence PATH | path | Yes |  | Supplied offline evidence JSON. |
 
 #### `vertex actuate review`
 
@@ -3930,6 +3977,32 @@ Review governed correction proposals without changing runtime behavior.
 | --program TEXT | text | Yes |  |  |
 | --proposal / --proposal-id TEXT | text | Yes |  |  |
 | --actor TEXT | text | Yes |  |  |
+
+### `vertex health`
+
+**Usage:** `vertex health [OPTIONS] COMMAND [ARGS]...`
+
+Read-only program health explanations.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `explain` |  |
+
+#### `vertex health explain`
+
+**Usage:** `vertex health explain [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --format TEXT | text | No | human |  |
+| --issue INTEGER | integer | No |  |  |
+| --edition TEXT | text | No |  |  |
+| --surfaces | boolean | No | False |  |
 
 ### `vertex kb`
 
@@ -7485,6 +7558,8 @@ Manage per-section review status for the active issue.
 | --state TEXT | text | Yes |  | Review state: pending, sent, approved, changes_requested, rejected. |
 | --note TEXT | text | No |  | Optional reviewer note. |
 | --reviewer TEXT | text | No |  | Optional reviewer name override. |
+| --version TEXT | text | No |  | Exact issue version shown to the owner. |
+| --choice TEXT | text | No |  | JSON record of the owner choice in chat. |
 
 #### `vertex review-sections clear`
 
@@ -7888,6 +7963,30 @@ List and review journal signals.
 | --signal TEXT | text | Yes |  | Signal id to add to the thread. Repeat for multiple ids. |
 | --thread TEXT | text | No |  | Optional thread name. Defaults to a deterministic generated id. |
 | --program TEXT | text | No |  | Optional program id. If omitted, Vertex searches all programs. |
+
+### `vertex sources`
+
+**Usage:** `vertex sources [OPTIONS] COMMAND [ARGS]...`
+
+Explain recorded source evidence.
+
+**Subcommands**
+
+| Command | Description |
+|---|---|
+| `explain` |  |
+
+#### `vertex sources explain`
+
+**Usage:** `vertex sources explain [OPTIONS]`
+
+**Options**
+
+| Option | Type | Required | Default | Description |
+|---|---|---|---|---|
+| --program TEXT | text | Yes |  |  |
+| --run TEXT | text | No |  |  |
+| --format TEXT | text | No | text |  |
 
 ### `vertex storage`
 

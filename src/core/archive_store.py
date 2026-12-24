@@ -15,7 +15,7 @@ from src.core.edition_resolver import PROGRAMS_ROOT, list_editions_for_program
 from src.core.exceptions import SnapshotCorruptionError, StateError
 from src.core.models import ArchiveEntry, ArchiveIndex, RunManifest, Snapshot
 from src.core.models_v2 import SkippedIssueEntry, VitalityArchiveEntry
-from src.core.snapshot_store import ARCHIVE_ROOT, ArchiveLock, find_orphaned_staging, get_archive_root, read_snapshot
+from src.core.snapshot_store import ARCHIVE_ROOT, FOLLOWTHROUGH_RECORD, ArchiveLock, find_orphaned_staging, get_archive_root, mark_staging, read_snapshot, record_promotion, recover_staging
 from src.core.vitality_reporting import parse_vitality_archive_entry
 
 
@@ -466,6 +466,9 @@ def write_confirmed_issue(
     acquire_lock: bool = True,
     *,
     programs_root: Path | None = None,
+    html_bytes: bytes | None = None,
+    markdown_bytes: bytes | None = None,
+    review_status_bytes: bytes | None = None,
 ) -> ConfirmedIssueArchivePaths:
     edition_root = get_archive_root(edition, archive_root, programs_root=programs_root)
     staging_root = edition_root / "staging"
@@ -489,7 +492,7 @@ def write_confirmed_issue(
         index_path=edition_root / "index.json",
         scorecards_path=edition_root / "scorecards.json",
         overrides_path=(edition_root / "overrides" / overrides_filename) if overrides_source is not None else None,
-        review_path=(edition_root / "review" / review_filename) if review_status_source is not None else None,
+        review_path=(edition_root / "review" / review_filename) if review_status_source is not None or review_status_bytes is not None else None,
         narratives_path=(edition_root / "narratives" / narratives_dirname) if narratives_source_dir is not None else None,
         continuation_contract_path=(edition_root / "continuation_contracts" / continuation_contract_filename) if continuation_contract_source is not None else None,
         vitality_path=(edition_root / "vitality.json") if vitality_record is not None else None,
@@ -508,21 +511,39 @@ def write_confirmed_issue(
     lock_context = ArchiveLock(edition_root) if acquire_lock else nullcontext()
     with lock_context:
         if acquire_lock:
+            marker = staging_root / ".confirm-owner.json"
+            current_stage = snapshot_is_staged and snapshot_source.is_relative_to(staging_root) and marker.exists() and json.loads(marker.read_text(encoding="utf-8")) == {"edition": edition, "issue": issue_number}
+            if current_stage:
+                if rollback_root.exists():
+                    shutil.rmtree(rollback_root)
+            else:
+                recover_staging(edition, issue_number, archive_root, programs_root=programs_root)
             orphaned_staging = find_orphaned_staging(edition, archive_root, programs_root=programs_root)
-            if orphaned_staging is not None:
+            if orphaned_staging is not None and not current_stage:
                 raise RuntimeError(f"Incomplete confirm detected at {orphaned_staging}")
 
         rollback_entries: list[_RollbackEntry] = []
         try:
+            mark_staging(edition, issue_number, staging_root)
+            if not acquire_lock and staging_root.exists() and (staging_root / ".rollback").exists():
+                shutil.rmtree(staging_root / ".rollback")
             if eml_bytes is not None:
                 _write_atomic_bytes(staging_root / "eml" / eml_filename, eml_bytes)
-            _write_atomic_text(staging_root / "html" / html_filename, html_body)
-            _write_atomic_text(staging_root / "md" / markdown_filename, markdown_body)
+            if html_bytes is None:
+                _write_atomic_text(staging_root / "html" / html_filename, html_body)
+            else:
+                _write_atomic_bytes(staging_root / "html" / html_filename, html_bytes)
+            if markdown_bytes is None:
+                _write_atomic_text(staging_root / "md" / markdown_filename, markdown_body)
+            else:
+                _write_atomic_bytes(staging_root / "md" / markdown_filename, markdown_bytes)
             _write_atomic_json(staging_root / "manifests" / manifest_filename, _with_schema(_to_jsonable(manifest)))
 
             if overrides_source is not None:
                 _stage_copy(overrides_source, staging_root / "overrides" / overrides_filename)
-            if review_status_source is not None:
+            if review_status_bytes is not None:
+                _write_atomic_bytes(staging_root / "review" / review_filename, review_status_bytes)
+            elif review_status_source is not None:
                 _stage_copy(review_status_source, staging_root / "review" / review_filename)
             if narratives_source_dir is not None:
                 staged_narratives_dir = staging_root / "narratives" / narratives_dirname
@@ -600,7 +621,6 @@ def write_confirmed_issue(
                 rollback_root,
                 rollback_entries,
             )
-            _promote_file_with_rollback(staging_root / "index.json", final_paths.index_path, rollback_root, rollback_entries)
             _promote_file_with_rollback(
                 staging_root / "scorecards.json",
                 final_paths.scorecards_path,
@@ -622,7 +642,7 @@ def write_confirmed_issue(
                     rollback_root,
                     rollback_entries,
                 )
-            if review_status_source is not None and final_paths.review_path is not None:
+            if final_paths.review_path is not None:
                 _promote_file_with_rollback(
                     staging_root / "review" / review_filename,
                     final_paths.review_path,
@@ -652,11 +672,16 @@ def write_confirmed_issue(
                     rollback_entries,
                 )
 
-            shutil.rmtree(staging_root, ignore_errors=True)
+            _promote_file_with_rollback(staging_root / "index.json", final_paths.index_path, rollback_root, rollback_entries)
+            if not (staging_root / FOLLOWTHROUGH_RECORD).exists():
+                shutil.rmtree(staging_root, ignore_errors=True)
             return final_paths
         except Exception:
-            _rollback_promotions(rollback_entries)
-            shutil.rmtree(staging_root, ignore_errors=True)
+            if (staging_root / FOLLOWTHROUGH_RECORD).exists():
+                recover_staging(edition, issue_number, archive_root, programs_root=programs_root)
+            else:
+                _rollback_promotions(rollback_entries)
+                shutil.rmtree(staging_root, ignore_errors=True)
             raise
 
 
@@ -824,6 +849,7 @@ def _promote_file_with_rollback(
 ) -> None:
     backup_path = _backup_existing_path(final_path, rollback_root, is_dir=False)
     rollback_entries.append(_RollbackEntry(final_path=final_path, backup_path=backup_path, is_dir=False))
+    record_promotion(rollback_root.parent, final_path, backup_path, is_dir=False)
     _promote_file(staged_path, final_path)
 
 
@@ -832,9 +858,13 @@ def _promote_directory_with_rollback(
     final_path: Path,
     rollback_root: Path,
     rollback_entries: list[_RollbackEntry],
+    *,
+    track_promotions: bool = True,
 ) -> None:
     backup_path = _backup_existing_path(final_path, rollback_root, is_dir=True)
     rollback_entries.append(_RollbackEntry(final_path=final_path, backup_path=backup_path, is_dir=True))
+    if track_promotions:
+        record_promotion(rollback_root.parent, final_path, backup_path, is_dir=True)
     _promote_directory(staged_path, final_path)
 
 

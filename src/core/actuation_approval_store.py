@@ -22,10 +22,12 @@ from src.core.ledger.durable_outbox_store import (
 from src.core.operation_capabilities import (
     CapabilityRefusal,
     EffectClass,
+    OperationCapability,
     approved_remote_marker,
     create_target_identity,
     desired_effect_hash,
     lookup_capability,
+    provider_marker_evidence,
     semantic_effect_key,
 )
 from src.core.operator_identity import OperatorIdentity
@@ -132,6 +134,17 @@ class ActuationApproval:
     evidence_expires_at: datetime
     approved_at: datetime
     expires_at: datetime
+    recorder: OperatorIdentity | None = None
+
+    @property
+    def provenance(self) -> str:
+        if self.recorder is None:
+            return "provenance unknown"
+        if self.recorder == self.approver:
+            return "owner choice"
+        if "agent" in self.recorder.actor.casefold():
+            return "owner choice recorded by agent"
+        return "owner choice recorded by recorder"
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,7 +309,11 @@ def _validate_request(request: ActuationAdmissionRequest) -> None:
         type(request.expected_revision) is not int or request.expected_revision <= 0
     ):
         raise OutboxError("Actuation expected revision must be a positive integer or unavailable")
-    if request.operation != "create_task.v1" and request.expected_revision is None:
+    if (
+        request.operation != "create_task.v1"
+        and capability.marker_strategy != "provider_correlation"
+        and request.expected_revision is None
+    ):
         raise OutboxError("Current revision is required for non-create actuation")
     if request.operation == "create_task.v1":
         expected_target = create_target_identity(
@@ -328,6 +345,19 @@ def _validate_request(request: ActuationAdmissionRequest) -> None:
         and payload.get("approved_remote_marker") != expected_marker
     ):
         raise OutboxError("Retained payload does not contain the approved remote marker")
+    if capability.marker_strategy == "provider_correlation":
+        if any(payload.get(key) is not None and payload[key] != request.target_identity
+               for key in ("target_identity", "target_channel", "channel_id")):
+            raise OutboxError("Provider marker target identity does not match the admission destination")
+        try:
+            marker_evidence = provider_marker_evidence(
+                request.operation,
+                {**payload, "target_identity": request.target_identity},
+            )
+        except ValueError as error:
+            raise OutboxError(str(error)) from error
+        if "provider_marker_evidence" in payload and payload["provider_marker_evidence"] != marker_evidence:
+            raise OutboxError("Provider marker evidence does not match the retained binding")
     _request_semantic_key(request)
 
 
@@ -345,6 +375,18 @@ def _validate_identity(identity: OperatorIdentity) -> None:
             raise OutboxError(f"Approval operator identity requires a real {name}")
 
 
+def _recorder_for(connection, approval_id: str) -> str | None:
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'outbox_approval_recorders'").fetchone() is None:
+        return None
+    row = connection.execute("SELECT recorder_json FROM outbox_approval_recorders WHERE approval_id = ?",
+                             (approval_id,)).fetchone()
+    return None if row is None else row[0]
+
+
+def _recorder_json(identity: OperatorIdentity | None) -> str | None:
+    return None if identity is None else json.dumps(identity.as_dict(), sort_keys=True, separators=(",", ":"))
+
+
 def create_actuation_approval(
     db_path: Path,
     *,
@@ -353,9 +395,12 @@ def create_actuation_approval(
     approved_at: datetime,
     expires_at: datetime,
     approval_id: str | None = None,
+    recorder: OperatorIdentity | None = None,
 ) -> ActuationApproval:
     _validate_request(request)
     _validate_identity(approver)
+    if recorder is not None:
+        _validate_identity(recorder)
     approved = _aware_utc(approved_at)
     expires = _aware_utc(expires_at)
     evidence_expires = _aware_utc(request.evidence_expires_at)
@@ -390,6 +435,11 @@ def create_actuation_approval(
                 _wire(evidence_expires), _wire(approved), _wire(expires),
             ),
         )
+        if recorder is not None:
+            connection.execute("CREATE TABLE IF NOT EXISTS outbox_approval_recorders "
+                               "(approval_id TEXT PRIMARY KEY, recorder_json TEXT NOT NULL)")
+            connection.execute("INSERT INTO outbox_approval_recorders VALUES (?, ?)",
+                               (resolved_id, _recorder_json(recorder)))
         connection.execute(
             """
             INSERT INTO outbox_current_approvals (intent_id, approval_id, revision)
@@ -411,12 +461,15 @@ def create_actuation_approval(
         evidence_expires_at=evidence_expires,
         approved_at=approved,
         expires_at=expires,
+        recorder=recorder,
     )
 
 
 def _approval_matches_row(
     row: sqlite3.Row, request: ActuationAdmissionRequest, approval: ActuationApproval,
 ) -> bool:
+    if not isinstance(approval.approver, OperatorIdentity):
+        return False
     return (
         row["approval_id"] == approval.approval_id
         and int(row["revision"]) == approval.revision
@@ -425,6 +478,14 @@ def _approval_matches_row(
         and row["payload_sha256"] == approval.payload_sha256 == _payload_hash(request.payload_json)
         and row["approval_policy_version"] == approval.approval_policy_version
         == request.approval_policy_version
+        and row["approver_actor"] == approval.approver.actor
+        and row["approver_principal"] == approval.approver.principal
+        and row["approver_machine"] == approval.approver.machine
+        and row["approver_session"] == approval.approver.session
+        and row["evidence_snapshot_id"] == approval.evidence_snapshot_id == request.evidence_snapshot_id
+        and _parse(row["approved_at"]) == _aware_utc(approval.approved_at)
+        and _parse(row["expires_at"]) == _aware_utc(approval.expires_at)
+        and _parse(row["evidence_expires_at"]) == _aware_utc(approval.evidence_expires_at)
         and row["revoked_at"] is None
     )
 
@@ -485,6 +546,9 @@ def _retained_approval_payload(
     payload["semantic_effect_id"] = approval.semantic_effect_key
     payload["target_identity"] = request.target_identity
     payload["causal_occurrence_id"] = request.causal_occurrence_id
+    capability = lookup_capability(request.operation)
+    if isinstance(capability, OperationCapability) and capability.marker_strategy == "provider_correlation":
+        payload["provider_marker_evidence"] = provider_marker_evidence(request.operation, payload)
     return json.dumps(
         payload,
         sort_keys=True,
@@ -511,6 +575,10 @@ def enqueue_approved_actuation_intent(
         raise OutboxError("Approval payload hash does not match the retained payload")
     marker = _request_marker(request)
     retained_payload_json = _retained_approval_payload(request, approval)
+    if isinstance(approval.approver, OperatorIdentity) and (
+        not isinstance(approval.approver.principal, str) or not approval.approver.principal.strip()
+    ):
+        raise OutboxError("Approved payload has no durable approval principal")
 
     with open_program_db(db_path, durability="strict") as connection:
         connection.executescript(_SCHEMA_SQL + _APPROVAL_SCHEMA_SQL)
@@ -521,7 +589,8 @@ def enqueue_approved_actuation_intent(
             "WHERE a.approval_id = ?",
             (approval.approval_id,),
         ).fetchone()
-        if stored is None or not _approval_matches_row(stored, request, approval):
+        if (stored is None or not _approval_matches_row(stored, request, approval)
+                or _recorder_for(connection, approval.approval_id) != _recorder_json(approval.recorder)):
             raise OutboxError("Approval is missing, changed or not the current revision")
         if (
             _parse(stored["approved_at"]) > current_time
@@ -578,8 +647,6 @@ def enqueue_approved_actuation_intent(
             return _entry_from_row(tuple(existing))
 
         approval_principal = approval.approver.principal
-        if not isinstance(approval_principal, str) or not approval_principal.strip():
-            raise OutboxError("Approved payload has no durable approval principal")
         binding_failure = _authorized_payload_failure(
             request=request,
             payload_json=request.payload_json,

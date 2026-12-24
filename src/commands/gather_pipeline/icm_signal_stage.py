@@ -12,6 +12,7 @@ from src.commands.gather_workiq_helpers import _truncate_signal_text
 from src.core.exceptions import AuthError, QueryError
 from src.core.integration_types import KustoResultSchema, KustoResultSet
 from src.core.kusto_result_contract import admit_kusto_execution
+from src.core.kusto_declared import check_local_limits
 from src.core.m365_payload_support import optional_string as _optional_string
 from src.core.models import Confidence
 from src.core.models_v2 import KustoQuery, Program, Signal, Team, Workstream
@@ -101,6 +102,8 @@ def build_icm_signals(
     signals: list[Signal] = []
     for query in queries:
         execution = executor(query)
+        if query.evidence_contract is not None:
+            check_local_limits(execution.rows if isinstance(execution, KustoResultSet) else execution, query.evidence_contract)
         rows, result_schema = admit_kusto_execution(
             execution,
             query_id=query.id,
@@ -345,7 +348,11 @@ def build_icm_query_signals(
         incident_id = extract_digits(row.get("IncidentId") or row.get("IncidentNumber") or row.get("Id"))
         if incident_id is None:
             continue
-        timestamp = kusto_event_timestamp([row], as_of=as_of)
+        if query.evidence_contract is not None and query.evidence_contract.source_time_column:
+            from src.core.kusto_declared import source_timestamp
+            timestamp = source_timestamp([row], query.evidence_contract, as_of)
+        else:
+            timestamp = kusto_event_timestamp([row], as_of=as_of)
         severity = severity_from_value(row.get("Severity"))
         owning_team = _optional_string(row.get("OwningTeam") or row.get("OwningTeamName"))
         title = _optional_string(row.get("Title")) or f"IcM incident {incident_id}"

@@ -409,7 +409,7 @@ def replay_fault_scenario(root: Path, scenario: FaultScenario) -> FaultReplay:
             final_status = reconciled.status
         expected = {
             FaultScenario.RESPONSE_LOSS_CONFIRMED: ("completed",),
-            FaultScenario.RESPONSE_LOSS_ABSENT: ("completed",),
+            FaultScenario.RESPONSE_LOSS_ABSENT: ("uncertain_remote_state",),
             FaultScenario.RESPONSE_LOSS_CONFLICT: ("uncertain_remote_state",),
         }[scenario]
         return _record(

@@ -1433,6 +1433,12 @@ def test_teams_renderer_hides_markdown_provenance_footer_when_removed() -> None:
 
 
 # UX-2: reviewer pane vertical rhythm — .review-list--compact class in base.reviewer.j2
+def test_reviewer_does_not_suggest_outdated_section_approval_command() -> None:
+    import pathlib
+    template = (pathlib.Path(__file__).parents[2] / "templates" / "base.reviewer.j2").read_text(encoding="utf-8")
+    assert "vertex review-sections set" not in template
+
+
 def test_ux2_reviewer_section_card_css_uses_16px_padding() -> None:
     import pathlib
     template_src = (pathlib.Path(__file__).parents[2] / "templates" / "base.reviewer.j2").read_text(encoding="utf-8")

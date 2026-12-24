@@ -1764,9 +1764,11 @@ def test_unproven_create_recovery_cannot_adopt_or_dispatch(
     )
 
     if retained_uncertainty and failure in {"empty", "title_only"}:
-        assert artifacts.applied_count == 1 and artifacts.failed_count == 0
-        assert backend.create_call_count == before_calls + 1
-        assert load_entry(db, key).status == "completed"
+        assert artifacts.applied_count == 0 and artifacts.failed_count == 1
+        assert backend.create_call_count == before_calls
+        assert load_entry(db, key).status == "uncertain_remote_state"
+        assert "verified absence could not reopen" in (artifacts.proposal.entries[0].status_reason or "").lower()
+        assert tuple(read_events(proposal.program_id, programs_root=programs_root)) == before_events
         return
 
     assert artifacts.applied_count == 0

@@ -236,6 +236,7 @@ def try_advance_earned_autonomy(
     *,
     edition_id: str = "manual",
     programs_root: Path = PROGRAMS_ROOT,
+    evaluated_at: datetime | None = None,
 ) -> tuple[EarnedAutonomyState, str]:
     """Evaluate and optionally advance/demote earned autonomy tier.
 
@@ -243,9 +244,11 @@ def try_advance_earned_autonomy(
     'promoted', 'demoted', 'unchanged', 'initialized'.
     Writes to earned_autonomy_state.yaml; never touches program.yaml.
     """
-    now = datetime.now(timezone.utc)
-    score = compute_maturity_score(program_id, programs_root=programs_root)
     current = load_earned_autonomy_state(program_id, programs_root=programs_root)
+    if evaluated_at is not None and current is not None and current.last_evaluated_at >= evaluated_at:
+        return current, "unchanged"
+    now = evaluated_at or datetime.now(timezone.utc)
+    score = compute_maturity_score(program_id, programs_root=programs_root)
     current_tier = current.earned_tier if current is not None else 0
 
     db_path = get_program_analytics_store_path(program_id, programs_root=programs_root)

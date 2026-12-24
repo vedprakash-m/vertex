@@ -228,6 +228,14 @@ def advance_trusted_baseline(
         programs_root=programs_root,
     )
     if current is not None and current.trusted_issue_number is not None and issue_number <= current.trusted_issue_number:
+        for entry in current.history:
+            if entry.issue == issue_number and entry.at == established_at and entry.by == established_by and entry.action in {"established", "advanced"}:
+                _append_baseline_trust_event_fact(
+                    edition=edition, issue_number=issue_number, action=entry.action, at=established_at,
+                    by=established_by, reason=notes, programs_root=programs_root,
+                    source_signal_id=f"baseline-advance:{edition}:{issue_number}",
+                )
+                break
         return current
 
     action = "established" if current is None else "advanced"
@@ -382,6 +390,13 @@ def record_untrusted_issue(
         and current.last_untrusted.issue == issue_number
         and current.last_untrusted.reason == reason
     ):
+        existing = current.last_untrusted
+        if existing.at == recorded_at and existing.by == recorded_by:
+            _append_baseline_trust_event_fact(
+                edition=edition, issue_number=issue_number, action="untrusted", at=recorded_at,
+                by=recorded_by, reason=reason, programs_root=programs_root,
+                source_signal_id=f"baseline-untrusted:{edition}:{issue_number}",
+            )
         return current
 
     document = TrustedBaseline(

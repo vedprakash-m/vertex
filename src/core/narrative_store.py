@@ -693,13 +693,7 @@ def write_narrative_section(
     directory = get_narratives_dir(edition, issue_number, reports_root, programs_root=programs_root)
     directory.mkdir(parents=True, exist_ok=True)
     target_path = directory / narrative_filename_for_section(section_id)
-    normalized = text if text.endswith("\n") else f"{text}\n"
-    temp_path = target_path.with_suffix(target_path.suffix + ".tmp")
-    with temp_path.open("w", encoding="utf-8") as handle:
-        handle.write(normalized)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temp_path, target_path)
+    _write_markdown(target_path, text)
     return target_path
 
 
@@ -736,7 +730,12 @@ def reset_narratives_for_next_issue(
 
 def _write_markdown(path: Path, content: str) -> None:
     normalized = content if content.endswith("\n") else f"{content}\n"
-    path.write_text(normalized, encoding="utf-8")
+    temp_path = path.with_suffix(path.suffix + ".tmp")
+    with temp_path.open("w", encoding="utf-8") as handle:
+        handle.write(normalized)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temp_path, path)
 
 
 def _strip_removed_marker(content: str) -> str:

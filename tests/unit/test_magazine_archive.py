@@ -154,6 +154,7 @@ def test_confirm_exact_retry_reuses_revision_without_writing(
     request = _request()
 
     first = _confirm(root, request)
+    assert not (first.revision.path / ".promotions.json").exists()
     before = _archive_snapshot(first.revision.path)
     second = _confirm(root, request)
 

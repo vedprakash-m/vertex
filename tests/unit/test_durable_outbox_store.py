@@ -933,7 +933,11 @@ def test_actuation_transition_predecessor_matrix_preserves_refused_rows(tmp_path
     with pytest.raises(LeaseNoLongerCurrent):
         getattr(store, transition)(db, "matrix", owner="other", fencing_token=leased.lease_fencing_token, **kwargs)
     assert store.load_entry(db, "matrix") == before
-    if prior in _TRANSITION_PREDECESSORS[transition]:
+    if transition == "mark_failed_retryable" and prior == "leased":
+        with pytest.raises(OutboxError, match="automatic retry"):
+            getattr(store, transition)(db, "matrix", owner="worker", fencing_token=leased.lease_fencing_token, **kwargs)
+        assert store.load_entry(db, "matrix") == before
+    elif prior in _TRANSITION_PREDECESSORS[transition]:
         result = getattr(store, transition)(
             db, "matrix", owner="worker", fencing_token=leased.lease_fencing_token, **kwargs,
         )

@@ -758,6 +758,60 @@ def test_live_writer_dispatches_an_explicitly_admitted_create(
     assert provider_calls
 
 
+def test_writer_rejects_provider_lookup_after_retained_attempt_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "programs"
+    now = datetime(2026, 5, 13, 18, tzinfo=timezone.utc)
+    payload = _admit_live_create(root, applied_at=now, proposal_id="fence", intent_id="intent-fence", reason="fence")
+    proposal = ADOUpdateProposal(
+        id="fence", program_id="demo", edition_id=None, issue_number=None, update_type="action_item",
+        created_at=now - timedelta(hours=1), expires_at=now + timedelta(hours=1),
+        entries=(ADOUpdateEntry(work_item_id=0, action="create_task", field_or_tag="Task", current_value=None,
+                                proposed_value=json.dumps(payload), reason="fence", operation_intent_id="intent-fence",
+                                outbox_id=create_task_idempotency_key(program_id="demo", org="fixture", project="One",
+                                                                     operation_intent_id="intent-fence")),),
+    )
+    path = write_proposal_manifest(proposal, programs_root=root)
+    client = _FakeADOClient(rows_by_id={})
+    client.organization = "fixture"
+    writer = ADOWriter(client, programs_root=root)
+    called = []
+    retained_id = proposal.entries[0].outbox_id
+    from src.core.ledger.durable_outbox_store import load_entry
+    row = load_entry(outbox_db_path("demo", programs_root=root), retained_id)
+    assert row is not None
+    existing = json.loads(row.payload_json)
+    expected = {
+        "program_id": "demo", "operation": "create_task.v1", "operation_intent_id": "intent-fence",
+        "proposal_id": "fence", "causal_occurrence_id": "fence", "org": "fixture", "project": "One",
+        "title": "Synthetic", "description": None, "assigned_to": None, "area_path": None, "iteration_path": None,
+        "parent_work_item_id": None, "priority": None, "target_date": None, "tags": "vertex-intent-intent-fence",
+        "approved_remote_marker": None, "authorized_effect": payload["authorized_effect"],
+        "semantic_effect_id": existing["semantic_effect_id"], "target_identity": existing["target_identity"],
+    }
+    with open_program_db_with_retry(outbox_db_path("demo", programs_root=root), durability="strict") as connection:
+        connection.execute("UPDATE outbox SET payload_json = ? WHERE outbox_id = ?", (json.dumps(expected), retained_id))
+        approval_payload = {key: value for key, value in expected.items()
+                            if key not in {"semantic_effect_id", "target_identity", "causal_occurrence_id"}}
+        payload_hash = hashlib.sha256(json.dumps(approval_payload, sort_keys=True, separators=(",", ":"),
+                                                ensure_ascii=False).encode()).hexdigest()
+        connection.execute("UPDATE outbox_approvals SET payload_sha256 = ?", (payload_hash,))
+        connection.execute("UPDATE outbox_admissions SET payload_sha256 = ?", (payload_hash,))
+
+    def lookup(**kwargs):
+        called.append(kwargs)
+        with open_program_db_with_retry(outbox_db_path("demo", programs_root=root), durability="strict") as connection:
+            connection.execute("UPDATE outbox SET lease_fencing_token = lease_fencing_token + 1 WHERE outbox_id = ?",
+                               (proposal.entries[0].outbox_id,))
+        return None, None, None
+
+    monkeypatch.setattr(writer, "_search_existing_create", lookup)
+    result = writer.apply_manifest(path, applied_at=now)
+    assert len(called) == 1, result.proposal.entries[0].status_reason
+    assert result.failed_count == 1
+    assert "changed during provider lookup" in result.proposal.entries[0].status_reason
+    assert client.session.calls == []
+
+
 def _admit_live_create(
     programs_root: Path,
     *,
@@ -1027,6 +1081,70 @@ def test_non_create_rollback_fails_closed_without_provider_write(
     assert result.rolled_back_count == 0
     assert result.results[0].status_reason and "outbox" in result.results[0].status_reason.lower()
     assert client.session.calls == []
+
+
+@pytest.mark.parametrize("mismatch", [None, "proposal", "target", "effect", "fence", "missing_workspace", "stale_workspace", "canonical"])
+def test_retained_non_create_rollback_requests_offline_compensation_without_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mismatch: str | None,
+) -> None:
+    from src.core.ledger.durable_outbox_store import enqueue, lease_next, mark_dispatched, mark_succeeded
+    from src.core.workspace_lease import ACTUATION_DISPATCH_DOMAIN, acquire_lease
+
+    root = tmp_path / "programs"
+    db = outbox_db_path("demo", programs_root=root)
+    payload = {"operation": "add_comment.v1", "proposal_id": "rollback", "target_identity": "1001",
+               "desired_effect": {"text": "Vertex demo_weekly issue #007\nRisk: high."}}
+    if mismatch == "proposal":
+        payload["proposal_id"] = "other"
+    elif mismatch == "target":
+        payload["target_identity"] = "1002"
+    elif mismatch == "effect":
+        payload["desired_effect"] = {"text": "other"}
+    elif mismatch == "canonical":
+        payload.update({"operation": "add_tag.v1", "desired_effect": {"tags": ["alpha", "beta"]}})
+    row = enqueue(db, "comment-1", domain="actuation_dispatch", correlation_id="comment-1",
+                  payload_json=json.dumps(payload))
+    leased = lease_next(db, "actuation_dispatch", owner="worker")
+    assert leased is not None
+    mark_dispatched(db, row.outbox_id, owner="worker", fencing_token=leased.lease_fencing_token)
+    mark_succeeded(db, row.outbox_id, owner="worker", fencing_token=leased.lease_fencing_token)
+    proposal = _comment_proposal("rollback", datetime(2026, 5, 13, 18, tzinfo=timezone.utc))
+    proposal = replace(proposal, entries=(replace(proposal.entries[0], entry_status="applied", outbox_id=row.outbox_id),))
+    if mismatch == "canonical":
+        proposal = replace(proposal, entries=(replace(proposal.entries[0], action="add_tag",
+                                                     field_or_tag="System.Tags", proposed_value="alpha; beta"),))
+    path = write_proposal_manifest(proposal, programs_root=root)
+    client = _FakeADOClient(rows_by_id={})
+    handle = None
+    if mismatch != "missing_workspace":
+        handle = acquire_lease("demo", "worker", mutation_domain=ACTUATION_DISPATCH_DOMAIN, programs_root=root)
+    if mismatch == "stale_workspace":
+        acquire_lease("demo", "worker", mutation_domain=ACTUATION_DISPATCH_DOMAIN, programs_root=root)
+    if mismatch == "fence":
+        from src.m365 import ado_writer
+        original = ado_writer.request_compensation
+
+        def raced(*args, **kwargs):
+            with open_program_db_with_retry(db, durability="strict") as connection:
+                connection.execute("UPDATE outbox SET lease_fencing_token = lease_fencing_token + 1 WHERE outbox_id = ?",
+                                   (row.outbox_id,))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(ado_writer, "request_compensation", raced)
+    result = ADOWriter(client, programs_root=root).rollback_manifest(path, action_id="rollback-1", workspace_lease=handle)
+    assert result.failed_count == 1
+    if mismatch in {"fence", "missing_workspace", "stale_workspace"}:
+        assert "could not be recorded" in result.results[0].status_reason
+    elif mismatch == "canonical":
+        assert result.results[0].status_reason == "add_tag.v1 compensation recorded; inverse provider write remains disabled."
+    elif mismatch:
+        assert "does not match" in result.results[0].status_reason
+    else:
+        assert result.results[0].status_reason == "add_comment.v1 compensation recorded; inverse provider write remains disabled."
+    assert client.session.calls == []
+    from src.core.ledger.durable_outbox_store import load_entry
+    retained = load_entry(db, row.outbox_id)
+    assert retained is not None and retained.status == ("succeeded" if mismatch and mismatch != "canonical" else "compensation_required")
 
 
 def _retired_direct_path_test_apply_manifest_writes_sqlite_backed_audit_signals(tmp_path: Path) -> None:

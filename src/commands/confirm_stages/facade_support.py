@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -13,6 +14,7 @@ from src.core.models import RunManifest, Snapshot
 from src.core.overrides_store import OverridesDocument
 from src.core.quality_gates import QualityGateReport
 from src.core.risk_register_engine import RiskDeltaPreviewEntry
+from src.core.snapshot_store import ArchiveLock, get_archive_root, recover_staging
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +39,7 @@ class ConfirmResult:
     risk_delta_preview: tuple[RiskDeltaPreviewEntry, ...] = ()
     risk_delta_preview_hash: str | None = None
     next_issue_overrides_preserved: bool = False
+    candidate: dict[str, Any] | None = None
 
 
 def validate_decision_strip_ack(
@@ -71,6 +74,13 @@ def preflight_confirm_workspace() -> tuple[Path, Path, Path]:
     except ConfigError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=2) from error
+
+
+def recover_confirm_staging(edition: str, issue: int, archive_root: Path, *, programs_root: Path) -> None:
+    edition_root = get_archive_root(edition, archive_root, programs_root=programs_root)
+    if (edition_root / "staging").exists() or (edition_root / ".staging-cleanup").exists():
+        with ArchiveLock(edition_root):
+            recover_staging(edition, issue, archive_root, programs_root=programs_root)
 
 
 def assert_state_authority_for_confirm(program_id: str, *, programs_root: Path) -> None:

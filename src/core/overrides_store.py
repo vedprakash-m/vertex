@@ -3,8 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from datetime import date
+import os
 from pathlib import Path
 import re
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import yaml
@@ -584,17 +586,30 @@ def reset_overrides_for_next_issue(
     assert_issue_unlocked(next_issue_number, target_path=path, artifact="overrides")
     path.parent.mkdir(parents=True, exist_ok=True)
     contents = _render_overrides_document(document)
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", prefix=".overrides-", suffix=".tmp", dir=path.parent, delete=False,
+    ) as stream:
+        staged = Path(stream.name)
     try:
-        stream = path.open("x", encoding="utf-8")
-    except (FileExistsError, PermissionError) as exc:
-        if path.is_dir():
-            raise IsADirectoryError("Next-issue overrides target is a directory.") from exc
-        if isinstance(exc, FileExistsError):
-            return None
-        raise
-    with stream:
-        stream.write(contents)
+        staged.write_text(contents, encoding="utf-8")
+        try:
+            _install_next_issue_overrides(staged, path)
+        except (FileExistsError, PermissionError) as exc:
+            if path.is_dir():
+                raise IsADirectoryError("Next-issue overrides target is a directory.") from exc
+            if isinstance(exc, FileExistsError):
+                return None
+            raise
+    finally:
+        staged.unlink(missing_ok=True)
     return document
+
+
+def _install_next_issue_overrides(staged: Path, target: Path) -> None:
+    if os.name == "nt":
+        staged.rename(target)
+    else:
+        os.link(staged, target)
 
 
 _DRAFT_REPORT_FILENAME_RE = re.compile(r"issue_(\d+)\.draft\.json$")

@@ -13,6 +13,7 @@ from src.commands import confirm, report
 from src.core.exceptions import ConfigError
 from src.core.models import ArchiveIndex
 from src.core.overrides_store import OverridesDocument
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 
 
 def _invoke_api(api: str, reports_root: Path, archive_root: Path, **kwargs) -> None:

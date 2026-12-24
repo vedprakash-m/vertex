@@ -17,6 +17,7 @@ from src.core.integration_types import (
     KustoResultSet,
 )
 from src.core.kusto_result_contract import validate_kusto_result_schema
+from src.core.kusto_declared import semantic_kind, semantic_rows, semantic_text, source_timestamp
 from src.core.kusto_ref_utils import extract_kusto_entity_refs
 from src.core.metric_binding_validator import coerce_metric_value
 from src.core.models import Confidence
@@ -151,15 +152,27 @@ def format_kusto_result_text(result_set: KustoResultSet, *, waiver: object | Non
         except QueryError:
             return _format_unbound_refusal(result_set, "schema drift", result_kind)
 
+    if result_set.evidence_contract is not None and result_set.evidence_contract.source_time_column:
+        from dataclasses import replace
+        from src.core.kusto_declared import safe_text_rows
+        result_set = replace(result_set, rows=tuple(safe_text_rows(result_set.rows, result_set.evidence_contract)))
     if result_set.metric_id is None:
+        if result_set.evidence_contract is not None:
+            extra = semantic_text(result_set.rows, result_set.evidence_contract)
+            if extra is not None:
+                return extra
         interpretation = _interpret_unbound_kusto_result(
-            result_set.rows,
+            tuple(semantic_rows(result_set.rows, result_set.evidence_contract)),
             declared_measure=result_set.result_column,
             schema=result_set.schema,
         )
         return _format_unbound_kusto_result(result_set.query_id, len(result_set.rows), interpretation)
 
     if result_set.observed_value is None:
+        extra = semantic_text(result_set.rows, result_set.evidence_contract, metric_id=result_set.metric_id,
+                              unit=result_set.unit, result_column=result_set.result_column)
+        if extra:
+            return extra
         # metric_id/result_column configured but the column wasn't found (or
         # wasn't numeric) in the actual result rows -- Section 8.5.2's
         # "invalid schema" state, made explicit rather than silently
@@ -171,14 +184,17 @@ def format_kusto_result_text(result_set: KustoResultSet, *, waiver: object | Non
         )
 
     value_text = _format_value(result_set.observed_value, result_set.unit)
+    extra = semantic_text(result_set.rows, result_set.evidence_contract, metric_id=result_set.metric_id,
+                          unit=result_set.unit, result_column=result_set.result_column)
     if result_set.is_breach is None:
         # Measured, but no SLO configured to judge it against.
-        return _with_waiver_suffix(f"{result_set.metric_id} = {value_text}.", waiver)
+        text = f"{result_set.metric_id} = {value_text}."
+        return _with_waiver_suffix(f"{text} {extra}" if extra else text, waiver)
 
     target_text = _format_value(result_set.slo_target, result_set.unit)
     verdict = "BREACH" if result_set.is_breach else "OK"
     text = f"{result_set.metric_id} = {value_text} against SLO {result_set.comparison}{target_text}: {verdict}."
-    return _with_waiver_suffix(text, waiver)
+    return _with_waiver_suffix(f"{text} {extra}" if extra else text, waiver)
 
 
 def _format_unbound_refusal(
@@ -533,7 +549,9 @@ def _build_signals(
 ) -> list[Signal]:
     signals: list[Signal] = []
     result_hash = hashlib.sha256(json.dumps(result_set.rows, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
-    source_event_time = kusto_source_event_time(result_set.rows)
+    source_event_time = (source_timestamp(result_set.rows, result_set.evidence_contract, result_set.observed_at)
+                         if result_set.evidence_contract is not None and result_set.evidence_contract.source_time_column
+                         else kusto_source_event_time(result_set.rows))
     for workstream_id, suffix in _workstream_suffixes(result_set.workstream_ids):
         raw_ref = f"kusto/{result_set.query_id}/{result_hash}/{suffix}"
         metadata: dict[str, object] = {
@@ -546,11 +564,11 @@ def _build_signals(
             "slo_target": result_set.slo_target,
             "comparison": result_set.comparison,
             "is_breach": result_set.is_breach,
-            "result_kind": (
+            "result_kind": semantic_kind(result_set.evidence_contract, (
                 result_set.schema.kind.value
                 if result_set.schema is not None
                 else "unknown"
-            ),
+            )),
             "result_columns": (
                 tuple(column.name for column in result_set.schema.columns)
                 if result_set.schema is not None

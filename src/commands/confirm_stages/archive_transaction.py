@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,10 +26,10 @@ from src.core.ledger.event_log import ConfidenceTier, TemporalConfidence, build_
 from src.core.ledger.program_views import project_program_events
 from src.core.ledger.source_refs import NewsletterRef, OperatorAssertionRef
 from src.core.projections.snapshot_manager import build_baseline_hardlock_event, write_projection_snapshot
-from src.core.section_proposal_store import load_proposals, write_accepted_proposals_archive
+from src.core.section_proposal_store import ACCEPTED_PROPOSALS_FILENAME, load_proposals, write_accepted_proposals_archive
 from src.core.semantic_index import mark_semantic_index_dirty, update_archive_semantic_index_for_issue
 from src.core.signal_classification import SignalClass
-from src.core.snapshot_store import ArchiveLock, get_archive_root
+from src.core.snapshot_store import ArchiveLock, get_archive_root, recover_staging, write_followthrough_record
 from src.core.gather_state_store import load_gather_state
 from src.core.maturity_engine import try_advance_earned_autonomy
 from src.core.workspace_lease import cooperative_capture_fence
@@ -200,13 +200,29 @@ def execute_archive_transaction(
     write_projection_snapshot_fn: LedgerSnapshotWriter = write_projection_snapshot,
     read_events_fn: LedgerEventReader = read_events,
     write_event_fn: LedgerEventWriter = write_event,
+    confirmed_eml_bytes: bytes | None = None,
+    confirmed_html_bytes: bytes | None = None,
+    confirmed_md_bytes: bytes | None = None,
+    revalidate_candidate_fn: Callable[[], None] | None = None,
+    review_status_bytes: bytes | None = None,
+    followthrough_record: Any = None,
+    acquire_lock: bool = True,
 ) -> ArchiveTransactionResult:
-    from src.core.models_v2 import SectionRevisionStatus
-
     selected_root_kwargs = {"programs_root": programs_root} if resolved_v2 is not None else {}
-    with ArchiveLock(get_archive_root(edition_name, archive_root, **selected_root_kwargs)):
+    edition_root = get_archive_root(edition_name, archive_root, **selected_root_kwargs)
+    with ArchiveLock(edition_root) if acquire_lock else nullcontext():
         with cooperative_capture_fence(*evidence_fence_resources):
+            from src.core.baseline_lock import assert_issue_unlocked
+            assert_issue_unlocked(issue_number, target_path=edition_root / "snapshots" / f"issue_{issue_number:03d}.snapshot.json", artifact="confirmed snapshot")
+            if any(entry.issue_number == issue_number and entry.kind == "confirmed" for entry in read_archive_index(edition_name, archive_root, **selected_root_kwargs).issues):
+                raise ConfigError(f"Issue {issue_number} is already confirmed.")
+            if (edition_root / "staging").exists() or (edition_root / ".staging-cleanup").exists():
+                pending = recover_staging(edition_name, issue_number, archive_root, **selected_root_kwargs)
+                if pending is not None:
+                    raise ConfigError(f"Finish the interrupted confirmation of issue {pending:03d} before starting another.")
             revalidate_evidence_fn()
+            if revalidate_candidate_fn is not None:
+                revalidate_candidate_fn()
             create_checkpoint_snapshot(program_id, issue_number, programs_root=programs_root) if program_id is not None else None
 
             staged_snapshot_path = write_confirmed_fn(
@@ -220,17 +236,22 @@ def execute_archive_transaction(
             )
             try:
                 revalidate_evidence_fn()
+                if revalidate_candidate_fn is not None:
+                    revalidate_candidate_fn()
             except BaseException:
                 staged_snapshot_path.unlink(missing_ok=True)
+                recover_staging(edition_name, issue_number, archive_root, **selected_root_kwargs)
                 for directory in (staged_snapshot_path.parent, staged_snapshot_path.parent.parent):
                     with suppress(OSError):
                         directory.rmdir()
                 raise
+            if followthrough_record is not None:
+                write_followthrough_record(edition_root / "staging", followthrough_record)
             archive_paths = write_confirmed_issue_fn(
                 edition=edition_name,
                 issue_number=issue_number,
                 snapshot=artifacts[2],
-                eml_bytes=build_confirmed_eml_bytes_fn(
+                eml_bytes=confirmed_eml_bytes if confirmed_eml_bytes is not None else build_confirmed_eml_bytes_fn(
                     bundle,
                     issue_number=issue_number,
                     as_of=artifacts[6].ado_data_as_of,
@@ -241,6 +262,8 @@ def execute_archive_transaction(
                 ),
                 html_body=artifacts[4],
                 markdown_body=artifacts[5],
+                **({"html_bytes": confirmed_html_bytes} if confirmed_html_bytes is not None else {}),
+                **({"markdown_bytes": confirmed_md_bytes} if confirmed_md_bytes is not None else {}),
                 manifest=manifest,
                 overrides_source=get_overrides_path_fn(
                     edition_name,
@@ -249,6 +272,7 @@ def execute_archive_transaction(
                     **({"programs_root": programs_root} if resolved_v2 is not None else {}),
                 ),
                 review_status_source=(review_status_path if review_status_path.exists() else None),
+                **({"review_status_bytes": review_status_bytes} if review_status_bytes is not None else {}),
                 narratives_source_dir=(narrative_dir if narrative_dir.exists() else None),
                 continuation_contract_source=load_draft_continuation_contract_path_fn(
                     edition_name,
@@ -264,76 +288,122 @@ def execute_archive_transaction(
                 **selected_root_kwargs,
             )
 
-        if resolved_v2 is not None:
-            write_context_snapshot_for_issue_fn(
+        warnings = run_archive_followthrough(
+            edition_name=edition_name, issue_number=issue_number, confirmed_at=confirmed_at,
+            confirmed_by=confirmed_by, warnings=warnings, archive_root=archive_root,
+            programs_root=programs_root, reports_root=reports_root, program_id=program_id,
+            resolved_v2=resolved_v2, archive_paths=archive_paths, snapshot=artifacts[2],
+            report_items=artifacts[6].items, approved_signals=approved_signals,
+            override_values=tuple(
+                (dimension.name, dimension.risk.value)
+                for scorecard in overrides_document.scorecards for dimension in scorecard.dimensions
+                if dimension.risk is not None
+            ),
+            vitality_archive_entry=vitality_archive_entry,
+            suggested_subject=manifest.metadata.get("suggested_subject"),
+            legacy_regex_extractor=legacy_regex_extractor, extraction_result=extraction_result,
+            extraction_mode=extraction_mode,
+            write_context_snapshot_for_issue_fn=write_context_snapshot_for_issue_fn,
+            record_confirmed_claims_for_v2_fn=record_confirmed_claims_for_v2_fn,
+            semantic_index_enabled_fn=semantic_index_enabled_fn,
+            update_archive_semantic_index_for_issue_fn=update_archive_semantic_index_for_issue_fn,
+            mark_semantic_index_dirty_fn=mark_semantic_index_dirty_fn,
+            write_optimization_proposals_fn=write_optimization_proposals_fn,
+            load_gather_state_fn=load_gather_state_fn,
+            compute_source_health_pct_fn=compute_source_health_pct_fn,
+            compute_provenance_confidence_fn=compute_provenance_confidence_fn,
+            get_signal_class_fn=get_signal_class_fn, upsert_risk_from_signal_fn=upsert_risk_from_signal_fn,
+            project_program_events_fn=project_program_events_fn, write_projection_snapshot_fn=write_projection_snapshot_fn,
+            read_events_fn=read_events_fn, write_event_fn=write_event_fn,
+        )
+    return ArchiveTransactionResult(archive_paths=archive_paths, warnings=warnings)
+
+
+def run_archive_followthrough(
+    *,
+    edition_name: str, issue_number: int, confirmed_at: datetime, confirmed_by: str,
+    warnings: tuple[str, ...], archive_root: Path, programs_root: Path, reports_root: Path,
+    program_id: str | None, resolved_v2: Any, archive_paths: ConfirmedIssueArchivePaths,
+    snapshot: Any, report_items: tuple[Any, ...], approved_signals: tuple[Any, ...],
+    override_values: tuple[tuple[str, str], ...], vitality_archive_entry: Any,
+    suggested_subject: str | None, legacy_regex_extractor: bool, extraction_result: Any, extraction_mode: str,
+    write_context_snapshot_for_issue_fn: ContextSnapshotWriter, record_confirmed_claims_for_v2_fn: ClaimTrackerRecorder,
+    semantic_index_enabled_fn: ProgramPolicyBoolFn, update_archive_semantic_index_for_issue_fn: SemanticIndexUpdater,
+    mark_semantic_index_dirty_fn: DirtyMarker, write_optimization_proposals_fn: OptimizationProposalWriter,
+    load_gather_state_fn: GatherStateLoader, compute_source_health_pct_fn: SignalMetricFn,
+    compute_provenance_confidence_fn: SignalMetricFn, get_signal_class_fn: SignalClassFn,
+    upsert_risk_from_signal_fn: RiskUpserter,
+    project_program_events_fn: LedgerProjectionWriter = project_program_events,
+    write_projection_snapshot_fn: LedgerSnapshotWriter = write_projection_snapshot,
+    read_events_fn: LedgerEventReader = read_events,
+    write_event_fn: LedgerEventWriter = write_event,
+) -> tuple[str, ...]:
+    from src.core.models_v2 import SectionRevisionStatus
+
+    selected_root_kwargs = {"programs_root": programs_root} if resolved_v2 is not None else {}
+    if resolved_v2 is not None:
+        write_context_snapshot_for_issue_fn(
+            program_id=resolved_v2.program.id,
+            edition_id=edition_name,
+            issue_number=issue_number,
+            confirmed_at=confirmed_at,
+            archive_root=archive_root,
+            programs_root=programs_root,
+            prior_issue_entry=find_latest_confirmed_entry(
+                read_archive_index(edition_name, archive_root, **selected_root_kwargs),
+                before_issue_number=issue_number,
+            ),
+        )
+
+    if (resolved_v2 is not None and archive_paths.narratives_path is not None
+            and not (archive_paths.narratives_path / ACCEPTED_PROPOSALS_FILENAME).exists()):
+        accepted_proposals = load_proposals(
+            resolved_v2.program.id,
+            issue_number,
+            programs_root=programs_root,
+            status_filter={SectionRevisionStatus.ACCEPTED, SectionRevisionStatus.ACCEPTED_MODIFIED},
+        )
+        if accepted_proposals:
+            write_accepted_proposals_archive(accepted_proposals, archive_paths.narratives_path)
+    if resolved_v2 is not None and semantic_index_enabled_fn(resolved_v2.raw_program):
+        try:
+            update_archive_semantic_index_for_issue_fn(
+                edition_name,
+                issue_number,
+                archive_root=archive_root,
+                **selected_root_kwargs,
+            )
+        except Exception as exc:
+            mark_semantic_index_dirty_fn(
+                edition_name,
+                f"confirm issue {issue_number:03d}: {exc}",
+                archive_root=archive_root,
+                **selected_root_kwargs,
+            )
+            warnings = warnings + (f"Semantic index update skipped: {exc}",)
+
+    warnings += _try_sign_archive_manifest(
+        manifest_path=archive_paths.manifest_path, edition_name=edition_name, issue_number=issue_number,
+    )
+
+    if resolved_v2 is not None:
+        try:
+            _write_ledger_baseline_artifacts(
                 program_id=resolved_v2.program.id,
-                edition_id=edition_name,
+                edition_name=edition_name,
                 issue_number=issue_number,
                 confirmed_at=confirmed_at,
-                archive_root=archive_root,
+                confirmed_by=confirmed_by,
+                archive_paths=archive_paths,
+                published_title=str(suggested_subject or f"{edition_name} issue {issue_number:03d}"),
                 programs_root=programs_root,
-                prior_issue_entry=find_latest_confirmed_entry(
-                    read_archive_index(edition_name, archive_root, **selected_root_kwargs),
-                    before_issue_number=issue_number,
-                ),
+                project_program_events_fn=project_program_events_fn,
+                write_projection_snapshot_fn=write_projection_snapshot_fn,
+                read_events_fn=read_events_fn,
+                write_event_fn=write_event_fn,
             )
-
-        if resolved_v2 is not None and archive_paths.narratives_path is not None:
-            accepted_proposals = load_proposals(
-                resolved_v2.program.id,
-                issue_number,
-                programs_root=programs_root,
-                status_filter={SectionRevisionStatus.ACCEPTED, SectionRevisionStatus.ACCEPTED_MODIFIED},
-            )
-            if accepted_proposals:
-                write_accepted_proposals_archive(accepted_proposals, archive_paths.narratives_path)
-        if resolved_v2 is not None and semantic_index_enabled_fn(resolved_v2.raw_program):
-            try:
-                update_archive_semantic_index_for_issue_fn(
-                    edition_name,
-                    issue_number,
-                    archive_root=archive_root,
-                    **selected_root_kwargs,
-                )
-            except Exception as exc:
-                mark_semantic_index_dirty_fn(
-                    edition_name,
-                    f"confirm issue {issue_number:03d}: {exc}",
-                    archive_root=archive_root,
-                    **selected_root_kwargs,
-                )
-                warnings = warnings + (f"Semantic index update skipped: {exc}",)
-
-        # WS-7: sign the manifest after it's been promoted to its final
-        # location. Failures are surfaced as warnings (the manifest is
-        # already on disk + already in the index); a future WS-7
-        # quality-gate will block confirms on missing signatures.
-        archive_signing_warnings = _try_sign_archive_manifest(
-            manifest_path=archive_paths.manifest_path,
-            edition_name=edition_name,
-            issue_number=issue_number,
-        )
-        if archive_signing_warnings:
-            warnings = warnings + archive_signing_warnings
-
-        if resolved_v2 is not None:
-            try:
-                _write_ledger_baseline_artifacts(
-                    program_id=resolved_v2.program.id,
-                    edition_name=edition_name,
-                    issue_number=issue_number,
-                    confirmed_at=confirmed_at,
-                    confirmed_by=confirmed_by,
-                    archive_paths=archive_paths,
-                    published_title=str(manifest.metadata.get("suggested_subject") or f"{edition_name} issue {issue_number:03d}"),
-                    programs_root=programs_root,
-                    project_program_events_fn=project_program_events_fn,
-                    write_projection_snapshot_fn=write_projection_snapshot_fn,
-                    read_events_fn=read_events_fn,
-                    write_event_fn=write_event_fn,
-                )
-            except Exception as exc:
-                warnings = warnings + (f"Ledger baseline hardlock/snapshot skipped: {exc}",)
+        except Exception as exc:
+            warnings = warnings + (f"Ledger baseline hardlock/snapshot skipped: {exc}",)
 
     try:
         claim_tracking_warnings = record_confirmed_claims_for_v2_fn(
@@ -341,7 +411,7 @@ def execute_archive_transaction(
             issue_number=issue_number,
             confirmed_at=confirmed_at,
             reports_root=reports_root,
-            items=artifacts[6].items,
+            items=report_items,
             legacy_regex_extractor=legacy_regex_extractor,
             extraction_result=extraction_result,
             extraction_mode=extraction_mode,
@@ -358,7 +428,7 @@ def execute_archive_transaction(
             project_confirmed_issue(
                 program_id=resolved_v2.program.id,
                 edition_id=edition_name,
-                snapshot=artifacts[2],
+                snapshot=snapshot,
                 confirmed_at=confirmed_at,
                 vitality_entry=vitality_archive_entry,
                 programs_root=programs_root,
@@ -372,22 +442,16 @@ def execute_archive_transaction(
             warnings = warnings + (f"Analytics projection skipped: {exc}",)
         else:
             override_count = 0
-            for scorecard in overrides_document.scorecards:
-                for dimension in scorecard.dimensions:
-                    if dimension.risk is not None:
-                        try:
-                            record_override(
-                                resolved_v2.program.id,
-                                dimension=dimension.name,
-                                edition_id=edition_name,
-                                issue_number=issue_number,
-                                original_value=None,
-                                override_value=dimension.risk.value,
-                                programs_root=programs_root,
-                            )
-                            override_count += 1
-                        except OSError:
-                            pass
+            for name, value in override_values:
+                try:
+                    record_override(
+                        resolved_v2.program.id, dimension=name, edition_id=edition_name,
+                        issue_number=issue_number, original_value=None, override_value=value,
+                        programs_root=programs_root, recorded_at=confirmed_at,
+                    )
+                    override_count += 1
+                except OSError:
+                    pass
             try:
                 write_optimization_proposals_fn(
                     resolved_v2.program.id,
@@ -395,6 +459,7 @@ def execute_archive_transaction(
                     issue_number=issue_number,
                     approved_by=confirmed_by,
                     programs_root=programs_root,
+                    observed_at=confirmed_at,
                 )
             except OSError:
                 pass
@@ -403,6 +468,7 @@ def execute_archive_transaction(
                     resolved_v2.program.id,
                     edition_id=edition_name,
                     programs_root=programs_root,
+                    evaluated_at=confirmed_at,
                 )
             except OSError:
                 pass
@@ -453,10 +519,7 @@ def execute_archive_transaction(
                 except Exception as exc:
                     warnings = warnings + (f"FactStore shadow write skipped: {exc}",)
 
-    return ArchiveTransactionResult(
-        archive_paths=archive_paths,
-        warnings=warnings,
-    )
+    return warnings
 
 
 def _write_ledger_baseline_artifacts(
@@ -474,25 +537,28 @@ def _write_ledger_baseline_artifacts(
     read_events_fn: LedgerEventReader,
     write_event_fn: LedgerEventWriter,
 ) -> None:
-    projection_result = project_program_events_fn(program_id, programs_root=programs_root)
     ledger_events = read_events_fn(program_id, programs_root=programs_root)
-    snapshot_paths = write_projection_snapshot_fn(
-        program_id,
-        issue_number,
-        projection_result,
-        events=ledger_events,
-        programs_root=programs_root,
+    source = NewsletterRef(
+        file_path=str(archive_paths.html_path),
+        publication_date=confirmed_at.date(),
+        issue_number=issue_number,
+        section=edition_name,
     )
-    hardlock_event = build_baseline_hardlock_event(
-        program_id,
-        issue_number,
-        snapshot_paths,
-        projection_result,
-        source_ref=OperatorAssertionRef(asserted_by=confirmed_by, asserted_at=confirmed_at, context="confirm"),
-        actor=confirmed_by,
-        recorded_at=confirmed_at,
-    )
-    write_event_fn(hardlock_event, programs_root=programs_root)
+    if any(event.event_type == "artifact.published.v1" and event.source_ref == source for event in ledger_events):
+        project_program_events_fn(program_id, programs_root=programs_root)
+        return
+    lock_source = OperatorAssertionRef(asserted_by=confirmed_by, asserted_at=confirmed_at, context="confirm")
+    if not any(event.event_type == "operator.baseline_hardlock.v1" and event.payload.get("issue_number") == issue_number
+               and event.source_ref == lock_source for event in ledger_events):
+        projection_result = project_program_events_fn(program_id, programs_root=programs_root)
+        snapshot_paths = write_projection_snapshot_fn(
+            program_id, issue_number, projection_result, events=ledger_events, programs_root=programs_root,
+        )
+        hardlock_event = build_baseline_hardlock_event(
+            program_id, issue_number, snapshot_paths, projection_result,
+            source_ref=lock_source, actor=confirmed_by, recorded_at=confirmed_at,
+        )
+        write_event_fn(hardlock_event, programs_root=programs_root)
     published_event = build_event_envelope(
         program_id=program_id,
         event_type="artifact.published.v1",
@@ -509,12 +575,7 @@ def _write_ledger_baseline_artifacts(
             "period_start": confirmed_at.date().isoformat(),
             "period_end": confirmed_at.date().isoformat(),
         },
-        source_ref=NewsletterRef(
-            file_path=str(archive_paths.html_path),
-            publication_date=confirmed_at.date(),
-            issue_number=issue_number,
-            section=edition_name,
-        ),
+        source_ref=source,
     )
     write_event_fn(published_event, programs_root=programs_root)
     project_program_events_fn(program_id, programs_root=programs_root)

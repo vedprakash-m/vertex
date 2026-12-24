@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
@@ -26,6 +27,65 @@ if TYPE_CHECKING:
     from src.core.program_reality import ActuationProposal
 
 app = typer.Typer(help="Governed actuation — review proposals and execute approved ones.")
+
+
+@app.command("reconcile-outbound")
+def reconcile_outbound_command(
+    evidence: Path = typer.Option(..., "--evidence", help="Supplied offline evidence JSON."),
+) -> None:
+    """Reconcile outbound recipient observations without contacting a provider."""
+    from src.core.actuation_reconciliation import AuthorizedEffect, ProviderEffectEvidence
+    from src.m365.outbound_dispatch import reconcile_outbound_effect
+
+    try:
+        document = json.loads(evidence.read_text(encoding="utf-8"))
+        if not isinstance(document, dict) or not isinstance(document.get("expected"), dict):
+            raise ValueError("Evidence requires an expected effect object")
+        expected = AuthorizedEffect.from_dict(document["expected"])
+        if expected.precondition_observed_at.utcoffset() is None:
+            raise ValueError("Invalid precondition timestamp")
+        if expected.preflight_revision is not None and expected.preflight_revision < 1:
+            raise ValueError("Invalid preflight revision")
+        supplied = document.get("evidence")
+        if not isinstance(supplied, list):
+            raise ValueError("Evidence requires an array of supplied observations")
+        observations = []
+        for item in supplied:
+            if not isinstance(item, dict):
+                raise ValueError("Each supplied observation must be an object")
+            values = dict(item)
+            for field in (
+                "intent_id", "approval_id", "provider", "tenant_id", "project", "operation", "target_identity",
+                "remote_effect_id", "execution_principal", "provider_request_id", "provider_correlation_id",
+                "response_hash", "evidence_version", "policy_version",
+            ):
+                if not isinstance(values.get(field), str) or not values[field].strip():
+                    raise ValueError("Invalid observation text")
+            if "recipient" in values and values["recipient"] is not None and not isinstance(values["recipient"], str):
+                raise ValueError("Invalid recipient")
+            for field in ("preflight_revision", "resulting_revision"):
+                if field not in values or (values[field] is not None and (type(values[field]) is not int or values[field] < 1)):
+                    raise ValueError("Invalid observation revision")
+            if type(values.get("attempt_count")) is not int or values["attempt_count"] < 1:
+                raise ValueError("Invalid attempt count")
+            if not isinstance(values.get("observed_value"), Mapping):
+                raise ValueError("Invalid observed value")
+            for field in ("dispatched_at", "observed_at"):
+                value = values.get(field)
+                if not isinstance(value, str):
+                    raise ValueError(f"Observation {field} must be a timestamp")
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.utcoffset() is None:
+                    raise ValueError("Invalid observation timestamp")
+                values[field] = parsed
+            observations.append(ProviderEffectEvidence(**values))
+    except (OSError, TypeError, ValueError) as error:
+        typer.echo("Invalid supplied evidence.", err=True)
+        raise typer.Exit(code=2) from error
+    result = reconcile_outbound_effect(expected, tuple(observations))
+    typer.echo(json.dumps(result.to_dict(), sort_keys=True, separators=(",", ":")))
+    if not result.completed:
+        raise typer.Exit(code=1)
 
 
 def _get_programs_root() -> Path:

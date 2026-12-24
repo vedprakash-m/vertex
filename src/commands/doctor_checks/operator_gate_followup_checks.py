@@ -140,7 +140,9 @@ def operator_gate_kusto_validation_check(
 def operator_gate_checkpoint_creation_check(*, edition_name: str, checkpoint_inventory_check: DoctorCheck | None) -> DoctorCheck:
     commands = [
         f"vertex doctor --channels --edition {edition_name}",
-        f"vertex confirm --edition {edition_name}",
+        f"vertex confirm-ready --edition {edition_name}",
+        f"vertex confirm-preview --edition {edition_name}",
+        f"vertex confirm --edition {edition_name} --issue <issue> --version <approved-version> --choice <recorded-chat-choice>",
         f"vertex doctor --checkpoints --edition {edition_name}",
     ]
     if checkpoint_inventory_check is None:

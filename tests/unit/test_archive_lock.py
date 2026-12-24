@@ -16,7 +16,7 @@ from src.core.snapshot_store import ArchiveLock
 
 def _metadata(root: Path, *, age_minutes: int = 0) -> bytes:
     payload = {
-        "pid": 123,
+        "pid": os.getpid(),
         "started_at": (datetime.now(timezone.utc) - timedelta(minutes=age_minutes)).isoformat(),
     }
     data = json.dumps(payload).encode("utf-8")
@@ -248,7 +248,7 @@ def test_competing_process_refuses_held_guard(tmp_path: Path, age_minutes: int) 
         assert (tmp_path / ".lock").read_bytes() == original
 
 
-def test_abrupt_exit_releases_os_guard_but_retains_metadata_age_rule(tmp_path: Path) -> None:
+def test_abrupt_exit_releases_os_guard_and_reclaims_dead_holder(tmp_path: Path) -> None:
     code = (
         "import os,sys; from pathlib import Path; "
         "from src.core.snapshot_store import ArchiveLock; "
@@ -260,14 +260,8 @@ def test_abrupt_exit_releases_os_guard_but_retains_metadata_age_rule(tmp_path: P
     )
     assert result.returncode == 0, result.stderr
     assert (tmp_path / ".archive.guard").is_file()
-    original = (tmp_path / ".lock").read_bytes()
-    with pytest.raises(StateError, match="locked"):
-        with ArchiveLock(tmp_path):
-            pytest.fail("recent metadata must still refuse")
-    assert (tmp_path / ".lock").read_bytes() == original
-    _metadata(tmp_path, age_minutes=31)
     with ArchiveLock(tmp_path):
-        pass
+        assert json.loads((tmp_path / ".lock").read_text())["pid"] == os.getpid()
 
 
 def test_archive_directory_failure_remains_visible(tmp_path: Path) -> None:

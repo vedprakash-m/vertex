@@ -8,7 +8,7 @@
 
 ## Changelog
 
-- Last updated: 2026-12-23 - Document deterministic fault replay, rolling confirmed-cycle measurement, advisory orphan mapping, default-off AI model/shadow observation, ADO watermark/dependency hardening, bounded M365 identities, knowledge/feedback safeguards and read-only risk/lifecycle behavior.
+- Last updated: 2026-12-23 - Document deterministic fault replay, rolling confirmed-cycle measurement, advisory orphan mapping, default-off AI model/shadow observation, ADO watermark/dependency hardening, bounded M365 identities, knowledge/feedback safeguards, read-only risk/lifecycle behavior, W4 health explanation and partial surface comparison, W5 offline outbox safeguards and opt-in Kusto evidence declarations.
 - Last updated: 2026-12-23 - Specify the opt-in exchange receipt, guarded publication and offline refresh command seam.
 - Last updated: 2026-12-23 - Bound checkpoint path listings and private archive parent validation to each applicable operation (§9.21).
 - Last updated: 2026-12-23 - Document force-record limitations, unknown decision actors and explicit runtime migration rollback behavior (§9.16, §10.2, §11.1, §11.2).
@@ -1523,6 +1523,8 @@ Report primary and fallback executors both admit rows before rendering. Fallback
 
 **Kusto semantic/cancellation closure (RELO-W3.5/W3.6, 2026-11-21 local scope):** Scalar, table and time-series consumers preserve typed values, declared units/columns, trend and SLO state instead of emitting row-count-only prose. A cooperative timeout cancels queued/eligible work and marks the current result incomplete; an uncooperative running request prevents later sequential queries from starting, so one cycle cannot silently overlap timed-out requests. Transport/server cancellation, SDK wire memory and provider ordering/watermark qualification remain external evidence.
 
+**Opt-in Kusto evidence declaration (RELO-W3.5/W3.6):** Applies only to queries with the new `evidence_contract` object; no authored queries currently declare it. Undeclared queries retain baseline behavior. An explicit `source_time_column` leaves missing, malformed, overflow or future source times unknown with a warning; invalid values do not overwrite prior freshness/watermark state. `max_local_rows` and `max_local_bytes` are explicit local decoded-admission limits, not SDK wire-memory claims. An `entity_identity_column` opts into entity-set interpretation; missing and duplicate identities warn, and omitted facts are counted. Authored delta metric, unit and window must match the existing metric and unit; nonfinite inputs or delta overflow retain raw evidence without a delta. Declared row values are recursively privacy-scrubbed before gather/report text, including table, highlight and chart modes; an optional `impact_column` overrides `Impact`. Gather, KPI, UIL extraction, report and confirm share the declared interpretation. Provider cancellation and authored KQL ordering checks are not included; live SDK/wire-memory and freshness/watermark qualification remain open.
+
 **Chart-gather cache admission:** Load only from the selected `programs_root`.
 An undeclared zero-ok query may reuse an exact program/query cache entry only
 when its age is nonnegative and strictly below `chart_cache_ttl_hours`.
@@ -1908,6 +1910,8 @@ def read_trajectory(program_id, work_item_id, *, start=None, end=None, ...) -> t
 - `required` / `optional` / mandatory-for-vision classification.
 
 The current model carries query/scope identity and the query hash only; the remaining content is open (open: RELO-W2.8). `FULL` is always relative to one contract hash. A contract expansion starts a new completeness population and may require backfill.
+
+**Read-only saved scope explanation (RELO-W2.8, partial):** `vertex sources explain --program <id> [--run <id>] [--format json]` reads saved runs only, never captures or writes, and exempts the `sources` command group from startup work. It reports fixed typed failures, item/query counts, generated scope labels and empty-result proof against the preceding saved run; malformed evidence stays unrecorded and raw provider text and saved scope/query IDs are not displayed. ADO completeness requires valid scope, `FULL`, at least one read page, no cap and no failure field; a zero result also requires a real zero count. Healthy sources without that proof say `no failure recorded; completeness not recorded`. Gather and publication behavior is unchanged; no migration is required.
 
 **Scope contraction.** A narrower query, shorter horizon, fewer collections or lower-privilege principal must not silently report `FULL` against its reduced universe (open: RELO-W2.8):
 
@@ -3485,6 +3489,8 @@ it does not extend to other ledger stores or repair historical records.
 
 **Guarantee.** Vertex guarantees *effectively once per external effect*. It never claims distributed exactly-once delivery or atomicity across independent provider systems. Every ADO state/field/tag update, comment, task creation, Teams post and email send must be admitted, dispatched, reconciled and receipted by the one outbox service (`src/core/actuation_outbox.py` over `src/core/ledger/durable_outbox_store.py`). Only an operation whose `OperationCapability.dispatchable` is true may reach a provider callback; today that is `create_task.v1` alone.
 
+**W5 outbox safeguards:** Expected-entry fencing captures the retained row before provider lookup and refuses stale reconciliation or drain when a row, attempt or effect-owner fence changes. Same-effect enqueue remains atomic. Disabled operations refuse before provider lookup; `OperationCapability` records provider/API, principal and scopes, native idempotency, semantic dedupe, marker/readback, consistency, compare-and-set, errors, retry safety, rate limits, receipt and compensation policy. Missing retry qualification remains unknown and fails closed; an `ABSENT` observation after dispatch is uncertain, not a new pending attempt. Legacy `pending`/`absent` receipts remain untouched for manual review. Supplied approval identity and evidence times must match the durable approval and snapshot; approver and recorder are distinct, with lazy provenance only when needed. Teams/email marker evidence must match content hash, target and approved audience, including a nonempty intended-recipient list; provider correlation is separate from revision. `vertex actuate reconcile-outbound --evidence <file>` reads supplied observations only, never contacts a provider and refuses malformed evidence with a fixed message. Offline compensation intent is fenced to the proposal, target, canonical effect and current workspace; retained ADO rollback acquires/releases the workspace lease. Inverse provider dispatch, Teams/email dispatch and parent/child workflow wiring remain disabled or open as applicable.
+
 **Identity layers.** The layers are distinct and must not be merged:
 
 | Identity | Composition | Purpose | Code |
@@ -4878,12 +4884,17 @@ def confirm_issue(
     skip_ncfl: bool = False, use_structured_runner: bool = False,
     reports_root: Path | None = None, archive_root: Path | None = None,
     output_root: Path | None = None, programs_root: Path | None = None,
-    ...,
+    version: str | None = None, choice: dict[str, Any] | None = None,
+    force_gate: tuple[str, ...] = (), candidate: bool = False, readiness: bool = False,
 ) -> ConfirmResult
 ```
 
 **Flags:**
-- `--force`: override all forceable gates (QG-1, QG-9, QG-24 are forceable=True); use when nudge was sent this cycle and owners haven't yet updated ADO. The command does not check that condition. It records the failed gate results in the manifest and returns `Forced past <gate>` warnings, but captures no actor, reason code or expiry and writes no force receipt (`--reason` applies only to `--untrusted`).
+- `confirm-ready --edition <edition> [--issue <issue>] [--format human|json] [--force-gate GATE:REASON]` computes a read-only blocker summary without writing files or invoking AI; it links only matching preview bytes. `confirm-preview` is the separate named step that writes candidate HTML/Markdown/EML artifacts, never an archive. The SHA-256 version hashes exact artifact bytes and the draft/evidence snapshot, config and explicit review state; the inputs and force expiry are checked again under the archive lock. The same checked bytes are archived, including the review bytes captured once for rendering, gates and hash.
+- Real `confirm` requires `--version` and `--choice` (JSON: `who`, `when`, `question`, `option`, `edition`, `issue`, `version`); edition, issue and version must match. The command never prompts. `--force` alone is refused on a real confirm; `--force-gate GATE:REASON` is repeatable and each gate must be named. The actor is a chat-recorded choice, not identity proof. An already confirmed issue is refused under the archive lock before staging, including untrusted mode.
+- The approved reason map is `FRESHNESS_DEFERRED` (QG-1), `ADO_DATE_UNVERIFIED` (QG-9 or QG-1 for the same overdue IDs when both fire), `ACTION_DATE_MISSING` (QG-15, named owner), `EDITORIAL_WARNING` (QG-2/QG-18), and `OTHER_POLICY_APPROVED` (no generic mapping; unsupported gates are refused). QG-3 uses section approval, not force. Unnamed gates and hard gates remain blocking.
+- `RunManifest.metadata["operator_force"]` records schema version, actor, candidate hash, decision/expiry, and each gate's reason, fingerprint and complete affected IDs/dates. It is committed in the existing archive transaction; failed `qg_results` remain false. Expiry is 24 hours from the decision or a candidate change, whichever is first. Existing manifests without this field still load.
+- Forced freshness/past-due notices are inserted into the exact candidate HTML/Markdown/EML bytes before approval; the archive reuses those bytes. Dates are not rewritten, and no owner agreement is implied. The returned EML path is for Ved's manual Outlook send; no send or Teams post is performed by default.
 - `--ack-forecast`: pre-acknowledge ETA forecast warnings that would otherwise require interactive confirmation mid-confirm; use when the forecast shift is understood and the confirm should be non-interactive.
 - `--ack-stale-approval`: acknowledge that ADO changed after approval when
   the operator has reviewed the new data.
@@ -4897,7 +4908,7 @@ def confirm_issue(
 1. Load bundle, draft state, overrides
 2. Build confirm artifacts (snapshot, HTML, MD, manifest)
 3. Evaluate quality gates → blocking vs forced results
-4. **Archive write** (inside `ArchiveLock`): stage → promote snapshot, HTML, MD, EML, manifest, overrides copy, review copy, narratives copy, vitality record
+4. **Archive write** (inside `ArchiveLock`): stage → promote snapshot, HTML, MD, EML, manifest, overrides copy, captured review bytes, narratives copy, vitality record → index last. Recovery runs under the lock before leftover checks; unindexed promotions are removed or restored from their journal, and indexed promotions clear only staging. A dead owner is recoverable; unknown staging is refused.
 5. **Claim extraction:** AI-first claim + decision-ask extraction with governed regex fallback → `claims.jsonl`
 6. **Workstream association persistence:** append confirmed draft association records into `programs/<prog>/journal/workstream_associations.jsonl` when present
 7. **State reset:** overrides → carry forward dimensions; narratives → scaffold; review status → blank

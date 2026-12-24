@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from cli import app
 from src.commands.report import generate_report_draft
+from src.commands.confirm import confirm_issue
 from src.commands.report_review import _ensure_review_status
 from src.core.draft_artifact_store import load_draft_state
 from tests.support.archive_write_fixture import write_confirmed_issue
@@ -29,6 +30,24 @@ from tests.unit.test_effective_completeness import _record_failed_ado_run
 
 runner = CliRunner()
 EDITION_NAME = "acme_weekly"
+
+
+def _section_args(edition: str, issue: int, reports: Path, archive: Path, programs: Path) -> list[str]:
+    ready = confirm_issue(edition, issue, dry_run=True, candidate=True, reports_root=reports, archive_root=archive, programs_root=programs)
+    return ["--version", ready.candidate["version"], "--choice", json.dumps({
+        "who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Approve section?", "option": "Approve section",  # noqa: UP017
+        "edition": edition, "issue": issue, "version": ready.candidate["version"],
+    })]
+
+
+def _confirm_args(edition: str, issue: int, reports: Path, archive: Path, programs: Path) -> list[str]:
+    ready = confirm_issue(edition, issue, dry_run=True, candidate=True, reports_root=reports, archive_root=archive, programs_root=programs)
+    gates = tuple(f"{row['gate']}:{row['reasons'][0]}" for row in ready.candidate["blockers"] if row["gate"] in {"QG-1", "QG-9"})
+    selected = confirm_issue(edition, issue, dry_run=True, candidate=True, force_gate=gates, reports_root=reports, archive_root=archive, programs_root=programs)
+    return ["--version", selected.candidate["version"], "--choice", json.dumps({
+        "who": "Ved", "when": datetime.now(timezone.utc).isoformat(), "question": "Confirm issue?", "option": "Confirm issue",  # noqa: UP017
+        "edition": edition, "issue": issue, "version": selected.candidate["version"],
+    }), *[part for gate in gates for part in ("--force-gate", gate)]]
 
 
 @pytest.fixture(autouse=True)
@@ -391,6 +410,7 @@ def test_review_workflow_clears_review_gate_after_section_approvals(
                 "approved",
                 "--note",
                 "LGTM",
+                *_section_args(EDITION_NAME, 1, reports_root, archive_root, programs_root),
             ],
         )
         assert result.exit_code == 0
@@ -423,6 +443,9 @@ def test_issue_077_operating_loop_writes_artifacts_and_confirms(
     programs_root = tmp_path / "programs"
     output_root = programs_root / "acme" / "publications"
     disable_kusto_in_report_copy(reports_root)
+    from src.core.quality_gates import GateEvaluation
+    monkeypatch.setattr("src.commands.confirm.evaluate_context_integrity_gates", lambda **kwargs: QualityGateReport(()))
+    monkeypatch.setattr("src.core.quality_gates._evaluate_milestone_risk_linkage_gate", lambda **kwargs: GateEvaluation("QG-16", True, "Synthetic fixture", 2, True))
     prior_as_of = datetime(2026, 5, 3, 18, tzinfo=timezone.utc)
     write_confirmed_issue(
         edition=edition_name,
@@ -523,6 +546,7 @@ def test_issue_077_operating_loop_writes_artifacts_and_confirms(
                 "approved",
                 "--note",
                 "Validated in operating-loop regression.",
+                *_section_args(edition_name, 77, reports_root, archive_root, programs_root),
             ],
         )
         assert result.exit_code == 0
@@ -535,12 +559,11 @@ def test_issue_077_operating_loop_writes_artifacts_and_confirms(
 
     confirm_result = runner.invoke(
         app,
-        ["confirm", "--edition", edition_name, "--issue", "77", "--force"],
-        input="y\n",
+        ["confirm", "--edition", edition_name, "--issue", "77", *_confirm_args(edition_name, 77, reports_root, archive_root, programs_root)],
     )
 
     assert confirm_result.exit_code == 0, confirm_result.output
-    assert "Confirmed issue 077 for acme_weekly." in confirm_result.stdout
+    assert "Issue 77 is final and saved. Nothing was sent. The email is ready to open in Outlook." in confirm_result.stdout
     edition_archive_root = get_archive_root(edition_name, archive_root)
     assert (edition_archive_root / "snapshots" / "issue_077.snapshot.json").exists()
     assert (edition_archive_root / "html" / "issue_077.html").exists()

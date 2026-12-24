@@ -63,6 +63,7 @@ def deserialize_kusto_sections(payload: tuple[dict[str, Any], ...]) -> tuple[Kus
             chart_cache_ttl_hours=section.get("chart_cache_ttl_hours", 26),
             section_placement=section.get("section_placement", "standalone"),
             cache_captured_at=parse_datetime_required(section["cache_captured_at"]) if section.get("cache_captured_at") else None,
+            result_kind="entity_set" if section.get("result_kind") == "entity_set" else "table",
         )
         for section in payload
     )

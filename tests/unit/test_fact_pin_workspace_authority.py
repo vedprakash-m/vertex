@@ -19,6 +19,8 @@ from tests.unit.test_commands_confirm import (
 )
 from tests.unit.test_commands_report import _sample_items
 from tests.support.synthetic_report_source import synthetic_report_root as repo_root
+from src.core import _db
+from src.core._db import database_read_snapshot_active
 
 
 def test_resolve_fact_db_root_without_programs_root_selects_no_external_db(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -95,11 +97,23 @@ def test_actual_confirm_drift_uses_configured_fact_database(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    observed_paths: list[Path] = []
+    configured = tmp_path / ".vertex"
+    monkeypatch.setenv("VERTEX_DB_PATH", str(configured))
+    observed_paths: list[tuple[bool, Path]] = []
+    copied_roots: set[Path] = set()
+    copytree = _db.shutil.copytree
+
+    def capture_copy(source: Path, target: Path, *args, **kwargs):
+        result = copytree(source, target, *args, **kwargs)
+        if Path(source) == configured:
+            copied_roots.add(Path(target))
+        return result
+
+    monkeypatch.setattr(_db.shutil, "copytree", capture_copy)
 
     def open_store(program_id: str, *, db_root: Path | None = None) -> ProgramFactStore:
         store = ProgramFactStore(program_id, db_root=db_root)
-        observed_paths.append(store.db_path)
+        observed_paths.append((database_read_snapshot_active(), store.db_path))
         return store
 
     monkeypatch.setattr(fact_drift, "ProgramFactStore", open_store)
@@ -107,7 +121,15 @@ def test_actual_confirm_drift_uses_configured_fact_database(
     _exercise_actual_confirm(repo_root, tmp_path, monkeypatch)
 
     assert len(observed_paths) >= 2
-    assert set(observed_paths) == {tmp_path / ".vertex" / "acme" / "vertex.sqlite3"}
+    assert {path for snapshot, path in observed_paths if not snapshot} == {
+        configured / "acme" / "vertex.sqlite3",
+    }
+    assert copied_roots
+    snapshot_paths = {path for snapshot, path in observed_paths if snapshot}
+    assert snapshot_paths
+    assert snapshot_paths <= {
+        target / "acme" / "vertex.sqlite3" for target in copied_roots
+    }
 
 
 def test_explicit_fact_database_still_overrides_configured_database(
