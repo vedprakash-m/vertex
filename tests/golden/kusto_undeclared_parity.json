@@ -1,0 +1,1066 @@
+{
+  "empty": {
+    "gather": [],
+    "icm": [],
+    "kpi": [],
+    "kpi_saved": {
+      "empty": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 0,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": "sha256:03ea02ffc36bd52bece1c22b9a3278041ea6ed899d136964cf474e2b41c074ac",
+          "chart_png_size_bytes": 4754,
+          "columns": [],
+          "confidence": "high",
+          "image_data_url": "data:image/png;base64,sha256:03ea02ffc36bd52bece1c22b9a3278041ea6ed899d136964cf474e2b41c074ac",
+          "is_degraded": false,
+          "message": "No data available for this period.",
+          "metrics": [],
+          "query_id": "empty",
+          "reference_url": null,
+          "render_mode": "chart_image",
+          "result_kind": "table",
+          "rows": [],
+          "section_id": "kusto-empty",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "empty"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "empty": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 0,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [],
+    "uil_saved": {
+      "empty": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 0,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "incident": {
+    "gather": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "query_id": "incident",
+          "result_kind": "time_series",
+          "row_count": 2,
+          "validated": true
+        },
+        "text": "sha256:6a6de9eda0d00f61b224250ec2a2c66feaed6acc01b4521c8193435b512f2933"
+      }
+    ],
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "label": null,
+          "query_id": "incident",
+          "result_column": null,
+          "result_json": null,
+          "result_kind": "time_series",
+          "result_value": null,
+          "row_count": 2,
+          "unit": null,
+          "validated": true
+        },
+        "text": "sha256:eef4e1b73f5558f8b08f681280d373f4648f2f165c598d411205c59d7cbd7914"
+      }
+    ],
+    "kpi_saved": {
+      "incident": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Timestamp",
+            "IncidentId",
+            "Title"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "incident",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "time_series",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "2026-11-18T00:00:00Z"
+              },
+              {
+                "href": null,
+                "text": "123"
+              },
+              {
+                "href": null,
+                "text": "Synthetic"
+              }
+            ],
+            [
+              {
+                "href": null,
+                "text": "2026-11-18T00:00:00Z"
+              },
+              {
+                "href": null,
+                "text": "124"
+              },
+              {
+                "href": null,
+                "text": "Synthetic"
+              }
+            ]
+          ],
+          "section_id": "kusto-incident",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "incident"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "incident": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [
+      {
+        "metadata": {
+          "comparison": null,
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "is_breach": null,
+          "metric_id": null,
+          "observed_value": null,
+          "query_id": "incident",
+          "result_columns": [
+            "Timestamp",
+            "IncidentId",
+            "Title"
+          ],
+          "result_hash": "e56474bedf11",
+          "result_kind": "time_series",
+          "row_count": 2,
+          "slo_target": null,
+          "unit": null,
+          "waiver_active": false,
+          "waiver_contract_id": null
+        },
+        "text": "sha256:1bf47d31305f8f9788201dd05165548d8e215fce5f4362697ec67a74e43c7d4a"
+      }
+    ],
+    "uil_saved": {
+      "incident": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "malformed": {
+    "gather": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "query_id": "malformed",
+          "result_kind": "table",
+          "row_count": 1,
+          "validated": true
+        },
+        "text": "Kusto query malformed [kind=table, interpretation=ambiguous]: admitted_rows=1; columns=[Timestamp,Value]; facts=[{\"Timestamp\":\"bad\",\"Value\":1}]; refusal=invalid time point."
+      }
+    ],
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "label": null,
+          "query_id": "malformed",
+          "result_column": null,
+          "result_json": "{\"Timestamp\": \"bad\", \"Value\": 1}",
+          "result_kind": "table",
+          "result_value": null,
+          "row_count": 1,
+          "unit": null,
+          "validated": true
+        },
+        "text": "Kusto query malformed [kind=table, interpretation=ambiguous]: admitted_rows=1; columns=[Timestamp,Value]; facts=[{\"Timestamp\":\"bad\",\"Value\":1}]; refusal=invalid time point."
+      }
+    ],
+    "kpi_saved": {
+      "malformed": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Timestamp",
+            "Value"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "malformed",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "table",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "bad"
+              },
+              {
+                "href": null,
+                "text": "1"
+              }
+            ]
+          ],
+          "section_id": "kusto-malformed",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "malformed"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "malformed": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [
+      {
+        "metadata": {
+          "comparison": null,
+          "is_breach": null,
+          "metric_id": null,
+          "observed_value": null,
+          "query_id": "malformed",
+          "result_columns": [
+            "Timestamp",
+            "Value"
+          ],
+          "result_hash": "3db8ffbf05a6",
+          "result_kind": "table",
+          "row_count": 1,
+          "slo_target": null,
+          "unit": null,
+          "waiver_active": false,
+          "waiver_contract_id": null
+        },
+        "text": "Kusto query malformed [kind=table, interpretation=unqualified]: admitted_rows=1; columns=[Timestamp,Value]; facts=[{\"Timestamp\":\"bad\",\"Value\":1}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "uil_saved": {
+      "malformed": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "oversized": {
+    "gather": {
+      "exception": "ValueError",
+      "message": "Signal text for source 'kusto' exceeds the 500-character limit."
+    },
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "label": null,
+          "query_id": "oversized",
+          "result_column": null,
+          "result_json": "sha256:d73034b4f61588dde4295602a3d3bc3428fc8830d2b20162b254ecac4246aecc",
+          "result_kind": "table",
+          "result_value": null,
+          "row_count": 1,
+          "unit": null,
+          "validated": true
+        },
+        "text": "sha256:722711745ff18e58408720d7be41d1fad5374359c53ae5c3c7eb9e849121051f"
+      }
+    ],
+    "kpi_saved": {
+      "oversized": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Value"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "oversized",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "table",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "sha256:e4ee97ec252749d2096447e849628d0d7734f51700416eefbb33574bf0b3ee75"
+              }
+            ]
+          ],
+          "section_id": "kusto-oversized",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "oversized"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "oversized": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": {
+      "exception": "ValueError",
+      "message": "Signal text for source 'kusto' exceeds the 500-character limit."
+    },
+    "uil_saved": {
+      "oversized": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "provider": {
+    "gather": [],
+    "icm": {
+      "exception": "QueryError",
+      "message": "synthetic provider failure"
+    },
+    "kpi": [],
+    "kpi_saved": {
+      "provider": {
+        "expected_max_age_hours": 24,
+        "is_degraded": true,
+        "last_cycle_succeeded": false,
+        "last_error": "synthetic provider failure",
+        "row_count": 0,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [],
+      [
+        "Kusto query provider degraded; live data is unavailable."
+      ]
+    ],
+    "saved": {
+      "provider": {
+        "expected_max_age_hours": 24,
+        "is_degraded": true,
+        "last_cycle_succeeded": false,
+        "last_error": "Kusto query failed.",
+        "row_count": 0,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [],
+    "uil_saved": {
+      "provider": {
+        "expected_max_age_hours": 24,
+        "is_degraded": true,
+        "last_cycle_succeeded": false,
+        "last_error": "Kusto query failed.",
+        "row_count": 0,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "scalar": {
+    "gather": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "query_id": "scalar",
+          "result_kind": "scalar",
+          "row_count": 1,
+          "validated": true
+        },
+        "text": "Kusto query scalar [kind=table, interpretation=unqualified]: admitted_rows=1; columns=[Value]; facts=[{\"Value\":8}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "label": null,
+          "query_id": "scalar",
+          "result_column": null,
+          "result_json": "{\"Value\": 8}",
+          "result_kind": "scalar",
+          "result_value": null,
+          "row_count": 1,
+          "unit": null,
+          "validated": true
+        },
+        "text": "Kusto query scalar [kind=table, interpretation=unqualified]: admitted_rows=1; columns=[Value]; facts=[{\"Value\":8}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "kpi_saved": {
+      "scalar": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": false
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Value"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "scalar",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "scalar",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "8"
+              }
+            ]
+          ],
+          "section_id": "kusto-scalar",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "scalar"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "scalar": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": false
+      }
+    },
+    "uil": [
+      {
+        "metadata": {
+          "comparison": null,
+          "is_breach": null,
+          "metric_id": null,
+          "observed_value": null,
+          "query_id": "scalar",
+          "result_columns": [
+            "Value"
+          ],
+          "result_hash": "8cecb23604a0",
+          "result_kind": "scalar",
+          "row_count": 1,
+          "slo_target": null,
+          "unit": null,
+          "waiver_active": false,
+          "waiver_contract_id": null
+        },
+        "text": "Kusto query scalar [kind=scalar, interpretation=unqualified]: admitted_rows=1; columns=[Value]; facts=[{\"Value\":8}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "uil_saved": {
+      "scalar": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": false
+      }
+    }
+  },
+  "series": {
+    "gather": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "query_id": "series",
+          "result_kind": "time_series",
+          "row_count": 2,
+          "validated": true
+        },
+        "text": "sha256:963ada16ddb35cb24b54ef6e294eeddaad46c8c204cade062f8a9266a5b6b3e1"
+      }
+    ],
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "label": null,
+          "query_id": "series",
+          "result_column": null,
+          "result_json": null,
+          "result_kind": "time_series",
+          "result_value": null,
+          "row_count": 2,
+          "unit": null,
+          "validated": true
+        },
+        "text": "sha256:ca4abbdd9812d77cf1bc16dbcca6f5a4c3f0f6e4e77d8815076a58b1a8d777d4"
+      }
+    ],
+    "kpi_saved": {
+      "series": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Timestamp",
+            "Value"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "series",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "time_series",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "2026-11-17T00:00:00Z"
+              },
+              {
+                "href": null,
+                "text": "2"
+              }
+            ],
+            [
+              {
+                "href": null,
+                "text": "2026-11-18T00:00:00Z"
+              },
+              {
+                "href": null,
+                "text": "4"
+              }
+            ]
+          ],
+          "section_id": "kusto-series",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "series"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "series": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [
+      {
+        "metadata": {
+          "comparison": null,
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "is_breach": null,
+          "metric_id": null,
+          "observed_value": null,
+          "query_id": "series",
+          "result_columns": [
+            "Timestamp",
+            "Value"
+          ],
+          "result_hash": "a234bf4a9a08",
+          "result_kind": "time_series",
+          "row_count": 2,
+          "slo_target": null,
+          "unit": null,
+          "waiver_active": false,
+          "waiver_contract_id": null
+        },
+        "text": "sha256:c77721333a633bb3442d231ab08ab8b4b82bdedade061c8a22e5786de46506f7"
+      }
+    ],
+    "uil_saved": {
+      "series": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "table": {
+    "gather": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "query_id": "table",
+          "result_kind": "table",
+          "row_count": 1,
+          "validated": true
+        },
+        "text": "Kusto query table [kind=table, interpretation=unqualified]: admitted_rows=1; columns=[Name,Count]; facts=[{\"Name\":\"East\",\"Count\":4}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-19T00:00:00+00:00",
+          "label": null,
+          "query_id": "table",
+          "result_column": null,
+          "result_json": "{\"Count\": 4, \"Name\": \"East\"}",
+          "result_kind": "table",
+          "result_value": null,
+          "row_count": 1,
+          "unit": null,
+          "validated": true
+        },
+        "text": "Kusto query table [kind=table, interpretation=unqualified]: admitted_rows=1; columns=[Name,Count]; facts=[{\"Name\":\"East\",\"Count\":4}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "kpi_saved": {
+      "table": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Name",
+            "Count"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "table",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "table",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "East"
+              },
+              {
+                "href": null,
+                "text": "4"
+              }
+            ]
+          ],
+          "section_id": "kusto-table",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "table"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "table": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [
+      {
+        "metadata": {
+          "comparison": null,
+          "is_breach": null,
+          "metric_id": null,
+          "observed_value": null,
+          "query_id": "table",
+          "result_columns": [
+            "Name",
+            "Count"
+          ],
+          "result_hash": "205fd3b117f6",
+          "result_kind": "table",
+          "row_count": 1,
+          "slo_target": null,
+          "unit": null,
+          "waiver_active": false,
+          "waiver_contract_id": null
+        },
+        "text": "Kusto query table [kind=table, interpretation=unqualified]: admitted_rows=1; columns=[Name,Count]; facts=[{\"Name\":\"East\",\"Count\":4}]; no qualified trend or SLO verdict."
+      }
+    ],
+    "uil_saved": {
+      "table": {
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 1,
+        "zero_rows_ok": true
+      }
+    }
+  },
+  "trend": {
+    "gather": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "query_id": "trend",
+          "result_kind": "time_series",
+          "row_count": 2,
+          "validated": true
+        },
+        "text": "sha256:0563e9a0f9ab035fc623d5a426ca7b4fe2ec397f4cd1021424cb498825f01d7f"
+      }
+    ],
+    "icm": [],
+    "kpi": [
+      {
+        "metadata": {
+          "cluster": "synthetic",
+          "database": "db",
+          "engine": "kusto",
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "label": null,
+          "query_id": "trend",
+          "result_column": null,
+          "result_json": null,
+          "result_kind": "time_series",
+          "result_value": null,
+          "row_count": 2,
+          "unit": null,
+          "validated": true
+        },
+        "text": "sha256:73ebcd66061f883790d5b2fa27a5b5c589c80f8a503533201f8f91416bab12a1"
+      }
+    ],
+    "kpi_saved": {
+      "trend": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    },
+    "report": [
+      [
+        {
+          "cache_captured_at": null,
+          "caveats": [],
+          "chart_blocks_publish": false,
+          "chart_cache_ttl_hours": 26,
+          "chart_png_base64": null,
+          "chart_png_size_bytes": 0,
+          "columns": [
+            "Timestamp",
+            "WorkItemId",
+            "Value"
+          ],
+          "confidence": "high",
+          "image_data_url": null,
+          "is_degraded": false,
+          "message": null,
+          "metrics": [],
+          "query_id": "trend",
+          "reference_url": null,
+          "render_mode": "table",
+          "result_kind": "time_series",
+          "rows": [
+            [
+              {
+                "href": null,
+                "text": "2026-11-17T00:00:00Z"
+              },
+              {
+                "href": null,
+                "text": "100"
+              },
+              {
+                "href": null,
+                "text": "2"
+              }
+            ],
+            [
+              {
+                "href": null,
+                "text": "2026-11-18T00:00:00Z"
+              },
+              {
+                "href": null,
+                "text": "101"
+              },
+              {
+                "href": null,
+                "text": "4"
+              }
+            ]
+          ],
+          "section_id": "kusto-trend",
+          "section_placement": "standalone",
+          "source_label": "synthetic/db",
+          "title": "trend"
+        }
+      ],
+      []
+    ],
+    "saved": {
+      "trend": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    },
+    "uil": [
+      {
+        "metadata": {
+          "comparison": null,
+          "event_timestamp": "2026-11-18T00:00:00+00:00",
+          "is_breach": null,
+          "metric_id": null,
+          "observed_value": null,
+          "query_id": "trend",
+          "result_columns": [
+            "Timestamp",
+            "WorkItemId",
+            "Value"
+          ],
+          "result_hash": "691a132e919d",
+          "result_kind": "time_series",
+          "row_count": 2,
+          "slo_target": null,
+          "unit": null,
+          "waiver_active": false,
+          "waiver_contract_id": null
+        },
+        "text": "sha256:d3ea7b00ec108008592ab6a25b0aef1ab27b1897830cefe35cc9bb0626633f26"
+      }
+    ],
+    "uil_saved": {
+      "trend": {
+        "data_age_hours": 36.0,
+        "data_freshness_ok": false,
+        "expected_max_age_hours": 24,
+        "is_degraded": false,
+        "last_cycle_succeeded": true,
+        "last_error": null,
+        "row_count": 2,
+        "zero_rows_ok": true
+      }
+    }
+  }
+}

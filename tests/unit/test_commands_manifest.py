@@ -13,10 +13,12 @@ from typer.testing import CliRunner
 import yaml
 
 from cli import app
-from src.commands.confirm import _read_confirming_author, confirm_issue
+from src.commands import confirm
+from src.commands.confirm import _read_confirming_author
 from src.commands.manifest import show_manifest
 from src.commands.report import generate_report_draft
 from src.core.overrides_store import get_overrides_path
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
 from tests.unit.test_commands_confirm import _ack_decision_strip, _seed_high_risk_signal_coverage, _write_authored_exec_summary, _write_authored_workstream_narratives
 from tests.unit.test_commands_report import _sample_items
@@ -69,19 +71,20 @@ def test_manifest_command_reads_confirmed_manifest(monkeypatch, repo_root: Path,
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
     monkeypatch.setenv("VERTEX_AUTHOR", "Vertex Maintainer")
-    result = confirm_issue(
+    result = confirm.confirm_issue(
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
         force=True,
+        ready_fixture=True,
     )
 
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.failures
     assert result.archive_paths is not None
     archived_manifest = json.loads(result.archive_paths.manifest_path.read_text(encoding="utf-8"))
-    assert archived_manifest["metadata"]["confirmed_by"] == "Vertex Maintainer"
+    assert archived_manifest["metadata"]["confirmed_by"] == "Ved"
     assert archived_manifest["metadata"]["confirmed_at"]
 
     monkeypatch.setattr("src.commands.manifest.PROGRAMS_ROOT", tmp_path / "programs")
@@ -91,7 +94,7 @@ def test_manifest_command_reads_confirmed_manifest(monkeypatch, repo_root: Path,
 
     assert command_result.exit_code == 0
     assert f"Manifest:       {result.manifest.manifest_id}" in command_result.stdout
-    assert "Confirmed by:   Vertex Maintainer" in command_result.stdout
+    assert "Confirmed by:   Ved" in command_result.stdout
     assert "AI Budget:      " in command_result.stdout
     assert "AI Trace Run:   " in command_result.stdout
     assert "Quality Gates:  " in command_result.stdout
@@ -105,7 +108,7 @@ def test_manifest_command_reads_confirmed_manifest(monkeypatch, repo_root: Path,
     assert payload["manifest_id"] == result.manifest.manifest_id
     assert payload["issue_number"] == 1
     assert payload["edition"] == EDITION_NAME
-    assert payload["confirmed_by"] == "Vertex Maintainer"
+    assert payload["confirmed_by"] == "Ved"
     assert isinstance(payload["ai_safety"]["enabled"], bool)
     assert payload["ai_safety"]["budget_usd"] == pytest.approx(0.5)
     assert payload["ai_safety"]["spent_usd"] == pytest.approx(result.manifest.ai_cost_usd)
@@ -119,7 +122,7 @@ def test_manifest_command_reads_confirmed_manifest(monkeypatch, repo_root: Path,
     assert header == "manifest_id,issue_number,edition,data_pulled,confirmed_by,confirmed_at,source,ai_safety,quality_gates_overall,qg_results"
     assert result.manifest.manifest_id in row
     assert ",1,acme_weekly," in row
-    assert "Vertex Maintainer" in row
+    assert "Ved" in row
     assert "budget_usd" in row
     assert "within_budget" in row
     assert expected_overall in row

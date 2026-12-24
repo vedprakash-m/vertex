@@ -54,6 +54,7 @@ from tests.support.report_test_setup import (
     stage_v2_report_workspace,
 )
 from tests.support.synthetic_report_source import EDITION_NAME, build_synthetic_report_source
+from tests.unit.test_commands_confirm import confirm_issue as confirm_with_fixture
 from tests.unit.test_commands_report import _sample_items
 
 
@@ -360,11 +361,12 @@ def test_state_b_outlook_html_determinism_ban_list_canary_and_claim_attribution(
         assert find_ban_list_violations({"html": narrative_text}, editorial_rules) == ()
         normalized_htmls.append(_normalize_html(html, ws))
 
-        confirm_preview = confirm.confirm_issue(
+        confirm_preview = confirm_with_fixture(
             EDITION_NAME,
             77,
             dry_run=True,
             force=True,
+            ready_fixture=True,
             reports_root=reports_root,
             archive_root=archive_root,
             programs_root=programs_root,

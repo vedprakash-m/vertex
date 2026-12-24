@@ -575,6 +575,10 @@ def enqueue_approved_actuation_intent(
         raise OutboxError("Approval payload hash does not match the retained payload")
     marker = _request_marker(request)
     retained_payload_json = _retained_approval_payload(request, approval)
+    if isinstance(approval.approver, OperatorIdentity) and (
+        not isinstance(approval.approver.principal, str) or not approval.approver.principal.strip()
+    ):
+        raise OutboxError("Approved payload has no durable approval principal")
 
     with open_program_db(db_path, durability="strict") as connection:
         connection.executescript(_SCHEMA_SQL + _APPROVAL_SCHEMA_SQL)
@@ -643,8 +647,6 @@ def enqueue_approved_actuation_intent(
             return _entry_from_row(tuple(existing))
 
         approval_principal = approval.approver.principal
-        if not isinstance(approval_principal, str) or not approval_principal.strip():
-            raise OutboxError("Approved payload has no durable approval principal")
         binding_failure = _authorized_payload_failure(
             request=request,
             payload_json=request.payload_json,

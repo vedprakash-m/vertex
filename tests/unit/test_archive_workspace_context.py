@@ -24,9 +24,9 @@ def _bytes(root: Path) -> dict[str, bytes]:
         if path.is_file():
             if path.name == ".archive.guard":
                 assert path.stat().st_size == 0
-                result[str(path.relative_to(root))] = b""
+                result[path.relative_to(root).as_posix()] = b""
             else:
-                result[str(path.relative_to(root))] = path.read_bytes()
+                result[path.relative_to(root).as_posix()] = path.read_bytes()
     return result
 
 
@@ -257,8 +257,8 @@ def test_confirmation_preserves_staged_snapshot_if_issue_becomes_locked(
 
     staged = edition_root / "staging" / "snapshots" / "issue_079.snapshot.json"
     after_selected = _bytes(edition_root)
-    staged_name = str(staged.relative_to(edition_root))
-    assert set(after_selected) == set(before_selected) | {staged_name, "staging\\.confirm-owner.json", ".archive.guard"}
+    staged_name = staged.relative_to(edition_root).as_posix()
+    assert set(after_selected) == set(before_selected) | {staged_name, "staging/.confirm-owner.json", ".archive.guard"}
     assert after_selected[".archive.guard"] == b""
     assert all(after_selected[name] == value for name, value in before_selected.items())
     assert snapshot_store.read_snapshot(staged).issue_number == 79

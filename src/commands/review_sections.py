@@ -8,6 +8,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import webbrowser
+from typing import Annotated
 
 import typer
 
@@ -152,13 +153,13 @@ def render_review_sections_show_output(
 @app.command("set")
 def set_review_section_command(
     edition: str = typer.Option(..., "--edition", help="Edition name, e.g. myprogram_weekly."),
-    issue: int | None = typer.Option(None, "--issue", help="Issue number to update. Defaults to the active issue."),
+    issue: Annotated[int | None, typer.Option("--issue", help="Issue number to update. Defaults to the active issue.")] = None,
     section: str = typer.Option(..., "--section", help="Section id, for example exec_summary or ws:deployment."),
     state: str = typer.Option(..., "--state", help="Review state: pending, sent, approved, changes_requested, rejected."),
-    note: str | None = typer.Option(None, "--note", help="Optional reviewer note."),
-    reviewer: str | None = typer.Option(None, "--reviewer", help="Optional reviewer name override."),
-    version: str | None = typer.Option(None, "--version", help="Exact issue version shown to the owner."),
-    choice: str | None = typer.Option(None, "--choice", help="JSON record of the owner choice in chat."),
+    note: Annotated[str | None, typer.Option("--note", help="Optional reviewer note.")] = None,
+    reviewer: Annotated[str | None, typer.Option("--reviewer", help="Optional reviewer name override.")] = None,
+    version: Annotated[str | None, typer.Option("--version", help="Exact issue version shown to the owner.")] = None,
+    choice: Annotated[str | None, typer.Option("--choice", help="JSON record of the owner choice in chat.")] = None,
 ) -> None:
     try:
         resolved_issue, review_status, review_settings, resolved_reports_root, programs_root = _load_review_context(edition, issue)

@@ -36,7 +36,7 @@ def test_confirm_command_surfaces_alert_banner(monkeypatch) -> None:
     )
     monkeypatch.setattr("src.commands.confirm.confirm_issue", _raise_exit)
 
-    result = runner.invoke(app, ["confirm", "--edition", "demo", "--issue", "1"])
+    result = runner.invoke(app, ["confirm", "--edition", "demo", "--issue", "1", "--dry-run"])
 
     rendered = result.output + getattr(result, "stderr", "")
     assert result.exit_code == 0

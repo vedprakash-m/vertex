@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import typer
 import yaml
@@ -167,33 +167,21 @@ def _confirm_additional_failures(
 
 def confirm_command(
     edition: str = typer.Option(..., "--edition", help="Edition name, e.g. myprogram_weekly."),
-    issue: int | None = typer.Option(None, "--issue", help="Issue number to confirm. Defaults to next issue after archive index."),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Validate and show what would be confirmed without archive writes."),
-    force: bool = typer.Option(False, "--force", help="Override forceable gates such as freshness while keeping hard blocks enforced."),
-    ack_forecast: bool = typer.Option(False, "--ack-forecast", help="Acknowledge an enabled forecast before confirming."),
-    ack_stale_approval: bool = typer.Option(False, "--ack-stale-approval", help="Acknowledge a stale approval after reviewing the updated ADO data."),
-    untrusted: bool = typer.Option(False, "--untrusted", help="Archive the issue without advancing the trusted continuity baseline."),
-    reason: str | None = typer.Option(None, "--reason", help="Reason for confirming with --untrusted."),
-    legacy_regex_extractor: bool = typer.Option(
-        False,
-        "--legacy-regex-extractor",
-        help="Force the legacy regex claim extractor instead of the AI claim extractor.",
-    ),
-    use_structured_runner: bool = typer.Option(False, "--structured-runner", help="Opt into the W1.6 structured claim extractor; legacy/default claim extraction remains unchanged."),
-    post_weekly_summary_card: bool = typer.Option(
-        False,
-        "--post-weekly-summary-card",
-        help="Compatibility flag; real confirmation never posts to Teams.",
-    ),
-    skip_ncfl: bool = typer.Option(
-        False,
-        "--skip-ncfl",
-        help="Skip best-effort NCFL proposal extraction after confirm.",
-    ),
-    version: str | None = typer.Option(None, "--version", help="Exact version hash shown to the owner."),
-    choice: str | None = typer.Option(None, "--choice", help="JSON record of the owner choice in chat."),
-    force_gate: list[str] | None = typer.Option(None, "--force-gate", help="Named force: GATE:REASON (repeatable)."),  # noqa: B008
-    format: str = typer.Option("human", "--format", help="Output format: human or json."),
+    issue: Annotated[int | None, typer.Option("--issue", help="Issue number to confirm. Defaults to next issue after archive index.")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Validate and show what would be confirmed without archive writes.")] = False,
+    force: Annotated[bool, typer.Option("--force", help="Override forceable gates such as freshness while keeping hard blocks enforced.")] = False,
+    ack_forecast: Annotated[bool, typer.Option("--ack-forecast", help="Acknowledge an enabled forecast before confirming.")] = False,
+    ack_stale_approval: Annotated[bool, typer.Option("--ack-stale-approval", help="Acknowledge a stale approval after reviewing the updated ADO data.")] = False,
+    untrusted: Annotated[bool, typer.Option("--untrusted", help="Archive the issue without advancing the trusted continuity baseline.")] = False,
+    reason: Annotated[str | None, typer.Option("--reason", help="Reason for confirming with --untrusted.")] = None,
+    legacy_regex_extractor: Annotated[bool, typer.Option("--legacy-regex-extractor", help="Force the legacy regex claim extractor instead of the AI claim extractor.")] = False,
+    use_structured_runner: Annotated[bool, typer.Option("--structured-runner", help="Opt into the W1.6 structured claim extractor; legacy/default claim extraction remains unchanged.")] = False,
+    post_weekly_summary_card: Annotated[bool, typer.Option("--post-weekly-summary-card", help="Compatibility flag; real confirmation never posts to Teams.")] = False,
+    skip_ncfl: Annotated[bool, typer.Option("--skip-ncfl", help="Skip best-effort NCFL proposal extraction after confirm.")] = False,
+    version: Annotated[str | None, typer.Option("--version", help="Exact version hash shown to the owner.")] = None,
+    choice: Annotated[str | None, typer.Option("--choice", help="JSON record of the owner choice in chat.")] = None,
+    force_gate: Annotated[list[str] | None, typer.Option("--force-gate", help="Named force: GATE:REASON (repeatable).")] = None,
+    format: Annotated[str, typer.Option("--format", help="Output format: human or json.")] = "human",
 ) -> None:
     programs_root, _reports_root, archive_root = _preflight_confirm_workspace()
     if untrusted and (reason is None or not reason.strip()):

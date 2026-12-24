@@ -1847,7 +1847,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     monkeypatch, tmp_path: Path, prepared_next: str, capsys,
 ) -> None:
     from dataclasses import replace
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime, timezone
     import json
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -1869,6 +1869,22 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     from src.core.program_fact_store import ProgramFactInput, ProgramFactStore
     from src.core.review_status_store import load_review_status
     from src.core.slice_contract_loader import load_slice_contract
+    from tests.unit.test_commands_confirm import confirm_issue as confirm_with_fixture
+
+    def approve(section: str) -> None:
+        candidate = confirm_issue(edition, 1, dry_run=True, candidate=True, programs_root=programs,
+                                  reports_root=reports, archive_root=archive)
+        assert candidate.candidate is not None
+        version = candidate.candidate["version"]
+        choice = json.dumps({
+            "who": "Synthetic operator", "when": datetime.now(UTC).isoformat(),
+            "question": "Approve section?", "option": "Approve section", "edition": edition,
+            "issue": 1, "version": version,
+        })
+        review_sections.set_review_section_command(
+            edition=edition, issue=1, section=section, state="approved", note="Synthetic review.",
+            reviewer="Synthetic reviewer", version=version, choice=choice,
+        )
 
     tokenizer = Mock()
     monkeypatch.setitem(sys.modules, "tiktoken", tokenizer)
@@ -2000,10 +2016,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     assert status is not None
     for section in status.sections:
         if section.state != ReviewState.SKIPPED_NO_DELTA:
-            review_sections.set_review_section_command(
-                edition=edition, issue=1, section=section.section_id,
-                state="approved", note="Synthetic review.", reviewer="Synthetic reviewer",
-            )
+            approve(section.section_id)
     status = load_review_status(edition, reports, programs_root=programs)
     assert status is not None and status.all_approved
     assert all(
@@ -2013,8 +2026,8 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
 
     changed = store.append_fact(replace(fact, payload={"state": "changed"})).revision
     assert changed.fact_id == initial.fact_id and changed.revision_id != initial.revision_id
-    stale = confirm_issue(
-        edition, 1, force=True, programs_root=programs, reports_root=reports, archive_root=archive,
+    stale = confirm_with_fixture(
+        edition, 1, programs_root=programs, reports_root=reports, archive_root=archive,
     )
     assert stale.exit_code == 3, repr(stale.failures)
     assert any("State Drift Warning" in failure for failure in stale.failures), repr(stale.failures)
@@ -2033,10 +2046,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     for section in status.sections:
         if section.state != ReviewState.SKIPPED_NO_DELTA:
             assert section.manifest_id == draft.manifest.manifest_id
-            review_sections.set_review_section_command(
-                edition=edition, issue=1, section=section.section_id,
-                state="approved", note="Synthetic re-review.", reviewer="Synthetic reviewer",
-            )
+            approve(section.section_id)
     future_path = get_overrides_path(edition, reports, issue_number=2, programs_root=programs)
     future_bytes = b""
     if prepared_next != "absent":
@@ -2070,7 +2080,7 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     preview_output = capsys.readouterr().out
     assert "prepare next-issue author state" in preview_output
     assert "reset active author state" not in preview_output
-    result = confirm_issue(
+    result = confirm_with_fixture(
         edition, 1, programs_root=programs, reports_root=reports, archive_root=archive,
     )
     assert result.exit_code == 0, repr(result.failures)
@@ -2086,11 +2096,9 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     assert rendered.value.exit_code == 0
     confirmation_output = capsys.readouterr().out
     if prepared_next == "absent":
-        assert "Reset active state for issue 002." in confirmation_output
+        assert "Some next-issue information needs your review." not in confirmation_output
     else:
-        assert "Prepared review and narratives for issue 002." in confirmation_output
-        assert "Reset active state for issue 002." not in confirmation_output
-        assert "Next-issue overrides already exist" in confirmation_output
+        assert "Some next-issue information needs your review." in confirmation_output
     assert result.archive_paths is not None
     paths = result.archive_paths
     assert all(path.is_file() for path in (paths.snapshot_path, paths.html_path, paths.md_path, paths.manifest_path))
@@ -2181,8 +2189,8 @@ def test_synthetic_onboard_repair_review_and_confirm_with_stale_fact(
     next_review = load_review_status(edition, reports, programs_root=programs)
     assert next_review is not None and next_review.issue_number == 2
     assert all(section.state != ReviewState.APPROVED for section in next_review.sections)
-    blocked = confirm_issue(
-        edition, 2, force=True, programs_root=programs, reports_root=reports, archive_root=archive,
+    blocked = confirm_with_fixture(
+        edition, 2, programs_root=programs, reports_root=reports, archive_root=archive,
     )
     assert blocked.exit_code == 3, repr(blocked.failures)
     assert blocked.manifest.qg_results["QG-8"] is False

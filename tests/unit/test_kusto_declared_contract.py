@@ -269,6 +269,7 @@ def test_declared_validation_and_freshness_refuse_invalid_local_evidence() -> No
 
 
 def _parity_run() -> None:
+    import hashlib
     import json
     import sys
     from dataclasses import asdict
@@ -311,6 +312,14 @@ def _parity_run() -> None:
         return {key: {k: v for k, v in val.items() if k not in
                       ("duration_ms", "last_attempted_at", "last_succeeded_at", "max_data_timestamp")}
                 for key, val in value.items()}
+    def freeze(value):
+        if isinstance(value, str) and len(value) > 200:
+            return "sha256:" + hashlib.sha256(value.encode()).hexdigest()
+        if isinstance(value, dict):
+            return {key: freeze(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [freeze(item) for item in value]
+        return value
     output = {}
     for name, rows in cases.items():
         selected = KustoQuery(id=name, cluster="synthetic", database="db", kql="Metrics", section=name,
@@ -353,28 +362,30 @@ def _parity_run() -> None:
             expected_cardinality=selected.expected_cardinality)
         def report():
             sections, _, warnings = build_kusto_sections(KustoSettings(enabled=True, queries=(settings,)), executor)
-            return [{k: v for k, v in asdict(section).items() if k != "captured_at"} for section in sections], list(warnings)
+            rows = [{k: v for k, v in asdict(section).items() if k != "captured_at"} for section in sections]
+            for row in rows:
+                for field in ("chart_png_base64", "image_data_url"):
+                    if row.get(field):
+                        value = row[field]
+                        prefix, separator, data = value.partition(",") if field == "image_data_url" else ("", "", value)
+                        row[field] = prefix + separator + "sha256:" + hashlib.sha256(data.encode()).hexdigest()
+            return rows, list(warnings)
         output[name] = {"gather": gathered, "kpi": kpi, "uil": uil, "icm": icm, "report": outcome(report),
                         "saved": saved(state), "kpi_saved": saved(kpi_state), "uil_saved": saved(uil_state)}
-    print(json.dumps(output, sort_keys=True, default=str))
+    print(json.dumps(freeze(output), sort_keys=True, default=str))
 
 
-def test_undeclared_parity_against_902f67d5(tmp_path: Path) -> None:
+def test_undeclared_parity_against_frozen_baseline(tmp_path: Path) -> None:
     import inspect
-    import io
     import json
     import os
     import subprocess
     import sys
-    import tarfile
     root = Path(__file__).resolve().parents[2]
-    archive = subprocess.check_output(["git", "archive", "902f67d5"], cwd=root)
-    baseline = tmp_path / "baseline"
-    baseline.mkdir()
-    with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
-        bundle.extractall(baseline, filter="data")
+    expected = Path(__file__).resolve().parents[1] / "golden" / "kusto_undeclared_parity.json"
     script = inspect.getsource(_parity_run) + "\n_parity_run()\n"
-    def run(cwd):
-        environment = dict(os.environ, PYTHONPATH=str(cwd))
-        return subprocess.check_output([sys.executable, "-c", script, str(tmp_path)], cwd=cwd, env=environment, text=True)
-    assert json.loads(run(baseline)) == json.loads(run(root))
+    environment = dict(os.environ, PYTHONPATH=str(root))
+    output = subprocess.check_output(
+        [sys.executable, "-c", script, str(tmp_path)], cwd=root, env=environment, text=True,
+    )
+    assert json.loads(output) == json.loads(expected.read_text(encoding="utf-8"))

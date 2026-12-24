@@ -14,12 +14,12 @@ from typer.testing import CliRunner
 import yaml
 
 from cli import app
-from src.commands import evidence as evidence_module
+from src.commands import confirm, evidence as evidence_module
 import src.core.archive_store as archive_store
-from src.commands.confirm import confirm_issue
 from src.commands.report import generate_report_draft
 from src.core.narrative_store import get_narratives_dir
 from src.core.overrides_store import get_overrides_path
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
 from tests.unit.test_commands_confirm import _seed_high_risk_signal_coverage, _write_authored_workstream_narratives
 from tests.unit.test_commands_report import _forecast_items, _lookback_snapshot, _manifest, _sample_items, _snapshot_item_from_work_item
@@ -274,13 +274,14 @@ def test_evidence_cli_falls_back_to_archive_for_confirmed_issue(monkeypatch, rep
     _write_authored_exec_summary(reports_root, 1)
     _write_authored_workstream_narratives(reports_root, 1, edition_name=EDITION_NAME)
 
-    confirmation = confirm_issue(
+    confirmation = confirm.confirm_issue(
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
         force=True,
+        ready_fixture=True,
     )
     assert confirmation.exit_code == 0, confirmation.failures
     (programs_root / "acme" / "publications" / EDITION_NAME / "issue_001" / "issue_001.draft.json").unlink()
