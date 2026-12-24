@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from datetime import date
 import os
@@ -127,6 +127,7 @@ class OverridesSeedingState:
     fields_carried: tuple[str, ...] = ()
     fields_cleared: tuple[str, ...] = ()
     document: OverridesDocument | None = None
+    operator_checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +193,7 @@ def seed_overrides_from_prior(
     archive_root: Path = ARCHIVE_ROOT,
     program_id: str | None = None,
     programs_root: Path | None = None,
+    carry_forward_prose: bool = False,
 ) -> OverridesSeedingState:
     return _seed_overrides_from_prior(
         edition,
@@ -202,6 +204,7 @@ def seed_overrides_from_prior(
         program_id=program_id,
         programs_root=programs_root,
         persist=True,
+        carry_forward_prose=carry_forward_prose,
     )
 
 
@@ -214,6 +217,8 @@ def preview_overrides_from_prior(
     archive_root: Path = ARCHIVE_ROOT,
     program_id: str | None = None,
     programs_root: Path | None = None,
+    carry_forward_prose: bool = False,
+    ignore_current: bool = False,
 ) -> OverridesSeedingState:
     return _seed_overrides_from_prior(
         edition,
@@ -224,6 +229,8 @@ def preview_overrides_from_prior(
         program_id=program_id,
         programs_root=programs_root,
         persist=False,
+        carry_forward_prose=carry_forward_prose,
+        ignore_current=ignore_current,
     )
 
 
@@ -237,10 +244,12 @@ def _seed_overrides_from_prior(
     program_id: str | None = None,
     programs_root: Path | None = None,
     persist: bool,
+    carry_forward_prose: bool = False,
+    ignore_current: bool = False,
 ) -> OverridesSeedingState:
     current_path = get_overrides_path(edition, reports_root, issue_number=target_issue_number, programs_root=programs_root)
     current_document = _load_overrides_from_path(current_path)
-    if current_document is not None and not _is_seed_like_document(current_document):
+    if current_document is not None and not ignore_current and not _is_seed_like_document(current_document):
         return OverridesSeedingState(seeded=False, source_issue=source_issue_number)
 
     source_document = load_overrides(edition, reports_root=reports_root, issue_number=source_issue_number, programs_root=programs_root)
@@ -252,15 +261,23 @@ def _seed_overrides_from_prior(
     seeded_scorecards = _overlay_judgment_facts(
         source_document.scorecards, program_id, programs_root if programs_root is not None else PROGRAMS_ROOT,
     )
+    operator_checks = operator_checks_for_prior(source_issue_number, source_document)
+    if not carry_forward_prose:
+        seeded_scorecards = tuple(replace(
+            scorecard, footnote=None, dimensions=tuple(
+                replace(dimension, note=None, summary=None, eta=None, reason=None)
+                for dimension in scorecard.dimensions
+            ),
+        ) for scorecard in seeded_scorecards)
     seeded_document = OverridesDocument(
         issue_number=target_issue_number,
         top_3_now=(),
         scorecards=seeded_scorecards,
         focused_include=source_document.focused_include,
-        edition_intro=_append_stale_review_marker(source_document.edition_intro),
-        chapter_subtitles=dict(source_document.chapter_subtitles),
+        edition_intro=_append_stale_review_marker(source_document.edition_intro) if carry_forward_prose else None,
+        chapter_subtitles=dict(source_document.chapter_subtitles) if carry_forward_prose else {},
         chapter_owner_overrides=dict(source_document.chapter_owner_overrides),
-        forwarding_context=_append_stale_review_marker(source_document.forwarding_context),
+        forwarding_context=_append_stale_review_marker(source_document.forwarding_context) if carry_forward_prose else None,
         health_bluf=None,
         leadership_ask=None,
         show_orientation=False,
@@ -268,18 +285,119 @@ def _seed_overrides_from_prior(
         removed_dimensions=source_document.removed_dimensions,
         removed_sections=source_document.removed_sections,
         persona_overrides=source_document.persona_overrides,
-        governance=source_document.governance,
-        decisions=source_document.decisions,
+        governance=source_document.governance if carry_forward_prose else replace(
+            source_document.governance, lt_commitment=None, lt_commitment_date=None,
+        ),
+        decisions=source_document.decisions if carry_forward_prose else (),
     )
     if persist:
         save_overrides(edition, seeded_document, reports_root=reports_root, programs_root=programs_root)
     return OverridesSeedingState(
         seeded=True,
         source_issue=source_issue_number,
-        fields_carried=_seeded_fields_carried(source_document),
-        fields_cleared=_seeded_fields_cleared(source_document),
+        fields_carried=_seeded_fields_carried(source_document, carry_forward_prose=carry_forward_prose),
+        fields_cleared=_seeded_fields_cleared(source_document, carry_forward_prose=carry_forward_prose),
         document=seeded_document,
+        operator_checks=operator_checks if not carry_forward_prose else (),
     )
+
+
+def operator_checks_for_prior(source_issue: int, document: OverridesDocument) -> tuple[str, ...]:
+    checks = [f"Check before publishing (source issue {source_issue:03d}):"]
+    checks.extend(f"Still-active prior decision {decision.id}: {decision.statement}"
+                  for decision in document.decisions if decision.status == "active")
+    if document.governance.lt_commitment:
+        commitment_date = f" ({document.governance.lt_commitment_date.isoformat()})" if document.governance.lt_commitment_date else ""
+        checks.append(f"Prior LT commitment: {document.governance.lt_commitment}{commitment_date}")
+    for scorecard in document.scorecards:
+        for dimension in scorecard.dimensions:
+            if dimension.eta is not None:
+                checks.append(f"Cleared ETA: {scorecard.name} / {dimension.name}: {dimension.eta.isoformat()}")
+    return tuple(checks)
+
+
+def same_prose_checks(
+    edition: str, current_issue: int, prior_issue: int, reports_root: Path, archive_root: Path,
+    *, programs_root: Path | None = None,
+) -> tuple[str, ...]:
+    from src.core.narrative_store import load_archived_narratives, load_narrative_seeding_state, load_narratives, strip_scaffold_comments
+    from src.core.published_narrative_store import load_published_narratives
+    import hashlib
+    current = load_narratives(edition, current_issue, reports_root, programs_root=programs_root)
+    seed = load_narrative_seeding_state(edition, current_issue, reports_root, programs_root=programs_root)
+    if seed is not None and seed.source_issue is not None:
+        prior_issue = seed.source_issue
+    prior = load_narratives(edition, prior_issue, reports_root, programs_root=programs_root)
+    prior = {**load_archived_narratives(edition, prior_issue, archive_root, reports_root=reports_root, programs_root=programs_root), **prior}
+    published_root = archive_root
+    if programs_root is not None:
+        from src.core.edition_resolver import resolve_artifact_edition
+        selected = resolve_artifact_edition(edition, reports_root, programs_root)
+        if selected is not None:
+            published_root = selected.program_dir / "archive"
+            published_dir = selected.archive_dir / "published_narratives" / f"issue_{prior_issue:03d}"
+            if published_dir.exists():
+                prior.update({path.name: path.read_text(encoding="utf-8") for path in sorted(published_dir.glob("*.md"))})
+    if published_root == archive_root or programs_root is None:
+        prior.update(load_published_narratives(edition, prior_issue, archive_root=published_root))
+    def matches(name: str, text: str) -> bool:
+        if seed is not None and seed.source_hashes and name in seed.source_hashes:
+            return f"sha256:{hashlib.sha256(strip_scaffold_comments(text).encode('utf-8')).hexdigest()}" == seed.source_hashes[name]
+        return strip_scaffold_comments(text).strip() == strip_scaffold_comments(prior.get(name, "")).strip()
+    checks = [
+        f"{name}: same text as issue {prior_issue}"
+        for name, text in current.items()
+        if text.strip() and matches(name, text)
+    ]
+    current_doc = load_overrides(edition, reports_root, issue_number=current_issue, programs_root=programs_root)
+    prior_doc = load_overrides(edition, reports_root, issue_number=prior_issue, programs_root=programs_root) or load_archived_overrides(edition, prior_issue, archive_root)
+    if current_doc is None or prior_doc is None:
+        return tuple(checks)
+    def equal(name: str, current_value: Any, prior_value: Any) -> None:
+        if isinstance(current_value, str) and isinstance(prior_value, str):
+            current_value = current_value.replace("\n\n<!-- STALE — review -->", "").strip()
+            prior_value = prior_value.replace("\n\n<!-- STALE — review -->", "").strip()
+        if current_value and current_value == prior_value:
+            checks.append(f"{name}: same text as issue {prior_issue}")
+    for field_name in ("edition_intro", "forwarding_context", "health_bluf", "leadership_ask"):
+        equal(field_name, getattr(current_doc, field_name), getattr(prior_doc, field_name))
+    for name, value in current_doc.chapter_subtitles.items():
+        equal(f"chapter_subtitles/{name}", value, prior_doc.chapter_subtitles.get(name))
+    for field_name in ("lt_commitment", "lt_commitment_date"):
+        equal(field_name, getattr(current_doc.governance, field_name), getattr(prior_doc.governance, field_name))
+    prior_decisions = {decision.id: decision.statement for decision in prior_doc.decisions}
+    for decision in current_doc.decisions:
+        equal(f"decision/{decision.id}", decision.statement, prior_decisions.get(decision.id))
+    prior_scorecards = {scorecard.name: scorecard for scorecard in prior_doc.scorecards}
+    for scorecard in current_doc.scorecards:
+        prior_scorecard = prior_scorecards.get(scorecard.name)
+        if prior_scorecard is None:
+            continue
+        equal(f"{scorecard.name}/footnote", scorecard.footnote, prior_scorecard.footnote)
+        prior_dimensions = {dimension.name: dimension for dimension in prior_scorecard.dimensions}
+        for dimension in scorecard.dimensions:
+            prior_dimension = prior_dimensions.get(dimension.name)
+            if prior_dimension is None:
+                continue
+            for field_name in ("note", "summary", "reason", "eta"):
+                equal(f"{scorecard.name}/{dimension.name}/{field_name}", getattr(dimension, field_name), getattr(prior_dimension, field_name))
+    return tuple(checks)
+
+
+def emit_prose_checks(
+    edition: str, current_issue: int, prior_issue: int, reports_root: Path, archive_root: Path,
+    *, programs_root: Path | None = None, carry_forward_prose: bool = False,
+) -> None:
+    import sys
+    checks: tuple[str, ...] = ()
+    if not carry_forward_prose:
+        prior = load_overrides(edition, reports_root, issue_number=prior_issue, programs_root=programs_root) or load_archived_overrides(edition, prior_issue, archive_root)
+        checks = operator_checks_for_prior(prior_issue, prior) if prior is not None else (f"Check before publishing (source issue {prior_issue:03d}):",)
+    same = same_prose_checks(edition, current_issue, prior_issue, reports_root, archive_root, programs_root=programs_root)
+    if same and not checks:
+        checks = (f"Check before publishing (source issue {prior_issue:03d}):",)
+    for check in checks + same:
+        print(check, file=sys.stderr)
 
 
 def _overlay_judgment_facts(
@@ -1179,15 +1297,15 @@ def _append_stale_review_marker(value: str | None) -> str | None:
     return f"{value.rstrip()}\n\n<!-- STALE — review -->"
 
 
-def _seeded_fields_carried(document: OverridesDocument) -> tuple[str, ...]:
+def _seeded_fields_carried(document: OverridesDocument, *, carry_forward_prose: bool = True) -> tuple[str, ...]:
     carried: list[str] = ["scorecards"]
-    if document.edition_intro is not None:
+    if carry_forward_prose and document.edition_intro is not None:
         carried.append("edition_intro")
-    if document.chapter_subtitles:
+    if carry_forward_prose and document.chapter_subtitles:
         carried.append("chapter_subtitles")
     if document.chapter_owner_overrides:
         carried.append("chapter_owner_overrides")
-    if document.forwarding_context is not None:
+    if carry_forward_prose and document.forwarding_context is not None:
         carried.append("forwarding_context")
     if document.removed_dimensions:
         carried.append("removed_dimensions")
@@ -1197,12 +1315,12 @@ def _seeded_fields_carried(document: OverridesDocument) -> tuple[str, ...]:
         carried.append("focused_include")
     if document.governance != GovernanceState():
         carried.append("governance")
-    if document.decisions:
+    if carry_forward_prose and document.decisions:
         carried.append("decisions")
     return tuple(carried)
 
 
-def _seeded_fields_cleared(document: OverridesDocument) -> tuple[str, ...]:
+def _seeded_fields_cleared(document: OverridesDocument, *, carry_forward_prose: bool = True) -> tuple[str, ...]:
     cleared: list[str] = []
     if document.top_3_now:
         cleared.append("top_3_now")
@@ -1214,6 +1332,26 @@ def _seeded_fields_cleared(document: OverridesDocument) -> tuple[str, ...]:
         cleared.append("decision_strip_ack")
     if document.show_orientation:
         cleared.append("show_orientation")
+    if not carry_forward_prose:
+        if document.edition_intro is not None:
+            cleared.append("edition_intro")
+        if document.forwarding_context is not None:
+            cleared.append("forwarding_context")
+        if document.chapter_subtitles:
+            cleared.append("chapter_subtitles")
+        if document.decisions:
+            cleared.append("decisions")
+        if document.governance.lt_commitment is not None:
+            cleared.append("lt_commitment")
+        if document.governance.lt_commitment_date is not None:
+            cleared.append("lt_commitment_date")
+        for scorecard in document.scorecards:
+            if scorecard.footnote is not None:
+                cleared.append("footnote")
+            for dimension in scorecard.dimensions:
+                for field_name in ("note", "summary", "eta", "reason"):
+                    if getattr(dimension, field_name) is not None and field_name not in cleared:
+                        cleared.append(field_name)
     return tuple(cleared)
 
 
@@ -1247,6 +1385,8 @@ def _is_seed_like_document(document: OverridesDocument) -> bool:
     if document.decisions:
         return False
     for scorecard in document.scorecards:
+        if scorecard.footnote is not None:
+            return False
         for dimension in scorecard.dimensions:
             if dimension.risk is not None:
                 return False
@@ -1257,6 +1397,8 @@ def _is_seed_like_document(document: OverridesDocument) -> bool:
             if dimension.summary is not None:
                 return False
             if dimension.eta is not None:
+                return False
+            if dimension.reason is not None:
                 return False
             if dimension.hide_details:
                 return False

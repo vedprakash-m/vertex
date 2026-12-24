@@ -10,6 +10,7 @@
 - Last updated: 2026-12-24 - Require explicit windows matching the declared window for change figures and source-time warnings on selected results (RVX-FR-06).
 - Last updated: 2026-12-24 - Clarify unknown action owners (QG-15) and record the incremental projection scale test (INV-RELO-25).
 - Last updated: 2026-12-24 - Add explicit repair and drop routes to the Program Context refresh exchange (§10.2).
+- Last updated: 2026-12-24 - Make carrying prior-issue prose forward opt-in per edition (§14.7).
 - Last updated: 2026-12-23 - Document deterministic actuation fault evidence, rolling confirmed-cycle measurement, advisory specification mapping, default-off AI model/shadow safeguards, ADO dependency/watermark hardening, bounded M365 identities, knowledge/feedback safeguards, read-only risk/lifecycle behavior, W4 health explanation and partial surface comparison, W5 offline outbox safeguards and opt-in Kusto evidence declarations.
 - Last updated: 2026-12-23 - Add a private opt-in exchange hook for Program Context refresh; agents write and review drafts, and completion requires verified publication.
 - Last updated: 2026-12-22 - Align the SharePoint newsletter lane with Article layout, title-banner identity, deterministic save normalization and human-only Share > Send as email; retain evidence gates without printing their labels. Live qualification remains separate.
@@ -2226,7 +2227,7 @@ Quality gates are evaluated during `vertex confirm`. Gate phases:
 | Phase 1c | Review status, HTML leak detection, and Outlook/email compatibility checks (QG-18) | Configurable |
 | Phase 1d | High-risk next-best-action coverage, open actions with owner/due-date coverage, milestone risk-link coverage, and cross-program dependency cascade resolution planning (QG-19) | Advisory (forceable) |
 | Chart gates | QG-20 chart freshness advisory, QG-21 decoded PNG size hard gate (100 KiB), QG-22 publish-blocking chart staleness | QG-21/22 are hard blocks; QG-20 is advisory (forceable) |
-| Bridge | Prior section roster preserved, scorecard composition preserved, seeded narrative updated | Forceable during bridge period; retire after bridge graduation |
+| Bridge | Prior section roster preserved, scorecard composition preserved, seeded narrative updated (where the edition carries prose forward) | Forceable during bridge period; retire after bridge graduation |
 | Continuity | 9 HTML structural checks (CG-01–09) for continuity layout | Forceable |
 
 **Exit codes:** `0` = all passing, `2` = warnings (forceable), `3` = hard blocks (unforceable), `4` = corruption
@@ -2256,7 +2257,7 @@ Quality gates are evaluated during `vertex confirm`. Gate phases:
 | QG-19 | Cross-program dependency cascades detected from unresolved dependencies must carry an explicit resolution plan | No | Yes |
 | QG-B1 | Prior trusted section roster preserved or explicitly retired via `removed_sections` | No (bridge hard block) | Yes (with `--force`, recorded in manifest) |
 | QG-B2 | Prior trusted scorecard composition preserved or explicitly revised via `removed_dimensions` | No (bridge hard block) | Yes (with `--force`, recorded in manifest) |
-| QG-B3 | Seeded narrative files differ from trusted-baseline source OR section is explicitly approved via `review-sections set` | No | Yes |
+| QG-B3 | Seeded narrative files differ from trusted-baseline source OR section is explicitly approved via `review-sections set`; applies only where narratives were seeded | No | Yes |
 | QG-20 | Chart freshness: TTL not yet exceeded (advisory) | No | Yes |
 | QG-21 | Decoded PNG size ≤ 100 KiB per chart section | Yes | No |
 | QG-22 | Chart freshness: data is too stale to publish (blocking TTL threshold) | Yes | No |
@@ -2299,6 +2300,8 @@ The magazine path uses its own fixed additive gate family. MG-6 runs during edit
 No MG gate is forceable. QG-4 still runs over the complete magazine render using the program's `EditorialRules`.
 
 **Bridge gate behavior:** QG-B1 and QG-B2 are enabled only when `trusted_baseline.yaml` exists. They act as forceable hard blocks during the bridge period (before `bridge_graduated: true` in `trusted_baseline.yaml`) and automatically downgrade to advisory warnings after bridge graduation. QG-B3 is retired after bridge graduation.
+
+**Prose carry-forward:** Prior prose carries into a new issue only for an edition that sets `carry_forward_prose`; the default is `false` for every edition. Without it, narratives, notes, summaries, ETAs, footnotes, intro and forwarding text, chapter subtitles, decisions and the LT commitment start empty, while risk levels and section and scorecard composition still carry. The operator gets a `check before publishing` list in draft and confirm preview: still-active decisions, the LT commitment, cleared ETAs and current text identical to the prior issue; it is never rendered. Existing current text is preserved, and an empty narrative shows as a visible gap (Low and Done sections show their item-count line instead). Editions that opt in keep the existing seeding and bridge rules.
 
 #### Remediation release gates (RELO-QG)
 

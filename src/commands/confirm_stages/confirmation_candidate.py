@@ -65,7 +65,8 @@ def _ready(edition: str, issue: int | None, format: str, force_gate: list[str] |
     resolved = issue if issue is not None else _next_issue_number_impl(read_archive_index(edition, archive_root=archive_root))
     try:
         result = confirm_issue(edition, resolved, dry_run=True, candidate=preview, readiness=not preview, force_gate=tuple(force_gate or ()),
-                               reports_root=reports_root, archive_root=archive_root, programs_root=programs_root)
+                               reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
+                               emit_operator_checks=format != "json")
     except ConfirmError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=2) from error

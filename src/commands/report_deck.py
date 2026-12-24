@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 from src.commands.report_top_items import _risk_from_top_item_type
+from src.commands.report_detail import _owner_display_name
 from src.core.assumption_tracker import check_validation_due
 from src.core.charter import normalize_charter_values
 from src.core.claim_tracker import load_decision_asks, load_latest_claim_statuses, load_open_decision_asks
@@ -12,22 +15,28 @@ from src.core.decision_register import assess_proposed_decision_staleness
 from src.core.deck_renderer import DeckAskRow, DeckAssumptionRow, DeckChangeRow, DeckDataRow, DeckDecisionRow, DeckDependencyProposalRow, DeckHealthRow, DeckIssueRow, DeckMilestoneRow, DeckRenderContext, DeckRiskRow, DeckTopRiskRow
 from src.core.dependency_scout import DependencyProposalStatus, load_dependency_proposals
 from src.core.forecast_engine import ETAForecast
+from src.core.exceptions import ConfigError
+from src.core.fact_sor_state import resolve_family_sor_mode
 from src.core.issue_projection import IssueProjection, issue_projection_confidence_label, issue_projection_source_label
 from src.core.jinja_filters import delta_label
+from src.core.knowledge_store import load_program_knowledge
 from src.core.milestone_engine import (
     describe_milestone_schedule_variance,
     load_milestone_completion_date_history_map,
     load_milestone_target_date_history_map,
+    resolve_milestone_completion_provenance,
     summarize_milestone_completion_date_history,
     summarize_milestone_target_date_history,
 )
-from src.core.models import DeltaKind, DeltaSet, DimensionRisk, ItemDelta, RiskLevel, ScorecardDelta, WorkItem
+from src.core.models import Confidence, DeltaKind, DeltaSet, DimensionRisk, ItemDelta, RiskLevel, ScorecardDelta, WorkItem
 from src.core.models_v2 import Assumption, AssumptionStatus, DecisionEntry, DecisionStatus, Milestone, MilestoneAssessment, MilestoneStatus, RiskEntry
 from src.core.program_reality import FactAssessment, ProgramReality
+from src.core.program_fact_store import ProgramFactStore, _resolve_fact_db_root, build_legacy_program_fact_snapshot, fact_snapshot_content_sha256, merge_current_state_shim, project_milestones
 from src.core.risk_register_engine import assess_risk_staleness, compute_risk_score, risk_summary_sort_key
 from src.core.risk_dedupe import active_risk_entries
 from src.core.signal_review import signal_is_approved_for_evidence
 from src.core.store_factory import build_signal_store_for_program_id, build_trajectory_store_for_program_id
+from src.core.stages.milestone_stage import _load_milestones_via_reality
 from src.core.telemetry_summary import build_program_telemetry_summary
 from src.core.trajectory import read_trajectory
 from src.core.view_models import MilestoneSummaryRow, Top3Item
@@ -493,29 +502,51 @@ def _build_deck_milestone_rows(
     completion_date_history = load_milestone_completion_date_history_map(
         program_id,
         milestones,
-        current_completion_dates={assessment.milestone_id: assessment.completion_date for assessment in milestone_assessments},
         programs_root=programs_root,
+        recorded_only=True,
     )
+    people = load_program_knowledge(program_id, programs_root=programs_root).people_directory
     rows: list[DeckMilestoneRow] = []
     for milestone in milestones:
         assessment = assessment_map.get(milestone.id)
         if assessment is None:
             continue
         lineage = (milestone_lineage or {}).get(milestone.id, {})
+        completion_date, fallback = resolve_milestone_completion_provenance(milestone, items, trajectories, as_of)
+        history = completion_date_history.get(milestone.id, ())
+        if fallback and completion_date is not None:
+            history = tuple(value for value in history if value != completion_date.isoformat())
+        if not fallback and completion_date is not None:
+            current_date = completion_date.isoformat()
+            if not history or history[-1] != current_date:
+                history = (*history, current_date)
+        owner_name = _owner_display_name(milestone.owner_alias, people)
+        status = _format_milestone_status_label(assessment.computed_health, critical_path=assessment.critical_path)
+        sentence_status = "status not known" if assessment.computed_health == MilestoneStatus.UNKNOWN else status
+        target_label = milestone.target_date.strftime("%b %d, %Y")
+        schedule_summary = describe_milestone_schedule_variance(milestone, items, trajectories, as_of)
+        if schedule_summary and schedule_summary.startswith("Completed "):
+            schedule_summary = None
         rows.append(
             DeckMilestoneRow(
                 name=milestone.name,
-                status=_format_milestone_status_label(assessment.computed_health, critical_path=assessment.critical_path),
-                target_date_label=milestone.target_date.strftime("%b %d"),
+                status=status,
+                target_date_label=target_label,
+                owner_alias=milestone.owner_alias,
+                owner_name=owner_name,
+                target_year=milestone.target_date.year,
+                observed_completion_date=None if fallback else completion_date,
+                sentence=f"{milestone.name}: {sentence_status}; target {target_label}; owner {owner_name}.",
+                completion_note=f"Complete by {completion_date.isoformat()}." if fallback and completion_date is not None else None,
                 detail=_format_deck_milestone_detail(
                     assessment,
-                    schedule_summary=describe_milestone_schedule_variance(milestone, items, trajectories, as_of),
+                    schedule_summary=schedule_summary,
                     target_history_summary=summarize_milestone_target_date_history(
                         target_date_history.get(milestone.id, ()),
                         prefix="target history",
                     ),
                     completion_history_summary=summarize_milestone_completion_date_history(
-                        completion_date_history.get(milestone.id, ()),
+                        history,
                         prefix="completion history",
                     ),
                 ),
@@ -527,6 +558,90 @@ def _build_deck_milestone_rows(
             )
         )
     return tuple(rows)
+
+
+def _load_confirm_milestone_context(
+    program_id: str, *, programs_root: Path, as_of: datetime, edition_name: str, archive_root: Path,
+    draft_state: dict[str, Any], effective_family_modes: tuple[tuple[str, str], ...] | None = None,
+) -> tuple[tuple[Milestone, ...], dict[str, dict[str, str | None]]]:
+    raw_pin = draft_state.get("program_fact_snapshot")
+    snapshot = None
+    if raw_pin is not None:
+        if not isinstance(raw_pin, dict) or not isinstance(raw_pin.get("snapshot_id"), str):
+            raise ConfigError("Draft milestone fact snapshot is invalid.")
+        if raw_pin.get("program_id") not in (None, program_id):
+            raise ConfigError("Draft milestone fact snapshot belongs to another program.")
+        store = ProgramFactStore(program_id, db_root=_resolve_fact_db_root(programs_root))
+        try:
+            snapshot = store.load_pinned_snapshot(raw_pin["snapshot_id"])
+        except ConfigError:
+            if raw_pin.get("ephemeral") is not True:
+                raise
+            generated = draft_state.get("generated_at")
+            generated_at = datetime.fromisoformat(generated) if isinstance(generated, str) else (generated if isinstance(generated, datetime) else as_of)
+            recorded = raw_pin.get("pinned_recorded_at")
+            recorded_at = datetime.fromisoformat(recorded) if isinstance(recorded, str) else (recorded if isinstance(recorded, datetime) else generated_at)
+            snapshot = store.snapshot(as_of=recorded_at, valid_at=generated_at)
+            if fact_snapshot_content_sha256(snapshot.facts) != raw_pin.get("content_sha256"):
+                raise ConfigError("Draft milestone fact snapshot cannot be reconstructed.")
+    captured_mode = dict(effective_family_modes or ()).get("workitem.state")
+    mode = captured_mode or resolve_family_sor_mode(program_id, "workitem.state", programs_root=programs_root)
+    if mode != "legacy":
+        milestones, _, _, lineage, _ = _load_milestones_via_reality(
+            program_id, programs_root=programs_root, as_of=as_of, edition_name=edition_name,
+            archive_root=archive_root, fact_snapshot=snapshot,
+        )
+        return milestones, lineage
+    if snapshot is not None:
+        return project_milestones(merge_current_state_shim(
+            snapshot, program_id=program_id, fact_types=("milestone.entry",), programs_root=programs_root,
+        )), {}
+    return project_milestones(build_legacy_program_fact_snapshot(
+        program_id, programs_root=programs_root, fact_types=("milestone.entry",),
+    )), {}
+
+
+def _build_confirm_milestone_rows(
+    captured: Any,
+    milestones: tuple[Milestone, ...],
+    *,
+    items: tuple[WorkItem, ...],
+    program_id: str,
+    programs_root: Path,
+    as_of: datetime,
+    milestone_lineage: dict[str, dict[str, str | None]] | None = None,
+) -> tuple[MilestoneSummaryRow, ...]:
+    if not isinstance(captured, list):
+        return ()
+    milestone_map = {milestone.id: milestone for milestone in milestones}
+    selected: list[Milestone] = []
+    assessments: list[MilestoneAssessment] = []
+    for entry in captured:
+        if not isinstance(entry, dict):
+            continue
+        identifier = entry.get("milestone_id")
+        target = entry.get("target_date")
+        if not isinstance(identifier, str) or not isinstance(target, str):
+            continue
+        milestone = milestone_map.get(identifier)
+        if milestone is None:
+            milestone = Milestone(identifier, program_id, str(entry.get("milestone_name") or identifier),
+                date.fromisoformat(target), "", MilestoneStatus.UNKNOWN, (), (), ())
+        selected.append(replace(
+            milestone, name=str(entry.get("milestone_name") or milestone.name),
+            target_date=date.fromisoformat(target),
+            status=MilestoneStatus.from_string(str(entry.get("declared_status") or milestone.status.value)),
+            linked_work_item_ids=tuple(entry.get("linked_work_item_ids") or ()),
+        ))
+        completion = entry.get("completion_date")
+        assessments.append(MilestoneAssessment(
+            milestone_id=identifier, computed_health=MilestoneStatus.from_string(str(entry.get("computed_health") or "unknown")),
+            blocked_criteria=tuple(entry.get("blocked_criteria") or ()), slip_probability=float(entry.get("slip_probability") or 0),
+            critical_path=bool(entry.get("critical_path")), confidence=Confidence.from_string(str(entry.get("confidence") or "none")),
+            reasoning=str(entry.get("reasoning") or ""), completion_date=date.fromisoformat(completion) if completion else None,
+        ))
+    return _build_report_milestone_rows(tuple(selected), tuple(assessments), items=items, program_id=program_id,
+        programs_root=programs_root, as_of=as_of, milestone_lineage=milestone_lineage)
 
 
 def _build_report_milestone_rows(
@@ -550,6 +665,12 @@ def _build_report_milestone_rows(
             evidence_truth_level=row.evidence_truth_level,
             evidence_disputed=row.evidence_disputed,
             evidence_stale=row.evidence_stale,
+            owner_alias=row.owner_alias,
+            owner_name=row.owner_name,
+            target_year=row.target_year,
+            observed_completion_date=row.observed_completion_date,
+            sentence=row.sentence,
+            completion_note=row.completion_note,
         )
         for row in _build_deck_milestone_rows(
             milestones,
@@ -580,7 +701,7 @@ def _format_deck_milestone_detail(
         f"{blocked_label}; {round(assessment.slip_probability * 100)}% slip probability; {assessment.confidence.value} confidence"
     ]
     if schedule_summary:
-        parts.append(schedule_summary.lower())
+        parts.append(schedule_summary if schedule_summary.startswith("Complete by") else schedule_summary.lower())
     if target_history_summary:
         parts.append(target_history_summary)
     if completion_history_summary:

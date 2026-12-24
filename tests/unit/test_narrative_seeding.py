@@ -3,6 +3,9 @@ from tests.support.synthetic_report_source import synthetic_report_root as repo_
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
+
+import yaml
 
 from src.commands.report import generate_report_draft
 from src.core.trusted_baseline_store import advance_trusted_baseline
@@ -11,6 +14,13 @@ from tests.unit.test_commands_report import _sample_items
 
 
 EDITION_NAME = "acme_weekly"
+
+
+def _opt_in(reports_root: Path, edition: str = EDITION_NAME) -> None:
+    path = reports_root.parent / "programs" / "acme" / "editions" / f"{edition}.yaml"
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["carry_forward_prose"] = True
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
 
 def test_explicit_narrative_seeding_uses_selected_local_source(tmp_path) -> None:
@@ -116,6 +126,7 @@ def test_unresolved_scaffold_scan_ignores_removed_sections(tmp_path) -> None:
 
 def test_generate_report_draft_seeds_narratives_from_trusted_prior_issue(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -161,6 +172,7 @@ def test_generate_report_draft_seeds_narratives_from_trusted_prior_issue(repo_ro
 
 def test_generate_report_draft_dry_run_previews_narrative_seed(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
     programs_root = tmp_path / "programs"
@@ -198,6 +210,7 @@ def test_generate_report_draft_dry_run_previews_narrative_seed(repo_root, tmp_pa
 
 def test_generate_report_draft_reseed_replaces_seedable_narratives(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -206,7 +219,7 @@ def test_generate_report_draft_reseed_replaces_seedable_narratives(repo_root, tm
     (prior_dir / "exec_summary.md").write_text("Updated seeded exec summary.", encoding="utf-8")
     target_dir = reports_root.parent / "programs" / "acme" / "narratives" / "issue_002"
     target_dir.mkdir(parents=True, exist_ok=True)
-    (target_dir / "exec_summary.md").write_text("<!-- SCAFFOLD -->\n\nOld scaffold body.", encoding="utf-8")
+    (target_dir / "exec_summary.md").write_text("<!-- SCAFFOLD -->\n\n[Your narrative here]", encoding="utf-8")
     advance_trusted_baseline(
         EDITION_NAME,
         1,
@@ -232,12 +245,13 @@ def test_generate_report_draft_reseed_replaces_seedable_narratives(repo_root, tm
     seeded_exec_summary = (target_dir / "exec_summary.md").read_text(encoding="utf-8")
 
     assert "Updated seeded exec summary." in seeded_exec_summary
-    assert "Old scaffold body." not in seeded_exec_summary
+    assert "[Your narrative here]" not in seeded_exec_summary
     assert artifacts.report.exec_summary_text == "Updated seeded exec summary."
 
 
 def test_generate_report_draft_no_seed_skips_trusted_baseline_seeding(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -275,6 +289,7 @@ def test_generate_report_draft_no_seed_skips_trusted_baseline_seeding(repo_root,
 
 def test_generate_report_draft_respects_no_seed_sentinel(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 
@@ -312,6 +327,7 @@ def test_generate_report_draft_respects_no_seed_sentinel(repo_root, tmp_path) ->
 
 def test_generate_report_draft_reconciles_existing_next_issue_from_published_sidecar(repo_root, tmp_path) -> None:
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    _opt_in(reports_root)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
 

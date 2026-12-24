@@ -57,7 +57,7 @@
 ## Milestones
 {% if milestone_rows %}
 {% for row in milestone_rows %}
-- {{ row.name }} — {{ row.status }} · target {{ row.target_date_label }} · {{ row.detail }}{% if row.source_document_key %} · source {{ row.source_document_key }}{% if row.approval_event_id %} · approval {{ row.approval_event_id }}{% endif %}{% endif %}
+- {{ (row.sentence or (row.name ~ ': ' ~ (row.status | replace('unknown', 'status not known')) ~ '; target ' ~ row.target_date_label ~ '; owner ' ~ row.owner_name ~ '.')) | e }}{% if row.observed_completion_date %} Observed completion: {{ row.observed_completion_date | e }}.{% elif row.completion_note | default(none) %} {{ row.completion_note | e }}{% endif %} Evidence: {{ row.detail | e | replace(' -&gt; ', ' -> ') }}{% if row.source_document_key %} · source {{ row.source_document_key | e }}{% if row.approval_event_id %} · approval {{ row.approval_event_id | e }}{% endif %}{% endif %}
 {% endfor %}
 {% else %}
 - No milestone assessments are available for this issue.

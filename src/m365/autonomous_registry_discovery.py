@@ -32,7 +32,7 @@ from src.core.m365_registry_store import (
     tracked_registry_thread_ids,
     upsert_m365_registry_artifacts,
 )
-from src.core.gather_run_manifest import WorkIQPlanReceipt
+from src.core.gather_run_manifest import WorkIQPlanReceipt, list_recent_committed_manifests
 from src.core.models_v2 import Workstream
 from src.m365.agency_bridge import AgencyBridge
 from src.m365.graph_calendar_client import CalendarEventRecord, GraphCalendarClient
@@ -40,6 +40,8 @@ from src.m365.graph_mail_client import GraphMailClient, MailRecord
 from src.m365.teams_reader import TeamsMessageRecord, TeamsReader
 from src.m365.workiq_retriever import WorkIQRunBudget, workiq_query_scope
 from src.m365.workiq_ask_support import coerce_workiq_json_payload
+
+WORKIQ_DISCOVERY_MIN_SECONDS = 90
 
 
 def run_m365_discovery_pass(
@@ -52,7 +54,23 @@ def run_m365_discovery_pass(
     programs_root: Path,
     result_limit: int,
     plan_receipt_sink: list[WorkIQPlanReceipt] | None = None,
+    previous_receipts: tuple[WorkIQPlanReceipt, ...] = (),
 ) -> tuple[tuple[M365RegistryArtifact, ...], tuple[str, ...]]:
+    supplied_history = bool(previous_receipts)
+    if not previous_receipts:
+        history_rows = []
+        for manifest in list_recent_committed_manifests(program_id, limit=20, programs_root=programs_root):
+            skipped: set[str] = set()
+            for outcome in manifest.channel_outcomes:
+                if outcome.channel != "workiq":
+                    continue
+                for receipt in outcome.plan_receipts:
+                    if receipt.status == "not_started":
+                        if receipt.query_name in skipped:
+                            continue
+                        skipped.add(receipt.query_name)
+                    history_rows.append(receipt)
+        previous_receipts = tuple(history_rows)
     registry = load_m365_registry(program_id, programs_root)
     feedback_events = read_m365_routing_feedback_events(program_id, programs_root)
     recent_confirmed_signals_by_workstream = build_m365_corpus_texts_by_workstream(
@@ -161,25 +179,58 @@ def run_m365_discovery_pass(
             ),
         ),
     ]
-    remaining_budget = result_limit
-    for index, (_source_hint, discovery_loader) in enumerate(discovery_requests):
-        source_start = (budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()
-        source_counts = [0, 0, 0]
-        source_known = True
-        source_entered = False
-        remaining_sources = len(discovery_requests) - index
-        per_source_limit = max(1, remaining_budget // remaining_sources)
-        per_query_limit = max(1, per_source_limit // max(1, len(discovery_queries)))
-        source_artifacts: list[M365RegistryArtifact] = []
-        for query in discovery_queries:
-            query_name = workiq_query_id(_source_hint, query)
-            if isinstance(budget, WorkIQRunBudget) and (
-                budget.step_exhausted() or budget.calls_made >= budget.max_calls
-            ):
+    sources = discovery_requests
+    attempts: dict[str, int] = {}
+    not_started: dict[str, int] = {}
+    source_not_started: dict[str, int] = {}
+    seen_queries: set[str] = set()
+    history = (sorted(previous_receipts, key=lambda row: row.finished_at or row.started_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+               if supplied_history else previous_receipts)
+    for index, row in enumerate(history):
+        seen_queries.add(row.query_name)
+        if row.status in {"finished", "failed"}:
+            attempts.setdefault(row.query_name, index)
+        elif row.status == "not_started":
+            not_started[row.query_name] = not_started.get(row.query_name, 0) + 1
+            if row.query_name in {f"discovery:{source}" for source, _ in sources}:
+                source_not_started[row.query_name] = source_not_started.get(row.query_name, 0) + 1
+    def skipped(name: str, source: str, query_index: int) -> int:
+        if name in seen_queries:
+            return not_started.get(name, 0)
+        return source_not_started.get(f"discovery:{source}", 0) if supplied_history and query_index == 0 else 0
+    pairs = [(query, source, loader, query_index, source_index)
+             for query_index, query in enumerate(discovery_queries)
+             for source_index, (source, loader) in enumerate(sources)]
+    pairs.sort(key=lambda item: (
+        workiq_query_id(item[1], item[0]) in attempts,
+        -skipped(workiq_query_id(item[1], item[0]), item[1], item[3]) if workiq_query_id(item[1], item[0]) not in attempts else -attempts[workiq_query_id(item[1], item[0])],
+        item[3], item[4],
+    ))
+    source_limits = {source: result_limit // len(sources) + int(index >= 1 and index <= result_limit % len(sources))
+                     for index, (source, _) in enumerate(sources)}
+    query_limits = {
+        source: {query: max(1, source_limits[source] // max(1, len(discovery_queries)))
+                 + int(index < source_limits[source] % max(1, len(discovery_queries)))
+                 for index, query in enumerate(discovery_queries)}
+        for source, _ in sources
+    }
+    own_limit = getattr(bridge_client, "max_call_timeout_seconds", AgencyBridge.WORKIQ_TIMEOUT)
+    minimum = min(WORKIQ_DISCOVERY_MIN_SECONDS, own_limit)
+    source_counts = {source: [0, 0, 0] for source, _ in sources}
+    source_known = {source: True for source, _ in sources}
+    source_entered = {source: False for source, _ in sources}
+    source_stopped: dict[str, str | None] = {source: None for source, _ in sources}
+    source_start = {source: (budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()
+                    for source, _ in sources}
+    for query, source, loader, _, _ in pairs:
+            query_name = workiq_query_id(source, query)
+            if isinstance(budget, WorkIQRunBudget) and not budget.discovery_admitted(minimum):
+                reason: str | None = budget.stop_reason() or "time_limit"
+                source_stopped[source] = reason
                 if plan_receipt_sink is not None:
-                    plan_receipt_sink.append(_discovery_receipt(query_name, "not_started", 0.0, None, None, None))
+                    plan_receipt_sink.append(_discovery_receipt(query_name, "not_started", 0.0, None, None, None, reason))
                 continue
-            source_entered = True
+            source_entered[source] = True
             with workiq_query_scope(bridge_client, query_name):
                 begin = getattr(bridge_client, "begin_workiq_transport_scope", None)
                 if callable(begin):
@@ -187,12 +238,12 @@ def run_m365_discovery_pass(
                 counts: dict[str, int] = {}
                 query_start = (budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()
                 try:
-                    query_artifacts, query_error = discovery_loader(query, per_query_limit, counts)
+                    query_artifacts, query_error = loader(query, query_limits[source][query], counts)
                 except Exception:
                     if plan_receipt_sink is not None:
                         plan_receipt_sink.append(_discovery_receipt(query_name, "failed", 0.0, None, None, None, "exception"))
                     discovery_errors.append(f"{query_name}: WorkIQ provider returned an error for this query.")
-                    source_known = False
+                    source_known[source] = False
                     continue
             if isinstance(budget, WorkIQRunBudget):
                 arrival = getattr(bridge_client, "last_workiq_received_at", None)
@@ -202,37 +253,40 @@ def run_m365_discovery_pass(
                     query_artifacts = ()
                     query_error = query_error or "WorkIQ query deadline exhausted."
             if counts:
-                source_counts[0] += counts.get("received", 0)
-                source_counts[1] += len(query_artifacts)
-                source_counts[2] += counts.get("received", 0) - len(query_artifacts)
+                source_counts[source][0] += counts.get("received", 0)
+                source_counts[source][1] += len(query_artifacts)
+                source_counts[source][2] += counts.get("received", 0) - len(query_artifacts)
             else:
-                source_known = False
+                source_known[source] = False
             if plan_receipt_sink is not None:
                 elapsed = ((budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()) - query_start
                 status = "failed" if query_error else "finished"
+                reason = "time_limit" if query_error and any(word in query_error.casefold() for word in ("timed out", "timeout", "deadline", "budget exhausted")) else "provider_error" if query_error else None
                 plan_receipt_sink.append(_discovery_receipt(query_name, status, elapsed,
                     counts.get("received"), len(query_artifacts) if counts else None,
                     counts.get("received", 0) - len(query_artifacts) if counts else None,
-                    "provider_error" if query_error else None))
-            source_artifacts.extend(query_artifacts)
+                    reason, (("unknown", counts["received"] - len(query_artifacts)),) if counts and counts["received"] > len(query_artifacts) else ()))
+            discovered_artifacts.extend(query_artifacts)
             if isinstance(budget, WorkIQRunBudget) and query_name in budget.incomplete_queries:
                 query_error = query_error or budget.incomplete_queries[query_name]
             if query_error:
                 if isinstance(budget, WorkIQRunBudget) and budget.incomplete_queries.get(query_name) not in {"cut_off", "not_started"}:
                     budget.mark_incomplete(query_name, "provider_error")
                 discovery_errors.append(f"{query_name}: {safe_workiq_provider_error(query_error, sensitive=query)}")
-        remaining_budget = max(0, remaining_budget - per_source_limit)
-        discovered_artifacts.extend(source_artifacts)
+    for source, _ in sources:
         if plan_receipt_sink is not None:
-            elapsed = ((budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()) - source_start
-            status = "not_started" if not source_entered else "finished"
-            if any(receipt.query_name.startswith(f"discovery:{_source_hint}:") and receipt.status == "failed" for receipt in plan_receipt_sink):
+            elapsed = ((budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()) - source_start[source]
+            status = "not_started" if not source_entered[source] else "finished"
+            if any(receipt.query_name.startswith(f"discovery:{source}:") and receipt.status == "failed" for receipt in plan_receipt_sink):
                 status = "failed"
-            plan_receipt_sink.append(_discovery_receipt(f"discovery:{_source_hint}", status, elapsed,
-                source_counts[0] if source_known and source_entered else None,
-                source_counts[1] if source_known and source_entered else None,
-                source_counts[2] if source_known and source_entered else None,
-                "provider_error" if status == "failed" else None))
+            if source_stopped[source] and source_entered[source] and status == "finished":
+                status = "failed"
+            reason = source_stopped[source] or ("provider_error" if status == "failed" else None)
+            plan_receipt_sink.append(_discovery_receipt(f"discovery:{source}", status, elapsed,
+                source_counts[source][0] if source_known[source] and source_entered[source] else None,
+                source_counts[source][1] if source_known[source] and source_entered[source] else None,
+                source_counts[source][2] if source_known[source] and source_entered[source] else None,
+                reason, (("unknown", source_counts[source][2]),) if source_counts[source][2] > 0 else ()))
 
     if not discovered_artifacts:
         return (), tuple(discovery_errors)
@@ -250,11 +304,12 @@ def run_m365_discovery_pass(
 
 def _discovery_receipt(name: str, status: str, elapsed: float, received: int | None,
                        kept: int | None, discarded: int | None,
-                       reason: str | None = None) -> WorkIQPlanReceipt:
+                       reason: str | None = None,
+                       discard_reasons: tuple[tuple[str, int], ...] = ()) -> WorkIQPlanReceipt:
     return WorkIQPlanReceipt(plan_index=0, query_name=name, transport="workiq", status=status,
         elapsed_seconds=elapsed, started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
         reason_category=reason or ("not_started" if status == "not_started" else None),
-        received=received, kept=kept, discarded=discarded)
+        received=received, kept=kept, discarded=discarded, discard_reasons=discard_reasons)
 
 
 def discover_thread_registry_artifacts(

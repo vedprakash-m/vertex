@@ -1201,7 +1201,7 @@ def test_build_render_payload_ranks_what_changed_rows_by_spec_priority() -> None
     ]
 
 
-def test_workstream_items_render_table_in_html_and_bullets_in_teams() -> None:
+def test_workstream_items_render_details_links_in_html_and_bullets_in_teams() -> None:
     original = _render_context()
     items = tuple(
         _work_item(
@@ -1228,19 +1228,36 @@ def test_workstream_items_render_table_in_html_and_bullets_in_teams() -> None:
     )
     teams = TeamsRenderer("acme_weekly").render(context)
 
-    assert "Item" in html
-    assert "Owner" in html
-    assert "Status" in html
-    assert "ADO" in html
+    assert "Details:" in html and "+1 more" in html
+    assert "<th" not in html and "Owner" not in html and "Status" not in html
     for index in range(1, 6):
-        assert f"Deployment item {index}" in html
+        assert f"Deployment item {index}" not in html
         assert f"- **Deployment item {index}**" in teams
         assert f'href="{item_urls[901000 + index]}"' in html
+        assert f"ADO#{901000 + index}" in html
         assert f"[ADO#{901000 + index}]({item_urls[901000 + index]})" in teams
     assert "Deployment item 6" not in html
     assert "Deployment item 6" not in teams
     assert "Owner:" in teams
     assert "Status:" in teams
+
+
+def test_workstream_details_plain_ids_empty_and_missing_prose() -> None:
+    from bs4 import BeautifulSoup
+
+    original = _render_context()
+    workstream = replace(original.workstreams[0], blurb="", narrative_empty=True, risk=RiskLevel.HIGH)
+    context = replace(original, workstreams=(workstream,), item_urls={101: "https://example.test/101"})
+    html = HTMLRenderer("acme_weekly").render(context)
+    assert "Details:" not in html and 'href="https://example.test/101"' in html
+    assert "ADO#102" in html and "Narrative gap: no current text." in html
+    assert "Narrative missing for this section" not in html
+    assert "Next step:" not in html
+    empty = replace(workstream, items=())
+    empty_html = HTMLRenderer("acme_weekly").render_fragment("partials/workstream.j2",
+        **{**build_render_payload(context), "ws": empty})
+    assert "Details:" not in empty_html
+    assert BeautifulSoup(html, "html.parser").find("a", string="ADO#102") is None
 
 
 def test_exec_summary_empty_corpus_renders_fallback() -> None:

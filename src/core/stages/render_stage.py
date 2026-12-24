@@ -1,4 +1,5 @@
 from __future__ import annotations
+from src.core.continuation_contract import load_inherited_section_ids
 
 import logging
 import re
@@ -19,7 +20,7 @@ from src.core.issue_projection import IssueProjection, build_issue_projection
 from src.core.archive_store import read_vitality_history
 from src.core.attribution_engine import build_inline_citations
 from src.core.deck_renderer import DeckRenderer
-from src.core.forecast_engine import ForecastAssessment, build_forecast_assessment
+from src.core.forecast_engine import ForecastAssessment, build_forecast_assessment, forecast_workstreams
 from src.core.freshness_engine import build_freshness_report
 from src.core.rev.health import build_program_effective_completeness
 from src.core.effective_completeness import ado_population_known
@@ -359,7 +360,7 @@ class RenderStage:
             enabled=ctx.bundle.config.forecast_enabled,
             edition_name=ctx.edition_name,
             as_of=ctx.data_as_of,
-            workstreams=workstream_data,
+            workstreams=forecast_workstreams(ctx.bundle, workstream_data, ctx.scorecard_packets, ctx.items),
             deltas=ctx.deltas,
             archive_root=ctx.archive_root,
         )
@@ -667,6 +668,10 @@ class RenderStage:
             continuity=continuity_render,
             show_footer=not support.is_continuity_layout(ctx.bundle),
             hidden_render_sections=frozenset(ctx.overrides_document.removed_sections),
+            inherited_section_ids=frozenset(load_inherited_section_ids(
+                ctx.edition_name, ctx.trusted_baseline_issue_number, reports_root=ctx.reports_root,
+                archive_root=ctx.archive_root, programs_root=ctx.programs_root if ctx.resolved_v2 is not None else None,
+            )) if ctx.trusted_baseline_issue_number is not None else frozenset(),
         )
 
         projector_html = None

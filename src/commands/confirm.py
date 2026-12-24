@@ -63,6 +63,7 @@ from src.commands.confirm_stages.weekly_summary_card import validate_weekly_summ
 from src.commands.doctor_checks.semantic_index_checks import semantic_index_enabled as _semantic_index_enabled
 from src.commands.report_email import _build_email_preheader, _build_email_subject
 from src.commands.report_narratives import _active_workstream_blurbs, _workstream_narrative_warnings
+from src.commands.report_prose_support import confirm_empty_workstreams, confirm_narrative_history, confirm_narrative_templates, confirm_workstream_citations, dashboard_chapter_notes, emit_confirm_prose_checks, forecast_workstreams
 from src.core.analytics_store import load_contradiction_state
 from src.core.archive_store import archive_integrity_waived, find_archive_index_inconsistencies, find_latest_confirmed_entry, read_archive_index, read_vitality_history
 from src.core.archive_store import ConfirmedIssueArchivePaths
@@ -77,7 +78,7 @@ from src.core.ban_list_validator import find_ban_list_violations
 from src.core.claim_tracker import ClaimExtractionResult
 from src.core.alerts import append_or_suppress_alert, surface_alert_banner as _surface_alert_banner
 from src.core.config_loader import EDITIONS_ROOT as _CONFIRM_EDITIONS_ROOT, PROGRAMS_ROOT as _CONFIRM_PROGRAMS_ROOT, REPORTS_ROOT, load_bundle
-from src.core.continuation_contract import build_bridge_section_roster_ids, build_continuation_contract
+from src.core.continuation_contract import build_bridge_section_roster_ids, build_continuation_contract, fill_empty_workstream_gaps
 from src.core.delta_engine import build_deltas
 from src.core.edition_resolver import get_program_output_dir, resolve_edition, resolve_edition_paths as _resolve_edition_paths
 from src.core.effective_completeness import ado_population_known, parse_effective_completeness, source_completeness_notice
@@ -299,6 +300,7 @@ def confirm_issue(
     force_gate: tuple[str, ...] = (),
     candidate: bool = False,
     readiness: bool = False,
+    emit_operator_checks: bool = True,
 ) -> ConfirmResult:
     arguments = dict(locals())
     if not dry_run:
@@ -364,6 +366,7 @@ def _confirm_issue_impl(
     force_gate: tuple[str, ...] = (),
     candidate: bool = False,
     readiness: bool = False,
+    emit_operator_checks: bool = True,
 ) -> ConfirmResult:
     preflight = _preflight or _load_confirm_preflight(
         edition_name, issue_number, reports_root=reports_root, archive_root=archive_root,
@@ -372,6 +375,8 @@ def _confirm_issue_impl(
     programs_root, resolved_reports_root, resolved_archive_root, bundle, draft_state, draft_manifest, overrides_document = preflight
     editions_root = programs_root.parent / "editions"
     artifact_root_kwargs = {"programs_root": programs_root} if getattr(bundle, "program_id", None) is not None else {}
+    if dry_run and emit_operator_checks:
+        emit_confirm_prose_checks(edition_name, issue_number, bundle, resolved_reports_root, resolved_archive_root, programs_root, artifact_root_kwargs, load_trusted_baseline_issue)
     review_bytes: list[bytes] = []
     artifacts = _build_confirm_artifacts(
         edition_name=edition_name,
@@ -725,7 +730,8 @@ def _confirm_issue_impl(
     followthrough = ConfirmFollowthrough(
         report=artifacts[6],
         draft_state={key: draft_state[key] for key in ("exec_summary_text", "workstream_blurbs", "kusto_sections", "gather_run_id") if key in draft_state},
-        next_narratives=_next_issue_narrative_templates_impl(artifacts[6], bundle, is_continuity_layout_fn=_is_continuity_layout),
+        next_narratives=_next_issue_narrative_templates_impl(artifacts[6], bundle, is_continuity_layout_fn=_is_continuity_layout,
+            carry_forward_prose=bundle.config.edition.carry_forward_prose),
         approved_signals=approved_signals,
         override_values=tuple(
             (dimension.name, dimension.risk.value)
@@ -1091,31 +1097,10 @@ def _build_confirm_artifacts(
     archive_index = read_archive_index(edition_name, archive_root=archive_root)
     continuity_chapters = _visible_continuity_chapters(bundle, resolved_edition_type)
     auto_suggestions = _build_auto_suggested_top_items(scorecard_deltas, scorecard_packets)
-    narrative_templates = {
-        "exec_summary.md": (
-            _build_continuity_exec_summary_template(
-                issue_number=issue_number,
-                program_objective=(bundle.program_context.objective if bundle.program_context is not None else None),
-                auto_suggestions=auto_suggestions,
-                scorecard_deltas=scorecard_deltas,
-                dimension_risks=dimension_risks,
-            )
-            if _is_continuity_layout(bundle)
-            else _build_exec_summary_template(issue_number, layout_mode=bundle.config.layout_mode)
-        ),
-        **(
-            _build_chapter_templates(issue_number, continuity_chapters)
-            if _is_continuity_layout(bundle)
-            else _build_workstream_templates(
-                issue_number=issue_number,
-                bundle=bundle,
-                items=items,
-                scorecards=scorecards,
-                scorecard_packets=scorecard_packets,
-                overrides_document=overrides_document,
-            )
-        ),
-    }
+    narrative_templates = confirm_narrative_templates(issue_number, bundle, continuity_chapters, items, scorecards,
+        scorecard_packets, overrides_document, auto_suggestions, scorecard_deltas, dimension_risks,
+        _is_continuity_layout(bundle), _build_exec_summary_template, _build_continuity_exec_summary_template,
+        _build_chapter_templates, _build_workstream_templates)
     loaded_narratives = load_narratives(
         edition_name, issue_number, reports_root=reports_root, **artifact_root_kwargs,
     )
@@ -1148,9 +1133,14 @@ def _build_confirm_artifacts(
             current_section_ids=raw_visible_section_ids,
             loaded_narratives=loaded_narratives,
             removed_section_ids=set(overrides_document.removed_sections),
+            programs_root=programs_root if getattr(bundle, "program_id", None) is not None else None,
+            carry_forward_prose=getattr(getattr(bundle.config, "edition", None), "carry_forward_prose", False),
         )
         section_roster_current_ids = tuple(sorted(("exec_summary", *diagnostic_section_ids)))
         workstream_blurbs = _active_workstream_blurbs(loaded_narratives, visible_section_ids)
+        fill_empty_workstream_gaps(workstream_blurbs, visible_section_ids,
+            carry_forward_prose=getattr(getattr(bundle.config, "edition", None), "carry_forward_prose", False))
+        workstream_blurbs.update(dashboard_chapter_notes(bundle, resolved_edition_type, loaded_narratives))
     for filename, template in narrative_templates.items():
         if filename == "exec_summary.md":
             continue
@@ -1163,19 +1153,8 @@ def _build_confirm_artifacts(
         edition=edition_name,
         programs_root=programs_root,
     )
-    workstream_narrative_history = (
-        {}
-        if _is_continuity_layout(bundle)
-        else build_workstream_narrative_history(
-            edition=edition_name,
-            issue_number=issue_number,
-            workstream_names=tuple(workstream.name for workstream in bundle.program_context.workstreams) if bundle.program_context is not None else (),
-            current_workstream_blurbs=workstream_blurbs,
-            archive_root=archive_root,
-            reports_root=reports_root,
-            **artifact_root_kwargs,
-        )
-    )
+    workstream_narrative_history = confirm_narrative_history(bundle, edition_name, issue_number, workstream_blurbs,
+        archive_root, reports_root, artifact_root_kwargs, _is_continuity_layout(bundle), build_workstream_narrative_history)
     freshness_report = build_freshness_report(
         current_items=items,
         issue_number=issue_number,
@@ -1227,7 +1206,9 @@ def _build_confirm_artifacts(
         review_status=review_status,
         evidence_by_item=evidence_by_item,
         item_urls=item_urls,
+        programs_root=programs_root,
     )
+    workstream_data = confirm_empty_workstreams(workstream_data, workstream_blurbs, bundle, dimension_risks, issue_number)
     pinned_items = {item.id: item for item in items}
     workstream_data = augment_workstream_ado_citations(workstream_data, workstream_blurbs, organization=bundle.config.ado.organization, project=bundle.config.ado.project, pinned_items=pinned_items)
     continuity_render = _build_continuity_render_data(
@@ -1246,7 +1227,7 @@ def _build_confirm_artifacts(
         enabled=bundle.config.forecast_enabled,
         edition_name=edition_name,
         as_of=data_as_of,
-        workstreams=workstream_data,
+        workstreams=forecast_workstreams(bundle, workstream_data, scorecard_packets, items),
         deltas=deltas,
         archive_root=archive_root,
     )
@@ -1303,6 +1284,21 @@ def _build_confirm_artifacts(
                 workstreams=resolved_v2.workstreams,
                 include_individual_praise=vitality_settings.newsletter_individual_praise,
             )
+    from src.commands.report_deck import _build_confirm_milestone_rows, _load_confirm_milestone_context
+
+    milestone_rows: tuple[Any, ...] = ()
+    if program_id is not None and resolved_edition_type in {EditionType.DETAILED, EditionType.FOCUSED}:
+        current_milestones, milestone_lineage = _load_confirm_milestone_context(
+            program_id, programs_root=programs_root, as_of=data_as_of, edition_name=edition_name,
+            archive_root=archive_root, draft_state=draft_state,
+            effective_family_modes=(draft_manifest.run_evidence_snapshot.effective_family_modes
+                                    if draft_manifest.run_evidence_snapshot is not None else None),
+        )
+        milestone_rows = _build_confirm_milestone_rows(
+            draft_manifest.milestone_assessments, current_milestones,
+            items=items, program_id=program_id, programs_root=programs_root, as_of=data_as_of,
+            milestone_lineage=milestone_lineage,
+        )
     render_context = RenderContext(
         title=title,
         subtitle=("" if _is_continuity_layout(bundle) else f"Issue {issue_number:03d} confirmed"),
@@ -1322,6 +1318,7 @@ def _build_confirm_artifacts(
         ),
         layout_mode=bundle.config.layout_mode,
         health=health,
+        milestone_rows=milestone_rows,
         top_items=top_items,
         auto_suggestions=auto_suggestions,
         forwarding_context=forwarding_context,
@@ -1388,7 +1385,7 @@ def _build_confirm_artifacts(
         verbosity=bundle.editorial_rules.verbosity,
         edition_type=resolved_edition_type,
     )
-    workstream_citations = {workstream.section_id: workstream.citations for workstream in workstream_data}
+    workstream_citations = confirm_workstream_citations(workstream_data, workstream_blurbs, bundle, scorecard_packets)
     hygiene_warnings = evaluate_hygiene(
         workstream_blurbs=workstream_blurbs,
         workstream_citations=workstream_citations,

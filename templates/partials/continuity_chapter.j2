@@ -28,8 +28,10 @@
           <td style="padding:10px 8px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.6; color:#374151; vertical-align:top;">
             <p style="margin:0 0 6px 0; color:#111827;">{{ row.issue_text }}</p>
             {% if row.approach_text %}<p style="margin:0 0 6px 0; color:#4B5563;">{{ row.approach_text }}</p>{% endif %}
+            {% if row.next_step %}<p style="margin:0 0 6px 0;{% if row.next_step | reader_action_wrap %} overflow-wrap:anywhere; word-break:break-word;{% endif %}">Next step: {{ row.next_step | reader_action_html }}</p>{% endif %}
+            {% if row.note %}<p style="margin:0 0 6px 0;{% if row.note | reader_action_wrap %} overflow-wrap:anywhere; word-break:break-word;{% endif %}">Note: {{ row.note | reader_action_html }}</p>{% endif %}
             {% if row.state_label or row.eta_label %}<p style="margin:0 0 6px 0; color:#6B7280;">{% if row.state_label %}{{ row.state_label }}{% endif %}{% if row.state_label and row.eta_label %} · {% endif %}{% if row.eta_label %}ETA {{ row.eta_label }}{% endif %}</p>{% endif %}
-            {% if row.ado_url and row.ado_work_item_id %}<p style="margin:0;"><a href="{{ row.ado_url }}" style="color:#2563EB; text-decoration:underline;">&rarr; ADO #{{ row.ado_work_item_id }}</a></p>{% endif %}
+            {% if row.ado_url and row.ado_work_item_id %}<p style="margin:0;">{{ row.ado_url | reader_link_html(('&rarr; ADO #' ~ row.ado_work_item_id) | safe) }}</p>{% endif %}
           </td>
           <td style="padding:10px 0 10px 8px; border-bottom:1px solid #E5E7EB; text-align:right; vertical-align:top;">
             <span role="img" aria-label="{{ row.risk | risk_label }} risk" style="display:inline-block; padding:4px 8px; border-radius:999px; background-color:{{ row.risk | risk_bg }}; color:{{ row.risk | risk_fg }}; font-size:12px; line-height:1.2; font-weight:700;">{{ row.risk | risk_label }}</span>

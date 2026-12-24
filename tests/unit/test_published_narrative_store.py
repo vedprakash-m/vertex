@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from src.commands.published_baseline import run_published_baseline_import
 from src.core.eml_writer import build_eml_bytes
@@ -12,6 +13,15 @@ from src.core.published_narrative_store import load_published_narratives, prepar
 
 EDITION_NAME = "acme_weekly"
 SECTION_ID = "acme-adventure-syn-a-100-ramp-readiness-deployment-velocity"
+
+
+def _opt_in_import(monkeypatch) -> None:
+    from src.commands import published_baseline
+    sync = published_baseline.sync_published_baseline_to_target
+    monkeypatch.setattr(published_baseline, "resolve_edition",
+                        lambda *args, **kwargs: SimpleNamespace(edition=SimpleNamespace(carry_forward_prose=True)))
+    monkeypatch.setattr(published_baseline, "sync_published_baseline_to_target",
+                        lambda *args, **kwargs: sync(*args, **{k: v for k, v in kwargs.items() if k != "programs_root"}))
 
 
 def test_prepare_published_narratives_extracts_exec_summary_and_sections(tmp_path: Path) -> None:
@@ -265,7 +275,8 @@ def test_seed_narratives_from_prior_prefers_published_bundle_with_archive_fallba
     assert "Generated section." in narratives[f"ws_{SECTION_ID}.md"]
 
 
-def test_run_published_baseline_import_only_applies_to_unchanged_target_files(tmp_path: Path) -> None:
+def test_run_published_baseline_import_only_applies_to_unchanged_target_files(tmp_path: Path, monkeypatch) -> None:
+    _opt_in_import(monkeypatch)
     repo_root = tmp_path
     reports_root = repo_root / "reports"
     archive_root = repo_root / "archive"
@@ -360,7 +371,8 @@ def test_run_published_baseline_import_only_applies_to_unchanged_target_files(tm
     assert (target_dir / f"ws_{SECTION_ID}.md").read_text(encoding="utf-8") == "Author edited section.\n"
 
 
-def test_run_published_baseline_import_updates_archive_metadata_and_applies_archive_fallback(tmp_path: Path) -> None:
+def test_run_published_baseline_import_updates_archive_metadata_and_applies_archive_fallback(tmp_path: Path, monkeypatch) -> None:
+    _opt_in_import(monkeypatch)
     reports_root = tmp_path / "reports"
     archive_root = tmp_path / "archive"
     edition_root = archive_root / EDITION_NAME

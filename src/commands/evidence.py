@@ -263,6 +263,7 @@ def _load_lineage_context(
         review_status=review_status,
         evidence_by_item=evidence_by_item,
         item_urls=item_urls,
+        programs_root=programs_root,
     )
     forecast = build_forecast_assessment(
         enabled=bundle.config.forecast_enabled,

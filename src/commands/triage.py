@@ -746,6 +746,7 @@ def generate_triage_report(
             review_status=review_status,
             evidence_by_item=evidence_by_item,
             item_urls=item_urls,
+            programs_root=programs_root,
         )
         stale_narratives = detect_stale_narratives(
             program_id=program_id,

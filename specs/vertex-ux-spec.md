@@ -7,9 +7,13 @@
 
 ## Changelog
 
+- Last updated: 2026-12-24 - Show reasons, counts and limit advice on gather's WorkIQ receipt lines (§12.6.4).
 - Last updated: 2026-12-24 - Document the gather warning and exit status when the vitality side step is unavailable (§12.12).
 - Last updated: 2026-12-24 - Note source-time warnings and declared-window change figures for declared Kusto evidence (§3.13).
 - Last updated: 2026-12-24 - Describe WorkIQ step receipts and no-usable-record output from gather (§12.6.4).
+- Last updated: 2026-12-24 - Replace the reader item table with a Details line of ADO links and add the missing-narrative line (§3.8).
+- Last updated: 2026-12-24 - Add health title contrast, five-tile scorecard rows, High-dimension next steps and separate notes, and one-sentence milestone rows (§3.3, §3.6, §3.8, §12.10).
+- Last updated: 2026-12-24 - Show a visible gap for empty narrative sections (§3.8).
 - Last updated: 2026-12-23 - Document read-only risk merge/advisory commands, meeting-close parity diagnostics, W4 health explanation and partial surface comparison, W5 offline reconciliation and opt-in Kusto evidence declarations.
 - Last updated: 2026-12-23 - Add advisory exchange notices and explicit refresh completion on CLI surfaces.
 - Last updated: 2026-12-22 - Specify the Article newsletter send card, title-banner identity, email-safe canvas checks and card layout; keep evidence labels as gated data without printing them.
@@ -324,7 +328,7 @@ The banner answers "Is this program healthy?" in ≤10 seconds.
 | NEEDS INPUT | else | `#BFBFBF` | `#000000` |
 
 **Banner structure:**
-- **State label:** 12px/700, uppercase with 0.05em letter-spacing
+- **State label:** 12px/700, uppercase with 0.05em letter-spacing, in the state's Banner FG color
 - **BLUF text:** 14px/400, `color: #111827` — one-line health summary from author override
 - **Forecast:** 13px, `color: #111827` — optional ETA forecast summary
 - **Leadership ask:** 14px/700, `color: #374151`
@@ -413,10 +417,13 @@ omit up/down/New High without two known assessments. Existing stale
 diagnostics and consecutive-High observation counts remain; vector counts
 say `High N issues`, not `Nw`.
 
-The current renderer uses one tile-table structure. It changes tile width for
+The current renderer uses one tile-table per row. It changes tile width for
 the `mobile_safe_scorecards == "row"` compatibility mode only when a
 scorecard has at most two dimensions; it does not select by label length or
-replace tiles with a separate row table.
+replace tiles with a separate layout. A row holds at most five tiles; further
+dimensions wrap to new per-row tables. Multi-row scorecards keep equal column
+widths in every row and pad the last row with empty, uncolored cells. Tile
+backgrounds fill the outer cells, and ratings align at the bottom; long labels wrap.
 
 **Row-width compatibility mode** (`mobile_safe_scorecards == "row"` and
 at most 2 dimensions):
@@ -585,35 +592,52 @@ Applies to: `vertex reality status`, triage CLI output, and any surface that ren
 then the workstream title at 16px/600 `#111827` plus risk chip. No scope-count
 summary is currently rendered in the header.
 
-**Narrative missing warning:** Current behavior renders this warning only for
-an empty narrative on a Medium-risk section.
+**Narrative missing warning:** The warning box renders for an empty narrative on
+a Medium-risk section.
 ```
 padding: 8px 10px; background-color: #FFFBEB;
 border: 1px solid #F59E0B; font-size: 13px; color: #92400E
 ```
 
+**Section with items but no prose:** An edition without `carry_forward_prose`
+renders `Narrative gap: no current text.` for an empty current narrative. A
+Low or Done section shows `<n> items at <risk> - see ADO for current status.`
+instead. An edition that opts in shows no gap text. A Medium-risk section keeps
+only its warning box. When no gap is rendered, other sections with items and no text show a plain line:
+`Narrative missing for this section. Item details are available below.` The
+item links follow in each case, on the citation line when it already lists
+section items; otherwise a `Details:` line follows.
+
 **Dependency cascade warning:** Same warning box style with cascade label.
 
-**Blurb:** 14px/400, `color: #374151`. Max 90 words, ≤4 sentences. First sentence must lead with delta.
+**Blurb:** 14px/400, `color: #374151`. Max 90 words, ≤4 sentences. First sentence must lead with delta. Authored `<u>` tags are stripped to plain text without changing HTML classification; other raw HTML remains escaped except existing safe authored blocks.
+
+**Next step and note:** A High dimension's detail section shows `Next step:`
+with the action text, owner and due date of the earliest-due open or
+in-progress action tied to that dimension. A missing owner or due date, or no
+identifiable action, reads `Unknown`. A dimension note renders separately as
+`Note:` and is not treated as the next step. In a chapter, each step is one
+line named for its dimension: `<dimension>: <step> (owner: <name>; due: <Mon DD, YYYY>)`.
+Leading internal action tags and `Sources: <key>:` prefixes are not shown;
+raw URLs render as the short `source` link. Long unbroken action and note text
+wraps within the 680px frame. Reader links accept only HTTP(S); unsafe URLs
+remain plain text.
 
 **Edit locator:** Not rendered by the current workstream partial. A future
 locator must retain the dry-run-only and direct-edit-path constraints rather
 than appear in reader-facing confirmed output.
 
-**Item table:**
+**Item details:** The reader section shows no item table. It shows one line
+(13px, `#374151`) with up to five ADO links (`#2563EB`, underline), separated
+by `·`, then `+N more` for the rest. If the citation line already lists section
+items, it carries these links and the count; there is no separate `Details:`
+line. Existing cited links are kept once, and only unshown items count as more.
+An item without a URL appears as plain `ADO#<id>`. The reviewer page keeps each
+item's title, owner and status.
 
-| Column | Width | Style |
-|--------|-------|-------|
-| Item | — | 13px, `#111827` |
-| Owner | — | 13px, `#4B5563` |
-| Status | — | 13px, `#4B5563` |
-| ADO | — | `#2563EB`, underline |
-
-Header: `11px/600 uppercase, #6B7280, bg: #F9FAFB, border-bottom: 1px solid #E5E7EB`. Max 5 items shown.
-
-**ETA forecasts:** The current item table does not append forecast annotations.
-Forecast presentation is limited to other data-bearing surfaces until the
-item-row contract is extended.
+**ETA forecasts:** The current Details line does not append forecast annotations.
+Forecast presentation is limited to other data-bearing surfaces until that
+line's contract is extended.
 
 **Sort:** The partial preserves the supplied `ws.items` order and caps the
 render to the first five; any risk/date/name ordering must be established by
@@ -1506,7 +1530,7 @@ Malformed record shapes, terminal controls and disallowed mail URLs rejected by 
 
 Catchup retains distinct WorkIQ quarantine and unusable-response diagnostics as pending signals without suppressing valid same-day observations (RELO-W3.3m). New event, banner and cached-result summaries identify WorkIQ and use static reason/count wording instead of fabricated ADO changes or raw query text. The existing three-summary limit remains; older cached summaries and previously dropped diagnostics are not repaired.
 
-When the existing query-plan budget prevents a plan from starting, gather reports optional WorkIQ degradation and watch/catchup retain a distinct pending notice that a plan was not attempted (RELO-W3.3n). Valid partial results remain available, and notices do not expose plan names or source contents. Gather reports receipts for budgeted follow-on WorkIQ steps as finished, failed or not started, including evidence extraction when requested; unknown search counts are not shown as zero. A prose-only reply is reported as no usable record. Prefetch does not currently apply this particular budget.
+When the existing query-plan budget prevents a plan from starting, gather reports optional WorkIQ degradation and watch/catchup retain a distinct pending notice that a plan was not attempted (RELO-W3.3n). Valid partial results remain available, and notices do not expose plan names or source contents. Gather reports receipts for budgeted follow-on WorkIQ steps as finished, failed or not started, including evidence extraction when requested; unknown search counts are not shown as zero. Each receipt line shows its status and search, then any reason, received, kept and discarded counts with discard reasons, and missing transcripts; a step stopped by a limit says call limit or time limit and to retry in the next gather. A prose-only reply is reported as no usable record. Prefetch does not currently apply this particular budget.
 
 Malformed WorkIQ snapshot payload shapes produce a generic warning and use the existing live fallback rather than appearing as an empty result or crashing (RELO-W3.3o). Valid empty snapshots remain usable; this does not establish source completeness or repair stored snapshots.
 
@@ -1703,6 +1727,8 @@ Ledger: <total> events (<source_count> source_authoritative, <ai_count> ai_extra
 This is the minimum-viable trust surface for the "judgment, not discovery" thesis — full drill-down (source excerpt + counter-source context for `disputed` facts) remains a Vision-bar item (`GAP-36`/`GAP-37`, tracked in `.archive/specs/bklg.md`'s non-goals).
 
 **Degraded-to-legacy banner (milestone render path, added 2026-07-07):** if the milestone section's `ProgramReality` read path fails while the family's source-of-record mode is non-legacy, it does **not** silently fall back — the operator must explicitly set `VERTEX_REPORT_ALLOW_LEGACY_MILESTONE_ROLLBACK=1`, and doing so renders a visible degraded banner on the affected section (and blocks the AG-1 activation-sentence gate for that render). This is the "no silent fallback" rule: a migrated render surface either reads real data or visibly says it didn't.
+
+**Milestone sentence (report and deck milestone rows):** Each milestone opens with one sentence: `<name>: <status>; target <Mon DD, YYYY>; owner <name>.` An unknown state reads `status not known`; for example, the page shows `May 18, 2026`. The owner is the directory display name, else the alias, else `Unknown`. `Observed completion: <date>` follows only when recorded history supplies completion for every linked work item. A current closed state alone uses the separate `Complete by` fallback, labelled as today, never `Observed completion`. The reader omits blocked signals, slip probability, confidence and target history; the reviewer and deck detail retain them.
 
 **`vertex ledger verify --program <prog>`** — chain integrity:
 ```

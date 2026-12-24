@@ -66,6 +66,18 @@ def test_owner_vitality_never_calculates_fetched_population_ratios(tmp_path: Pat
     assert rows[0].summary == "Fresh: 1 of the items read; total unknown, 0 leakage"
 
 
+def test_reviewer_item_rows_keep_first_five_titles_owners_states_and_links() -> None:
+    items = tuple(replace(_sample_items(datetime(2026, 5, 5, tzinfo=UTC))[0], id=index,
+        title=f"Item {index}", assigned_to="owner_one" if index != 2 else None, state="Active" if index != 2 else "")
+        for index in range(1, 7))
+    rows = review_full_module._build_workstream_item_rows(items, {1: "https://example.test/1"})
+    assert len(rows) == 5
+    assert rows[0].label == "ADO#1" and rows[0].title == "Item 1"
+    assert rows[0].detail == "Owner: owner_one | Status: Active"
+    assert rows[0].ado_url == "https://example.test/1"
+    assert rows[1].detail == "Owner: Unowned | Status: Unknown" and rows[1].ado_url is None
+
+
 def test_actual_reviewer_html_context_gap_and_unavailable_projection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import Mock
     from src.commands.report_pipeline import assemble_stage
@@ -570,7 +582,8 @@ def test_format_milestone_row_detail_includes_confidence() -> None:
     assert detail == (
         "Target 2026-05-25 | Owner maintainer | High confidence | Linked WI:900001 | "
         "Workstream deployment_readiness | Tracking 2026-05-28 (3 days late vs target) | "
-        "Target History 2026-05-20 -> 2026-05-25"
+        "Target History 2026-05-20 -> 2026-05-25 | "
+        "no blocked signals; 60% slip probability; high confidence"
     )
 
 
@@ -1786,6 +1799,8 @@ def test_generate_review_full_v2_renders_drift_patterns_in_reviewer_pane(repo_ro
     assert "Signals &amp; Patterns" in reviewer_html
     assert "Drift · High · Eta Drift" in reviewer_html
     assert "Target date slipped 3 times in the last 90 days." in reviewer_html
+    assert "<h3>Items</h3>" in reviewer_html and "ADO#900001" in reviewer_html
+    assert "Owner:" in reviewer_html and "Status:" in reviewer_html
 
 
 def test_generate_review_full_v2_renders_anticipated_questions(repo_root: Path, tmp_path: Path) -> None:

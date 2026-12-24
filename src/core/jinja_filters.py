@@ -6,9 +6,10 @@ from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from html import escape, unescape
 from typing import Any
+from urllib.parse import urlsplit
 
 from jinja2 import Environment
-from markupsafe import Markup
+from markupsafe import Markup, escape as escape_markup
 
 from src.core.exceptions import ConfigError
 from src.core.models import DeltaKind, RiskLevel, ScorecardEvidencePacket
@@ -74,6 +75,64 @@ TOP_ITEM_TOKENS: dict[str, dict[str, str]] = {
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _INLINE_BOLD_RE = re.compile(r"__([^_]+)__|[*][*]([^*]+)[*][*]")
 _ADO_TOKEN_RE = re.compile(r"\bADO#(\d+)\b")
+_ACTION_TAG_RE = re.compile(r"(?im)(^|:\s*)\[[a-z0-9_-]+-act-\d+\]\s*")
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_SOURCE_PREFIX_RE = re.compile(r"\bSources?:\s*[^:\s]+:\s*(?=https?://)", re.IGNORECASE)
+_UNDERLINE_TAG_RE = re.compile(r"</?u\s*>", re.IGNORECASE)
+_RAW_UNDERLINE_TAG_RE = re.compile(r"(?<!<)(?<!</)</?u\s*>", re.IGNORECASE)
+
+
+def strip_internal_action_tag(value: str) -> str:
+    return _ACTION_TAG_RE.sub(r"\1", value)
+
+
+def reader_link_url(value: str | None) -> str | None:
+    if not value or value != value.strip() or re.search(r"[\x00-\x1f\x7f]", value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() in {"http", "https"} and parsed.netloc and parsed.hostname:
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def reader_link_html(value: str | None, label: str) -> Markup:
+    safe = reader_link_url(value)
+    rendered_label = label if isinstance(label, Markup) else escape_markup(label)
+    if safe is None:
+        return Markup(rendered_label)
+    return Markup(f'<a href="{escape(safe, quote=True)}" style="color:#2563EB; text-decoration:underline;">{rendered_label}</a>')
+
+
+def reader_action_wrap(value: str | None) -> bool:
+    return bool(value and (_URL_RE.search(value) or re.search(r"\S{40,}", value)))
+
+
+def _trim_reader_url(value: str) -> str:
+    value = value.rstrip(".,;:!?]")
+    while value.endswith(")") and value.count(")") > value.count("("):
+        value = value[:-1].rstrip(".,;:!?]")
+    return value
+
+
+def reader_action_html(value: str | None) -> Markup:
+    if not value:
+        return Markup("")
+    text = _SOURCE_PREFIX_RE.sub("", strip_internal_action_tag(value))
+    parts: list[str] = []
+    cursor = 0
+    for match in _URL_RE.finditer(text):
+        raw = match.group()
+        url = _trim_reader_url(raw)
+        suffix = raw[len(url):]
+        parts.append(escape_markup(text[cursor:match.start()]))
+        parts.append(reader_link_html(url, "source"))
+        parts.append(escape_markup(suffix))
+        cursor = match.end()
+    parts.append(escape_markup(text[cursor:]))
+    return Markup("".join(parts))
 
 
 def _linkify_ado_tokens_html(value: str) -> str:
@@ -327,7 +386,7 @@ def rich_text_html(value: str | None) -> Markup:
     if value is None or not value.strip():
         return Markup("")
     value = strip_state_marker(value)
-    if not value:
+    if not value or not _UNDERLINE_TAG_RE.sub("", value).strip():
         return Markup("")
 
     fragments: list[str] = []
@@ -339,7 +398,7 @@ def rich_text_html(value: str | None) -> Markup:
     def flush_paragraph() -> None:
         if not paragraph_lines:
             return
-        body = unescape(" ".join(paragraph_lines))
+        body = _UNDERLINE_TAG_RE.sub("", unescape(" ".join(paragraph_lines)))
         fragments.append(f'<p style="margin:0 0 10px 0;">{_render_inline_links(body)}</p>')
         paragraph_lines.clear()
 
@@ -348,7 +407,7 @@ def rich_text_html(value: str | None) -> Markup:
             return
         fragments.append('<ul style="margin:0 0 10px 18px; padding:0;">')
         for item in list_items:
-            fragments.append(f'<li style="margin:0 0 6px 0;">{_render_inline_links(unescape(item))}</li>')
+            fragments.append(f'<li style="margin:0 0 6px 0;">{_render_inline_links(_UNDERLINE_TAG_RE.sub("", unescape(item)))}</li>')
         fragments.append('</ul>')
         list_items.clear()
 
@@ -357,7 +416,7 @@ def rich_text_html(value: str | None) -> Markup:
 
         # Pass through raw HTML table blocks without processing.
         if in_html_block:
-            html_block_lines.append(raw_line)
+            html_block_lines.append(_RAW_UNDERLINE_TAG_RE.sub("", raw_line))
             if '</table>' in line.lower():
                 fragments.append('\n'.join(html_block_lines))
                 html_block_lines.clear()
@@ -367,9 +426,9 @@ def rich_text_html(value: str | None) -> Markup:
         if line.lower().startswith('<table'):
             flush_paragraph()
             flush_list()
-            html_block_lines.append(raw_line)
+            html_block_lines.append(_RAW_UNDERLINE_TAG_RE.sub("", raw_line))
             if '</table>' in line.lower():
-                fragments.append(raw_line)
+                fragments.append(_RAW_UNDERLINE_TAG_RE.sub("", raw_line))
                 html_block_lines.clear()
             else:
                 in_html_block = True
@@ -380,7 +439,7 @@ def rich_text_html(value: str | None) -> Markup:
         if line.lower().startswith('<p') and '</p>' in line.lower():
             flush_paragraph()
             flush_list()
-            fragments.append(raw_line)
+            fragments.append(_RAW_UNDERLINE_TAG_RE.sub("", raw_line))
             continue
 
         if not line:
@@ -646,6 +705,10 @@ JINJA_FILTERS: dict[str, Any] = {
     "pluralize": pluralize,
     "qg_summary": qg_summary,
     "rich_text_html": rich_text_html,
+    "reader_action_html": reader_action_html,
+    "reader_action_wrap": reader_action_wrap,
+    "reader_link_html": reader_link_html,
+    "reader_link_url": reader_link_url,
     "strip_state_marker": strip_state_marker,
     "executive_html": executive_html,
     "evidence_tooltip": evidence_tooltip,

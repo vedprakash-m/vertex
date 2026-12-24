@@ -960,7 +960,7 @@ def test_arc_txn02_real_snapshot_callback_preserves_selected_hardlock(
         archive_transaction.execute_archive_transaction(**kwargs)
     assert effects == []
     guard = selected / "acme" / "archive" / "acme_weekly" / ".archive.guard"
-    assert _bytes(tmp_path) == before | {str(guard.relative_to(tmp_path)): b""}
+    assert _bytes(tmp_path) == before | {guard.relative_to(tmp_path).as_posix(): b""}
 
 
 def test_arc_txn03_context_callback_receives_selected_prior_not_new_issue(
@@ -1057,7 +1057,7 @@ def test_arc_txn05_real_archive_promotion_failure_restores_selected_bytes(
         archive_transaction.execute_archive_transaction(**kwargs)
     assert count == 4 and effects == ["revalidate", "checkpoint", "revalidate"]
     guard = selected / "acme" / "archive" / "acme_weekly" / ".archive.guard"
-    assert _bytes(tmp_path) == before | {str(guard.relative_to(tmp_path)): b""}
+    assert _bytes(tmp_path) == before | {guard.relative_to(tmp_path).as_posix(): b""}
     assert not (kwargs["programs_root"] / "acme" / "archive" / "acme_weekly" / "staging").exists()
 
 

@@ -1391,6 +1391,21 @@
               </div>
               {% endif %}
 
+              {% if section.item_rows %}
+              <div class="section-card">
+                <h3>Items</h3>
+                <ul class="review-list">
+                  {% for row in section.item_rows %}
+                  <li>
+                    <strong>{{ row.label | e }} · {{ row.title | e }}</strong>
+                    <span>{{ row.detail | e }}</span>
+                    {% if row.ado_url %}<a href="{{ row.ado_url | e }}">Open ADO item</a>{% endif %}
+                  </li>
+                  {% endfor %}
+                </ul>
+              </div>
+              {% endif %}
+
               {% if section.evidence_rows %}
               <div class="section-card">
                 <h3>Evidence Packets</h3>

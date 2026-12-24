@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass, fields, is_dataclass, replace
@@ -181,6 +182,9 @@ class WorkIQPlanReceipt:
     received: int | None = None
     kept: int | None = None
     discarded: int | None = None
+    discard_reasons: tuple[tuple[str, int], ...] = ()
+    no_transcript: int | None = None
+    mcp_failure_category: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,9 +328,11 @@ def _channel_outcome_hash_json(entry: ChannelOutcomeEntry) -> dict[str, Any]:
 
 def _plan_receipt_hash_json(receipt: WorkIQPlanReceipt) -> dict[str, Any]:
     payload = _to_jsonable(receipt)
-    for key in ("reason_category", "received", "kept", "discarded"):
+    for key in ("reason_category", "received", "kept", "discarded", "no_transcript", "mcp_failure_category"):
         if getattr(receipt, key) is None:
             payload.pop(key, None)
+    if not receipt.discard_reasons:
+        payload.pop("discard_reasons", None)
     return payload
 
 
@@ -455,6 +461,26 @@ def get_verified_committed_run_ids(
 ) -> frozenset[str]:
     """Return committed run IDs whose manifests pass identity and hash verification."""
     return get_verified_committed_run_state(program_id, programs_root=programs_root)[0]
+
+
+def list_recent_committed_manifests(
+    program_id: str, *, limit: int = 20, programs_root: Path = PROGRAMS_ROOT,
+) -> tuple[GatherRunManifest, ...]:
+    root = get_committed_root(program_id, programs_root=programs_root)
+    if limit <= 0 or not root.exists():
+        return ()
+    manifests = []
+    for run_dir in root.iterdir():
+        if not run_dir.is_dir():
+            continue
+        try:
+            manifest = _read_committed_candidate(program_id, run_dir)
+        except (OSError, ValueError):
+            continue
+        if manifest is not None:
+            manifests.append(manifest)
+    manifests.sort(key=lambda item: (item.finished_at or item.started_at, item.run_id), reverse=True)
+    return tuple(manifests[:limit])
 
 
 def get_legacy_cutoff_at(
@@ -603,6 +629,50 @@ def _parse_required_datetime(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _receipt_count(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("invalid receipt count")
+    if isinstance(value, float) and (not math.isfinite(value) or not value.is_integer()):
+        raise ValueError("invalid receipt count")
+    if value < 0:
+        raise ValueError("invalid receipt count")
+    return int(value)
+
+
+def _parse_workiq_receipt(receipt: Any) -> WorkIQPlanReceipt | None:
+    if not isinstance(receipt, dict):
+        return None
+    try:
+        elapsed = receipt["elapsed_seconds"]
+        if isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)) or elapsed < 0:
+            return None
+        if isinstance(elapsed, float) and not math.isfinite(elapsed):
+            return None
+        reasons = receipt.get("discard_reasons", ())
+        if not isinstance(reasons, (list, tuple)):
+            return None
+        parsed_reasons = []
+        for reason, count in reasons:
+            parsed = _receipt_count(count)
+            if parsed is None or not isinstance(reason, str):
+                return None
+            parsed_reasons.append((reason, parsed))
+        return WorkIQPlanReceipt(
+            plan_index=int(receipt["plan_index"]), query_name=str(receipt["query_name"]),
+            transport=str(receipt["transport"]), status=str(receipt["status"]), elapsed_seconds=elapsed,
+            error=receipt.get("error"), started_at=_parse_datetime(receipt.get("started_at")),
+            finished_at=_parse_datetime(receipt.get("finished_at")), reason_category=receipt.get("reason_category"),
+            received=_receipt_count(receipt.get("received")), kept=_receipt_count(receipt.get("kept")),
+            discarded=_receipt_count(receipt.get("discarded")), discard_reasons=tuple(parsed_reasons),
+            no_transcript=_receipt_count(receipt.get("no_transcript")),
+            mcp_failure_category=receipt.get("mcp_failure_category"),
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def _manifest_from_payload(payload: dict[str, Any]) -> GatherRunManifest:
     query_results = tuple(
         QueryResultEntry(
@@ -640,23 +710,8 @@ def _manifest_from_payload(payload: dict[str, Any]) -> GatherRunManifest:
                     "checkpoint_reseed_reasons", ()
                 )
             ),
-            plan_receipts=tuple(
-                WorkIQPlanReceipt(
-                plan_index=int(receipt["plan_index"]),
-                query_name=str(receipt["query_name"]),
-                transport=str(receipt["transport"]),
-                status=str(receipt["status"]),
-                elapsed_seconds=receipt["elapsed_seconds"],
-                error=receipt.get("error"),
-                started_at=_parse_datetime(receipt.get("started_at")),
-                finished_at=_parse_datetime(receipt.get("finished_at")),
-                reason_category=receipt.get("reason_category"),
-                received=receipt.get("received"),
-                kept=receipt.get("kept"),
-                discarded=receipt.get("discarded"),
-                )
-                for receipt in row.get("plan_receipts", ())
-            ),
+            plan_receipts=tuple(parsed for receipt in row.get("plan_receipts", ())
+                                if (parsed := _parse_workiq_receipt(receipt)) is not None),
         )
         for row in payload.get("channel_outcomes", [])
     )

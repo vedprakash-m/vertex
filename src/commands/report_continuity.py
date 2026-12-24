@@ -279,16 +279,8 @@ def _active_chapter_notes(
     loaded_narratives: dict[str, str],
     chapters: tuple[ChapterDefinition, ...],
 ) -> dict[str, str]:
-    notes: dict[str, str] = {}
-    for chapter in chapters:
-        filename = f"chapter_{chapter.id}.md"
-        content = loaded_narratives.get(filename, "")
-        if content.startswith(REMOVED_SECTION_MARKER):
-            continue
-        stripped = content.strip()
-        if stripped:
-            notes[chapter.id] = stripped
-    return notes
+    from src.core.narrative_store import load_chapter_notes
+    return load_chapter_notes(loaded_narratives, chapters)
 
 
 def _iter_continuity_ai_sections(
@@ -428,7 +420,7 @@ def _build_continuity_workstream_data(
 
         chapter_title = chapter_title_builder(chapter)
         chapter_note = workstream_blurbs.get(chapter.id, "").strip()
-        if not chapter_items and not chapter_note:
+        if not chapter_items and not chapter_note and getattr(getattr(bundle.config, "edition", None), "carry_forward_prose", False):
             continue
         primary_item = chapter_items[0] if chapter_items else None
         citations = _build_workstream_citations(
@@ -612,7 +604,9 @@ def _build_continuity_render_data(
                 continue
             packet = scorecard_packets.get(dim_binding[0], {}).get(dim_binding[1])
             model = model_lookup.get(dim_binding)
-            if packet is None or model is None or packet.total_items == 0:
+            next_step = getattr(workstream, "dimension_steps", {}).get(dim_binding)
+            note = getattr(workstream, "dimension_notes", {}).get(dim_binding) or (getattr(model, "note", None) if model is not None else None)
+            if packet is None or model is None or (packet.total_items == 0 and not next_step):
                 continue
             slice_contract = slice_contracts.get(dim_binding)
             rows.append(
@@ -626,17 +620,21 @@ def _build_continuity_render_data(
                     eta_forecasts=eta_forecasts,
                     summary_text=model.summary,
                     slice_contract=slice_contract,
+                    next_step=next_step,
+                    note=note,
                 )
             )
             row_number += 1
-        if not rows and not workstream.blurb.strip():
+        carry_forward_prose = getattr(getattr(bundle.config, "edition", None), "carry_forward_prose", False)
+        if not rows and not workstream.blurb.strip() and carry_forward_prose:
             continue
+        note = workstream.blurb
         chapters.append(
             ContinuityChapterData(
                 chapter_id=chapter.id,
                 anchor_id=_continuity_chapter_anchor(chapter.id),
                 title=workstream.title,
-                note=workstream.blurb,
+                note=note,
                 chapter_owner=_continuity_chapter_owner(chapter, overrides_document),
                 rows=tuple(rows),
                 review_state=workstream.review_state,
@@ -677,6 +675,8 @@ def _build_continuity_chapter_row(
     eta_forecasts: dict[int, ETAForecast],
     summary_text: str | None,
     slice_contract: SliceContract | None,
+    next_step: str | None = None,
+    note: str | None = None,
 ) -> ContinuityChapterRowData:
     row_items = tuple(item_lookup[item_id] for item_id in packet.item_ids if item_id in item_lookup)
     primary_item = row_items[0] if row_items else None
@@ -707,6 +707,8 @@ def _build_continuity_chapter_row(
         approach_text=approach_text,
         ado_work_item_id=work_item_id,
         ado_url=item_urls.get(work_item_id) if work_item_id is not None else None,
+        next_step=next_step,
+        note=note,
     )
 
 

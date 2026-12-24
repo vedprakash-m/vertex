@@ -23,9 +23,32 @@
           </td>
         </tr>
       </table>
+      {% set cited_items = namespace(found=false, seen=[], printed=false) %}
+      {% set item_ids = ws.items | map(attribute='id') | list %}
+      {% for citation in ws.citations %}{% if citation.work_item_id is not none and citation.work_item_id in item_ids and ((citation.ado_url or item_urls.get(citation.work_item_id)) | reader_link_url) %}{% set cited_items.found = true %}{% endif %}{% endfor %}
       {% if ws.eta_label or ws.citations %}
       <p style="margin:8px 0 0 0; font-size:13px; line-height:1.5; color:#6B7280;">
-        {% if ws.eta_label %}<span style="font-weight:600; color:#374151;">ETA {{ ws.eta_label }}</span>{% endif %}{% if ws.eta_label and ws.citations %} · {% endif %}{% if ws.citations %}{% for citation in ws.citations %}<a href="{{ citation.ado_url }}" style="color:#2563EB; text-decoration:underline;">{{ citation.display_label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}
+        {% if ws.eta_label %}<span style="font-weight:600; color:#374151;">ETA {{ ws.eta_label }}</span>{% endif %}{% if ws.eta_label and ws.citations %} · {% endif %}
+        {% if cited_items.found and ws.items %}
+        {% for citation in ws.citations %}
+        {% if citation.work_item_id is none or citation.work_item_id not in cited_items.seen %}
+        {% if cited_items.printed %} · {% endif %}{% set citation_url = citation.ado_url or item_urls.get(citation.work_item_id) %}{{ citation_url | reader_link_html(citation.display_label) }}
+        {% set cited_items.printed = true %}
+        {% if citation.work_item_id is not none %}{% set cited_items.seen = cited_items.seen + [citation.work_item_id] %}{% endif %}
+        {% endif %}
+        {% endfor %}
+        {% for item in ws.items[:5] %}
+        {% if item.id not in cited_items.seen %}
+        {% if cited_items.printed %} · {% endif %}{{ item_urls.get(item.id) | reader_link_html('ADO#' ~ item.id) }}
+        {% set cited_items.printed = true %}
+        {% set cited_items.seen = cited_items.seen + [item.id] %}
+        {% endif %}
+        {% endfor %}
+        {% set remaining = namespace(count=0) %}{% for item_id in item_ids %}{% if item_id not in cited_items.seen %}{% set remaining.count = remaining.count + 1 %}{% endif %}{% endfor %}
+        {% if remaining.count %} · +{{ remaining.count }} more{% endif %}
+        {% elif ws.citations %}
+        {% for citation in ws.citations %}{{ citation.ado_url | reader_link_html(citation.display_label) }}{% if not loop.last %} · {% endif %}{% endfor %}
+        {% endif %}
       </p>
       {% endif %}
     </td>
@@ -34,30 +57,16 @@
     <td style="padding:0 0 12px 0; font-size:14px; line-height:1.6; color:#374151;">
       {% if ws.narrative_empty and ws.risk and ws.risk.value == "medium" %}
       <p style="margin:0 0 10px 0; padding:8px 10px; background-color:#FFFBEB; border:1px solid #F59E0B; font-size:13px; line-height:1.5; color:#92400E;">Narrative missing for this Medium-risk section. Confirm will proceed, but this section needs author context before sharing broadly.</p>
+      {% elif ws.items and not ws.blurb.strip() %}
+      <p style="margin:0 0 10px 0; font-size:13px; line-height:1.5; color:#92400E;">Narrative missing for this section. Item details are available below.</p>
       {% endif %}
       {% if ws.blurb %}
       {% if executive_style | default(false) %}{{ ws.blurb | rich_text_html | executive_html }}{% else %}{{ ws.blurb | rich_text_html }}{% endif %}
       {% endif %}
-      {% if ws.items %}
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; margin:0 0 12px 0; border:1px solid #E5E7EB;">
-        <tr>
-          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">Item</th>
-          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">Owner</th>
-          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">Status</th>
-          <th scope="col" style="padding:8px 10px; background-color:#F9FAFB; border-bottom:1px solid #E5E7EB; font-size:11px; line-height:1.4; font-weight:600; text-align:left; color:#6B7280; text-transform:uppercase;">ADO</th>
-        </tr>
-        {% for item in ws.items[:5] %}
-        <tr>
-          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#111827;">{{ item.title }}</td>
-          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#4B5563;">{{ item.assigned_to or "Unowned" }}</td>
-          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#4B5563;">{{ item.state or "Unknown" }}</td>
-          <td style="padding:8px 10px; border-bottom:1px solid #E5E7EB; font-size:13px; line-height:1.5; color:#2563EB;">
-            {% set item_url = item_urls.get(item.id) %}
-            {% if item_url %}<a href="{{ item_url }}" style="color:#2563EB; text-decoration:underline;">ADO#{{ item.id }}</a>{% else %}ADO#{{ item.id }}{% endif %}
-          </td>
-        </tr>
-        {% endfor %}
-      </table>
+      {% if ws.next_step %}{% for step in ws.next_step.splitlines() %}{% if step.strip() %}<p style="margin:0 0 8px 0; overflow-wrap:anywhere; word-break:break-word;">Next step: {{ step | reader_action_html }}</p>{% endif %}{% endfor %}{% endif %}
+      {% if ws.note %}<p style="margin:0 0 8px 0; overflow-wrap:anywhere; word-break:break-word;">Note: {{ ws.note | reader_action_html }}</p>{% endif %}
+      {% if ws.items and not cited_items.found %}
+      <p style="margin:0 0 12px 0; font-size:13px; line-height:1.5; color:#374151;">Details: {% for item in ws.items[:5] %}{{ item_urls.get(item.id) | reader_link_html('ADO#' ~ item.id) }}{% if not loop.last %} · {% endif %}{% endfor %}{% if ws.items | length > 5 %} · +{{ ws.items | length - 5 }} more{% endif %}</p>
       {% endif %}
       {% if ws.kpi_tiles %}
       {% include "partials/kpi_bar.j2" %}

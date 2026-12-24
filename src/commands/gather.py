@@ -137,7 +137,7 @@ from src.commands.gather_pipeline.workiq_planning_stage import (
 from src.commands.gather_pipeline.uil_binding_stage import resolve_uil_channel_binding_for_gather as _resolve_uil_channel_binding_for_gather_impl
 from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals as _resolve_workiq_signals
 from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_quarantine_reason as _workiq_quarantine_reason, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp, workiq_record_count, workiq_reason_category, workiq_mcp_failure_category
-from src.commands.gather_workiq_steps import _append_workiq_step_receipt, _emit_workiq_step_receipt, _run_m365_discovery_pass, run_workiq_steps
+from src.commands.gather_workiq_steps import _append_workiq_step_receipt, _emit_workiq_step_receipt, _run_m365_discovery_pass, run_workiq_steps, workiq_limit_advice, finalize_workiq_receipt, format_workiq_receipt, _reconcile_workiq_quarantine_errors
 from src.m365.workiq_ask_support import coerce_workiq_json_payload
 from src.ai.m365_topic_router import M365TopicRouter, resolve_m365_topic_router as _resolve_m365_topic_router
 from src.ai.local_router_registry import observe_keyword_routing
@@ -1386,10 +1386,7 @@ def _gather_program_impl(
                         workiq_run_budget=workiq_phase_budget,
                         deadline_bridge_sink=deadline_bridge_sink,
                         plan_receipt_sink=workiq_plan_receipts,
-                        plan_receipt_callback=lambda receipt: echo_console_safe(
-                            f"[workiq] plan {receipt.plan_index + 1} "
-                            f"{receipt.status}: {receipt.query_name}"
-                        ),
+                        plan_receipt_callback=lambda receipt: echo_console_safe(format_workiq_receipt(receipt)),
                     ),
                 )
         except (AuthError, QueryError, TimeoutError, typer.BadParameter) as exc:
@@ -3906,51 +3903,6 @@ def _build_icm_query_signals(
     )
 
 
-def _reconcile_workiq_quarantine_errors(
-    *,
-    signals: tuple[Signal, ...],
-    integration_error_sink: list[IntegrationError] | None,
-) -> None:
-    if integration_error_sink is None:
-        return
-    aggregate_errors: dict[str, str] = {}
-    for signal in signals:
-        metadata = signal.metadata or {}
-        if (
-            isinstance(metadata, dict)
-            and metadata.get("quarantined") is True
-            and isinstance(metadata.get("error"), str)
-        ):
-            reason = _workiq_quarantine_reason(metadata["error"])
-            if reason is not None:
-                aggregate_errors[reason] = metadata["error"]
-    if not aggregate_errors:
-        return
-
-    emitted: set[str] = set()
-    reconciled: list[IntegrationError] = []
-    for detail in integration_error_sink:
-        if (
-            detail.source.strip().lower() != "workiq"
-            or detail.stage.strip().lower() != "quarantine"
-        ):
-            reconciled.append(detail)
-            continue
-        reason = _workiq_quarantine_reason(detail.message)
-        if reason is None:
-            reconciled.append(detail)
-            continue
-        aggregate_error = aggregate_errors.get(reason)
-        if aggregate_error is None:
-            reconciled.append(detail)
-            continue
-        if reason in emitted:
-            continue
-        reconciled.append(replace(detail, message=aggregate_error))
-        emitted.add(reason)
-    integration_error_sink[:] = reconciled
-
-
 def _build_workiq_signals(
     *,
     program: Program,
@@ -4114,6 +4066,8 @@ def _build_workiq_signals(
         plan_exception: Exception | None = None
         received: int | None = None
         record_counts = {"kept": 0, "discarded": 0}
+        discard_reasons: dict[str, int] = {}
+        no_transcript = 0
         structured_rejected = 0
         provider_discarded = 0
         calls_before = initial_workiq_run_budget.calls_made
@@ -4158,6 +4112,14 @@ def _build_workiq_signals(
                     rejected_invalid_record_count += validation.rejected_invalid_record_count
                     unusable_response_count += int(not validation.response_usable)
                     allow_unknown_source_time = validation.retained_unknown_source_time_count > 0
+                    for reason, count in (
+                        ("no_time", validation.rejected_source_time_count),
+                        ("no_identity", validation.rejected_identity_count),
+                        ("no_usable_record", validation.rejected_invalid_record_count),
+                        ("outside_window", validation.rejected_outside_window_count),
+                    ):
+                        if count:
+                            discard_reasons[reason] = discard_reasons.get(reason, 0) + count
             elif plan.query_name.startswith("meeting_series:") or plan.mcp_tool == "calendar_gather":
                 calendar_client = create_graph_calendar_client(bridge_client)
                 page = calendar_client.search_events(
@@ -4166,6 +4128,8 @@ def _build_workiq_signals(
                     timeout_seconds=effective_timeout,
                 )
                 provider_discarded = getattr(page, "discarded_count", 0)
+                if provider_discarded:
+                    discard_reasons["no_time"] = provider_discarded
                 received = len(page.records) + provider_discarded
                 raw_count = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
                 if raw_count is not None:
@@ -4191,6 +4155,9 @@ def _build_workiq_signals(
                         if transcript_reader is not None and transcript_lookup_id
                         else None
                     )
+                    if transcript is None and plan.include_transcripts and transcript_lookup_id:
+                        if record.source_id and record.start_at:
+                            no_transcript += 1
                     if transcript is None and transcript_reader is not None and transcript_lookup_id:
                         transcript_error = bridge_client.last_mcp_error()
                         if transcript_error:
@@ -4200,6 +4167,9 @@ def _build_workiq_signals(
                                 )
                                 initial_workiq_run_budget.mark_incomplete(plan.query_name, "cut_off")
                             receipt_error = receipt_error or transcript_error
+                    if transcript is None and plan.include_transcripts and not record.source_id and record.start_at:
+                        discard_reasons["no_identity"] = discard_reasons.get("no_identity", 0) + 1
+                        continue
                     meetings_payload.append(
                         {
                             "eventId": record.source_id,
@@ -4317,6 +4287,7 @@ def _build_workiq_signals(
                 elapsed_seconds=perf_counter() - plan_started_perf,
                 error=receipt_error,
                 reason_category=workiq_mcp_failure_category(bridge_client) or workiq_reason_category(receipt_error),
+                mcp_failure_category=workiq_mcp_failure_category(bridge_client),
                 started_at=plan_started_at,
                 finished_at=datetime.now(timezone.utc),
             )
@@ -4349,6 +4320,7 @@ def _build_workiq_signals(
             elapsed_seconds=perf_counter() - plan_started_perf,
             error=receipt_error,
             reason_category=workiq_mcp_failure_category(bridge_client) or workiq_reason_category(receipt_error),
+            mcp_failure_category=workiq_mcp_failure_category(bridge_client),
             started_at=plan_started_at,
             finished_at=datetime.now(timezone.utc),
         )
@@ -4386,14 +4358,13 @@ def _build_workiq_signals(
                 integration_error_sink=integration_error_sink,
                 allow_unknown_source_time=allow_unknown_source_time,
                 record_counts=record_counts,
+                discard_reasons=discard_reasons,
             )
         if received is not None:
             discarded = record_counts["discarded"] + structured_rejected + provider_discarded
-            discarded = max(discarded, received - record_counts["kept"])
-            finished_receipt = replace(finished_receipt, received=received, kept=record_counts["kept"],
-                                       discarded=discarded)
-            if discarded and not record_counts["kept"] and not finished_receipt.reason_category:
-                finished_receipt = replace(finished_receipt, reason_category="no_usable_record")
+            finished_receipt = finalize_workiq_receipt(finished_receipt, received=received,
+                kept=record_counts["kept"], discarded=discarded, reasons=discard_reasons,
+                no_transcript=no_transcript)
         if plan_receipt_sink is not None:
             plan_receipt_sink.append(finished_receipt)
         if plan_receipt_callback is not None:
@@ -4486,7 +4457,8 @@ def _build_workiq_signals(
                 program_id, as_of=as_of, observed_thread_ids=threads, observed_series_ids=series,
                 programs_root=programs_root),
             append_error=lambda error: _append_integration_error_once(
-                integration_error_sink, source="workiq", stage="discovery", error=error),
+                integration_error_sink, source="workiq", stage="discovery", error=error,
+                operator_action=workiq_limit_advice(error)),
             emit=_emit_workiq_step_receipt, append_receipt=_append_workiq_step_receipt,
         )
     return deduped_signals
@@ -4558,7 +4530,7 @@ def _run_seeded_source_resolution_pass(
                 bridge=bridge_client,
             )
             artifact_type = "teams_chat"
-        if isinstance(budget, WorkIQRunBudget) and budget.step_exhausted():
+        if isinstance(budget, WorkIQRunBudget) and budget.step_exhausted() and not candidates:
             budget.finish_query()
             break
         registry_candidates = _registry_seeded_source_candidates(
@@ -5173,6 +5145,7 @@ def _signals_from_workiq_payload(
     integration_error_sink: list[IntegrationError] | None = None,
     allow_unknown_source_time: bool = False,
     record_counts: dict[str, int] | None = None,
+    discard_reasons: dict[str, int] | None = None,
 ) -> tuple[Signal, ...]:
     if payload is None:
         return ()
@@ -5190,6 +5163,8 @@ def _signals_from_workiq_payload(
             return ()
         if record_counts is not None:
             record_counts["discarded"] += 1
+        if discard_reasons is not None:
+            discard_reasons["no_usable_record"] = discard_reasons.get("no_usable_record", 0) + 1
         return (_build_workiq_quarantine_signal(
             program_id=program_id, error="WorkIQ query: 1 inspected record occurrence(s) quarantined for no usable record.",
             count=1, as_of=as_of, integration_error_sink=integration_error_sink,
@@ -5203,6 +5178,8 @@ def _signals_from_workiq_payload(
         if allowed_thread_ids and thread_id not in allowed_thread_ids and series_id not in allowed_thread_ids:
             if record_counts is not None:
                 record_counts["discarded"] += 1
+            if discard_reasons is not None:
+                discard_reasons["outside_window"] = discard_reasons.get("outside_window", 0) + 1
             continue
         subject = _workiq_subject(record)
         preview = _workiq_preview(record) or _optional_string(record.get("summary"))
@@ -5210,6 +5187,8 @@ def _signals_from_workiq_payload(
         if _workiq_record_matches_exclusions(raw_text, exclude_keywords=exclude_keywords):
             if record_counts is not None:
                 record_counts["discarded"] += 1
+            if discard_reasons is not None:
+                discard_reasons["outside_window"] = discard_reasons.get("outside_window", 0) + 1
             continue
         timestamp = _workiq_timestamp(record)
         message_id, source_identity_kind = _workiq_message_identity(record)
@@ -5223,6 +5202,9 @@ def _signals_from_workiq_payload(
             quarantined[reason] = quarantined.get(reason, 0) + 1
             if record_counts is not None:
                 record_counts["discarded"] += 1
+            if discard_reasons is not None:
+                reason_key = "no_identity" if message_id is None else "no_time"
+                discard_reasons[reason_key] = discard_reasons.get(reason_key, 0) + 1
             continue
         if record_counts is not None:
             record_counts["kept"] += 1

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import difflib
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 import yaml
+from bs4 import BeautifulSoup
 
 from tests.unit.test_commands_confirm import confirm_issue
 from src.commands.report import generate_report_draft
@@ -138,6 +140,12 @@ def test_report_and_confirm_html_snapshots(update_golden: bool, monkeypatch, rep
     archived_html = result.archive_paths.html_path.read_text(encoding="utf-8")
     archived_snapshot = read_snapshot(result.archive_paths.snapshot_path)
 
+    def milestone_rows(html: str) -> tuple[str, ...]:
+        title = BeautifulSoup(html, "html.parser").find("p", string="Tracked Milestones")
+        assert title is not None
+        return tuple(row.get_text(" ", strip=True) for row in title.parent.find_all("p")[1:])
+
+    assert milestone_rows(draft.html_body) == milestone_rows(archived_html)
     _compare_with_golden("confirm_archive_issue_001", archived_html, update_golden)
 
     cold_start_payload = load_cassette_payload("cold_start")
@@ -182,6 +190,10 @@ def test_report_narrative_html_snapshot(update_golden: bool, monkeypatch, repo_r
     reports_root = stage_v2_report_workspace(repo_root, tmp_path)
     archive_root = tmp_path / "archive"
     disable_kusto_in_report_copy(reports_root)
+    edition_path = tmp_path / "programs" / "acme" / "editions" / f"{EDITION_NAME}.yaml"
+    edition = yaml.safe_load(edition_path.read_text(encoding="utf-8"))
+    edition["carry_forward_prose"] = True
+    edition_path.write_text(yaml.safe_dump(edition), encoding="utf-8")
 
     monkeypatch.setattr("src.commands.report.datetime", FrozenDateTime)
     monkeypatch.setattr("uuid.uuid4", lambda: FROZEN_MANIFEST_ID)
@@ -220,6 +232,23 @@ def test_report_condensed_html_snapshot(update_golden: bool, monkeypatch, repo_r
     )
 
     _compare_with_golden("report_draft_issue_001_condensed", draft.html_body, update_golden)
+
+
+def test_workstream_details_html_snapshot(update_golden: bool) -> None:
+    from src.core.html_renderer import HTMLRenderer, build_render_payload
+    from src.core.models import RiskLevel
+    from tests.unit.test_renderers import _render_context, _work_item
+
+    context = _render_context()
+    items = tuple(_work_item(901000 + index, f"Item {index}", RiskLevel.HIGH, FROZEN_NOW.date())
+                  for index in range(1, 7))
+    workstream = replace(context.workstreams[0], items=items, blurb="", narrative_empty=True, risk=RiskLevel.HIGH)
+    context = replace(context, workstreams=(workstream,), item_urls={
+        item.id: f"https://example.test/{item.id}" for item in items[:5] if item.id != 901003
+    })
+    html = HTMLRenderer("acme_weekly").render_fragment("partials/workstream.j2",
+        **{**build_render_payload(context), "ws": workstream})
+    _compare_with_golden("workstream_details", html, update_golden)
 
 
 def _golden_kusto_query_results(query) -> list[dict[str, object]]:

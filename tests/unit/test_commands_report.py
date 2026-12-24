@@ -2041,7 +2041,7 @@ def test_generate_report_draft_writes_outputs(repo_root: Path, tmp_path: Path) -
     assert "Highlights: M3 - Code Complete: Tracking 2026-05-28 (10 days late vs target); target history 2026-05-12 -> 2026-05-18." in artifacts.html_body
     assert "Highlights: M3 - Code Complete: Tracking 2026-05-28 (10 days late vs target); target history 2026-05-12 -> 2026-05-18." in artifacts.markdown_body
     assert "Tracked Milestones" in artifacts.html_body
-    assert "M3 - Code Complete | at risk (longest dependency chain) | target May 18" in artifacts.html_body
+    assert "M3 - Code Complete: at risk (longest dependency chain); target May 18, 2026; owner operator." in artifacts.html_body
     assert "Tracked milestones:" in artifacts.markdown_body
     assert "M3 - Code Complete | at risk (longest dependency chain) | target May 18" in artifacts.markdown_body
     assert quality_matrix_payload["schema_version"] == "1.0"
@@ -2477,7 +2477,9 @@ def test_generate_report_draft_passes_sqlite_backed_signals_to_phase_1b_gates(re
 
 
 def test_generate_report_draft_writes_continuation_contract_when_trusted_baseline_exists(repo_root: Path, tmp_path: Path) -> None:
+    from tests.unit.test_narrative_seeding import _opt_in
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
+    _opt_in(reports_root)
     programs_root = reports_root.parent / "programs"
     prior_as_of = datetime(2026, 5, 1, 18, 0, tzinfo=timezone.utc)
     prior_narratives_dir = reports_root.parent / "programs" / "acme" / "archive" / EDITION_NAME / "narratives" / "issue_001"
@@ -4395,6 +4397,13 @@ def test_build_continuity_render_data_builds_band_and_jump_link(repo_root: Path,
     assert render_data.chapters[0].rows[0].eta_label is not None
     assert "Jun 15" in render_data.chapters[0].rows[0].eta_label
     assert "forecast p50 Jun 20" in render_data.chapters[0].rows[0].eta_label
+    empty_args = dict(bundle=bundle, issue_number=78, edition_type=EditionType.FOCUSED,
+        overrides_document=report_module.OverridesDocument(issue_number=78, top_3_now=(), scorecards=()),
+        scorecards=(), scorecard_packets={}, workstream_data=(replace(workstream, blurb="", items=(), narrative_empty=True),),
+        items=(), item_urls={}, eta_forecasts={})
+    assert report_module._build_continuity_render_data(**empty_args).chapters[0].note == ""
+    bundle.config.edition = SimpleNamespace(carry_forward_prose=True)
+    assert not report_module._build_continuity_render_data(**empty_args).chapters
 
 
 def test_build_continuity_render_data_first_issue_uses_cadence_override(repo_root: Path, tmp_path: Path) -> None:

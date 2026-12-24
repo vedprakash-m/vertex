@@ -352,11 +352,12 @@ def test_autonomous_counts_and_unreached_searches(monkeypatch, tmp_path) -> None
     monkeypatch.setattr(discovery, "discover_calendar_registry_artifacts", calendar)
     def thread(**kwargs):
         kwargs["record_counts"]["received"] = 1
-        now[0] = 70
+        if kwargs["query"] == "two":
+            now[0] = 70
         return (), "provider timeout"
     monkeypatch.setattr(discovery, "discover_thread_registry_artifacts", thread)
     budget = WorkIQRunBudget(30, 100, clock=lambda: now[0], retrieval_reserve_seconds=30)
-    bridge = DeadlineBoundWorkIQBridge(object(), budget)
+    bridge = DeadlineBoundWorkIQBridge(object(), budget, max_call_timeout_seconds=60)
     artifacts, errors = discovery.run_m365_discovery_pass(program_id="demo",
         as_of=datetime(2026, 10, 24, tzinfo=timezone.utc), workstreams=(), bridge_client=bridge,
         topic_router=None, programs_root=tmp_path, result_limit=25, plan_receipt_sink=receipts)
@@ -509,7 +510,7 @@ def test_broad_source_entry_receipts_remain_distinct(monkeypatch, tmp_path) -> N
     monkeypatch.setattr(discovery, "discover_calendar_registry_artifacts", calendar)
     monkeypatch.setattr(discovery, "discover_thread_registry_artifacts", lambda **_: pytest.fail("unreached source entered"))
     budget = WorkIQRunBudget(30, 100, clock=lambda: now[0], retrieval_reserve_seconds=30)
-    bridge = DeadlineBoundWorkIQBridge(object(), budget)
+    bridge = DeadlineBoundWorkIQBridge(object(), budget, max_call_timeout_seconds=60)
     discovery.run_m365_discovery_pass(program_id="demo", as_of=datetime(2026, 10, 24, tzinfo=timezone.utc),
         workstreams=(), bridge_client=bridge, topic_router=None, programs_root=tmp_path,
         result_limit=25, plan_receipt_sink=receipts)
@@ -662,7 +663,7 @@ def test_broad_writes_in_reserve_but_never_after_stage(monkeypatch, tmp_path, no
         return original(*args, **kwargs)
     monkeypatch.setattr(discovery, "_discovery_receipt", receipt)
     budget = WorkIQRunBudget(30, 100, clock=lambda: clock[0], retrieval_reserve_seconds=30)
-    bridge = DeadlineBoundWorkIQBridge(object(), budget)
+    bridge = DeadlineBoundWorkIQBridge(object(), budget, max_call_timeout_seconds=60)
     discovery.run_m365_discovery_pass(program_id="demo", as_of=datetime(2026, 10, 24, tzinfo=timezone.utc),
         workstreams=(), bridge_client=bridge, topic_router=None, programs_root=tmp_path,
         result_limit=25, plan_receipt_sink=[])

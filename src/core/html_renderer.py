@@ -11,6 +11,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFo
 
 from src.core.exceptions import RenderError
 from src.core.effective_completeness import source_completeness_notice
+from src.core.continuation_contract import empty_workstream_data
 from src.core.forecast_engine import ETAForecast
 from src.core.jinja_filters import build_anchor, configure_jinja_environment, delta_label, risk_label
 from src.core.models import DeltaKind, DeltaSet, EditionType, FreshnessReport, ItemDelta, ReportData, RunManifest, RiskLevel, ScorecardDelta
@@ -96,6 +97,8 @@ class RenderContext:
     show_footer: bool = True
     hidden_render_sections: frozenset[str] = field(default_factory=frozenset)
     projector_profile: bool = False
+    carry_forward_prose: bool = False
+    inherited_section_ids: frozenset[str] = field(default_factory=frozenset)
 
 
 def build_render_payload(context: RenderContext) -> dict[str, Any]:
@@ -109,7 +112,25 @@ def build_render_payload(context: RenderContext) -> dict[str, Any]:
         scorecard_packets=context.scorecard_packets,
     )
     visible_delta_rows = _limit_visible_delta_rows(delta_rows, context.report.edition)
-    workstreams = tuple(ws for ws in context.workstreams if ws.blurb.strip() or ws.items)
+    workstreams = tuple(replace(ws, blurb="Narrative gap: no current text.") if ws.narrative_empty and not ws.blurb.strip() and not context.carry_forward_prose and ws.risk != RiskLevel.MEDIUM else ws
+                        for ws in context.workstreams if ws.blurb.strip() or ws.items or (ws.narrative_empty and not context.carry_forward_prose))
+    if not context.carry_forward_prose:
+        risks = {}
+        titles = {}
+        for scorecard in context.scorecards:
+            for dimension in scorecard.dimensions:
+                section_id = build_anchor(f"{scorecard.scorecard_name}-{dimension.name}")
+                risks[section_id] = dimension.risk
+                titles[section_id] = dimension.display_name or dimension.name
+        empty_ids = {key for key in context.inherited_section_ids if key != "exec_summary" and not context.report.workstream_blurbs.get(key, "").strip()}
+        workstreams += empty_workstream_data(empty_ids, workstreams, context.report.issue_number, risks, titles)
+        workstreams = tuple(replace(ws, blurb="Narrative gap: no current text.") if ws.narrative_empty and not ws.blurb.strip() and ws.risk != RiskLevel.MEDIUM else ws for ws in workstreams)
+    continuity = context.continuity
+    if continuity is not None and not context.carry_forward_prose:
+        continuity = replace(continuity, chapters=tuple(
+            replace(chapter, note="Narrative gap: no current text.") if not chapter.note.strip() else chapter
+            for chapter in continuity.chapters
+        ))
     visible_detail_section_ids = {workstream.section_id for workstream in workstreams}
     focused_unchanged_dimension_counts = {
         scorecard.scorecard_name: sum(
@@ -174,7 +195,7 @@ def build_render_payload(context: RenderContext) -> dict[str, Any]:
         "type_scale_v2": context.type_scale_v2,
         "projector_profile": context.projector_profile,
         "executive_style": context.executive_style,
-        "continuity": context.continuity,
+        "continuity": continuity,
         "show_footer": context.show_footer,
         "hidden_render_sections": context.hidden_render_sections,
         "exec_summary_citations": context.exec_summary_citations,
@@ -205,6 +226,7 @@ class HTMLRenderer:
         reports_root: Path = REPORTS_ROOT,
         templates_root: Path = TEMPLATES_ROOT,
     ) -> None:
+        self.reports_root = reports_root
         search_paths = [str(reports_root / edition_name / "templates"), str(templates_root)]
         self.environment = Environment(
             loader=FileSystemLoader(search_paths),
@@ -216,12 +238,20 @@ class HTMLRenderer:
         configure_jinja_environment(self.environment)
 
     def render(self, context: RenderContext) -> str:
+        context = _resolve_render_prose_setting(context, self.reports_root)
         template_name = _select_template(context.report.edition, context.layout_mode)
         payload = build_render_payload(context)
         try:
-            return self._get_template(template_name).render(**payload)
+            rendered = self._get_template(template_name).render(**payload)
         except TemplateNotFound as exc:
             raise RenderError(f"Missing template: {template_name}") from exc
+        from src.core.stages.narrative_stage import prose_preview_path, render_prose_preview
+        preview = render_prose_preview(context.edition_meta.edition, context.report.issue_number, self.reports_root)
+        if preview:
+            path = prose_preview_path(context.edition_meta.edition, context.report.issue_number, self.reports_root)
+            if not path.with_suffix(".html").exists():
+                path.with_suffix(".html").write_text(rendered.replace("</body>", f"{preview}</body>"), encoding="utf-8")
+        return rendered
 
     def render_fragment(self, template_name: str, **context: Any) -> str:
         try:
@@ -247,6 +277,12 @@ def _warn_if_deprecated_template(template_name: str) -> None:
             DeprecationWarning,
             stacklevel=3,
         )
+
+
+def _resolve_render_prose_setting(context: RenderContext, reports_root: Path) -> RenderContext:
+    from src.core.edition_resolver import resolve_edition
+    edition = resolve_edition(context.edition_meta.edition, programs_root=reports_root.parent / "programs")
+    return replace(context, carry_forward_prose=edition.edition.carry_forward_prose) if edition is not None else context
 
 
 def _select_template(edition_type: EditionType, layout_mode: str = "dashboard") -> str:

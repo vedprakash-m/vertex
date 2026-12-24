@@ -6,9 +6,11 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from random import Random
+from typing import Any
 
 from src.core.archive_store import get_dimension_history
-from src.core.models import Confidence, DeltaKind, DeltaSet, EnumParserMixin, WorkItem
+from src.core.jinja_filters import build_anchor
+from src.core.models import Confidence, DeltaKind, DeltaSet, EnumParserMixin, ReviewState, WorkItem
 from src.core.models_v2 import TrajectoryPoint
 from src.core.trajectory_analyzer import DriftPattern, count_eta_slips
 from src.core.view_models import WorkstreamData
@@ -246,6 +248,25 @@ def build_forecast_assessment(
     if not candidates:
         return None
     return max(candidates, key=lambda candidate: (candidate.slip_days, candidate.confidence.value))
+
+
+def forecast_workstreams(bundle: Any, workstreams: tuple[WorkstreamData, ...],
+                         packets: dict[str, dict[str, Any]], items: tuple[WorkItem, ...]) -> tuple[WorkstreamData, ...]:
+    if getattr(bundle, "chapter_contract", None) is None:
+        return workstreams
+    by_id = {item.id: item for item in items}
+    rows = []
+    for scorecard in bundle.config.scorecards:
+        for dimension in scorecard.dimensions:
+            packet = packets.get(scorecard.name, {}).get(dimension.name)
+            if packet is None:
+                continue
+            rows.append(WorkstreamData(
+                section_id=build_anchor(f"{scorecard.name}-{dimension.name}"), title=dimension.name, blurb="",
+                dependency_cascades=(), items=tuple(by_id[item_id] for item_id in packet.item_ids if item_id in by_id),
+                citations=(), review_state=ReviewState.PENDING, blocked_count=packet.blocked_count,
+            ))
+    return tuple(rows)
 
 
 def _forecast_confidence(

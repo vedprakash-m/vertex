@@ -8,10 +8,12 @@
     <td style="padding:0 0 12px 0;">
       {% set column_count = sc.dimensions | length %}
       {% set use_row_fallback = mobile_safe_scorecards == "row" and column_count <= 2 %}
-      {% set tile_width = 42 if use_row_fallback else ((100 / column_count) | round(2) if column_count else 100) %}
+        {% for row in sc.dimensions | batch(5) %}
+        {% set row_count = row | length %}
+        {% set tile_width = 20.0 if column_count > 5 else (42 if use_row_fallback else ((100 / row_count) | round(2))) %}
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; margin:0;">
         <tr>
-          {% for dimension in sc.dimensions %}
+          {% for dimension in row %}
           {% set packet = scorecard_packets.get(sc.scorecard_name, {}).get(dimension.name) %}
           {% set detail_anchor = (sc.scorecard_name ~ '-' ~ dimension.name) | build_anchor %}
           {% set detail_section = ordered_sections | selectattr("kind", "equalto", "workstream") | selectattr("workstream.section_id", "equalto", detail_anchor) | first | default(none) %}
@@ -26,6 +28,7 @@
           {% elif not secondary_label and dimension.risk.value != "done" and packet and packet.next_target_date %}
             {% set secondary_label = packet.next_target_date | format_date("%m/%d") %}
           {% endif %}
+          {% if column_count <= 5 %}
           <td width="{{ tile_width }}%" style="width:{{ tile_width }}%; padding:{% if loop.last %}0{% else %}0 3px 0 0{% endif %}; vertical-align:top;">
             <table role="presentation" width="100%" height="100%" cellpadding="0" cellspacing="0" border="0" title="{{ packet | evidence_tooltip if packet else '' }}" style="width:100%; height:100%; border-collapse:collapse; background-color:{{ tile_bg }}; border-top:3px solid {{ tile_border }}">
               <tr>
@@ -37,9 +40,36 @@
               </tr>
             </table>
           </td>
+          {% else %}
+          <td width="{{ tile_width }}%" height="82" bgcolor="{{ tile_bg }}" style="width:{{ tile_width }}%; height:82px; padding:0;{% if not loop.last or column_count > 5 and row_count < 5 %} border-right:3px solid #FFFFFF;{% endif %} background-color:{{ tile_bg }}; vertical-align:top;">
+            <table role="presentation" width="100%" height="100%" cellpadding="0" cellspacing="0" border="0" title="{{ packet | evidence_tooltip if packet else '' }}" style="width:100%; height:100%; border-collapse:collapse; border-top:3px solid {{ tile_border }};">
+              <tr>
+                <td style="padding:8px 4px 0 4px; text-align:center; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">
+                  <p style="margin:0 0 6px 0; font-size:10px; line-height:1.2; font-weight:700; letter-spacing:0.02em; text-transform:uppercase; color:{{ tile_fg }}; min-height:22px; overflow-wrap:anywhere; word-break:break-word; white-space:normal;">{% if detail_section %}<a href="#{{ workstream_anchor(detail_section.workstream) }}" style="color:{{ tile_fg }}; text-decoration:none; overflow-wrap:anywhere; word-break:break-word;">{{ scorecard_label | scorecard_short_label }}</a>{% else %}{{ scorecard_label | scorecard_short_label }}{% endif %}</p>
+                </td>
+              </tr>
+              <tr>
+                <td height="100%" style="height:100%; padding:0 4px; text-align:center; vertical-align:top;">
+                  <p style="margin:0 0 6px 0; font-size:11px; line-height:1.2; color:{{ tile_fg }}; min-height:22px; overflow-wrap:anywhere; word-break:break-word;">{{ (secondary_label or '&nbsp;') | safe }}</p>
+                </td>
+              </tr>
+              <tr>
+                <td height="1" style="height:1px; padding:0 4px 6px 4px; text-align:center; vertical-align:bottom;">
+                  <p style="margin:0; font-size:13px; line-height:1.2; font-weight:700; color:{{ tile_fg }}; overflow-wrap:anywhere; word-break:break-word;">{{ status_label }}</p>
+                </td>
+              </tr>
+            </table>
+          </td>
+          {% endif %}
           {% endfor %}
+          {% if column_count > 5 and row_count < 5 %}
+          {% for empty in range(5 - row_count) %}
+          <td width="{{ tile_width }}%" style="width:{{ tile_width }}%; padding:0;"></td>
+          {% endfor %}
+          {% endif %}
         </tr>
       </table>
+        {% endfor %}
       {% set unchanged_count = focused_unchanged_dimension_counts.get(sc.scorecard_name, 0) %}
       {% if sc.footnote %}
       <p style="margin:8px 0 0 0; font-size:11px; line-height:1.4; color:#6B7280;{% if not _exec %} font-style:italic;{% endif %}">{{ sc.footnote }}</p>

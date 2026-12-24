@@ -174,6 +174,7 @@ Numeric CLI command semantics are owned by `tests/contracts/cli_reference_snapsh
 | `executive_style` | `bool` | No | `False` |
 | `calibration_pilot` | `bool` | No | `False` |
 | `audience_scope_ids` | `tuple[str, ...]` | No | `()` |
+| `carry_forward_prose` | `bool` | No | `False` |
 
 ### `ADOConfig`
 

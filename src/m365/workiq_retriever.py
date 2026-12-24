@@ -47,6 +47,7 @@ def workiq_access_available(capabilities: Any, *, allow_cli: bool = False) -> bo
 class _QueryScope:
     name: str
     deadline: float
+    call_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +82,7 @@ class WorkIQRunBudget:
     _steps: ContextVar[tuple[_QueryScope, ...]] = field(init=False)
     _lock: Any = field(default_factory=threading.RLock, init=False)
     _last_observed_at: float | None = field(default=None, init=False)
+    _discovery_minimum: float | None = field(default=None, init=False)
 
     @property
     def _active_query(self) -> str | None:
@@ -186,7 +188,11 @@ class WorkIQRunBudget:
         if parent:
             remaining = max(0.0, min(remaining, parent[-1].deadline - now))
         deadline = now + (remaining / 2 if half else remaining)
-        token = self._steps.set((*parent, _QueryScope(name, deadline)))
+        remaining_calls = max(0, self.max_calls - self.calls_made)
+        if parent and parent[-1].call_limit is not None:
+            remaining_calls = max(0, min(remaining_calls, parent[-1].call_limit - self.calls_made))
+        call_limit = self.calls_made + (remaining_calls // 2 if half else remaining_calls)
+        token = self._steps.set((*parent, _QueryScope(name, deadline, call_limit)))
         try:
             yield
         finally:
@@ -194,9 +200,26 @@ class WorkIQRunBudget:
 
     def step_exhausted(self) -> bool:
         assert self.clock is not None
-        return self.retrieval_remaining() <= 0 or bool(
-            self._steps.get() and self.clock() >= self._steps.get()[-1].deadline
-        )
+        return self.stop_reason() is not None
+
+    def stop_reason(self) -> str | None:
+        assert self.clock is not None
+        steps = self._steps.get()
+        call_limit = steps[-1].call_limit if steps else None
+        if self.calls_made >= self.max_calls or (call_limit is not None and self.calls_made >= call_limit):
+            return "call_limit"
+        if self.retrieval_remaining() <= 0 or bool(
+            steps and self.clock() > steps[-1].deadline
+        ):
+            return "time_limit"
+        if self._active_query and self._active_query.startswith("discovery:") and self._discovery_minimum is not None:
+            if self.step_remaining() < self._discovery_minimum:
+                return "time_limit"
+        return None
+
+    def discovery_admitted(self, minimum_seconds: float) -> bool:
+        self._discovery_minimum = minimum_seconds
+        return self.stop_reason() is None and self.step_remaining() >= minimum_seconds
 
     def register_queries(self, names: tuple[str, ...]) -> None:
         with self._lock:
@@ -226,7 +249,7 @@ class WorkIQRunBudget:
             remaining = max(0.0, self.max_wall_clock_seconds - (self._last_observed_at - self.started_at)
                             - self.retrieval_reserve_seconds)
             pending = len(self.pending_queries) - int(name in self.pending_queries)
-            reserve = min(
+            reserve = 0 if name.startswith("discovery:") else min(
                 remaining - remaining / (pending + 1),
                 self.minimum_query_seconds * max(0, pending),
             )
@@ -251,6 +274,13 @@ class WorkIQRunBudget:
     def reserve_call(self) -> float | None:
         with self._lock:
             remaining = self.retrieval_remaining()
+            steps = self._steps.get()
+            call_limit = steps[-1].call_limit if steps else None
+            if call_limit is not None:
+                if self.calls_made >= call_limit:
+                    if self._active_query is not None:
+                        self.mark_incomplete(self._active_query, "not_started")
+                    return None
             if self._steps.get():
                 assert self._last_observed_at is not None
                 remaining = min(remaining, max(0.0, self._steps.get()[-1].deadline - self._last_observed_at))

@@ -1531,6 +1531,7 @@ def test_expand_with_linked_items_reports_omitted_seed_as_unresolved() -> None:
     [
         "Microsoft.VSTS.Common.Affects-Forward",
         "System.LinkTypes.Duplicate-Forward",
+        "System.LinkTypes.Duplicate-Reverse",
     ],
 )
 def test_expand_with_linked_items_follows_affects_and_duplicate(rel_type: str) -> None:
@@ -1542,6 +1543,23 @@ def test_expand_with_linked_items_follows_affects_and_duplicate(rel_type: str) -
     )
 
     assert result.linked_ids == frozenset({2001})
+
+
+@pytest.mark.parametrize("rel_type", [
+    "System.LinkTypes.Remote.Related",
+    "System.LinkTypes.Remote.Dependency-Forward",
+    "System.LinkTypes.Remote.Dependency-Reverse",
+])
+def test_remote_relation_never_expands_a_matching_local_id(rel_type: str) -> None:
+    client = _RelationsClient({
+        1001: [_relation(rel_type, "https://other.example/project/_apis/wit/workItems/2001")],
+        2001: [_relation("System.LinkTypes.Related", "vstfs:///WorkItemTracking/WorkItem/3001")],
+    })
+    result = expand_with_linked_items(client, frozenset({1001}), max_depth=3)
+    assert result.linked_ids == frozenset()
+    assert result.external_target_count == 1
+    assert result.errors == ()
+    assert [(outcome.seed_id, outcome.status.value) for outcome in result.outcomes] == [(1001, "complete")]
 
 
 @pytest.mark.parametrize("rel_type", [
@@ -1626,6 +1644,6 @@ def test_expansion_preserves_known_links_and_quarantine_across_depths() -> None:
         9001: [_relation("Related", "vstfs:///WorkItemTracking/WorkItem/9003")],
     })
     result = expand_with_linked_items(client, frozenset({1001}), max_depth=2)
-    assert result.linked_ids == frozenset({2001, 3001})
-    assert {error.ref_id for error in result.errors} == {"1001", "2001"}
-    assert len(result.errors) == 2
+    assert result.linked_ids == frozenset({2001, 3001, 9002})
+    assert {error.ref_id for error in result.errors} == {"1001"}
+    assert len(result.errors) == 1

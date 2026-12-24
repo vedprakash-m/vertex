@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,12 @@ class DeckMilestoneRow:
     evidence_truth_level: str | None = None
     evidence_disputed: bool = False
     evidence_stale: bool = False
+    owner_alias: str | None = None
+    owner_name: str = "Unknown"
+    target_year: int | None = None
+    observed_completion_date: date | None = None
+    sentence: str = ""
+    completion_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

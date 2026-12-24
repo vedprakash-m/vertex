@@ -3,18 +3,24 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 from typing import Any
 
 from src.core.archive_store import find_latest_confirmed_entry, load_previous_confirmed_snapshot, read_archive_index
 from src.core.config_loader import REPORTS_ROOT, load_bundle
 from src.core.draft_artifact_store import load_draft_state
+from src.core.edition_resolver import get_program_output_dir
 from src.core.edition_resolver import find_edition_yaml, resolve_edition
 from src.core.exceptions import ConfigError
 from src.core.gather_run_manifest import get_verified_committed_run_state
 from src.core.models import ArchiveIndex, EditionType
-from src.core.narrative_store import delete_narratives_dir
+from src.core.narrative_store import _directory_is_seedable, delete_narratives_dir, get_narratives_dir
 from src.core.overrides_store import (
+    load_archived_overrides,
+    load_overrides,
+    operator_checks_for_prior,
     preview_overrides_from_prior,
+    same_prose_checks,
     seed_overrides_from_prior,
 )
 from src.core.overrides_store import delete_seedable_overrides
@@ -61,6 +67,7 @@ class ResolutionStage:
             ctx.edition_name,
             programs_root=programs_root,
         ) if find_edition_yaml(ctx.edition_name, programs_root=programs_root) is not None else None
+        carry_forward_prose = resolved_v2.edition.carry_forward_prose if resolved_v2 is not None else bundle.config.edition.carry_forward_prose
         artifact_root_kwargs = {"programs_root": programs_root} if resolved_v2 is not None else {}
         archive_index = read_archive_index(
             ctx.edition_name, archive_root=resolved_archive_root, **artifact_root_kwargs,
@@ -90,6 +97,8 @@ class ResolutionStage:
                 trusted_baseline_issue_number = _prior.issue_number
                 trusted_baseline_from_archive = True
         resolved_edition_type = EditionType.from_string(ctx.edition_type_override or bundle.config.edition.type)
+        if ctx.reseed and resolved_edition_type in {EditionType.DECK, EditionType.LOOKBACK}:
+            raise ConfigError(f"--reseed is not supported for {resolved_edition_type.value.title()}.")
         fact_snapshot_pin = None
         fact_snapshot = None
         if (
@@ -126,13 +135,18 @@ class ResolutionStage:
                     "Report blocked: retained snapshot contains ineligible facts. "
                     "Inspect fact provenance, gather evidence and the legacy cutoff before retrying."
                 )
-        if ctx.reseed and not ctx.dry_run:
-            delete_narratives_dir(
-                ctx.edition_name,
-                resolved_issue_number,
-                reports_root=resolved_reports_root,
+        if ctx.reseed and not ctx.dry_run and carry_forward_prose:
+            target_narratives = get_narratives_dir(
+                ctx.edition_name, resolved_issue_number, resolved_reports_root,
                 programs_root=programs_root if resolved_v2 is not None else None,
             )
+            if _directory_is_seedable(target_narratives, carry_forward_prose=carry_forward_prose):
+                delete_narratives_dir(
+                    ctx.edition_name,
+                    resolved_issue_number,
+                    reports_root=resolved_reports_root,
+                    programs_root=programs_root if resolved_v2 is not None else None,
+                )
             delete_seedable_overrides(
                 ctx.edition_name,
                 resolved_issue_number,
@@ -160,6 +174,7 @@ class ResolutionStage:
                         reports_root=resolved_reports_root,
                         archive_root=resolved_archive_root,
                         programs_root=programs_root if resolved_v2 is not None else None,
+                        carry_forward_prose=carry_forward_prose,
                     )
             else:
                 overrides_seeding = seed_overrides_from_prior(
@@ -169,7 +184,40 @@ class ResolutionStage:
                     reports_root=resolved_reports_root,
                     archive_root=resolved_archive_root,
                     programs_root=programs_root if resolved_v2 is not None else None,
+                    carry_forward_prose=carry_forward_prose,
                 )
+        if not carry_forward_prose and trusted_baseline_issue_number is not None:
+            prior_document = load_overrides(
+                ctx.edition_name, reports_root=resolved_reports_root, issue_number=trusted_baseline_issue_number,
+                programs_root=programs_root if resolved_v2 is not None else None,
+            ) or load_archived_overrides(ctx.edition_name, trusted_baseline_issue_number, archive_root=resolved_archive_root)
+            checks = (
+                overrides_seeding.operator_checks if overrides_seeding is not None and overrides_seeding.operator_checks
+                else operator_checks_for_prior(trusted_baseline_issue_number, prior_document) if prior_document is not None
+                else (f"Check before publishing (source issue {trusted_baseline_issue_number:03d}):",)
+            )
+        else:
+            checks = ()
+        if trusted_baseline_issue_number is not None:
+            same = same_prose_checks(
+                ctx.edition_name, resolved_issue_number, trusted_baseline_issue_number, resolved_reports_root,
+                resolved_archive_root, programs_root=programs_root if resolved_v2 is not None else None,
+            )
+            if same and not checks:
+                checks = (f"Check before publishing (source issue {trusted_baseline_issue_number:03d}):",)
+            checks += same
+        if checks:
+            output_root = (
+                get_program_output_dir(ctx.edition_name, programs_root=programs_root)
+                if resolved_v2 is not None else resolved_reports_root / ctx.edition_name
+            )
+            output_dir = output_root / f"issue_{resolved_issue_number:03d}"
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "check_before_publishing.txt").write_text(
+                "\n".join(checks) + "\n", encoding="utf-8",
+            )
+            for check in checks:
+                print(check, file=sys.stderr)
         if resolved_v2 is not None and resolved_edition_type != EditionType.LOOKBACK and fact_snapshot_pin is None:
             fact_store = ProgramFactStore(
                 resolved_v2.program.id, db_root=_resolve_fact_db_root(programs_root),

@@ -140,6 +140,7 @@ def generate_section_revision_proposals(
         eta_forecasts=ctx.eta_forecasts,
         approved_signals=approved_signals,
         workstreams=(ctx.resolved_v2.workstreams if ctx.resolved_v2 is not None else ()),
+        programs_root=ctx.programs_root,
     )
     if ctx.section_filter_ids:
         # Explicit --sections flag: filter to only the requested workstream sections.

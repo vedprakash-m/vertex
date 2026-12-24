@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from src.commands.report_prose_support import report_diff_summary, reseed_preview_artifacts
 """Top-level report command facade.
 
 Decomposition note (rev. 323 + 329, D-14 closure)
@@ -452,7 +453,7 @@ def report_command(
     issue: int | None = typer.Option(None, "--issue", help="Issue number to render. Defaults to next issue."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Generate draft outputs without archive writes. Narrative seeding may still write draft narrative files for the current issue."),
     projector_preview: bool = typer.Option(False, "--projector-preview", help="Write a separate 1080p HTML preview for a newsletter dry run."),
-    reseed: bool = typer.Option(False, "--reseed", help="Delete seedable draft narratives for the target issue before re-seeding from the trusted baseline. Dry-run only."),
+    reseed: bool = typer.Option(False, "--reseed", help="Write a separate prior-text preview without changing the normal draft or manifest. Dry-run only."),
     no_seed: bool = typer.Option(False, "--no-seed", help="Skip trusted-baseline narrative seeding for this run and render from scaffold templates or existing narratives instead."),
     offline: bool = typer.Option(False, "--offline", help="Render from the newest cached snapshot without live ADO or Kusto calls."),
     diff_mode: bool = typer.Option(False, "--diff", help="Compare the current draft against the last dry-run and print a diff summary."),
@@ -511,6 +512,8 @@ def report_command(
         typer.echo(_HISTORICAL_ISSUE_GUARD_MESSAGE)
         return
     effective_edition_type = resolved_option_type or EditionType.from_string(load_result.bundle.config.edition.type)
+    if reseed and effective_edition_type in {EditionType.LOOKBACK, EditionType.DECK}:
+        raise typer.BadParameter(f"--reseed is not supported for {effective_edition_type.value.title()}.")
     if projector_preview and effective_edition_type in {EditionType.DECK, EditionType.LOOKBACK}:
         raise typer.BadParameter("--projector-preview requires a newsletter --dry-run.")
     section_filter_ids = _normalize_section_filter_ids(sections)
@@ -1143,6 +1146,8 @@ class _LookbackStage:
     def execute(self, ctx: StageContext) -> StageContext:
         if ctx.resolved_edition_type != EditionType.LOOKBACK or ctx.artifacts is not None:
             return ctx
+        if ctx.reseed:
+            raise ConfigError("--reseed is not supported for Lookback.")
         if (
             ctx.bundle is None
             or ctx.archive_index is None
@@ -1270,24 +1275,10 @@ class _OutputStage:
                         ),
                     },
                 ))
-        diff_summary = None
-        if ctx.diff_mode and ctx.previous_dry_run_state is not None and ctx.evidence_by_item is not None:
-            ado_lines = _build_draft_ado_diff_lines(
-                previous_dry_run_state=ctx.previous_dry_run_state,
-                current_items=ctx.items,
-                current_evidence_by_item=ctx.evidence_by_item,
-                current_issue_number=ctx.resolved_issue_number,
-                current_data_as_of=ctx.data_as_of,
-                current_edition_type=ctx.resolved_edition_type,
-            )
-            diff_summary = build_report_diff_summary(
-                previous_dry_run_state=ctx.previous_dry_run_state,
-                current_issue_number=ctx.resolved_issue_number,
-                current_override_snapshot=ctx.override_snapshot,
-                current_top_3_now=ctx.top_3_now,
-                current_exec_summary_text=ctx.render_exec_summary_text,
-                ado_lines=ado_lines,
-            )
+        diff_summary = report_diff_summary(ctx, _build_draft_ado_diff_lines, build_report_diff_summary)
+
+        if ctx.dry_run and ctx.reseed:
+            return reseed_preview_artifacts(ctx, diff_summary)
 
         html_path: Path | None = None
         md_path: Path | None = None
