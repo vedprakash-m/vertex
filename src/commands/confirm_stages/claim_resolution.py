@@ -40,9 +40,10 @@ from src.core.claim_tracker import (
 )
 from src.core.edition_resolver import PROGRAMS_ROOT, resolve_edition
 from src.core.models import WorkItem
-from src.core.narrative_store import load_narratives
+from src.core.narrative_store import load_narratives, strip_scaffold_comments
 from src.core.overrides_store import _resolve_artifact_edition
 from src.core.quality_gates import GateEvaluation, QualityGateReport
+from src.core.snapshot_store import get_archive_root
 
 
 def resolve_confirm_claim_extraction(
@@ -216,6 +217,29 @@ def prepare_confirm_claim_extraction_for_v2(
     return extraction_result, extraction_mode, warnings, calibration_record
 
 
+def load_claim_narratives(
+    edition: str, issue: int, *, reports_root: Path, archive_root: Path, programs_root: Path | None = None,
+) -> dict[str, str]:
+    directory = get_archive_root(edition, archive_root, programs_root=programs_root) / "narratives" / f"issue_{issue:03d}"
+    return {
+        path.name: strip_scaffold_comments(path.read_text(encoding="utf-8"))
+        for path in sorted(directory.glob("*.md"))
+    }
+
+
+def _narrative_hidden(filename: str, removed: set[str]) -> bool:
+    stem = filename.removesuffix(".md")
+    if stem.startswith("ws_"):
+        section = f"workstream:{stem.removeprefix('ws_')}"
+    elif stem.startswith("chapter_"):
+        section = f"chapter:{stem.removeprefix('chapter_')}"
+    else:
+        section = stem
+    bare = section.split(":", 1)[-1]
+    return any(value in removed for value in (section, bare, section.replace("_", "-"), bare.replace("_", "-"),
+                                               section.replace("-", "_"), bare.replace("-", "_")))
+
+
 def record_confirmed_claims_for_v2(
         *,
         edition_name: str,
@@ -228,6 +252,9 @@ def record_confirmed_claims_for_v2(
         extraction_mode: str = "regex",
         resolve_extraction_if_missing: bool = True,
         programs_root: Path | None = None,
+        removed_sections: tuple[str, ...] = (),
+        archive_root: Path | None = None,
+        use_structured_runner: bool = False,
 ) -> tuple[str, ...]:
         selected_programs_root = programs_root
         if selected_programs_root is not None:
@@ -251,25 +278,32 @@ def record_confirmed_claims_for_v2(
             return ()
 
         workstream_area_paths = {workstream.id: workstream.area_paths for workstream in resolved.workstreams}
-        narratives = load_narratives(
+        narratives = load_claim_narratives(
             edition_name,
             issue_number,
             reports_root=reports_root,
+            archive_root=archive_root if archive_root is not None else reports_root.parent / "archive",
             **({"programs_root": programs_root} if selected_programs_root is not None else {}),
         )
+        visible_narratives = {
+            filename: content for filename, content in narratives.items()
+            if not _narrative_hidden(filename, set(removed_sections))
+        }
+        rerun_for_visibility = len(visible_narratives) != len(narratives) and extraction_result is not None
         warnings: list[str] = []
-        if extraction_result is None and resolve_extraction_if_missing:
+        if rerun_for_visibility or (extraction_result is None and resolve_extraction_if_missing):
             extraction_result, extraction_mode, extractor_warnings = resolve_confirm_claim_extraction(
                 resolved=resolved,
                 edition_name=edition_name,
                 issue_number=issue_number,
                 confirmed_at=confirmed_at,
-                narratives=narratives,
+                narratives=visible_narratives,
                 items=items,
                 valid_workstream_ids=tuple(workstream_area_paths),
                 workstream_area_paths=workstream_area_paths,
                 legacy_regex_extractor=legacy_regex_extractor,
                 programs_root=programs_root,
+                use_structured_runner=use_structured_runner,
             )
             warnings.extend(extractor_warnings)
         elif extraction_result is None:
@@ -279,7 +313,7 @@ def record_confirmed_claims_for_v2(
             edition_id=edition_name,
             issue_number=issue_number,
             claim_date=confirmed_at.date(),
-            narratives=narratives,
+            narratives=visible_narratives,
             items=items,
             valid_workstream_ids=tuple(workstream_area_paths),
             workstream_area_paths=workstream_area_paths,

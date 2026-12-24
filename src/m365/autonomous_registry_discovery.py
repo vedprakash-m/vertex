@@ -217,6 +217,7 @@ def run_m365_discovery_pass(
     own_limit = getattr(bridge_client, "max_call_timeout_seconds", AgencyBridge.WORKIQ_TIMEOUT)
     minimum = min(WORKIQ_DISCOVERY_MIN_SECONDS, own_limit)
     source_counts = {source: [0, 0, 0] for source, _ in sources}
+    source_reasons: dict[str, dict[str, int]] = {source: {} for source, _ in sources}
     source_known = {source: True for source, _ in sources}
     source_entered = {source: False for source, _ in sources}
     source_stopped: dict[str, str | None] = {source: None for source, _ in sources}
@@ -256,6 +257,10 @@ def run_m365_discovery_pass(
                 source_counts[source][0] += counts.get("received", 0)
                 source_counts[source][1] += len(query_artifacts)
                 source_counts[source][2] += counts.get("received", 0) - len(query_artifacts)
+                for key, value in counts.items():
+                    if key.startswith("reason:"):
+                        reason = key.removeprefix("reason:")
+                        source_reasons[source][reason] = source_reasons[source].get(reason, 0) + value
             else:
                 source_known[source] = False
             if plan_receipt_sink is not None:
@@ -265,7 +270,7 @@ def run_m365_discovery_pass(
                 plan_receipt_sink.append(_discovery_receipt(query_name, status, elapsed,
                     counts.get("received"), len(query_artifacts) if counts else None,
                     counts.get("received", 0) - len(query_artifacts) if counts else None,
-                    reason, (("unknown", counts["received"] - len(query_artifacts)),) if counts and counts["received"] > len(query_artifacts) else ()))
+                    reason, _discard_reason_rows(counts, len(query_artifacts))))
             discovered_artifacts.extend(query_artifacts)
             if isinstance(budget, WorkIQRunBudget) and query_name in budget.incomplete_queries:
                 query_error = query_error or budget.incomplete_queries[query_name]
@@ -286,7 +291,7 @@ def run_m365_discovery_pass(
                 source_counts[source][0] if source_known[source] and source_entered[source] else None,
                 source_counts[source][1] if source_known[source] and source_entered[source] else None,
                 source_counts[source][2] if source_known[source] and source_entered[source] else None,
-                reason, (("unknown", source_counts[source][2]),) if source_counts[source][2] > 0 else ()))
+                reason, _discard_reason_rows(source_reasons[source], source_counts[source][2], aggregate=True)))
 
     if not discovered_artifacts:
         return (), tuple(discovery_errors)
@@ -310,6 +315,21 @@ def _discovery_receipt(name: str, status: str, elapsed: float, received: int | N
         elapsed_seconds=elapsed, started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
         reason_category=reason or ("not_started" if status == "not_started" else None),
         received=received, kept=kept, discarded=discarded, discard_reasons=discard_reasons)
+
+
+def _discard_reason_rows(counts: dict[str, int], kept_or_discarded: int, *, aggregate: bool = False) -> tuple[tuple[str, int], ...]:
+    discarded = kept_or_discarded if aggregate else max(0, counts.get("received", 0) - kept_or_discarded)
+    reasons = {key.removeprefix("reason:"): value for key, value in counts.items() if aggregate or key.startswith("reason:")}
+    remaining = discarded
+    bounded = []
+    for reason, value in reasons.items():
+        amount = min(max(0, value), remaining)
+        if amount:
+            bounded.append((reason, amount))
+            remaining -= amount
+    if remaining:
+        bounded.append(("unknown", remaining))
+    return tuple(bounded)
 
 
 def discover_thread_registry_artifacts(
@@ -352,12 +372,20 @@ def discover_thread_registry_artifacts(
         raw = getattr(bridge_client, "last_workiq_payload", None)
         raw_count = _raw_record_count(raw)
         record_counts["received"] = raw_count if raw_count is not None else len(workiq_payload_records(payload))
+        if raw_count is not None and raw_count > len(workiq_payload_records(payload)):
+            record_counts["reason:no_usable_record"] = raw_count - len(workiq_payload_records(payload))
     if not workiq_payload_records(payload) and last_error:
         return (), f"{source_hint} discovery failed: {last_error}"
     discovered_artifacts: list[M365RegistryArtifact] = []
     for record in workiq_payload_records(payload):
         thread_id = workiq_thread_id(record)
-        if thread_id is None or thread_id in tracked_ids:
+        if thread_id in tracked_ids:
+            if record_counts is not None:
+                record_counts["reason:duplicate"] = record_counts.get("reason:duplicate", 0) + 1
+            continue
+        if thread_id is None or thread_id.casefold().startswith(("http://", "https://")):
+            if record_counts is not None:
+                record_counts["reason:no_identity"] = record_counts.get("reason:no_identity", 0) + 1
             continue
         channel_name = optional_string(record.get("channel") or record.get("teamChannel"))
         decision = topic_router.route_artifact(
@@ -423,12 +451,20 @@ def discover_calendar_registry_artifacts(
     last_error = bridge_client.last_mcp_error() if hasattr(bridge_client, "last_mcp_error") else None
     if record_counts is not None and (bool(page.records) or page.discarded_count > 0 or not last_error):
         record_counts["received"] = len(page.records) + page.discarded_count
+        for reason, count in getattr(page, "discard_reasons", ()):
+            record_counts[f"reason:{reason}"] = record_counts.get(f"reason:{reason}", 0) + count
     if not page.records and last_error:
         return (), f"calendar discovery failed: {last_error}"
     discovered_artifacts: list[M365RegistryArtifact] = []
     for record in page.records:
         series_id = normalize_meeting_id(record.series_master_id or record.meeting_id or record.web_url or record.source_id)
-        if series_id is None or series_id in tracked_ids:
+        if series_id is None:
+            if record_counts is not None:
+                record_counts["reason:no_identity"] = record_counts.get("reason:no_identity", 0) + 1
+            continue
+        if series_id in tracked_ids:
+            if record_counts is not None:
+                record_counts["reason:duplicate"] = record_counts.get("reason:duplicate", 0) + 1
             continue
         label = (record.subject or f"M365 meeting {series_id[:8]}").strip()
         preview_parts = [label]

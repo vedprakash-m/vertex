@@ -214,7 +214,7 @@ def test_execute_archive_transaction_records_semantic_index_warning(
     tmp_path: Path, monkeypatch, program_backed: bool,
 ) -> None:
     dirty_calls: list[str] = []
-    callback_roots: dict[str, Path] = {}
+    callback_roots: dict[str, Any] = {}
 
     monkeypatch.setattr(archive_transaction, "create_checkpoint_snapshot", lambda *args, **kwargs: None)
     monkeypatch.setattr(archive_transaction, "ArchiveLock", lambda path: nullcontext())
@@ -250,6 +250,9 @@ def test_execute_archive_transaction_records_semantic_index_warning(
 
     def record_claims(**kwargs):
         callback_roots["claims"] = kwargs.get("programs_root")
+        callback_roots["removed"] = kwargs["removed_sections"]
+        callback_roots["archive"] = kwargs["archive_root"]
+        callback_roots["structured"] = kwargs["use_structured_runner"]
         return ()
 
     result = archive_transaction.execute_archive_transaction(
@@ -272,7 +275,9 @@ def test_execute_archive_transaction_records_semantic_index_warning(
         ),
         bundle=SimpleNamespace(),
         manifest=_manifest(),
-        overrides_document=SimpleNamespace(scorecards=()),
+        overrides_document=SimpleNamespace(scorecards=(), removed_sections=("hidden-section",)),
+        removed_sections=("hidden-section",),
+        use_structured_runner=True,
         vitality_archive_entry=None,
         chart_cache_entries=None,
         review_status_path=tmp_path / "review.yaml",
@@ -312,6 +317,7 @@ def test_execute_archive_transaction_records_semantic_index_warning(
     expected_root = programs_root if program_backed else None
     assert callback_roots == {
         "overrides": expected_root, "claims": expected_root,
+        "removed": ("hidden-section",), "archive": tmp_path / "archive", "structured": True,
         **({"dirty": expected_root} if program_backed else {}),
     }
 
@@ -711,6 +717,30 @@ def _spine_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict
         "get_signal_class_fn": lambda signal: archive_transaction.SignalClass.INFO,
         "upsert_risk_from_signal_fn": lambda *args, **kwargs: None,
     }, effects
+
+
+def test_archive_followthrough_reads_applied_overrides_on_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kwargs, _ = _spine_inputs(tmp_path, monkeypatch)
+    seen = []
+    kwargs["record_confirmed_claims_for_v2_fn"] = lambda **values: seen.append(values["removed_sections"]) or ()
+    paths = _archive_paths(tmp_path)
+    paths.overrides_path.write_text("removed_sections:\n  - hidden-section\n", encoding="utf-8")
+    kwargs["resolved_v2"] = None
+    kwargs["archive_paths"] = paths
+    kwargs["snapshot"] = kwargs["artifacts"][2]
+    kwargs["report_items"] = ()
+    kwargs["override_values"] = ()
+    kwargs["suggested_subject"] = None
+    for key in ("artifacts", "bundle", "manifest", "overrides_document", "chart_cache_entries", "review_status_path",
+                "narrative_dir", "evidence_fence_resources", "revalidate_evidence_fn", "build_confirmed_eml_bytes_fn",
+                "write_confirmed_fn", "write_confirmed_issue_fn", "get_overrides_path_fn",
+                "load_draft_continuation_contract_path_fn"):
+        kwargs.pop(key)
+    kwargs["confirmed_by"] = "casey"
+    archive_transaction.run_archive_followthrough(**kwargs)
+    assert seen == [("hidden-section",)]
 
 
 @pytest.mark.parametrize("fail_refresh", [False, True])

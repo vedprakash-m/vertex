@@ -124,6 +124,50 @@ def test_real_cli_preview_link_and_disk_must_match_candidate(repo_root, tmp_path
     assert Path(json.loads(_cli("confirm-ready", [*_cli_args(), "--format", "json", "--force-gate", "QG-1:FRESHNESS_DEFERRED", "--force-gate", "QG-9:ADO_DATE_UNVERIFIED"]).output)["issue_path"]).read_bytes() == original
 
 
+def test_preview_blocker_ids_match_real_confirm_refusal(repo_root, tmp_path, monkeypatch):
+    import json
+
+    _, archive, programs = _cli_workspace(repo_root, tmp_path, monkeypatch)
+    args = [*_cli_args(), "--force-gate", "QG-1:FRESHNESS_DEFERRED"]
+    preview = _cli("confirm-preview", [*args, "--format", "json"])
+    assert preview.exit_code in (2, 3), (preview.output, preview.exception)
+    candidate = json.loads(preview.output)
+    blockers = {row["gate"]: row for row in candidate["blockers"] if row["gate"] is not None}
+    assert {"QG-3", "QG-9"} <= blockers.keys()
+    assert {row["gate"] for row in candidate["exceptions"]} == {"QG-1"}
+    assert all(not row["selected"] for row in blockers.values())
+
+    def assert_blocker_mapping(rows, failures):
+        for gate, prefix in {
+            "QG-3": "Review gate failed for:",
+            "QG-9": "Overdue target dates on non-terminal items:",
+        }.items():
+            matching = [failure for failure in failures if failure.startswith(prefix)]
+            assert len(matching) == 1, gate
+            assert rows[gate]["gate"] == gate
+            assert rows[gate]["message"] == matching[0], gate
+        assert set(failures) == {row["message"] for row in rows.values()}
+
+    version = candidate["version"]
+    choice = {**_real_choice(version), "who": "casey"}
+    result = _cli("confirm", [*args, "--format", "json", "--version", version, "--choice", json.dumps(choice), "--legacy-regex-extractor"])
+    assert result.exit_code == 2, (result.output, result.exception)
+    refusal = json.loads(result.output)
+    assert refusal["paths"] is None
+    assert_blocker_mapping(blockers, refusal["failures"])
+    swapped = {
+        **blockers,
+        "QG-3": {**blockers["QG-9"], "gate": "QG-3"},
+        "QG-9": {**blockers["QG-3"], "gate": "QG-9"},
+    }
+    with pytest.raises(AssertionError, match="QG-3"):
+        assert_blocker_mapping(swapped, refusal["failures"])
+    assert not any("QG-1" in failure for failure in refusal["failures"])
+    from src.core.archive_store import read_archive_index
+
+    assert not read_archive_index("acme_weekly", archive, programs_root=programs).issues
+
+
 def test_real_cli_readiness_never_calls_ai_or_writes_records(repo_root, tmp_path, monkeypatch):
     import json
 

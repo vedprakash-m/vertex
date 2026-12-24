@@ -8,6 +8,7 @@ import pytest
 from src.core.narrative_store import REMOVED_SECTION_MARKER, archive_narratives, build_workstream_narrative_history, load_narratives, merge_narratives
 from src.core.narrative_store import reset_narratives_for_next_issue
 from src.core.narrative_store import strip_scaffold_comments
+from tests.support.synthetic_report_source import synthetic_report_root as repo_root
 
 
 EDITION_NAME = "acme_weekly"
@@ -327,6 +328,66 @@ def test_strip_scaffold_comments_returns_empty_for_scaffold_only_exec_summary() 
     )
 
     assert strip_scaffold_comments(text) == ""
+
+
+def test_strip_scaffold_comments_removes_only_fact_markers_including_inline() -> None:
+    text = ("Before <!-- fact: alpha-1 --> after.\n"
+            "<!-- fact: beta-2 -->\n"
+            "<!-- state -->\n"
+            "<!-- other: keep -->\n"
+            "End. <!-- fact: alpha-3 -->\n")
+    assert strip_scaffold_comments(text) == ("Before  after.\n<!-- state -->\n<!-- other: keep -->\nEnd. \n")
+    assert strip_scaffold_comments("No markers.\n") == "No markers.\n"
+    assert strip_scaffold_comments("[Your narrative here] <!-- fact: alpha-1 -->\n") == ""
+    assert strip_scaffold_comments("<!-- vertex:scaffold Issue 78 --> <!-- fact: alpha-1 -->\n") == ""
+    assert strip_scaffold_comments("<!-- SCAFFOLD --> <!-- fact: alpha-1 -->\n") == ""
+
+
+def test_checked_fact_draft_statement_renders_without_markers_in_html_markdown_and_eml(repo_root, tmp_path) -> None:
+    from datetime import datetime, timezone
+    from email import policy
+    from email.parser import BytesParser
+
+    from src.commands.report import generate_report_draft
+    from src.core.exchange import refresh
+    from tests.support.report_test_setup import disable_kusto_in_report_copy, stage_v2_report_workspace
+    from tests.unit.test_commands_report import _sample_items
+    from tests.unit.test_exchange_refresh import NOW, fact, request, setup_exchange, stage_answer
+
+    reports = stage_v2_report_workspace(repo_root, tmp_path)
+    disable_kusto_in_report_copy(reports)
+    programs = tmp_path / "programs"
+    paths, root = setup_exchange(programs)
+    (paths.state_dir / "programs.yaml").write_text("programs:\n  - name: Acme\n    aliases: []\n", encoding="utf-8")
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAcme.\n" + fact("acme-1", "The deployment finished."))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    issue = programs / "acme" / "narratives" / "issue_002"
+    issue.mkdir(parents=True)
+    accepted = issue / "exec_summary.md"
+    accepted.write_text("The deployment finished. <!-- fact: acme-1 -->\n", encoding="utf-8")
+    proposal = issue / "proposal.md"
+    proposal.write_text("This proposal must stay out. <!-- fact: alpha-1 -->\n", encoding="utf-8")
+    assert refresh.facts(paths, "acme", files=(accepted,)).outcome == refresh.Outcome.COMPLETE
+    refused = refresh.facts(paths, "acme", files=(proposal,))
+    assert refused.outcome == refresh.Outcome.INCOMPLETE
+    assert refused.citations[0].reason == "wrong program"
+    proposal.unlink()
+    artifacts = generate_report_draft(edition_name="acme_weekly", issue_number=2, dry_run=True,
+        reports_root=reports, archive_root=tmp_path / "archive", programs_root=programs,
+        as_of=datetime(2026, 5, 13, 18, tzinfo=timezone.utc),
+        work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0), open_browser=False)
+    assert artifacts.eml_path is not None
+    message = BytesParser(policy=policy.default).parsebytes(artifacts.eml_path.read_bytes())
+    parts = [part.get_content() for part in message.walk() if part.get_content_type() in {"text/plain", "text/html"}]
+    assert parts
+    for output in (artifacts.html_body, artifacts.markdown_body, *parts):
+        assert "The deployment finished." in output
+        assert "This proposal must stay out." not in output
+        assert "fact:" not in output
+    assert "<!-- fact: acme-1 -->" in accepted.read_text(encoding="utf-8")
 
 
 def test_strip_scaffold_comments_does_not_strip_legacy_khabari_scaffold_markers() -> None:

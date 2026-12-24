@@ -15,6 +15,7 @@ from src.core.exchange.refresh import (
     begin,
     check,
     drop,
+    facts,
     finish,
     quick_notice,
     repair,
@@ -113,6 +114,33 @@ def repair_command() -> None:
 def drop_command(request_id: str) -> None:
     """Drop a tracked request whose guarded file is missing."""
     _emit(drop(_paths(), request_id, now=datetime.now(UTC)))
+
+
+@refresh_app.command("facts")
+def facts_command(
+    program: str = typer.Option(..., "--program"),
+    check: list[Path] = typer.Option(None, "--check", help="Draft files to check (repeat or give more paths)."),
+    drafts: list[Path] = typer.Argument(None, hidden=True),
+) -> None:
+    """List checked facts or review citations in draft files without writing."""
+    report = facts(_paths(), program, files=tuple(check or ()) + tuple(drafts or ()))
+    typer.echo(f"{report.outcome.value}: {report.message}")
+    if not check and not drafts:
+        for record in report.facts:
+            item = record.fact
+            typer.echo(f"{item.id} | {item.date} | {item.label} | {item.claim} | source: {item.source}")
+    for citation in report.citations:
+        location = f"{citation.file}:{citation.line}: {citation.id}"
+        if citation.text:
+            typer.echo(f"{location}: {citation.text}")
+        if citation.fact is not None:
+            item = citation.fact
+            typer.echo(f"{location}: {item.id} | {item.date} | {item.label} | {item.claim} | source: {item.source}")
+        if citation.reason is not None:
+            typer.echo(f"{location}: {citation.reason}")
+    for path in report.empty_files:
+        typer.echo(f"{path}: no checked citations found")
+    raise typer.Exit(code=_code(report.outcome))
 
 
 def notify_open_requests(*, timeout_seconds: float = 2.0) -> None:

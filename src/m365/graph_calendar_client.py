@@ -73,6 +73,7 @@ class CalendarEventPage:
     next_cursor: str | None
     source: str
     discarded_count: int = 0
+    discard_reasons: tuple[tuple[str, int], ...] = ()
 
 
 class GraphCalendarClient:
@@ -175,8 +176,11 @@ class GraphCalendarClient:
         raw_records = payload.get("events") or payload.get("items") or payload.get("results") or payload.get("meetings") or ()
         records: list[CalendarEventRecord] = []
         discarded_count = 0
+        discard_reasons: dict[str, int] = {}
         for raw_record in raw_records:
             if not isinstance(raw_record, dict):
+                discarded_count += 1
+                discard_reasons["no_usable_record"] = discard_reasons.get("no_usable_record", 0) + 1
                 continue
             start_at = calendar_event_time(raw_record, "start")
             lookup_identity = _calendar_event_id(raw_record) or _as_optional_str(
@@ -184,6 +188,7 @@ class GraphCalendarClient:
             )
             if start_at is None and _has_calendar_time(raw_record, "start") and lookup_identity is None:
                 discarded_count += 1
+                discard_reasons["no_time"] = discard_reasons.get("no_time", 0) + 1
                 continue
             organizer = raw_record.get("organizer")
             if isinstance(organizer, dict):
@@ -219,7 +224,8 @@ class GraphCalendarClient:
             records.extend(_records_from_prose(payload))
 
         next_cursor = _as_optional_str(payload.get("next_cursor") or payload.get("nextPageToken") or payload.get("cursor"))
-        return CalendarEventPage(records=tuple(records), next_cursor=next_cursor, source="workiq", discarded_count=discarded_count)
+        return CalendarEventPage(records=tuple(records), next_cursor=next_cursor, source="workiq",
+                                 discarded_count=discarded_count, discard_reasons=tuple(discard_reasons.items()))
 
 
 def _records_from_prose(payload: dict[str, Any]) -> list[CalendarEventRecord]:

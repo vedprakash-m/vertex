@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from src.core.exchange import refresh
 
@@ -123,6 +124,256 @@ def stage_answer(order: refresh.WorkOrder, ident: str, body: str, *, reviewed: b
 
 def fact(ident: str, claim: str, *, label: str = "confirmed", source: str = "source-one") -> str:
     return f"- [F:{ident}] 2026-12-23 | {label} | {claim} | source: {source}"
+
+
+def published_alpha_fact(tmp_path: Path) -> refresh.RefreshPaths:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n"
+                 + fact("alpha-1", "The deployment finished.", source="https://dev.azure.com/example/1"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    return paths
+
+
+def test_checked_draft_marker_alone_uses_the_neighbouring_paragraph(tmp_path: Path, monkeypatch) -> None:
+    import cli
+    from src.commands import context_refresh
+
+    paths = published_alpha_fact(tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    examples = (
+        ("previous", "Earlier paragraph.\n\n\n<!-- fact: alpha-1 -->\n", 4, "Earlier paragraph."),
+        ("multi", "Earlier line one.\nEarlier line two.\n\n<!-- fact: alpha-1 -->\n", 4, "Earlier line one. Earlier line two."),
+        ("next", "<!-- fact: alpha-1 -->\n\n\nNext paragraph.\n", 1, "Next paragraph."),
+        ("alone", "<!-- fact: alpha-1 -->\n", 1, ""),
+    )
+    for name, text, line, expected in examples:
+        draft = tmp_path / f"{name}.md"
+        draft.write_text(text, encoding="utf-8")
+        result = CliRunner().invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha", "--check", str(draft)])
+        assert result.exit_code == 0, result.output
+        assert "The deployment finished." in result.output
+        if expected:
+            assert f"{draft}:{line}: alpha-1: {expected}" in result.output
+        else:
+            assert f"{draft}:{line}: alpha-1: alpha-1 |" in result.output
+
+
+def test_checked_facts_refuse_invalid_program_before_reading_and_report_disabled(tmp_path: Path, monkeypatch) -> None:
+    import cli
+    from src.commands import context_refresh
+
+    paths = refresh.RefreshPaths(tmp_path / "state", tmp_path / "home")
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    runner = CliRunner()
+    with monkeypatch.context() as patch:
+        def refuse_read(*args, **kwargs):
+            raise AssertionError("invalid program must not read anything")
+
+        patch.setattr(Path, "read_text", refuse_read)
+        result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha-1",
+                                         "--check", str(tmp_path / "missing.md")])
+        assert result.exit_code == 1 and "Invalid program ID." in result.output
+    result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha"])
+    assert result.exit_code == 3 and "disabled: Exchange disabled." in result.output
+
+
+def test_checked_facts_report_unreadable_draft_and_unavailable_index(tmp_path: Path, monkeypatch) -> None:
+    import cli
+    from src.commands import context_refresh
+
+    paths, _ = setup_exchange(tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    runner = CliRunner()
+    draft = tmp_path / "draft.md"
+    draft.write_bytes(b"\xff")
+    args = ["context", "refresh", "facts", "--program", "alpha", "--check", str(draft)]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 1 and "Draft cannot be read:" in result.output
+    assert "draft.md" in result.output
+    draft.write_text("A readable draft.", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        original = Path.read_text
+
+        def denied(path: Path, *args, **kwargs):
+            if path == draft:
+                raise PermissionError("draft unavailable")
+            return original(path, *args, **kwargs)
+
+        patch.setattr(Path, "read_text", denied)
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 1 and "Draft cannot be read:" in result.output
+    with monkeypatch.context() as patch:
+        original = Path.glob
+
+        def denied(path: Path, pattern: str, **kwargs):
+            if path == paths.state_dir and pattern == "facts.damaged-*.json":
+                raise PermissionError("index unavailable")
+            return original(path, pattern, **kwargs)
+
+        patch.setattr(Path, "glob", denied)
+        result = runner.invoke(cli.app, ["context", "refresh", "facts", "--program", "alpha"])
+        assert result.exit_code == 4 and "The fact index cannot be read." in result.output
+
+
+def test_checked_facts_list_and_draft_citations_are_read_only(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    body = ("## 1. What changed?\nAlpha and Beta.\n"
+            + fact("alpha-1", "The deployment finished.", source="https://dev.azure.com/example/1") + "\n"
+            + fact("beta-1", "The owner is casey."))
+    stage_answer(order, ident, body)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    accepted = tmp_path / "accepted.md"
+    accepted.write_text("The deployment finished. <!-- fact: alpha-1 -->\n", encoding="utf-8")
+    proposed = tmp_path / "proposed.md"
+    proposed.write_text("A different statement. <!-- fact: beta-1 -->\n", encoding="utf-8")
+    listed = refresh.facts(paths, "alpha")
+    assert listed.outcome == refresh.Outcome.COMPLETE
+    assert len(listed.facts) == 1
+    assert listed.facts[0].fact.id == "alpha-1"
+    assert listed.facts[0].fact.date == "2026-12-23"
+    assert listed.facts[0].fact.label == "confirmed"
+    assert listed.facts[0].fact.claim == "The deployment finished."
+    assert listed.facts[0].fact.source == "https://dev.azure.com/example/1"
+    checked = refresh.facts(paths, "alpha", files=(accepted,))
+    assert checked.outcome == refresh.Outcome.COMPLETE
+    assert len(checked.citations) == 1
+    assert checked.citations[0].fact.id == "alpha-1"
+    assert checked.citations[0].line == 1
+    assert checked.citations[0].text == "The deployment finished."
+    assert refresh.facts(paths, "alpha", files=(proposed,)).outcome == refresh.Outcome.INCOMPLETE
+    assert [item.reason for item in refresh.facts(paths, "alpha", files=(accepted, proposed)).citations] == [None, "wrong program"]
+    assert all(path.read_bytes() == data for path, data in before.items())
+
+
+def test_checked_facts_refuse_missing_changed_wrong_program_and_other_root(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "Published"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    draft = tmp_path / "draft.md"
+    draft.write_text("<!-- fact: alpha-1 -->\n<!-- fact: alpha-2 -->\n<!-- fact: beta-1 -->\n", encoding="utf-8")
+    result = refresh.facts(paths, "alpha", files=(draft,))
+    assert result.outcome == refresh.Outcome.INCOMPLETE
+    assert len(result.citations) == 3
+    assert [item.reason for item in result.citations] == [None, "missing fact", "wrong program"]
+    index = paths.state_dir / "facts.json"
+    original = index.read_bytes()
+    published = root / "answers" / f"{ident}.md"
+    published.write_bytes(published.read_bytes() + b"\n")
+    assert not refresh.facts(paths, "alpha").facts
+    assert refresh.facts(paths, "alpha", files=(draft,)).citations[0].reason == "published answer changed"
+    published.write_bytes(answer(ident, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "Published")))
+    index.write_text(original.decode().replace('"claim": "Published"', '"claim": "Changed"'), encoding="utf-8")
+    assert not refresh.facts(paths, "alpha").facts
+    assert refresh.facts(paths, "alpha", files=(draft,)).citations[0].reason == "published answer changed"
+    index.write_bytes(original)
+    index.write_text(original.decode().replace(str(root).replace("\\", "\\\\"), str(root.parent / "other").replace("\\", "\\\\")), encoding="utf-8")
+    assert refresh.facts(paths, "alpha").outcome == refresh.Outcome.INCOMPLETE
+    assert refresh.facts(paths, "alpha", files=(draft,)).outcome == refresh.Outcome.INCOMPLETE
+    index.write_bytes(original)
+    draft.write_text("No citation here.\n", encoding="utf-8")
+    assert "no checked citations found" in refresh.facts(paths, "alpha", files=(draft,)).message
+    assert refresh.facts(paths, "alpha", files=(draft,)).outcome == refresh.Outcome.COMPLETE
+
+
+def test_checked_drafts_refuse_paths_before_reading(tmp_path: Path, monkeypatch) -> None:
+    paths, _ = setup_exchange(tmp_path / "workspace")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    wrong = outside / "draft.md"
+    wrong.write_text("private refused text", encoding="utf-8")
+    wrong_suffix = paths.state_dir.parent / "draft.txt"
+    wrong_suffix.write_text("private refused text", encoding="utf-8")
+    directory = paths.state_dir.parent / "directory.md"
+    directory.mkdir()
+    missing = paths.state_dir.parent / "missing.md"
+    original = Path.read_text
+    reads = []
+
+    def read(path: Path, *args, **kwargs):
+        if path in (wrong, wrong_suffix, directory, missing):
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    for draft in (wrong, wrong_suffix, directory, missing):
+        result = refresh.facts(paths, "alpha", files=(draft,))
+        assert result.outcome == refresh.Outcome.INCOMPLETE
+        assert "refused" in result.message.lower()
+        assert "private refused text" not in repr(result)
+        assert not result.citations
+    assert not reads
+    inside = paths.state_dir.parent / "inside.md"
+    inside.write_text("No marker.", encoding="utf-8")
+    assert refresh.facts(paths, "alpha", files=(inside,)).outcome == refresh.Outcome.COMPLETE
+    staged = paths.state_dir / "staging" / "draft.md"
+    staged.parent.mkdir()
+    staged.write_text("No marker.", encoding="utf-8")
+    assert refresh.facts(paths, "alpha", files=(staged,)).outcome == refresh.Outcome.COMPLETE
+
+
+def test_checked_drafts_refuse_links_and_junctions_before_reading(tmp_path: Path, monkeypatch) -> None:
+    import stat
+    from types import SimpleNamespace
+
+    paths, _ = setup_exchange(tmp_path / "workspace")
+    folder = paths.state_dir.parent / "drafts"
+    folder.mkdir()
+    target = tmp_path / "outside.md"
+    target.write_text("private refused text", encoding="utf-8")
+    link = folder / "linked.md"
+    linked_dir = folder / "linked-dir"
+    original = Path.lstat
+    reads = []
+    read_text = Path.read_text
+
+    def read(path: Path, *args, **kwargs):
+        if path == target or path == link or path == linked_dir / "outside.md" or path.parent.name == "junction":
+            reads.append(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    try:
+        link.symlink_to(target)
+        linked_dir.symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        for draft in (link, linked_dir / "outside.md"):
+            result = refresh.facts(paths, "alpha", files=(draft,))
+            assert result.outcome == refresh.Outcome.INCOMPLETE
+            assert "refused" in result.message.lower() and "private refused text" not in repr(result)
+    assert not reads
+
+    junction = folder / "junction"
+    junction.mkdir()
+    draft = junction / "draft.md"
+    draft.write_text("private refused text", encoding="utf-8")
+
+    def lstat(path: Path, *args, **kwargs):
+        result = original(path, *args, **kwargs)
+        if path == junction:
+            return SimpleNamespace(st_mode=result.st_mode, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                                   st_reparse_tag=0xA0000003)
+        return result
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    result = refresh.facts(paths, "alpha", files=(draft,))
+    assert result.outcome == refresh.Outcome.INCOMPLETE
+    assert "refused" in result.message.lower() and "private refused text" not in repr(result)
+    assert draft not in reads
 
 
 def test_previous_full_answer_is_pinned_skips_stub_and_preserves_section_bytes(tmp_path: Path) -> None:

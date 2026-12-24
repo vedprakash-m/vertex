@@ -199,7 +199,7 @@ def workiq_record_count(payload: Any) -> int | None:
     decoded = coerce_workiq_json_payload(payload)
     if isinstance(decoded, dict):
         payload = decoded
-    lists = [payload[key] for key in ("emails", "items", "results", "messages", "meetings", "threads")
+    lists = [payload[key] for key in ("emails", "items", "results", "messages", "meetings", "events", "threads")
              if isinstance(payload.get(key), list)]
     if lists:
         return sum(len(records) for records in lists)
