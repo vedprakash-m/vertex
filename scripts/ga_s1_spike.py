@@ -18,8 +18,8 @@ Canonical contract: ``specs/vertex-tech-spec.md`` (WorkIQ retrieval).
     errors), with provisional thresholds clearly marked as decision aids.
 
 What this script is NOT:
-  * It does not import src.commands / src.ai / src.m365 machinery — it is a
-    standalone operator tool so it can run even if the gather pipeline is broken.
+  * It does not import commands or AI machinery; it reuses only the guarded
+    WorkIQ subprocess launcher so it can run if the gather pipeline is broken.
   * It does not write to any program journal or evidence store.
   * It does not enable FQ-01; FQ-01 enabling remains a separate operator
     decision gated on this script's results.
@@ -48,6 +48,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.m365.agency_bridge import AgencyBridge
 
 # --- Defaults (all overridable via flags) -----------------------------------
 
@@ -84,9 +87,9 @@ def resolve_workiq_executable() -> str:
 
 def workiq_version(executable: str) -> str:
     try:
-        out = subprocess.run(
-            [executable, "--version"], capture_output=True, text=True, timeout=20
-        )
+        out = AgencyBridge().run_workiq_command(executable, ["--version"], timeout_seconds=20)
+        if out.error is not None:
+            return f"unknown ({out.error})"
         return (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr) else "unknown"
     except Exception as exc:  # noqa: BLE001 — diagnostics only
         return f"unknown ({exc})"
@@ -154,19 +157,18 @@ def _clean_cli_text(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-def ask_workiq(executable: str, question: str, *, timeout_seconds: int = 180) -> dict[str, Any]:
+def ask_workiq(executable: str, question: str, *, timeout_seconds: int = 180, deadline: float | None = None) -> dict[str, Any]:
     """Run ``workiq ask -q <question> -v`` and capture raw output + timing."""
     started = time.monotonic()
-    proc = subprocess.run(
-        [executable, "ask", "-q", question, "-v"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout_seconds,
+    proc = AgencyBridge().run_workiq_command(
+        executable, ["ask", "-q", question, "-v"], timeout_seconds=timeout_seconds,
+        **({"deadline": deadline} if deadline is not None else {}),
     )
     elapsed = time.monotonic() - started
     return {
-        "returncode": proc.returncode,
+        "returncode": proc.returncode if proc.returncode is not None else 1,
         "stdout": _clean_cli_text(proc.stdout or ""),
-        "stderr": _clean_cli_text(proc.stderr or ""),
+        "stderr": _clean_cli_text(proc.stderr or proc.error or ""),
         "elapsed_seconds": round(elapsed, 2),
     }
 
@@ -175,6 +177,8 @@ def looks_like_error(result: dict[str, Any]) -> str | None:
     """Return an error category if the call clearly failed at the environment level."""
     if result["returncode"] != 0:
         stderr = (result["stderr"] or "").lower()
+        if "unsupported_wrapper" in stderr:
+            return "unsupported_wrapper"
         if "eula" in stderr or "accept" in stderr:
             return "eula_not_accepted"
         if "auth" in stderr or "login" in stderr or "consent" in stderr or "401" in stderr:

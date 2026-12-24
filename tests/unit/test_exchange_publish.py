@@ -181,7 +181,7 @@ def test_publish_order_no_clobber_and_recheck(tmp_path: Path) -> None:
     ]
     assert (root / "status.md").read_bytes() == b"rolling"
     assert (root / _answer()).read_bytes() == b"answer"
-    assert seen == ["status.md", "status.md", _answer(), _answer(), _answer()]
+    assert seen == ["status.md", "status.md", _answer(), _answer()]
     assert publish(root, (answer,), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.PRESENT
     different = _item(_answer(), b"different")
     assert publish(root, (different,), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.REFUSED
@@ -225,7 +225,7 @@ def test_recheck_before_existing_and_each_rename_stops_batch(tmp_path: Path) -> 
     ):
         assert publish(root, (item,), known_hashes={}, recheck=changing)[0].status is PublishStatus.REFUSED
     assert (root / "status.md").read_bytes() == b"old"
-    assert sorted(p.name for p in root.iterdir()) == ["status.md"]
+    assert sorted(p.name for p in root.iterdir()) == ["answers", "status.md"]
 
 
 def test_rename_boundaries_retries_temp_cleanup_and_no_clobber(tmp_path: Path) -> None:
@@ -280,11 +280,72 @@ def test_temporary_exclusive_guard_fsync_and_readback(tmp_path: Path) -> None:
         assert publish(root, (item,), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.FAILED
         assert fsync.call_count == 1
         assert rename.call_count == 3
-    assert list(root.iterdir()) == []
+    assert sorted(path.name for path in root.iterdir()) == ["answers"]
+    assert list((root / "answers").iterdir()) == []
     with patch("src.core.exchange.publish.os.open", wraps=os.open) as opened:
         assert publish(root, (item,), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.WRITTEN
     flags = opened.call_args_list[0].args[1]
     assert flags & os.O_EXCL and flags & os.O_CREAT
+
+
+@pytest.mark.parametrize(("name", "kind"), [("status.md", "status_update"), ("profile.md", "profile_update")])
+def test_rolling_temp_files_are_inside_answers_and_foreign_matching_files_survive(tmp_path: Path, name: str, kind: str) -> None:
+    _, root = _root(tmp_path)
+    answers = root / "answers"
+    answers.mkdir()
+    foreign = answers / f".{name}.{'a' * 32}.tmp"
+    foreign.write_bytes(b"foreign")
+    unrelated = answers / f".{name}.keep.tmp"
+    unrelated.write_bytes(b"keep")
+    outside = root / f".{name}.{'b' * 32}.tmp"
+    outside.write_bytes(b"outside")
+    original = os.replace
+    calls = []
+
+    def rename(source, target):
+        calls.append((source, target))
+        assert source.parent == answers
+        assert source.read_bytes() == b"new"
+        return original(source, target)
+
+    with patch("src.core.exchange.publish.os.replace", side_effect=rename):
+        assert publish(root, (_item(name, kind=kind),), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.WRITTEN
+    assert calls[0][1] == root / name
+    assert foreign.read_bytes() == b"foreign" and unrelated.read_bytes() == b"keep" and outside.read_bytes() == b"outside"
+    assert (root / name).read_bytes() == b"new"
+    with patch("src.core.exchange.publish.os.replace", side_effect=OSError(2, "failure")):
+        assert publish(root, (_item(name, b"other", kind=kind),), known_hashes={},
+                       recheck=lambda _: True)[0].status is PublishStatus.FAILED
+    assert foreign.read_bytes() == b"foreign"
+    assert sorted(path.name for path in answers.iterdir()) == sorted([foreign.name, unrelated.name])
+
+
+def test_foreign_linked_temp_survives_and_rolling_folder_race(tmp_path: Path, monkeypatch) -> None:
+    _, root = _root(tmp_path)
+    answers = root / "answers"
+    answers.mkdir()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"safe")
+    linked = answers / f".status.md.{'c' * 32}.tmp"
+    try:
+        linked.symlink_to(outside)
+    except (NotImplementedError, OSError):
+        pytest.skip("symlink creation not permitted")
+    assert publish(root, (_item("status.md"),), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.WRITTEN
+    assert linked.is_symlink() and outside.read_bytes() == b"safe"
+    linked.unlink()
+    answers.rmdir()
+    original = Path.mkdir
+
+    def raced(path, *args, **kwargs):
+        if path == answers:
+            original(path, *args, **kwargs)
+            raise FileExistsError("other writer")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", raced)
+    assert publish(root, (_item("profile.md", kind="profile_update"),), known_hashes={},
+                   recheck=lambda _: True)[0].status is PublishStatus.WRITTEN
 
 
 def test_lock_nonblocking_and_released(tmp_path: Path) -> None:
@@ -475,8 +536,8 @@ def test_work_map_resolution_failure_and_temp_cleanup_failure(tmp_path: Path) ->
         Path, "unlink", no_cleanup
     ):
         assert publish(root, (item,), known_hashes={}, recheck=lambda _: True)[0].status is PublishStatus.FAILED
-    assert len(list(root.glob("*.tmp"))) == 1
-    for temp in root.glob("*.tmp"):
+    assert len(list((root / "answers").glob("*.tmp"))) == 1
+    for temp in (root / "answers").glob("*.tmp"):
         temp.unlink()
 
 
@@ -495,7 +556,7 @@ def test_recheck_precedes_temporary_file_creation(tmp_path: Path) -> None:
     _, root = _root(tmp_path)
 
     def recheck(_: PublishItem) -> bool:
-        assert not list(root.glob("*.tmp"))
+        assert not list((root / "answers").glob("*.tmp"))
         return False
 
     assert publish(root, (_item("status.md"),), known_hashes={}, recheck=recheck)[0].status is PublishStatus.REFUSED
@@ -517,7 +578,7 @@ def test_temp_identity_is_rechecked_before_every_rename(tmp_path: Path) -> None:
 
     def recheck(_: PublishItem) -> bool:
         if calls == 1:
-            temp = next(root.glob("*.tmp"))
+            temp = next((root / "answers").glob("*.tmp"))
             temp.rename(tmp_path / "ours")
             temp.write_bytes(b"foreign")
         return True
@@ -529,7 +590,7 @@ def test_temp_identity_is_rechecked_before_every_rename(tmp_path: Path) -> None:
     assert calls == 1
     assert not (root / "status.md").exists()
     assert (tmp_path / "ours").read_bytes() == item.data
-    assert next(root.glob("*.tmp")).read_bytes() == b"foreign"
+    assert next((root / "answers").glob("*.tmp")).read_bytes() == b"foreign"
 
 
 def test_temp_hash_is_rechecked_before_rename(tmp_path: Path) -> None:
@@ -541,7 +602,7 @@ def test_temp_hash_is_rechecked_before_rename(tmp_path: Path) -> None:
         nonlocal calls
         calls += 1
         if calls == 2:
-            next(root.glob("*.tmp")).write_bytes(b"tampered")
+            next((root / "answers").glob("*.tmp")).write_bytes(b"tampered")
         return True
 
     with patch("src.core.exchange.publish.os.replace", wraps=os.replace) as rename:

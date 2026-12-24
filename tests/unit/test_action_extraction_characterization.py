@@ -26,7 +26,7 @@ from src.core.models_v2 import ActionSourceType, ActionStatus, Signal
 
 TRANSCRIPT = (
     "Kickoff notes\n"
-    "Action: Ship ramp packet | owner=Priya@example.com | due=2026-12-01\n"
+    "Action: Ship ramp packet | owner=Casey@example.com | due=2026-12-01\n"
     "Action: Update rollout plan | owner=alex | wi=WI:42\n"
 )
 MARKERS_ONLY = "\n".join(line for line in TRANSCRIPT.splitlines() if line.startswith("Action:"))
@@ -70,12 +70,12 @@ def test_meeting_pipeline_parses_both_marker_lines_including_wi_key() -> None:
 
     assert [a.id for a in actions] == ["deterministic-action-m1-1", "deterministic-action-m1-2"]
     assert [_row(a) for a in actions] == [
-        ("Ship ramp packet", "priya", date(2026, 12, 1), None, ()),
+        ("Ship ramp packet", "casey", date(2026, 12, 1), None, ()),
         ("Update rollout plan", "alex", None, 42, ()),
     ]
     assert {a.extraction_method for a in actions} == {"deterministic"}
     assert {a.status for a in actions} == {"staged"}
-    assert actions[0].source_span == "Action: Ship ramp packet | owner=Priya@example.com | due=2026-12-01"
+    assert actions[0].source_span == "Action: Ship ramp packet | owner=Casey@example.com | due=2026-12-01"
 
 
 def test_meeting_pipeline_accepts_refs_compatibility_and_counts_invalid_due_index() -> None:
@@ -132,7 +132,7 @@ def test_signal_pipeline_marker_with_wi_key_retains_direct_compatibility() -> No
 
     assert client.calls == 0
     assert [(a.text, a.owner_alias, a.due_date, a.linked_work_item_ids) for a in actions] == [
-        ("Ship ramp packet", "priya", date(2026, 12, 1), ()),
+        ("Ship ramp packet", "casey", date(2026, 12, 1), ()),
         ("Update rollout plan", "alex", None, (42,)),
     ]
 
@@ -170,13 +170,13 @@ def test_basic_heuristic_direct_compatibility_is_not_a_production_admission() ->
     actions = extract_actions_from_signals((_signal(),), "acme")
     assert [(a.text, a.owner_alias, a.due_date, a.linked_work_item_ids, a.source_type) for a in actions] == [
         (
-            "Action: Ship ramp packet | owner=Priya@example.com | due=2026-12-01",
-            "example.com",
+            "Action: Ship ramp packet | owner=Casey@example.com | due=2026-12-01",
+            "casey",
             date(2026, 12, 1),
             (),
             ActionSourceType.SIGNAL,
         ),
-        ("Action: Update rollout plan | owner=alex | wi=WI:42", "sam", None, (42,), ActionSourceType.SIGNAL),
+        ("Action: Update rollout plan | owner=alex | wi=WI:42", "alex", None, (42,), ActionSourceType.SIGNAL),
     ]
 
 

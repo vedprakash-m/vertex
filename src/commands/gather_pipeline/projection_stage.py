@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 import json
+from pathlib import Path
 from time import perf_counter
+
+import typer
 
 from src.commands.gather_pipeline.models import (
     BackgroundSynthesisTrigger,
@@ -16,10 +19,12 @@ from src.core.dependency_scout import (
     save_dependency_proposals,
     scout_dependency_proposals,
 )
+from src.core.failure_taxonomy import classify_safely, is_retryable
+from src.core.gather_channel_support import build_integration_error
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
 from src.core.ado_semantics import work_item_changed_date
 from src.core.models import SnapshotItem, WorkItem
-from src.core.models_v2 import AIProposalStatus, Program, TrajectoryPoint, VitalityAggregate, VitalityScore, Workstream
+from src.core.models_v2 import AIProposalStatus, IntegrationError, Program, TrajectoryPoint, VitalityAggregate, VitalityScore, Workstream
 from src.core.program_fact_store import load_program_facts, project_dependencies
 from src.core.trajectory_analyzer import count_eta_slips
 from src.core.vitality_reporting import parse_vitality_archive_entry, vitality_settings_from_program
@@ -74,6 +79,7 @@ def run_projection_stage(stage_input: ProjectionStageInput) -> ProjectionStageRe
     synthesis_elapsed_seconds: float | None = None
     synthesis_detail: str | None = None
     background_proposals = 0
+    vitality_errors: list[IntegrationError] = []
     if background_synthesis_enabled(stage_input.program):
         synthesis_started_at = perf_counter()
         if not stage_input.dry_run:
@@ -86,6 +92,7 @@ def run_projection_stage(stage_input: ProjectionStageInput) -> ProjectionStageRe
                 programs_root=stage_input.programs_root,
                 resolve_workstream_id=stage_input.resolve_workstream_id,
                 trajectories_by_item=trajectories_by_item,
+                vitality_error_sink=vitality_errors,
             ):
                 if (stage_input.background_synthesis_runner or run_background_synthesis)(
                     stage_input.program_id,
@@ -107,6 +114,7 @@ def run_projection_stage(stage_input: ProjectionStageInput) -> ProjectionStageRe
         trajectory_elapsed_seconds=trajectory_elapsed_seconds,
         dependency_elapsed_seconds=dependency_elapsed_seconds,
         synthesis_elapsed_seconds=synthesis_elapsed_seconds,
+        vitality_error=vitality_errors[0] if vitality_errors else None,
     )
 
 
@@ -175,12 +183,11 @@ def evaluate_background_synthesis_triggers(
     programs_root,
     resolve_workstream_id,
     trajectories_by_item: dict[int, tuple[TrajectoryPoint, ...]],
+    vitality_error_sink: list[IntegrationError] | None = None,
 ) -> tuple[BackgroundSynthesisTrigger, ...]:
     if not items:
         return ()
 
-    raw_program = load_yaml_mapping(programs_root / program_id / "program.yaml")
-    vitality_settings = vitality_settings_from_program(raw_program)
     leakage_report = detect_background_leakage(
         program_id,
         items=items,
@@ -201,18 +208,23 @@ def evaluate_background_synthesis_triggers(
         as_of=as_of.date(),
         resolve_workstream_id=resolve_workstream_id,
     )
-    vitality_artifacts = generate_background_vitality_artifacts(
-        program_id,
-        as_of=as_of,
-        programs_root=programs_root,
-    )
-    recent_vitality_scores = load_recent_workstream_vitality_scores(
-        program_id,
-        as_of=as_of,
-        programs_root=programs_root,
-        window_days=vitality_settings.nudge_stale_days,
-    )
-    vitality_aggregates = {aggregate.scope_id: aggregate for aggregate in vitality_artifacts.workstream_aggregates}
+    try:
+        vitality_reasons = evaluate_background_vitality_reasons(
+            program_id,
+            workstreams=workstreams,
+            as_of=as_of,
+            programs_root=programs_root,
+        )
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        category = classify_safely(exc)
+        if vitality_error_sink is not None:
+            vitality_error_sink.append(build_integration_error(
+                source="vitality", stage="synthesis", error="Vitality triggers unavailable.",
+                retryable=is_retryable(category), failure_category=category,
+            ))
+        vitality_reasons = {}
 
     triggers: list[BackgroundSynthesisTrigger] = []
     for workstream in workstreams:
@@ -222,23 +234,40 @@ def evaluate_background_synthesis_triggers(
         if leakage_ratio > _BACKGROUND_LEAKAGE_RATIO_THRESHOLD and eta_slips >= 2:
             reasons.append(f"leakage ratio {leakage_ratio:.2f} with {eta_slips} ETA slips")
 
-        vitality_aggregate = vitality_aggregates.get(workstream.id)
-        if vitality_aggregate is not None and has_sustained_low_vitality(
-            workstream.id,
-            vitality_aggregate,
-            scores=vitality_artifacts.scored_items,
-            recent_history_scores=recent_vitality_scores,
-            threshold=vitality_settings.nudge_composite_threshold,
-            stale_days=vitality_settings.nudge_stale_days,
-        ):
-            reasons.append(
-                f"vitality {vitality_aggregate.composite_score} stayed below {vitality_settings.nudge_composite_threshold}"
-            )
+        if workstream.id in vitality_reasons:
+            reasons.append(vitality_reasons[workstream.id])
 
         if reasons:
             triggers.append(BackgroundSynthesisTrigger(workstream_id=workstream.id, reasons=tuple(reasons)))
 
     return tuple(triggers)
+
+
+def evaluate_background_vitality_reasons(
+    program_id: str,
+    *,
+    workstreams: tuple[Workstream, ...],
+    as_of: datetime,
+    programs_root: Path,
+) -> dict[str, str]:
+    raw_program = load_yaml_mapping(programs_root / program_id / "program.yaml")
+    settings = vitality_settings_from_program(raw_program)
+    artifacts = generate_background_vitality_artifacts(program_id, as_of=as_of, programs_root=programs_root)
+    recent_scores = load_recent_workstream_vitality_scores(
+        program_id, as_of=as_of, programs_root=programs_root, window_days=settings.nudge_stale_days,
+    )
+    aggregates = {aggregate.scope_id: aggregate for aggregate in artifacts.workstream_aggregates}
+    reasons = {}
+    for workstream in workstreams:
+        aggregate = aggregates.get(workstream.id)
+        if aggregate is not None and has_sustained_low_vitality(
+            workstream.id, aggregate, scores=artifacts.scored_items, recent_history_scores=recent_scores,
+            threshold=settings.nudge_composite_threshold, stale_days=settings.nudge_stale_days,
+        ):
+            reasons[workstream.id] = (
+                f"vitality {aggregate.composite_score} stayed below {settings.nudge_composite_threshold}"
+            )
+    return reasons
 
 
 def load_item_trajectories(

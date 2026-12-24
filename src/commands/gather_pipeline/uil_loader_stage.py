@@ -201,10 +201,11 @@ def record_uil_kusto_query_states(
         query = queries_by_id.get(query_id)
         if query is None:
             continue
+        admitted_rows = getattr(result_set, "admitted_rows", None)
         record_kusto_query_state_fn(
             query_state_sink,
             query,
-            rows=[dict(row) for row in result_set.rows],
+            rows=[dict(row) for row in (admitted_rows if admitted_rows is not None else result_set.rows)],
             as_of=as_of,
             duration_ms=0,
             previous_state=(previous_query_states or {}).get(query.id),

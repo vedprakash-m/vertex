@@ -1,17 +1,54 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Callable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.core.exceptions import QueryError
 from src.core.retry import retry_with_backoff
 from src.m365.agency_bridge import AgencyBridge
 from src.m365.workiq_ask_support import (
+    _is_native_workiq_identity,
+    _normalize_discovery_identity,
     build_calendar_search_question,
     coerce_workiq_json_payload,
     extract_source_url_contexts,
     prose_text_from_payload,
 )
+
+# CLDR Windows-to-IANA territory 001 mappings; unknown names are never guessed.
+_WINDOWS_ZONES = {
+    "UTC": "UTC",
+    "GMT Standard Time": "Europe/London",
+    "W. Europe Standard Time": "Europe/Berlin",
+    "Romance Standard Time": "Europe/Paris",
+    "Central Europe Standard Time": "Europe/Budapest",
+    "Pacific Standard Time": "America/Los_Angeles",
+    "Mountain Standard Time": "America/Denver",
+    "Central Standard Time": "America/Chicago",
+    "Eastern Standard Time": "America/New_York",
+    "US Mountain Standard Time": "America/Phoenix",
+    "US Eastern Standard Time": "America/Indiana/Indianapolis",
+    "Canada Central Standard Time": "America/Regina",
+    "Alaskan Standard Time": "America/Anchorage",
+    "Hawaiian Standard Time": "Pacific/Honolulu",
+    "India Standard Time": "Asia/Kolkata",
+    "Tokyo Standard Time": "Asia/Tokyo",
+    "China Standard Time": "Asia/Shanghai",
+    "Korea Standard Time": "Asia/Seoul",
+    "Singapore Standard Time": "Asia/Singapore",
+    "Arabian Standard Time": "Asia/Dubai",
+    "South Africa Standard Time": "Africa/Johannesburg",
+    "E. Europe Standard Time": "Europe/Chisinau",
+    "FLE Standard Time": "Europe/Kyiv",
+    "Pacific SA Standard Time": "America/Santiago",
+    "E. South America Standard Time": "America/Sao_Paulo",
+    "AUS Central Standard Time": "Australia/Darwin",
+    "AUS Eastern Standard Time": "Australia/Sydney",
+    "New Zealand Standard Time": "Pacific/Auckland",
+}
+_WINDOWS_ZONES_CASEFOLD = {name.casefold(): zone for name, zone in _WINDOWS_ZONES.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +72,7 @@ class CalendarEventPage:
     records: tuple[CalendarEventRecord, ...]
     next_cursor: str | None
     source: str
+    discarded_count: int = 0
 
 
 class GraphCalendarClient:
@@ -136,8 +174,16 @@ class GraphCalendarClient:
 
         raw_records = payload.get("events") or payload.get("items") or payload.get("results") or payload.get("meetings") or ()
         records: list[CalendarEventRecord] = []
+        discarded_count = 0
         for raw_record in raw_records:
             if not isinstance(raw_record, dict):
+                continue
+            start_at = calendar_event_time(raw_record, "start")
+            lookup_identity = _calendar_event_id(raw_record) or _as_optional_str(
+                raw_record.get("meetingId") or _nested_optional_str(raw_record, "onlineMeeting", "id") or raw_record.get("occurrenceId")
+            )
+            if start_at is None and _has_calendar_time(raw_record, "start") and lookup_identity is None:
+                discarded_count += 1
                 continue
             organizer = raw_record.get("organizer")
             if isinstance(organizer, dict):
@@ -148,11 +194,11 @@ class GraphCalendarClient:
             attendees = _attendee_values(raw_record.get("attendees") or raw_record.get("participants"))
             records.append(
                 CalendarEventRecord(
-                    source_id=_as_optional_str(raw_record.get("id") or raw_record.get("eventId") or raw_record.get("meetingId")),
+                    source_id=_calendar_event_id(raw_record),
                     subject=_as_optional_str(raw_record.get("subject") or raw_record.get("title")),
                     organizer=_as_optional_str(organizer),
-                    start_at=_as_optional_str(_event_time_value(raw_record.get("start")) or raw_record.get("startDateTime")),
-                    end_at=_as_optional_str(_event_time_value(raw_record.get("end")) or raw_record.get("endDateTime")),
+                    start_at=start_at,
+                    end_at=calendar_event_time(raw_record, "end"),
                     location=_as_optional_str(location),
                     web_url=_as_optional_str(
                         raw_record.get("joinWebUrl")
@@ -169,11 +215,11 @@ class GraphCalendarClient:
                 )
             )
 
-        if not records:
+        if not records and not raw_records:
             records.extend(_records_from_prose(payload))
 
         next_cursor = _as_optional_str(payload.get("next_cursor") or payload.get("nextPageToken") or payload.get("cursor"))
-        return CalendarEventPage(records=tuple(records), next_cursor=next_cursor, source="workiq")
+        return CalendarEventPage(records=tuple(records), next_cursor=next_cursor, source="workiq", discarded_count=discarded_count)
 
 
 def _records_from_prose(payload: dict[str, Any]) -> list[CalendarEventRecord]:
@@ -200,10 +246,62 @@ def _records_from_prose(payload: dict[str, Any]) -> list[CalendarEventRecord]:
     return records
 
 
-def _event_time_value(value: Any) -> Any:
+def _calendar_event_id(record: dict[str, Any]) -> str | None:
+    for key in ("eventId", "id"):
+        value = record.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        value = value.strip()
+        if value.casefold().startswith(("http://", "https://")):
+            continue
+        normalized = _normalize_discovery_identity(value)
+        if normalized is not None and _is_native_workiq_identity(normalized):
+            return value
+    return None
+
+
+def _has_calendar_time(record: dict[str, Any], field: str) -> bool:
+    value = record.get(field)
     if isinstance(value, dict):
-        return value.get("dateTime") or value.get("value")
-    return value
+        value = value.get("dateTime") or value.get("value")
+    return value not in (None, "") or record.get(f"{field}DateTime") not in (None, "")
+
+
+def calendar_event_time(record: dict[str, Any], field: str = "start") -> str | None:
+    value = record.get(field)
+    zone = None
+    if isinstance(value, dict):
+        zone = _as_optional_str(value.get("timeZone"))
+        value = value.get("dateTime") or value.get("value")
+    if value in (None, ""):
+        value = record.get(f"{field}DateTime")
+    zone = zone or _as_optional_str(record.get(f"{field}TimeZone"))
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None and parsed.utcoffset() is not None:
+        return value
+    if zone is None or ("T" not in value and " " not in value):
+        return None
+    try:
+        resolved = ZoneInfo(_WINDOWS_ZONES_CASEFOLD.get(zone.casefold(), zone))
+        candidates: dict[int, datetime] = {}
+        for fold in (0, 1):
+            candidate = parsed.replace(tzinfo=resolved, fold=fold)
+            roundtrip = candidate.astimezone(timezone.utc).astimezone(resolved).replace(tzinfo=None)
+            if roundtrip == parsed:
+                offset = candidate.utcoffset()
+                if offset is not None:
+                    candidates[int(offset.total_seconds())] = candidate
+        if len(candidates) == 1:
+            return next(iter(candidates.values())).isoformat()
+        return None
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
 
 
 def _attendee_values(value: Any) -> tuple[str, ...]:

@@ -309,16 +309,17 @@ def _publish(
 ) -> PublishResult:
     answer = relative.parent == Path("answers")
     parent = root / relative.parent
+    temp_parent = root / "answers"
     if answer:
-        guard_path(root, parent, allow_missing_leaf=True)
-        if _metadata(parent) is None:
+        guard_path(root, temp_parent, allow_missing_leaf=True)
+        if _metadata(temp_parent) is None:
             if not recheck(item):
                 return PublishResult(item.target_name, PublishStatus.REFUSED, "Exchange recheck refused the target.")
             try:
-                parent.mkdir()
+                temp_parent.mkdir()
             except FileExistsError:
                 pass
-        guard_path(root, parent)
+        guard_path(root, temp_parent)
     target = guard_path(root, parent / relative.name, allow_missing_leaf=True)
     if not target.parent.is_dir():
         raise RootRefused("Exchange target parent is missing.")
@@ -339,9 +340,17 @@ def _publish(
     ):
         return PublishResult(item.target_name, PublishStatus.REFUSED, "Existing answer is not an owned incomplete target.")
     replace = not answer or current is not None
-    temp = guard_path(root, parent / f".{target.name}.{uuid.uuid4().hex}.tmp", allow_missing_leaf=True)
+    temp = temp_parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
     if not recheck(item):
         return PublishResult(item.target_name, PublishStatus.REFUSED, "Exchange recheck refused the target.")
+    if not answer:
+        guard_path(root, temp_parent, allow_missing_leaf=True)
+        if _metadata(temp_parent) is None:
+            try:
+                temp_parent.mkdir()
+            except FileExistsError:
+                pass
+        guard_path(root, temp_parent)
     temp = guard_path(root, temp, allow_missing_leaf=True)
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     identity = os.fstat(fd)

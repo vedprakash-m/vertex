@@ -10337,8 +10337,14 @@ def test_build_workiq_signals_honors_timeout_and_total_budget(monkeypatch) -> No
             }
 
     bridge = _BudgetAwareBridge()
-    monotonic_values = iter((0.0, 0.0, 0.0, 0.0, 6.0, 6.0))
-    monkeypatch.setattr(gather, "monotonic", lambda: next(monotonic_values))
+    now = [0.0]
+    monkeypatch.setattr(gather, "monotonic", lambda: now[0])
+    original = gather._signals_from_workiq_payload
+    def convert(**kwargs):
+        result = original(**kwargs)
+        now[0] = 35.0
+        return result
+    monkeypatch.setattr(gather, "_signals_from_workiq_payload", convert)
 
     signals = gather._build_workiq_signals(
         program=program,
@@ -10348,12 +10354,12 @@ def test_build_workiq_signals_honors_timeout_and_total_budget(monkeypatch) -> No
         workstreams=workstreams,
         bridge=lambda: bridge,
         timeout_seconds=30,
-        total_budget_seconds=5,
+        total_budget_seconds=60,
     )
 
     assert len(signals) == 2
     assert sum((signal.metadata or {}).get("workiq_plan_budget_exhausted") is True for signal in signals) == 1
-    assert bridge.timeouts == [3]
+    assert bridge.timeouts == [15]
     assert bridge.questions == ["Find current status. Focus on Adventure on Northwind. Keywords: shared status."]
 
 
@@ -15485,7 +15491,7 @@ def test_gather_program_reports_skipped_workiq_plans_as_optional_degradation(
         ),
         m365=M365Config(
             enabled=True, prefer_agency=True, workiq_queries={"feedback_search": "Synthetic query"},
-            retrieval=WorkIQRetrievalConfig(max_wall_clock_seconds=5),
+            retrieval=WorkIQRetrievalConfig(max_wall_clock_seconds=60),
         ),
     )
     plans = tuple(
@@ -15507,11 +15513,16 @@ def test_gather_program_reports_skipped_workiq_plans_as_optional_degradation(
 
         def ask_workiq(self, *args, **kwargs):
             self.calls += 1
-            clock[0] = 5.0
             return {"emails": [{
                 "id": "valid-message", "subject": "Synthetic status", "receivedDateTime": "2026-10-24T09:00:00Z",
             }]}
 
+    original = gather._signals_from_workiq_payload
+    def convert(**kwargs):
+        result = original(**kwargs)
+        clock[0] = 35.0
+        return result
+    monkeypatch.setattr(gather, "_signals_from_workiq_payload", convert)
     bridge = Bridge()
     artifacts = gather.gather_program(
         "fixture", as_of=datetime(2026, 10, 24, 12, 0, tzinfo=timezone.utc), programs_root=programs_root,
@@ -15529,11 +15540,10 @@ def test_gather_program_reports_skipped_workiq_plans_as_optional_degradation(
     assert gather._semantic_gather_exit_code(artifacts) == 2
     outcome = next(outcome for outcome in artifacts.channel_outcomes if outcome.channel == "workiq")
     assert outcome.degraded is True and outcome.degrade_reason == error.message
-    assert [receipt.status for receipt in outcome.plan_receipts] == [
+    assert [receipt.status for receipt in outcome.plan_receipts if receipt.query_name.startswith("feedback_search")] == [
         "started",
         "finished",
-        "started",
-        "error",
+        "not_started",
     ]
     state = load_gather_state("fixture", programs_root=programs_root)
     assert state is not None
@@ -15636,8 +15646,11 @@ def test_gather_program_workiq_extraction_shares_phase_deadline(
 
     bridge = Bridge()
     deadline_bridges: list[DeadlineBoundWorkIQBridge] = []
+    extraction_receipts: list[gather.WorkIQPlanReceipt] = []
 
     def _build(**kwargs):
+        nonlocal extraction_receipts
+        extraction_receipts = kwargs["plan_receipt_sink"]
         bounded = DeadlineBoundWorkIQBridge(
             bridge,
             kwargs["workiq_run_budget"],
@@ -15701,6 +15714,8 @@ def test_gather_program_workiq_extraction_shares_phase_deadline(
     if extraction_fails:
         with pytest.raises(RuntimeError, match="extract failed"):
             gather.gather_program(**invocation)
+        assert any(receipt.query_name == "evidence_extract" and receipt.status == "failed"
+                   for receipt in extraction_receipts)
     else:
         artifacts = gather.gather_program(**invocation)
         outcome = next(

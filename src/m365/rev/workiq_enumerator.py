@@ -52,6 +52,7 @@ _TRANSIENT_ID_RE = re.compile(r"^turn\d+(?:search|result)\d+$", re.IGNORECASE)
 _COMPLETE_MARKER = "workiq_window_complete"
 _EMPTY_COMPLETE_MARKER = "workiq_window_complete_empty"
 _CURSOR_MAX_CHARS = 2048
+_WINDOW_PAGE_CAP = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,7 +164,7 @@ def _validated_cursor(value: Any) -> str | None:
     if (
         not cursor
         or len(cursor) > _CURSOR_MAX_CHARS
-        or any(ord(char) < 0x20 or ord(char) == 0x7F for char in cursor)
+        or any(ord(char) < 0x20 or ord(char) == 0x7F or 0xD800 <= ord(char) <= 0xDFFF for char in cursor)
     ):
         raise ValueError("WorkIQ continuation cursor is invalid")
     return cursor
@@ -229,6 +230,7 @@ class WorkIQEnumerator:
         records: list[Mapping[str, Any]] = []
         failures: list[str] = []
         window_cut = False
+        cursor_cut = False
         continuation = False
         rejected_identity = 0
         rejected_source_time = 0
@@ -238,38 +240,74 @@ class WorkIQEnumerator:
         if self._run_budget is not None:
             self._run_budget.register_queries(tuple(self._query_name(window) for window in windowed))
         for window in windowed:
-            try:
-                page_result = self._query_with_budget(window)
-            except _WorkIQBudgetExhausted as exc:
-                budget_stop_reason = exc.reason
-                for remaining in windowed[windowed.index(window) + 1:]:
+            cursor = None
+            seen_cursors: set[str] = set()
+            page_index = 0
+            while True:
+                page_index += 1
+                try:
+                    page_result = self._query_with_budget(window, cursor=cursor)
+                except _WorkIQBudgetExhausted as exc:
+                    budget_stop_reason = exc.reason
+                    for remaining in windowed[windowed.index(window) + 1:]:
+                        if self._run_budget is not None:
+                            self._run_budget.mark_incomplete(self._query_name(remaining), "not_started")
+                    break
+                except Exception as exc:  # noqa: BLE001 - exceptions must not cross the port
+                    failures.append(type(exc).__name__)
                     if self._run_budget is not None:
-                        self._run_budget.mark_incomplete(self._query_name(remaining), "not_started")
-                break
-            except Exception as exc:  # noqa: BLE001 - exceptions must not cross the port
-                failures.append(type(exc).__name__)
-                if self._run_budget is not None:
-                    self._run_budget.mark_incomplete(self._query_name(window), "provider_error")
-                continue
-            if isinstance(page_result, (WorkIQPage, WorkIQQueryPage)):
-                rejected_identity += page_result.rejected_identity_count
-                rejected_source_time += page_result.rejected_source_time_count
-                rejected_invalid_record += page_result.rejected_invalid_record_count
-                rejected_outside_window += page_result.rejected_outside_window_count
-                if not page_result.response_usable:
-                    failures.append("structured_response_unusable")
-                    if self._run_budget is not None and self._run_budget.incomplete_queries.get(self._query_name(window)) not in {"cut_off", "not_started"}:
-                        self._run_budget.mark_incomplete(self._query_name(window), "provider_error")
+                        self._run_budget.mark_incomplete(self._query_name(window, cursor), "provider_error")
+                    break
+                if isinstance(page_result, (WorkIQPage, WorkIQQueryPage)):
+                    rejected_identity += page_result.rejected_identity_count
+                    rejected_source_time += page_result.rejected_source_time_count
+                    rejected_invalid_record += page_result.rejected_invalid_record_count
+                    rejected_outside_window += page_result.rejected_outside_window_count
+                    if not page_result.response_usable:
+                        failures.append("structured_response_unusable")
+                        if self._run_budget is not None and self._run_budget.incomplete_queries.get(self._query_name(window, cursor)) not in {"cut_off", "not_started"}:
+                            self._run_budget.mark_incomplete(self._query_name(window, cursor), "provider_error")
+                        break
+                    page_records = list(page_result.records)
+                    records.extend(page_records)
+                    if isinstance(page_result, WorkIQPage):
+                        try:
+                            next_cursor = _validated_cursor(page_result.next_cursor)
+                        except ValueError:
+                            failures.append("cursor_invalid")
+                            if self._run_budget is not None:
+                                self._run_budget.mark_incomplete(self._query_name(window, cursor), "provider_error")
+                            break
+                    else:
+                        next_cursor = None
+                        if page_result.continuation:
+                            continuation = True
+                else:
+                    page_records = list(page_result)
+                    records.extend(page_records)
+                    next_cursor = None
+                if isinstance(page_result, WorkIQPage):
+                    if next_cursor is None:
+                        break
+                    if window.from_date is None or window.to_date is None:
+                        cursor_cut = True
+                        break
+                    if next_cursor in seen_cursors:
+                        failures.append("cursor_cycle")
+                        if self._run_budget is not None:
+                            self._run_budget.mark_incomplete(self._query_name(window, cursor), "provider_error")
+                        break
+                    seen_cursors.add(next_cursor)
+                    if page_index == _WINDOW_PAGE_CAP:
+                        cursor_cut = True
+                        break
+                    cursor = next_cursor
                     continue
-                page_records = list(page_result.records)
-                next_cursor = _validated_cursor(page_result.next_cursor) if isinstance(page_result, WorkIQPage) else None
-                if next_cursor is not None or isinstance(page_result, WorkIQQueryPage) and page_result.continuation:
-                    continuation = True
-            else:
-                page_records = list(page_result)
-            records.extend(page_records)
-            if len(page_records) >= min(max(intent.limit, 1), 50):
-                window_cut = True
+                if len(page_records) >= min(max(intent.limit, 1), 50):
+                    window_cut = True
+                break
+            if budget_stop_reason.startswith("budget_stop:workiq"):
+                break
 
         by_id: dict[str, EnumeratedCandidate] = {}
         unidentified = rejected_identity
@@ -319,9 +357,11 @@ class WorkIQEnumerator:
             ),
         )
         page = tuple(ordered[: max(intent.limit, 0)])
+        if "cursor_cycle" in failures:
+            return Incomplete(value=page, reason="provider_error:cursor_cycle", query_names=self._incomplete_names())
         if continuation and intent.from_date is not None and intent.to_date is not None:
             return Incomplete(value=page, reason="incomplete_coverage:continuation", query_names=self._incomplete_names())
-        if len(ordered) > len(page) or continuation:
+        if len(ordered) > len(page) or continuation or cursor_cut:
             return Incomplete(value=page, reason="page_cut", query_names=self._incomplete_names())
         if budget_stop_reason.startswith("budget_stop:workiq"):
             return Incomplete(value=page, reason=budget_stop_reason, query_names=self._incomplete_names())
@@ -443,12 +483,15 @@ class WorkIQEnumerator:
                 candidate.locator.resource_id,
             ),
         )
-        page = tuple(ordered[:intent.limit])
+        if len(ordered) > intent.limit:
+            self._discard_staged_checkpoint()
+            return Incomplete(
+                value=(), reason=f"page_limit_mismatch:limit={intent.limit},candidates={len(ordered)}",
+                query_names=self._incomplete_names(),
+            )
+        page = tuple(ordered)
         if result.next_cursor is not None:
             self._stage_checkpoint(next_cursor=result.next_cursor, empty_page=False)
-            return Incomplete(value=page, reason="page_cut", query_names=self._incomplete_names())
-        if len(ordered) > len(page):
-            self._discard_staged_checkpoint()
             return Incomplete(value=page, reason="page_cut", query_names=self._incomplete_names())
         initial_empty_page = not result.records and self._checkpoint_cursor() is None
         if rejected:
@@ -552,7 +595,10 @@ class WorkIQEnumerator:
     @staticmethod
     def _query_name(intent: RetrievalIntent, cursor: str | None = None) -> str:
         dates = f"{intent.from_date or '*'}:{intent.to_date or '*'}"
-        return safe_workiq_query_name(f"window:{dates}" + (f":cursor:{cursor}" if cursor is not None else ""))
+        if cursor is None:
+            return safe_workiq_query_name(f"window:{dates}")
+        cursor_hash = hashlib.sha256(cursor.encode()).hexdigest()[:12]
+        return safe_workiq_query_name(f"window:{dates}:cursor:{cursor_hash}")
 
     def _incomplete_names(self) -> tuple[str, ...]:
         return tuple(safe_workiq_query_name(name) for name in self._run_budget.incomplete_queries) if self._run_budget is not None else ()

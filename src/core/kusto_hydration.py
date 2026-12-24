@@ -4,8 +4,8 @@ import asyncio
 import concurrent.futures
 import operator as _operator
 import threading
-from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from dataclasses import dataclass, fields
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -31,9 +31,9 @@ from src.core.integration_types import (
 from src.core.kusto_client import build_live_kusto_query_executor
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_result_contract import admit_kusto_execution
-from src.core.kusto_declared import check_local_limits
+from src.core.kusto_declared import check_local_limits, declared_freshness, declared_metric_result_error as kusto_metric_result_error
 from src.core.kusto_templates import KustoTemplateContext, render_kusto_query
-from src.core.metric_binding_validator import coerce_metric_value, kusto_metric_result_error
+from src.core.metric_binding_validator import coerce_metric_value
 from src.core.models_v2 import KustoQuery, Program, Workstream
 
 
@@ -47,6 +47,12 @@ class _QueryExecution:
     schema: KustoResultSchema | None = None
     retryable: bool = True
     failure_category: FailureCategory | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _DeclaredKustoResultSet(KustoResultSet):
+    freshness_warning: str | None = None
+    admitted_rows: tuple[dict[str, Any], ...] | None = None
 
 
 class KustoCancellationToken:
@@ -146,7 +152,7 @@ class KustoHydrationProvider:
         mode: HydrationMode = HydrationMode.FULL,
         run_ctx: object = None,
     ) -> HydrationResult[KustoHydrationOutput]:
-        del since, mode, run_ctx
+        del mode, run_ctx
         queries_by_id = {
             query.id: query
             for query in self._query_loader(program_id, programs_root=config.programs_root)
@@ -209,12 +215,7 @@ class KustoHydrationProvider:
             api_call_count += 1
             failure: _QueryExecution | None = None
             try:
-                cardinality_error = kusto_metric_result_error(
-                    query.id, query.expected_cardinality, execution.rows or (),
-                    metric_id=query.metric_id, result_column=query.result_column,
-                    slo_target=query.slo_target, comparison=query.comparison,
-                    result_limits=query.result_limits,
-                )
+                cardinality_error = kusto_metric_result_error(query, execution.rows or ())
             except asyncio.CancelledError as error:
                 failure = _failed_query_execution(registration.ref_id, error)
             except Exception as error:
@@ -253,10 +254,13 @@ class KustoHydrationProvider:
             failure = None
             try:
                 execution_rows = execution.rows or ()
-                if query.evidence_contract is not None and query.evidence_contract.source_time_column:
+                source_column = query.evidence_contract.source_time_column if query.evidence_contract is not None else None
+                admitted_rows = tuple(dict(row) for row in execution_rows) if source_column is not None else None
+                freshness_warning = declared_freshness(execution_rows, query.evidence_contract, since)[1]
+                if query.evidence_contract is not None and source_column is not None:
                     from src.core.kusto_declared import safe_text_rows
                     execution_rows = safe_text_rows(execution_rows, query.evidence_contract)
-                normalized_rows = tuple(_normalize_kusto_row(row) for row in execution_rows)
+                normalized_rows = tuple(_normalize_kusto_row(row, source_column) for row in execution_rows)
                 observed_value = (
                     _extract_observed_value(normalized_rows, query.result_column)
                     if query.metric_id is not None
@@ -265,8 +269,7 @@ class KustoHydrationProvider:
                 if query.evidence_contract is not None and query.evidence_contract.delta_metric and query.unit and normalized_rows:
                     from src.core.kusto_declared import raw_metric
                     observed_value = raw_metric(normalized_rows[0].get(query.result_column) if query.result_column else None, query.unit)
-                result_sets.append(
-                    KustoResultSet(
+                result_set = KustoResultSet(
                         query_id=registration.ref_id,
                         rows=normalized_rows,
                         observed_at=observed_at,
@@ -285,8 +288,13 @@ class KustoHydrationProvider:
                         row_count=len(normalized_rows),
                         schema=execution.schema,
                         evidence_contract=query.evidence_contract,
-                    )
                 )
+                if query.evidence_contract is not None and source_column is not None:
+                    values = {field.name: getattr(result_set, field.name) for field in fields(result_set)}
+                    values["observed_at"] = since
+                    result_set = _DeclaredKustoResultSet(**values, freshness_warning=freshness_warning,
+                                                         admitted_rows=admitted_rows)
+                result_sets.append(result_set)
             except asyncio.CancelledError as error:
                 failure = _failed_query_execution(registration.ref_id, error)
             except Exception as error:
@@ -604,12 +612,15 @@ def _is_expected_query_failure(error: BaseException) -> bool:
     ) or type(error).__module__.startswith("azure.kusto.")
 
 
-def _normalize_kusto_row(row: dict[str, Any]) -> dict[str, str | int | float | bool | None]:
+def _normalize_kusto_row(row: dict[str, Any], source_time_column: str | None = None) -> dict[str, str | int | float | bool | None]:
     normalized: dict[str, str | int | float | bool | None] = {}
     for key, value in row.items():
         if not isinstance(key, str) or not key.strip():
             continue
-        normalized[key] = _normalize_kusto_value(value)
+        if key == source_time_column and isinstance(value, date) and not isinstance(value, datetime):
+            normalized[key] = datetime.combine(value, time.min, timezone.utc).isoformat()
+        else:
+            normalized[key] = _normalize_kusto_value(value)
     return normalized
 
 

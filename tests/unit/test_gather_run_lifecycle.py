@@ -1413,6 +1413,272 @@ def test_gather_program_releases_lease_when_manifest_commit_fails(
 
 
 @pytest.mark.parametrize(
+    ("failure_point", "step"),
+    [
+        ("required", "fetch"), ("save", "persist"), ("contradiction", "persist"),
+        ("state_save", "finalize"), ("promotion", "promotion"), ("projection", "projection"),
+        ("broken_string", "projection"),
+    ],
+)
+def test_failed_gather_names_step_and_bounded_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure_point: str, step: str,
+) -> None:
+    from src.core.failure_taxonomy import FailureCategory
+    from src.core.gather_run_manifest import compute_manifest_hash, get_failed_run_dir
+
+    programs_root = tmp_path / "programs"
+    program, workstreams = _fixture_program()
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_args, **_kwargs: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_args, **_kwargs: (14, 30))
+
+    class BrokenStringError(RuntimeError):
+        def __str__(self) -> str:
+            raise RuntimeError("cannot render exception")
+
+    original = BrokenStringError() if failure_point == "broken_string" else RuntimeError("private provider details")
+
+    def fail(*_args, **_kwargs):
+        raise original
+
+    if failure_point == "save":
+        monkeypatch.setattr(gather, "run_persistence_stage", fail)
+    elif failure_point == "contradiction":
+        monkeypatch.setattr(gather, "_refresh_contradiction_state", fail)
+    elif failure_point == "state_save":
+        monkeypatch.setattr(gather, "run_state_write_stage", fail)
+    elif failure_point == "promotion":
+        monkeypatch.setattr(gather, "commit_staging_run", fail)
+    elif failure_point in {"projection", "broken_string"}:
+        monkeypatch.setattr(gather, "run_projection_stage", fail)
+    with pytest.raises(RuntimeError) as caught:
+        gather.gather_program(
+            "acme", programs_root=programs_root,
+            loader=fail if failure_point == "required" else lambda *_args, **_kwargs: ((), 0),
+        )
+    assert caught.value is original
+
+    failed_root = programs_root / "acme" / "runtime" / "gather_runs" / "failed"
+    failed, = tuple(failed_root.iterdir())
+    manifest = read_manifest(failed)
+    assert manifest.failure_step == step
+    assert manifest.failure_category == FailureCategory.UNKNOWN
+    assert "private" not in (failed / "manifest.json").read_text(encoding="utf-8")
+    assert manifest.manifest_hash == compute_manifest_hash(manifest)
+    assert not get_staging_run_dir("acme", manifest.run_id, programs_root=programs_root).exists()
+    assert get_failed_run_dir("acme", manifest.run_id, programs_root=programs_root) == failed
+
+
+def test_promotion_staging_path_failure_preserves_original_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    programs_root = tmp_path / "programs"
+    original = RuntimeError("promotion failed")
+    promotion_failed = False
+    recorded = []
+    real_path = gather.get_staging_run_dir
+    real_record = gather.fail_staging_run
+    monkeypatch.setattr(gather, "_gather_program_impl", lambda *_args, **_kwargs: GatherArtifacts(
+        program_id="acme", scanned_items=0, discovered_signals=0, new_signals=0, pending_review=0,
+        trajectory_updates=0, auto_reviews_written=0, ado_calls=0,
+    ))
+
+    def commit(*_args, **_kwargs):
+        nonlocal promotion_failed
+        promotion_failed = True
+        raise original
+
+    def path(*args, **kwargs):
+        if promotion_failed:
+            def inaccessible():
+                raise PermissionError("staging path inaccessible")
+            return SimpleNamespace(exists=inaccessible)
+        return real_path(*args, **kwargs)
+
+    def record(*args, **kwargs):
+        recorded.append(args[0])
+        return real_record(*args, **kwargs)
+
+    monkeypatch.setattr(gather, "commit_staging_run", commit)
+    monkeypatch.setattr(gather, "get_staging_run_dir", path)
+    monkeypatch.setattr(gather, "fail_staging_run", record)
+    with pytest.raises(RuntimeError) as caught:
+        gather.gather_program("acme", programs_root=programs_root)
+
+    assert caught.value is original
+    assert len(recorded) == 1
+    assert recorded[0].failure_step == "promotion"
+    assert resolve_latest_committed_manifest("acme", programs_root=programs_root) is None
+
+
+@pytest.mark.parametrize(
+    ("source", "step"),
+    [
+        ("workiq", "workiq"), ("teams", "teams_uil"), ("kusto", "kusto"), ("charts", "chart_gather"),
+        ("analytics", "analytics"), ("sprints", "sprints"), ("pipelines", "pipelines"), ("icm", "icm"),
+        ("engms", "engms"), ("sharepoint", "sharepoint"),
+    ],
+)
+def test_source_failure_records_entered_block(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, source: str, step: str,
+) -> None:
+    from src.commands import chart_gather
+
+    class SourceFailure(BaseException):
+        pass
+
+    original = SourceFailure("source failed")
+
+    def fail(*_args, **_kwargs):
+        raise original
+
+    programs_root = tmp_path / "programs"
+    program, workstreams = _fixture_program()
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_args, **_kwargs: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_args, **_kwargs: (14, 30))
+    monkeypatch.setattr(gather, "_VERTEX_CHARTS_ENABLED", source == "charts")
+    monkeypatch.setattr(gather, "_uil_teams_enabled", lambda: source == "teams")
+    kwargs = {}
+    if source == "workiq":
+        monkeypatch.setattr(gather.WorkIQRunBudget, "from_retrieval_config", fail)
+        kwargs["include_workiq"] = True
+    elif source == "teams":
+        monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", fail)
+    elif source == "kusto":
+        monkeypatch.setattr(gather, "build_live_kusto_query_executor", fail)
+        kwargs["include_kusto"] = True
+    elif source == "charts":
+        monkeypatch.setattr(chart_gather, "gather_chart_data", fail)
+    elif source == "analytics":
+        kwargs.update(include_analytics=True, analytics_signal_loader=fail)
+    elif source == "sprints":
+        kwargs.update(include_sprints=True, sprint_signal_loader=fail)
+    elif source == "pipelines":
+        kwargs.update(include_pipelines=True, pipeline_signal_loader=fail)
+    elif source == "icm":
+        monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", fail)
+        kwargs["include_icm"] = True
+    elif source == "engms":
+        monkeypatch.setattr(gather, "_build_engms_signals", fail)
+        kwargs["include_engms"] = True
+    elif source == "sharepoint":
+        monkeypatch.setattr(gather, "_run_sharepoint_ingest", fail)
+        kwargs["include_sharepoint"] = True
+
+    with pytest.raises(SourceFailure) as caught:
+        gather.gather_program(
+            "acme", programs_root=programs_root, loader=lambda *_args, **_kwargs: ((), 0), **kwargs,
+        )
+    assert caught.value is original
+    failed_root = programs_root / "acme" / "runtime" / "gather_runs" / "failed"
+    failed, = tuple(failed_root.iterdir())
+    assert read_manifest(failed).failure_step == step
+
+
+def test_vitality_only_failure_keeps_required_evidence_source_states_and_leakage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from src.commands.gather_pipeline import projection_stage
+    from src.commands.gather_pipeline.models import BackgroundSynthesisTrigger
+    from src.core.failure_taxonomy import FailureCategory
+    from src.core.gather_run_manifest import ChannelOutcomeEntry
+    from src.core.gather_state_store import load_gather_state
+    from src.core.integration_types import DiscoveryQueryResult
+    from src.core.models_v2 import AIConfig
+
+    program, workstreams = _fixture_program()
+    program = replace(program, ai=AIConfig(enabled=True, budget_usd_per_run=1))
+    item = _fixture_item()
+    current_time = item.fetched_at
+    query = DiscoveryQueryResult(
+        query_id="required", scope_id="slice:acme", wiql_hash="a" * 64, captured_at=current_time,
+        raw_count=1, membership_ids=(str(item.id),), membership_hash="b" * 64,
+        cap_reached=False, completeness_state="FULL",
+    )
+    monkeypatch.setattr(gather, "_load_program_context", lambda *_args, **_kwargs: (program, workstreams))
+    monkeypatch.setattr(gather, "_load_freshness_thresholds", lambda *_args, **_kwargs: (14, 30))
+    monkeypatch.setattr(gather, "_resolve_uil_channel_binding_for_gather", lambda *_args, **_kwargs: object())
+
+    def ado(*_args, **kwargs):
+        kwargs["discovery_result_sink"].append(SimpleNamespace(
+            query_results=(query,),
+            discovered_refs=(SimpleNamespace(registration=SimpleNamespace(ref_kind="work_item", ref_id=str(item.id))),),
+        ))
+        kwargs["channel_outcome_sink"].append(ChannelOutcomeEntry(
+            channel="ado", degraded=False, degrade_reason=None, elapsed_seconds=0, ado_call_count=3,
+        ))
+        return (item,), (item,), 3
+
+    monkeypatch.setattr(gather, "_load_ado_items_via_uil", ado)
+    monkeypatch.setattr(projection_stage, "detect_background_leakage", lambda *args, **kwargs: SimpleNamespace(
+        signal_counts_by_item={item.id: 2}, leakage_counts_by_item={item.id: 2},
+    ))
+    monkeypatch.setattr(projection_stage, "build_eta_slips_by_workstream", lambda *args, **kwargs: {"acme": 2})
+    monkeypatch.setattr(projection_stage, "load_recent_workstream_vitality_scores", lambda *args, **kwargs: {})
+    calls = []
+    triggers = []
+    evaluate = projection_stage.evaluate_background_synthesis_triggers
+
+    def capture(*args, **kwargs):
+        result = evaluate(*args, **kwargs)
+        triggers.append(result)
+        return result
+
+    monkeypatch.setattr(projection_stage, "evaluate_background_synthesis_triggers", capture)
+
+    def run(root: Path, fail: bool):
+        (root / "acme").mkdir(parents=True)
+        (root / "acme" / "program.yaml").write_text("schema_version: '2.0'\nid: acme\nname: Acme\n", encoding="utf-8")
+
+        def report(*args, **kwargs):
+            if fail:
+                raise RuntimeError("private provider details")
+            return SimpleNamespace(scored_items=(), workstream_aggregates=())
+
+        monkeypatch.setattr(projection_stage, "generate_background_vitality_artifacts", report)
+        artifacts = gather.gather_program(
+            "acme", as_of=current_time, programs_root=root,
+            background_synthesis_runner=lambda *args: calls.append(args[1]) or True,
+        )
+        manifest = resolve_latest_committed_manifest("acme", programs_root=root)
+        state = load_gather_state("acme", programs_root=root)
+        assert manifest is not None and state is not None
+        return artifacts, manifest, state
+
+    control, control_manifest, control_state = run(tmp_path / "control", False)
+    failed, failed_manifest, failed_state = run(tmp_path / "failure", True)
+    assert calls == ["acme", "acme"]
+    assert triggers == ([
+        (BackgroundSynthesisTrigger(workstream_id="acme", reasons=("leakage ratio 1.00 with 2 ETA slips",)),),
+    ] * 2)
+    assert control.background_proposals == failed.background_proposals == 1
+    assert control.scanned_items == failed.scanned_items == 1
+    assert control.ado_calls == failed.ado_calls == 3
+    assert control_manifest.hydrated_count == failed_manifest.hydrated_count == 1
+    assert control_manifest.discovered_count == failed_manifest.discovered_count == 1
+    assert control_manifest.required_scope_status == failed_manifest.required_scope_status == RequiredScopeStatus.FULL
+    assert control_manifest.query_results == failed_manifest.query_results
+    assert len(control_manifest.query_results) == 1
+    assert control_manifest.query_results[0].membership_ids == (str(item.id),)
+    assert control_manifest.query_results[0].completeness_state == "FULL"
+    assert control_manifest.ado_items_hash == failed_manifest.ado_items_hash
+    assert control_manifest.channel_outcomes[0].channel == failed_manifest.channel_outcomes[0].channel == "ado"
+    assert control_manifest.channel_outcomes[0].degraded == failed_manifest.channel_outcomes[0].degraded
+    assert control_state.channels == failed_state.channels
+    assert control.integration_errors == ()
+    assert gather._semantic_gather_exit_code(control) == 0
+    assert gather._semantic_gather_exit_code(failed) == 2
+    assert failed.integration_errors[0].source == "vitality"
+    assert failed.integration_errors[0].failure_category is FailureCategory.UNKNOWN
+    assert "private" not in failed.integration_errors[0].message
+    assert failed_manifest.failed_refs[0].reason == failed.integration_errors[0].message
+
+
+@pytest.mark.parametrize(
     "failure_point",
     [
         "quarantine", "alert_before", "previous_run", "staging", "staging_created",
@@ -1571,15 +1837,30 @@ def test_gather_program_quarantines_interrupted_finalization_on_retry(
             gather.gather_program("acme", programs_root=programs_root)
 
     staging_root = programs_root / "acme" / "runtime" / "gather_runs" / "staging"
-    staged, = tuple(staging_root.iterdir())
-    staged_manifest = read_manifest(staged)
-    assert staged_manifest.status is GatherRunStatus.RUNNING
+    if failure_point == "staging_created":
+        staged, = tuple(staging_root.iterdir())
+        staged_manifest = read_manifest(staged)
+        assert staged_manifest.status is GatherRunStatus.RUNNING
+    else:
+        from src.core.failure_taxonomy import FailureCategory
+        from src.core.gather_run_manifest import get_failed_run_dir
+
+        failed_root = programs_root / "acme" / "runtime" / "gather_runs" / "failed"
+        failed, = tuple(failed_root.iterdir())
+        staged_manifest = read_manifest(failed)
+        assert staged_manifest.status is GatherRunStatus.FAILED
+        assert staged_manifest.failure_step == {
+            "ado_sidecar": "ado_sidecar", "query_sidecar": "query_sidecar", "hash": "ado_hash",
+        }[failure_point]
+        assert staged_manifest.failure_category is FailureCategory.NETWORK
+        assert failed == get_failed_run_dir("acme", staged_manifest.run_id, programs_root=programs_root)
     assert resolve_latest_committed_manifest("acme", programs_root=programs_root) == committed
 
     gather.gather_program("acme", programs_root=programs_root)
-    quarantined = get_quarantine_run_dir("acme", staged_manifest.run_id, programs_root=programs_root)
-    assert read_manifest(quarantined).status is GatherRunStatus.QUARANTINED
-    assert not staged.exists()
+    if failure_point == "staging_created":
+        quarantined = get_quarantine_run_dir("acme", staged_manifest.run_id, programs_root=programs_root)
+        assert read_manifest(quarantined).status is GatherRunStatus.QUARANTINED
+        assert not staged.exists()
     assert resolve_latest_committed_manifest("acme", programs_root=programs_root).run_id != committed.run_id
 
 
@@ -1617,18 +1898,41 @@ def test_gather_program_does_not_quarantine_before_acquiring_lease(
         assert not get_quarantine_run_dir("acme", manifest.run_id, programs_root=programs_root).exists()
 
 
+@pytest.mark.parametrize("failure_point", ["implementation", "sidecar"])
 def test_gather_program_releases_lease_when_failure_manifest_write_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure_point: str,
 ) -> None:
+    from src.core.workspace_lease import read_lease_state
+
     programs_root = tmp_path / "programs"
     program, workstreams = _fixture_program()
     monkeypatch.setattr(gather, "_load_program_context", lambda program_id, programs_root: (program, workstreams))
-    monkeypatch.setattr(gather, "_gather_program_impl", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("loader failed")))
-    monkeypatch.setattr(gather, "fail_staging_run", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("failure write locked")))
+    original = RuntimeError("loader failed")
+    recorded = []
+    if failure_point == "implementation":
+        monkeypatch.setattr(gather, "_gather_program_impl", lambda *_args, **_kwargs: (_ for _ in ()).throw(original))
+    else:
+        monkeypatch.setattr(gather, "_gather_program_impl", lambda *_args, **_kwargs: GatherArtifacts(
+            program_id="acme", scanned_items=0, discovered_signals=0, new_signals=0, pending_review=0,
+            trajectory_updates=0, auto_reviews_written=0, ado_calls=0,
+        ))
+        monkeypatch.setattr(gather, "write_ado_items", lambda *_args, **_kwargs: (_ for _ in ()).throw(original))
+    def record(*args, **kwargs):
+        recorded.append(args[0])
+        raise OSError("failure write locked")
 
-    with pytest.raises(OSError, match="failure write locked"):
-        gather.gather_program("acme", as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc), programs_root=programs_root)
+    monkeypatch.setattr(gather, "fail_staging_run", record)
 
+    with pytest.raises(RuntimeError) as caught:
+        gather.gather_program(
+            "acme", as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc), programs_root=programs_root,
+            loader=lambda *_args, **_kwargs: ((), 0),
+        )
+
+    assert caught.value is original
+    assert len(recorded) == 1
+    assert recorded[0].failure_step == ("implementation" if failure_point == "implementation" else "ado_sidecar")
+    assert read_lease_state("acme", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs_root) is None
     assert acquire_lease("acme", "next-caller", mutation_domain=GATHER_MUTATION_DOMAIN, programs_root=programs_root).owner == "next-caller"
 
 

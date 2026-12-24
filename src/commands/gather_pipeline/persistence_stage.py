@@ -10,8 +10,8 @@ import portalocker
 
 from src.ai.action_extractor import ActionExtractor, ActionExtractorError
 from src.commands.gather_pipeline.models import PersistenceStageInput, PersistenceStageResult
-from src.core.action_extractor_basic import extract_actions_from_signals, is_canonical_meeting_action_source
-from src.core.action_tracker import append_action
+from src.core.action_extractor_basic import extract_actions_from_signals, is_canonical_meeting_action_source, normalize_action_owner_alias
+from src.core.action_tracker import append_action, build_action_id
 from src.core.decision_extractor_basic import extract_decisions_from_signals
 from src.core.decision_register import upsert_decisions
 from src.core.incident_journal_store import append_incident_entry
@@ -111,18 +111,18 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
 
     if not stage_input.dry_run:
         fact_promotion_candidates: list[tuple[str, str]] = []
-        existing_action_ids = {
-            action.id
-            for action in project_action_items(
-                load_program_facts(
-                    stage_input.program_id,
-                    programs_root=stage_input.programs_root,
-                    fact_types=("action.item",),
-                    require_committed_gather_run=stage_input.gather_run_id is not None,
-                    _recover_uncommitted_supersessions=stage_input.gather_run_id is not None,
-                )
-            )
+        filtered_snapshot = load_program_facts(
+            stage_input.program_id,
+            programs_root=stage_input.programs_root,
+            fact_types=("action.item",),
+            require_committed_gather_run=stage_input.gather_run_id is not None,
+            _recover_uncommitted_supersessions=stage_input.gather_run_id is not None,
+        )
+        existing_actions = {
+            action.id: action
+            for action in project_action_items(filtered_snapshot)
         }
+        existing_action_ids = set(existing_actions)
         if stage_input.gather_run_id is not None:
             # The legacy action shim is not run-filtered: an action written only by
             # an uncommitted run must still be re-stamped by this run.
@@ -131,7 +131,7 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
             committed_run_ids = get_verified_committed_run_ids(
                 stage_input.program_id, programs_root=stage_input.programs_root,
             )
-            existing_action_ids -= {
+            uncommitted_ids = {
                 str(fact.payload["id"])
                 for fact in load_program_facts(
                     stage_input.program_id,
@@ -140,9 +140,38 @@ def run_persistence_stage(stage_input: PersistenceStageInput) -> PersistenceStag
                 if fact.fact_type == "action.item"
                 and fact.gather_run_id is not None and fact.gather_run_id not in committed_run_ids
             }
+            existing_action_ids -= uncommitted_ids
+            recovered_ids = {
+                str(fact.payload["id"])
+                for fact in filtered_snapshot.facts
+                if fact.fact_type == "action.item" and not fact.fact_id.startswith("shimf_")
+            }
+            for action_id in uncommitted_ids:
+                if action_id not in recovered_ids:
+                    existing_actions.pop(action_id, None)
+        signals_by_id = {signal.id: signal for signal in new_signals}
+        signal_aliases: dict[str, set[str]] = {}
+        if stage_input.gather_run_id is not None:
+            for signal in candidate_signals:
+                signal_aliases.setdefault(build_deterministic_signal_id(signal), set()).add(signal.id)
         for action in extracted_actions:
             if action.id in existing_action_ids:
                 continue
+            action_signal = signals_by_id.get(action.source_signal_id) if action.source_signal_id is not None else None
+            sender = action_signal.metadata.get("sender_alias") if action_signal is not None and action_signal.metadata is not None else None
+            if action.owner_alias == "unknown" and isinstance(sender, str) and (sender_alias := normalize_action_owner_alias(sender)):
+                legacy_id = build_action_id(
+                    stage_input.program_id, text=action.text, owner_alias=sender_alias,
+                    due_date=action.due_date, source_signal_id=action.source_signal_id,
+                    workstream_id=action.workstream_id, linked_work_item_ids=action.linked_work_item_ids,
+                )
+                legacy = existing_actions.get(legacy_id)
+                if legacy is not None and (
+                    legacy.source_signal_id == action.source_signal_id
+                    or legacy.source_signal_id in signal_aliases.get(action.source_signal_id or "", ())
+                ):
+                    log.warning("Action %s has a legacy inferred owner; retained for operator review.", legacy_id)
+                    continue
             append_action(
                 stage_input.program_id, action,
                 programs_root=stage_input.programs_root, correlation_id=stage_input.correlation_id,

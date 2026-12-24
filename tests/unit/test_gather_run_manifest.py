@@ -103,6 +103,54 @@ def _write_nested_manifest(path: Path, phase: str) -> bytes:
     return path.read_bytes()
 
 
+def test_manifest_failure_fields_are_optional_and_hashed_when_present(tmp_path: Path) -> None:
+    import json
+
+    from src.core.failure_taxonomy import FailureCategory
+
+    manifest = _make_manifest()
+    create_staging_manifest(manifest, programs_root=tmp_path)
+    path = get_staging_run_dir("demo", manifest.run_id, programs_root=tmp_path) / "manifest.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("failure_step", None)
+    payload.pop("failure_category", None)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    old_hash = compute_manifest_hash(read_manifest(path.parent))
+    assert old_hash == compute_manifest_hash(manifest)
+    assert read_manifest(path.parent).failure_step is None
+    assert read_manifest(path.parent).failure_category is None
+
+    failed = fail_staging_run(
+        replace(manifest, failure_step="persist", failure_category=FailureCategory.RESOURCE),
+        finished_at=_now(), programs_root=tmp_path,
+    )
+    loaded = read_manifest(get_failed_run_dir("demo", manifest.run_id, programs_root=tmp_path))
+    assert loaded == failed
+    assert loaded.failure_step == "persist"
+    assert loaded.failure_category is FailureCategory.RESOURCE
+    assert loaded.manifest_hash == compute_manifest_hash(loaded)
+    assert compute_manifest_hash(replace(loaded, failure_category=FailureCategory.UNKNOWN)) != loaded.manifest_hash
+
+
+def test_origin_main_manifest_hash_is_selected_by_normal_reader(tmp_path: Path) -> None:
+    import json
+
+    manifest = _make_manifest()
+    create_staging_manifest(manifest, programs_root=tmp_path)
+    committed = commit_staging_run(manifest, finished_at=_now(), programs_root=tmp_path)
+    path = get_committed_run_dir("demo", manifest.run_id, programs_root=tmp_path) / "manifest.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("failure_step")
+    payload.pop("failure_category")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert committed.manifest_hash == "sha256:c93a1c394f1e1550eafe5a44fea039c44c538e39b73b8ef95ee5a8502c58977b"
+    selected = resolve_latest_committed_manifest("demo", programs_root=tmp_path)
+    assert selected == committed
+    assert selected is not None and selected.failure_step is None and selected.failure_category is None
+    assert compute_manifest_hash(selected) == committed.manifest_hash
+
+
 @pytest.mark.parametrize("backend", ["file", "sqlite"])
 @pytest.mark.parametrize("cutoff_state", ["absent", "valid", "invalid"])
 @pytest.mark.parametrize("read_only", [False, True])

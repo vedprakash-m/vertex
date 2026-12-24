@@ -23,9 +23,9 @@ from src.core.kusto_hydration import compute_kusto_slo_breach
 from src.core.kusto_ref_utils import extract_kusto_entity_refs as _extract_kusto_entity_refs
 from src.core.kusto_query_loader import query_history_contract_identity
 from src.core.kusto_result_contract import admit_kusto_execution, build_kusto_result_schema
-from src.core.kusto_declared import apply_freshness, check_local_limits, raw_metric, safe_text_rows, semantic_kind, semantic_rows, semantic_text, source_timestamp
+from src.core.kusto_declared import apply_freshness, check_local_limits, declared_freshness, declared_metric_result_error, raw_metric, semantic_kind, semantic_rows, semantic_text, source_timestamp
 from src.core.kusto_signal_extractor import format_kusto_result_text
-from src.core.metric_binding_validator import coerce_metric_value, kusto_metric_result_error
+from src.core.metric_binding_validator import coerce_metric_value
 from src.core.models_v2 import KustoQuery, Signal
 from src.core.signal_ref_utils import merge_entity_refs
 
@@ -131,12 +131,7 @@ def record_kusto_query_state(
     if query_state_sink is None:
         return
     if error is None:
-        error = kusto_metric_result_error(
-            query.id, query.expected_cardinality, rows,
-            metric_id=query.metric_id, result_column=query.result_column,
-            slo_target=query.slo_target, comparison=query.comparison,
-            result_limits=query.result_limits,
-        )
+        error = declared_metric_result_error(query, rows)
     elif not error:
         error = "Kusto query failed."
     timestamp = as_of.astimezone(timezone.utc)
@@ -218,13 +213,7 @@ def extract_kusto_max_data_timestamp(rows: list[dict[str, Any]]) -> datetime | N
 
 
 def extract_kusto_query_numeric_value(query: KustoQuery, rows: list[dict[str, Any]]) -> float | None:
-    if not rows or kusto_metric_result_error(
-        query.id, query.expected_cardinality, rows,
-        metric_id=(None if query.evidence_contract is not None and query.evidence_contract.delta_metric else query.metric_id),
-        result_column=query.result_column,
-        slo_target=query.slo_target, comparison=query.comparison,
-        result_limits=query.result_limits,
-    ):
+    if not rows or declared_metric_result_error(query, rows):
         return None
     if query.engine == "kusto" and query.metric_id is None:
         if len(rows) != 1 or query.result_column is None:
@@ -255,12 +244,7 @@ def build_kusto_signal(
             check_local_limits(rows, query.evidence_contract)
         except QueryError:
             return None
-    if not rows or kusto_metric_result_error(
-        query.id, query.expected_cardinality, rows,
-        metric_id=query.metric_id, result_column=query.result_column,
-        slo_target=query.slo_target, comparison=query.comparison,
-        result_limits=query.result_limits,
-    ):
+    if not rows or declared_metric_result_error(query, rows):
         return None
 
     timestamp = (source_timestamp(rows, query.evidence_contract, as_of)
@@ -334,13 +318,7 @@ def build_kusto_kpi_signal(
             check_local_limits(rows, query.evidence_contract)
         except QueryError:
             return None
-    if not rows or kusto_metric_result_error(
-        query.id, query.expected_cardinality, rows,
-        metric_id=(None if query.evidence_contract is not None and query.evidence_contract.delta_metric else query.metric_id),
-        result_column=query.result_column,
-        slo_target=query.slo_target, comparison=query.comparison,
-        result_limits=query.result_limits,
-    ):
+    if not rows or declared_metric_result_error(query, rows):
         return None
     timestamp = (source_timestamp(rows, query.evidence_contract, as_of)
                  if query.evidence_contract is not None and query.evidence_contract.source_time_column is not None
@@ -363,8 +341,8 @@ def build_kusto_kpi_signal(
     if query.engine == "kusto":
         text = format_kusto_result_text(KustoResultSet(
             query_id=query.id,
-            rows=tuple(safe_text_rows(semantic_rows(rows, query.evidence_contract), query.evidence_contract)),
-            observed_at=timestamp,
+            rows=tuple(semantic_rows(rows, query.evidence_contract)),
+            observed_at=as_of,
             metric_id=query.metric_id,
             result_column=query.result_column,
             unit=query.unit,
@@ -390,6 +368,13 @@ def build_kusto_kpi_signal(
         provider_refs=entity_refs if entity_refs is not None else _extract_kusto_entity_refs(rows),
         workstream_id=workstream_id,
     )
+    warning = declared_freshness(rows, query.evidence_contract, as_of)[1]
+    if warning:
+        text = f"{text.replace(warning, '').strip()} {warning}"
+    if warning and len(" ".join(text.split())) > 240:
+        text = f"{_truncate_signal_text(text.removesuffix(f' {warning}'), limit=240 - len(warning) - 1)} {warning}"
+    else:
+        text = _truncate_signal_text(text)
     return Signal(
         id=str(uuid5(NAMESPACE_URL, f"{program_id}|{raw_ref}|{query.id}")),
         timestamp=timestamp,
@@ -398,7 +383,7 @@ def build_kusto_kpi_signal(
         workstream_id=workstream_id,
         workstream_ids=query.workstream_ids,
         entity_refs=signal_entity_refs,
-        text=_truncate_signal_text(text),
+        text=text,
         raw_ref=raw_ref,
         confidence=confidence_from_string(query.confidence),
         metadata={
@@ -442,7 +427,7 @@ def summarize_kusto_rows(
     observed_value = extract_kusto_query_numeric_value(query, rows)
     text = format_kusto_result_text(KustoResultSet(
         query_id=query.id,
-        rows=tuple(safe_text_rows(semantic_rows(rows, query.evidence_contract), query.evidence_contract)),
+        rows=tuple(semantic_rows(rows, query.evidence_contract)),
         observed_at=as_of,
         metric_id=query.metric_id,
         result_column=query.result_column,

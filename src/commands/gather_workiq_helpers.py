@@ -11,9 +11,10 @@ from src.core.m365_payload_support import optional_string as _optional_string
 from src.core.signal_fragment_utils import fragment_resource_id, split_signal_fragments
 from src.core.signal_ref_utils import extract_work_item_refs as _extract_work_item_refs
 from src.core.models_v2 import WORKIQ_DISCOVERY_MODE_STRUCTURED, Program, Signal, WorkIQRetrievalConfig, Workstream
+from src.m365.graph_calendar_client import calendar_event_time
 from src.m365.workiq_ask_support import (
     DiscoveryRequest, _is_native_workiq_identity, _normalize_discovery_identity,
-    build_structured_discovery_question,
+    build_structured_discovery_question, coerce_workiq_json_payload,
 )
 
 
@@ -192,14 +193,52 @@ def workiq_source_type(query_name: str) -> str:
     return "email"
 
 
+def workiq_record_count(payload: Any) -> int | None:
+    if not isinstance(payload, dict):
+        return None
+    decoded = coerce_workiq_json_payload(payload)
+    if isinstance(decoded, dict):
+        payload = decoded
+    lists = [payload[key] for key in ("emails", "items", "results", "messages", "meetings", "threads")
+             if isinstance(payload.get(key), list)]
+    if lists:
+        return sum(len(records) for records in lists)
+    if isinstance(payload.get("response"), str) or isinstance(payload.get("summary"), str):
+        return 1
+    return None
+
+
+def workiq_reason_category(error: object) -> str | None:
+    if not isinstance(error, str):
+        return None
+    value = error.casefold()
+    if "deadline" in value or "budget exhausted" in value or "timed out" in value or "timeout" in value:
+        return "timeout"
+    if "no workiq payload" in value or "no response" in value:
+        return "no_response"
+    if "protocol" in value:
+        return "protocol_error"
+    if "nonzero" in value or "exit code" in value:
+        return "nonzero_exit"
+    return "exception"
+
+
+def workiq_mcp_failure_category(bridge: Any) -> str | None:
+    value = getattr(bridge, "mcp_failure_category", None)
+    return value if isinstance(value, str) and value else None
+
+
 def workiq_timestamp(record: dict[str, Any]) -> datetime | None:
-    return _parse_datetime(
+    explicit = (
         record.get("receivedDateTime")
         or record.get("sentDateTime")
         or record.get("createdDateTime")
         or record.get("timestamp")
         or record.get("startDateTime")
     )
+    if explicit:
+        return _parse_datetime(explicit)
+    return _parse_datetime(calendar_event_time(record))
 
 
 def workiq_message_identity(record: dict[str, Any]) -> tuple[str | None, str | None]:

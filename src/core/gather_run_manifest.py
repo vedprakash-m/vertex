@@ -31,6 +31,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from src.core.failure_taxonomy import FailureCategory, classify_safely
 from src.core.manifest_writer import hash_content
 from src.core.program_paths import PROGRAMS_ROOT, get_runtime_dir
 from src.core.workspace_lease import is_lease_expired, read_lease_state
@@ -176,6 +177,10 @@ class WorkIQPlanReceipt:
     error: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    reason_category: str | None = None
+    received: int | None = None
+    kept: int | None = None
+    discarded: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +260,8 @@ class GatherRunManifest:
     #: by rewriting historical JSONL) when their timestamp is at or before this
     #: cutoff. ``None`` on every real gather-run manifest.
     legacy_cutoff_at: datetime | None = None
+    failure_step: str | None = None
+    failure_category: FailureCategory | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +307,8 @@ def _sorted_channel_outcomes(entries: tuple[ChannelOutcomeEntry, ...]) -> tuple[
 
 def _channel_outcome_hash_json(entry: ChannelOutcomeEntry) -> dict[str, Any]:
     payload = _to_jsonable(entry)
+    if entry.plan_receipts:
+        payload["plan_receipts"] = [_plan_receipt_hash_json(receipt) for receipt in entry.plan_receipts]
     for key, default in (
         ("source_permission_status", "unknown"),
         ("exact_target_status", "unknown"),
@@ -310,6 +319,14 @@ def _channel_outcome_hash_json(entry: ChannelOutcomeEntry) -> dict[str, Any]:
     ):
         if payload[key] == _to_jsonable(default):
             payload.pop(key)
+    return payload
+
+
+def _plan_receipt_hash_json(receipt: WorkIQPlanReceipt) -> dict[str, Any]:
+    payload = _to_jsonable(receipt)
+    for key in ("reason_category", "received", "kept", "discarded"):
+        if getattr(receipt, key) is None:
+            payload.pop(key, None)
     return payload
 
 
@@ -340,6 +357,10 @@ def compute_manifest_hash(manifest: GatherRunManifest) -> str:
         # type that actually sets this field (the synthetic legacy-cutoff
         # manifest) still gets it covered by the hash below.
         payload.pop("legacy_cutoff_at", None)
+    if manifest.failure_step is None:
+        payload.pop("failure_step", None)
+    if manifest.failure_category is None:
+        payload.pop("failure_category", None)
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hash_content(text)
 
@@ -625,10 +646,14 @@ def _manifest_from_payload(payload: dict[str, Any]) -> GatherRunManifest:
                 query_name=str(receipt["query_name"]),
                 transport=str(receipt["transport"]),
                 status=str(receipt["status"]),
-                elapsed_seconds=float(receipt["elapsed_seconds"]),
+                elapsed_seconds=receipt["elapsed_seconds"],
                 error=receipt.get("error"),
                 started_at=_parse_datetime(receipt.get("started_at")),
                 finished_at=_parse_datetime(receipt.get("finished_at")),
+                reason_category=receipt.get("reason_category"),
+                received=receipt.get("received"),
+                kept=receipt.get("kept"),
+                discarded=receipt.get("discarded"),
                 )
                 for receipt in row.get("plan_receipts", ())
             ),
@@ -679,6 +704,8 @@ def _manifest_from_payload(payload: dict[str, Any]) -> GatherRunManifest:
         query_results_hash=payload.get("query_results_hash"),
         manifest_hash=payload.get("manifest_hash"),
         legacy_cutoff_at=_parse_datetime(payload.get("legacy_cutoff_at")),
+        failure_step=payload.get("failure_step"),
+        failure_category=FailureCategory(payload["failure_category"]) if payload.get("failure_category") is not None else None,
     )
 
 
@@ -865,6 +892,26 @@ def fail_staging_run(
     failed_dir = get_failed_run_dir(manifest.program_id, manifest.run_id, programs_root=programs_root)
     _promote_dir(staging_dir, failed_dir)
     return failed
+
+
+def record_failed_gather_run(
+    manifest: GatherRunManifest,
+    exc: BaseException,
+    step: str | None,
+    *,
+    finished_at: datetime,
+    programs_root: Path,
+    fail_writer: Callable[..., GatherRunManifest],
+) -> None:
+    try:
+        category = classify_safely(exc)
+        fail_writer(
+            replace(manifest, failure_step=step, failure_category=category),
+            finished_at=finished_at,
+            programs_root=programs_root,
+        )
+    except BaseException:
+        pass
 
 
 def _finalize(manifest: GatherRunManifest, status: GatherRunStatus, *, finished_at: datetime) -> GatherRunManifest:

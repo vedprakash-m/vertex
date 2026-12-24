@@ -139,13 +139,6 @@ def build_kusto_sections(
                 result_limits=query.result_limits,
             )
             rows = tuple(admitted_rows)
-            if query.evidence_contract is not None:
-                rows = tuple(semantic_rows(rows, query.evidence_contract))
-            if query.evidence_contract is not None and query.evidence_contract.source_time_column:
-                state: dict[str, Any] = {}
-                apply_freshness(state, rows, query.evidence_contract, observed_time, None)
-                if state.get("freshness_warning"):
-                    warnings.append(f"Kusto query {query.id}: {state['freshness_warning']}")
             cardinality_error = kusto_scalar_cardinality_error(query.id, query.expected_cardinality, len(rows))
             if cardinality_error is not None:
                 raise QueryError(cardinality_error)
@@ -164,8 +157,6 @@ def build_kusto_sections(
                         result_limits=fallback_q.result_limits,
                     )
                     fallback_rows = tuple(fallback_admitted)
-                    if query.evidence_contract is not None:
-                        fallback_rows = tuple(semantic_rows(fallback_rows, query.evidence_contract))
                 except (AuthError, QueryError):
                     raise
                 except Exception:
@@ -174,6 +165,13 @@ def build_kusto_sections(
                     rows = fallback_rows
                     query = fallback_q
                     result_schema = fallback_schema
+            if query.evidence_contract is not None and query.evidence_contract.source_time_column:
+                state: dict[str, Any] = {}
+                apply_freshness(state, rows, query.evidence_contract, observed_time, None)
+                if state.get("freshness_warning"):
+                    warnings.append(f"Kusto query {query.id}: {state['freshness_warning']}")
+            if query.evidence_contract is not None:
+                rows = tuple(semantic_rows(rows, query.evidence_contract))
         except (AuthError, QueryError) as exc:
             is_auth = isinstance(exc, AuthError)
             degraded = _build_degraded_section(
@@ -206,7 +204,7 @@ def build_kusto_sections(
                 f"Kusto auth failed for {query.id}. Run `vertex admin auth setup` to restore query execution."
                 if is_auth else
                 f"Kusto query {query.id} degraded: {exc}" if query.evidence_contract is not None
-                and str(exc).startswith("Kusto local") else f"Kusto query {query.id} degraded; live data is unavailable."
+                and str(exc).startswith(("Kusto local", "Kusto declared result contract")) else f"Kusto query {query.id} degraded; live data is unavailable."
             )
             continue
 

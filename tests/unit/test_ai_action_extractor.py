@@ -99,7 +99,7 @@ def test_action_extractor_builds_proposed_actions_from_transcript_signal() -> No
     assert client.last_system is not None and "Signal text:" in client.last_system
 
 
-def test_action_extractor_falls_back_to_signal_sender_alias_when_owner_missing() -> None:
+def test_action_extractor_uses_unknown_when_owner_missing_and_omits_sender_from_prompt() -> None:
     signal = Signal(
         id="signal-2",
         timestamp=datetime(2026, 5, 10, 9, 0, tzinfo=timezone.utc),
@@ -107,7 +107,7 @@ def test_action_extractor_falls_back_to_signal_sender_alias_when_owner_missing()
         program_id="acme",
         workstream_id="deployment",
         entity_refs=(),
-        text="Next step: validate the rollback plan before Friday.",
+        text="Please validate the rollback plan before Friday.",
         raw_ref=None,
         confidence=Confidence.MEDIUM,
         metadata={"sender_alias": "Owner"},
@@ -129,8 +129,38 @@ def test_action_extractor_falls_back_to_signal_sender_alias_when_owner_missing()
     actions = ActionExtractor(client=client).extract_actions(program_id="acme", signals=(signal,))
 
     assert len(actions) == 1
-    assert actions[0].owner_alias == "owner"
+    assert actions[0].owner_alias == "unknown"
     assert actions[0].due_date is None
+    assert client.last_system is not None and "Sender alias" not in client.last_system
+    assert client.last_system is not None and "Owner" not in client.last_system
+
+
+def test_action_marker_without_owner_infers_text_owner_not_sender() -> None:
+    signal = Signal(
+        id="marker-text-owner", timestamp=datetime(2026, 5, 10, tzinfo=timezone.utc),
+        source="meeting/transcript", program_id="acme", workstream_id=None, entity_refs=(),
+        text="Action: follow up with casey.", raw_ref=None, confidence=Confidence.MEDIUM,
+        metadata={"sender_alias": "owner"},
+    )
+    client = _FakeAIClient({"actions": []})
+    actions = ActionExtractor(client=client).extract_actions(program_id="acme", signals=(signal,))
+    assert len(actions) == 1 and actions[0].owner_alias == "casey"
+    assert client.calls == 0
+
+
+def test_model_unknown_owner_does_not_override_named_text_owner() -> None:
+    signal = Signal(
+        id="model-unknown", timestamp=datetime(2026, 5, 10, tzinfo=timezone.utc),
+        source="meeting/transcript", program_id="acme", workstream_id=None, entity_refs=(),
+        text="Please review the checklist.", raw_ref=None, confidence=Confidence.MEDIUM,
+        metadata={"sender_alias": "owner"},
+    )
+    client = _FakeAIClient({"actions": [{
+        "text": "Ask casey for the checklist", "owner_alias": "unknown",
+        "due_date": None, "linked_work_item_ids": [],
+    }]})
+    actions = ActionExtractor(client=client).extract_actions(program_id="acme", signals=(signal,))
+    assert actions[0].owner_alias == "casey"
 
 
 def test_action_extractor_rejects_unknown_linked_work_item_id() -> None:
@@ -195,7 +225,7 @@ def test_action_extractor_uses_existing_heuristic_patterns_without_calling_ai() 
 
     assert len(actions) == 1
     assert actions[0].text == "Need to confirm the checkpoint by May 20."
-    assert actions[0].owner_alias == "owner"
+    assert actions[0].owner_alias == "unknown"
     assert actions[0].due_date is not None and actions[0].due_date.isoformat() == "2026-05-20"
     assert actions[0].source_type is ActionSourceType.MEETING_TRANSCRIPT
     assert client.calls == 0
@@ -369,7 +399,7 @@ def test_action_extractor_uses_existing_heuristic_patterns_when_invocation_ai_di
 
     assert len(actions) == 1
     assert actions[0].text == "Need to confirm the checkpoint by May 20."
-    assert actions[0].owner_alias == "owner"
+    assert actions[0].owner_alias == "unknown"
     assert actions[0].due_date is not None and actions[0].due_date.isoformat() == "2026-05-20"
     assert actions[0].source_type is ActionSourceType.MEETING_TRANSCRIPT
     assert client.calls == 0
@@ -814,7 +844,7 @@ def test_action_extractor_malformed_fallback_frontier_retains_metadata_and_dedup
     actions = ActionExtractor(client=client).extract_actions(program_id="acme", signals=(signal,))
     assert [action.text for action in actions] == ["Confirm checkpoint", "Confirm checkpoint", "Publish checklist"]
     assert actions[-1].source_signal_id == signal.id
-    assert actions[-1].owner_alias == "alex"
+    assert actions[-1].owner_alias == "unknown"
     assert actions[-1].linked_work_item_ids == (1001,)
     assert client.calls == 1
     assert client.last_system is not None

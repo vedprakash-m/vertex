@@ -17,7 +17,7 @@ from src.core.integration_types import (
     KustoResultSet,
 )
 from src.core.kusto_result_contract import validate_kusto_result_schema
-from src.core.kusto_declared import semantic_kind, semantic_rows, semantic_text, source_timestamp
+from src.core.kusto_declared import declared_freshness, semantic_kind, semantic_rows, semantic_text, source_timestamp
 from src.core.kusto_ref_utils import extract_kusto_entity_refs
 from src.core.metric_binding_validator import coerce_metric_value
 from src.core.models import Confidence
@@ -137,6 +137,13 @@ def _empty_result_text(result_set: KustoResultSet) -> str | None:
 
 
 def format_kusto_result_text(result_set: KustoResultSet, *, waiver: object | None = None) -> str:
+    warning = (getattr(result_set, "freshness_warning") if hasattr(result_set, "freshness_warning")
+               else declared_freshness(result_set.rows, result_set.evidence_contract, result_set.observed_at)[1])
+    text = _format_kusto_result_text(result_set, waiver=waiver)
+    return f"{text} {warning}" if warning and warning not in text else text
+
+
+def _format_kusto_result_text(result_set: KustoResultSet, *, waiver: object | None = None) -> str:
     result_kind = (
         result_set.schema.kind.value
         if result_set.schema is not None
@@ -152,7 +159,8 @@ def format_kusto_result_text(result_set: KustoResultSet, *, waiver: object | Non
         except QueryError:
             return _format_unbound_refusal(result_set, "schema drift", result_kind)
 
-    if result_set.evidence_contract is not None and result_set.evidence_contract.source_time_column:
+    if (result_set.evidence_contract is not None and result_set.evidence_contract.source_time_column
+            and not hasattr(result_set, "freshness_warning")):
         from dataclasses import replace
         from src.core.kusto_declared import safe_text_rows
         result_set = replace(result_set, rows=tuple(safe_text_rows(result_set.rows, result_set.evidence_contract)))

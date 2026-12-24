@@ -14,8 +14,10 @@ from src.core.exchange.refresh import (
     RefreshPaths,
     begin,
     check,
+    drop,
     finish,
     quick_notice,
+    repair,
     status,
 )
 from src.core.workspace_paths import PROGRAMS_ROOT
@@ -53,6 +55,16 @@ def _emit(report: object) -> None:
                 typer.echo(f"Replaced by: {order.replaced_by}")
             if order.work_map_path is not None:
                 typer.echo(f"Work map: {order.work_map_path}")
+            if order.since:
+                typer.echo(f"Since: {order.since}" + (" (provisional default)" if order.since_default else ""))
+            if order.previous_path is not None:
+                typer.echo(f"Previous: {order.previous_path} (reference only, not proof or approval)")
+                typer.echo("Change only what changed since the stated since date; update the header.")
+            if order.fact_numbers:
+                typer.echo("Facts: - [F:<program-id>-<number>] YYYY-MM-DD | <label> | <claim> | source: <link or ID>")
+                typer.echo("Fact labels: confirmed, reported, inferred, unknown")
+                for program, number in order.fact_numbers:
+                    typer.echo(f"Next fact ID: {program}-{number}")
             for question in order.questions:
                 for line in question.text.splitlines():
                     typer.echo(f"  {question.number}. {line}" if line == question.text.splitlines()[0] else f"     {line}")
@@ -89,6 +101,18 @@ def finish_command() -> None:
 def status_command() -> None:
     """Show open exchange requests and attempts."""
     _emit(status(_paths(), now=datetime.now(UTC)))
+
+
+@refresh_app.command("repair")
+def repair_command() -> None:
+    """Archive a damaged receipt without resuming it."""
+    _emit(repair(_paths(), now=datetime.now(UTC)))
+
+
+@refresh_app.command("drop")
+def drop_command(request_id: str) -> None:
+    """Drop a tracked request whose guarded file is missing."""
+    _emit(drop(_paths(), request_id, now=datetime.now(UTC)))
 
 
 def notify_open_requests(*, timeout_seconds: float = 2.0) -> None:

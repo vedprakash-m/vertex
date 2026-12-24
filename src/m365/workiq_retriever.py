@@ -4,6 +4,7 @@ from __future__ import annotations
 import inspect
 import json
 from contextlib import contextmanager, nullcontext
+from contextvars import copy_context
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from src.core.models_v2 import WorkIQRetrievalConfig
 
 _CALL_NOT_ATTEMPTED = object()
+WORKIQ_RETRIEVAL_RESERVE_SECONDS = 30
 
 
 def workiq_access_available(capabilities: Any, *, allow_cli: bool = False) -> bool:
@@ -72,9 +74,11 @@ class WorkIQRunBudget:
     started_at: float | None = None
     clock: Callable[[], float] | None = None
     minimum_query_seconds: float = 15
+    retrieval_reserve_seconds: float = 0
     pending_queries: dict[str, None] = field(default_factory=dict, init=False)
     incomplete_queries: dict[str, str] = field(default_factory=dict, init=False)
     _scope: ContextVar[_QueryScope | None] = field(init=False)
+    _steps: ContextVar[tuple[_QueryScope, ...]] = field(init=False)
     _lock: Any = field(default_factory=threading.RLock, init=False)
     _last_observed_at: float | None = field(default=None, init=False)
 
@@ -104,6 +108,7 @@ class WorkIQRunBudget:
             self.started_at = self.clock()
         self._last_observed_at = self.started_at
         self._scope = ContextVar("workiq_query_scope", default=None)
+        self._steps = ContextVar("workiq_step_scope", default=())
 
     @classmethod
     def from_retrieval_config(
@@ -113,6 +118,7 @@ class WorkIQRunBudget:
         started_at: float | None = None,
         wall_clock_override: int | None = None,
         clock: Callable[[], float] | None = None,
+        retrieval_reserve_seconds: float = 0,
     ) -> "WorkIQRunBudget":
         """Build the shared call/wall-clock budget from one program policy."""
         max_calls = getattr(config, "max_calls_per_cycle", 40)
@@ -125,12 +131,13 @@ class WorkIQRunBudget:
                 wall_clock_override,
             )
         if started_at is None:
-            return cls(max_calls, max_wall_clock_seconds, clock=clock)
+            return cls(max_calls, max_wall_clock_seconds, clock=clock, retrieval_reserve_seconds=retrieval_reserve_seconds)
         return cls(
             max_calls,
             max_wall_clock_seconds,
             started_at=started_at,
             clock=clock,
+            retrieval_reserve_seconds=retrieval_reserve_seconds,
         )
 
     def remaining_seconds(self) -> float:
@@ -138,6 +145,58 @@ class WorkIQRunBudget:
         assert self.clock is not None
         self._last_observed_at = self.clock()
         return self.max_wall_clock_seconds - (self._last_observed_at - self.started_at)
+
+    def retrieval_remaining(self) -> float:
+        return max(0.0, self.remaining_seconds() - self.retrieval_reserve_seconds)
+
+    # Results received before retrieval cutoff may save during the 30s reserve, up to the stage deadline;
+    # a result arriving after cutoff is dropped, and nothing is saved after the stage deadline.
+    def stage_expired(self) -> bool:
+        return self.remaining_seconds() < 0
+
+    def retrieval_cutoff(self) -> float:
+        assert self.started_at is not None
+        return self.started_at + self.max_wall_clock_seconds - self.retrieval_reserve_seconds
+
+    def step_deadline(self, name: str) -> float | None:
+        return next((step.deadline for step in reversed(self._steps.get()) if step.name == name), None)
+
+    def absolute_deadline(self) -> float:
+        assert self.started_at is not None
+        deadlines = [self.started_at + self.max_wall_clock_seconds - self.retrieval_reserve_seconds]
+        if self._steps.get():
+            deadlines.append(self._steps.get()[-1].deadline)
+        if self._query_deadline is not None:
+            deadlines.append(self._query_deadline)
+        return min(deadlines)
+
+    def step_remaining(self) -> float:
+        assert self.clock is not None
+        remaining = self.retrieval_remaining()
+        if self._steps.get():
+            remaining = min(remaining, max(0.0, self._steps.get()[-1].deadline - self.clock()))
+        return remaining
+
+    @contextmanager
+    def step_scope(self, name: str, *, half: bool = False) -> Iterator[None]:
+        assert self.clock is not None
+        now = self.clock()
+        remaining = self.retrieval_remaining()
+        parent = self._steps.get()
+        if parent:
+            remaining = max(0.0, min(remaining, parent[-1].deadline - now))
+        deadline = now + (remaining / 2 if half else remaining)
+        token = self._steps.set((*parent, _QueryScope(name, deadline)))
+        try:
+            yield
+        finally:
+            self._steps.reset(token)
+
+    def step_exhausted(self) -> bool:
+        assert self.clock is not None
+        return self.retrieval_remaining() <= 0 or bool(
+            self._steps.get() and self.clock() >= self._steps.get()[-1].deadline
+        )
 
     def register_queries(self, names: tuple[str, ...]) -> None:
         with self._lock:
@@ -164,7 +223,8 @@ class WorkIQRunBudget:
             assert self.started_at is not None
             assert self.clock is not None
             self._last_observed_at = self.clock()
-            remaining = max(0.0, self.max_wall_clock_seconds - (self._last_observed_at - self.started_at))
+            remaining = max(0.0, self.max_wall_clock_seconds - (self._last_observed_at - self.started_at)
+                            - self.retrieval_reserve_seconds)
             pending = len(self.pending_queries) - int(name in self.pending_queries)
             reserve = min(
                 remaining - remaining / (pending + 1),
@@ -190,7 +250,10 @@ class WorkIQRunBudget:
 
     def reserve_call(self) -> float | None:
         with self._lock:
-            remaining = self.remaining_seconds()
+            remaining = self.retrieval_remaining()
+            if self._steps.get():
+                assert self._last_observed_at is not None
+                remaining = min(remaining, max(0.0, self._steps.get()[-1].deadline - self._last_observed_at))
             if self._query_deadline is not None and remaining > 0:
                 assert self._last_observed_at is not None
                 if self._last_observed_at >= self._query_deadline:
@@ -210,6 +273,10 @@ class WorkIQRunBudget:
                 remaining = min(remaining, max(0.0, self._query_deadline - self._last_observed_at))
             self.calls_made += 1
             return remaining
+
+    def late(self, deadline: float) -> bool:
+        assert self.clock is not None
+        return self.clock() > deadline or self.retrieval_remaining() <= 0
 
     def query_deadline_reached(self) -> bool:
         assert self.clock is not None
@@ -238,6 +305,9 @@ class DeadlineBoundWorkIQBridge:
     budget: WorkIQRunBudget
     max_call_timeout_seconds: int = 120
     deadline_error: str | None = None
+    last_workiq_payload: Any = field(default=None, init=False)
+    last_workiq_received_at: float | None = field(default=None, init=False)
+    last_workiq_late_response_usable: bool | None = field(default=None, init=False)
     _query_errors: ContextVar[dict[str | None, str] | None] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -253,11 +323,19 @@ class DeadlineBoundWorkIQBridge:
         errors[self.budget._active_query] = error
         self._query_errors.set(errors)
 
+    def begin_workiq_transport_scope(self) -> None:
+        self.last_workiq_payload = None
+        self.last_workiq_received_at = None
+        self.last_workiq_late_response_usable = None
+        begin = getattr(self.delegate, "begin_workiq_transport_scope", None)
+        if callable(begin):
+            begin()
+
     @property
     def exhausted(self) -> bool:
         return (
             self.deadline_error is not None
-            or self.budget.remaining_seconds() <= 0
+            or self.budget.retrieval_remaining() <= 0
         )
 
     @staticmethod
@@ -313,8 +391,47 @@ class DeadlineBoundWorkIQBridge:
         )
         return self._bounded_timeout(remaining, float(cap), transport)
 
+    def _transport(self, action: Callable[[], Any], timeout: int | float) -> Any:
+        if self.budget.retrieval_reserve_seconds <= 0:
+            return action()
+        outcome: Queue[tuple[bool, Any]] = Queue()
+
+        def run() -> None:
+            try:
+                outcome.put((True, action()))
+            except Exception as error:
+                outcome.put((False, error))
+
+        context = copy_context()
+        threading.Thread(target=lambda: context.run(run), daemon=True).start()
+        try:
+            succeeded, value = outcome.get(timeout=max(0.0, timeout))
+        except Empty:
+            self.deadline_error = "WorkIQ phase deadline or call budget exhausted before transport."
+            return None
+        if not succeeded:
+            raise value
+        return value
+
+    @staticmethod
+    def _supports_deadline(transport: Callable[..., Any]) -> bool:
+        try:
+            return "deadline" in inspect.signature(transport).parameters
+        except (TypeError, ValueError):
+            return False
+
+    @staticmethod
+    def _structured_response_usable(payload: Any) -> bool:
+        if not isinstance(payload, dict):
+            return False
+        from src.m365.workiq_ask_support import coerce_workiq_json_payload
+        decoded = coerce_workiq_json_payload(payload, root_key="emails")
+        return isinstance(decoded, dict) and isinstance(decoded.get("emails"), list)
+
     def probe(self) -> Any:
-        remaining = self.budget.remaining_seconds()
+        remaining = self.budget.step_remaining()
+        assert self.budget.clock is not None
+        remaining = min(remaining, max(0.0, self.budget.absolute_deadline() - self.budget.clock()))
         if remaining <= 0:
             self.deadline_error = (
                 "WorkIQ phase deadline or call budget exhausted before transport."
@@ -339,6 +456,8 @@ class DeadlineBoundWorkIQBridge:
         )
         if accepts_timeout:
             try:
+                if self._supports_deadline(probe):
+                    return probe(timeout_seconds=timeout, deadline=self.budget.absolute_deadline())
                 return probe(timeout_seconds=timeout)
             except TypeError:
                 self.deadline_error = (
@@ -377,23 +496,41 @@ class DeadlineBoundWorkIQBridge:
         timeout_seconds: float | None = None,
         **kwargs: Any,
     ) -> Any:
+        self.last_workiq_payload = None
+        self.last_workiq_received_at = None
+        self.last_workiq_late_response_usable = None
         timeout = self._reserve_timeout(
             timeout_seconds,
             self.delegate.ask_workiq,
         )
         if timeout is None:
             return None
+        assert self.budget.clock is not None
+        deadline = self.budget.clock() + timeout
         try:
-            result = self.delegate.ask_workiq(
-                question,
-                timeout_seconds=timeout,
-                **kwargs,
-            )
+            if self._supports_deadline(self.delegate.ask_workiq):
+                result = self.delegate.ask_workiq(question, timeout_seconds=timeout,
+                    deadline=self.budget.absolute_deadline(), **kwargs)
+            else:
+                result = self._transport(lambda: self.delegate.ask_workiq(
+                    question, timeout_seconds=timeout, **kwargs), timeout)
         except TypeError:
-            result = self.delegate.ask_workiq(
-                question,
-                timeout_seconds=timeout,
-            )
+            if self._supports_deadline(self.delegate.ask_workiq):
+                result = self.delegate.ask_workiq(question, timeout_seconds=timeout,
+                    deadline=self.budget.absolute_deadline())
+            else:
+                result = self._transport(lambda: self.delegate.ask_workiq(
+                    question, timeout_seconds=timeout), timeout)
+        if self.budget.late(deadline):
+            self.last_workiq_late_response_usable = self._structured_response_usable(result)
+            if self.budget.retrieval_remaining() <= 0:
+                self.deadline_error = "WorkIQ phase deadline or call budget exhausted before transport."
+            else:
+                self._set_query_error("WorkIQ query deadline exhausted before transport.")
+            return None
+        self.last_workiq_payload = result
+        if result is not None:
+            self.last_workiq_received_at = self.budget.clock()
         return self.budget.note_result(result)
 
     def invoke_mcp_tool(
@@ -404,6 +541,9 @@ class DeadlineBoundWorkIQBridge:
         *,
         timeout_seconds: float | None = None,
     ) -> Any:
+        self.last_workiq_payload = None
+        self.last_workiq_received_at = None
+        self.last_workiq_late_response_usable = None
         circuit_open = getattr(
             self.delegate,
             "workiq_mcp_circuit_open",
@@ -425,12 +565,42 @@ class DeadlineBoundWorkIQBridge:
         )
         if timeout is None:
             return None
-        result = self.delegate.invoke_mcp_tool(
-            server,
-            tool,
-            args,
-            timeout_seconds=timeout,
-        )
+        assert self.budget.clock is not None
+        deadline = self.budget.clock() + timeout
+        if self._supports_deadline(self.delegate.invoke_mcp_tool):
+            result = self.delegate.invoke_mcp_tool(server, tool, args, timeout_seconds=timeout,
+                deadline=self.budget.absolute_deadline())
+        else:
+            result = self._transport(lambda: self.delegate.invoke_mcp_tool(
+                server, tool, args, timeout_seconds=timeout), timeout)
+        if self.budget.late(deadline):
+            self.last_workiq_late_response_usable = self._structured_response_usable(result)
+            if self.budget.retrieval_remaining() <= 0:
+                self.deadline_error = "WorkIQ phase deadline or call budget exhausted before transport."
+            else:
+                self._set_query_error("WorkIQ query deadline exhausted before transport.")
+            return None
+        self.last_workiq_payload = result
+        if result is not None:
+            self.last_workiq_received_at = self.budget.clock()
+        return self.budget.note_result(result)
+
+    def inspect_workiq(self, *args: Any, **kwargs: Any) -> Any:
+        transport = getattr(self.delegate, "inspect_workiq", None)
+        if not callable(transport):
+            return None
+        timeout = self._reserve_timeout(kwargs.pop("timeout_seconds", None), transport)
+        if timeout is None:
+            return None
+        assert self.budget.clock is not None
+        deadline = self.budget.clock() + timeout
+        if self._supports_deadline(transport):
+            kwargs["deadline"] = self.budget.absolute_deadline()
+        kwargs["timeout_seconds"] = timeout
+        result = transport(*args, **kwargs) if self._supports_deadline(transport) else self._transport(
+            lambda: transport(*args, **kwargs), timeout)
+        if self.budget.late(deadline):
+            return None
         return self.budget.note_result(result)
 
     def last_mcp_error(self) -> str | None:

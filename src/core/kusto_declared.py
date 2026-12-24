@@ -6,14 +6,18 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.core.exceptions import ConfigError, QueryError
+
+if TYPE_CHECKING:
+    from src.core.models_v2 import KustoQuery
 
 
 @dataclass(frozen=True, slots=True)
 class KustoEvidenceContract:
     source_time_column: str | None = None
+    time_order: str | None = None
     max_local_rows: int | None = None
     max_local_bytes: int | None = None
     entity_identity_column: str | None = None
@@ -28,7 +32,7 @@ def parse_declaration(value: object) -> KustoEvidenceContract | None:
         return None
     if not isinstance(value, dict):
         raise ConfigError("Kusto evidence_contract must be a mapping.")
-    allowed = {"source_time_column", "max_local_rows", "max_local_bytes", "entity_identity_column",
+    allowed = {"source_time_column", "time_order", "max_local_rows", "max_local_bytes", "entity_identity_column",
                "delta_metric", "delta_unit", "delta_window", "impact_column"}
     if set(value) - allowed:
         raise ConfigError("Kusto evidence_contract contains unknown fields.")
@@ -40,11 +44,28 @@ def parse_declaration(value: object) -> KustoEvidenceContract | None:
         limit = value.get(key)
         if limit is not None and (type(limit) is not int or limit < minimum):
             raise ConfigError(f"Kusto evidence_contract.{key} must be an integer of at least {minimum}.")
+    order = value.get("time_order")
+    if order is not None and order not in ("ascending", "descending"):
+        raise ConfigError("Kusto evidence_contract.time_order must be ascending or descending.")
+    if order is not None and value.get("source_time_column") is None:
+        raise ConfigError("Kusto evidence_contract.time_order requires source_time_column.")
     return KustoEvidenceContract(**value)
 
 
 def check_local_limits(rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceContract | None) -> None:
-    if contract is None or (contract.max_local_rows is None and contract.max_local_bytes is None):
+    if contract is None:
+        return
+    if contract.time_order is not None and contract.source_time_column is not None:
+        previous: datetime | None = None
+        for row in rows:
+            current = _source_time(row.get(contract.source_time_column))
+            if current is None:
+                raise QueryError("Kusto declared result contract: source time is unparseable.")
+            if previous is not None and ((contract.time_order == "ascending" and current < previous)
+                                         or (contract.time_order == "descending" and current > previous)):
+                raise QueryError("Kusto declared result contract: source time is out of order.")
+            previous = current
+    if contract.max_local_rows is None and contract.max_local_bytes is None:
         return
     if not isinstance(rows, (list, tuple)):
         return
@@ -97,6 +118,21 @@ def safe_text_rows(rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceCon
              for key, value in row.items()} for row in rows]
 
 
+def declared_freshness(rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceContract | None,
+                       as_of: datetime) -> tuple[datetime | None, str | None]:
+    if contract is None or contract.source_time_column is None:
+        return None, None
+    parsed = [_source_time(row.get(contract.source_time_column)) for row in rows]
+    if not parsed or any(value is None for value in parsed):
+        return None, "Kusto source time is unknown or malformed; rows retained."
+    latest = max(value for value in parsed if value is not None)
+    if latest > as_of:
+        return latest, "Kusto source time is in the future; rows retained."
+    if (as_of - latest).total_seconds() / 3600.0 > 24:
+        return latest, "Kusto source time is stale (>24 hours); rows retained."
+    return latest, None
+
+
 def apply_freshness(state: dict[str, Any], rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceContract | None,
                     as_of: datetime, previous: Mapping[str, Any] | None) -> None:
     if contract is None or contract.source_time_column is None:
@@ -106,20 +142,15 @@ def apply_freshness(state: dict[str, Any], rows: Sequence[Mapping[str, Any]], co
         state["watermark_at"] = old
     if state.get("last_error") is not None:
         return
-    values = [row.get(contract.source_time_column) for row in rows]
-    parsed = [_source_time(value) for value in values]
-    if not parsed or any(value is None for value in parsed):
+    latest, warning = declared_freshness(rows, contract, as_of)
+    if warning:
+        state["freshness_warning"] = warning
+    if latest is None or latest > as_of:
         state["data_freshness_ok"] = None
-        state["freshness_warning"] = "Kusto source time is unknown or malformed; rows retained."
-        return
-    latest = max(value for value in parsed if value is not None)
-    if latest > as_of:
-        state["data_freshness_ok"] = None
-        state["freshness_warning"] = "Kusto source time is in the future; rows retained."
         return
     state["max_data_timestamp"] = latest
     state["data_age_hours"] = round((as_of - latest).total_seconds() / 3600.0, 2)
-    state["data_freshness_ok"] = state["data_age_hours"] <= 24
+    state["data_freshness_ok"] = warning is None
     state["watermark_at"] = max(old, latest) if old is not None else latest
 
 
@@ -144,6 +175,45 @@ def semantic_rows(rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceCont
 
 def semantic_kind(contract: KustoEvidenceContract | None, fallback: str) -> str:
     return "entity_set" if contract is not None and contract.entity_identity_column else fallback
+
+
+def _row_key(row: Mapping[str, Any], name: str) -> str | None:
+    return next((key for key in row if key.lower().replace("_", "") == name.lower()), None)
+
+
+def _row_keys(row: Mapping[str, Any], name: str) -> list[str]:
+    return [key for key in row if key.lower().replace("_", "") == name.lower()]
+
+
+def _window_label(value: object) -> str | None:
+    return value.strip().casefold() if isinstance(value, str) and value.strip() else None
+
+
+def _row_window(row: Mapping[str, Any], name: str) -> tuple[list[str], str | None]:
+    keys = _row_keys(row, name)
+    labels = {_window_label(row[key]) for key in keys}
+    return keys, next(iter(labels)) if len(labels) == 1 else None
+
+
+def declared_metric_result_error(query: KustoQuery, rows: Sequence[Mapping[str, Any]]) -> str | None:
+    from src.core.metric_binding_validator import kusto_metric_result_error
+    contract = query.evidence_contract
+    validation_rows = rows
+    if (contract is not None and contract.delta_metric == query.metric_id and query.metric_id is not None
+            and contract.delta_unit == query.unit and query.unit is not None and len(rows) == 1):
+        value = rows[0].get(query.result_column) if query.result_column else None
+        metric = raw_metric(value, query.unit)
+        if query.result_column:
+            # Keep invalid declared evidence for semantic_text while preserving the other metric guards.
+            validation_rows = [{**rows[0], query.result_column: metric if metric is not None else 0}]
+    error = kusto_metric_result_error(
+        query.id, query.expected_cardinality, validation_rows, metric_id=query.metric_id, result_column=query.result_column,
+        slo_target=query.slo_target, comparison=query.comparison,
+        result_limits=query.result_limits if validation_rows is rows else None,
+    )
+    if error is None and validation_rows is not rows and query.result_limits is not None:
+        return kusto_metric_result_error(query.id, query.expected_cardinality, rows, result_limits=query.result_limits)
+    return error
 
 
 def semantic_text(rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceContract | None, *,
@@ -180,18 +250,28 @@ def semantic_text(rows: Sequence[Mapping[str, Any]], contract: KustoEvidenceCont
     row = semantic_rows(rows, contract)[0]
     current_value = row.get(result_column)
     current = raw_metric(current_value, unit)
-    previous_key = next((key for key in row if key.lower().replace("_", "") == "previousvalue"), None)
+    previous_key = _row_key(row, "previousvalue")
     previous_value = row.get(previous_key) if previous_key else None
     previous = raw_metric(previous_value, unit) if previous_key else None
+    current_window_keys, current_window = _row_window(row, "currentwindow")
+    previous_window_keys, previous_window = _row_window(row, "previouswindow")
+    comparable = current_window is not None and current_window == previous_window == _window_label(contract.delta_window)
     parts = []
-    if current is not None and previous is not None and _raw_unit(current_value) == _raw_unit(previous_value):
+    if comparable and current is not None and previous is not None and _raw_unit(current_value) == _raw_unit(previous_value):
         delta = current - previous
         if math.isfinite(delta):
             parts.append(f"Delta = {delta:g}")
         else:
-            parts.append(f"raw evidence={json.dumps({result_column: current_value, previous_key: previous_value}, ensure_ascii=False, default=str, separators=(',', ':'))}")
+            comparable = False
     elif previous_key is not None:
-        parts.append(f"raw evidence={json.dumps({result_column: current_value, previous_key: previous_value}, ensure_ascii=False, default=str, separators=(',', ':'))}")
+        comparable = False
+    if not comparable and (previous_key is not None or current_window_keys or previous_window_keys):
+        raw = {result_column: current_value}
+        if previous_key is not None:
+            raw[previous_key] = previous_value
+        raw.update({key: row[key] for key in current_window_keys} if current_window_keys else {"CurrentWindow": None})
+        raw.update({key: row[key] for key in previous_window_keys} if previous_window_keys else {"PreviousWindow": None})
+        parts.append(f"raw evidence={json.dumps(raw, ensure_ascii=False, default=str, separators=(',', ':'))}")
     impact_key = contract.impact_column or "Impact"
     impact = row.get(impact_key)
     if isinstance(impact, str) and impact.strip():

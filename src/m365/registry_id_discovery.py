@@ -16,6 +16,7 @@ from src.m365.agency_bridge import AgencyBridge
 from src.m365.teams_reader import TeamsReader
 from src.m365.workiq_calendar_discovery import WorkIQCalendarDiscovery
 from src.m365.workiq_mail_discovery import WorkIQMailDiscovery
+from src.m365.workiq_retriever import WorkIQRunBudget
 
 
 # P4-22: allow the WorkIQ CLI fallback (see workiq_calendar_discovery.py for the
@@ -57,19 +58,28 @@ def discover_thread_id_candidates(
     bridge = bridge or AgencyBridge()
     reader = TeamsReader(bridge)
     scored_candidates: list[tuple[RegistryIdCandidate, float]] = []
-    started_at = monotonic()
+    budget = getattr(bridge, "budget", None)
+    clock = budget.clock if isinstance(budget, WorkIQRunBudget) and budget.clock is not None else monotonic
+    started_at = clock()
     with use_match_aliases(match_aliases):
         expected = normalize_match_text(display_name)
         for attempt_index, query in enumerate(build_registry_search_queries(display_name, topics=topics), start=1):
             if attempt_index > _DISCOVERY_MAX_QUERY_ATTEMPTS:
                 break
-            if monotonic() - started_at >= _DISCOVERY_ARTIFACT_BUDGET_SECONDS:
+            if clock() - started_at >= _DISCOVERY_ARTIFACT_BUDGET_SECONDS or (
+                isinstance(budget, WorkIQRunBudget) and budget.step_exhausted()
+            ):
                 break
+            timeout = _DISCOVERY_QUERY_TIMEOUT_SECONDS
+            if isinstance(budget, WorkIQRunBudget):
+                timeout = min(timeout, int(budget.step_remaining()))
+                if timeout <= 0:
+                    break
             page = reader.search_messages(
                 channel="all",
                 query=query,
                 limit=limit,
-                timeout_seconds=_DISCOVERY_QUERY_TIMEOUT_SECONDS,
+                timeout_seconds=timeout,
                 allow_cli_fallback=True,
             )
             found_exact = False

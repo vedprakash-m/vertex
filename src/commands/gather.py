@@ -136,7 +136,9 @@ from src.commands.gather_pipeline.workiq_planning_stage import (
 )
 from src.commands.gather_pipeline.uil_binding_stage import resolve_uil_channel_binding_for_gather as _resolve_uil_channel_binding_for_gather_impl
 from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals as _resolve_workiq_signals
-from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_quarantine_reason as _workiq_quarantine_reason, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
+from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_quarantine_reason as _workiq_quarantine_reason, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp, workiq_record_count, workiq_reason_category, workiq_mcp_failure_category
+from src.commands.gather_workiq_steps import _append_workiq_step_receipt, _emit_workiq_step_receipt, _run_m365_discovery_pass, run_workiq_steps
+from src.m365.workiq_ask_support import coerce_workiq_json_payload
 from src.ai.m365_topic_router import M365TopicRouter, resolve_m365_topic_router as _resolve_m365_topic_router
 from src.ai.local_router_registry import observe_keyword_routing
 from src.commands.console_output import echo_console_safe
@@ -226,6 +228,7 @@ from src.core.gather_run_manifest import (
     commit_staging_run,
     create_staging_manifest,
     fail_staging_run,
+    record_failed_gather_run,
     get_staging_run_dir,
     hash_ado_items,
     hash_query_results,
@@ -278,7 +281,7 @@ from src.core.m365_payload_support import (
 from src.core.m365_router_interface import IM365TopicRouter, M365ReassignCorrection
 from src.core.context_gap_store import append_context_gap
 from src.core.exceptions import AuthError, ConfigError, CredentialExpired, QueryError, StateError
-from src.core.failure_taxonomy import classify_exception, safe_failure_suffix
+from src.core.failure_taxonomy import FailureCategory, classify_exception, safe_failure_suffix
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
 from src.core.m365_signal_corpus import build_m365_corpus_texts_by_workstream, build_m365_reassign_corrections_by_workstream, build_m365_rejected_texts_by_workstream, load_approved_m365_corpus_signals
 from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id, safe_workiq_provider_error
@@ -341,7 +344,6 @@ from src.core.slice_contract_loader import SliceContract, load_slice_contract
 from src.core.workstream_path_resolver import resolve_workstream_id_loose_longest as _resolve_workstream_id
 from src.core.yaml_utils import load_yaml_mapping
 from src.m365.agency_bridge import AgencyBridge, AgencyCapabilities
-from src.m365.autonomous_registry_discovery import run_m365_discovery_pass as _m365_run_discovery_pass
 from src.m365.discovery_diagnostics import describe_discovery_unavailable_reason
 from src.commands.gather_pipeline.provider_facade import create_graph_calendar_client, create_graph_mail_client
 from src.m365.registry_id_discovery import (
@@ -352,7 +354,7 @@ from src.m365.registry_id_discovery import (
 from src.m365.teams_reader import TeamsReader
 from src.m365.transcript_reader import TranscriptReader
 from src.m365.workiq_ask_support import validate_structured_discovery_payload_with_diagnostics
-from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge, WorkIQRunBudget
+from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge, WorkIQRunBudget, WORKIQ_RETRIEVAL_RESERVE_SECONDS
 
 
 class _GatherActorKwargs(TypedDict, total=False):
@@ -787,6 +789,11 @@ def gather_program(
         programs_root=resolved_programs_root,
     )
     deferred_ado_verifications: list[Callable[[], None]] = []
+    implementation_step = "implementation"
+
+    def mark_implementation_step(value: str) -> None:
+        nonlocal implementation_step
+        implementation_step = value
 
     def run_implementation(gather_run_id: str | None) -> GatherArtifacts:
         return _gather_program_impl(
@@ -825,6 +832,7 @@ def gather_program(
             accept_shrinkage=accept_shrinkage,
             gather_run_id=gather_run_id,
             deferred_ado_verifications=deferred_ado_verifications if gather_run_id is not None else None,
+            failure_step=mark_implementation_step if gather_run_id is not None else None,
         )
 
     # D-24's off mode is an explicit compatibility path. It neither creates
@@ -887,134 +895,145 @@ def gather_program(
         )
         create_staging_manifest(running_manifest, programs_root=resolved_programs_root)
 
+        step: str | None = None
         try:
             artifacts = run_implementation(run_id)
-        except BaseException:
-            fail_staging_run(
-                running_manifest,
-                finished_at=datetime.now(timezone.utc),
-                programs_root=resolved_programs_root,
-            )
-            raise
-
-        # Fence immediately before promotion preparation; a newer holder must
-        # prevent this run from becoming the committed manifest.
-        try:
+            # Fence immediately before promotion preparation; a newer holder must
+            # prevent this run from becoming the committed manifest.
+            step = "promotion_fence"
             lease_heartbeat.renew_now()
-        except BaseException:
-            fail_staging_run(
+            step = "finalize"
+            finished_at = datetime.now(timezone.utc)
+            step = "alert_ledger"
+            alert_ledger_after, post_gather_alert_tracking_failed = _alert_ledger_state(
+                program_id, programs_root=resolved_programs_root
+            )
+            step = "finalize"
+            alert_tracking_failed = alert_tracking_failed or post_gather_alert_tracking_failed
+            alert_ids = tuple(sorted(
+                alert_id
+                for alert_id, state in alert_ledger_after.items()
+                if state != alert_ledger_before.get(alert_id)
+            ))
+            failed_refs = tuple(
+                FailedRefEntry(ref_kind=error.source, ref_id=error.stage, reason=error.message)
+                for error in artifacts.integration_errors
+            )
+            query_results = tuple(
+                QueryResultEntry(
+                    query_id=result.query_id,
+                    scope_id=result.scope_id,
+                    wiql_hash=result.wiql_hash,
+                    captured_at=result.captured_at,
+                    raw_count=result.raw_count,
+                    membership_ids=result.membership_ids,
+                    membership_hash=result.membership_hash,
+                    cap_reached=result.cap_reached,
+                    completeness_state=result.completeness_state,
+                    oracle_result=resolve_oracle_result(
+                        result.scope_id, result.raw_count, resolved_source_export_counts
+                    ),
+                    failure_category=result.failure_category,
+                    page_count=result.page_count,
+                )
+                for result in artifacts.ado_query_results
+            )
+            query_capture_times = tuple(result.captured_at for result in query_results)
+            first_query_captured_at = min(query_capture_times) if query_capture_times else None
+            last_query_captured_at = max(query_capture_times) if query_capture_times else None
+            query_capture_skew_seconds = (
+                (last_query_captured_at - first_query_captured_at).total_seconds()
+                if first_query_captured_at is not None and last_query_captured_at is not None
+                else None
+            )
+            query_capture_skew_exceeded = (
+                query_capture_skew_seconds is not None and query_capture_skew_seconds > 300
+            )
+            authoritative_discovery_captured = bool(query_results)
+            required_scope_status = (
+                RequiredScopeStatus.PARTIAL
+                if (
+                    _has_required_scope_degradation(artifacts)
+                    or query_capture_skew_exceeded
+                    or not authoritative_discovery_captured
+                )
+                else RequiredScopeStatus.FULL
+            )
+            last_successful_full_discovery_at = (
+                (last_query_captured_at or finished_at)
+                if required_scope_status is RequiredScopeStatus.FULL
+                else _full_discovery_timestamp(previous_full_run)
+            )
+            next_expected_run_at = (
+                last_successful_full_discovery_at + timedelta(hours=runtime_policy.full_discovery_cadence_hours)
+                if last_successful_full_discovery_at is not None
+                else None
+            )
+            consecutive_failed_runs = (
+                0
+                if required_scope_status is RequiredScopeStatus.FULL
+                else (previous_committed_run.consecutive_failed_runs if previous_committed_run is not None else 0) + 1
+            )
+            ado_items = [{"work_item_id": item_id} for item_id in artifacts.hydrated_work_item_ids]
+            staging_dir = get_staging_run_dir(program_id, run_id, programs_root=resolved_programs_root)
+            # The sidecars are written before the final manifest so the hashes cover
+            # exactly the data atomically promoted with that manifest.
+            step = "ado_sidecar"
+            write_ado_items(staging_dir, ado_items)
+            step = "query_sidecar"
+            write_query_results_sidecar(staging_dir, query_results)
+            step = "ado_hash"
+            ado_hash = hash_ado_items(ado_items)
+            step = "query_hash"
+            query_hash = hash_query_results(query_results)
+            step = "finalize"
+            final_manifest = replace(
                 running_manifest,
-                finished_at=datetime.now(timezone.utc),
-                programs_root=resolved_programs_root,
-            )
-            raise
-        finished_at = datetime.now(timezone.utc)
-        alert_ledger_after, post_gather_alert_tracking_failed = _alert_ledger_state(
-            program_id, programs_root=resolved_programs_root
-        )
-        alert_tracking_failed = alert_tracking_failed or post_gather_alert_tracking_failed
-        alert_ids = tuple(sorted(
-            alert_id
-            for alert_id, state in alert_ledger_after.items()
-            if state != alert_ledger_before.get(alert_id)
-        ))
-        failed_refs = tuple(
-            FailedRefEntry(ref_kind=error.source, ref_id=error.stage, reason=error.message)
-            for error in artifacts.integration_errors
-        )
-        query_results = tuple(
-            QueryResultEntry(
-                query_id=result.query_id,
-                scope_id=result.scope_id,
-                wiql_hash=result.wiql_hash,
-                captured_at=result.captured_at,
-                raw_count=result.raw_count,
-                membership_ids=result.membership_ids,
-                membership_hash=result.membership_hash,
-                cap_reached=result.cap_reached,
-                completeness_state=result.completeness_state,
-                oracle_result=resolve_oracle_result(
-                    result.scope_id, result.raw_count, resolved_source_export_counts
-                ),
-                failure_category=result.failure_category,
-                page_count=result.page_count,
-            )
-            for result in artifacts.ado_query_results
-        )
-        query_capture_times = tuple(result.captured_at for result in query_results)
-        first_query_captured_at = min(query_capture_times) if query_capture_times else None
-        last_query_captured_at = max(query_capture_times) if query_capture_times else None
-        query_capture_skew_seconds = (
-            (last_query_captured_at - first_query_captured_at).total_seconds()
-            if first_query_captured_at is not None and last_query_captured_at is not None
-            else None
-        )
-        query_capture_skew_exceeded = (
-            query_capture_skew_seconds is not None and query_capture_skew_seconds > 300
-        )
-        authoritative_discovery_captured = bool(query_results)
-        required_scope_status = (
-            RequiredScopeStatus.PARTIAL
-            if (
-                _has_required_scope_degradation(artifacts)
-                or query_capture_skew_exceeded
-                or not authoritative_discovery_captured
-            )
-            else RequiredScopeStatus.FULL
-        )
-        last_successful_full_discovery_at = (
-            (last_query_captured_at or finished_at)
-            if required_scope_status is RequiredScopeStatus.FULL
-            else _full_discovery_timestamp(previous_full_run)
-        )
-        next_expected_run_at = (
-            last_successful_full_discovery_at + timedelta(hours=runtime_policy.full_discovery_cadence_hours)
-            if last_successful_full_discovery_at is not None
-            else None
-        )
-        consecutive_failed_runs = (
-            0
-            if required_scope_status is RequiredScopeStatus.FULL
-            else (previous_committed_run.consecutive_failed_runs if previous_committed_run is not None else 0) + 1
-        )
-        ado_items = [{"work_item_id": item_id} for item_id in artifacts.hydrated_work_item_ids]
-        staging_dir = get_staging_run_dir(program_id, run_id, programs_root=resolved_programs_root)
-        # The sidecars are written before the final manifest so the hashes cover
-        # exactly the data atomically promoted with that manifest.
-        write_ado_items(staging_dir, ado_items)
-        write_query_results_sidecar(staging_dir, query_results)
-        final_manifest = replace(
-            running_manifest,
-            required_scope_status=required_scope_status,
-            first_query_captured_at=first_query_captured_at,
-            last_query_captured_at=last_query_captured_at,
-            query_capture_skew_seconds=query_capture_skew_seconds,
-            query_results=query_results,
-            discovered_count=len(artifacts.discovered_work_item_ids),
-            hydrated_count=len(artifacts.hydrated_work_item_ids),
-            ado_call_count=artifacts.ado_calls,
-            failed_refs=failed_refs,
-            channel_outcomes=tuple(artifacts.channel_outcomes),
-            alert_ids=alert_ids,
-            alert_delivery_failed=alert_tracking_failed,
-            last_successful_full_discovery_at=last_successful_full_discovery_at,
-            last_attempt_at=finished_at,
-            next_expected_run_at=next_expected_run_at,
-            consecutive_failed_runs=consecutive_failed_runs,
-            freshness_state=freshness_state(
+                required_scope_status=required_scope_status,
+                first_query_captured_at=first_query_captured_at,
+                last_query_captured_at=last_query_captured_at,
+                query_capture_skew_seconds=query_capture_skew_seconds,
+                query_results=query_results,
+                discovered_count=len(artifacts.discovered_work_item_ids),
+                hydrated_count=len(artifacts.hydrated_work_item_ids),
+                ado_call_count=artifacts.ado_calls,
+                failed_refs=failed_refs,
+                channel_outcomes=tuple(artifacts.channel_outcomes),
+                alert_ids=alert_ids,
+                alert_delivery_failed=alert_tracking_failed,
                 last_successful_full_discovery_at=last_successful_full_discovery_at,
-                # The stored state describes this immutable capture as-of its
-                # declared scope. Consumers recompute it against their own clock.
-                now=running_manifest.scope_as_of,
-                warn_hours=runtime_policy.freshness_warn_hours,
-                block_hours=runtime_policy.freshness_block_hours,
-            ),
-            cap_reached=any(result.cap_reached for result in query_results),
-            ado_items_hash=hash_ado_items(ado_items),
-            query_results_hash=hash_query_results(query_results),
-            latency=(finished_at - lifecycle_started_at).total_seconds(),
-        )
-        commit_staging_run(final_manifest, finished_at=finished_at, programs_root=resolved_programs_root)
+                last_attempt_at=finished_at,
+                next_expected_run_at=next_expected_run_at,
+                consecutive_failed_runs=consecutive_failed_runs,
+                freshness_state=freshness_state(
+                    last_successful_full_discovery_at=last_successful_full_discovery_at,
+                    # The stored state describes this immutable capture as-of its
+                    # declared scope. Consumers recompute it against their own clock.
+                    now=running_manifest.scope_as_of,
+                    warn_hours=runtime_policy.freshness_warn_hours,
+                    block_hours=runtime_policy.freshness_block_hours,
+                ),
+                cap_reached=any(result.cap_reached for result in query_results),
+                ado_items_hash=ado_hash,
+                query_results_hash=query_hash,
+                latency=(finished_at - lifecycle_started_at).total_seconds(),
+            )
+            step = "promotion"
+            commit_staging_run(final_manifest, finished_at=finished_at, programs_root=resolved_programs_root)
+        except BaseException as exc:
+            promotion_staged = True
+            if step == "promotion":
+                try:
+                    promotion_staged = get_staging_run_dir(program_id, run_id, programs_root=resolved_programs_root).exists()
+                except OSError:
+                    pass
+            if step == "promotion" and not promotion_staged:
+                exc.add_note("Gather step: promotion")
+            else:
+                record_failed_gather_run(running_manifest, exc, step or implementation_step,
+                    finished_at=datetime.now(timezone.utc), programs_root=resolved_programs_root,
+                    fail_writer=fail_staging_run)
+            raise
         if deferred_ado_verifications:
             lease_heartbeat.renew_now()
             for acknowledge in deferred_ado_verifications:
@@ -1068,7 +1087,12 @@ def _gather_program_impl(
     accept_shrinkage: bool = False,
     gather_run_id: str | None = None,
     deferred_ado_verifications: list[Callable[[], None]] | None = None,
+    failure_step: Callable[[str], None] | None = None,
 ) -> GatherArtifacts:
+    def mark_step(value: str) -> None:
+        if failure_step is not None:
+            failure_step(value)
+
     resolved_programs_root = programs_root or PROGRAMS_ROOT
     # ADF-W2.12: one correlation id per gather cycle (mirrors report.py's
     # StageContext threading), so this run's fact writes can be traced back
@@ -1190,6 +1214,7 @@ def _gather_program_impl(
             programs_root=resolved_programs_root,
             as_of=current_time,
         )
+    mark_step("prepare")
     prepare_started_at = perf_counter()
     archived_journal_paths = _archive_stale_weekly_journal_files(
         program_id,
@@ -1211,6 +1236,7 @@ def _gather_program_impl(
         f"workstreams={len(workstreams)}, archived={len(archived_journal_paths)}",
     )
 
+    mark_step("fetch")
     fetch_started_at = perf_counter()
     fetch_error_start = len(integration_error_details)
     ado_uil_binding = (
@@ -1266,6 +1292,7 @@ def _gather_program_impl(
         f"items={len(items)}, freshness_items={len(freshness_items)}, ado_calls={ado_calls + freshness_ado_calls}",
     )
 
+    mark_step("signals")
     signals_started_at = perf_counter()
     ado_revision_signals = _build_ado_revision_signals(
         items,
@@ -1310,6 +1337,7 @@ def _gather_program_impl(
     )
 
     if include_workiq:
+        mark_step("workiq")
         workiq_started_at = perf_counter()
         workiq_error_start = len(integration_error_details)
         # One phase deadline is shared by query plans, Graph calls, seeded
@@ -1323,6 +1351,7 @@ def _gather_program_impl(
             started_at=monotonic(),
             wall_clock_override=workiq_total_budget_seconds,
             clock=monotonic,
+            retrieval_reserve_seconds=min(WORKIQ_RETRIEVAL_RESERVE_SECONDS, workiq_total_budget_seconds / 2),
         )
         deadline_bridge_sink: list[DeadlineBoundWorkIQBridge] = []
         try:
@@ -1380,7 +1409,7 @@ def _gather_program_impl(
                 programs_root=resolved_programs_root,
                 run_at=current_time,
             )
-        if extract_evidence and resolved_programs_root is not None:
+        if extract_evidence and resolved_programs_root is not None and workiq_phase_budget.retrieval_remaining() > 0:
             from src.commands.gather_pipeline.evidence_extraction_stage import run_evidence_extraction_stage
             if deadline_bridge_sink:
                 workiq_deadline_bridge = deadline_bridge_sink[-1]
@@ -1443,11 +1472,12 @@ def _gather_program_impl(
                     plan_index=extraction_started_receipt.plan_index,
                     query_name="evidence_extract",
                     transport="ask_workiq",
-                    status="error",
+                    status="failed",
                     elapsed_seconds=perf_counter() - _extraction_started_at,
                     error=str(error),
                     started_at=extraction_started_receipt.started_at,
                     finished_at=datetime.now(timezone.utc),
+                    reason_category=workiq_reason_category(str(error)),
                 )
                 transport_receipt = getattr(
                     workiq_deadline_bridge,
@@ -1466,7 +1496,7 @@ def _gather_program_impl(
                 workiq_plan_receipts.append(extraction_finished_receipt)
                 echo_console_safe(
                     f"[workiq] plan {extraction_finished_receipt.plan_index + 1} "
-                    "error: evidence_extract"
+                    "failed: evidence_extract"
                 )
                 raise
             extraction_error = (
@@ -1478,11 +1508,12 @@ def _gather_program_impl(
                 plan_index=extraction_started_receipt.plan_index,
                 query_name="evidence_extract",
                 transport="ask_workiq",
-                status="finished" if extraction_error is None else "error",
+                status="finished" if extraction_error is None else "failed",
                 elapsed_seconds=perf_counter() - _extraction_started_at,
                 error=extraction_error,
                 started_at=extraction_started_receipt.started_at,
                 finished_at=datetime.now(timezone.utc),
+                reason_category=workiq_reason_category(extraction_error),
             )
             transport_receipt = getattr(
                 workiq_deadline_bridge,
@@ -1510,6 +1541,14 @@ def _gather_program_impl(
                     error=extraction_error,
                 ))
             _complete_progress_step("evidence_extract", _extraction_started_at, f"lanes={len(extraction_results)}")
+        elif extract_evidence and resolved_programs_root is not None:
+            index = max((receipt.plan_index for receipt in workiq_plan_receipts), default=-1) + 1
+            workiq_plan_receipts.append(WorkIQPlanReceipt(
+                plan_index=index, query_name="evidence_extract", transport="ask_workiq",
+                status="not_started", elapsed_seconds=0.0, started_at=datetime.now(timezone.utc),
+                reason_category="not_started",
+            ))
+            echo_console_safe(f"[workiq] plan {index + 1} not_started: evidence_extract")
         candidate_signals = (
             *candidate_signals,
             *workiq_signals,
@@ -1522,6 +1561,7 @@ def _gather_program_impl(
         )
         _complete_progress_step("workiq", workiq_started_at, f"signals={len(workiq_signals)}")
     if _uil_teams_enabled():
+        mark_step("teams_uil")
         teams_uil_started_at = perf_counter()
         teams_error_start = len(integration_error_details)
         teams_uil_count = 0
@@ -1561,6 +1601,7 @@ def _gather_program_impl(
         # with emissions across the binding-absent and failure paths.
         _complete_progress_step("teams_uil", teams_uil_started_at, f"signals={teams_uil_count}")
     if include_kusto:
+        mark_step("kusto")
         kusto_started_at = perf_counter()
         kusto_error_start = len(integration_error_details)
         try:
@@ -1714,6 +1755,7 @@ def _gather_program_impl(
     # Phase 2: Chart gather — independent of kusto signal gathering
     chart_gather_results: tuple[Any, ...] = ()
     if _VERTEX_CHARTS_ENABLED:
+        mark_step("chart_gather")
         chart_started_at = perf_counter()
         chart_error_start = len(integration_error_details)
         try:
@@ -1750,6 +1792,7 @@ def _gather_program_impl(
 
     analytics_ado_calls = 0
     if include_analytics:
+        mark_step("analytics")
         analytics_started_at = perf_counter()
         analytics_error_start = len(integration_error_details)
         try:
@@ -1804,6 +1847,7 @@ def _gather_program_impl(
         )
     sprint_ado_calls = 0
     if include_sprints:
+        mark_step("sprints")
         sprints_started_at = perf_counter()
         sprints_error_start = len(integration_error_details)
         if sprint_signal_loader is None:
@@ -1839,6 +1883,7 @@ def _gather_program_impl(
         )
     pipeline_ado_calls = 0
     if include_pipelines:
+        mark_step("pipelines")
         pipelines_started_at = perf_counter()
         pipelines_error_start = len(integration_error_details)
         pipeline_signals, pipeline_ado_calls = (pipeline_signal_loader or _load_pipeline_signals)(
@@ -1861,6 +1906,7 @@ def _gather_program_impl(
             f"signals={len(pipeline_signals)}, ado_calls={pipeline_ado_calls}",
         )
     if include_icm:
+        mark_step("icm")
         icm_started_at = perf_counter()
         icm_error_start = len(integration_error_details)
         try:
@@ -1924,6 +1970,7 @@ def _gather_program_impl(
         )
         _complete_progress_step("icm", icm_started_at, f"signals={len(icm_signals)}")
     if include_engms:
+        mark_step("engms")
         engms_started_at = perf_counter()
         engms_error_start = len(integration_error_details)
         engms_signals, engms_hash_state = _build_engms_signals(
@@ -1942,6 +1989,7 @@ def _gather_program_impl(
         )
         _complete_progress_step("engms", engms_started_at, f"signals={len(engms_signals)}")
     if include_sharepoint:  # SP1-1/SP1-2/SP1-3
+        mark_step("sharepoint")
         sp_started_at = perf_counter()
         sharepoint_error_start = len(integration_error_details)
         sp_result = _run_sharepoint_ingest(
@@ -1972,6 +2020,7 @@ def _gather_program_impl(
             sp_started_at,
             f"signals={sp_result.signals_created if sp_result else 0}",
         )
+    mark_step("persist")
     persist_started_at = perf_counter()
     persistence_result = run_persistence_stage(
         PersistenceStageInput(
@@ -2033,6 +2082,7 @@ def _gather_program_impl(
         f"new_signals={len(new_signals)}, actions={persistence_result.extracted_action_count}, pending_review={pending_review}",
     )
 
+    mark_step("projection")
     projection_result = run_projection_stage(
         ProjectionStageInput(
             program=program,
@@ -2051,6 +2101,13 @@ def _gather_program_impl(
     trajectory_updates = projection_result.trajectory_updates
     dependency_proposals_refreshed = projection_result.dependency_proposals_refreshed
     background_proposals = projection_result.background_proposals
+    if projection_result.vitality_error is not None:
+        vitality_error = projection_result.vitality_error
+        _append_integration_error_once(
+            integration_error_details, source=vitality_error.source, stage=vitality_error.stage, error=vitality_error.message,
+            retryable=vitality_error.retryable, operator_action=vitality_error.operator_action,
+            failure_category=vitality_error.failure_category,
+        )
     _complete_progress_step_elapsed(
         "trajectories",
         projection_result.trajectory_elapsed_seconds,
@@ -2069,6 +2126,7 @@ def _gather_program_impl(
             projection_result.synthesis_detail,
         )
 
+    mark_step("hypotheses")
     proposed_hypotheses = _run_hypothesis_proposers(
         program_id,
         programs_root=resolved_programs_root,
@@ -2101,6 +2159,7 @@ def _gather_program_impl(
         integration_error_details=tuple(integration_error_details),
         kusto_expected_min=sum(1 for state in query_states.values() if state.get("last_attempted_at") == current_time),
     )
+    mark_step("m365_discovery")
     m365_discovery_result = run_m365_discovery_stage(
         M365DiscoveryStageInput(
             program=program,
@@ -2145,6 +2204,7 @@ def _gather_program_impl(
         if ref.registration.ref_kind == "work_item"
     }, key=int))
     hydrated_work_item_ids = tuple(sorted({str(item.id) for item in items}, key=int))
+    mark_step("finalize")
     finalize_started_at = perf_counter()
     state_write_result = run_state_write_stage(
         StateWriteStageInput(
@@ -3872,6 +3932,8 @@ def _build_workiq_signals(
         total_budget_seconds is not None
         and total_budget_seconds <= 0
     )
+    configured_limit = program.m365.retrieval.max_wall_clock_seconds if program.m365.retrieval else 600
+    effective_limit = min(configured_limit, total_budget_seconds) if total_budget_seconds is not None else configured_limit
     initial_workiq_run_budget = workiq_run_budget or WorkIQRunBudget.from_retrieval_config(
         program.m365.retrieval,
         started_at=started_at,
@@ -3879,6 +3941,10 @@ def _build_workiq_signals(
             None if immediately_exhausted else total_budget_seconds
         ),
         clock=resolved_workiq_clock,
+        retrieval_reserve_seconds=min(WORKIQ_RETRIEVAL_RESERVE_SECONDS, effective_limit / 2),
+    )
+    initial_workiq_run_budget.retrieval_reserve_seconds = min(
+        WORKIQ_RETRIEVAL_RESERVE_SECONDS, initial_workiq_run_budget.max_wall_clock_seconds / 2,
     )
     raw_bridge_client = bridge() if callable(bridge) else bridge
     deadline_bridge = (
@@ -3891,6 +3957,9 @@ def _build_workiq_signals(
         )
     )
     initial_workiq_run_budget = deadline_bridge.budget
+    initial_workiq_run_budget.retrieval_reserve_seconds = min(
+        WORKIQ_RETRIEVAL_RESERVE_SECONDS, initial_workiq_run_budget.max_wall_clock_seconds / 2,
+    )
     if immediately_exhausted:
         deadline_bridge.deadline_error = (
             "WorkIQ phase deadline or call budget exhausted before transport."
@@ -3977,19 +4046,29 @@ def _build_workiq_signals(
             plan_index=plan_index,
             query_name=plan.query_name,
             transport=transport,
-            status="started",
+            status="not_started" if immediately_exhausted else "started",
             elapsed_seconds=0.0,
             started_at=plan_started_at,
+            reason_category="not_started" if immediately_exhausted else None,
         )
         if plan_receipt_sink is not None:
             plan_receipt_sink.append(started_receipt)
         if plan_receipt_callback is not None:
             plan_receipt_callback(started_receipt)
+        if immediately_exhausted:
+            initial_workiq_run_budget.mark_incomplete(plan.query_name, "not_started")
+            initial_workiq_run_budget.finish_query()
+            continue
         allow_unknown_source_time = False
         effective_timeout = timeout_seconds or AgencyBridge.WORKIQ_TIMEOUT
         payload: Any = None
         receipt_error: str | None = None
         plan_exception: Exception | None = None
+        received: int | None = None
+        record_counts = {"kept": 0, "discarded": 0}
+        structured_rejected = 0
+        provider_discarded = 0
+        calls_before = initial_workiq_run_budget.calls_made
         begin_transport_scope = getattr(
             bridge_client,
             "begin_workiq_transport_scope",
@@ -4014,6 +4093,7 @@ def _build_workiq_signals(
                     and plan.structured_window_start is not None
                     and plan.structured_window_end is not None
                 ):
+                    received = workiq_record_count(payload)
                     validation = validate_structured_discovery_payload_with_diagnostics(
                         payload,
                         window_start=plan.structured_window_start,
@@ -4021,6 +4101,10 @@ def _build_workiq_signals(
                         limit=plan.structured_result_limit or 8,
                     )
                     payload = validation.payload
+                    structured_rejected = (
+                        validation.rejected_source_time_count + validation.rejected_identity_count
+                        + validation.rejected_invalid_record_count + validation.rejected_outside_window_count
+                    )
                     rejected_source_time_count += validation.rejected_source_time_count
                     rejected_identity_count += validation.rejected_identity_count
                     rejected_invalid_record_count += validation.rejected_invalid_record_count
@@ -4033,11 +4117,18 @@ def _build_workiq_signals(
                     limit=int((plan.tool_args or {}).get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
                     timeout_seconds=effective_timeout,
                 )
+                provider_discarded = getattr(page, "discarded_count", 0)
+                received = len(page.records) + provider_discarded
+                raw_count = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
+                if raw_count is not None:
+                    received = raw_count
                 if not page.records:
                     calendar_error = bridge_client.last_mcp_error()
                     if calendar_error:
                         receipt_error = calendar_error
                         initial_workiq_run_budget.note_provider_error(calendar_error)
+                        if not provider_discarded:
+                            received = None
                 transcript_reader = TranscriptReader(bridge_client) if plan.include_transcripts else None
                 allowed_ids = {normalize_thread_id(thread_id) for thread_id in plan.allowed_thread_ids if normalize_thread_id(thread_id)}
                 meetings_payload: list[dict[str, Any]] = []
@@ -4046,17 +4137,18 @@ def _build_workiq_signals(
                     record_series_id = normalize_thread_id(record.series_master_id)
                     if allowed_ids and record_meeting_id not in allowed_ids and record_series_id not in allowed_ids:
                         continue
+                    transcript_lookup_id = record.meeting_id or record.source_id
                     transcript = (
-                        transcript_reader.get_transcript(meeting_id=record.meeting_id)
-                        if transcript_reader is not None and record.meeting_id
+                        transcript_reader.get_transcript(meeting_id=transcript_lookup_id)
+                        if transcript_reader is not None and transcript_lookup_id
                         else None
                     )
-                    if transcript is None and transcript_reader is not None and record.meeting_id:
+                    if transcript is None and transcript_reader is not None and transcript_lookup_id:
                         transcript_error = bridge_client.last_mcp_error()
                         if transcript_error:
                             if any(word in transcript_error.casefold() for word in ("timed out", "timeout", "deadline", "budget exhausted")):
                                 initial_workiq_run_budget.mark_incomplete(
-                                    f"transcript:{record.meeting_id}", "cut_off",
+                                    f"transcript:{transcript_lookup_id}", "cut_off",
                                 )
                                 initial_workiq_run_budget.mark_incomplete(plan.query_name, "cut_off")
                             receipt_error = receipt_error or transcript_error
@@ -4064,7 +4156,10 @@ def _build_workiq_signals(
                         {
                             "eventId": record.source_id,
                             "meetingId": transcript.meeting_id if transcript and transcript.meeting_id else record.meeting_id,
-                            "transcriptId": transcript.transcript_id if transcript else None,
+                            "transcriptId": (
+                                transcript.transcript_id or transcript.meeting_id or record.meeting_id
+                                if transcript else None
+                            ),
                             "seriesMasterId": record.series_master_id,
                             "occurrenceId": record.occurrence_id,
                             "subject": transcript.title if transcript and transcript.title else record.subject,
@@ -4085,6 +4180,9 @@ def _build_workiq_signals(
                         timeout_seconds=effective_timeout,
                     )
                     payload = {"emails": [_mail_record_payload(record) for record in mail_page.records]}
+                    received = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
+                    if received is None and not bridge_client.last_mcp_error():
+                        received = len(mail_page.records)
                     if not mail_page.records:
                         mail_error = safe_workiq_provider_error(bridge_client.last_mcp_error(), sensitive=plan.question)
                         if mail_error:
@@ -4100,6 +4198,9 @@ def _build_workiq_signals(
                         timeout_seconds=effective_timeout,
                     )
                     payload = {"messages": [_teams_record_payload(record) for record in teams_page.records]}
+                    received = workiq_record_count(getattr(bridge_client, "last_workiq_payload", None))
+                    if received is None and not bridge_client.last_mcp_error():
+                        received = len(teams_page.records)
                     if not teams_page.records:
                         teams_error = safe_workiq_provider_error(bridge_client.last_mcp_error(), sensitive=plan.question)
                         if teams_error:
@@ -4148,6 +4249,15 @@ def _build_workiq_signals(
                 receipt_error = str(error)
         if (
             payload is None
+            and plan.structured_window_start is not None
+            and plan.structured_window_end is not None
+            and initial_workiq_run_budget.calls_made > calls_before
+            and bridge_client.deadline_error is not None
+            and getattr(bridge_client, "last_workiq_late_response_usable", None) is False
+        ):
+            unusable_response_count += 1
+        if (
+            payload is None
             and receipt_error is not None
             and plan_exception is not None
         ):
@@ -4158,6 +4268,7 @@ def _build_workiq_signals(
                 status="error",
                 elapsed_seconds=perf_counter() - plan_started_perf,
                 error=receipt_error,
+                reason_category=workiq_mcp_failure_category(bridge_client) or workiq_reason_category(receipt_error),
                 started_at=plan_started_at,
                 finished_at=datetime.now(timezone.utc),
             )
@@ -4189,6 +4300,7 @@ def _build_workiq_signals(
             else ("finished" if receipt_error is None else "error"),
             elapsed_seconds=perf_counter() - plan_started_perf,
             error=receipt_error,
+            reason_category=workiq_mcp_failure_category(bridge_client) or workiq_reason_category(receipt_error),
             started_at=plan_started_at,
             finished_at=datetime.now(timezone.utc),
         )
@@ -4205,13 +4317,9 @@ def _build_workiq_signals(
                 finished_receipt,
                 transport=observed_transport,
             )
-        if plan_receipt_sink is not None:
-            plan_receipt_sink.append(finished_receipt)
-        if plan_receipt_callback is not None:
-            plan_receipt_callback(finished_receipt)
-        initial_workiq_run_budget.finish_query()
-        signals.extend(
-            _signals_from_workiq_payload(
+        if received is None:
+            received = workiq_record_count(payload)
+        plan_signals = _signals_from_workiq_payload(
                 payload=payload,
                 query_name=plan.query_name,
                 question=plan.question or "",
@@ -4229,8 +4337,21 @@ def _build_workiq_signals(
                 allowed_thread_ids=plan.allowed_thread_ids,
                 integration_error_sink=integration_error_sink,
                 allow_unknown_source_time=allow_unknown_source_time,
+                record_counts=record_counts,
             )
-        )
+        if received is not None:
+            discarded = record_counts["discarded"] + structured_rejected + provider_discarded
+            discarded = max(discarded, received - record_counts["kept"])
+            finished_receipt = replace(finished_receipt, received=received, kept=record_counts["kept"],
+                                       discarded=discarded)
+            if discarded and not record_counts["kept"] and not finished_receipt.reason_category:
+                finished_receipt = replace(finished_receipt, reason_category="no_usable_record")
+        if plan_receipt_sink is not None:
+            plan_receipt_sink.append(finished_receipt)
+        if plan_receipt_callback is not None:
+            plan_receipt_callback(finished_receipt)
+        initial_workiq_run_budget.finish_query()
+        signals.extend(plan_signals)
         if bridge_client.exhausted:
             for skipped_plan in query_plans[plan_index + 1:]:
                 initial_workiq_run_budget.mark_incomplete(skipped_plan.query_name, "not_started")
@@ -4258,16 +4379,17 @@ def _build_workiq_signals(
                     query_plans[plan_index + 1:],
                     start=plan_index + 1,
                 ):
-                    for status in ("started", "error"):
+                    for status in ("not_started",):
                         skipped_receipt = WorkIQPlanReceipt(
                             plan_index=skipped_index,
                             query_name=skipped_plan.query_name,
                             transport=skipped_plan.mcp_tool or "ask_workiq",
                             status=status,
                             elapsed_seconds=0.0,
-                            error=skipped_error if status == "error" else None,
+                            error=skipped_error,
+                            reason_category="not_started",
                             started_at=skipped_at,
-                            finished_at=skipped_at if status == "error" else None,
+                            finished_at=skipped_at,
                         )
                         if plan_receipt_sink is not None:
                             plan_receipt_sink.append(skipped_receipt)
@@ -4298,79 +4420,26 @@ def _build_workiq_signals(
         integration_error_sink=integration_error_sink,
     )
     if programs_root is not None:
-        for seeded_resolution_error in _run_seeded_source_resolution_pass(
-            program=program,
-            program_id=program_id,
-            as_of=as_of,
-            workstreams=workstreams,
-            registry_artifacts=registry_artifacts,
-            bridge_client=bridge_client,
-            programs_root=programs_root,
-        ):
-            _append_integration_error_once(
-                integration_error_sink,
-                source="workiq",
-                stage="discovery",
-                error=seeded_resolution_error,
-            )
-        deduped_signals = _reroute_low_confidence_registry_artifacts(
-            program_id=program_id,
-            as_of=as_of,
-            workstreams=workstreams,
-            topic_router=resolved_topic_router,
-            observed_signals=deduped_signals,
-            programs_root=programs_root,
-        )
-        discovered_artifacts, discovery_errors = _run_m365_discovery_pass(
-            program_id=program_id,
-            as_of=as_of,
-            workstreams=workstreams,
-            bridge_client=bridge_client,
-            topic_router=resolved_topic_router,
-            programs_root=programs_root,
-        )
-        for discovery_error in discovery_errors:
-            _append_integration_error_once(
-                integration_error_sink,
-                source="workiq",
-                stage="discovery",
-                error=discovery_error,
-            )
-        if discovered_artifacts:
-            updated_registry_artifacts = load_m365_registry(program_id, programs_root).artifacts
-            for seeded_resolution_error in _run_seeded_source_resolution_pass(
-                program=program,
-                program_id=program_id,
-                as_of=as_of,
-                workstreams=workstreams,
-                registry_artifacts=updated_registry_artifacts,
-                bridge_client=bridge_client,
-                programs_root=programs_root,
-            ):
-                _append_integration_error_once(
-                    integration_error_sink,
-                    source="workiq",
-                    stage="discovery",
-                    error=seeded_resolution_error,
-                )
-        observed_thread_ids = set(_observed_m365_thread_ids(deduped_signals))
-        observed_thread_ids.update(
-            artifact.thread_id
-            for artifact in discovered_artifacts
-            if artifact.thread_id is not None
-        )
-        observed_series_ids = _observed_m365_series_ids(deduped_signals)
-        observed_series_ids.update(
-            artifact.series_id
-            for artifact in discovered_artifacts
-            if artifact.series_id is not None
-        )
-        refresh_m365_registry_metrics(
-            program_id,
-            as_of=as_of,
-            observed_thread_ids=tuple(sorted(observed_thread_ids)),
-            observed_series_ids=tuple(sorted(observed_series_ids)),
-            programs_root=programs_root,
+        deduped_signals = run_workiq_steps(
+            signals=deduped_signals, registry_artifacts=registry_artifacts, budget=initial_workiq_run_budget,
+            clock=resolved_workiq_clock, sink=plan_receipt_sink, callback=plan_receipt_callback,
+            seeded=lambda artifacts: _run_seeded_source_resolution_pass(
+                program=program, program_id=program_id, as_of=as_of, workstreams=workstreams,
+                registry_artifacts=artifacts, bridge_client=bridge_client, programs_root=programs_root),
+            reroute=lambda signals, deadline: _reroute_low_confidence_registry_artifacts(
+                program_id=program_id, as_of=as_of, workstreams=workstreams, topic_router=resolved_topic_router,
+                observed_signals=signals, programs_root=programs_root, deadline=deadline, clock=resolved_workiq_clock),
+            discover=lambda receipts: _run_m365_discovery_pass(
+                program_id=program_id, as_of=as_of, workstreams=workstreams, bridge_client=bridge_client,
+                topic_router=resolved_topic_router, programs_root=programs_root, plan_receipt_sink=receipts),
+            load_registry=lambda: load_m365_registry(program_id, programs_root).artifacts,
+            observed_threads=_observed_m365_thread_ids, observed_series=_observed_m365_series_ids,
+            refresh=lambda threads, series: refresh_m365_registry_metrics(
+                program_id, as_of=as_of, observed_thread_ids=threads, observed_series_ids=series,
+                programs_root=programs_root),
+            append_error=lambda error: _append_integration_error_once(
+                integration_error_sink, source="workiq", stage="discovery", error=error),
+            emit=_emit_workiq_step_receipt, append_receipt=_append_workiq_step_receipt,
         )
     return deduped_signals
 
@@ -4404,6 +4473,8 @@ def _run_seeded_source_resolution_pass(
         query_name = f"seeded:{intent.ref_kind.value}:{intent.intent_id}"
         budget = getattr(bridge_client, "budget", None)
         if isinstance(budget, WorkIQRunBudget):
+            if budget.step_exhausted() or budget.calls_made >= budget.max_calls:
+                break
             budget.start_query(query_name)
         topics = _seeded_source_topics_for_intent(
             intent=intent,
@@ -4412,6 +4483,7 @@ def _run_seeded_source_resolution_pass(
         )
         owner_aliases = _seeded_source_owner_aliases_for_intent(intent=intent, workstreams=workstreams)
         started_at = monotonic()
+        calls_before = budget.calls_made if isinstance(budget, WorkIQRunBudget) else None
         if intent.ref_kind == SourceRefKind.MEETING_SERIES:
             candidates = _discover_meeting_id_candidates(
                 intent.display_name,
@@ -4438,17 +4510,26 @@ def _run_seeded_source_resolution_pass(
                 bridge=bridge_client,
             )
             artifact_type = "teams_chat"
+        if isinstance(budget, WorkIQRunBudget) and budget.step_exhausted():
+            budget.finish_query()
+            break
         registry_candidates = _registry_seeded_source_candidates(
             intent=intent,
             registry_artifacts=registry_artifacts,
             topics=topics,
         )
         candidates = _merge_registry_id_candidates(candidates, registry_candidates)
+        if isinstance(budget, WorkIQRunBudget) and calls_before == budget.calls_made and not candidates:
+            budget.finish_query()
+            break
         duration_ms = int((monotonic() - started_at) * 1000)
         last_error_getter = getattr(bridge_client, "last_mcp_error", None)
         runtime_error = last_error_getter() if callable(last_error_getter) else None
         if runtime_error:
             runtime_errors.append(runtime_error)
+        if isinstance(budget, WorkIQRunBudget) and budget.stage_expired():
+            budget.finish_query()
+            break
         unavailable_reason = None
         if not candidates:
             unavailable_reason = describe_discovery_unavailable_reason(
@@ -4808,7 +4889,11 @@ def _reroute_low_confidence_registry_artifacts(
     topic_router: IM365TopicRouter,
     observed_signals: tuple[Signal, ...],
     programs_root: Path,
+    deadline: float | None = None,
+    clock: Callable[[], float] = monotonic,
 ) -> tuple[Signal, ...]:
+    def expired() -> bool:
+        return deadline is not None and clock() >= deadline
     registry = load_m365_registry(program_id, programs_root)
     if not registry.artifacts:
         return observed_signals
@@ -4849,6 +4934,8 @@ def _reroute_low_confidence_registry_artifacts(
     rerouted_artifacts: list[M365RegistryArtifact] = []
     rerouted_workstreams_by_thread_id: dict[str, str] = {}
     for artifact in registry.artifacts:
+        if expired():
+            return observed_signals
         if artifact.thread_id is None:
             continue
         if artifact.pm_confirmed or artifact.confidence_source == "pm_rejected" or artifact.confidence >= 0.60:
@@ -4874,6 +4961,8 @@ def _reroute_low_confidence_registry_artifacts(
             recent_rejected_signals=recent_rejected_signals_by_workstream,
             recent_reassign_corrections=recent_reassign_corrections_by_workstream,
         )
+        if expired():
+            return observed_signals
         observe_keyword_routing(decision)
         rerouted_workstream_id = decision.workstream_id or artifact.inferred_workstream
         rerouted_workstreams_by_thread_id[artifact.thread_id] = rerouted_workstream_id
@@ -4890,7 +4979,8 @@ def _reroute_low_confidence_registry_artifacts(
 
     if not rerouted_artifacts:
         return observed_signals
-
+    if expired():
+        return observed_signals
     upsert_m365_registry_artifacts(
         program_id,
         artifacts=tuple(rerouted_artifacts),
@@ -4951,26 +5041,6 @@ def _reroute_low_confidence_registry_artifacts(
         )
 
     return _dedupe_workiq_signals(tuple(rerouted_signals))
-
-
-def _run_m365_discovery_pass(
-    *,
-    program_id: str,
-    as_of: datetime,
-    workstreams: tuple[Workstream, ...],
-    bridge_client: AgencyBridge,
-    topic_router: IM365TopicRouter,
-    programs_root: Path,
-) -> tuple[tuple[M365RegistryArtifact, ...], tuple[str, ...]]:
-    return _m365_run_discovery_pass(
-        program_id=program_id,
-        as_of=as_of,
-        workstreams=workstreams,
-        bridge_client=bridge_client,
-        topic_router=topic_router,
-        programs_root=programs_root,
-        result_limit=_M365_DISCOVERY_RESULT_LIMIT,
-    )
 
 
 def _mail_record_payload(record: Any) -> dict[str, Any]:
@@ -5054,19 +5124,28 @@ def _signals_from_workiq_payload(
     allowed_thread_ids: tuple[str, ...] = (),
     integration_error_sink: list[IntegrationError] | None = None,
     allow_unknown_source_time: bool = False,
+    record_counts: dict[str, int] | None = None,
 ) -> tuple[Signal, ...]:
     if payload is None:
         return ()
 
     source_type = _workiq_source_type(query_name)
     source = f"workiq/{source_type}"
+    decoded = coerce_workiq_json_payload(payload)
+    if isinstance(decoded, dict):
+        payload = decoded
     records = _workiq_payload_records(payload)
     configured_entity_refs_by_m365_id = _configured_work_item_entity_refs_by_m365_id(workstreams)
     if not records:
         response = _optional_string(payload.get("response") or payload.get("summary"))
         if response is None:
             return ()
-        records = [{"summary": response, "conversationId": payload.get("conversationId")}]
+        if record_counts is not None:
+            record_counts["discarded"] += 1
+        return (_build_workiq_quarantine_signal(
+            program_id=program_id, error="WorkIQ query: 1 inspected record occurrence(s) quarantined for no usable record.",
+            count=1, as_of=as_of, integration_error_sink=integration_error_sink,
+        ),)
 
     signals: list[Signal] = []
     quarantined: dict[str, int] = {}
@@ -5074,11 +5153,15 @@ def _signals_from_workiq_payload(
         thread_id = _workiq_thread_id(record)
         series_id = normalize_thread_id(_optional_string(record.get("seriesMasterId")))
         if allowed_thread_ids and thread_id not in allowed_thread_ids and series_id not in allowed_thread_ids:
+            if record_counts is not None:
+                record_counts["discarded"] += 1
             continue
         subject = _workiq_subject(record)
         preview = _workiq_preview(record) or _optional_string(record.get("summary"))
         raw_text = "\n".join(part for part in (subject, preview) if part)
         if _workiq_record_matches_exclusions(raw_text, exclude_keywords=exclude_keywords):
+            if record_counts is not None:
+                record_counts["discarded"] += 1
             continue
         timestamp = _workiq_timestamp(record)
         message_id, source_identity_kind = _workiq_message_identity(record)
@@ -5090,7 +5173,11 @@ def _signals_from_workiq_payload(
                 missing.append("timezone-qualified source time")
             reason = " and ".join(missing)
             quarantined[reason] = quarantined.get(reason, 0) + 1
+            if record_counts is not None:
+                record_counts["discarded"] += 1
             continue
+        if record_counts is not None:
+            record_counts["kept"] += 1
         observed_at, source_time_qualified = timestamp or as_of, timestamp is not None
         configured_thread_entity_refs = configured_entity_refs_by_m365_id.get(thread_id or "", ())
         record_entity_refs = _merge_workiq_entity_refs(

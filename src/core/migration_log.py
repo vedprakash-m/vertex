@@ -120,6 +120,18 @@ def read_migration_log(
         if not line:
             continue
         payload = parse_jsonl_line(line)
+        if "applied_at" in payload and "timestamp" not in payload:
+            out.append(MigrationLogEntry(
+                id="",
+                timestamp=str(payload["applied_at"]),
+                kind="schema_major",
+                source_id=str(payload["from_version"]),
+                target_id=str(payload["to_version"]),
+                files_touched=(),
+                dry_run=False,
+                operator=str(payload.get("operator", "vertex migrate")),
+            ))
+            continue
         out.append(
             MigrationLogEntry(
                 id=str(payload["id"]),

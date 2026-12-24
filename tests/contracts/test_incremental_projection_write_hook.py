@@ -126,6 +126,121 @@ def _assert_projection_matches_full_rebuild(program_id: str, *, programs_root: P
     assert _normalized_dump(current_path) == _normalized_dump(expected_path)
 
 
+def _projection_watermark(events) -> str:
+    return max(events, key=lambda event: (event.recorded_at, event.event_id)).event_id
+
+
+def _track_projection_conflicts(monkeypatch) -> dict[str, list[BaseException]]:
+    conflicts: dict[str, list[BaseException]] = {}
+    original = ledger.project_events_incremental_to_sqlite
+
+    def project(program_id, events, **kwargs):
+        try:
+            return original(program_id, events, **kwargs)
+        except program_views.ProjectionConflictError as error:
+            conflicts.setdefault(_projection_watermark(events), []).append(error)
+            raise
+
+    monkeypatch.setattr(ledger, "project_events_incremental_to_sqlite", project)
+    return conflicts
+
+
+def _track_incremental_watermarks(monkeypatch) -> list[str]:
+    folds: list[str] = []
+    original = program_views._incremental_fold
+
+    def fold(program_id, **kwargs):
+        folds.append(_projection_watermark(kwargs["visible_events"]))
+        return original(program_id, **kwargs)
+
+    monkeypatch.setattr(program_views, "_incremental_fold", fold)
+    return folds
+
+
+def _assert_scale_parity_or_recover(
+    program_id: str, *, root: Path, expected_path: Path, diagnostics: list[logging.LogRecord],
+    conflicts: dict[str, list[BaseException]], folds: list[str],
+) -> None:
+    current = get_current_projection_path(program_id, programs_root=root)
+    events = read_events(program_id, programs_root=root)
+    project_events_to_sqlite(program_id, events, projection_path=expected_path, programs_root=root)
+    if _normalized_dump(current) == _normalized_dump(expected_path):
+        return
+    watermark = _projection_watermark(events)
+    failures = conflicts.get(watermark, [])
+    assert any(
+        "projection: incremental rebuild raised" in record.message
+        and "ProjectionConflictError" in (record.exc_text or "")
+        and record.exc_info is not None and len(failures) >= 2 and record.exc_info[1] is failures[-1]
+        for record in diagnostics
+    ), "projection stale without retry-exhausted diagnostic for exact stale snapshot"
+    before = len(folds)
+    _maybe_rebuild_program_projection(program_id, programs_root=root)
+    assert watermark in folds[before:], "recovery did not fold the exact stale snapshot incrementally"
+    assert _normalized_dump(current) == _normalized_dump(expected_path)
+
+
+def test_scale_parity_rejects_silent_staleness_before_replay(tmp_path: Path, caplog) -> None:
+    root = tmp_path / "programs"
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    _persist_event(_risk_raised("acme", "risk:r1", start), programs_root=root)
+    write_event(_risk_status("acme", "risk:r1", start + timedelta(seconds=1)), programs_root=root)
+    with caplog.at_level(logging.ERROR, logger="src.commands.ledger"):
+        with pytest.raises(AssertionError):
+            _assert_scale_parity_or_recover("acme", root=root, expected_path=tmp_path / "expected.sqlite3",
+                                             diagnostics=caplog.records, conflicts={}, folds=[])
+
+
+def test_scale_parity_replays_only_after_retry_exhausted_diagnostic(tmp_path: Path, monkeypatch, caplog) -> None:
+    root = tmp_path / "programs"
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    _persist_event(_risk_raised("acme", "risk:r1", start), programs_root=root)
+    original = ledger.project_events_incremental_to_sqlite
+    attempts: list[int] = []
+
+    def conflict(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) <= 2:
+            raise program_views.ProjectionConflictError("synthetic conflict")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "project_events_incremental_to_sqlite", conflict)
+    conflicts = _track_projection_conflicts(monkeypatch)
+    folds = _track_incremental_watermarks(monkeypatch)
+    with caplog.at_level(logging.ERROR, logger="src.commands.ledger"):
+        _persist_event(_risk_status("acme", "risk:r1", start + timedelta(seconds=1)), programs_root=root)
+    assert len(attempts) == 2
+    _assert_scale_parity_or_recover("acme", root=root, expected_path=tmp_path / "expected.sqlite3",
+                                     diagnostics=caplog.records, conflicts=conflicts, folds=folds)
+    assert len(attempts) == 3
+    assert len(folds) == 1
+
+
+def test_scale_parity_rejects_earlier_conflict_for_silently_missed_final_snapshot(tmp_path: Path, monkeypatch, caplog) -> None:
+    root = tmp_path / "programs"
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    _persist_event(_risk_raised("acme", "risk:r1", start), programs_root=root)
+    original = ledger.project_events_incremental_to_sqlite
+    attempts: list[int] = []
+
+    def conflict(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) <= 2:
+            raise program_views.ProjectionConflictError("earlier conflict")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "project_events_incremental_to_sqlite", conflict)
+    conflicts = _track_projection_conflicts(monkeypatch)
+    folds = _track_incremental_watermarks(monkeypatch)
+    with caplog.at_level(logging.ERROR, logger="src.commands.ledger"):
+        _persist_event(_risk_status("acme", "risk:r1", start + timedelta(seconds=1)), programs_root=root)
+        write_event(_risk_status("acme", "risk:r1", start + timedelta(seconds=2), new_status="mitigated"),
+                    programs_root=root)
+    with pytest.raises(AssertionError, match="exact stale snapshot"):
+        _assert_scale_parity_or_recover("acme", root=root, expected_path=tmp_path / "expected.sqlite3",
+                                         diagnostics=caplog.records, conflicts=conflicts, folds=folds)
+
+
 def _track_full_rebuild_calls(monkeypatch) -> tuple[list[int], list[int]]:
     full_calls: list[int] = []
     incremental_calls: list[int] = []
@@ -435,6 +550,143 @@ def test_competing_incremental_hooks_match_full_projection(
     assert not errors
     assert not any("projection: incremental rebuild raised" in record.message for record in caplog.records)
     _assert_projection_matches_full_rebuild("acme", programs_root=root, expected_path=tmp_path / "expected.sqlite3")
+
+
+def _run_four_writer_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    *, rounds: int, entities: int,
+) -> None:
+    root = tmp_path / "programs"
+    monkeypatch.delenv("VERTEX_DISABLE_AUTO_PROJECTION_REBUILD", raising=False)
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    seed = tuple(_risk_raised("acme", f"risk:r{index}", start + timedelta(seconds=index)) for index in range(2))
+    expected_ids: set[str] = set()
+    for event in seed:
+        expected_ids.add(_persist_event(event, programs_root=root).event_id)
+    barrier = threading.Barrier(4)
+    hook_barrier = threading.Barrier(4)
+    project_barrier = threading.Barrier(2)
+    batch_barrier = threading.Barrier(4)
+    lock = threading.Lock()
+    append_lock = threading.Lock()
+    folds: list[str] = []
+    conflicts: dict[str, list[BaseException]] = {}
+    errors: list[BaseException] = []
+    returned: list[str] = []
+    original_fold = program_views._incremental_fold
+    original_project = ledger.project_events_incremental_to_sqlite
+    original_hook = ledger._maybe_rebuild_program_projection
+    active = 0
+    overlap = threading.Event()
+    hook_started: set[str] = set()
+    project_started: set[str] = set()
+
+    def project(*args, **kwargs):
+        nonlocal active
+        name = threading.current_thread().name
+        with lock:
+            active += 1
+            if active > 1:
+                overlap.set()
+            synchronize = name.startswith("writer-") and name not in project_started and len(project_started) < 2
+            if synchronize:
+                project_started.add(name)
+        try:
+            if synchronize:
+                project_barrier.wait(timeout=15)
+            return original_project(*args, **kwargs)
+        except program_views.ProjectionConflictError as error:
+            with lock:
+                conflicts.setdefault(_projection_watermark(args[1]), []).append(error)
+            raise
+        finally:
+            with lock:
+                active -= 1
+
+    def hook(program_id: str, *, programs_root: Path) -> None:
+        name = threading.current_thread().name
+        with lock:
+            first = name not in hook_started
+            hook_started.add(name)
+        if first and name.startswith("writer-"):
+            hook_barrier.wait(timeout=15)
+        return original_hook(program_id, programs_root=programs_root)
+
+    monkeypatch.setattr(ledger, "project_events_incremental_to_sqlite", project)
+    monkeypatch.setattr(ledger, "_maybe_rebuild_program_projection", hook)
+
+    def fold(program_id: str, **kwargs):
+        with lock:
+            folds.append(_projection_watermark(kwargs["visible_events"]))
+        return original_fold(program_id, **kwargs)
+
+    monkeypatch.setattr(program_views, "_incremental_fold", fold)
+
+    def writer(number: int) -> None:
+        try:
+            barrier.wait(timeout=10)
+            for index in range(rounds):
+                entity = (index * 4 + number) % entities
+                offset = 2 + index * 4 + number
+                if index < entities // 4:
+                    event = _risk_raised("acme", f"risk:r{entity}", start + timedelta(seconds=offset))
+                else:
+                    event = _risk_status("acme", f"risk:r{entity}", start + timedelta(seconds=offset),
+                                          new_status="blocked" if index % 2 else "mitigated")
+                if index == 0 or rounds <= 12:
+                    for attempt in range(20):
+                        try:
+                            persisted = _persist_event(event, programs_root=root)
+                            break
+                        except ConfigError as error:
+                            if "Capture fence unavailable" not in str(error) or attempt == 19:
+                                raise
+                else:
+                    with append_lock:
+                        persisted = write_event(event, programs_root=root).envelope
+                with lock:
+                    returned.append(persisted.event_id)
+                    expected_ids.add(persisted.event_id)
+                if rounds > 12 and index > 0 and index % 10 == 9:
+                    batch_barrier.wait(timeout=30)
+                    if (index // 10) % 4 == number:
+                        _maybe_rebuild_program_projection("acme", programs_root=root)
+                    batch_barrier.wait(timeout=30)
+        except BaseException as error:
+            with lock:
+                errors.append(error)
+
+    with caplog.at_level(logging.ERROR, logger="src.commands.ledger"):
+        threads = [threading.Thread(target=writer, args=(number,), name=f"writer-{number}") for number in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=360 if rounds > 12 else 55)
+        assert all(not thread.is_alive() for thread in threads)
+    assert not errors
+    assert overlap.is_set(), "writer hooks did not overlap"
+    assert folds
+    assert len(returned) == 4 * rounds
+    assert len(set(returned)) == 4 * rounds
+    assert len({row["risk_id"] for row in canonical_projection_dump(get_current_projection_path("acme", programs_root=root))["proj_risk"]}) == entities
+    assert expected_ids == {event.event_id for event in read_events("acme", programs_root=root)}
+    diagnostics = [record for record in caplog.records if "projection: incremental rebuild raised" in record.message]
+    _assert_scale_parity_or_recover("acme", root=root, expected_path=tmp_path / "scale.sqlite3",
+                                     diagnostics=diagnostics, conflicts=conflicts, folds=folds)
+
+
+@pytest.mark.slow
+@pytest.mark.perf
+def test_four_writers_scale_matches_full_rebuild_after_incremental_folds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    _run_four_writer_case(tmp_path, monkeypatch, caplog, rounds=150, entities=200)
+
+
+def test_four_writers_hook_overlap_smoke(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    _run_four_writer_case(tmp_path, monkeypatch, caplog, rounds=3, entities=4)
 
 
 def _paused_process_writer(root: Path, ready, release, queue) -> None:

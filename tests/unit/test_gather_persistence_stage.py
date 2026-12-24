@@ -13,6 +13,8 @@ from src.ai.action_extractor import ActionExtractorError
 from src.commands.gather_pipeline import persistence_stage
 from src.commands.gather_pipeline.models import PersistenceStageInput
 from src.commands.gather_pipeline.persistence_stage import run_persistence_stage
+from src.core.action_extractor_basic import extract_actions_from_signals
+from src.core.action_tracker import append_action, build_action_id, load_actions
 from src.core.file_stores import FileSignalStore
 from src.core.gather_run_manifest import (
     GatherRunManifest,
@@ -70,6 +72,168 @@ def _demo_signal(*, current_time: datetime) -> Signal:
         confidence=Confidence.MEDIUM,
         metadata={},
     )
+
+
+def test_unknown_actions_skip_only_legacy_sender_variant_and_keep_distinct_actions(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = datetime(2026, 6, 5, 12, tzinfo=timezone.utc)
+    signal = replace(
+        _demo_signal(current_time=now), source="workiq/email", raw_ref="email:1",
+        text="Need to confirm the checkpoint by 2026-06-08.",
+        metadata={"sender_alias": "legacy_owner", "message_id": "message-1"},
+    )
+    action = extract_actions_from_signals((signal,), "demo")[0]
+    legacy = replace(action, owner_alias="legacy_owner", id=build_action_id(
+        "demo", text=action.text, owner_alias="legacy_owner", due_date=action.due_date,
+        source_signal_id=signal.id, workstream_id=action.workstream_id,
+        linked_work_item_ids=action.linked_work_item_ids,
+    ))
+    append_action("demo", legacy, programs_root=tmp_path)
+    store = FileSignalStore(programs_root=tmp_path)
+
+    def run(signals: tuple[Signal, ...]) -> None:
+        run_persistence_stage(PersistenceStageInput(
+            program=_demo_program(), program_id="demo", workstreams=(), candidate_signals=signals,
+            existing_signals=(), signal_store=store, current_time=now, programs_root=tmp_path,
+            ai_action_extractor=None,
+        ))
+
+    with caplog.at_level("WARNING"):
+        run((signal,))
+    assert [item.id for item in load_actions("demo", programs_root=tmp_path)] == [legacy.id]
+    assert legacy.id in caplog.text and "legacy inferred owner" in caplog.text
+    other_date = replace(signal, id="sig-date", raw_ref="email:2", metadata={"message_id": "message-2"},
+                         text="Need to confirm the checkpoint by 2026-06-09.")
+    other_workstream = replace(signal, id="sig-ws", raw_ref="email:3", metadata={"message_id": "message-3"},
+                               workstream_id="other")
+    other_link = replace(signal, id="sig-link", raw_ref="email:4", metadata={"message_id": "message-4"},
+                         entity_refs=("WI:102",))
+    explicit = replace(signal, id="sig-explicit", raw_ref="email:5", metadata={"message_id": "message-5"},
+                       text="Action: follow up with casey by 2026-06-08.")
+    run((other_date, other_workstream, other_link, explicit))
+    actions = load_actions("demo", programs_root=tmp_path)
+    assert len(actions) == 5
+    assert legacy.id in {item.id for item in actions}
+    assert any(item.owner_alias == "casey" for item in actions)
+    assert sum(item.owner_alias == "unknown" for item in actions) == 3
+
+
+def test_uncommitted_legacy_variant_is_re_stamped_on_rerun(tmp_path: Path) -> None:
+    now = datetime(2026, 6, 5, 12, tzinfo=timezone.utc)
+    signal = replace(
+        _demo_signal(current_time=now), source="workiq/email", raw_ref="email:1",
+        text="Need to confirm the checkpoint.", metadata={"sender_alias": "legacy_owner", "message_id": "message-1"},
+    )
+    action = extract_actions_from_signals((signal,), "demo")[0]
+    legacy = replace(action, owner_alias="legacy_owner", id=build_action_id(
+        "demo", text=action.text, owner_alias="legacy_owner", due_date=action.due_date,
+        source_signal_id=signal.id, workstream_id=action.workstream_id,
+        linked_work_item_ids=action.linked_work_item_ids,
+    ))
+    append_action("demo", legacy, programs_root=tmp_path, gather_run_id="gather-uncommitted")
+    run_persistence_stage(PersistenceStageInput(
+        program=_demo_program(), program_id="demo", workstreams=(), candidate_signals=(signal,),
+        existing_signals=(), signal_store=FileSignalStore(programs_root=tmp_path),
+        current_time=now, programs_root=tmp_path, gather_run_id="gather-current", ai_action_extractor=None,
+    ))
+    actions = load_actions("demo", programs_root=tmp_path)
+    assert len(actions) == 2
+    assert any(item.id == legacy.id for item in actions)
+    assert any(item.owner_alias == "unknown" for item in actions)
+    store = FileSignalStore(programs_root=tmp_path)
+    run_persistence_stage(PersistenceStageInput(
+        program=_demo_program(), program_id="demo", workstreams=(), candidate_signals=(signal,),
+        existing_signals=store.read("demo"), signal_store=store, current_time=now,
+        programs_root=tmp_path, gather_run_id="gather-current", ai_action_extractor=None,
+    ))
+    assert len(load_actions("demo", programs_root=tmp_path)) == 2
+
+
+def test_committed_legacy_variant_matches_pre_manifest_signal_alias(tmp_path: Path) -> None:
+    now = datetime(2026, 6, 5, 12, tzinfo=timezone.utc)
+    signal = replace(
+        _demo_signal(current_time=now), source="workiq/email", raw_ref="email:1",
+        text="Need to confirm the checkpoint.", metadata={"sender_alias": "legacy_owner", "message_id": "message-1"},
+    )
+    action = extract_actions_from_signals((signal,), "demo")[0]
+    legacy = replace(action, owner_alias="legacy_owner", id=build_action_id(
+        "demo", text=action.text, owner_alias="legacy_owner", due_date=action.due_date,
+        source_signal_id=signal.id, workstream_id=action.workstream_id,
+        linked_work_item_ids=action.linked_work_item_ids,
+    ))
+    append_action("demo", legacy, programs_root=tmp_path)
+    run_persistence_stage(PersistenceStageInput(
+        program=_demo_program(), program_id="demo", workstreams=(), candidate_signals=(signal,),
+        existing_signals=(), signal_store=FileSignalStore(programs_root=tmp_path),
+        current_time=now, programs_root=tmp_path, gather_run_id="gather-current", ai_action_extractor=None,
+    ))
+    assert [item.id for item in load_actions("demo", programs_root=tmp_path)] == [legacy.id]
+
+
+def test_recovered_committed_sender_action_survives_uncommitted_revision_for_legacy_lookup(tmp_path: Path) -> None:
+    now = datetime(2026, 6, 5, 12, tzinfo=timezone.utc)
+    signal = replace(
+        _demo_signal(current_time=now), source="workiq/email", raw_ref="email:1",
+        text="Need to confirm the checkpoint.", metadata={"sender_alias": "legacy_owner", "message_id": "message-1"},
+    )
+    action = extract_actions_from_signals((signal,), "demo")[0]
+    legacy = replace(action, owner_alias="legacy_owner", id=build_action_id(
+        "demo", text=action.text, owner_alias="legacy_owner", due_date=action.due_date,
+        source_signal_id=signal.id, workstream_id=action.workstream_id,
+        linked_work_item_ids=action.linked_work_item_ids,
+    ))
+    manifest = GatherRunManifest(
+        run_id="gather-committed", status=GatherRunStatus.RUNNING, program_id="demo",
+        actor_identity_type="interactive", lease_owner="test-owner", lease_fencing_token=1,
+        started_at=now, scope_as_of=now, required_scope_status=RequiredScopeStatus.PARTIAL,
+    )
+    create_staging_manifest(manifest, programs_root=tmp_path)
+    append_action("demo", legacy, programs_root=tmp_path, gather_run_id=manifest.run_id)
+    commit_staging_run(manifest, finished_at=now, programs_root=tmp_path)
+    append_action("demo", replace(legacy, text="Uncommitted revision"), programs_root=tmp_path,
+                  gather_run_id="gather-uncommitted")
+    run_persistence_stage(PersistenceStageInput(
+        program=_demo_program(), program_id="demo", workstreams=(), candidate_signals=(signal,),
+        existing_signals=(), signal_store=FileSignalStore(programs_root=tmp_path),
+        current_time=now, programs_root=tmp_path, gather_run_id="gather-current", ai_action_extractor=None,
+    ))
+    assert [item.id for item in load_actions("demo", programs_root=tmp_path)] == [legacy.id]
+
+
+@pytest.mark.parametrize("variant", ["owner", "date", "workstream", "links"])
+def test_same_text_variants_do_not_match_the_legacy_sender_id(tmp_path: Path, variant: str) -> None:
+    now = datetime(2026, 6, 5, 12, tzinfo=timezone.utc)
+    signal = replace(
+        _demo_signal(current_time=now), source="workiq/email", raw_ref="email:1",
+        text="Need to confirm the checkpoint.", metadata={"sender_alias": "legacy_owner", "message_id": "message-1"},
+    )
+    action = extract_actions_from_signals((signal,), "demo")[0]
+    legacy = replace(action, owner_alias="legacy_owner", id=build_action_id(
+        "demo", text=action.text, owner_alias="legacy_owner", due_date=action.due_date,
+        source_signal_id=signal.id, workstream_id=action.workstream_id,
+        linked_work_item_ids=action.linked_work_item_ids,
+    ))
+    append_action("demo", legacy, programs_root=tmp_path)
+    changed = replace(
+        action,
+        owner_alias="casey" if variant == "owner" else action.owner_alias,
+        due_date=now.date() if variant == "date" else action.due_date,
+        workstream_id="other" if variant == "workstream" else action.workstream_id,
+        linked_work_item_ids=(102,) if variant == "links" else action.linked_work_item_ids,
+    )
+    changed = replace(changed, id=build_action_id(
+        "demo", text=changed.text, owner_alias=changed.owner_alias, due_date=changed.due_date,
+        source_signal_id=signal.id, workstream_id=changed.workstream_id,
+        linked_work_item_ids=changed.linked_work_item_ids,
+    ))
+    program = replace(_demo_program(), ai=AIConfig(enabled=True, budget_usd_per_run=0.25))
+    run_persistence_stage(PersistenceStageInput(
+        program=program, program_id="demo", workstreams=(), candidate_signals=(signal,),
+        existing_signals=(), signal_store=FileSignalStore(programs_root=tmp_path),
+        current_time=now, programs_root=tmp_path, ai_action_extractor=lambda *_: (changed,),
+    ))
+    assert {item.id for item in load_actions("demo", programs_root=tmp_path)} == {legacy.id, changed.id}
 
 
 def test_run_persistence_stage_dry_run_skips_disk_writes(monkeypatch, tmp_path: Path) -> None:

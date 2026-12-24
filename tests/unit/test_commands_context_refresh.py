@@ -13,8 +13,9 @@ def test_registered_routes_and_outcomes(monkeypatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(context_refresh, "_paths", lambda: refresh.RefreshPaths(tmp_path / "state", tmp_path / "home"))
     runner = CliRunner()
-    for route, code in (("begin", 3), ("check", 3), ("finish", 3), ("status", 3)):
-        result = runner.invoke(cli.app, ["context", "refresh", route])
+    for route, code in (("begin", 3), ("check", 3), ("finish", 3), ("status", 3), ("repair", 3), ("drop", 3)):
+        args = [route, "REQ-20261223-01"] if route == "drop" else [route]
+        result = runner.invoke(cli.app, ["context", "refresh", *args])
         assert result.exit_code == code, result.output
         assert "disabled" in result.output.lower()
 
@@ -94,16 +95,45 @@ def test_command_prints_work_order_and_findings(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
     order = refresh.WorkOrder("REQ-20261223-01", "a" * 64, "map_check",
                               (Question(1, "First\nContinuation"),), tmp_path, ("REQ-20261223-01.md",),
-                              "REQ-20261223-02", tmp_path / "work-map.yaml")
+                              "REQ-20261223-02", tmp_path / "work-map.yaml", "2026-11-23T10:00:00+00:00", True)
     monkeypatch.setattr(context_refresh, "begin", lambda *args, **kwargs: refresh.RefreshReport(
         refresh.Outcome.INCOMPLETE, "fixture", work_orders=(order,), answered=("old",), later=("new",)))
-    assert "Continuation" in CliRunner().invoke(cli.app, ["context", "refresh", "begin"]).output
+    output = CliRunner().invoke(cli.app, ["context", "refresh", "begin"]).output
+    assert "Continuation" in output and "Since: 2026-11-23T10:00:00+00:00 (provisional default)" in output
     from src.core.exchange.checks import Finding
 
     monkeypatch.setattr(context_refresh, "check", lambda *args, **kwargs: refresh.CheckReport(
         refresh.Outcome.INCOMPLETE, "fixture", (refresh.DraftResult("REQ-20261223-01", "file", (Finding("x", "bad", 1),)),)))
     result = CliRunner().invoke(cli.app, ["context", "refresh", "check"])
     assert result.exit_code == 1 and "bad" in result.output
+
+
+def test_command_prints_explicit_since_without_default_marker(monkeypatch, tmp_path: Path) -> None:
+    import cli
+
+    paths = refresh.RefreshPaths(tmp_path, tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    order = refresh.WorkOrder("REQ-20261223-01", "a" * 64, "custom", (), tmp_path, (), None, None, "2026-12-01")
+    monkeypatch.setattr(context_refresh, "begin", lambda *args, **kwargs: refresh.RefreshReport(
+        refresh.Outcome.INCOMPLETE, "fixture", work_orders=(order,)))
+    output = CliRunner().invoke(cli.app, ["context", "refresh", "begin"]).output
+    assert "Since: 2026-12-01" in output and "provisional default" not in output
+
+
+def test_command_prints_previous_guidance_and_next_fact_ids(monkeypatch, tmp_path: Path) -> None:
+    import cli
+
+    paths = refresh.RefreshPaths(tmp_path, tmp_path)
+    monkeypatch.setattr(context_refresh, "_paths", lambda: paths)
+    order = refresh.WorkOrder("REQ-20261223-01", "a" * 64, "custom", (), tmp_path, (), None, None,
+                              previous_path=tmp_path / "previous.md", previous_sha256="a" * 64,
+                              fact_numbers=(("alpha", 3),))
+    monkeypatch.setattr(context_refresh, "begin", lambda *args, **kwargs: refresh.RefreshReport(
+        refresh.Outcome.INCOMPLETE, "fixture", work_orders=(order,)))
+    output = CliRunner().invoke(cli.app, ["context", "refresh", "begin"]).output
+    assert "reference only, not proof or approval" in output
+    assert "Change only what changed" in output and "update the header" in output
+    assert "Next fact ID: alpha-3" in output and "[F:<program-id>-<number>]" in output
 
 
 def test_notice_failures_and_unfinished(monkeypatch) -> None:

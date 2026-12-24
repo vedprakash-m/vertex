@@ -128,6 +128,7 @@ class ProjectionStageResult:
     trajectory_elapsed_seconds: float
     dependency_elapsed_seconds: float | None
     synthesis_elapsed_seconds: float | None
+    vitality_error: IntegrationError | None = None
 
 
 @dataclass(frozen=True, slots=True)

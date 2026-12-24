@@ -11,9 +11,8 @@ from src.core.ado_client import ADO_WIQL_DEFAULT_TOP, ADOClient
 from src.core.exceptions import QueryError
 from src.core.integration_types import KustoResultSet
 from src.core.kusto_result_contract import admit_kusto_execution
-from src.core.kusto_declared import check_local_limits
+from src.core.kusto_declared import check_local_limits, declared_metric_result_error
 from src.core.m365_payload_support import optional_string as _optional_string
-from src.core.metric_binding_validator import kusto_metric_result_error
 from src.core.models_v2 import KustoQuery, Program, Signal, Workstream
 
 KustoQueryExecutor = Callable[
@@ -172,12 +171,7 @@ def build_kusto_kpi_signals(
             )
             entity_refs = entity_refs_from_ado_pr_kpi_rows(rows)
         else:
-            cardinality_error = kusto_metric_result_error(
-                query.id, query.expected_cardinality, rows,
-                metric_id=query.metric_id, result_column=query.result_column,
-                slo_target=query.slo_target, comparison=query.comparison,
-                result_limits=query.result_limits,
-            )
+            cardinality_error = declared_metric_result_error(query, rows)
             record_kusto_query_state_fn(
                 query_state_sink,
                 query,

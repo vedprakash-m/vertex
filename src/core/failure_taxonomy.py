@@ -261,6 +261,13 @@ def classify_exception(exc: BaseException | str) -> FailureClassification:
     )
 
 
+def classify_safely(exc: BaseException | str) -> FailureCategory:
+    try:
+        return classify_exception(exc).category
+    except Exception:
+        return FailureCategory.UNKNOWN
+
+
 def safe_failure_suffix(error: BaseException | str) -> str:
     """Return only the taxonomy's fixed matched pattern, if any."""
     failure = classify_exception(error)
