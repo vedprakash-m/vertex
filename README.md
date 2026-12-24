@@ -31,18 +31,19 @@ between your program's raw signals and the update your leadership reads.
 | A hand-assembled status email | *What do I tell leadership?* | Hours of copy-paste, unverifiable claims, silent staleness |
 | **Vertex** | ***What changed, why it matters, and can every line be traced?*** | |
 
-## What it looks like
+## What an issue looks like
 
-A draft issue for the bundled synthetic program. Risk levels render as a heatmap, tracker
-hygiene is measured per owner, and the draft is visibly blocked because quality gates
-(including **QG-8, missing risk levels**) have not passed:
+Each issue is one Outlook-ready page, built in three layers so each reader goes only as deep as
+they need:
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/0470f821-d50d-4cdb-b2ef-f024d38cd336" alt="Vertex draft newsletter for a synthetic program, showing a blocked-draft banner, risk heatmaps and work-tracker vitality" width="620">
-</p>
+| Layer | What the reader sees |
+|---|---|
+| **Glance** | Overall health, the number of items at each risk level, and what leadership must decide |
+| **Scan** | A risk scorecard per workstream, what changed since the last issue, and the top items |
+| **Deep dive** | One section per workstream, with the story, owners, dates and links to the evidence |
 
-The same issue renders as a skimmable glance layer, a scan layer of deltas and top items, and a
-deep-dive layer with evidence and attribution, so each reader goes only as deep as they need.
+If a risk level is missing or a source could not be fully read, the page says so. A draft that has
+not passed its quality gates carries a clear **BLOCKED DRAFT** banner.
 
 ## Quick start
 
@@ -135,6 +136,9 @@ flowchart LR
 | `vertex publish-gate` | Evaluates the quality gates for a draft before you confirm |
 | `vertex confirm` | Runs the gates and archives the confirmed snapshot through the single write path |
 | `vertex freshness` | Lists stale work items, grouped by workstream and owner |
+| `vertex health explain` | Shows how a program's risk rating was reached; never changes it |
+| `vertex sources explain` | Shows what the last run read from each source, and what it could not |
+| `vertex context refresh` | Tracks and publishes reviewed answers to questions left in a private folder; off by default |
 | `vertex vitality` | Scores work-tracker hygiene per owner: freshness, richness and leakage |
 | `vertex nudge` | Drafts hygiene reminder emails for owners; drafts are never sent automatically |
 | `vertex next` · `vertex ask` | Suggests the next step, or routes a plain-language request to a command |
