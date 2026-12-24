@@ -6,11 +6,11 @@
     <li class="vitality-row">
       <div class="vitality-header">
         <strong>{{ row.owner_alias }}</strong>
-        <span class="vitality-score{% if row.perfect_score %} perfect{% endif %}">{{ row.composite_score }}%{% if row.perfect_score %} ★{% endif %}</span>
+        <span class="vitality-score{% if row.perfect_score %} perfect{% endif %}">{% if row.composite_score is none %}unknown{% else %}{{ row.composite_score }}%{% if row.perfect_score %} ★{% endif %}{% endif %}</span>
       </div>
-      <div class="vitality-bar" aria-hidden="true">
+      {% if row.composite_score is not none %}<div class="vitality-bar" aria-hidden="true">
         <span class="vitality-fill" style="width: {{ row.bar_width }}%;"></span>
-      </div>
+      </div>{% endif %}
       <p class="vitality-summary">{{ row.summary }}</p>
     </li>
     {% endfor %}

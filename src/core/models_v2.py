@@ -1416,12 +1416,12 @@ class VitalityProgramSnapshot:
     workstream_aggregates: tuple[VitalityAggregate, ...]
     total_items: int
     items_fresh: int
-    updated_percentage: int
+    updated_percentage: int | None
     freshness_average_days: float | None
     freshness_known_items: int
     avg_richness: int
     leakage_events: int
-    aggregate_score: int
+    aggregate_score: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1435,8 +1435,8 @@ class VitalityArchiveWorkstream:
 class VitalityArchiveEntry:
     issue_number: int
     confirmed_at: datetime
-    aggregate_score: int
-    items_total: int
+    aggregate_score: int | None
+    items_total: int | None
     items_fresh: int
     avg_richness: int
     leakage_events: int

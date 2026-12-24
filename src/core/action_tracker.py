@@ -21,6 +21,7 @@ from src.core.jsonl_utils import (
     write_checksum_file,
 )
 from src.core.models_v2 import ActionItem, ActionSourceType, ActionStatus, ActionStatusUpdate, LifecycleEvent, LifecycleEventKind, TrajectoryPoint
+from src.core.lifecycle_states import is_terminal_lifecycle_status
 from src.core.operation_trace import REF_TYPE_FACT, record_trace_link
 from src.core.store_factory import build_trajectory_store_for_program_id
 from src.core.workspace_paths import PROGRAMS_ROOT
@@ -34,7 +35,6 @@ _ACTIONS_MAX_BYTES = 10 * 1024 * 1024
 
 ActionLogEntry = ActionItem | ActionStatusUpdate
 _ACTIVE_ACTION_STATUSES = {ActionStatus.OPEN, ActionStatus.IN_PROGRESS}
-_RESOLVED_ACTION_STATUSES = {ActionStatus.DONE, ActionStatus.CANCELLED}
 
 
 class ActionJournalReadError(StateError):
@@ -166,11 +166,9 @@ def load_action_lifecycle(
     programs_root: Path = PROGRAMS_ROOT,
     as_of: datetime | None = None,
 ) -> tuple[LifecycleEvent, ...]:
-    from src.core.risk_register_engine import _load_lifecycle_events
-    return _load_lifecycle_events(
-        program_id,
-        "action.lifecycle",
-        action_id,
+    from src.core.risk_register_engine import load_domain_lifecycle
+    return load_domain_lifecycle(
+        program_id, "action", action_id,
         programs_root=programs_root,
         as_of=as_of,
     )
@@ -319,7 +317,7 @@ def update_action_status(
             as_of=update.updated_at,
         )
     )
-    if status_value in _RESOLVED_ACTION_STATUSES and not existing_closure:
+    if is_terminal_lifecycle_status("action", status_value) and not existing_closure:
         from src.core.risk_register_engine import _write_lifecycle_event
 
         _write_lifecycle_event(
@@ -451,8 +449,8 @@ def _apply_status_update(action: ActionItem, update: ActionStatusUpdate | None) 
     return replace(
         action,
         status=update.new_status,
-        resolved_at=update.updated_at if update.new_status in _RESOLVED_ACTION_STATUSES else action.resolved_at,
-        resolution_note=update.note if update.new_status in _RESOLVED_ACTION_STATUSES else action.resolution_note,
+        resolved_at=update.updated_at if is_terminal_lifecycle_status("action", update.new_status) else action.resolved_at,
+        resolution_note=update.note if is_terminal_lifecycle_status("action", update.new_status) else action.resolution_note,
     )
 
 

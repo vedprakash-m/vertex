@@ -4,9 +4,8 @@ import pytest
 
 from dataclasses import replace
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import yaml
 from typer.testing import CliRunner
@@ -258,7 +257,7 @@ def test_publish_gate_blocks_when_review_sections_are_pending(monkeypatch, repo_
 
     _seed_high_risk_signal_coverage(programs_root, captured_at=datetime(2026, 5, 5, 18, 0, tzinfo=timezone.utc))
 
-    generate_report_draft(
+    draft = generate_report_draft(
         edition_name=EDITION_NAME,
         reports_root=reports_root,
         archive_root=archive_root,
@@ -282,46 +281,48 @@ def test_publish_gate_blocks_when_review_sections_are_pending(monkeypatch, repo_
     assert result.exit_code == 3
     assert "Publish gate blocked for issue 001." in result.stdout
     assert "Review gate failed" in result.stdout
+    assert "ADO could not be read for this issue, so its items may be missing." in result.stdout
+    assert draft.report.source_completeness.value is None
 
 
 def test_publish_gate_supports_json_and_csv(monkeypatch, repo_root: Path, tmp_path: Path) -> None:
-    stage_v2_report_workspace(repo_root, tmp_path)
-    monkeypatch.setattr("src.commands.publish_gate.ARCHIVE_ROOT", tmp_path / "archive")
-    monkeypatch.setattr("src.commands.publish_gate.read_archive_index", lambda edition, archive_root: object())
-    monkeypatch.setattr(
-        "src.commands.publish_gate.confirm_issue",
-        lambda edition_name, issue_number, dry_run, force, **kwargs: SimpleNamespace(
-            issue_number=issue_number,
-            next_issue_number=issue_number + 1,
-            exit_code=3,
-            failures=("Review gate failed",),
-            warnings=("Forced past QG-1",),
-        ),
+    reports_root = stage_v2_report_workspace(repo_root, tmp_path)
+    archive_root = tmp_path / "archive"
+    programs_root = reports_root.parent / "programs"
+    disable_kusto_in_report_copy(reports_root)
+    _seed_high_risk_signal_coverage(programs_root, captured_at=datetime(2026, 5, 5, 18, 0, tzinfo=UTC))
+    generate_report_draft(
+        edition_name=EDITION_NAME, reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
+        as_of=datetime(2026, 5, 5, 18, 0, tzinfo=UTC),
+        work_item_loader=lambda bundle, timestamp: (_review_workflow_items(timestamp), 0), open_browser=False,
     )
+    _prepare_publishable_overrides(reports_root, archive_root, (programs_root / "acme" / "publications"), issue_number=1, edition_name=EDITION_NAME)
+    monkeypatch.setattr("src.commands.confirm.REPORTS_ROOT", reports_root)
+    monkeypatch.setattr("src.commands.confirm.ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr("src.commands.confirm._CONFIRM_PROGRAMS_ROOT", programs_root)
+    monkeypatch.setattr("src.commands.publish_gate.ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr("src.commands.confirm.evaluate_context_integrity_gates", lambda **kwargs: QualityGateReport(results=()))
 
-    json_result = runner.invoke(app, ["publish-gate", "--edition", EDITION_NAME, "--issue", "77", "--force", "--format", "json"])
+    json_result = runner.invoke(app, ["publish-gate", "--edition", EDITION_NAME, "--issue", "1", "--format", "json"])
 
     assert json_result.exit_code == 3
     payload = json.loads(json_result.stdout)
     assert payload["edition_name"] == EDITION_NAME
-    assert payload["issue_number"] == 77
-    assert payload["next_issue_number"] == 78
-    assert payload["forced"] is True
+    assert payload["issue_number"] == 1
+    assert payload["next_issue_number"] == 2
+    assert payload["forced"] is False
     assert payload["status"] == "blocked"
-    assert payload["failures"] == ["Review gate failed"]
-    assert payload["warnings"] == [
-        "Forced past QG-1",
-        "Persona signal coverage artifact not found — skipping persona gate check",
-    ]
+    assert any(failure.startswith("Review gate failed") for failure in payload["failures"])
+    assert "ADO could not be read for this issue, so its items may be missing." in payload["warnings"]
 
-    csv_result = runner.invoke(app, ["publish-gate", "--edition", EDITION_NAME, "--issue", "77", "--force", "--format", "csv"])
+    csv_result = runner.invoke(app, ["publish-gate", "--edition", EDITION_NAME, "--issue", "1", "--format", "csv"])
 
     assert csv_result.exit_code == 3
     lines = csv_result.stdout.strip().splitlines()
     assert lines[0] == "entry_type,edition_name,issue_number,next_issue_number,exit_code,forced,status,message"
-    assert "summary,acme_weekly,77,78,3,True,blocked," in lines[1]
-    assert any(line.endswith(",Review gate failed") and line.startswith("failure,acme_weekly,77,78,3,True,blocked,") for line in lines[1:])
-    assert any(line.endswith(",Forced past QG-1") and line.startswith("warning,acme_weekly,77,78,3,True,blocked,") for line in lines[1:])
+    assert "summary,acme_weekly,1,2,3,False,blocked," in lines[1]
+    assert any("Review gate failed" in line and line.startswith("failure,acme_weekly,1,2,3,False,blocked,") for line in lines[1:])
+    assert any("ADO could not be read for this issue" in line and line.startswith("warning,acme_weekly,1,2,3,False,blocked,") for line in lines[1:])
 
 
 def test_review_workflow_clears_review_gate_after_section_approvals(

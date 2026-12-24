@@ -4,7 +4,7 @@ from tests.support.archive_write_fixture import write_confirmed_issue as write_c
 from dataclasses import asdict, replace
 import json
 import pytest
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,6 +49,22 @@ runner = CliRunner()
 EDITION_NAME = "acme_weekly"
 
 
+def test_owner_vitality_never_calculates_fetched_population_ratios(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core.models_v2 import VitalityScore
+
+    score = VitalityScore(1, "operator", "deployment", 2, "green", 90, (), 0, 0, 90, None)
+    monkeypatch.setattr(review_full_module, "_build_v2_vitality_snapshot", lambda **kwargs: (SimpleNamespace(scores=(score,)), None))
+    rows = review_full_module._build_owner_vitality_rows(
+        resolved_v2=SimpleNamespace(), items=(), as_of=datetime(2026, 11, 1, tzinfo=UTC),
+        programs_root=tmp_path, population_known=False,
+    )
+    assert len(rows) == 1
+    assert rows[0].composite_score is None
+    assert rows[0].total_items is None
+    assert rows[0].fresh_items == 1
+    assert rows[0].summary == "Fresh: 1 of the items read; total unknown, 0 leakage"
+
+
 def test_actual_reviewer_html_context_gap_and_unavailable_projection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import Mock
     from src.commands.report_pipeline import assemble_stage
@@ -56,11 +72,19 @@ def test_actual_reviewer_html_context_gap_and_unavailable_projection(tmp_path: P
 
     reports, archive = _seed_v2_report_layout(tmp_path, tmp_path)
     root = tmp_path / "programs"
+    _set_v2_program_vitality_surface(root, surface="reviewer_pane", enabled=True)
     now = datetime(2026, 11, 1, tzinfo=timezone.utc)
     generate_report_draft(
         edition_name=EDITION_NAME, reports_root=reports, archive_root=archive, programs_root=root,
         as_of=now, work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0), open_browser=False,
     )
+    issue = root / "acme" / "publications" / EDITION_NAME / "issue_001"
+    draft = json.loads((issue / "issue_001.draft.json").read_text(encoding="utf-8"))
+    snapshot = json.loads((issue / "issue_001.snapshot.json").read_text(encoding="utf-8"))
+    assert draft["source_completeness"] == snapshot["source_completeness"]
+    assert draft["source_completeness"]["value"] is None
+    assert "ADO" in (issue / "issue_001.html").read_text(encoding="utf-8")
+    assert "items may be missing" in (issue / "issue_001.html").read_text(encoding="utf-8")
     path = root / "acme" / "_feedback" / "context_gaps.jsonl"
     path.parent.mkdir(exist_ok=True)
     path.write_text(
@@ -78,6 +102,9 @@ def test_actual_reviewer_html_context_gap_and_unavailable_projection(tmp_path: P
     artifacts = generate_review_full(edition_name=EDITION_NAME)
     html = artifacts.html_path.read_text(encoding="utf-8")
     assert "Context Maintenance" in html and "Active context gap" in html
+    assert "ADO" in html and "items may be missing" in html
+    assert "Fresh:" in html and "of the items read; total unknown" in html
+    assert "2/2 items fresh" not in html
     assert "Purpose missing &lt;unsafe&gt;" in html and "Purpose missing <unsafe>" not in html
     assert "owner=unknown / due=unknown" in html and "observation(s)" in html
     assert "2026-10-01" in html and "2026-11-01" in html
@@ -743,7 +770,6 @@ def test_generate_review_full_renders_engms_reference_docs(repo_root: Path, tmp_
         work_item_loader=lambda bundle, timestamp: (_sample_items(timestamp), 0),
         open_browser=False,
     )
-
     artifacts = generate_review_full(
         edition_name=EDITION_NAME,
         reports_root=reports_root,
@@ -2008,9 +2034,25 @@ def test_build_default_anticipation_client_returns_none_when_invocation_ai_disab
 
 
 def test_generate_review_full_v2_renders_owner_vitality_bars(repo_root: Path, tmp_path: Path) -> None:
+    from src.core.effective_completeness import (
+        ado_population_known,
+        parse_effective_completeness,
+    )
+    from src.core.gather_run_manifest import (
+        compute_manifest_hash,
+        get_committed_run_dir,
+        write_manifest,
+    )
+    from tests.unit.test_effective_completeness import _manifest as _gather_manifest
+
     reports_root, archive_root = _seed_v2_report_layout(repo_root, tmp_path)
     programs_root = reports_root.parent / "programs"
     _set_v2_program_vitality_surface(programs_root, surface="reviewer_pane", enabled=True)
+    manifest = _gather_manifest(program_id="acme")
+    manifest = replace(manifest, manifest_hash=compute_manifest_hash(manifest))
+    run_dir = get_committed_run_dir("acme", manifest.run_id, programs_root=programs_root)
+    run_dir.mkdir(parents=True)
+    write_manifest(run_dir, manifest)
 
     generate_report_draft(
         edition_name="acme_weekly",
@@ -2022,6 +2064,8 @@ def test_generate_review_full_v2_renders_owner_vitality_bars(repo_root: Path, tm
         kusto_query_executor=lambda query: [],
         open_browser=False,
     )
+    draft = json.loads((programs_root / "acme" / "publications" / EDITION_NAME / "issue_001" / "issue_001.draft.json").read_text(encoding="utf-8"))
+    assert ado_population_known(parse_effective_completeness(draft["source_completeness"])), draft["source_completeness"]
 
     artifacts = generate_review_full(
         edition_name="acme_weekly",
@@ -2037,7 +2081,7 @@ def test_generate_review_full_v2_renders_owner_vitality_bars(repo_root: Path, tm
     assert "Last 14 days. Reviewer-only coaching view" in reviewer_html
     assert "maintainer" in reviewer_html
     assert "100%" in reviewer_html
-    assert "2/2 items fresh, 0 leakage" in reviewer_html
+    assert "2/2 items fresh, 0 leakage" in reviewer_html, reviewer_html.split("Owner Vitality", 1)[1][:1800]
 
 
 def test_generate_review_full_renders_trust_calibration_card(monkeypatch, repo_root: Path, tmp_path: Path) -> None:

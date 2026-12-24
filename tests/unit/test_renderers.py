@@ -307,6 +307,63 @@ def test_html_renderer_renders_detailed_newsletter(repo_root) -> None:
     assert rendered.index('<a id="deployment"></a>') < rendered.index('<a id="kusto-fleet-health"></a>')
 
 
+def test_weekly_renderers_show_unknown_source_without_calculating_a_count() -> None:
+    from src.core.effective_completeness import EffectiveCompleteness
+
+    context = _render_context()
+    effective = EffectiveCompleteness(None, None, False, ("population_unknown:ado:scope-a",))
+    context = replace(context, report=replace(context.report, source_completeness=effective))
+    html = HTMLRenderer("acme_weekly").render(context)
+    markdown = TeamsRenderer("acme_weekly").render(context)
+    assert "Some ADO items may be missing, because we could not confirm that all of them were read." in html
+    assert "Some ADO items may be missing, because we could not confirm that all of them were read." in markdown
+    assert "population_unknown" not in html and "population_unknown" not in markdown
+    assert "0%" not in markdown and "100%" not in markdown
+    assert "0%" not in html.split("Some ADO", 1)[1].split("</p>", 1)[0]
+
+
+def test_weekly_renderers_keep_legacy_and_unmapped_sources_reader_safe() -> None:
+    from src.core.effective_completeness import EffectiveCompleteness
+
+    context = _render_context()
+    for output in (HTMLRenderer("acme_weekly").render(context), TeamsRenderer("acme_weekly").render(context)):
+        assert "could not be read for this issue" not in output
+        assert "items may be missing" not in output
+    effective = EffectiveCompleteness(None, None, False, ("channel_degraded:unmapped_private",))
+    context = replace(context, report=replace(context.report, source_completeness=effective))
+    for output in (HTMLRenderer("acme_weekly").render(context), TeamsRenderer("acme_weekly").render(context)):
+        assert "another source" in output
+        assert "unmapped_private" not in output
+
+
+def test_weekly_renderers_name_workiq_as_email_and_meetings() -> None:
+    from src.core.effective_completeness import EffectiveCompleteness
+
+    context = _render_context()
+    effective = EffectiveCompleteness(None, None, False, ("channel_degraded:workiq",))
+    context = replace(context, report=replace(context.report, source_completeness=effective))
+    for output in (HTMLRenderer("acme_weekly").render(context), TeamsRenderer("acme_weekly").render(context)):
+        assert "Some items from email and meetings may be missing, because we could not confirm that all of them were read." in output
+        assert "Email and meetings" not in output
+
+
+@pytest.mark.parametrize(("total", "updated"), [(None, 0), (None, 10), (10, 10)])
+def test_vitality_reader_ratios_only_use_known_population(total: int | None, updated: int) -> None:
+    from src.core.view_models import AdoVitalitySectionData
+
+    vitality = AdoVitalitySectionData(
+        "ado-vitality", "ADO Vitality", updated, total, None if total is None else 100,
+        None, 0, 0, None, None, "Stable",
+    )
+    context = replace(_render_context(), ado_vitality=vitality)
+    for output in (HTMLRenderer("acme_weekly").render(context), TeamsRenderer("acme_weekly").render(context)):
+        if total is None:
+            assert f"Active: {updated} of the items read; total unknown" in output
+            assert "(0%)" not in output and "(100%)" not in output
+        else:
+            assert "10 of 10 active (100%)" in output
+
+
 @pytest.mark.parametrize("widths", [(376, 132, 132), (160, 240, 130, 110), (140, 310, 120, 70)])
 @pytest.mark.parametrize("executive", [False, True])
 def test_html_renderer_preserves_narrative_column_budgets(widths: tuple[int, ...], executive: bool) -> None:

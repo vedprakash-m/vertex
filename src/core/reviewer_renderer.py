@@ -110,14 +110,14 @@ class ReviewerOverrideRow:
 @dataclass(frozen=True, slots=True)
 class ReviewerVitalityRow:
     owner_alias: str
-    composite_score: int
+    composite_score: int | None
     fresh_items: int
-    total_items: int
+    total_items: int | None
     leakage_events: int
 
     @property
     def bar_width(self) -> int:
-        return max(0, min(self.composite_score, 100))
+        return max(0, min(self.composite_score, 100)) if self.composite_score is not None else 0
 
     @property
     def leakage_label(self) -> str:
@@ -127,12 +127,14 @@ class ReviewerVitalityRow:
 
     @property
     def summary(self) -> str:
+        if self.total_items is None:
+            return f"Fresh: {self.fresh_items} of the items read; total unknown, {self.leakage_label}"
         item_label = "item" if self.total_items == 1 else "items"
         return f"{self.fresh_items}/{self.total_items} {item_label} fresh, {self.leakage_label}"
 
     @property
     def perfect_score(self) -> bool:
-        return self.composite_score >= 100
+        return self.composite_score is not None and self.composite_score >= 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +315,7 @@ class ReviewerRenderContext:
     calibration_rows: tuple[WorkstreamCalibration, ...] = ()
     persona_coverage: dict[str, Any] | None = None
     published_verdict_line: str | None = None
+    source_completeness_notice: str | None = None
 
 
 def build_render_payload(context: ReviewerRenderContext) -> dict[str, Any]:
@@ -351,6 +354,7 @@ def build_render_payload(context: ReviewerRenderContext) -> dict[str, Any]:
         "calibration_rows": context.calibration_rows,
         "persona_coverage": context.persona_coverage,
         "published_verdict_line": context.published_verdict_line,
+        "source_completeness_notice": context.source_completeness_notice,
     }
 
 

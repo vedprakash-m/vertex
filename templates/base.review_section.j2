@@ -292,9 +292,9 @@
         <ul class="list">
           {% for row in vitality_rows %}
           <li>
-            <strong>{{ row.owner_alias }} · {{ row.composite_score }}</strong>
-            <span class="meta">{{ row.fresh_items }}/{{ row.total_items }} fresh items · {{ row.leakage_label }}</span>
-            {{ row.summary }}
+            <strong>{{ row.owner_alias }} · {% if row.composite_score is none %}unknown{% else %}{{ row.composite_score }}{% endif %}</strong>
+            <span class="meta">{% if row.total_items is none %}Fresh: {{ row.fresh_items }} of the items read; total unknown{% else %}{{ row.fresh_items }}/{{ row.total_items }} fresh items{% endif %} · {{ row.leakage_label }}</span>
+            {% if row.total_items is not none %}{{ row.summary }}{% endif %}
           </li>
           {% endfor %}
         </ul>

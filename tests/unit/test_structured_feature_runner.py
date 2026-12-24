@@ -225,6 +225,73 @@ def test_local_router_abstains_falls_through_to_frontier(tmp_path: Path) -> None
     assert outcome.tier == Tier.FRONTIER
 
 
+@pytest.mark.parametrize("state", ("hit", "abstain", "error"))
+def test_shadow_router_observes_without_changing_frontier(tmp_path: Path, state: str) -> None:
+    from src.ai.local_router_registry import LocalRouterRegistration, ShadowRouterObservation
+
+    class ShadowRouter:
+        def route(self, request: str) -> TierResult[str] | None:
+            if state == "error":
+                raise RuntimeError("private shadow detail")
+            return TierResult(value="shadow", confidence=0.95) if state == "hit" else None
+
+    registration = LocalRouterRegistration(
+        name="shadow", feature="test_feature", task_class="synthesis", router=ShadowRouter(),
+        confidence_threshold=0.8, artifact_identity="synthetic-shadow-v1",
+    )
+    observations: list[ShadowRouterObservation] = []
+    spec = _spec(tmp_path, call_provider=lambda req, ctx: "frontier",
+                 build_context=lambda req: ContextBuildResult(compiled=_compiled()))
+    outcome = _runner(tmp_path, shadow_router=registration, shadow_router_observer=observations.append).run(spec, "request")
+    assert outcome.value == "frontier"
+    assert outcome.tier == Tier.FRONTIER
+    assert [(item.state, item.confidence) for item in observations] == [
+        (state, 0.95 if state == "hit" else None),
+    ]
+    assert observations[0].name == "shadow"
+
+
+def test_shadow_router_registration_is_feature_scoped_and_default_off(tmp_path: Path) -> None:
+    from src.ai.local_router_registry import LocalRouterRegistry, LocalRouterRegistration, configured_shadow_router
+
+    router = Mock()
+    registration = LocalRouterRegistration(
+        name="shadow", feature="test_feature", task_class="synthesis", router=router,
+        confidence_threshold=0.8, artifact_identity="synthetic-shadow-v1",
+    )
+    registry = LocalRouterRegistry((registration,))
+    assert registry.get("test_feature", "synthesis") is registration
+    assert registry.get("another_feature", "synthesis") is None
+    assert registry.get("test_feature", "another_class") is None
+    assert configured_shadow_router("intent_router", "classification", environment={}) is None
+    assert configured_shadow_router("intent_router", "classification",
+                                    environment={"VERTEX_AI_LOCAL_ROUTER_SHADOW": "1"}) is not None
+    router.route.assert_not_called()
+
+
+def test_registered_shadow_baselines_abstain_on_ambiguous_input() -> None:
+    from src.ai.local_router_registry import configured_shadow_router
+    from src.core.keyword_topic_router import M365RoutingDecision
+
+    env = {"VERTEX_AI_LOCAL_ROUTER_SHADOW": "1"}
+    intent = configured_shadow_router("intent_router", "classification", environment=env)
+    assert intent is not None
+    assert intent.router.route({"program_id": "acme", "user_prompt": "Natural-language request: redo issue 12"}).value == {
+        "command": "report", "args": ["--edition", "", "--issue", "12", "--dry-run"],
+    }
+    assert intent.router.route({"user_prompt": "Natural-language request: synthetic unsupported"}) is None
+    m365 = configured_shadow_router("m365_topic_router", "classification", environment=env)
+    assert m365 is not None
+    assert m365.router.route(M365RoutingDecision("acme", 0.95, (), "keyword", "synthetic")).confidence == 0.95
+    prose = configured_shadow_router("prose_event_extractor", "extraction", environment=env)
+    assert prose is not None
+    assert prose.router.route({"prose_text": "The milestone was delivered"}).value == {"label": "milestone"}
+    assert prose.router.route({"prose_text": "The risk affects the milestone"}) is None
+    activity = configured_shadow_router("activity_label", "classification", environment=env)
+    assert activity is not None
+    assert activity.router.route({"text": "meeting notes"}).value == {"label": "meeting"}
+
+
 def test_frontier_ineligible_falls_back(tmp_path: Path) -> None:
     spec = _spec(tmp_path)
     outcome = _runner(tmp_path, frontier_eligible=False).run(spec, "request")

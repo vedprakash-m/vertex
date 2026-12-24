@@ -10,6 +10,7 @@ import warnings
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateNotFound, select_autoescape
 
 from src.core.exceptions import RenderError
+from src.core.effective_completeness import source_completeness_notice
 from src.core.forecast_engine import ETAForecast
 from src.core.jinja_filters import build_anchor, configure_jinja_environment, delta_label, risk_label
 from src.core.models import DeltaKind, DeltaSet, EditionType, FreshnessReport, ItemDelta, ReportData, RunManifest, RiskLevel, ScorecardDelta
@@ -153,6 +154,7 @@ def build_render_payload(context: RenderContext) -> dict[str, Any]:
         "forwarding_context": context.forwarding_context,
         "decision_strip_ack_required": context.decision_strip_ack_required,
         "report": context.report,
+        "source_completeness_notice": source_completeness_notice(context.report.source_completeness),
         "scorecards": context.scorecards,
         "kusto_sections": context.kusto_sections,
         "ado_vitality": context.ado_vitality,

@@ -3,7 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum, nonmember
-from typing import Any, ClassVar, Literal, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast
+
+if TYPE_CHECKING:
+    from src.core.effective_completeness import EffectiveCompleteness
 
 
 def _utc_now() -> datetime:
@@ -302,6 +305,7 @@ class ReportData:
     hygiene_warnings: tuple[str, ...]
     review_status: ReviewStatus
     manifest_id: str
+    source_completeness: EffectiveCompleteness | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -395,6 +399,7 @@ class Snapshot:
     items: tuple[SnapshotItem, ...]
     scorecards: tuple[ConfirmedDimension, ...]
     schema_version: str = "1.0"
+    source_completeness: EffectiveCompleteness | None = None
 
 
 @dataclass(frozen=True, slots=True)

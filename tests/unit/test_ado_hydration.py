@@ -812,7 +812,7 @@ def test_actual_ado_client_401_degrades_history_without_provider_text(
         real,
         "_request_with_progress",
         lambda *_args, **_kwargs: SimpleNamespace(
-            status_code=401, headers={"WWW-Authenticate": "confidential-provider-detail"}
+            status_code=401, headers={"WWW-Authenticate": "confidential-provider-detail"}, close=lambda: None,
         ),
     )
     monkeypatch.setattr(client, f"list_work_item_{kind}", getattr(real, f"list_work_item_{kind}"))
@@ -991,6 +991,56 @@ def test_partial_history_retry_uses_real_registry_and_channel_runtime(
     assert registered["101"].consecutive_hydration_failures == 0
     assert errors == [] and not outcomes[0].degraded
     assert any(signal.raw_ref.startswith("ado/revision/101/") for signal in extraction.signals)
+
+
+def test_real_gather_legacy_timestamp_without_detail_checkpoints_is_not_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.commands.gather_pipeline import channel_runtime
+    from src.core.ado_hydration_checkpoints import HydrationSubresource
+    from src.core.ado_signal_extractor import ADOSignalExtractor
+    from src.core.channel_registry_store import ChannelRegistryStore
+    from src.core.integration_types import (
+        ChannelBinding, ChannelConfig, DiscoveredRef, DiscoveryCompleteness,
+        DiscoveryResult, RegistrationBinding, RunContext,
+    )
+
+    verified = datetime.now(timezone.utc)
+    prior = verified - timedelta(hours=1)
+    since = verified - timedelta(days=7)
+    store = ChannelRegistryStore(tmp_path / "registry.sqlite3", "demo")
+    registration = _registration("42", last_verified_at=prior)
+    scope = RegistrationBinding(
+        workstream_id="demo.slice", scope_id="synthetic", source_type="manual_config",
+        confidence=1.0, confidence_source="manual_config",
+    )
+    store.apply_discovery_result(DiscoveryResult(
+        channel="ado", program_id="demo", discovered_refs=(DiscoveredRef(registration, (scope,)),),
+        completeness=DiscoveryCompleteness.FULL, scope_statuses={}, scope_state_updates={},
+        errors=(), computed_at=prior,
+    ))
+    assert not store.read_hydration_checkpoints("default", (42,))[42, HydrationSubresource.REVISIONS].cursor
+    client = _FakeADOClient()
+    provider = ADOHydrationProvider(client, checkpoint_reader=store.read_hydration_checkpoints)
+    binding = ChannelBinding(
+        config=ChannelConfig(channel="ado", enabled=True, discovery_threshold_hours=24, ttl_days=30),
+        discovery_provider=SimpleNamespace(), discovery_config=SimpleNamespace(),
+        hydration_provider=provider, hydration_config=ADOHydrationConfig(), signal_extractor=ADOSignalExtractor(),
+    )
+    monkeypatch.setattr(ChannelRegistryStore, "is_discovery_stale", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(channel_runtime, "load_arch_data_fix", lambda *_args, **_kwargs: None)
+    for at in (verified, verified + timedelta(minutes=1)):
+        errors = []
+        result, _, _ = channel_runtime.run_channel_with_extraction(
+            binding, store, program_id="demo", since=since, verified_at=at,
+            run_ctx=RunContext(dry_run=False), integration_error_sink=errors,
+            channel_outcome_sink=[], programs_root=tmp_path,
+        )
+        assert result.hydrated_ref_ids == (("42", "work_item"),)
+        assert not errors
+        if at == verified:
+            assert client.revision_calls == client.comment_calls == [42]
+    assert client.revision_calls == client.comment_calls == [42]
 
 
 def test_ado_hydration_empty_registry_returns_empty_result() -> None:

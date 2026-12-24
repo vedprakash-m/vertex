@@ -215,13 +215,54 @@ def lint_specification(path: Path) -> CheckResult:
     findings.extend(_problem_registry_findings(path, visible_content))
     findings.extend(_compaction_archive_findings(path, visible_content))
     findings.extend(_semantic_traceability_findings(path, visible_content))
+    warnings = _orphan_work_item_warnings(visible_content, work_ids)
+    detail = (
+        "Specification header, sections, citations, and defined IDs are structurally consistent."
+        if not findings else "; ".join(findings)
+    )
+    if warnings:
+        detail += "; " + "; ".join(warnings)
     return CheckResult(
         "RELO-SPEC-LINT",
         not findings,
-        "Specification header, sections, citations, and defined IDs are structurally consistent."
-        if not findings
-        else "; ".join(findings),
+        detail,
     )
+
+
+def _orphan_work_item_warnings(visible_content: str, work_ids: set[str]) -> list[str]:
+    rows = _markdown_table_rows(
+        _traceability_section(visible_content, "19.2"),
+        ("Requirement", "Work items", "Gate", "Primary test/evidence", "Phase"), exact=True,
+    )
+    if not rows or not work_ids:
+        return []
+    known = work_ids | set(re.findall(
+        r"^\|\s*(?:\*\*)?(RELO-W\d+\.\d+[a-z]?)(?=\s|\*\*|\|)",
+        visible_content, re.MULTILINE,
+    ))
+    mapped: set[str] = set()
+    for row in rows:
+        cells = _markdown_table_cells(row)
+        if cells is None or len(cells) != 5:
+            continue
+        try:
+            mapped.update(_traceability_references(cells[1], known))
+        except ValueError:
+            continue
+    goal_rows = _markdown_table_rows(
+        _traceability_section(visible_content, "19.1"),
+        ("Goal", "Objectives", "Primary requirements/workstreams"), exact=True,
+    )
+    for row in goal_rows or ():
+        cells = _markdown_table_cells(row)
+        if cells is None or len(cells) != 3:
+            continue
+        try:
+            mapped.update(_traceability_references(cells[2], known))
+        except ValueError:
+            continue
+    orphan = sorted(work_ids - mapped)
+    return [f"WARNING: orphan work-item mapping: {', '.join(orphan)}"] if orphan else []
 
 
 def _has_invalid_traceability_candidates(value: str, *, goal_targets: bool) -> bool:

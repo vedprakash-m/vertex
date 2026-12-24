@@ -6,6 +6,9 @@
 
 **Issue {{ edition.issue_number }}**  
 Data as of {{ edition.ado_data_as_of | format_datetime("%b %d %Y, %H:%M UTC") }}
+{% if source_completeness_notice | default(none) %}
+> {{ source_completeness_notice }}
+{% endif %}
 {% if health and health.status_note %}
 
 > {{ health.status_note }}
@@ -176,8 +179,8 @@ Query {{ subgroup.query_id }} · {{ subgroup.source_label }} · Confidence {{ su
 
 {% elif section.kind == "ado_vitality" and ado_vitality %}
 ## {{ ado_vitality.title }}
-- Items updated in ADO: {{ ado_vitality.items_updated }} of {{ ado_vitality.items_total }} active ({{ ado_vitality.updated_percentage }}%)
-- Avg days since last meaningful ADO update: {% if ado_vitality.freshness_average_days is none %}unknown{% else %}{{ '%.1f' | format(ado_vitality.freshness_average_days) }} days{% endif %} (known for {{ ado_vitality.freshness_known_items }}/{{ ado_vitality.items_total }} items)
+- Items updated in ADO: {% if ado_vitality.items_total is none %}Active: {{ ado_vitality.items_updated }} of the items read; total unknown{% else %}{{ ado_vitality.items_updated }} of {{ ado_vitality.items_total }} active ({{ ado_vitality.updated_percentage }}%){% endif %}
+- Avg days since last meaningful ADO update: {% if ado_vitality.freshness_average_days is none %}unknown{% else %}{{ '%.1f' | format(ado_vitality.freshness_average_days) }} days{% endif %} (known for {{ ado_vitality.freshness_known_items }}{% if ado_vitality.items_total is none %} items read; total unknown{% else %}/{{ ado_vitality.items_total }} items{% endif %})
 - Items with leakage signals: {{ ado_vitality.leakage_events }} {{ ado_vitality.leakage_events | pluralize("item") }} discussed outside ADO without a later ADO update in the same 7-day window
 {% if ado_vitality.best_documented_label and ado_vitality.best_documented_detail %}- Best documented: {{ ado_vitality.best_documented_label }} — {{ ado_vitality.best_documented_detail }}
 {% endif %}- Trend: {{ ado_vitality.trend_summary }}

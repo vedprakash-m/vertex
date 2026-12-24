@@ -78,6 +78,7 @@ from src.commands.escalate import escalate_command
 from src.commands.evidence import evidence_command
 from src.commands.enrich import enrich_command
 from src.commands.facts import app as facts_app
+from src.commands.feedback import app as feedback_app
 from src.commands.freshness import _preflight_freshness_workspace, freshness_command
 from src.commands.fleet import fleet_command
 from src.commands.gather import gather_command
@@ -595,6 +596,8 @@ def main(
             ctx.invoked_subcommand == "migrate" and ctx.meta.get("offline_migrate_dry_run") is True
         ):
             return
+        if _feedback_review_invocation(ctx):
+            return
         _maybe_register_tier_decision_sink(ctx)
         if (
             ctx.meta.get("vertex_startup_dry_run") is True
@@ -781,6 +784,8 @@ def _set_invocation_ai_mode(argv: list[str]) -> None:
 def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -> bool:
     if ctx.invoked_subcommand is None:
         return True
+    if ctx.invoked_subcommand == "feedback" and len(argv) >= 2 and argv[0] == "feedback" and argv[1] == "review":
+        return True
     if ctx.invoked_subcommand == "doctor" and any(
         option in argv for option in ("--metric-bindings", "--operator-gates")
     ):
@@ -792,6 +797,11 @@ def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -
     if len(argv) >= 2 and argv[0] == "admin" and argv[1] == "db":
         return True
     return False
+
+
+def _feedback_review_invocation(ctx: typer.Context) -> bool:
+    argv = getattr(ctx, "meta", {}).get("vertex_command_argv")
+    return ctx.invoked_subcommand == "feedback" and isinstance(argv, list) and len(argv) >= 2 and argv[0] == "feedback" and argv[1] == "review"
 
 
 def _resolve_program_for_session_catchup(argv: list[str]) -> str | None:
@@ -888,6 +898,7 @@ app.add_typer(discover_app, name="discover")
 app.add_typer(editor_app, name="editor")
 app.add_typer(entity_aliases_app, name="entity-aliases")
 app.add_typer(facts_app, name="facts")
+app.add_typer(feedback_app, name="feedback")
 app.add_typer(kb_app, name="kb")
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(ledger_app, name="ledger")

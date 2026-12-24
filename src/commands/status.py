@@ -30,6 +30,7 @@ from src.core.models_v2 import ActionStatus, MilestoneStatus
 from src.core.risk_dedupe import active_risk_entries
 from src.core.program_fact_store import _resolve_fact_db_root, load_program_facts, project_action_items, project_risk_entries
 from src.core.rev.health import build_program_effective_completeness
+from src.core.effective_completeness import render_effective_completeness, EffectiveCompleteness
 from src.core.risk_register_engine import assess_risk_staleness
 from src.core.signal_review import signal_is_approved_for_evidence
 from src.core.signal_ranking import signal_source_family
@@ -324,15 +325,13 @@ def render_status_report(report: StatusReport) -> str:
             telemetry_line += f" ({report.telemetry_confidence} confidence)"
         lines.append(telemetry_line)
     if report.source_completeness_value is None:
-        completeness = (
-            "unavailable"
-            if report.source_completeness_base is None
-            else "unknown"
+        completeness = render_effective_completeness(
+            EffectiveCompleteness(report.source_completeness_base, report.source_completeness_value, False, report.source_completeness_reasons)
         )
     else:
         completeness = f"{report.source_completeness_value:.0%}"
-    if report.source_completeness_reasons:
-        completeness += f" ({', '.join(report.source_completeness_reasons)})"
+        if report.source_completeness_reasons:
+            completeness += f" ({', '.join(report.source_completeness_reasons)})"
     lines.append(f"  Completeness: {completeness}")
     if report.gather_integration_summary:
         lines.append(f"  Gather:       {report.gather_integration_summary}")

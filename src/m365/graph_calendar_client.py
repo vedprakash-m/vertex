@@ -26,6 +26,7 @@ class CalendarEventRecord:
     attendees: tuple[str, ...] = ()
     meeting_id: str | None = None
     series_master_id: str | None = None
+    occurrence_id: str | None = None
     is_recurring: bool = False
 
 
@@ -163,6 +164,7 @@ class GraphCalendarClient:
                     attendees=attendees,
                     meeting_id=_as_optional_str(raw_record.get("meetingId") or _nested_optional_str(raw_record, "onlineMeeting", "id")),
                     series_master_id=_as_optional_str(raw_record.get("seriesMasterId")),
+                    occurrence_id=_as_optional_str(raw_record.get("occurrenceId")),
                     is_recurring=_is_recurring_event(raw_record),
                 )
             )

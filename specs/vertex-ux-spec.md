@@ -7,6 +7,7 @@
 
 ## Changelog
 
+- Last updated: 2026-12-23 - Document read-only risk merge/advisory commands and meeting-close parity diagnostics.
 - Last updated: 2026-12-22 - Specify the Article newsletter send card, title-banner identity, email-safe canvas checks and card layout; keep evidence labels as gated data without printing them.
 - Last updated: 2026-12-12 - Replace screenshot-file review with an always-available preview banner, structural QA and the Owner's desktop and 390 px confirmation at release approval; live visual qualification remains `TODO-VERIFY`.
 - Last updated: 2026-12-12 - Add configured SharePoint typography and styled authoring preview for the human-run newsletter lane.
@@ -1335,9 +1336,13 @@ Human CLI surfaces that consume confidence-bearing Zone A records must preserve 
 
 `meeting-close` and generic signal extraction share the same marker grammar. Valid exact-marker source spans and identity are preserved when a malformed peer triggers residual extraction; omitted owner renders as unknown/unassigned at the review boundary rather than inheriting the sender. Reacquisition reports existing unchanged commitments as skipped rather than new queued identities; residual actions require verbatim source grounding and approved work-item references (RELO-W4.5a).
 
+Meeting-close logs generic deterministic parity warnings naming only differing categories, never action text. Exact matches consider due date before remaining owner/work-item commitments are paired; distinct deadlines still warn. Generic observation never replaces canonical actions or alters IDs, owners, proposals or publication.
+
 When an action-history read used by `actions` or the `meeting-close` review queue encounters invalid or unreadable JSONL, the command exits nonzero with a fixed diagnostic that omits record contents and paths rather than reporting an empty successful queue. Historical snapshots and primary action families do not read the legacy action shim. A meeting-close queue failure does not roll back packet/proposal writes or an already-authorized ADO attempt that occurred earlier; dry-run does not queue actions (RELO-W4.9c).
 
 `risks history --program <prog> [--risk-id <id>]` labels **ARCHIVE OCCURRENCES** separately from **STATUS UPDATES**. Archive rows retain source links, recorded archive time/path and content hash, not current-risk judgment or a fabricated review date. Journal-only and archive-only matches succeed; empty unfiltered history is explicit, missing explicit risk IDs fail visibly. Invalid/incomplete archive or corrupt journal evidence fails before successful history output; reads never repair or rewrite retained artifacts (RELO-W4.3a).
+
+`risks merge --program <prog>` lists proposals without writing; source, target and approval flags are refused. `risks advisory --program <prog>` is opt-in and read-only. It shows mitigation, linked actions, overdue linked actions, effectiveness or unknown, the existing 30-day review rule and recorded next review, plus provenance, disputes, conflicts, stale facts and unknowns. It is off in published issues and changes no risk counts, labels, gates or stored rows.
 
 `milestones assess` labels retained accepted target-date revisions **Commitment revisions**, displaying each date with recorded/superseded time, actor and revision identity. JSON `commitment_date_history` and final CSV JSON column carry the same attribution; missing persisted history stays empty, not synthesized from current YAML. Existing publication Target history, health/slip scores and dependency margins keep their meaning (RELO-W4.10a).
 

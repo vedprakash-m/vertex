@@ -177,18 +177,13 @@ def enrich_command(
     per_thread_enabled = bool(retrieval_config and retrieval_config.per_thread_extraction)
     workiq_run_budget = None
     if per_thread_enabled and retrieval_config is not None:
-        from src.core.models_v2 import WorkIQRetrievalConfig
         from src.m365.workiq_retriever import WorkIQRunBudget
 
-        defaults = WorkIQRetrievalConfig()
-        workiq_run_budget = WorkIQRunBudget(
-            max_calls=getattr(
-                retrieval_config, "max_calls_per_cycle", defaults.max_calls_per_cycle,
-            ),
-            max_wall_clock_seconds=getattr(
-                retrieval_config, "max_wall_clock_seconds", defaults.max_wall_clock_seconds,
-            ),
-        )
+        workiq_run_budget = WorkIQRunBudget.from_retrieval_config(retrieval_config)
+        workiq_run_budget.register_queries(tuple(
+            f"discovery:{entry.get('name') or entry.get('id')}"
+            for entry in registry_entries if entry.get("id")
+        ))
     if batch and not lane and not per_thread_enabled:
         budget_refusals: list[str] = []
         cluster_cache = _build_cluster_response_cache(
@@ -562,11 +557,17 @@ def _extract_per_thread_evidence(
         write_cache=not dry_run,
         budget=run_budget,
     )
-    if getattr(retrieval, "budget_exhausted", False):
+    incomplete_queries = getattr(retrieval, "incomplete_queries", ())
+    if getattr(retrieval, "budget_exhausted", False) or incomplete_queries:
         typer.echo(
             " [WorkIQ: per-run call or wall-clock budget exhausted; remaining threads not attempted]",
             err=True,
         )
+        if incomplete_queries:
+            typer.echo(
+                f" [WorkIQ incomplete: {', '.join(incomplete_queries)}]",
+                err=True,
+            )
     if retrieval.rejected_identity_count:
         typer.echo(
             f" [WorkIQ: rejected {retrieval.rejected_identity_count} record(s) without stable source identity]",
@@ -602,6 +603,7 @@ def _extract_per_thread_evidence(
         and not retrieval.rejected_source_time_count
         and not retrieval.rejected_invalid_record_count
         and not getattr(retrieval, "budget_exhausted", False)
+        and not incomplete_queries
     )
     if empty_unverified:
         typer.echo(
@@ -639,6 +641,7 @@ def _extract_per_thread_evidence(
         or retained_unknown_source_time_count
         or retrieval.rejected_invalid_record_count or not retrieval.response_usable
         or empty_unverified or getattr(retrieval, "budget_exhausted", False)
+        or incomplete_queries
     )
 
 

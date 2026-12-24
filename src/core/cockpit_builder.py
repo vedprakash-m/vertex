@@ -617,6 +617,10 @@ def _build_program_summary(
 def _build_completeness_findings(
     program_id: str, *, programs_root: Path, observed_at: datetime
 ) -> list[CockpitFinding]:
+    from src.core.effective_completeness import (
+        render_effective_completeness,
+        source_completeness_notice,
+    )
     from src.core.rev.health import build_program_effective_completeness
 
     try:
@@ -640,19 +644,22 @@ def _build_completeness_findings(
         ]
     if effective is None or (effective.value is not None and not effective.reasons):
         return []
+    display_value = render_effective_completeness(effective).split(" (", 1)[0]
+    notice = source_completeness_notice(effective)
+    if notice is None and not effective.downgraded:
+        return []
     if effective.value is None:
-        display_value = "unavailable" if effective.base is None else "unknown"
-        summary = f"Completeness is {display_value}: latest-run evidence is not complete."
+        summary = notice or f"Completeness is {display_value}: latest-run evidence is not complete."
     else:
-        display_value = f"{effective.value:.0%}"
         summary = f"Completeness remains {display_value}; source limitations are explicit."
+    detail = f"Effective completeness is {display_value}." if effective.value is not None else ""
     return [
         CockpitFinding(
             finding_id="source.completeness.downgraded",
             area="source",
             status="warn",
             summary=summary,
-            detail=f"Effective completeness is {display_value}; reasons: {', '.join(effective.reasons)}.",
+            detail=detail,
             owner=None,
             next_command=f"vertex doctor --rev-health --program {program_id}",
             evidence_refs=effective.reasons,

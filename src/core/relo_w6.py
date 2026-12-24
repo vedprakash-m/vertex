@@ -7,20 +7,23 @@ packet into deployment qualification.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import posixpath
 import re
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from src.core.study_evaluator import (
+    RollingCycleObservation,
     WeightedSavingsObservation,
     calculate_matched_cycle_savings,
+    evaluate_rolling_cycles,
 )
-
 
 SCHEMA_VERSION = "1"
 W6_CARD_IDS = tuple(f"RELO-W6.{number}" for number in range(1, 13))
@@ -190,6 +193,7 @@ def verify_w6_packet(
     *,
     repo_root: Path | None = None,
     trusted_terminal_binding: W6TerminalTrustedBinding | None = None,
+    confirmation_records: dict[str, dict[str, Any]] | None = None,
 ) -> W6VerificationResult:
     """Validate one W6 packet and report mechanics, never certification."""
     missing: list[str] = []
@@ -223,7 +227,12 @@ def verify_w6_packet(
         failed.append("terminal_owner_approval_required")
 
     validator = _VALIDATORS[card_id]
-    card_measurements, card_failures = validator(payload, missing, invalid)
+    if card_id == "RELO-W6.2":
+        card_measurements, card_failures = _validate_w62(
+            payload, missing, invalid, repo_root=repo_root, confirmation_records=confirmation_records,
+        )
+    else:
+        card_measurements, card_failures = validator(payload, missing, invalid)
     measurements.update(card_measurements)
     failed.extend(card_failures)
     if repo_root is not None:
@@ -243,7 +252,9 @@ def verify_w6_packet(
             invalid=invalid,
         )
         classification = _classify_terminal(payload, missing=missing, invalid=invalid, failed=failed)
-    elif missing or invalid or failed or captured_at is None:
+    elif missing or invalid or failed or captured_at is None or (
+        card_id == "RELO-W6.2" and card_measurements.get("window_status") in {"observed", "not_enough_data"}
+    ):
         classification = "not_qualified"
     elif owner_status == "approved":
         classification = "owner_review"
@@ -677,9 +688,16 @@ def _validate_w61(payload: dict[str, Any], missing: list[str], invalid: list[str
     return {"strata": strata_results, "disclosure": disclosure}, failed
 
 
-def _validate_w62(payload: dict[str, Any], missing: list[str], invalid: list[str]) -> tuple[dict[str, Any], list[str]]:
+def _validate_w62(
+    payload: dict[str, Any], missing: list[str], invalid: list[str], *,
+    repo_root: Path | None = None, confirmation_records: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
     protocol = _mapping(payload, "protocol", missing, invalid)
     cycles_value = payload.get("cycles")
+    mode = protocol.get("mode", "fixed")
+    if not isinstance(mode, str) or mode not in {"rolling", "fixed"}:
+        invalid.append("protocol.mode")
+        mode = "fixed"
     for field in (
         "frozen",
         "assignment",
@@ -716,7 +734,10 @@ def _validate_w62(payload: dict[str, Any], missing: list[str], invalid: list[str
         invalid.append("cycles")
         return {}, failed
     valid_cycles: list[tuple[datetime, WeightedSavingsObservation]] = []
+    rolling_cycles: list[RollingCycleObservation] = []
     seen_ids: set[str] = set()
+    seen_confirmations: set[tuple[str, int]] = set()
+    excluded = 0
     for index, row in enumerate(cycles_value):
         prefix = f"cycles[{index}]"
         if not isinstance(row, dict):
@@ -727,6 +748,18 @@ def _validate_w62(payload: dict[str, Any], missing: list[str], invalid: list[str
             invalid.append(f"{prefix}.cycle_id")
             continue
         seen_ids.add(str(cycle_id))
+        real = mode == "fixed"
+        if mode == "rolling":
+            confirmation = _verified_confirmation(row, repo_root, confirmation_records)
+            real = (
+                confirmation is not None and confirmation not in seen_confirmations
+                and row.get("rehearsal") is not True
+                and row.get("status") not in ("rehearsal", "draft", "unconfirmed", "skipped")
+            )
+            if real and confirmation is not None:
+                seen_confirmations.add(confirmation)
+        if not real and mode == "rolling":
+            excluded += 1
         observed_at = _aware_datetime(row.get("observed_at"))
         if observed_at is None:
             invalid.append(f"{prefix}.observed_at")
@@ -776,16 +809,25 @@ def _validate_w62(payload: dict[str, Any], missing: list[str], invalid: list[str
         valid_cycles.append(
             (observed_at, WeightedSavingsObservation(manual, saved))
         )
+        if mode == "rolling" and real:
+            rolling_cycles.append(RollingCycleObservation(
+                str(cycle_id), observed_at, (WeightedSavingsObservation(manual, saved),),
+                confirmation=confirmation,
+            ))
 
     ordered = sorted(valid_cycles)
-    if len({int(item[0].timestamp()) for item in ordered}) != len(ordered):
+    overlap_candidates = (
+        sorted(cycle.observed_at for cycle in rolling_cycles)
+        if mode == "rolling" else [item[0] for item in ordered]
+    )
+    if len({int(item.timestamp()) for item in overlap_candidates}) != len(overlap_candidates):
         failed.append("duplicate_cycle_times")
-    if any((later[0] - earlier[0]).days < 7 for earlier, later in zip(ordered, ordered[1:])):
+    if any((later - earlier).days < 7 for earlier, later in zip(overlap_candidates, overlap_candidates[1:])):
         failed.append("overlapping_weekly_cycles")
     elapsed = (ordered[-1][0] - ordered[0][0]).days if ordered else 0
-    if len(ordered) < 8:
+    if mode == "fixed" and len(ordered) < 8:
         failed.append("at_least_8_cycles")
-    if elapsed < 49:
+    if mode == "fixed" and elapsed < 49:
         failed.append("at_least_49_days")
     bootstrap_valid = (
         _positive_int(resamples)
@@ -803,7 +845,10 @@ def _validate_w62(payload: dict[str, Any], missing: list[str], invalid: list[str
         assert isinstance(seed, int) and not isinstance(seed, bool)
         shared_resamples = resamples
         shared_seed = seed
-    shared_savings = (
+    rolling = evaluate_rolling_cycles(
+        tuple(rolling_cycles), resamples=shared_resamples, seed=shared_seed,
+    ) if mode == "rolling" else None
+    shared_savings = rolling.savings if rolling is not None else (
         calculate_matched_cycle_savings(
             tuple((observation,) for _, observation in ordered),
             resamples=shared_resamples,
@@ -813,19 +858,105 @@ def _validate_w62(payload: dict[str, Any], missing: list[str], invalid: list[str
         else None
     )
     lower_bound: float | None = None
-    if len(ordered) >= 2 and bootstrap_valid and shared_savings is not None:
+    if (mode == "fixed" and len(ordered) >= 2 or rolling is not None and rolling.status == "observed") and bootstrap_valid and shared_savings is not None:
         lower_bound = shared_savings.lcb_95_saved_fraction
         assert lower_bound is not None
-        if lower_bound <= 0.80:
+        if mode == "fixed" and lower_bound <= 0.80:
             failed.append("lcb_must_exceed_0.80")
+    rolling_times = sorted(
+        cycle.observed_at for cycle in rolling_cycles
+        if rolling is not None and cycle.cycle_id in rolling.cycle_ids
+    )
     return {
-        "cycle_count": len(ordered),
-        "elapsed_days": elapsed,
+        "cycle_count": len(rolling.cycle_ids) if rolling is not None else len(ordered),
+        "elapsed_days": (
+            (rolling_times[-1] - rolling_times[0]).days if len(rolling_times) >= 2
+            else elapsed if mode == "fixed" else 0
+        ),
         "quality_adjusted_saved_fraction": (
             shared_savings.saved_fraction if shared_savings is not None else None
         ),
         "bootstrap_95_lower_bound": lower_bound,
+        **({
+            "window_status": rolling.status,
+            "total_real_cycles": rolling.total_real_cycles,
+            "excluded_cycle_count": excluded,
+            "threshold_proposal": rolling.threshold_proposal,
+        } if rolling is not None else {}),
     }, failed
+
+
+def _verified_confirmation(
+    row: dict[str, Any], repo_root: Path | None, records: dict[str, dict[str, Any]] | None,
+) -> tuple[str, int] | None:
+    ref = row.get("confirmation_ref") or row.get("confirmation_record_id")
+    if ref is not None and (not isinstance(ref, str) or not ref.strip()):
+        return None
+    edition = row.get("edition_id")
+    issue = row.get("issue_number")
+    explicit = False
+    if records is not None and isinstance(ref, str):
+        record = records.get(ref)
+        if isinstance(record, dict) and record.get("kind") == "confirmed":
+            edition = record.get("edition_id")
+            issue = record.get("issue_number")
+            if isinstance(edition, str) and edition.strip() and type(issue) is int and issue > 0:
+                explicit = True
+                archive_identity = record.get("archive_identity")
+                if isinstance(archive_identity, str) and archive_identity.strip():
+                    return archive_identity, issue
+                if repo_root is None:
+                    return _archive_edition(edition), issue
+    if repo_root is None or not isinstance(edition, str) or not edition.strip() or type(issue) is not int or issue <= 0:
+        return None
+    edition = _archive_edition(edition)
+    archive_roots = [repo_root / "archive"]
+    program = row.get("program_id")
+    if isinstance(program, str) and program.strip():
+        archive_roots.append(repo_root / "programs" / program / "archive")
+    archive_found = False
+    for archive_root in archive_roots:
+        index = _archive_index(archive_root, edition)
+        if index is None:
+            continue
+        archive_found = True
+        try:
+            data = json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
+            continue
+        for item in data["issues"]:
+            if isinstance(item, dict) and item.get("issue_number") == issue and item.get("kind") == "confirmed":
+                if ref is not None and ref != item.get("record_id"):
+                    ref_edition, separator, ref_issue = ref.rpartition(":")
+                    if not separator or ref_issue != str(issue) or _archive_edition(ref_edition).casefold() != edition.casefold():
+                        continue
+                return str(index), issue
+    if explicit and not archive_found:
+        return edition, issue
+    return None
+
+
+def _archive_edition(edition: str) -> str:
+    normalized = posixpath.normpath(edition.replace("\\", "/"))
+    return normalized.removesuffix(".yaml")
+
+
+def _archive_index(archive_root: Path, edition: str) -> Path | None:
+    root = archive_root.resolve()
+    path = (root / edition / "index.json").resolve()
+    if not path.is_relative_to(root):
+        return None
+    if path.is_file():
+        return path
+    if root.is_dir() and "/" not in edition and "\\" not in edition:
+        for candidate in sorted(root.iterdir()):
+            if candidate.name.casefold() == edition.casefold():
+                index = (candidate / "index.json").resolve()
+                if index.is_relative_to(root) and index.is_file():
+                    return index
+    return None
 
 
 def _validate_w63(payload: dict[str, Any], missing: list[str], invalid: list[str]) -> tuple[dict[str, Any], list[str]]:

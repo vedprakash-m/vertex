@@ -864,6 +864,7 @@ class ADOClient:
         response = self._request_with_progress(method, url, **kwargs)
         if response.status_code == 401:
             www_auth = response.headers.get("WWW-Authenticate", "")
+            response.close()
             raise CredentialExpired(
                 f"ADO returned 401 Unauthorized — PAT or AAD token may have expired. "
                 f"Run 'vertex admin auth setup' to refresh credentials. "
@@ -872,9 +873,9 @@ class ADOClient:
                 connector="ADO",
             )
         if response.status_code >= 400:
-            raise QueryError(
-                f"ADO request failed with status {response.status_code}: {response.text[:500]}"
-            )
+            message = f"ADO request failed with status {response.status_code}: {response.text[:500]}"
+            response.close()
+            raise QueryError(message)
         return response
 
     def _request_with_progress(self, method: str, url: str, **kwargs: Any):

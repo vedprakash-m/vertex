@@ -86,6 +86,7 @@ class TierDecision:
     execution_class: Optional[str] = None
     model_version: Optional[str] = None
     deployment_id: Optional[str] = None
+    intended_model_id: Optional[str] = None
 
 
 @dataclass(frozen=True, slots=True)

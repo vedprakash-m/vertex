@@ -330,6 +330,94 @@ def test_store_mark_verified_commits_checkpoints_atomically(tmp_path: Path) -> N
     assert checkpoints[(42, HydrationSubresource.COMMENTS)].state == "unknown"
 
 
+def test_store_tracks_independent_watermarks_and_legacy_fallback(tmp_path: Path) -> None:
+    store = _seeded_store(tmp_path)
+    store.mark_verified("ado", (("42", "work_item"),), _VERIFIED)
+    legacy = store.pullable_registrations("ado")[0]
+    assert legacy.last_verified_at == _VERIFIED
+    assert legacy.hydration_watermarks == ()
+    store.mark_verified("ado", (("42", "work_item"),), _AT, checkpoint_advances=(
+        CheckpointAdvance(42, HydrationSubresource.REVISIONS, "2"),
+    ))
+    current = store.pullable_registrations("ado")[0]
+    assert current.hydration_watermarks == (("revisions", _AT),)
+    assert current.last_verified_at == _AT
+    store.mark_verified("ado", (("42", "work_item"),), _AT, checkpoint_advances=(
+        CheckpointAdvance(42, HydrationSubresource.COMMENTS, "3"),
+    ))
+    current = store.pullable_registrations("ado")[0]
+    assert dict(current.hydration_watermarks) == {"revisions": _AT, "comments": _AT}
+
+
+def test_independent_watermarks_only_fetch_stale_subresource() -> None:
+    client = _FakeADOClient()
+    registration = replace(_registration("42", last_verified_at=_VERIFIED), hydration_watermarks=(
+        ("revisions", _VERIFIED), ("comments", _SINCE),
+    ))
+    result = ADOHydrationProvider(client).hydrate((registration,), _SINCE, "demo", ADOHydrationConfig(), mode=HydrationMode.FULL)
+    assert client.revision_calls == []
+    assert client.comment_calls == [42]
+    assert not result.errors
+
+
+def test_hydration_exposes_metadata_without_attachment_content() -> None:
+    from src.core.ado_client import ADOClient
+    from src.core.integration_types import ADOHydrationOutput
+
+    assert not hasattr(ADOClient, "download_attachment")
+    assert not hasattr(ADOHydrationConfig, "attachment_text")
+    assert not hasattr(ADOHydrationOutput, "attachment_texts")
+
+
+@pytest.mark.parametrize("pending_change", [False, True])
+def test_consecutive_gathers_preserve_legacy_fallback_for_untouched_type(tmp_path: Path, pending_change: bool) -> None:
+    store = _seeded_store(tmp_path)
+    registration = _registration("42", last_verified_at=_VERIFIED)
+    provider = _provider(_FakeADOClient(), {})
+    first = provider.hydrate((registration,), _SINCE, "demo", ADOHydrationConfig(), mode=HydrationMode.FULL)
+    store.mark_verified("ado", first.hydrated_ref_ids, _VERIFIED, checkpoint_advances=tuple(
+        advance for advance in first.resources.checkpoint_advances if advance.subresource == HydrationSubresource.REVISIONS
+    ))
+    current = store.pullable_registrations("ado")[0]
+    client = _FakeADOClient()
+    if pending_change:
+        original = client.query_work_items_batch
+
+        def changed(ids: list[int], fields: tuple[str, ...]) -> list[dict[str, object]]:
+            rows = original(ids, fields)
+            rows[0]["fields"]["System.ChangedDate"] = _AT.isoformat()
+            return rows
+
+        client.query_work_items_batch = changed
+    second = ADOHydrationProvider(client).hydrate((current,), _SINCE, "demo", ADOHydrationConfig(), mode=HydrationMode.FULL)
+    assert client.revision_calls == client.comment_calls == ([42] if pending_change else [])
+    assert not second.errors
+
+
+def test_old_discovery_cannot_erase_checkpoint_watermarks(tmp_path: Path) -> None:
+    store = _seeded_store(tmp_path)
+    store.mark_verified("ado", (("42", "work_item"),), _VERIFIED, checkpoint_advances=(
+        CheckpointAdvance(42, HydrationSubresource.REVISIONS, "2"),
+    ))
+    with store._connect() as conn:
+        conn.execute("UPDATE registrations SET metadata_json = '{}'")
+    assert dict(store.pullable_registrations("ado")[0].hydration_watermarks) == {"revisions": _VERIFIED}
+    store.mark_verified("ado", (("42", "work_item"),), _AT, checkpoint_advances=(
+        CheckpointAdvance(42, HydrationSubresource.COMMENTS, "3"),
+    ))
+    assert dict(store.pullable_registrations("ado")[0].hydration_watermarks) == {"revisions": _VERIFIED, "comments": _AT}
+
+
+def test_malformed_registration_watermark_warns_and_preserves_other_type(tmp_path: Path, caplog) -> None:
+    store = _seeded_store(tmp_path)
+    with store._connect() as conn:
+        conn.execute("UPDATE registrations SET metadata_json = ?", (json.dumps({"ado_hydration_watermarks": {
+            "revisions": "invalid", "comments": _VERIFIED.isoformat(),
+        }}),))
+    assert store.pullable_registrations("ado")[0].hydration_watermarks == (("comments", _VERIFIED),)
+    assert "revisions" in caplog.text
+
+
 def test_commit_advances_opens_implicit_transaction_when_needed(tmp_path: Path) -> None:
     store = _seeded_store(tmp_path)
     with store._connect() as conn:
@@ -521,10 +609,6 @@ def test_store_rejects_checkpoint_advance_outside_verified_refs(
 
 
 class _RelationsClient(_FakeADOClient):
-    def __init__(self) -> None:
-        super().__init__()
-        self.downloads: list[str] = []
-
     def get_work_item_relations(self, work_item_ids: list[int]) -> list[dict[str, Any]]:
         return [
             {
@@ -540,11 +624,6 @@ class _RelationsClient(_FakeADOClient):
             }
             for work_item_id in work_item_ids
         ]
-
-    def download_attachment(self, url: str) -> bytes:
-        self.downloads.append(url)
-        return b""
-
 
 def _provider(client: Any, checkpoints: dict[tuple[int, HydrationSubresource], Any] | None) -> ADOHydrationProvider:
     reader = None if checkpoints is None else (
@@ -828,7 +907,7 @@ def test_relations_and_attachment_metadata_checkpoints_without_download() -> Non
     result = provider.hydrate((_registration("42"),), _SINCE, "demo", ADOHydrationConfig(), mode=HydrationMode.FULL)
     subs = {a.subresource for a in result.resources.checkpoint_advances if a.work_item_id == 42}
     assert subs == set(HydrationSubresource)
-    assert client.downloads == []
+    assert not hasattr(client, "download_attachment")
 
 
 def test_failed_detail_does_not_propose_history_checkpoints() -> None:

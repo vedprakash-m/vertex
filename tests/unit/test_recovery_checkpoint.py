@@ -893,6 +893,96 @@ def test_recovery_guard_errors_and_path_conflicts(tmp_path: Path, monkeypatch: p
         create_recovery_checkpoint(tmp_path / "empty", source_root=source)
 
 
+def test_recovery_path_validation_lists_each_directory_once_per_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core import backup
+
+    folder = tmp_path / "many"
+    folder.mkdir()
+    paths = frozenset(f"many/{index:04}.txt" for index in range(3000))
+    for relative in paths:
+        (tmp_path / relative).touch()
+    original = Path.iterdir
+    original_lstat = Path.lstat
+    listings: dict[Path, int] = {}
+    metadata: dict[Path, int] = {}
+
+    def iterdir(path: Path) -> Iterator[Path]:
+        listings[path] = listings.get(path, 0) + 1
+        return original(path)
+
+    def lstat(path: Path) -> os.stat_result:
+        metadata[path] = metadata.get(path, 0) + 1
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(Path, "lstat", lstat)
+    backup._validate_recovery_paths(tmp_path, paths, physical=True)
+    assert listings == {tmp_path: 1, folder: 1}
+    assert metadata[tmp_path] == metadata[folder] == 1
+    listings.clear()
+    metadata.clear()
+    backup._validate_recovery_paths(tmp_path, paths, physical=True)
+    assert listings == {tmp_path: 1, folder: 1}
+    assert metadata[tmp_path] == metadata[folder] == 1
+    (folder / "0000.txt").rename(folder / "0000.TXT")
+    with pytest.raises(StateError, match="case alias"):
+        backup._validate_recovery_paths(tmp_path, paths, physical=True)
+    metadata.clear()
+    backup._validate_recovery_paths(tmp_path, frozenset({"many/missing/first", "many/missing/second"}), physical=True)
+    assert metadata[folder / "missing"] == 1
+
+
+def test_archive_materialized_parent_is_validated_once_per_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    parent = tmp_path / "parent.zip"
+    create_recovery_checkpoint(parent, source_root=source, archive=True)
+    original = backup._read_recovery_checkpoint
+    calls: dict[str, int] = {}
+
+    def read(path: Path) -> backup._RecoveryCheckpoint:
+        calls[path.name] = calls.get(path.name, 0) + 1
+        return original(path)
+
+    monkeypatch.setattr(backup, "_read_recovery_checkpoint", read)
+    _change(source, "2")
+    incremental = tmp_path / "incremental.zip"
+    create_recovery_checkpoint(incremental, source_root=source, parent_checkpoints=(parent,), archive=True)
+    assert calls["0"] == 1
+    assert calls["checkpoint"] == 1
+    calls.clear()
+    restore_recovery_checkpoint(tmp_path / "restored", checkpoints=(parent, incremental))
+    assert calls == {"0": 1, "1": 1}
+
+
+def test_external_folder_parent_remains_revalidated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.core import backup
+
+    source = tmp_path / "source"
+    _seed_source(source)
+    parent = tmp_path / "parent"
+    create_recovery_checkpoint(parent, source_root=source)
+    original = backup._read_recovery_checkpoint
+    calls = 0
+
+    def read(path: Path) -> backup._RecoveryCheckpoint:
+        nonlocal calls
+        if path == parent:
+            calls += 1
+        return original(path)
+
+    monkeypatch.setattr(backup, "_read_recovery_checkpoint", read)
+    _change(source, "2")
+    create_recovery_checkpoint(tmp_path / "incremental", source_root=source, parent_checkpoints=(parent,))
+    assert calls == 3
+
+
 def test_recovery_database_observer_errors_and_source_inventory_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

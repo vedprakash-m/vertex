@@ -69,6 +69,7 @@ from src.core.dependency_blast_radius import (
 from src.core.dependency_graph import load_dependencies, save_dependencies
 from src.core.edition_resolver import PROGRAMS_ROOT, load_program
 from src.core.exceptions import ConfigError, StateError
+from src.core.execution_taxonomy import ExecutionClass, ModelRegistryEntry, resolve_model_execution
 from src.core.governance_decision_brief import (
     GovernanceDecisionBriefError,
     GovernanceDecisionRequest,
@@ -80,6 +81,7 @@ from src.core.meeting_action import approve_meeting_action, reject_meeting_actio
 from src.core.meeting_action_routing import MeetingActionRoutingError, route_meeting_action_to_ado_proposal
 from src.core.models import RiskLevel, WorkItem
 from src.core.models_v2 import RiskImpact
+from src.core.model_registry import observe_model_recertification, read_model_pin
 from src.core.operator_identity import capture_operator_identity
 from src.core.overrides_store import REPORTS_ROOT, load_overrides, save_overrides
 from src.core.program_fact_store import ProgramFactStore, _resolve_fact_db_root
@@ -177,6 +179,8 @@ def generate_proposal_command(
     risk_if_broken: str | None = typer.Option(None, "--risk-if-broken", help="[dependency_blast_radius] Risk if this dependency breaks."),
     current_status: str | None = typer.Option(None, "--current-status", help="[dependency_blast_radius] Current dependency status."),
     deployment: str | None = typer.Option(None, "--deployment", help="Override Azure OpenAI deployment name; defaults to VERTEX_AI_DEPLOYMENT/VERTEX_EXEC_DEPLOYMENT/AZURE_OPENAI_DEPLOYMENT."),
+    model_registry: bool = typer.Option(False, "--model-registry", help="[dependency_blast_radius] Opt into pinned model policy and telemetry; requires one deployment."),
+    model_recertification: bool = typer.Option(False, "--model-recertification", help="[dependency_blast_radius] Opt into registry policy and require current owner recertification."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Run the AI generation but do not stage the result for review."),
 ) -> None:
     transcript_text = None
@@ -215,6 +219,8 @@ def generate_proposal_command(
             risk_if_broken=risk_if_broken,
             current_status=current_status,
             deployment_override=deployment,
+            model_registry=model_registry,
+            model_recertification=model_recertification,
             dry_run=dry_run,
             programs_root=PROGRAMS_ROOT,
         )
@@ -286,6 +292,8 @@ def generate_ai_review_proposal(
     risk_if_broken: str | None = None,
     current_status: str | None = None,
     deployment_override: str | None = None,
+    model_registry: bool = False,
+    model_recertification: bool = False,
     dry_run: bool = False,
     programs_root: Path = PROGRAMS_ROOT,
     client_factory: Callable[..., LLMProvider] | None = None,
@@ -328,6 +336,8 @@ def generate_ai_review_proposal(
         raise GenerateProposalError(
             "No AI deployment is configured. Pass --deployment or set VERTEX_AI_DEPLOYMENT/VERTEX_EXEC_DEPLOYMENT/AZURE_OPENAI_DEPLOYMENT."
         )
+    if (model_registry or model_recertification) and proposal_type != "dependency_blast_radius":
+        raise GenerateProposalError("Model registry is supported only for dependency_blast_radius.")
     runner_context = None
     trace_context = None
     policy_versions = {
@@ -337,6 +347,34 @@ def generate_ai_review_proposal(
         "dependency_blast_radius": DEPENDENCY_POLICY_VERSION,
     }
     if proposal_type in policy_versions and not dry_run:
+        model_execution = None
+        model_pin = None
+        if model_registry or model_recertification:
+            try:
+                model_pin, model_execution = resolve_model_execution(
+                    feature_name, deployments, programs_root=programs_root,
+                    provider="azure_openai", purpose="dependency_blast_radius",
+                    execution_class=ExecutionClass.AI_GENERATED,
+                )
+            except (OSError, StateError):
+                typer.echo("Model registry: pin missing, invalid or different from configured deployment; continuing in observe-only mode.", err=True)
+                try:
+                    model_pin = read_model_pin(feature_name, programs_root=programs_root)
+                except (OSError, StateError):
+                    model_pin = None
+                if model_pin is not None and model_pin.model_id:
+                    model_execution = ModelRegistryEntry(
+                        model_id=model_pin.model_id, provider="azure_openai", purpose="dependency_blast_radius",
+                        execution_class=ExecutionClass.AI_GENERATED, enabled=True,
+                    )
+            if model_recertification and model_pin is not None:
+                try:
+                    lifecycle = observe_model_recertification(model_pin, now=datetime.now(timezone.utc))
+                except StateError:
+                    typer.echo("Model recertification eligibility is unknown; continuing in observe-only mode.", err=True)
+                else:
+                    if not lifecycle.synthetic_harness_eligible:
+                        typer.echo("Model recertification or deprecation review is required; continuing in observe-only mode.", err=True)
         runner_context = (
             _dependency_runner_context(program_id, programs_root=programs_root)
             if proposal_type == "dependency_blast_radius"
@@ -347,6 +385,11 @@ def generate_ai_review_proposal(
                 policy_version=policy_versions[proposal_type],
             )
         )
+        if model_execution is not None:
+            runner_context = replace(
+                runner_context, execution_class=model_execution.execution_class,
+                model_id=model_execution.model_id, deployment_id=deployments[0],
+            )
         trace_context = AITraceContext(
             edition=program_id,
             run_id=runner_context.run_id,

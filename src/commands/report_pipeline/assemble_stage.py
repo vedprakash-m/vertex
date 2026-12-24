@@ -253,6 +253,9 @@ from src.core.observability import RunLoggerAdapter, configure_file_logging, get
 from src.core.models import AttributionTier, Comment, Confidence, ConfirmedDimension, DeltaKind, DeltaSet, DimensionRisk, EditionType, ItemDelta
 from src.core.models import EvidencePacket, FreshnessReport, ProgramContext, ReportData, ReviewSection, ReviewState
 from src.core.models import ReviewStatus, Revision, RiskLevel, RunManifest, ScorecardDelta, ScorecardEvidencePacket, Snapshot, SnapshotItem, WorkItem
+from src.core.effective_completeness import EffectiveCompleteness
+from src.core.gather_run_manifest import GatherRunManifest
+from src.core.rev.health import build_program_effective_completeness
 from src.core.narrative_store import REMOVED_SECTION_MARKER, get_narratives_dir, inject_narrative_placeholders, load_narratives, merge_narratives
 from src.core.overrides_store import DecisionStripAck, DimensionOverride, OverridesDocument, ScorecardOverrides, Top3NowEntry
 from src.core.overrides_store import _resolve_artifact_edition, apply_pending_overrides, get_overrides_path, load_overrides, merge_overrides
@@ -379,6 +382,7 @@ class DraftState:
     gather_run_hash: str | None = None
     # C.167: binds the draft to the program context it was generated from.
     program_context_sha256: str | None = None
+    source_completeness: EffectiveCompleteness | None = None
 
 
 def _program_context_sha256(bundle: Any) -> str | None:
@@ -554,6 +558,7 @@ def _build_v2_vitality_snapshot(
     items: tuple[WorkItem, ...],
     as_of: datetime,
     programs_root: Path,
+    population_known: bool = True,
 ) -> tuple[Any, Any]:
     settings = vitality_settings_from_program(resolved_v2.raw_program)
     knowledge = load_program_knowledge(resolved_v2.paths.program_id, programs_root=programs_root)
@@ -591,11 +596,12 @@ def _build_v2_vitality_snapshot(
         scores,
         scope_type="workstream",
         leakage_signal_threshold=settings.sparse_workiq_threshold,
-    )
+    ) if population_known else ()
     return build_vitality_snapshot(
         scores,
         workstream_aggregates,
         leakage_signal_threshold=settings.sparse_workiq_threshold,
+        population_known=population_known,
     ), settings
 
 
@@ -1341,6 +1347,7 @@ def _generate_report_draft_from_context(ctx: StageContext) -> DraftArtifacts:
             program_fact_snapshot=draft_fact_snapshot,
             top_3_now=top_3_now,
             exec_summary_text=render_exec_summary_text,
+            source_completeness=report.source_completeness,
             program_context_sha256=_program_context_sha256(bundle),
         ),
     )
@@ -1448,6 +1455,7 @@ def _generate_lookback_draft(
     gather_run_id: str | None = None,
     gather_run_hash: str | None = None,
     programs_root: Path | None = None,
+    gather_run_manifest: GatherRunManifest | None = None,
     kusto_query_executor: KustoQueryExecutor | None = None,
     risk_entries: tuple[RiskEntry, ...] | list[RiskEntry] | None = None,
     use_structured_runner: bool = False,
@@ -1456,6 +1464,7 @@ def _generate_lookback_draft(
         _resolve_artifact_edition(edition_name, reports_root, programs_root)
     artifact_programs_root = programs_root
     programs_root = programs_root if programs_root is not None else reports_root.parent / "programs"
+    resolved_edition = resolve_edition(edition_name, programs_root=programs_root)
     if lookback_range is not None and lookback_range < 2:
         raise ValueError("lookback_range must be at least 2 when edition type is lookback.")
 
@@ -1599,6 +1608,13 @@ def _generate_lookback_draft(
         hygiene_warnings=(),
         review_status=review_status,
         manifest_id=uuid.uuid4().hex,
+        source_completeness=(
+            build_program_effective_completeness(
+                resolved_edition.program.id, programs_root=programs_root,
+                manifest=gather_run_manifest, use_latest=False,
+            )
+            if resolved_edition is not None else None
+        ),
     )
     quality_matrix = build_quality_matrix(
         bundle=bundle,
@@ -1627,10 +1643,6 @@ def _generate_lookback_draft(
     subtitle = f"Issue {resolved_issue_number:03d} retrospective"
     preheader = (
         f"Retrospective across {len(snapshots)} confirmed issues ending with Issue {latest_snapshot.issue_number:03d}"
-    )
-    resolved_edition = resolve_edition(
-        edition_name,
-        programs_root=programs_root,
     )
     assumption_lifecycle, assumption_warnings = _build_lookback_assumption_lifecycle(
         program_id=resolved_edition.program.id if resolved_edition is not None else "",
@@ -1807,6 +1819,7 @@ def _generate_lookback_draft(
         hygiene_warnings=hygiene_warnings,
         review_status=report.review_status,
         manifest_id=report.manifest_id,
+        source_completeness=report.source_completeness,
     )
 
     provisional_manifest = build_run_manifest(
@@ -2080,6 +2093,7 @@ def _generate_lookback_draft(
             exec_summary_text=exec_summary_text,
             gather_run_id=gather_run_id,
             gather_run_hash=gather_run_hash,
+            source_completeness=report.source_completeness,
             program_context_sha256=_program_context_sha256(bundle),
         ),
     )

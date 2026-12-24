@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -24,6 +25,7 @@ from src.core.knowledge.vault import (
 from src.core.knowledge_candidate_store import (
     RESOLUTION_VERIFIED_KIND,
     TERMINAL_DECISION_KINDS,
+    SENSITIVITY_CLASSES,
     KnowledgeCandidate,
     KnowledgeCandidateLifecycleSummary,
     KnowledgeCandidateReviewState,
@@ -76,9 +78,14 @@ class KnowledgeClaimRevision:
     source_ref: SourceRef
     supersedes: str | None
     natural_key: str
+    sensitivity: str = "unknown"
+
+    def __post_init__(self) -> None:
+        if self.sensitivity not in SENSITIVITY_CLASSES:
+            raise ValueError("Knowledge claim sensitivity must be unknown, public, internal or restricted.")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        record = {
             "claim_id": self.claim_id,
             "scope": self.scope,
             "subject": self.subject,
@@ -92,6 +99,9 @@ class KnowledgeClaimRevision:
             "supersedes": self.supersedes,
             "natural_key": self.natural_key,
         }
+        if self.sensitivity != "unknown":
+            record["sensitivity"] = self.sensitivity
+        return record
 
     def source_ref_to_dict(self) -> dict[str, Any]:
         from src.core.ledger.source_refs import source_ref_to_dict
@@ -114,6 +124,8 @@ class ResolvedKnowledgeClaim:
     source_document_key: str
     overridden_claim_ids: tuple[str, ...] = ()
     knowledge_class: str = ""
+    sensitivity: str = "unknown"
+    expired: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +133,8 @@ class KnowledgeContextEntry:
     entity_id: str
     projection_coverage: str
     claims: tuple[ResolvedKnowledgeClaim, ...]
+    expired: tuple[ResolvedKnowledgeClaim, ...] = ()
+    competing: tuple[ResolvedKnowledgeClaim, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,9 +174,12 @@ class KnowledgeContext:
                             "source_document_key": claim.source_document_key,
                             "overridden_claim_ids": list(claim.overridden_claim_ids),
                             "knowledge_class": claim.knowledge_class,
+                            **({"sensitivity": claim.sensitivity} if claim.sensitivity != "unknown" else {}),
                         }
                         for claim in entry.claims
                     ],
+                    **({"expired": [_resolved_claim_record(claim) for claim in entry.expired]} if entry.expired else {}),
+                    **({"competing": [_resolved_claim_record(claim) for claim in entry.competing]} if entry.competing else {}),
                 }
                 for entry in self.entries
             ],
@@ -394,6 +411,7 @@ def append_claim_revision(
     source_ref: SourceRef,
     knowledge_root: Path,
     recorded_at: datetime | None = None,
+    sensitivity: str = "unknown",
 ) -> KnowledgeClaimRevision:
     with cooperative_capture_fence(knowledge_root):
         validate_predicate_value(predicate, value)
@@ -416,6 +434,7 @@ def append_claim_revision(
             source_ref=source_ref,
             supersedes=supersedes.claim_id if supersedes is not None else None,
             natural_key=natural_key,
+            sensitivity=sensitivity,
         )
         target_path = _resolve_claim_write_path(get_claims_dir_for_scope(scope, knowledge_root=knowledge_root), normalized_recorded_at, max_bytes=CLAIMS_MAX_BYTES)
         append_jsonl_line(target_path, canonical_json(revision.to_dict()) + "\n")
@@ -910,16 +929,30 @@ def resolve_knowledge_context(
             continue
         if revision.valid_from > active_as_of:
             continue
-        if revision.valid_until is not None and active_as_of >= revision.valid_until:
-            continue
         candidates_by_subject_predicate.setdefault((revision.subject, revision.predicate), []).append(revision)
+
+    def resolved(revision: KnowledgeClaimRevision, *, overridden: tuple[str, ...] = ()) -> ResolvedKnowledgeClaim:
+        return ResolvedKnowledgeClaim(
+            claim_id=revision.claim_id, scope=revision.scope, subject=revision.subject, predicate=revision.predicate,
+            value=revision.value, tombstoned=revision.value is None, confidence=revision.confidence.value,
+            valid_from=revision.valid_from, valid_until=revision.valid_until, recorded_at=revision.recorded_at,
+            source_document_key=source_document_key(revision.source_ref), overridden_claim_ids=overridden,
+            knowledge_class=knowledge_class_for_predicate(revision.predicate).value, sensitivity=revision.sensitivity,
+            expired=revision.valid_until is not None and active_as_of >= revision.valid_until,
+        )
 
     entries: list[KnowledgeContextEntry] = []
     for entity_id in entity_ids:
         resolved_claims: list[ResolvedKnowledgeClaim] = []
+        expired: list[ResolvedKnowledgeClaim] = []
+        competing: list[ResolvedKnowledgeClaim] = []
         predicates = sorted(predicate for subject, predicate in candidates_by_subject_predicate if subject == entity_id)
         for predicate in predicates:
-            candidates = candidates_by_subject_predicate[(entity_id, predicate)]
+            all_candidates = candidates_by_subject_predicate[(entity_id, predicate)]
+            expired.extend(resolved(item) for item in all_candidates if item.valid_until is not None and active_as_of >= item.valid_until)
+            candidates = [item for item in all_candidates if item.valid_until is None or active_as_of < item.valid_until]
+            if not candidates:
+                continue
             winner = max(candidates, key=lambda candidate: _claim_sort_key(candidate, scope_rank))
             overridden_claim_ids = tuple(
                 candidate.claim_id
@@ -928,37 +961,35 @@ def resolve_knowledge_context(
                 and candidate.confidence == winner.confidence
                 and scope_rank[candidate.scope] > scope_rank[winner.scope]
             )
-            resolved_claims.append(
-                ResolvedKnowledgeClaim(
-                    claim_id=winner.claim_id,
-                    scope=winner.scope,
-                    subject=winner.subject,
-                    predicate=winner.predicate,
-                    value=winner.value,
-                    tombstoned=winner.value is None,
-                    confidence=winner.confidence.value,
-                    valid_from=winner.valid_from,
-                    valid_until=winner.valid_until,
-                    recorded_at=winner.recorded_at,
-                    source_document_key=source_document_key(winner.source_ref),
-                    overridden_claim_ids=overridden_claim_ids,
-                    knowledge_class=knowledge_class_for_predicate(winner.predicate).value,
-                )
-            )
+            resolved_claims.append(resolved(winner, overridden=overridden_claim_ids))
+            competing.extend(resolved(item) for item in candidates if item.value != winner.value)
         entries.append(
             KnowledgeContextEntry(
                 entity_id=entity_id,
                 projection_coverage=coverage.get(entity_id, "absent"),
                 claims=tuple(resolved_claims),
+                expired=tuple(sorted(expired, key=lambda claim: (claim.predicate, claim.scope, claim.claim_id))),
+                competing=tuple(sorted(competing, key=lambda claim: (claim.predicate, claim.scope, claim.claim_id))),
             )
         )
-
     return KnowledgeContext(
         scope_chain=tuple(scope_chain),
         as_of=as_of,
         knowledge_as_of=knowledge_as_of,
         entries=tuple(entries),
     )
+
+
+def _resolved_claim_record(claim: ResolvedKnowledgeClaim) -> dict[str, Any]:
+    return {
+        "claim_id": claim.claim_id, "scope": claim.scope, "subject": claim.subject, "predicate": claim.predicate,
+        "value": claim.value, "tombstoned": claim.tombstoned, "confidence": claim.confidence,
+        "valid_from": claim.valid_from.isoformat(), "valid_until": claim.valid_until.isoformat() if claim.valid_until else None,
+        "recorded_at": claim.recorded_at.isoformat(), "source_document_key": claim.source_document_key,
+        "overridden_claim_ids": list(claim.overridden_claim_ids), "knowledge_class": claim.knowledge_class,
+        "sensitivity": claim.sensitivity,
+        **({"expired": True} if claim.expired else {}),
+    }
 
 
 def _claims_dir_for_scope(scope: str, *, knowledge_root: Path) -> Path | None:
@@ -992,6 +1023,14 @@ def _read_claim_file(path: Path) -> tuple[KnowledgeClaimRevision, ...]:
 
 
 def _claim_revision_from_dict(payload: dict[str, Any]) -> KnowledgeClaimRevision:
+    sensitivity = payload.get("sensitivity")
+    if sensitivity is None:
+        sensitivity = "unknown"
+        if "sensitivity" in payload:
+            logging.getLogger(__name__).warning("Knowledge claim %s has null sensitivity; treating as unknown.", payload.get("claim_id"))
+    elif not isinstance(sensitivity, str) or sensitivity not in SENSITIVITY_CLASSES:
+        logging.getLogger(__name__).warning("Knowledge claim %s has malformed sensitivity; treating as unknown.", payload.get("claim_id"))
+        sensitivity = "unknown"
     return KnowledgeClaimRevision(
         claim_id=_required_str(payload, "claim_id"),
         scope=_required_str(payload, "scope"),
@@ -1005,6 +1044,7 @@ def _claim_revision_from_dict(payload: dict[str, Any]) -> KnowledgeClaimRevision
         source_ref=source_ref_from_dict(_required_mapping(payload, "source_ref")),
         supersedes=_optional_str(payload.get("supersedes")),
         natural_key=_required_str(payload, "natural_key"),
+        sensitivity=sensitivity,
     )
 
 

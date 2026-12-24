@@ -26,6 +26,111 @@ BODY = json.dumps({
 })
 
 
+def test_transcript_identity_uses_explicit_transcript_before_series() -> None:
+    from src.commands.gather_workiq_helpers import workiq_message_identity
+
+    assert workiq_message_identity({
+        "meetingId": "series-1", "transcriptId": "transcript-1", "eventId": "occurrence-1",
+    }) == ("occurrence-1", "native_message")
+    assert workiq_message_identity({
+        "meetingId": "series-1", "eventId": "occurrence-1",
+    }) == ("occurrence-1", "native_message")
+    assert workiq_message_identity({"meetingId": "series-1"}) == (None, None)
+
+
+def test_signal_uuid_matches_base_for_all_identity_field_mixes() -> None:
+    from itertools import combinations
+    from uuid import NAMESPACE_URL, uuid5
+    from src.commands import gather
+    from src.core.models_v2 import Workstream
+
+    fields = ("id", "messageId", "emailId", "eventId", "transcriptId", "occurrenceId", "seriesMasterId")
+    for count in range(len(fields) + 1):
+        for selected in combinations(fields, count):
+            record = {"meetingId": "meeting-1", "subject": "Synthetic", "startDateTime": "2026-06-20T10:00:00Z"}
+            record.update({field: f"native-{field}" for field in selected})
+            record["occurrenceId"] = record.get("occurrenceId", "native-occurrence")
+            if "seriesMasterId" in selected:
+                record["seriesMasterId"] = "native-series"
+            expected = next((record[field] for field in fields[:5] if field in selected), None)
+            if expected is None:
+                continue
+            signals = gather._signals_from_workiq_payload(
+                payload={"meetings": [record]}, query_name="meeting_series:synthetic", question="synthetic",
+                program_id="acme", as_of=datetime(2026, 6, 21, tzinfo=timezone.utc), items_by_id={},
+                workstreams=(Workstream(id="acme", name="Acme"), Workstream(id="other", name="Other")),
+                default_workstream_id="acme",
+                tracked_workstream_ids_by_m365_id={"native-series": "other"},
+            )
+            assert len(signals) == 1
+            signal = signals[0]
+            key = f"acme|workiq/transcript|acme|{expected}|2026-06-20T10:00:00+00:00"
+            assert signal.id == str(uuid5(NAMESPACE_URL, key)), selected
+            assert signal.workstream_id == "acme", selected
+
+
+def test_configured_series_admits_refused_meeting_without_rerouting_admitted_meeting() -> None:
+    from src.commands import gather
+    from src.core.models_v2 import Workstream
+    base = {"id": "native-event", "meetingId": "meeting-1", "seriesMasterId": "series-1",
+            "subject": "Synthetic", "startDateTime": "2026-06-20T10:00:00Z"}
+    def signals(record, allowed):
+        return gather._signals_from_workiq_payload(
+            payload={"meetings": [record]}, query_name="meeting_series:synthetic", question="synthetic",
+            program_id="acme", as_of=datetime(2026, 6, 21, tzinfo=timezone.utc), items_by_id={},
+            workstreams=(Workstream(id="acme", name="Acme"), Workstream(id="other", name="Other")),
+            tracked_workstream_ids_by_m365_id={"meeting-1": "acme", "series-1": "other"},
+            allowed_thread_ids=allowed,
+        )
+    admitted, = signals(base, ("meeting-1",))
+    assert admitted.workstream_id == "acme"
+    assert signals(base, ("different",)) == ()
+    series_admitted, = signals(base, ("series-1",))
+    assert series_admitted.workstream_id == "acme"
+
+
+def test_regather_keeps_reviewed_event_signal_and_separate_calendar_ids(tmp_path) -> None:
+    from src.commands import gather
+    from src.core.journal import append_review_decision, append_signal, load_latest_review_decisions
+    from src.core.models_v2 import SignalReviewDecision, Workstream
+
+    base = {"eventId": "occurrence-1", "meetingId": "meeting-1", "subject": "Synthetic",
+            "startDateTime": "2026-06-20T10:00:00Z"}
+    def signals(record):
+        return gather._signals_from_workiq_payload(payload={"meetings": [record]},
+            query_name="meeting_series:synthetic", question="synthetic", program_id="acme",
+            as_of=datetime(2026, 6, 21, tzinfo=timezone.utc), items_by_id={},
+            workstreams=(Workstream(id="acme", name="Acme"),),
+            default_workstream_id="acme",
+            tracked_workstream_ids_by_m365_id={"series-1": "acme"})
+    first, = signals(base)
+    append_signal(first, programs_root=tmp_path)
+    append_review_decision("acme", SignalReviewDecision(
+        signal_id=first.id, decision="approved", reviewed_at=datetime(2026, 6, 21, tzinfo=timezone.utc),
+        reviewed_by="operator"), programs_root=tmp_path)
+    second, = signals({**base, "transcriptId": "transcript-1", "occurrenceId": "occurrence-1",
+                        "seriesMasterId": "series-1"})
+    assert second.id == first.id
+    assert load_latest_review_decisions("acme", programs_root=tmp_path)[first.id].decision == "approved"
+    assert second.metadata["transcript_id"] == "transcript-1"
+    assert second.metadata["occurrence_id"] == "occurrence-1"
+    assert second.metadata["series_master_id"] == "series-1"
+    assert second.workstream_id == "acme"
+
+
+def test_transcript_reader_retains_explicit_transcript_identity() -> None:
+    from src.m365.transcript_reader import TranscriptReader
+
+    class Bridge:
+        def ask_workiq(self, question):
+            return {"meetingId": "series-1", "transcriptId": "transcript-1", "content": "Synthetic"}
+
+    result = TranscriptReader(Bridge()).get_transcript(meeting_id="series-1")
+    assert result is not None
+    assert result.transcript_id == "transcript-1"
+    assert result.meeting_id == "series-1"
+
+
 def _record(**identity: Any) -> dict[str, Any]:
     return {
         "subject": "Synthetic private subject", "from": "fixture@example.net",
@@ -348,7 +453,7 @@ def test_retrieval_budgets_remain_bounded(budget: str, monkeypatch: pytest.Monke
     if budget == "calls":
         kwargs["max_calls"] = 1
     elif budget == "clock":
-        clock = iter((0, 0, 31))
+        clock = iter((0, 0, 0, 31))
         monkeypatch.setattr("src.m365.workiq_retriever.monotonic", lambda: next(clock))
     else:
         kwargs["top_k"] = 1

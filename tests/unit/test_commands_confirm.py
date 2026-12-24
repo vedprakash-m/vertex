@@ -764,6 +764,8 @@ def test_confirm_issue_archives_outputs_and_resets_active_state(
     )
 
     assert result.exit_code == 0, result.failures
+    assert result.snapshot.source_completeness == draft_artifacts.report.source_completeness
+    assert "ADO could not be read for this issue, so its items may be missing." in result.warnings
     assert result.manifest.metadata["milestone_assessments"] == draft_artifacts.manifest.metadata["milestone_assessments"]
     assert (
         result.manifest.metadata["milestone_trajectory_snapshot"]

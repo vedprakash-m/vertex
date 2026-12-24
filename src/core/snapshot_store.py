@@ -15,6 +15,7 @@ import portalocker
 from src.core.baseline_lock import assert_issue_unlocked
 from src.core.edition_resolver import resolve_artifact_edition
 from src.core.exceptions import StateError
+from src.core.effective_completeness import parse_effective_completeness
 from src.core.models import ConfirmedDimension, EditionType, RiskLevel, Snapshot, SnapshotItem
 
 
@@ -166,6 +167,7 @@ def read_snapshot(path: Path) -> Snapshot:
             for dimension in payload.get("scorecards", [])
         ),
         schema_version=str(payload.get("schema_version", "1.0")),
+        source_completeness=parse_effective_completeness(payload.get("source_completeness")),
     )
 
 

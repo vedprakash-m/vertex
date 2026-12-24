@@ -106,6 +106,52 @@ def test_load_latest_program_verdict_selects_newest_manifest_and_retains_reasons
     assert verdict.manifest_path == newest
 
 
+def test_latest_verdict_dependency_mismatch_is_advisory(tmp_path: Path, monkeypatch, caplog) -> None:
+    from src.core import program_verdict
+
+    path = _write_verdict_manifest(tmp_path, issue=11, started_at=NOW)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["metadata"]["program_verdict_observation"]["dependency_identity"] = "old"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(program_verdict, "current_dependency_identity", lambda *args: "new")
+    verdict = program_verdict.load_latest_program_verdict("synthetic", programs_root=tmp_path)
+    assert verdict is not None and verdict.snapshot_id == "capture-11"
+    assert "may be out of date" in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["opening", "decoding", "hashing"])
+def test_current_dependency_lookup_failures_are_advisory(
+    tmp_path: Path, monkeypatch, caplog, failure: str,
+) -> None:
+    import sqlite3
+    from src.core import program_verdict
+    from src.core.ledger import program_views
+    from src.core.program_fact_store import ProgramFactStore
+
+    def fail(*args, **kwargs):
+        if failure == "opening":
+            raise sqlite3.DatabaseError("private store details")
+        raise ValueError("private decoding details")
+
+    path = _write_verdict_manifest(tmp_path, issue=11, started_at=NOW)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["metadata"]["program_verdict_observation"]["dependency_identity"] = "retained"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setenv("VERTEX_DB_PATH", str(tmp_path / "facts"))
+    store = ProgramFactStore("synthetic", db_root=tmp_path / "facts")
+    store.initialize()
+    if failure == "opening":
+        monkeypatch.setattr(ProgramFactStore, "__init__", fail)
+    elif failure == "decoding":
+        monkeypatch.setattr(ProgramFactStore, "snapshot", fail)
+    else:
+        monkeypatch.setattr(program_views, "dependency_snapshot_identity", fail)
+    verdict = program_verdict.load_latest_program_verdict("synthetic", programs_root=tmp_path)
+    assert verdict is not None and verdict.snapshot_id == "capture-11"
+    assert "may be out of date" in caplog.text
+    assert "private" not in caplog.text
+
+
 def test_load_latest_program_verdict_refuses_corrupt_retained_manifest(
     tmp_path: Path,
 ) -> None:

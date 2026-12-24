@@ -759,12 +759,26 @@ class SharePointHydrator:
 
 
 class LiveSharePointHydrator:
-    """Operator-gated live SharePointHydrator stub (RV-S1-SHAREPOINT).
+    """Operator-gated live SharePointHydrator (RV-S1-SHAREPOINT).
 
-    Returns ``Unsupported`` until Files.Read.All consent is granted.
+    The caller must supply explicit access approval and an injected client.
+    No command enables the live path.
     """
 
     entity_type = EntityType.DRIVE_ITEM
+
+    def __init__(
+        self, *, client: RevSharePointClient | None = None,
+        context: SharePointContext | None = None,
+        admission_scanner: EvidenceAdmissionScanner | None = None,
+        live_access_authorized: bool = False,
+        fixture_access_authorized: bool = False,
+    ) -> None:
+        self._reader = (
+            SharePointHydrator(client, context, admission_scanner=admission_scanner)
+            if (live_access_authorized is True or (fixture_access_authorized is True and isinstance(client, FakeRevSharePointClient)))
+            and client is not None and context is not None else None
+        )
 
     def hydrate(
         self,
@@ -772,6 +786,8 @@ class LiveSharePointHydrator:
         *,
         correlation_id: str,
     ) -> PortResult[HydratedContent]:
+        if self._reader is not None:
+            return self._reader.hydrate(candidate, correlation_id=correlation_id)
         log.warning(_RV_S1_SHAREPOINT_GATE)
         return Unsupported(
             entity_type=EntityType.DRIVE_ITEM.value,

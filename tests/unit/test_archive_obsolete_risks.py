@@ -11,6 +11,7 @@ import yaml
 from src.core.models_v2 import RiskKind
 from scripts.archive_obsolete_risks import (
     execute_archive,
+    main,
     plan_archive,
     rollback_archive,
     select_archive_candidates,
@@ -91,6 +92,18 @@ def test_plan_archive_is_read_only(tmp_path: Path) -> None:
     assert len(reg["risks"]) == 1
 
 
+def test_archive_preview_counts_retained_duplicate_proposals_on_own_line(tmp_path: Path, capsys) -> None:
+    active = _risk("active", title="Duplicate")
+    duplicate = _risk("old", status="closed", title="Duplicate")
+    active["dedupe_key"] = duplicate["dedupe_key"] = "same"
+    _write_register(tmp_path / "samplealpha", [active, duplicate])
+    assert main(["--program", "samplealpha", "--programs-root", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "Rows to archive: 0" in output
+    assert "Retained duplicate proposals: 1" in output
+    assert "old -> active" in output
+
+
 def test_execute_archive_moves_rows_and_writes_manifest(tmp_path: Path) -> None:
     _write_register(
         tmp_path / "samplealpha",
@@ -120,7 +133,7 @@ def test_execute_archive_moves_rows_and_writes_manifest(tmp_path: Path) -> None:
     assert (tmp_path / "samplealpha" / "risk_register.yaml.bak").exists()
 
 
-def test_execute_archive_merges_inactive_duplicate_provenance_before_archiving(tmp_path: Path) -> None:
+def test_execute_archive_does_not_merge_inactive_duplicate_without_approval(tmp_path: Path) -> None:
     active = _risk("canonical", status="open", title="Duplicate risk")
     active.update({
         "entity_refs": ["WI:1"],
@@ -146,25 +159,17 @@ def test_execute_archive_merges_inactive_duplicate_provenance_before_archiving(t
 
     manifest = execute_archive("samplealpha", programs_root=tmp_path)
 
-    assert [row.risk_id for row in manifest.archived] == ["duplicate"]
-    assert manifest.archived[0].merged_into_risk_id == "canonical"
+    assert manifest.archived_count == 0
     current = yaml.safe_load(
         (tmp_path / "samplealpha" / "risk_register.yaml").read_text(encoding="utf-8")
     )["risks"]
-    assert [row["id"] for row in current] == ["canonical"]
-    assert current[0]["entity_refs"] == ["WI:1", "WI:2"]
-    assert current[0]["source_signal_ids"] == ["signal-current", "signal-old"]
-    assert current[0]["linked_claim_ids"] == ["claim-current", "claim-old"]
-    assert current[0]["linked_action_ids"] == ["action-old"]
-    assert current[0]["outcome"] == "resolved"
-    assert current[0]["effectiveness"] == "effective"
-    archived = yaml.safe_load(
-        (tmp_path / "samplealpha" / manifest.archive_path).read_text(encoding="utf-8")
-    )["risks"][0]
-    assert archived["id"] == duplicate["id"]
-    assert archived["source_signal_ids"] == ["signal-old"]
-    assert archived["linked_claim_ids"] == ["claim-old"]
-    assert "merged_into_risk_id" not in archived
+    assert [row["id"] for row in current] == ["canonical", "duplicate"]
+    assert current[0]["entity_refs"] == ["WI:1"]
+    assert current[0]["source_signal_ids"] == ["signal-current"]
+    assert current[0]["linked_claim_ids"] == ["claim-current"]
+    assert "linked_action_ids" not in current[0]
+    assert "outcome" not in current[0]
+    assert not (tmp_path / "samplealpha" / manifest.archive_path).exists()
 
 
 def test_execute_archive_refuses_ambiguous_active_duplicate_merge(tmp_path: Path) -> None:

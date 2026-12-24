@@ -95,6 +95,7 @@ def _passing_packets() -> dict[str, dict]:
     w62["cycles"] = [
         {
             "cycle_id": f"cycle-{index + 1}",
+            "real": True,
             "observed_at": (NOW + timedelta(days=index * 7)).isoformat(),
             "manual_minutes": 420,
             "assisted_minutes": 50,
@@ -849,7 +850,7 @@ def test_routing_evidence_rejects_bad_rows_and_undated_records() -> None:
     ("card_id", "mutation", "marker"),
     [
         ("RELO-W6.1", lambda p: p["holdout"]["strata"][0].update(human_model_kappa=0.69), "kappa_floor"),
-        ("RELO-W6.2", lambda p: p["cycles"].pop(), "at_least_8_cycles"),
+        ("RELO-W6.2", lambda p: p["cycles"][0].update(quality_passed=False), "quality_gate"),
         ("RELO-W6.3", lambda p: p.update(certified_routing_frontier_calls=1), "certified_routing_frontier_calls"),
         ("RELO-W6.4", lambda p: p["comparisons"][0].update(critical_error=True), "material_quality_regression"),
         ("RELO-W6.5", lambda p: p.update(shadow_green=False), "shadow_green"),
@@ -870,6 +871,121 @@ def test_card_acceptance_gates_are_mechanically_enforced(card_id: str, mutation,
 
     assert result.classification not in {"owner_review", "PROPOSED", "CONTAINED", "ADVISORY_OPERATIONAL", "RELO_PROFILE_COMPLETE", "HALTED"}
     assert any(marker in gate for gate in result.failed_gates)
+
+
+def test_w62_continuously_admits_real_cycles_and_retains_fixed_mode_only_when_explicit() -> None:
+    packet = _passing_packets()["RELO-W6.2"]
+    packet["protocol"]["mode"] = "rolling"
+    packet["cycles"] = packet["cycles"][:7]
+    for row in packet["cycles"]:
+        row["confirmation_ref"] = row["cycle_id"]
+    packet["cycles"].append({
+        **packet["cycles"][-1], "cycle_id": "synthetic", "real": False,
+        "confirmation_ref": "synthetic",
+        "observed_at": (NOW + timedelta(days=56)).isoformat(),
+    })
+    result = verify_w6_packet(packet, confirmation_records={
+        f"cycle-{index}": {"edition_id": "fixture", "issue_number": index, "kind": "confirmed"}
+        for index in range(1, 8)
+    })
+    assert result.classification == "not_qualified"
+    assert result.measurements["window_status"] == "observed"
+    assert result.measurements["cycle_count"] == 7
+    assert result.measurements["excluded_cycle_count"] == 1
+    assert result.measurements["threshold_proposal"].startswith("proposed:")
+    packet["cycles"] = packet["cycles"][:3]
+    result = verify_w6_packet(packet, confirmation_records={
+        f"cycle-{index}": {"edition_id": "fixture", "issue_number": index, "kind": "confirmed"}
+        for index in range(1, 4)
+    })
+    assert result.measurements["window_status"] == "not_enough_data"
+    assert result.measurements["bootstrap_95_lower_bound"] is None
+    assert "not_enough_data" not in result.failed_gates
+    assert result.classification == "not_qualified"
+    packet["protocol"]["mode"] = "fixed"
+    result = verify_w6_packet(packet)
+    assert "at_least_8_cycles" in result.failed_gates
+
+
+def test_w62_legacy_default_and_verified_distinct_confirmation(tmp_path: Path) -> None:
+    packet = _passing_packets()["RELO-W6.2"]
+    packet["cycles"] = packet["cycles"][:3]
+    result = verify_w6_packet(packet)
+    assert "at_least_8_cycles" in result.failed_gates
+    assert "window_status" not in result.measurements
+    for mode in ([], {}):
+        packet["protocol"]["mode"] = mode
+        result = verify_w6_packet(packet)
+        assert "protocol.mode" in result.invalid_fields
+    packet["protocol"]["mode"] = "rolling"
+    for row in packet["cycles"]:
+        row["real"] = True
+        row["confirmation_ref"] = "same"
+    records = {"same": {"edition_id": "fixture", "issue_number": 1, "kind": "confirmed"}}
+    result = verify_w6_packet(packet, confirmation_records=records)
+    assert result.measurements["window_status"] == "not_enough_data"
+    assert result.measurements["quality_adjusted_saved_fraction"] is None
+    assert result.measurements["cycle_count"] == 1
+    for row in packet["cycles"]:
+        row["confirmation_ref"] = "missing"
+    result = verify_w6_packet(packet, confirmation_records=records)
+    assert result.measurements["cycle_count"] == 0
+    assert result.measurements["quality_adjusted_saved_fraction"] is None
+    assert result.classification != "owner_review"
+
+
+def test_w62_rolling_checks_archive_confirmation_not_rehearsals(tmp_path: Path) -> None:
+    packet = _passing_packets()["RELO-W6.2"]
+    packet["protocol"]["mode"] = "rolling"
+    archive = tmp_path / "archive" / "fixture"
+    archive.mkdir(parents=True)
+    (archive / "index.json").write_text(json.dumps({"issues": [
+        {"issue_number": 1, "kind": "confirmed", "record_id": "receipt-1"},
+        {"issue_number": 2, "kind": "skipped", "record_id": "receipt-2"},
+    ]}), encoding="utf-8")
+    for index, row in enumerate(packet["cycles"]):
+        row.update(edition_id="fixture", issue_number=index + 1, confirmation_ref=f"receipt-{index + 1}")
+    packet["cycles"][0]["rehearsal"] = True
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert result.measurements["cycle_count"] == 0
+    packet["cycles"][0]["rehearsal"] = False
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert result.measurements["cycle_count"] == 1
+
+
+def test_w62_aliases_share_archive_identity_and_overlap_uses_admitted_rows(tmp_path: Path) -> None:
+    packet = _passing_packets()["RELO-W6.2"]
+    packet["protocol"]["mode"] = "rolling"
+    archive = tmp_path / "archive" / "fixture"
+    archive.mkdir(parents=True)
+    (archive / "index.json").write_text(json.dumps({"edition": "fixture", "issues": [
+        {"issue_number": 1, "kind": "confirmed"},
+        {"issue_number": 2, "kind": "confirmed"},
+    ]}), encoding="utf-8")
+    aliases = ("fixture", "./fixture", "fixture/", "fixture/../fixture")
+    packet["cycles"] = packet["cycles"][:4]
+    for row, alias in zip(packet["cycles"], aliases):
+        row.update(edition_id=alias, issue_number=1, confirmation_ref=f"{alias}:1")
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert result.measurements["cycle_count"] == 1
+    packet["cycles"] = packet["cycles"][:2]
+    packet["cycles"][1].update(edition_id="fixture", issue_number=2, confirmation_ref="fixture:2")
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert "overlapping_weekly_cycles" not in result.failed_gates
+    packet["cycles"].append({
+        **packet["cycles"][0], "cycle_id": "unconfirmed", "issue_number": 3,
+        "observed_at": (NOW + timedelta(days=1)).isoformat(),
+    })
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert "overlapping_weekly_cycles" not in result.failed_gates
+    packet["cycles"] = packet["cycles"][:2]
+    packet["cycles"][1]["observed_at"] = (NOW + timedelta(days=1)).isoformat()
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert "overlapping_weekly_cycles" in result.failed_gates
+    assert "duplicate_cycle_times" not in result.failed_gates
+    packet["cycles"][1]["observed_at"] = packet["cycles"][0]["observed_at"]
+    result = verify_w6_packet(packet, repo_root=tmp_path)
+    assert "duplicate_cycle_times" in result.failed_gates
 
 
 def test_repo_artifact_hash_mismatch_is_rejected(tmp_path: Path) -> None:

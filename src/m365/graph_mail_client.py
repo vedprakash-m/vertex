@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from src.core.exceptions import QueryError
 from src.core.retry import retry_with_backoff
@@ -14,6 +14,9 @@ from src.m365.workiq_ask_support import (
     extract_source_url_contexts,
     prose_text_from_payload,
 )
+
+if TYPE_CHECKING:
+    from src.m365.workiq_retriever import DeadlineBoundWorkIQBridge
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +48,7 @@ class GraphMailClient:
 
     def __init__(
         self,
-        bridge: AgencyBridge,
+        bridge: AgencyBridge | DeadlineBoundWorkIQBridge,
         *,
         max_attempts: int = 3,
         sleep_func: Callable[[float], None] | None = None,

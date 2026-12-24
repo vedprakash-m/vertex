@@ -190,7 +190,7 @@ def _structured_source_visibility(
     program_id: str, *, programs_root: Path, surfaces: tuple[str, ...],
 ) -> tuple[SourceVisibility, ...]:
     from src.core.gather_run_manifest import (
-        SCHEMA_VERSION, GatherRunStatus, resolve_latest_committed_manifest,
+        SCHEMA_VERSION, GatherRunStatus, is_mismatched_oracle_result, resolve_latest_committed_manifest,
     )
 
     if not surfaces:
@@ -223,6 +223,19 @@ def _structured_source_visibility(
             continue
         assert manifest is not None
         outcomes = tuple(entry for entry in manifest.channel_outcomes if entry.channel == surface)
+        if surface == "ado" and manifest.query_results and any(
+            type(query.page_count) is int and query.page_count > 0 for query in manifest.query_results
+        ):
+            if all(
+                type(query.page_count) is int and query.page_count > 0
+                and query.completeness_state == "FULL" and not query.cap_reached
+                and not query.failure_category and not is_mismatched_oracle_result(query.oracle_result)
+                for query in manifest.query_results
+            ) and not any(outcome.degraded is True for outcome in outcomes):
+                visibilities.append(SourceVisibility(surface, "complete"))
+            else:
+                visibilities.append(SourceVisibility(surface, "partial", f"{surface} query capture incomplete or mismatched in gather {manifest.run_id}"))
+            continue
         if len(outcomes) != 1 or not isinstance(outcomes[0].degraded, bool):
             visibilities.append(SourceVisibility(surface, "unknown", f"{surface} gather execution missing or ambiguous; run gather"))
         else:
@@ -279,7 +292,7 @@ def _determine_source_visibility(
         visibilities.append(SourceVisibility("ics", "partial", "ICS wired but quality floor not established"))
 
     ado_enabled = prog is not None and prog.ado is not None
-    kusto_enabled = prog is not None and prog.kusto is not None
+    kusto_enabled = prog is not None and prog.kusto is not None and prog.kusto.enabled
     structured = {
         entry.surface: entry
         for entry in _structured_source_visibility(
@@ -297,6 +310,7 @@ def _determine_source_visibility(
     icm_enabled = (
         prog is not None
         and prog.m365 is not None
+        and prog.m365.enabled
         and prog.m365.icm_incidents_url is not None
     )
     if icm_enabled:

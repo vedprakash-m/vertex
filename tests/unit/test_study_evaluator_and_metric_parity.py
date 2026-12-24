@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import asdict
-from datetime import date, timedelta
 import json
+from dataclasses import asdict
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,9 +14,12 @@ from src.commands.readiness import evaluate_launch_study_readiness
 from src.core.study_evaluator import (
     DualLabelPair,
     MatchedWeeklyCycle,
+    RollingCycleObservation,
     StratumSample,
-    evaluate_matched_cycles,
+    WeightedSavingsObservation,
     evaluate_dual_label_holdout,
+    evaluate_matched_cycles,
+    evaluate_rolling_cycles,
     evaluate_stratum_agreement,
 )
 
@@ -32,6 +35,33 @@ def _eight_passing_cycles(*, start: date = date(2026, 11, 20), assisted: float =
         )
         for idx in range(8)
     )
+
+
+def test_rolling_cycles_use_last_eight_real_cycles_and_propose_thresholds() -> None:
+    rows = tuple(
+        RollingCycleObservation(
+            f"cycle-{index}", datetime(2026, 1, index + 1, tzinfo=UTC),
+            (WeightedSavingsObservation(100, 90 if index >= 3 else 10),),
+            real=index != 11,
+            confirmation=("fixture", index) if index != 11 else None,
+        )
+        for index in range(12)
+    )
+    result = evaluate_rolling_cycles(tuple(reversed(rows)), resamples=1000)
+    assert result.status == "observed"
+    assert result.cycle_ids == tuple(f"cycle-{index}" for index in range(3, 11))
+    assert result.total_real_cycles == 11
+    assert result.savings is not None and result.savings.saved_fraction == 0.9
+    assert result.threshold_proposal == "proposed: 95% lower bound > 0.80; not a gate"
+    assert result.savings.lcb_95_saved_fraction is not None
+    assert evaluate_rolling_cycles(rows[:3]).status == "not_enough_data"
+    assert evaluate_rolling_cycles(rows[:3]).savings is None
+    assert evaluate_rolling_cycles(()).status == "not_enough_data"
+    assert evaluate_rolling_cycles((RollingCycleObservation(
+        "flag-only", rows[0].observed_at, rows[0].observations, real=True,
+    ),)).total_real_cycles == 0
+    with pytest.raises(ValueError, match="unique"):
+        evaluate_rolling_cycles((rows[0], rows[0]))
 
 
 @pytest.mark.parametrize("case", [

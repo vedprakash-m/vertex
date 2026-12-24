@@ -1,7 +1,39 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import parse_qs, unquote, urlparse
+
+
+def workiq_query_id(source: str, query: str) -> str:
+    return f"discovery:{source}:{hashlib.sha256(query.encode()).hexdigest()[:12]}"
+
+
+def safe_workiq_query_name(name: str) -> str:
+    if name.startswith("discovery:"):
+        source, separator, query = name.removeprefix("discovery:").partition(":")
+        if separator and not re.fullmatch(r"[0-9a-f]{12}", query):
+            return workiq_query_id(source, query)
+    if ":cursor:" in name:
+        prefix, _, cursor = name.partition(":cursor:")
+        if not re.fullmatch(r"[0-9a-f]{12}", cursor):
+            return f"{prefix}:cursor:{hashlib.sha256(cursor.encode()).hexdigest()[:12]}"
+    if " " in name or "?" in name or "=" in name:
+        return f"workiq:{hashlib.sha256(name.encode()).hexdigest()[:12]}"
+    return name
+
+
+def safe_workiq_provider_error(error: str | None, *, sensitive: str | None = None) -> str | None:
+    if not error:
+        return error
+    lowered = error.casefold()
+    if any(marker in lowered for marker in ("--question", "--cursor", "--query")) or (
+        sensitive and sensitive in error
+    ):
+        if any(marker in lowered for marker in ("timed out", "timeout", "deadline")):
+            return "WorkIQ provider timed out."
+        return "WorkIQ provider returned an error for this query."
+    return error
 
 
 def normalize_meeting_id(value: str | None) -> str | None:

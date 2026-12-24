@@ -507,6 +507,14 @@ def test_ordinary_report_compares_the_rendered_health_summary_without_promotion(
     assert captured.run_evidence_snapshot.sha256 == comparison.capture_sha256
     assert captured.program_verdict_observation is not None
     assert captured.program_verdict_comparison is not None
+    assert observation.dependency_identity
+    if not with_forecast:
+        ProgramFactStore("acme", db_root=tmp_path / "fact-db").append_fact(ProgramFactInput(
+            fact_type="dependency.link", scope="program", entity_refs=("dep:changed",),
+            payload={"text": "changed after drafting"}, natural_key="dep:changed",
+        ), recorded_at=datetime(2026, 5, 5, 18, tzinfo=timezone.utc))
+        advisory = load_confirm_draft_manifest("acme_weekly", 1, draft_state=draft, programs_root=root)
+        assert any("may be out of date" in warning for warning in advisory.verdict_warnings)
     assert (result.html_body, result.markdown_body) == rendered[0][:2]
     assert result.manifest.qg_results == rendered[0][2]
     assert not any("verdict" in gate for gate in result.manifest.qg_results)

@@ -51,6 +51,7 @@ from src.core.models_v2 import (
     RiskProbability,
     RiskStatus,
 )
+from src.core.model_registry import default_pin, model_registry_path, register_model_pin
 from src.core.overrides_store import OverridesDocument, load_overrides, save_overrides
 from src.core.risk_proposal import RiskProposal
 from src.core.risk_register_engine import save_risk_register
@@ -379,6 +380,117 @@ def test_generate_dependency_cli_binds_pinned_snapshot_and_native_principal(
         "caller": "vertex-ai-proposals-generate",
         "feature": "dependency_blast_radius_generator",
     }
+
+
+@pytest.mark.parametrize("failure", ("missing", "changed", "multiple"))
+def test_dependency_model_registry_opt_in_observes_before_snapshot_without_blocking(
+    failure: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    root, client = _setup_pairing_cli(
+        monkeypatch, tmp_path, "dependency_blast_radius", "selected-ref", check_admission=False,
+    )
+    if failure != "missing":
+        register_model_pin(default_pin(
+            "dependency_blast_radius_generator", model_id="synthetic-model",
+            deployment_id="synthetic-other" if failure == "changed" else "synthetic-deployment",
+        ), programs_root=root)
+    if failure == "multiple":
+        monkeypatch.setattr(ai_proposals, "resolve_ai_deployments_for_feature",
+                            lambda **kwargs: ("synthetic-deployment", "synthetic-other"))
+    result = runner.invoke(app, [*_pairing_cli_args(
+        "dependency_blast_radius", ("selected-ref",), ("selected text",),
+    ), "--model-registry"])
+    assert result.exit_code == 0, result.output
+    assert "model registry" in result.output.lower()
+    assert client.calls == 1
+    assert ProgramFactStore("acme", db_root=_resolve_fact_db_root(root)).db_path.exists()
+
+
+@pytest.mark.parametrize("serving_model", (None, "synthetic-serving-model"))
+def test_dependency_model_registry_opt_in_binds_intended_and_serving_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    serving_model: str | None,
+) -> None:
+    root, client = _setup_pairing_cli(
+        monkeypatch, tmp_path, "dependency_blast_radius", "selected-ref", check_admission=False,
+    )
+    register_model_pin(default_pin(
+        "dependency_blast_radius_generator", model_id="synthetic-model",
+        deployment_id="synthetic-deployment",
+    ), programs_root=root)
+    client.serving_model = serving_model
+    decisions = []
+    from src.ai.tiered_router import register_decision_sink, unregister_decision_sink
+    register_decision_sink(decisions.append)
+    try:
+        result = runner.invoke(app, [*_pairing_cli_args(
+            "dependency_blast_radius", ("selected-ref",), ("selected text",),
+        ), "--model-registry"])
+    finally:
+        unregister_decision_sink(decisions.append)
+    assert result.exit_code == 0, result.output
+    assert client.calls == 1
+    assert decisions
+    assert {(d.execution_class, d.intended_model_id, d.model_version, d.deployment_id) for d in decisions} == {
+        ("ai_generated", "synthetic-model", serving_model or "unknown", "synthetic-deployment"),
+    }
+
+
+@pytest.mark.parametrize("recert", ("missing", "expired", "current"))
+def test_dependency_model_recertification_opt_in(
+    recert: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from datetime import timedelta
+
+    root, client = _setup_pairing_cli(
+        monkeypatch, tmp_path, "dependency_blast_radius", "selected-ref", check_admission=False,
+    )
+    now = datetime.now(timezone.utc)
+    pin = default_pin("dependency_blast_radius_generator", model_id="synthetic-model",
+                      deployment_id="synthetic-deployment", now=now)
+    if recert != "missing":
+        pin = replace(pin, recert_at=now - timedelta(days=91 if recert == "expired" else 1))
+    register_model_pin(pin, programs_root=root)
+    result = runner.invoke(app, [*_pairing_cli_args(
+        "dependency_blast_radius", ("selected-ref",), ("selected text",),
+    ), "--model-recertification"])
+    if recert == "current":
+        assert result.exit_code == 0, result.output
+        assert client.calls == 1
+    else:
+        assert result.exit_code == 0, result.output
+        assert "recertification" in result.output.lower()
+        assert client.calls == 1
+        assert ProgramFactStore("acme", db_root=_resolve_fact_db_root(root)).db_path.exists()
+
+
+def test_dependency_model_recertification_saved_naive_review_warns_and_dispatches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    root, client = _setup_pairing_cli(
+        monkeypatch, tmp_path, "dependency_blast_radius", "selected-ref", check_admission=False,
+    )
+    now = datetime.now(timezone.utc)
+    pin = replace(
+        default_pin("dependency_blast_radius_generator", model_id="synthetic-model",
+                    deployment_id="synthetic-deployment", now=now),
+        recert_at=now,
+    )
+    register_model_pin(pin, programs_root=root)
+    path = model_registry_path(root)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["deprecation_review_at"] = "2026-12-31T12:00:00"
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+    result = runner.invoke(app, [*_pairing_cli_args(
+        "dependency_blast_radius", ("selected-ref",), ("selected text",),
+    ), "--model-recertification"])
+
+    assert result.exit_code == 0, result.output
+    assert "eligibility is unknown" in result.output.lower()
+    assert "timezone" not in result.output.lower()
+    assert client.calls == 1
+    assert ProgramFactStore("acme", db_root=_resolve_fact_db_root(root)).db_path.exists()
 
 
 @pytest.mark.parametrize("identity_failure", ("missing", "capture-error"))

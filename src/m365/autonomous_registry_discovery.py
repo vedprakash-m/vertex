@@ -21,7 +21,7 @@ from src.core.m365_signal_corpus import (
     build_m365_rejected_texts_by_workstream,
     load_approved_m365_corpus_signals,
 )
-from src.core.m365_identifiers import normalize_meeting_id
+from src.core.m365_identifiers import normalize_meeting_id, safe_workiq_provider_error, workiq_query_id
 from src.core.m365_registry_store import (
     M365RegistryArtifact,
     build_auto_meeting_artifact_id,
@@ -36,6 +36,7 @@ from src.m365.agency_bridge import AgencyBridge
 from src.m365.graph_calendar_client import CalendarEventRecord, GraphCalendarClient
 from src.m365.graph_mail_client import GraphMailClient, MailRecord
 from src.m365.teams_reader import TeamsMessageRecord, TeamsReader
+from src.m365.workiq_retriever import WorkIQRunBudget, workiq_query_scope
 
 
 def run_m365_discovery_pass(
@@ -77,6 +78,14 @@ def run_m365_discovery_pass(
     )
     if not discovery_queries:
         return (), ()
+    budget = getattr(bridge_client, "budget", None)
+    if isinstance(budget, WorkIQRunBudget):
+        for source in ("calendar", "email", "teams"):
+            budget.pending_queries.pop(f"discovery:{source}", None)
+        budget.register_queries(tuple(
+            workiq_query_id(source, query)
+            for source in ("calendar", "email", "teams") for query in discovery_queries
+        ))
 
     tracked_ids = tracked_registry_thread_ids(
         registry.artifacts,
@@ -149,10 +158,16 @@ def run_m365_discovery_pass(
         per_query_limit = max(1, per_source_limit // max(1, len(discovery_queries)))
         source_artifacts: list[M365RegistryArtifact] = []
         for query in discovery_queries:
-            query_artifacts, query_error = discovery_loader(query, per_query_limit)
+            query_name = workiq_query_id(_source_hint, query)
+            with workiq_query_scope(bridge_client, query_name):
+                query_artifacts, query_error = discovery_loader(query, per_query_limit)
             source_artifacts.extend(query_artifacts)
+            if isinstance(budget, WorkIQRunBudget) and query_name in budget.incomplete_queries:
+                query_error = query_error or budget.incomplete_queries[query_name]
             if query_error:
-                discovery_errors.append(query_error)
+                if isinstance(budget, WorkIQRunBudget) and budget.incomplete_queries.get(query_name) not in {"cut_off", "not_started"}:
+                    budget.mark_incomplete(query_name, "provider_error")
+                discovery_errors.append(f"{query_name}: {safe_workiq_provider_error(query_error, sensitive=query)}")
         remaining_budget = max(0, remaining_budget - per_source_limit)
         discovered_artifacts.extend(source_artifacts)
 

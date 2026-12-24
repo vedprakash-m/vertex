@@ -294,6 +294,9 @@ def test_remaining_domain_stores_retain_lifecycle_history_and_close(
     assert len(load_action_lifecycle("acme", "action-1", programs_root=roots)) == 2
     assert len(load_claim_lifecycle("acme", "claim-1", programs_root=roots)) == 2
     assert len(load_intervention_lifecycle("acme", "intervention-1", programs_root=roots)) == 2
+    from src.core.risk_register_engine import load_domain_lifecycle
+    for domain, object_id in (("dependency", "dependency-1"), ("decision", "decision-1"), ("action", "action-1"), ("claim", "claim-1"), ("intervention", "intervention-1")):
+        assert len(load_domain_lifecycle("acme", domain, object_id, programs_root=roots)) == 2
 
 
 def test_lifecycle_facts_are_bitemporal(tmp_path: Path) -> None:
@@ -359,6 +362,68 @@ def test_terminal_store_updates_emit_canonical_lifecycle_facts(tmp_path: Path) -
         event.kind is LifecycleEventKind.CLOSURE
         for event in load_claim_lifecycle("acme", "claim-1", programs_root=roots)
     )
+
+
+def test_cross_domain_lifecycle_states_map_stored_values_without_rewriting() -> None:
+    from src.core.lifecycle_states import LifecycleState, lifecycle_event_state, lifecycle_state
+
+    expected = {
+        "risk": {"open": "active", "escalated": "escalated", "closed": "terminal", "mitigated": "terminal", "accepted": "terminal"},
+        "dependency": {"active": "active", "resolved": "terminal", "broken": "terminal"},
+        "decision": {"proposed": "proposed", "decided": "terminal", "superseded": "terminal", "reverted": "terminal", "withdrawn": "terminal"},
+        "action": {"proposed": "proposed", "open": "active", "in_progress": "active", "done": "terminal", "cancelled": "terminal"},
+        "claim": {"open": "active", "met": "terminal", "contradicted": "breached", "stale": "at_risk", "deferred": "deferred", "resolved": "terminal"},
+        "intervention": {"approved": "active", "dismissed": "terminal", "closed": "terminal"},
+        "milestone": {"on_track": "active", "at_risk": "at_risk", "missed": "breached", "completed": "terminal", "deferred": "deferred", "unknown": "unknown"},
+    }
+    for domain, statuses in expected.items():
+        for stored, state in statuses.items():
+            assert lifecycle_state(domain, stored).value == state
+    assert lifecycle_state("dependency", "active", schedule_status="blocked") is LifecycleState.BLOCKED
+    assert lifecycle_state("dependency", "resolved", schedule_status="blocked") is LifecycleState.TERMINAL
+    assert lifecycle_state("risk", "unexpected") is LifecycleState.UNKNOWN
+    assert lifecycle_state("unknown-domain", "open") is LifecycleState.UNKNOWN
+    assert lifecycle_state("risk", None) is LifecycleState.UNKNOWN
+    assert lifecycle_event_state(LifecycleEventKind.BREACH) is LifecycleState.BREACHED
+    assert lifecycle_event_state(LifecycleEventKind.ESCALATION) is LifecycleState.ESCALATED
+    assert lifecycle_event_state(LifecycleEventKind.CLOSURE) is LifecycleState.TERMINAL
+
+
+def test_lifecycle_event_facts_expose_shared_state(tmp_path: Path) -> None:
+    from src.core.risk_register_engine import load_domain_lifecycle
+
+    roots = tmp_path / "programs"
+    save_risk_register("acme", (_risk(),), roots)
+    record_risk_lifecycle(
+        "acme", "risk-1", LifecycleEventKind.BREACH, actor="owner",
+        occurred_at=NOW, programs_root=roots,
+    )
+    store = ProgramFactStore("acme", db_root=tmp_path / "vertex-db")
+    fact = next(fact for fact in store.snapshot(as_of=NOW + timedelta(seconds=1)).facts if fact.fact_type == "risk.lifecycle")
+    assert fact.payload["event_kind"] == "breach"
+    assert "object_lifecycle_state" not in fact.payload
+    assert load_domain_lifecycle("acme", "risk", "risk-1", programs_root=roots)[0].kind is LifecycleEventKind.BREACH
+    with pytest.raises(ValueError, match="Unknown lifecycle domain"):
+        load_domain_lifecycle("acme", "invalid", "risk-1", programs_root=roots)
+
+
+def test_review_events_do_not_record_closed_risk_or_decision_as_active(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    roots = tmp_path / "programs"
+    save_risk_register("acme", (replace(_risk(), status=RiskStatus.CLOSED),), roots)
+    save_decisions("acme", (replace(_decision(), status=DecisionStatus.WITHDRAWN),), roots)
+    for kind in (LifecycleEventKind.REVISIT, LifecycleEventKind.MITIGATION_EFFECTIVENESS):
+        record_risk_lifecycle("acme", "risk-1", kind, actor="owner", occurred_at=NOW, programs_root=roots)
+        record_decision_lifecycle("acme", "decision-1", kind, actor="owner", occurred_at=NOW, programs_root=roots)
+
+    facts = ProgramFactStore("acme", db_root=tmp_path / "vertex-db").snapshot().facts
+    for fact_type in ("risk.lifecycle", "decision.lifecycle"):
+        events = [fact for fact in facts if fact.fact_type == fact_type]
+        assert len(events) == 2
+        assert all("object_lifecycle_state" not in event.payload for event in events)
+    assert load_risk_register("acme", roots)[0].status is RiskStatus.CLOSED
+    assert load_decisions("acme", roots)[0].status is DecisionStatus.WITHDRAWN
 
 
 def test_explicit_terminal_lifecycle_retains_attribution_when_store_closes(

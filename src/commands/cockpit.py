@@ -375,7 +375,7 @@ def render_cockpit_terminal(snapshot: CockpitSnapshot, *, retained: bool = False
         lines.extend(
             (
                 f"  [{view.status}] [{view.exception_class.value}] {view.finding_id}: {view.what_failed}; "
-                f"evidence={', '.join(view.evidence_refs) if view.evidence_refs else 'not available'}; "
+                f"evidence={'see doctor' if view.finding_id.startswith('source.completeness.') else ', '.join(view.evidence_refs) if view.evidence_refs else 'not available'}; "
                 f"revalidate={view.revalidation_command or 'not available'}"
             )
             for view in exception_views
@@ -638,7 +638,7 @@ def _render_finding_explanation(finding: CockpitFinding) -> str:
         f"Detail: {finding.detail}",
         f"Owner: {finding.owner or 'unassigned'}",
         f"Source age: observed at {finding.observed_at.isoformat()}",
-        f"Evidence refs: {', '.join(finding.evidence_refs) if finding.evidence_refs else 'none'}",
+        f"Evidence refs: {'see doctor' if finding.finding_id.startswith('source.completeness.') else ', '.join(finding.evidence_refs) if finding.evidence_refs else 'none'}",
         f"Next command: {finding.next_command or 'none'}",
         "Calculation/rule: not yet a structured field on CockpitFinding -- see 'Detail' above for the "
         "available free-text explanation.",
@@ -660,7 +660,7 @@ def _render_exception_explanation(view: CockpitExceptionView) -> str:
         f"Consequence: {view.consequence}",
         f"Owner: {_available(view.owner)}",
         f"Snapshot: generated {view.snapshot_generated_at.isoformat()}; hash {view.snapshot_input_hash}",
-        f"Evidence refs: {', '.join(view.evidence_refs) if view.evidence_refs else 'not available'}",
+        f"Evidence refs: {'see doctor' if view.finding_id.startswith('source.completeness.') else ', '.join(view.evidence_refs) if view.evidence_refs else 'not available'}",
         f"Confidence: {_available(view.confidence)}",
         "Safe options:",
         *(f"  {index}. {option}" for index, option in enumerate(view.safe_options, start=1)),

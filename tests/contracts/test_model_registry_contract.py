@@ -305,6 +305,48 @@ def test_model_pin_lifecycle_rejects_naive_dates() -> None:
         assess_model_pin_lifecycle(pin, now=now.replace(tzinfo=timezone.utc))
 
 
+@pytest.mark.parametrize("payload", ([], {"kind": "pin", "feature_name": "x"}))
+def test_model_registry_refuses_malformed_pin_rows(tmp_path: Path, payload: object) -> None:
+    path = model_registry_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    with pytest.raises(StateError):
+        read_model_registry(tmp_path)
+
+
+@pytest.mark.parametrize("recert_at", ("bad", "2026-11-18T00:00:00", None))
+def test_old_and_invalid_recert_rows_load_with_plain_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, recert_at: str | None,
+) -> None:
+    path = model_registry_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    payload = {
+        "kind": "pin", "feature_name": "x", "model_id": "m", "deployment_id": "d",
+        "pinned_at": "2026-11-18T00:00:00Z", "deprecation_review_at": "2026-12-18T00:00:00Z",
+    }
+    if recert_at is not None:
+        payload["recert_at"] = recert_at
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    rows = read_model_registry(tmp_path)
+    assert len(rows) == 1 and rows[0].recert_at is None
+    if recert_at is None:
+        assert not caplog.records
+    else:
+        assert [r.message for r in caplog.records] == ["model recertification is unknown; owner review required"]
+
+
+def test_naive_recert_is_unknown_without_blocking_dispatch() -> None:
+    from dataclasses import replace
+
+    from src.core.model_registry import observe_model_recertification
+
+    now = datetime(2026, 11, 18, tzinfo=timezone.utc)
+    pin = replace(default_pin("x", now=now), recert_at=now.replace(tzinfo=None))
+    lifecycle = observe_model_recertification(pin, now=now)
+    assert lifecycle.recert_known is False
+    assert lifecycle.needs_recert and not lifecycle.synthetic_harness_eligible
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

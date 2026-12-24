@@ -82,6 +82,31 @@ def test_no_configured_pages_is_typed_unsupported_not_silent_empty() -> None:
     assert "no_sharepoint_pages_configured" in result.reason
 
 
+def test_live_sharepoint_reader_is_default_refused_and_fake_provider_is_injected() -> None:
+    from src.core.rev.identity import HydrationLocator
+    from src.core.rev.ports import EnumeratedCandidate, EvidenceAdmissionDecision, EvidenceAdmissionStatus
+    from src.m365.rev.sharepoint_hydrator import LiveSharePointHydrator
+
+    item = GraphDriveItem(item_id="i-a", drive_id="drv", name="a.txt", mime_type="text/plain",
+                          etag="e-a", file_content=b"Synthetic text")
+    client = FakeRevSharePointClient((item,))
+    context = SharePointContext(tenant_id="t", principal_mailbox="p")
+    candidate = EnumeratedCandidate(HydrationLocator(EntityType.DRIVE_ITEM, "t", "p", "drv", "i-a"), 1.0)
+    refused = LiveSharePointHydrator(client=client, context=context)
+    assert isinstance(refused.hydrate(candidate, correlation_id="c"), Unsupported)
+    assert client.calls == []
+    class Scanner:
+        def scan(self, content, **kwargs):
+            passed = EvidenceAdmissionStatus.PASSED
+            return Success(EvidenceAdmissionDecision("fake", "v1", passed, passed, passed))
+    authorized = LiveSharePointHydrator(client=client, context=context, admission_scanner=Scanner(), live_access_authorized=True)
+    hydrated = authorized.hydrate(candidate, correlation_id="c")
+    assert isinstance(hydrated, Success)
+    assert hydrated.value.metadata_only is False
+    assert hydrated.value.canonical_text == "Synthetic text"
+    assert client.calls[0][0] == "get_drive_item"
+
+
 def test_max_pages_bounds_resolution_and_reports_budget_stop() -> None:
     resolve = _resolver({p: Success(_item(f"i-{p}")) for p in "abc"})
     result = _enumerator([_page("c"), _page("a"), _page("b")], resolve, max_pages=2).enumerate(
@@ -104,6 +129,27 @@ def test_candidate_limit_uses_smaller_of_intent_and_max_candidates() -> None:
     assert [c.locator.resource_id for c in by_intent.value] == ["i-a"]
     assert isinstance(by_ceiling, Incomplete) and by_ceiling.reason == "page_cut"
     assert len(by_ceiling.value) == 2
+
+
+def test_fixture_marker_digest_only_commits_full_success(tmp_path) -> None:
+    from src.core.rev.sync_state import SyncStateStore
+    def enumerator(marker, outcomes):
+        return _enumerator([_page("a"), _page("b")], _resolver(outcomes), program_id="acme",
+                           programs_root=tmp_path, delta_link=marker)
+    partial = enumerator("private-marker", {"a": Success(_item("i-a")),
+                                            "b": Forbidden(scope="files", reason="denied")})
+    assert isinstance(partial.enumerate(_INTENT, correlation_id="c"), Incomplete)
+    partial.commit_enumeration_checkpoint()
+    assert SyncStateStore.load("acme", programs_root=tmp_path).all_states() == ()
+    full = enumerator("private-marker", {"a": Success(_item("i-a")), "b": Success(_item("i-b"))})
+    assert isinstance(full.enumerate(_INTENT, correlation_id="c"), Success)
+    full.commit_enumeration_checkpoint()
+    state = SyncStateStore.load("acme", programs_root=tmp_path).all_states()[0]
+    assert state.delta_link != "private-marker"
+    assert len(state.delta_link) == 64
+    restart = enumerator("private-marker", {})
+    assert isinstance(restart.enumerate(_INTENT, correlation_id="c"), Success)
+    assert restart.enumerate(_INTENT, correlation_id="c").value == ()
 
 
 def test_duplicate_items_across_pages_are_deduped() -> None:

@@ -241,6 +241,7 @@ def test_w62_readiness_and_d7_share_one_weighted_savings_calculation() -> None:
         "cycles": [
             {
                 "cycle_id": f"cycle-{index + 1}",
+                "real": True,
                 "observed_at": (
                     datetime(2026, 1, 1, tzinfo=timezone.utc)
                     + timedelta(days=index * 7)
@@ -300,7 +301,12 @@ def test_w62_readiness_and_d7_share_one_weighted_savings_calculation() -> None:
     )
     assert d7_result["classification"] == "not_qualified"
     assert w62_result.classification == "not_qualified"
+    assert "threshold_proposal" not in w62_result.measurements
     assert w62_result.failed_gates
+    w62_payload["protocol"]["mode"] = "fixed"
+    fixed_result = verify_w6_packet(w62_payload)
+    assert fixed_result.classification == "not_qualified"
+    assert fixed_result.failed_gates
     assert readiness_result.accepted is False
 
 

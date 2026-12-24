@@ -7865,6 +7865,56 @@ def test_reroute_low_confidence_registry_artifacts_skips_recently_rejected_threa
     assert rerouted.routing_reasoning == "Earlier pilot keyword overlap favored Acme."
 
 
+@pytest.mark.parametrize("shadow", (None, "0", "1"))
+def test_gather_reroute_observes_computed_keyword_decision_without_an_extra_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, shadow: str | None,
+) -> None:
+    import logging
+
+    caplog.set_level(logging.INFO, logger="src.ai.local_router_registry")
+    if shadow is None:
+        monkeypatch.delenv("VERTEX_AI_LOCAL_ROUTER_SHADOW", raising=False)
+    else:
+        monkeypatch.setenv("VERTEX_AI_LOCAL_ROUTER_SHADOW", shadow)
+    root = tmp_path / "programs"
+    as_of = datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc)
+    workstreams = (Workstream(id="acme", name="Acme"), Workstream(id="contoso", name="Contoso"))
+    artifact = M365RegistryArtifact(
+        artifact_id=build_auto_thread_artifact_id("tracked"), artifact_type="email_thread",
+        inferred_workstream="acme", confidence=0.55, confidence_source="keyword",
+        pm_confirmed=False, promoted_to_workstreams_yaml=False, first_seen=date(2026, 5, 1),
+        last_seen=date(2026, 5, 9), display_name="private prompt marker", thread_id="tracked",
+    )
+    upsert_m365_registry_artifacts("acme", artifacts=(artifact,), programs_root=root, as_of=as_of)
+    signal = Signal(
+        id="mail", timestamp=as_of, source="workiq/email", program_id="acme", workstream_id="acme",
+        entity_refs=("WS:acme",), text="private prompt marker", raw_ref="workiq:email:mail",
+        confidence=Confidence.MEDIUM, thread_id="tracked",
+    )
+    calls = []
+    decision = M365RoutingDecision("contoso", 0.83, ("pilot",), "keyword", "private prompt marker")
+
+    class _Router:
+        def route_artifact(self, **kwargs: object) -> M365RoutingDecision:
+            calls.append(kwargs)
+            return decision
+
+    rerouted = gather._reroute_low_confidence_registry_artifacts(
+        program_id="acme", as_of=as_of, workstreams=workstreams, topic_router=_Router(),
+        observed_signals=(signal,), programs_root=root,
+    )
+    stored = load_m365_registry("acme", programs_root=root).artifacts[0]
+    assert len(calls) == 1
+    assert rerouted[0].workstream_id == stored.inferred_workstream == decision.workstream_id
+    assert stored.confidence == decision.confidence
+    assert stored.confidence_source == decision.confidence_source
+    assert stored.routing_reasoning == decision.reasoning
+    observations = [r.message for r in caplog.records if r.name == "src.ai.local_router_registry"]
+    assert len(observations) == (1 if shadow == "1" else 0)
+    if observations:
+        assert "m365_topic_v1" in observations[0] and "private prompt marker" not in observations[0]
+
+
 def test_gather_program_attributes_tracked_registry_threads_to_registry_workstream(monkeypatch, tmp_path: Path) -> None:
     programs_root = tmp_path / "programs"
 
@@ -10287,7 +10337,7 @@ def test_build_workiq_signals_honors_timeout_and_total_budget(monkeypatch) -> No
             }
 
     bridge = _BudgetAwareBridge()
-    monotonic_values = iter((0.0, 0.0, 0.0, 6.0, 6.0))
+    monotonic_values = iter((0.0, 0.0, 0.0, 0.0, 6.0, 6.0))
     monkeypatch.setattr(gather, "monotonic", lambda: next(monotonic_values))
 
     signals = gather._build_workiq_signals(
@@ -10303,7 +10353,7 @@ def test_build_workiq_signals_honors_timeout_and_total_budget(monkeypatch) -> No
 
     assert len(signals) == 2
     assert sum((signal.metadata or {}).get("workiq_plan_budget_exhausted") is True for signal in signals) == 1
-    assert bridge.timeouts == [5]
+    assert bridge.timeouts == [3]
     assert bridge.questions == ["Find current status. Focus on Adventure on Northwind. Keywords: shared status."]
 
 
@@ -15772,11 +15822,11 @@ def test_gather_program_persists_workiq_discovery_runtime_failures(monkeypatch, 
     assert artifacts.integration_error_count == 1
     assert artifacts.integration_errors[0].source == "workiq"
     assert artifacts.integration_errors[0].stage == "discovery"
-    assert artifacts.integration_errors[0].message == "teams discovery failed: mcp request timed out"
+    assert artifacts.integration_errors[0].message == "discovery:teams:29e133efed42: teams discovery failed: mcp request timed out"
     assert gather_state is not None
     assert gather_state.integration_error_details[0].source == "workiq"
     assert gather_state.integration_error_details[0].stage == "discovery"
-    assert gather_state.channels["workiq"]["last_error"] == "teams discovery failed: mcp request timed out"
+    assert gather_state.channels["workiq"]["last_error"] == "discovery:teams:29e133efed42: teams discovery failed: mcp request timed out"
 
 
 def test_gather_program_persists_previous_run_snapshot(monkeypatch, tmp_path: Path) -> None:
@@ -16435,11 +16485,11 @@ def test_gather_program_appends_ai_extracted_actions_when_ai_is_enabled(monkeypa
     assert artifacts.integration_error_count == 1
     assert artifacts.integration_errors[0].source == "workiq"
     assert artifacts.integration_errors[0].stage == "discovery"
-    assert artifacts.integration_errors[0].message == "teams discovery failed: mcp request timed out"
+    assert artifacts.integration_errors[0].message == "discovery:teams:29e133efed42: teams discovery failed: mcp request timed out"
     assert gather_state is not None
     assert gather_state.integration_error_details[0].source == "workiq"
     assert gather_state.integration_error_details[0].stage == "discovery"
-    assert gather_state.channels["workiq"]["last_error"] == "teams discovery failed: mcp request timed out"
+    assert gather_state.channels["workiq"]["last_error"] == "discovery:teams:29e133efed42: teams discovery failed: mcp request timed out"
 
     program = Program(
         schema_version="2.0",
@@ -16899,6 +16949,41 @@ def _m365_query_plan_program() -> Program:
         ),
         m365=M365Config(enabled=True, prefer_agency=True),
     )
+
+
+def test_build_workiq_signals_transcript_id_keeps_base_meeting_fallback(monkeypatch) -> None:
+    from uuid import NAMESPACE_URL, uuid5
+    from src.commands.gather_workiq_helpers import WorkIQQueryPlan
+
+    class Bridge:
+        def probe(self):
+            return AgencyCapabilities(available=True, has_workiq=True)
+
+        def ask_workiq(self, question, **kwargs):
+            if "Use my Microsoft 365 calendar and meetings to answer." in question:
+                return {"events": [{"id": "native-event", "meetingId": "calendar-meeting",
+                                    "startDateTime": "2026-06-20T10:00:00Z"}]}
+            return {"id": "transcript-fallback", "transcriptId": "transcript-native",
+                    "content": "Synthetic", "captured_at": "2026-06-20T10:00:00Z"}
+
+    monkeypatch.setattr(gather, "_build_workiq_query_plans", lambda **_: (
+        WorkIQQueryPlan("meeting_series:synthetic", "synthetic", mcp_tool="calendar_gather",
+                        include_transcripts=True),
+    ))
+    monkeypatch.setattr(gather, "_tracked_workstream_ids_by_m365_id",
+                        lambda *args, **kwargs: {"transcript-fallback": "acme"})
+    signals = gather._build_workiq_signals(
+        program=_m365_query_plan_program(), program_id="acme",
+        as_of=datetime(2026, 6, 21, tzinfo=timezone.utc), items=(),
+        workstreams=(Workstream(id="acme", name="Acme"),), bridge=Bridge(),
+    )
+    assert len(signals) == 1
+    signal = signals[0]
+    assert signal.thread_id == "transcript-fallback"
+    assert signal.workstream_id == "acme"
+    assert signal.id == str(uuid5(NAMESPACE_URL,
+        "acme|workiq/transcript|acme|native-event|2026-06-20T10:00:00+00:00"))
+    assert signal.metadata["transcript_id"] == "transcript-native"
 
 
 def test_query_plans_email_subject_filters_emit_when_no_threads_or_keywords() -> None:
@@ -17804,7 +17889,8 @@ def test_transcript_fragment_attribution_and_grouped_evidence_keep_distinct_sign
     assert len(clean_signals) == 1
     assert clean_signals[0].metadata["native_message_id"] == parent_id
     assert clean_signals[0].metadata["message_id"] == parent_id
-    assert series_id not in repr(clean_signals)
+    assert clean_signals[0].metadata["series_master_id"] == series_id
+    assert clean_signals[0].metadata["native_message_id"] == parent_id
     clean_program_id = f"{program_id}-clean"
     record_workiq_provenance(
         workiq_signals=clean_signals,
@@ -17834,7 +17920,7 @@ def test_transcript_fragment_attribution_and_grouped_evidence_keep_distinct_sign
     assert {signal.timestamp for signal in signals} == {
         datetime(2026, 10, 28, 15, 0, tzinfo=timezone.utc),
     }
-    assert series_id not in repr(signals)
+    assert {signal.metadata["series_master_id"] for signal in signals} == {series_id}
     assert len(gather._dedupe_workiq_signals(signals)) == 2
     assert len(dedupe_signals(signals)) == 2
     for signal in signals:

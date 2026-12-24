@@ -21,6 +21,8 @@ from src.core.attribution_engine import build_inline_citations
 from src.core.deck_renderer import DeckRenderer
 from src.core.forecast_engine import ForecastAssessment, build_forecast_assessment
 from src.core.freshness_engine import build_freshness_report
+from src.core.rev.health import build_program_effective_completeness
+from src.core.effective_completeness import ado_population_known
 from src.core.html_renderer import HTMLRenderer, RenderContext, render_projector_variant
 from src.core.jinja_filters import configure_scorecard_labels
 from src.core.journal import read_signals
@@ -229,6 +231,13 @@ class RenderStage:
             hygiene_warnings=(),
             review_status=review_status,
             manifest_id=uuid.uuid4().hex,
+            source_completeness=(
+                build_program_effective_completeness(
+                    ctx.resolved_v2.program.id, programs_root=ctx.programs_root,
+                    manifest=ctx.gather_run_manifest, use_latest=False,
+                )
+                if ctx.resolved_v2 is not None else None
+            ),
         )
 
         item_urls = support.build_item_urls(ctx.bundle, ctx.items)
@@ -418,6 +427,7 @@ class RenderStage:
                 items=ctx.items,
                 as_of=ctx.data_as_of,
                 programs_root=ctx.programs_root,
+                population_known=ado_population_known(report.source_completeness),
             )
             if vitality_settings.newsletter_aggregate:
                 ado_vitality = build_vitality_section(

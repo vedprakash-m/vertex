@@ -90,7 +90,7 @@ def _render_finding(
     )
     evidence = (
         "".join(f"<li>{_safe_evidence_link(ref)}</li>" for ref in finding.evidence_refs)
-        if finding.evidence_refs
+        if finding.evidence_refs and not finding.finding_id.startswith("source.completeness.")
         else f"<li>{'not available' if exception_view is not None else 'none'}</li>"
     )
     limitation = (

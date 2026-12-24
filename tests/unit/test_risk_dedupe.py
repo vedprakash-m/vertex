@@ -11,6 +11,7 @@ from src.core.risk_dedupe import (
     derive_risk_dedupe_key,
     detect_risk_duplicates,
     merge_inactive_duplicate_provenance,
+    plan_risk_merges,
 )
 from src.core.risk_register_engine import _risk_entry_to_record, load_risk_register, save_risk_register
 
@@ -216,3 +217,15 @@ def test_detect_supersede_self_cycle_after_chain() -> None:
         RiskDedupeFinding(kind="supersede_chain", risk_ids=("a", "b")),
         RiskDedupeFinding(kind="supersede_cycle", risk_ids=("b",)),
     )
+
+
+def test_risk_merge_plans_without_writing(tmp_path: Path) -> None:
+    root = tmp_path / "programs"
+    active = _risk("active", dedupe_key="same")
+    inactive = _risk("inactive", dedupe_key="same", status=RiskStatus.CLOSED, source_signal_ids=("old",))
+    save_risk_register("acme", (active, inactive), programs_root=root)
+    assert plan_risk_merges((active, inactive)) == (("inactive", "active"),)
+    assert plan_risk_merges((active, replace(inactive, status=RiskStatus.OPEN))) == ()
+    assert load_risk_register("acme", programs_root=root) == (active, inactive)
+    assert plan_risk_merges((active, replace(inactive, superseded_by="other"))) == ()
+    assert plan_risk_merges((active, replace(inactive, superseded_by="active"))) == ()

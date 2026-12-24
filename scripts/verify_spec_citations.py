@@ -130,7 +130,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="PS-3: incremental-projection function already exists (Track D is a wiring task)",
         path="src/core/ledger/program_views.py",
-        line=293,
+        line=298,
         must_contain="def project_events_incremental_to_sqlite",
     ),
     Citation(
@@ -166,7 +166,7 @@ CITATIONS: tuple[Citation, ...] = (
     Citation(
         claim="Track B (closed 2026-07-08): render_stage.py's former 7th risk-read call site now reuses ctx.risks, falling back to _load_current_risks only for isolated-stage execution",
         path="src/core/stages/render_stage.py",
-        line=734,
+        line=742,
         must_contain="_load_current_risks",
     ),
     Citation(

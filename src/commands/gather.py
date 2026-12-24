@@ -138,6 +138,7 @@ from src.commands.gather_pipeline.uil_binding_stage import resolve_uil_channel_b
 from src.commands.gather_pipeline.workiq_prefetch_stage import resolve_workiq_signals as _resolve_workiq_signals
 from src.commands.gather_workiq_helpers import _truncate_signal_text, build_workiq_fragment_signal_text as _build_workiq_fragment_signal_text, build_workiq_signal_text as _build_workiq_signal_text, dedupe_workiq_signals as _dedupe_workiq_signals, extract_work_item_refs as _extract_work_item_refs, workiq_fragment_message_id as _workiq_fragment_message_id, workiq_message_identity as _workiq_message_identity, workiq_quarantine_reason as _workiq_quarantine_reason, workiq_signal_fragments as _workiq_signal_fragments, workiq_source_type as _workiq_source_type, workiq_timestamp as _workiq_timestamp
 from src.ai.m365_topic_router import M365TopicRouter, resolve_m365_topic_router as _resolve_m365_topic_router
+from src.ai.local_router_registry import observe_keyword_routing
 from src.commands.console_output import echo_console_safe
 from src.core.ado_enrichment import ADO_ANALYTICS_HISTORY_FIELDS, ADO_CHILD_BATCH_FIELDS, ADO_RISK_ASSESSMENT_COMMENT_FIELD, ADO_RISK_ASSESSMENT_FIELD, build_analytics_history, build_child_work_items, build_significant_findings, extract_child_ids_by_parent, infer_ado_risk_level, normalize_risk_assessment, serialize_trajectory_points
 from src.commands.gather_pipeline.provider_facade import ADOClient
@@ -280,7 +281,7 @@ from src.core.exceptions import AuthError, ConfigError, CredentialExpired, Query
 from src.core.failure_taxonomy import classify_exception, safe_failure_suffix
 from src.core.leakage_detector import LeakageReport, detect_leakage, load_approved_workiq_signals
 from src.core.m365_signal_corpus import build_m365_corpus_texts_by_workstream, build_m365_reassign_corrections_by_workstream, build_m365_rejected_texts_by_workstream, load_approved_m365_corpus_signals
-from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id
+from src.core.m365_identifiers import normalize_meeting_id, normalize_thread_id, safe_workiq_provider_error
 from src.core.m365_registry_store import M365RegistryArtifact, build_auto_meeting_artifact_id, build_auto_thread_artifact_id, describe_current_m365_registry_promotion_blockers, ensure_m365_registry_bootstrap, is_current_m365_registry_promotion_candidate, load_m365_registry, read_m365_routing_feedback_events, refresh_m365_registry_metrics, tracked_registry_thread_ids, upsert_m365_registry_artifacts
 from src.core.metric_models import MetricObservation
 from src.core.integration_types import (
@@ -1163,11 +1164,16 @@ def _gather_program_impl(
             for error in integration_error_details[error_start_index:]
             if error.source == channel
         )
+        incomplete = tuple(
+            f"WorkIQ query incomplete: {receipt.query_name}."
+            for receipt in plan_receipts
+            if receipt.status in {"incomplete", "error"}
+        ) if channel == "workiq" else ()
         channel_outcomes.append(
             ChannelOutcomeEntry(
                 channel=channel,
-                degraded=bool(new_errors),
-                degrade_reason=new_errors[0] if new_errors else None,
+                degraded=bool(new_errors or incomplete),
+                degrade_reason=next(iter(new_errors or incomplete), None),
                 elapsed_seconds=perf_counter() - started_at,
                 ado_call_count=ado_call_count,
                 plan_receipts=plan_receipts,
@@ -3884,6 +3890,7 @@ def _build_workiq_signals(
             max_call_timeout_seconds=timeout_seconds or AgencyBridge.WORKIQ_TIMEOUT,
         )
     )
+    initial_workiq_run_budget = deadline_bridge.budget
     if immediately_exhausted:
         deadline_bridge.deadline_error = (
             "WorkIQ phase deadline or call budget exhausted before transport."
@@ -3932,6 +3939,9 @@ def _build_workiq_signals(
     )
     if not query_plans:
         raise typer.BadParameter(f"Program '{program_id}' is missing workiq query configuration.")
+    initial_workiq_run_budget.register_queries(tuple(plan.query_name for plan in query_plans))
+    if programs_root is not None:
+        initial_workiq_run_budget.register_queries(("discovery:calendar", "discovery:email", "discovery:teams"))
     if not immediately_exhausted:
         capabilities = deadline_bridge.probe()
         if not capabilities.available or not capabilities.has_workiq:
@@ -3950,13 +3960,16 @@ def _build_workiq_signals(
     unusable_response_count = 0
     budget_signal_added = False
     if immediately_exhausted:
+        initial_workiq_run_budget.mark_pending_incomplete()
         signals.append(_build_workiq_plan_budget_signal(
             program_id=program_id,
             as_of=as_of,
             integration_error_sink=integration_error_sink,
+            incomplete_queries=tuple(initial_workiq_run_budget.incomplete_queries),
         ))
         budget_signal_added = True
     for plan_index, plan in enumerate(query_plans):
+        initial_workiq_run_budget.start_query(plan.query_name)
         plan_started_perf = perf_counter()
         plan_started_at = datetime.now(timezone.utc)
         transport = plan.mcp_tool or "ask_workiq"
@@ -4020,22 +4033,40 @@ def _build_workiq_signals(
                     limit=int((plan.tool_args or {}).get("limit", _M365_DISCOVERY_RESULT_LIMIT)),
                     timeout_seconds=effective_timeout,
                 )
+                if not page.records:
+                    calendar_error = bridge_client.last_mcp_error()
+                    if calendar_error:
+                        receipt_error = calendar_error
+                        initial_workiq_run_budget.note_provider_error(calendar_error)
                 transcript_reader = TranscriptReader(bridge_client) if plan.include_transcripts else None
                 allowed_ids = {normalize_thread_id(thread_id) for thread_id in plan.allowed_thread_ids if normalize_thread_id(thread_id)}
                 meetings_payload: list[dict[str, Any]] = []
                 for record in page.records:
                     record_meeting_id = normalize_thread_id(record.meeting_id or record.source_id or record.web_url)
-                    if allowed_ids and record_meeting_id not in allowed_ids:
+                    record_series_id = normalize_thread_id(record.series_master_id)
+                    if allowed_ids and record_meeting_id not in allowed_ids and record_series_id not in allowed_ids:
                         continue
                     transcript = (
                         transcript_reader.get_transcript(meeting_id=record.meeting_id)
                         if transcript_reader is not None and record.meeting_id
                         else None
                     )
+                    if transcript is None and transcript_reader is not None and record.meeting_id:
+                        transcript_error = bridge_client.last_mcp_error()
+                        if transcript_error:
+                            if any(word in transcript_error.casefold() for word in ("timed out", "timeout", "deadline", "budget exhausted")):
+                                initial_workiq_run_budget.mark_incomplete(
+                                    f"transcript:{record.meeting_id}", "cut_off",
+                                )
+                                initial_workiq_run_budget.mark_incomplete(plan.query_name, "cut_off")
+                            receipt_error = receipt_error or transcript_error
                     meetings_payload.append(
                         {
                             "eventId": record.source_id,
                             "meetingId": transcript.meeting_id if transcript and transcript.meeting_id else record.meeting_id,
+                            "transcriptId": transcript.transcript_id if transcript else None,
+                            "seriesMasterId": record.series_master_id,
+                            "occurrenceId": record.occurrence_id,
                             "subject": transcript.title if transcript and transcript.title else record.subject,
                             "summary": transcript.content if transcript and transcript.content else None,
                             "webUrl": transcript.web_url if transcript and transcript.web_url else record.web_url,
@@ -4054,6 +4085,11 @@ def _build_workiq_signals(
                         timeout_seconds=effective_timeout,
                     )
                     payload = {"emails": [_mail_record_payload(record) for record in mail_page.records]}
+                    if not mail_page.records:
+                        mail_error = safe_workiq_provider_error(bridge_client.last_mcp_error(), sensitive=plan.question)
+                        if mail_error:
+                            receipt_error = mail_error
+                            initial_workiq_run_budget.note_provider_error(mail_error)
                 elif plan.mcp_tool == "teams_chat":
                     teams_reader = TeamsReader(bridge_client)
                     teams_page = teams_reader.search_messages(
@@ -4064,6 +4100,11 @@ def _build_workiq_signals(
                         timeout_seconds=effective_timeout,
                     )
                     payload = {"messages": [_teams_record_payload(record) for record in teams_page.records]}
+                    if not teams_page.records:
+                        teams_error = safe_workiq_provider_error(bridge_client.last_mcp_error(), sensitive=plan.question)
+                        if teams_error:
+                            receipt_error = teams_error
+                            initial_workiq_run_budget.note_provider_error(teams_error)
                 else:
                     payload = bridge_client.invoke_mcp_tool(
                         "workiq",
@@ -4138,12 +4179,14 @@ def _build_workiq_signals(
             if plan_receipt_callback is not None:
                 plan_receipt_callback(finished_receipt)
             if plan_exception is not None:
+                initial_workiq_run_budget.finish_query()
                 raise plan_exception
         finished_receipt = WorkIQPlanReceipt(
             plan_index=plan_index,
             query_name=plan.query_name,
             transport=transport,
-            status="finished" if receipt_error is None else "error",
+            status="incomplete" if initial_workiq_run_budget.incomplete_queries.get(plan.query_name) == "cut_off"
+            else ("finished" if receipt_error is None else "error"),
             elapsed_seconds=perf_counter() - plan_started_perf,
             error=receipt_error,
             started_at=plan_started_at,
@@ -4166,6 +4209,7 @@ def _build_workiq_signals(
             plan_receipt_sink.append(finished_receipt)
         if plan_receipt_callback is not None:
             plan_receipt_callback(finished_receipt)
+        initial_workiq_run_budget.finish_query()
         signals.extend(
             _signals_from_workiq_payload(
                 payload=payload,
@@ -4188,6 +4232,8 @@ def _build_workiq_signals(
             )
         )
         if bridge_client.exhausted:
+            for skipped_plan in query_plans[plan_index + 1:]:
+                initial_workiq_run_budget.mark_incomplete(skipped_plan.query_name, "not_started")
             if (
                 not budget_signal_added
                 and (
@@ -4199,6 +4245,7 @@ def _build_workiq_signals(
                     program_id=program_id,
                     as_of=as_of,
                     integration_error_sink=integration_error_sink,
+                    incomplete_queries=tuple(initial_workiq_run_budget.incomplete_queries),
                 ))
                 budget_signal_added = True
             if plan_index + 1 < len(query_plans):
@@ -4227,6 +4274,8 @@ def _build_workiq_signals(
                         if plan_receipt_callback is not None:
                             plan_receipt_callback(skipped_receipt)
                 break
+    if bridge_client.exhausted:
+        initial_workiq_run_budget.mark_pending_incomplete()
     for count, reason, invalid_record in (
         (rejected_source_time_count, "missing or invalid source time", False),
         (rejected_identity_count, "missing or invalid source identity", False),
@@ -4352,6 +4401,10 @@ def _run_seeded_source_resolution_pass(
     for intent in candidate_store.list_intents():
         if not _should_attempt_seeded_source_resolution(intent=intent, candidate_store=candidate_store, as_of=as_of):
             continue
+        query_name = f"seeded:{intent.ref_kind.value}:{intent.intent_id}"
+        budget = getattr(bridge_client, "budget", None)
+        if isinstance(budget, WorkIQRunBudget):
+            budget.start_query(query_name)
         topics = _seeded_source_topics_for_intent(
             intent=intent,
             workstreams=workstreams,
@@ -4460,6 +4513,8 @@ def _run_seeded_source_resolution_pass(
                         expires_at=as_of + timedelta(hours=_SEEDED_SOURCE_ATTEMPT_TTL_HOURS),
                     )
                 )
+        if isinstance(budget, WorkIQRunBudget):
+            budget.finish_query()
     return tuple(dict.fromkeys(runtime_errors))
 
 
@@ -4819,6 +4874,7 @@ def _reroute_low_confidence_registry_artifacts(
             recent_rejected_signals=recent_rejected_signals_by_workstream,
             recent_reassign_corrections=recent_reassign_corrections_by_workstream,
         )
+        observe_keyword_routing(decision)
         rerouted_workstream_id = decision.workstream_id or artifact.inferred_workstream
         rerouted_workstreams_by_thread_id[artifact.thread_id] = rerouted_workstream_id
         rerouted_artifacts.append(
@@ -5016,7 +5072,8 @@ def _signals_from_workiq_payload(
     quarantined: dict[str, int] = {}
     for record in records:
         thread_id = _workiq_thread_id(record)
-        if allowed_thread_ids and thread_id not in allowed_thread_ids:
+        series_id = normalize_thread_id(_optional_string(record.get("seriesMasterId")))
+        if allowed_thread_ids and thread_id not in allowed_thread_ids and series_id not in allowed_thread_ids:
             continue
         subject = _workiq_subject(record)
         preview = _workiq_preview(record) or _optional_string(record.get("summary"))
@@ -5048,6 +5105,9 @@ def _signals_from_workiq_payload(
         routed_workstream_id: str | None = None
         if workstream_id is None and thread_id is not None and tracked_workstream_ids_by_m365_id is not None:
             workstream_id = tracked_workstream_ids_by_m365_id.get(thread_id)
+        if (workstream_id is None and allowed_thread_ids and thread_id not in allowed_thread_ids
+                and series_id is not None and tracked_workstream_ids_by_m365_id is not None):
+            workstream_id = tracked_workstream_ids_by_m365_id.get(series_id)
         participant_aliases = _workiq_participant_aliases(record)
         if workstream_id is None and topic_router is not None:
             decision = topic_router.route_artifact(
@@ -5087,10 +5147,10 @@ def _signals_from_workiq_payload(
             metadata: dict[str, Any] = {
                 "source_type": source_type,
                 "message_id": fragment_message_id,
-                "parent_message_id": message_id if source_identity_kind == "native_message" else None,
-                "native_message_id": message_id if source_identity_kind == "native_message" else None,
+                "parent_message_id": message_id if source_identity_kind in {"native_message", "native_transcript"} else None,
+                "native_message_id": message_id if source_identity_kind in {"native_message", "native_transcript"} else None,
                 "message_id_kind": (
-                    "native" if len(fragments) == 1 and source_identity_kind == "native_message"
+                    "native" if len(fragments) == 1 and source_identity_kind in {"native_message", "native_transcript"}
                     else "thread_fallback" if len(fragments) == 1
                     else "derived_fragment"
                 ),
@@ -5105,6 +5165,9 @@ def _signals_from_workiq_payload(
                 "sender_alias": sender_alias,
                 "participant_aliases": ",".join(participant_aliases) if participant_aliases else None,
                 "thread_id": thread_id,
+                "transcript_id": _optional_string(record.get("transcriptId")),
+                "occurrence_id": _optional_string(record.get("occurrenceId")) or _optional_string(record.get("eventId")),
+                "series_master_id": series_id,
                 "entity_link_confidence": ("high" if fragment_entity_refs else "low"),
                 "query_name": query_name,
                 "queried_workstream_id": default_workstream_id,

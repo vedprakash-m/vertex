@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
@@ -156,7 +158,7 @@ def test_meeting_close_real_marker_reacquisition_preserves_identity(tmp_path: Pa
     monkeypatch.setattr(meeting_close_command, "PROGRAMS_ROOT", programs_root)
     monkeypatch.setattr(cli.sys, "argv", ["vertex", "--no-ai"])
     monkeypatch.setattr(meeting_close_command, "_build_ado_client", lambda program: _StubADOClient())
-    marker = "Action: Confirm checkpoint | owner=priya | due=2026-05-14 | refs=WI:101"
+    marker = "Action: Confirm checkpoint | owner=casey | due=2026-05-14 | refs=WI:101"
     contents = [marker]
     monkeypatch.setattr(
         meeting_close_command, "_build_transcript_reader",
@@ -431,7 +433,7 @@ def test_meeting_close_disabled_mode_uses_deterministic_extractor_without_ai_art
                 title="LT Sync",
                 captured_at="2026-05-21T12:00:00+00:00",
                 web_url="https://contoso/meetings/lt-sync-disabled",
-                content="Action: Confirm the ramp packet | owner=priya | due=2026-05-14 | wi=WI:101",
+                content="Action: Confirm the ramp packet | owner=casey | due=2026-05-14 | wi=WI:101",
             )
         ),
     )
@@ -455,6 +457,55 @@ def test_meeting_close_disabled_mode_uses_deterministic_extractor_without_ai_art
     assert artifacts.packet_path is not None and artifacts.packet_path.exists()
     assert artifacts.proposal_path is not None and artifacts.proposal_path.exists()
     assert not (repo_root / "programs" / "acme" / "publications" / "acme" / "ai").exists()
+
+
+def test_meeting_close_production_observes_generic_parity_without_replacing_canonical_actions(
+    tmp_path: Path, monkeypatch, caplog,
+) -> None:
+    repo_root = _seed_repo(tmp_path)
+    monkeypatch.setattr(meeting_close_command, "PROGRAMS_ROOT", repo_root / "programs")
+    monkeypatch.setattr(
+        meeting_close_command, "_build_transcript_reader",
+        lambda: _StubTranscriptReader(TranscriptRecord(
+            meeting_id="parity", title="Parity", captured_at=None, web_url=None,
+            content="Action: Confirm the ramp packet | due=2026-05-14",
+        )),
+    )
+    monkeypatch.setattr(meeting_close_command, "_build_ado_client", lambda program: _StubADOClient())
+    with caplog.at_level(logging.WARNING):
+        artifacts = meeting_close_command.generate_meeting_close_artifacts(
+            program_id="acme", meeting_id="parity", title_override=None,
+            emit_html=False, emit_teams=False, dry_run=True, programs_root=repo_root / "programs",
+        )
+    assert artifacts.mappings[0].action.owner_alias == "unknown"
+    assert "action extraction parity" in caplog.text
+    assert "owner_mismatch" in caplog.text
+    assert "sam" not in caplog.text
+
+
+def test_meeting_close_parity_compares_two_deadlines(tmp_path: Path, monkeypatch, caplog) -> None:
+    from dataclasses import replace
+    from src.ai.action_extractor import observe_deterministic_actions
+
+    repo_root = _seed_repo(tmp_path)
+    monkeypatch.setattr(meeting_close_command, "PROGRAMS_ROOT", repo_root / "programs")
+    monkeypatch.setattr(meeting_close_command, "_build_transcript_reader",
+                        lambda: _StubTranscriptReader(TranscriptRecord(
+                            meeting_id="deadlines", title="Deadlines", captured_at=None, web_url=None,
+                            content="Action: Ship | owner=casey | due=2026-05-14\nAction: Ship | owner=casey | due=2026-05-15",
+                        )))
+    monkeypatch.setattr("src.ai.action_extractor.observe_deterministic_actions",
+                        lambda **kwargs: tuple(replace(item, due_date=date(2026, 5, 16))
+                                               if item.due_date == date(2026, 5, 15) else item
+                                               for item in observe_deterministic_actions(**kwargs)))
+    monkeypatch.setattr(meeting_close_command, "_build_ado_client", lambda program: _StubADOClient())
+    with caplog.at_level(logging.WARNING):
+        meeting_close_command.generate_meeting_close_artifacts(
+            program_id="acme", meeting_id="deadlines", title_override=None,
+            emit_html=False, emit_teams=False, dry_run=True, programs_root=repo_root / "programs",
+        )
+    assert "due_mismatch" in caplog.text
+    assert "2026-05-15" not in caplog.text
 
 
 def test_meeting_close_refuses_terminal_linked_work_item(
@@ -481,7 +532,7 @@ def test_meeting_close_refuses_terminal_linked_work_item(
                 title="LT Sync",
                 captured_at="2026-05-21T12:00:00+00:00",
                 web_url="https://contoso/meetings/lt-sync-closed",
-                content="Action: Confirm the ramp packet | owner=priya | wi=WI:101",
+                content="Action: Confirm the ramp packet | owner=casey | wi=WI:101",
             )
         ),
     )

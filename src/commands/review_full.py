@@ -48,6 +48,11 @@ from src.core.delta_engine import build_deltas
 from src.core.edition_resolver import resolve_edition, get_program_output_dir, get_program_output_root, PROGRAMS_ROOT
 from src.core.engms_content import summarize_engms_page
 from src.core.evidence_engine import build_evidence
+from src.core.effective_completeness import (
+    ado_population_known,
+    parse_effective_completeness,
+    source_completeness_notice,
+)
 from src.core.exceptions import AuthError, ConfigError, QueryError
 from src.core.forecast_engine import ETAForecast, build_forecast_assessment
 from src.core.freshness_engine import build_freshness_report
@@ -535,6 +540,7 @@ def prepare_review_full_context(
         else None
     )
     vitality_settings = vitality_settings_from_program(resolved_v2.raw_program) if resolved_v2 is not None else None
+    effective = parse_effective_completeness(draft_state.get("source_completeness"))
     owner_vitality_rows: tuple[ReviewerVitalityRow, ...] = ()
     if vitality_settings is not None and vitality_settings.reviewer_pane:
         owner_vitality_rows = _build_owner_vitality_rows(
@@ -542,6 +548,7 @@ def prepare_review_full_context(
             items=items,
             as_of=data_as_of,
             programs_root=programs_root,
+            population_known=ado_population_known(effective),
         )
     coverage_gap_rows: tuple[ReviewerTrackedEntryRow, ...] = ()
     coverage_gap_window_days = bundle.config.ado.date_window_days
@@ -650,6 +657,10 @@ def prepare_review_full_context(
             reviewer_context,
             published_verdict_line=render_published_verdict_line(published_verdict),
         )
+    reviewer_context = replace(
+        reviewer_context,
+        source_completeness_notice=source_completeness_notice(effective),
+    )
     return ReviewFullContextData(
         issue_number=resolved_issue_number,
         bundle=bundle,
@@ -2231,6 +2242,7 @@ def _build_owner_vitality_rows(
     items: tuple[WorkItem, ...],
     as_of: datetime,
     programs_root: Path,
+    population_known: bool = True,
 ) -> tuple[ReviewerVitalityRow, ...]:
     if resolved_v2 is None:
         return ()
@@ -2239,7 +2251,20 @@ def _build_owner_vitality_rows(
         items=items,
         as_of=as_of,
         programs_root=programs_root,
+        population_known=population_known,
     )
+    if not population_known:
+        owners: dict[str, tuple[int, int]] = {}
+        for score in vitality_snapshot.scores:
+            if score.owner_alias is not None:
+                fresh, leakage = owners.get(score.owner_alias, (0, 0))
+                owners[score.owner_alias] = (fresh + (score.freshness_grade == "green"), leakage + score.leakage_events)
+        return tuple(
+            ReviewerVitalityRow(
+                owner_alias=owner, composite_score=None, fresh_items=fresh, total_items=None, leakage_events=leakage,
+            )
+            for owner, (fresh, leakage) in sorted(owners.items())
+        )
     owner_aggregates = aggregate_vitality(vitality_snapshot.scores, scope_type="owner")
     return tuple(
         ReviewerVitalityRow(

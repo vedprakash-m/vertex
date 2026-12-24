@@ -11,6 +11,32 @@ from src.core.ado_client import ADOClient
 from src.core.exceptions import AuthError, QueryError, QueryTimeoutError
 
 
+def test_failed_read_response_401_closes_response() -> None:
+    from src.core.exceptions import CredentialExpired
+
+    class Response:
+        status_code = 401
+        headers = {}
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    class Client(ADOClient):
+        def __init__(self) -> None:
+            self._rest_base_url = "https://dev.azure.com/example/One/_apis/wit/"
+            self.organization = "example"
+            self.auth_method = "synthetic"
+
+        def _request_with_progress(self, method: str, url: str, **kwargs: object):
+            return response
+
+    response = Response()
+    with pytest.raises(CredentialExpired):
+        Client()._request_response("GET", "https://dev.azure.com/example/One/_apis/wit/workItems/1")
+    assert response.closed
+
+
 class RecordingADOClient(ADOClient):
     def __init__(self) -> None:
         self.recorded_entity_set: str | None = None

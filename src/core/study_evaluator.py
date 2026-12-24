@@ -12,9 +12,9 @@ PRD §19.5 (evaluation protocol) and Tech Spec §10.2.2 (`vertex readiness study
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
 import math
+from dataclasses import dataclass
+from datetime import date, datetime
 from random import Random
 
 _DEFAULT_MIN_STRATUM_SAMPLES = 60
@@ -79,6 +79,25 @@ class WeightedSavingsObservation:
 class WeightedSavingsResult:
     saved_fraction: float
     lcb_95_saved_fraction: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RollingCycleObservation:
+    cycle_id: str
+    observed_at: datetime
+    observations: tuple[WeightedSavingsObservation, ...]
+    real: bool = False
+    confirmation: tuple[str, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RollingCycleResult:
+    status: str
+    cycle_ids: tuple[str, ...]
+    total_real_cycles: int
+    excluded_cycle_count: int
+    savings: WeightedSavingsResult | None
+    threshold_proposal: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,6 +309,46 @@ def calculate_matched_cycle_savings(
     return WeightedSavingsResult(
         saved_fraction=point_estimate,
         lcb_95_saved_fraction=lower_bound,
+    )
+
+
+def evaluate_rolling_cycles(
+    cycles: tuple[RollingCycleObservation, ...],
+    *,
+    window: int = 8,
+    minimum: int = 4,
+    resamples: int = _BOOTSTRAP_RESAMPLES,
+    seed: int = 0,
+) -> RollingCycleResult:
+    """Measure the latest real cycles without turning proposed thresholds into gates."""
+    if type(window) is not int or type(minimum) is not int or not 2 <= minimum <= window:
+        raise ValueError("window and minimum must be integers with 2 <= minimum <= window")
+    seen: set[str] = set()
+    for cycle in cycles:
+        if not cycle.cycle_id.strip() or cycle.cycle_id in seen:
+            raise ValueError("rolling cycle IDs must be unique and nonempty")
+        seen.add(cycle.cycle_id)
+        if cycle.observed_at.utcoffset() is None:
+            raise ValueError("rolling cycle timestamps must be timezone-aware")
+    confirmed: set[tuple[str, int]] = set()
+    real = []
+    for cycle in sorted(cycles, key=lambda row: row.observed_at):
+        if cycle.confirmation is not None and cycle.confirmation not in confirmed:
+            confirmed.add(cycle.confirmation)
+            real.append(cycle)
+    selected = tuple(real[-window:])
+    savings = None
+    if len(selected) >= minimum:
+        savings = calculate_matched_cycle_savings(
+            tuple(cycle.observations for cycle in selected), resamples=resamples, seed=seed,
+        )
+    return RollingCycleResult(
+        status="observed" if savings is not None else "not_enough_data",
+        cycle_ids=tuple(cycle.cycle_id for cycle in selected),
+        total_real_cycles=len(real),
+        excluded_cycle_count=len(cycles) - len(real),
+        savings=savings,
+        threshold_proposal="proposed: 95% lower bound > 0.80; not a gate",
     )
 
 

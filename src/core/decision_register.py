@@ -60,11 +60,9 @@ def load_decision_lifecycle(
     programs_root: Path = PROGRAMS_ROOT,
     as_of: datetime | None = None,
 ) -> tuple[LifecycleEvent, ...]:
-    from src.core.risk_register_engine import _load_lifecycle_events
-    return _load_lifecycle_events(
-        program_id,
-        "decision.lifecycle",
-        decision_id,
+    from src.core.risk_register_engine import load_domain_lifecycle
+    return load_domain_lifecycle(
+        program_id, "decision", decision_id,
         programs_root=programs_root,
         as_of=as_of,
     )

@@ -510,6 +510,33 @@ class ChannelRegistryStore:
                 """,
                 [tuple(base_values[2:] + [ref_id, ref_kind]) for ref_id, ref_kind in ref_id_kind_pairs],
             )
+            if checkpoint_advances:
+                for ref_id, ref_kind in ref_id_kind_pairs:
+                    if ref_kind != "work_item" or not ref_id.isdigit():
+                        continue
+                    types = sorted({
+                        advance.subresource.value for advance in checkpoint_advances
+                        if advance.work_item_id == int(ref_id) and isinstance(advance.subresource, HydrationSubresource)
+                    })
+                    if not types:
+                        continue
+                    row = conn.execute(
+                        f"SELECT metadata_json FROM registrations WHERE channel = ? AND program_id = ?{provider_clause} AND ref_id = ? AND ref_kind = ?",
+                        tuple(base_values[2:] + [ref_id, ref_kind]),
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    metadata = json.loads(row["metadata_json"] or "{}")
+                    if not isinstance(metadata, dict):
+                        metadata = {}
+                    previous = metadata.get("ado_hydration_watermarks")
+                    watermarks = dict(previous) if isinstance(previous, dict) else {}
+                    watermarks.update({name: _format_datetime(verified_at) for name in types})
+                    metadata["ado_hydration_watermarks"] = watermarks
+                    conn.execute(
+                        f"UPDATE registrations SET metadata_json = ? WHERE channel = ? AND program_id = ?{provider_clause} AND ref_id = ? AND ref_kind = ?",
+                        (json.dumps(metadata, sort_keys=True), *base_values[2:], ref_id, ref_kind),
+                    )
             commit_checkpoint_advances(conn, self.program_id, provider_instance_id, checkpoint_advances, at=verified_at)
 
     def read_hydration_checkpoints(self, provider_instance_id: str, work_item_ids: tuple[int, ...]) -> dict[tuple[int, HydrationSubresource], HydrationCheckpoint]:
@@ -1143,6 +1170,26 @@ class ChannelRegistryStore:
         registrations = tuple(_registration_from_row(row) for row in rows)
         if not registrations:
             return ()
+        if channel == "ado":
+            by_provider: dict[str, list[int]] = {}
+            for registration in registrations:
+                if registration.ref_kind == "work_item" and registration.ref_id.isdigit():
+                    by_provider.setdefault(registration.provider_instance_id, []).append(int(registration.ref_id))
+            checkpoints = {
+                (provider, key[0], key[1]): checkpoint for provider, ids in by_provider.items()
+                for key, checkpoint in read_checkpoints(conn, provider, ids).items()
+                if checkpoint.state == "current" and checkpoint.updated_at is not None
+            }
+            merged: list[ChannelRegistration] = []
+            for registration in registrations:
+                watermarks = dict(registration.hydration_watermarks)
+                if registration.ref_kind == "work_item" and registration.ref_id.isdigit():
+                    for sub in HydrationSubresource:
+                        checkpoint = checkpoints.get((registration.provider_instance_id, int(registration.ref_id), sub))
+                        if checkpoint is not None and checkpoint.updated_at is not None:
+                            watermarks[sub.value] = checkpoint.updated_at
+                merged.append(replace(registration, hydration_watermarks=tuple(sorted(watermarks.items()))))
+            registrations = tuple(merged)
         workstreams = self.get_workstream_map(
             channel,
             tuple((registration.ref_id, registration.ref_kind) for registration in registrations),
@@ -1204,6 +1251,20 @@ class ChannelRegistryStore:
         _validate_ref_id(registration.ref_kind, registration.ref_id)
         _validate_metadata(registration.metadata or {})
         expires_at = seen_at + timedelta(days=ttl_days) if ttl_days is not None else None
+        metadata: dict[str, Any] = dict(registration.metadata or {})
+        if registration.channel == "ado" and registration.hydration_watermarks:
+            metadata["ado_hydration_watermarks"] = {
+                name: _format_datetime(value) for name, value in registration.hydration_watermarks
+            }
+        elif registration.channel == "ado" and "ado_hydration_watermarks" not in metadata:
+            existing = conn.execute(
+                "SELECT metadata_json FROM registrations WHERE channel = ? AND program_id = ? AND provider_instance_id = ? AND ref_id = ? AND ref_kind = ?",
+                (registration.channel, self.program_id, registration.provider_instance_id, registration.ref_id, registration.ref_kind),
+            ).fetchone()
+            if existing is not None:
+                previous = json.loads(existing["metadata_json"] or "{}")
+                if isinstance(previous, dict) and "ado_hydration_watermarks" in previous:
+                    metadata["ado_hydration_watermarks"] = previous["ado_hydration_watermarks"]
         conn.execute(
             """
             INSERT INTO registrations(
@@ -1250,7 +1311,7 @@ class ChannelRegistryStore:
                 registration.signal_yield_last_3[1],
                 registration.signal_yield_last_3[2],
                 registration.ref_title,
-                json.dumps(registration.metadata or {}, sort_keys=True),
+                json.dumps(metadata, sort_keys=True),
                 json.dumps(list(registration.work_item_ids)),
             ),
         )

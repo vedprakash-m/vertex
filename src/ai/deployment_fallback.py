@@ -132,11 +132,17 @@ class FallbackAIClient:
         self._retryable_exceptions = retryable_exceptions or (AIClientError, RuntimeError)
         self._clients: dict[str, LLMProvider] = {}
         self._clients_lock = Lock()
+        self._serving_client: LLMProvider | None = None
 
     @property
     def configured_deployments(self) -> tuple[str, ...]:
         """Return the configured fallback order, not the selected deployment."""
         return self._deployments
+
+    @property
+    def serving_model(self) -> str | None:
+        value = getattr(self._serving_client, "serving_model", None)
+        return value if isinstance(value, str) and value.strip() else None
 
     @property
     def deployment(self) -> str:
@@ -174,6 +180,7 @@ class FallbackAIClient:
         ))
 
     def _dispatch(self, system: str, user: str, max_tokens: int, invoke: Callable[[LLMProvider], ResultT]) -> ResultT:
+        self._serving_client = None
         with use_attempt_sequence(self._attempt_sequence):
             failed: dict[int, BaseException] = {}
             chain = self._open_cost_chain(failed)
@@ -219,7 +226,9 @@ class FallbackAIClient:
                 last_error = failed[index]
                 continue
             try:
-                return invoke(self._get_client(deployment))
+                client = self._get_client(deployment)
+                self._serving_client = client
+                return invoke(client)
             except NON_RETRYABLE_AI_ERRORS:
                 raise
             except self._retryable_exceptions as error:

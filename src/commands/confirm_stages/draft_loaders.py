@@ -30,6 +30,8 @@ from src.core.manifest_writer import chart_gate_evidence_sha256, hash_jsonable, 
 from src.core.models import ReviewSection, ReviewState, ReviewStatus, RunEvidenceSnapshot
 from src.core.overrides_store import OverridesDocument, load_overrides, merge_overrides
 from src.core.program_verdict import (
+    current_dependency_identity,
+    dependency_verdict_warning,
     validate_retained_program_verdict,
     validate_retained_program_verdict_comparison,
 )
@@ -58,6 +60,7 @@ class ConfirmDraftManifest:
     chart_hard_gate_failures: tuple[str, ...] = ()
     recorded_qg22_passed: bool = False
     chart_freshness_evidence: tuple[dict[str, Any], ...] = ()
+    verdict_warnings: tuple[str, ...] = ()
 
     def validate_scope(self, edition_name: str, issue_number: int, programs_root: Path) -> None:
         if (
@@ -222,6 +225,7 @@ def load_confirm_draft_manifest(
     observation = metadata.get("program_verdict_observation") if isinstance(metadata, dict) else None
     comparison = metadata.get("program_verdict_comparison") if isinstance(metadata, dict) else None
     verdict_reference = draft_state.get("program_verdict_observation_sha256")
+    verdict_warnings: tuple[str, ...] = ()
     strict_verdict_draft = (
         draft_state.get("program_fact_snapshot") is not None
         and draft_state.get("edition_type") != "lookback"
@@ -252,6 +256,11 @@ def load_confirm_draft_manifest(
                 capture=capture,
                 report_snapshot_hash=snapshot_hash,
             )
+            warning = dependency_verdict_warning(observation, current_dependency_identity(
+                capture.program_id, programs_root,
+            ))
+            if warning is not None:
+                verdict_warnings = (warning,)
             validate_retained_program_verdict_comparison(
                 comparison,
                 capture_sha256=capture.sha256,
@@ -288,6 +297,7 @@ def load_confirm_draft_manifest(
         chart_freshness_evidence=tuple(chart_evidence or ()),
         program_verdict_observation=dict(observation) if isinstance(observation, dict) else None,
         program_verdict_comparison=dict(comparison) if isinstance(comparison, dict) else None,
+        verdict_warnings=verdict_warnings,
     )
 
 

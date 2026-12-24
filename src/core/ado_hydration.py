@@ -96,7 +96,7 @@ class ADOHydrationProvider:
         *,
         programs_root: Path = PROGRAMS_ROOT,
     ) -> tuple["ADOHydrationProvider", ADOHydrationConfig]:
-        del workstreams
+        del channel_config, workstreams
         if program.ado is None:
             raise ValueError(f"Program '{program.id}' has no ADO config")
         client = ADOClient(
@@ -245,18 +245,13 @@ class ADOHydrationProvider:
                 reseed_by_id = dict(reseeds)
                 for work_item_id in work_item_ids:
                     required: set[HydrationSubresource] = set()
-                    if _requires_item_detail(
-                        row=rows_by_id.get(work_item_id, {}),
-                        registration=registrations_by_id.get(work_item_id),
-                        since=since,
-                        mode=mode,
-                    ):
-                        required.update(
-                            (
-                                HydrationSubresource.REVISIONS,
-                                HydrationSubresource.COMMENTS,
-                            )
+                    required.update(
+                        sub for sub in (HydrationSubresource.REVISIONS, HydrationSubresource.COMMENTS)
+                        if _requires_item_detail(
+                            row=rows_by_id.get(work_item_id, {}), registration=registrations_by_id.get(work_item_id),
+                            since=since, mode=mode, subresource=sub,
                         )
+                    )
                     registration = registrations_by_id.get(work_item_id)
                     if (
                         registration is not None
@@ -297,24 +292,15 @@ class ADOHydrationProvider:
             else:
                 for work_item_id in work_item_ids:
                     registration = registrations_by_id.get(work_item_id)
-                    if (
-                        _requires_item_detail(
-                            row=rows_by_id.get(work_item_id, {}),
-                            registration=registration,
-                            since=since,
-                            mode=mode,
-                        )
-                        or (
-                            registration is not None
-                            and registration.consecutive_hydration_failures > 0
-                        )
-                    ):
-                        required_details[work_item_id] = frozenset(
-                            (
-                                HydrationSubresource.REVISIONS,
-                                HydrationSubresource.COMMENTS,
-                            )
-                        )
+                    required = {
+                        sub for sub in (HydrationSubresource.REVISIONS, HydrationSubresource.COMMENTS)
+                        if _requires_item_detail(
+                            row=rows_by_id.get(work_item_id, {}), registration=registration,
+                            since=since, mode=mode, subresource=sub,
+                        ) or (registration is not None and registration.consecutive_hydration_failures > 0)
+                    }
+                    if required:
+                        required_details[work_item_id] = frozenset(required)
             incremental_revision_checkpoints = {
                 work_item_id
                 : checkpoints[(work_item_id, HydrationSubresource.REVISIONS)]
@@ -331,6 +317,7 @@ class ADOHydrationProvider:
                         registration=registrations_by_id.get(work_item_id),
                         since=since,
                         mode=mode,
+                        subresource=HydrationSubresource.REVISIONS,
                     )
                 )
             }
@@ -793,22 +780,22 @@ def _requires_item_detail(
     registration: ChannelRegistration | None,
     since: datetime,
     mode: HydrationMode,
+    subresource: HydrationSubresource | None = None,
 ) -> bool:
     if mode is not HydrationMode.FULL:
         return False
     # ADF-W2.2: an item already verified more recently than the rolling
     # window only needs fresh detail when it changed after its own watermark.
     effective_since = since
-    if (
-        registration is not None
-        and registration.last_verified_at is not None
-        and registration.last_verified_at > since
-    ):
-        effective_since = registration.last_verified_at
+    watermark = registration.last_verified_at if registration is not None else None
+    if registration is not None and registration.hydration_watermarks and subresource is not None:
+        watermark = dict(registration.hydration_watermarks).get(subresource.value, watermark)
+    if watermark is not None and watermark > since:
+        effective_since = watermark
     # First registration is always a complete bounded fetch even if the item
     # itself predates the rolling window; otherwise it would gain a watermark
     # without ever collecting its initial revisions/comments.
-    never_verified = registration is None or registration.last_verified_at is None
+    never_verified = watermark is None
     return never_verified or _row_changed_since(row, effective_since)
 
 

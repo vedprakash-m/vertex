@@ -102,6 +102,7 @@ def build_workiq_discovery_failure_signal(
 
 def build_workiq_plan_budget_signal(
     *, program_id: str, as_of: datetime, integration_error_sink: list[IntegrationError] | None,
+    incomplete_queries: tuple[str, ...] = (),
 ) -> Signal:
     append_integration_error_once(
         integration_error_sink, source="workiq", stage="budget", error=WORKIQ_PLAN_BUDGET_MESSAGE,
@@ -114,6 +115,7 @@ def build_workiq_plan_budget_signal(
     log.warning("%s", WORKIQ_PLAN_BUDGET_MESSAGE)
     return replace(diagnostic, metadata={
         **diagnostic.metadata, "workiq_plan_budget_exhausted": True,
+        "workiq_incomplete_query_count": len(incomplete_queries),
         "source_event_time": None, "retrieved_at": as_of.isoformat(), "temporal_confidence": "unknown",
     })
 
