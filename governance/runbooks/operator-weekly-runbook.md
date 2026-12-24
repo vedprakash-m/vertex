@@ -12,11 +12,12 @@ This runbook is program-neutral. Replace `<edition>`, `<issue>`, `<program>`, an
    `vertex doctor --edition <edition>`
 3. Render a draft in the approved isolated workspace:
    `vertex report --edition <edition> --dry-run --projector-preview`
-4. Review the HTML, EML, Markdown, and projector artifacts.
-5. Confirm only after every hard gate passes:
-   `vertex confirm --edition <edition> --issue <issue>`
-6. Verify the publication manifest and lineage before manual delivery.
-7. Deliver the EML manually and record the TPM attestation outside the repository.
+4. Prepare the finished issue and blocker summary for Copilot chat:
+   `vertex confirm-ready --edition <edition> --issue <issue> --format json`.
+   This read-only step writes nothing and invokes no AI. Run `vertex confirm-preview --edition <edition> --issue <issue>` as the separate named preview write. Show Ved the link only if its bytes match, plus the short blockers; otherwise say `The issue changed. A new preview is needed.` and offer no confirm. JSON includes the version, item IDs and dates. A gate that can be published openly needs a named reason; hard gates must be fixed. Section approval is never forced.
+5. If Ved chooses an exception, rerun the named preview with `--force-gate GATE:REASON` (repeat per named gate) and show him that exact preview. A changed version or expired choice cannot be reused. The force expires in 24 hours or when the version changes, whichever is first.
+6. Confirm only after Ved chooses `Yes, this is final` for that exact version in chat. The agent records who, when, question, option, edition, issue and version; the record is `owner choice recorded by agent in chat`, not identity proof. The command never prompts or asks for typed text. Do not use `--issue --force` alone.
+7. Verify the publication manifest, failed-gate flags, force record and lineage. The EML path in JSON is for Ved to open in Outlook and send himself. The plain result says: `Issue 2 is final and saved. Nothing was sent. The email is ready to open in Outlook.` No Teams post is performed.
 
 Do not send, confirm, gather live, or write program state unless the current execution authorization explicitly allows that exact step.
 

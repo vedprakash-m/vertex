@@ -9,6 +9,8 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
+
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 from typer import BadParameter
 
 from src.commands import confirm
@@ -59,7 +61,7 @@ def test_original_config_hash_is_required_not_invented(
 def test_forced_confirm_rejects_changed_config_before_render_or_extraction(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool,
 ) -> None:
-    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, forceable_blocker=True)
     programs_root = reports_root.parent / "programs"
     _change_title(programs_root)
     render = Mock(side_effect=AssertionError("Rendering must not run"))
@@ -79,7 +81,7 @@ def test_forced_confirm_rejects_changed_config_before_render_or_extraction(
 def test_forced_confirm_rechecks_fresh_config_after_archive_lock(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, forceable_blocker=True)
     programs_root = reports_root.parent / "programs"
     overrides = programs_root / "acme" / "overrides" / "issue_001.yaml"
     before_overrides = overrides.read_bytes()
@@ -114,7 +116,7 @@ def test_forced_confirm_rechecks_fresh_config_after_archive_lock(
 def test_forced_confirm_rechecks_program_context_after_archive_lock(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, forceable_blocker=True)
     programs_root = reports_root.parent / "programs"
     draft = confirm._load_draft_state(EDITION_NAME, 1, programs_root=programs_root)
     original_bundle = confirm.load_bundle(
@@ -192,7 +194,7 @@ def test_forced_confirm_rechecks_program_context_after_archive_lock(
 def test_forced_confirm_rechecks_context_after_evidence_fence_acquisition(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
+    reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path, forceable_blocker=True)
     programs_root = reports_root.parent / "programs"
     program_path = programs_root / "acme" / "program.yaml"
     original_fence = archive_transaction.cooperative_capture_fence
@@ -270,7 +272,7 @@ def test_confirm_context_recheck_preserves_nonlegacy_workstream_source(
     caplog.clear()
 
     result = confirm.confirm_issue(
-        EDITION_NAME, 1, force=True, ack_stale_approval=True,
+        EDITION_NAME, 1, ack_stale_approval=True,
         reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
     )
 
@@ -310,7 +312,7 @@ def test_confirm_rejects_late_source_switch_without_fence_expansion(
     caplog.clear()
     with pytest.raises(ConfigError, match="(?i)selectors changed"):
         confirm.confirm_issue(
-            EDITION_NAME, 1, force=True, ack_stale_approval=True,
+            EDITION_NAME, 1, ack_stale_approval=True,
             reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
         )
     checkpoints.assert_not_called()
@@ -346,7 +348,7 @@ def test_legacy_draft_remains_compatible_with_late_context_change(
 
     monkeypatch.setattr(archive_transaction, "ArchiveLock", change_after_lock)
     result = confirm.confirm_issue(
-        EDITION_NAME, 1, force=True, ack_stale_approval=True,
+        EDITION_NAME, 1, ack_stale_approval=True,
         reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
     )
     assert len(entered) == 1
@@ -380,7 +382,7 @@ def test_locked_recheck_resolves_dependencies_after_archive_lock(
     monkeypatch.setattr(archive_transaction, "ArchiveLock", replace_dependency_after_lock)
     with pytest.raises(ConfigError, match=f"Late-bound {dependency}"):
         confirm.confirm_issue(
-            EDITION_NAME, 1, force=True, ack_stale_approval=True,
+            EDITION_NAME, 1, ack_stale_approval=True,
             reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
         )
     checkpoints.assert_not_called()
@@ -407,7 +409,7 @@ def test_unchanged_effective_config_preserves_post_draft_narrative_and_risk_edit
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         path.write_text("# Equivalent program context\n" + yaml.safe_dump(document, sort_keys=True), encoding="utf-8")
     result = confirm.confirm_issue(
-        EDITION_NAME, 1, force=True, reports_root=reports_root,
+        EDITION_NAME, 1, reports_root=reports_root,
         archive_root=archive_root, programs_root=programs_root,
     )
     assert result.exit_code == 0

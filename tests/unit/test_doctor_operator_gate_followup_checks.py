@@ -60,6 +60,9 @@ def test_operator_gate_checkpoint_creation_flags_missing_inventory() -> None:
     assert check.status == "fail"
     assert check.metadata is not None
     assert check.metadata["action_category"] == "config-mismatch"
+    assert "vertex confirm-ready --edition demo" in check.metadata["commands"]
+    assert "vertex confirm-preview --edition demo" in check.metadata["commands"]
+    assert any("--version <approved-version> --choice <recorded-chat-choice>" in command for command in check.metadata["commands"])
 
 
 def test_operator_gate_rollback_drill_requires_recorded_drill(tmp_path) -> None:

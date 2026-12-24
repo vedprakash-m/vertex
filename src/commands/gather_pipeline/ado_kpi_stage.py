@@ -11,6 +11,7 @@ from src.core.ado_client import ADO_WIQL_DEFAULT_TOP, ADOClient
 from src.core.exceptions import QueryError
 from src.core.integration_types import KustoResultSet
 from src.core.kusto_result_contract import admit_kusto_execution
+from src.core.kusto_declared import check_local_limits
 from src.core.m365_payload_support import optional_string as _optional_string
 from src.core.metric_binding_validator import kusto_metric_result_error
 from src.core.models_v2 import KustoQuery, Program, Signal, Workstream
@@ -107,6 +108,8 @@ def build_kusto_kpi_signals(
                 )
             else:
                 execution = executor(query)
+                if query.evidence_contract is not None:
+                    check_local_limits(execution.rows if isinstance(execution, KustoResultSet) else execution, query.evidence_contract)
                 rows, admitted_schema = admit_kusto_execution(
                     execution,
                     query_id=query.id,

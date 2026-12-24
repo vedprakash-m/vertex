@@ -227,6 +227,25 @@ def test_query_work_items_batch_uses_rest_batch_surface() -> None:
     }
 
 
+@pytest.mark.parametrize("count", [200, 238])
+def test_query_work_items_batch_chunks_at_200_and_preserves_order(count: int, monkeypatch) -> None:
+    client = RecordingRestADOClient(payload={})
+    ids = list(range(1000, 1000 + count))
+    requests = []
+
+    def request(method, url, **kwargs):
+        batch = kwargs["json"]
+        requests.append((method, url, batch))
+        return {"value": [{"id": item} for item in batch["ids"]]}
+
+    monkeypatch.setattr(client, "_request_json", request)
+    assert client.query_work_items_batch(ids, ("System.Id",)) == [{"id": item} for item in ids]
+    assert [len(batch["ids"]) for _, _, batch in requests] == ([200, 38] if count == 238 else [200])
+    assert [item for _, _, batch in requests for item in batch["ids"]] == ids
+    assert all(method == "POST" and url.endswith("workitemsbatch?api-version=7.1")
+               and batch["fields"] == ["System.Id"] for method, url, batch in requests)
+
+
 def test_list_work_item_revisions_uses_revisions_endpoint() -> None:
     client = RecordingRestADOClient(payload={"value": [{"rev": 3}]})
 

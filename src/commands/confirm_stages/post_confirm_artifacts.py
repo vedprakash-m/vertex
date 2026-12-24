@@ -23,6 +23,7 @@ from src.core.governed_feedback_lifecycle import (
     FeedbackRetentionClass,
     FeedbackTelemetry,
     FeedbackValue,
+    load_feedback_observations,
     record_feedback_observation,
 )
 from src.core.models import ReportData
@@ -118,6 +119,7 @@ def record_workstream_associations(
             records,
             programs_root=programs_root,
             gather_run_id=gather_run_id,
+            deduplicate=True,
         ), None
     except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError) as error:
         return None, f"Workstream association ledger skipped: {error}"
@@ -187,6 +189,9 @@ def record_governed_feedback_for_v2(
     }
     path: Path | None = None
     try:
+        recorded_ids = {
+            entry.observation_id for entry in load_feedback_observations(resolved_v2.program.id, programs_root=programs_root)
+        }
         for section_id in sorted(set(draft_sections) | set(confirmed_sections)):
             before = " ".join(draft_sections.get(section_id, "").split())
             after = " ".join(confirmed_sections.get(section_id, "").split())
@@ -195,6 +200,8 @@ def record_governed_feedback_for_v2(
             stable_id = str(
                 uuid5(NAMESPACE_URL, f"{resolved_v2.program.id}:{snapshot_ref}:{section_id}")
             )
+            if stable_id in recorded_ids:
+                continue
             path = record_feedback_observation(
                 FeedbackTelemetry(
                     observation_id=stable_id,

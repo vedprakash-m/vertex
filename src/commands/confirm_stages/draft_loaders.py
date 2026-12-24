@@ -513,12 +513,14 @@ def load_confirm_review_status(
     reports_root: Path,
     *,
     programs_root: Path | None = None,
+    capture: list[bytes] | None = None,
 ) -> ReviewStatus:
     expected_section_ids = ("exec_summary",) + tuple(f"ws:{section_id}" for section_id in workstream_section_ids)
     existing = load_review_status(
         edition_name,
         reports_root=reports_root,
-        **({"programs_root": programs_root} if programs_root is not None else {}),
+        programs_root=programs_root,
+        capture=capture,
     )
     if existing is not None and existing.issue_number == issue_number:
         existing_sections = {section.section_id: section for section in existing.sections}

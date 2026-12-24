@@ -337,6 +337,10 @@ def _queries_from_knowledge(knowledge: KnowledgeStore, *, program_id: str) -> li
             queries[-1]["result_limits"] = asdict(query.result_limits)
         if query.expected_cardinality != "zero_ok":
             queries[-1]["expected_cardinality"] = query.expected_cardinality
+        if query.evidence_contract is not None:
+            queries[-1]["evidence_contract"] = asdict(query.evidence_contract)
+            if query.evidence_contract.delta_metric:
+                queries[-1].update(metric_id=query.metric_id, unit=query.unit, result_column=query.result_column)
     return queries
 
 
@@ -396,6 +400,10 @@ def _kpi_chart_queries(resolved: ResolvedEdition, *, golden_ids: set[str]) -> li
             queries[-1]["result_limits"] = asdict(query.result_limits)
         if query.expected_cardinality != "zero_ok":
             queries[-1]["expected_cardinality"] = query.expected_cardinality
+        if query.evidence_contract is not None:
+            queries[-1]["evidence_contract"] = asdict(query.evidence_contract)
+            if query.evidence_contract.delta_metric:
+                queries[-1].update(metric_id=query.metric_id, unit=query.unit, result_column=query.result_column)
     return queries
 
 

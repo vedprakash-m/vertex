@@ -11,6 +11,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from tests.support.confirm_test_flow import cli_choice, confirm_test_flow  # noqa: F401
+
 import src.commands.confirm as confirm
 from src.commands.confirm_stages import baseline_followthrough
 from src.core.calibration_engine import read_calibration_prior, write_calibration_prior
@@ -78,7 +80,6 @@ def test_confirm_calibration_stays_in_selected_workspace(
         edition_name=EDITION_NAME,
         issue_number=1,
         dry_run=dry_run,
-        force=True,
         legacy_regex_extractor=True,
         reports_root=reports_root,
         archive_root=archive_root if explicit_archive else None,
@@ -124,7 +125,8 @@ def test_confirm_cli_uses_captured_external_workspace_for_calibration(
     result = subprocess.run(
         [
             sys.executable, "-B", "cli.py", "confirm", "--edition", EDITION_NAME,
-            "--issue", "1", "--force", "--legacy-regex-extractor",
+            "--issue", "1", "--legacy-regex-extractor",
+            *cli_choice([], EDITION_NAME, 1, reports_root, reports_root.parent / "archive", programs_root),
         ],
         cwd=source,
         env=environment,
@@ -164,7 +166,7 @@ def test_qg8_block_does_not_write_calibration(
     monkeypatch.setattr(confirm, "ARCHIVE_ROOT", decoy_archive)
 
     result = confirm.confirm_issue(
-        EDITION_NAME, 1, force=True, legacy_regex_extractor=True,
+        EDITION_NAME, 1, legacy_regex_extractor=True,
         reports_root=reports_root, programs_root=programs_root,
     )
 

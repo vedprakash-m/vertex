@@ -258,7 +258,7 @@ def test_confirmation_preserves_staged_snapshot_if_issue_becomes_locked(
     staged = edition_root / "staging" / "snapshots" / "issue_079.snapshot.json"
     after_selected = _bytes(edition_root)
     staged_name = str(staged.relative_to(edition_root))
-    assert set(after_selected) == set(before_selected) | {staged_name, ".archive.guard"}
+    assert set(after_selected) == set(before_selected) | {staged_name, "staging\\.confirm-owner.json", ".archive.guard"}
     assert after_selected[".archive.guard"] == b""
     assert all(after_selected[name] == value for name, value in before_selected.items())
     assert snapshot_store.read_snapshot(staged).issue_number == 79

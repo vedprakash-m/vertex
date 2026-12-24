@@ -36,7 +36,9 @@ Architecture decision records, superseded plans, and completed feature specs: `.
 - **CLI:** Typer subcommands, not argparse flags:
   ```
   vertex report --edition acme_weekly --dry-run
-  vertex confirm --edition acme_weekly --issue 12
+  vertex confirm-ready --edition acme_weekly --issue 12
+  vertex confirm-preview --edition acme_weekly --issue 12
+  vertex confirm --edition acme_weekly --issue 12 --version <approved-hash> --choice <recorded-chat-choice>
   vertex freshness --edition acme_weekly
   vertex magazine render --program acme --edition acme_wins --issue 12
   ```

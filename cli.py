@@ -63,7 +63,8 @@ from src.commands.calibration import app as calibration_app
 from src.commands.catchup import build_catchup_event_builder, catchup_command
 from src.commands.capture_lt_deck import capture_lt_deck_command
 from src.commands.commitment import app as commitment_app
-from src.commands.confirm import _preflight_confirm_workspace, confirm_command
+from src.commands.confirm import _preflight_confirm_workspace, confirm_command, confirm_ready_command
+from src.commands.confirm_stages.confirmation_candidate import confirm_preview_command
 from src.commands.context import app as context_app
 from src.commands.config import app as config_app
 from src.commands.connectors import app as connectors_app
@@ -82,6 +83,7 @@ from src.commands.feedback import app as feedback_app
 from src.commands.freshness import _preflight_freshness_workspace, freshness_command
 from src.commands.fleet import fleet_command
 from src.commands.gather import gather_command
+from src.commands.health import app as health_app
 from src.commands.history import history_command
 from src.commands.hypothesis import app as hypothesis_app
 from src.commands.prefetch import prefetch_command
@@ -136,6 +138,7 @@ from src.commands.rev import app as rev_app
 from src.commands.risks import app as risks_app
 from src.commands.salience import app as salience_app
 from src.commands.signals import app as signals_app
+from src.commands.sources import app as sources_app
 from src.commands.storage import app as storage_app
 from src.commands.skip_issue import skip_issue
 from src.commands.status import status_command
@@ -530,6 +533,10 @@ def main(
     no_catchup: bool = typer.Option(False, "--no-catchup", help="Skip the session-start catchup scan for this invocation."),
     edition: str = typer.Option("", "--edition", help="Default edition for natural-language routing (e.g. 'acme_weekly')."),
 ) -> None:
+    if ctx.invoked_subcommand == "sources":
+        if skip_issue_flag:
+            raise typer.BadParameter("--skip-issue cannot be combined with a subcommand.")
+        return
     ctx.with_resource(use_invocation_sink(None))
     command_argv = getattr(ctx, "meta", {}).get("vertex_command_argv")
     if _should_snapshot_readonly_invocation(
@@ -596,7 +603,7 @@ def main(
             ctx.invoked_subcommand == "migrate" and ctx.meta.get("offline_migrate_dry_run") is True
         ):
             return
-        if _feedback_review_invocation(ctx):
+        if _feedback_review_invocation(ctx) or _health_explain_invocation(ctx):
             return
         _maybe_register_tier_decision_sink(ctx)
         if (
@@ -739,6 +746,8 @@ def _should_snapshot_readonly_invocation(
     ctx: typer.Context,
     argv: list[str],
 ) -> bool:
+    if ctx.invoked_subcommand == "sources":
+        return False
     if ctx.invoked_subcommand == "context" and argv[:2] == ["context", "extract"]:
         return False
     if "--dry-run" in argv:
@@ -786,6 +795,8 @@ def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -
         return True
     if ctx.invoked_subcommand == "feedback" and len(argv) >= 2 and argv[0] == "feedback" and argv[1] == "review":
         return True
+    if _health_explain_invocation(ctx, argv) or ctx.invoked_subcommand == "sources":
+        return True
     if ctx.invoked_subcommand == "doctor" and any(
         option in argv for option in ("--metric-bindings", "--operator-gates")
     ):
@@ -802,6 +813,12 @@ def _should_skip_scheduled_db_maintenance(ctx: typer.Context, argv: list[str]) -
 def _feedback_review_invocation(ctx: typer.Context) -> bool:
     argv = getattr(ctx, "meta", {}).get("vertex_command_argv")
     return ctx.invoked_subcommand == "feedback" and isinstance(argv, list) and len(argv) >= 2 and argv[0] == "feedback" and argv[1] == "review"
+
+
+def _health_explain_invocation(ctx: typer.Context, argv: list[str] | None = None) -> bool:
+    if argv is None:
+        argv = getattr(ctx, "meta", {}).get("vertex_command_argv")
+    return ctx.invoked_subcommand == "health" and isinstance(argv, list) and argv[:2] == ["health", "explain"]
 
 
 def _resolve_program_for_session_catchup(argv: list[str]) -> str | None:
@@ -899,6 +916,7 @@ app.add_typer(editor_app, name="editor")
 app.add_typer(entity_aliases_app, name="entity-aliases")
 app.add_typer(facts_app, name="facts")
 app.add_typer(feedback_app, name="feedback")
+app.add_typer(health_app, name="health")
 app.add_typer(kb_app, name="kb")
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(ledger_app, name="ledger")
@@ -922,6 +940,7 @@ app.add_typer(rev_app, name="rev")
 app.add_typer(risks_app, name="risks")
 app.add_typer(salience_app, name="salience")
 app.add_typer(signals_app, name="signals")
+app.add_typer(sources_app, name="sources")
 app.add_typer(storage_app, name="storage")
 admin_app.add_typer(assertion_app, name="assertion")
 admin_app.add_typer(auth_app, name="auth")
@@ -952,6 +971,8 @@ app.command("brief")(brief_command)
 app.command("catchup")(catchup_command)
 app.command("capture-lt-deck")(capture_lt_deck_command)
 app.command("confirm")(confirm_command)
+app.command("confirm-ready")(confirm_ready_command)
+app.command("confirm-preview")(confirm_preview_command)
 app.command("deck-companion")(deck_companion_command)
 app.command("diff")(diff_command)
 app.command("doctor")(doctor_command)

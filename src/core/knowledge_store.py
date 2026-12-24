@@ -10,6 +10,7 @@ from typing import Any, Literal, cast
 from src.core.chart_policy import parse_chart_blocks_publish, parse_chart_cache_ttl
 from src.core.exceptions import ConfigError
 from src.core.kusto_result_limits import parse_kusto_result_limits
+from src.core.kusto_declared import parse_declaration
 from src.core.models_v2 import EngMsPage, KustoQuery, PersonDirectory, PersonProfile, Product, Team
 from src.core.profile_encryption import load_people_profiles_document
 from src.core.yaml_utils import fast_safe_load
@@ -218,6 +219,7 @@ def parse_knowledge_documents(
             ado_filter=_optional_str(entry.get("ado_filter")),
             ado_select=_optional_str(entry.get("ado_select")),
             result_limits=parse_kusto_result_limits(entry.get("result_limits")),
+            evidence_contract=parse_declaration(entry.get("evidence_contract")),
             expected_cardinality=str(entry.get("expected_cardinality", "zero_ok")),
             chart_blocks_publish=parse_chart_blocks_publish(entry.get("chart_blocks_publish", False)),
             chart_cache_ttl_hours=parse_chart_cache_ttl(entry.get("chart_cache_ttl_hours", 26)),

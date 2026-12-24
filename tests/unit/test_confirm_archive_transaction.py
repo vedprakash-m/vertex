@@ -867,6 +867,31 @@ def test_noncooperating_writer_between_stage_and_commit_aborts_before_archive(
     assert effects == ["revalidate-1", "checkpoint", "revalidate-2"]
 
 
+def test_candidate_rechecked_after_staging_and_expiry_aborts(tmp_path, monkeypatch):
+    from src.core.exceptions import ConfirmError
+    kwargs, _ = _spine_inputs(tmp_path, monkeypatch)
+    checks = []
+    def candidate():
+        checks.append("candidate")
+        if len(checks) == 2:
+            raise ConfirmError("Force choice expired")
+    kwargs["revalidate_candidate_fn"] = candidate
+    with pytest.raises(ConfirmError, match="expired"):
+        archive_transaction.execute_archive_transaction(**kwargs)
+    assert checks == ["candidate", "candidate"]
+    assert not (kwargs["programs_root"] / "acme" / "archive" / "acme_weekly" / "staging").exists()
+
+
+def test_already_confirmed_refused_under_lock_before_staging(tmp_path, monkeypatch):
+    kwargs, _ = _spine_inputs(tmp_path, monkeypatch)
+    archive_transaction.execute_archive_transaction(**kwargs)
+    forbidden = Mock(side_effect=AssertionError("staging after confirmed"))
+    kwargs["write_confirmed_fn"] = forbidden
+    with pytest.raises(ConfigError, match="already confirmed"):
+        archive_transaction.execute_archive_transaction(**kwargs)
+    forbidden.assert_not_called()
+
+
 @pytest.mark.parametrize("age_minutes", [0, 31])
 def test_competing_confirmation_refuses_before_revalidation_or_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_minutes: int,
@@ -933,7 +958,7 @@ def test_arc_txn02_real_snapshot_callback_preserves_selected_hardlock(
     before = _bytes(tmp_path)
     with pytest.raises(BaselineLockError):
         archive_transaction.execute_archive_transaction(**kwargs)
-    assert effects == ["revalidate", "checkpoint"]
+    assert effects == []
     guard = selected / "acme" / "archive" / "acme_weekly" / ".archive.guard"
     assert _bytes(tmp_path) == before | {str(guard.relative_to(tmp_path)): b""}
 
@@ -1008,9 +1033,13 @@ def test_arc_txn05_real_archive_promotion_failure_restores_selected_bytes(
     from tests.unit.test_archive_workspace_context import _bytes
 
     kwargs, effects = _spine_inputs(tmp_path, monkeypatch)
-    kwargs.update(issue_number=78, artifacts=(None, None, replace(kwargs["artifacts"][2], issue_number=78), None, "replacement html", "replacement md", kwargs["artifacts"][6]))
-    kwargs["manifest"] = replace(kwargs["manifest"], issue_number=78)
+    kwargs.update(issue_number=79, artifacts=(None, None, replace(kwargs["artifacts"][2], issue_number=79), None, "replacement html", "replacement md", kwargs["artifacts"][6]))
+    kwargs["manifest"] = replace(kwargs["manifest"], issue_number=79)
     selected = kwargs["programs_root"]
+    edition_root = selected / "acme" / "archive" / "acme_weekly"
+    for name in ("html", "md", "snapshots"):
+        old = next((edition_root / name).glob("issue_078.*"))
+        (edition_root / name / old.name.replace("078", "079")).write_bytes(old.read_bytes())
     promote = archive_store._promote_file_with_rollback
     count = 0
 

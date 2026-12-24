@@ -7,7 +7,7 @@
 
 ## Changelog
 
-- Last updated: 2026-12-23 - Document read-only risk merge/advisory commands and meeting-close parity diagnostics.
+- Last updated: 2026-12-23 - Document read-only risk merge/advisory commands, meeting-close parity diagnostics, W4 health explanation and partial surface comparison, W5 offline reconciliation and opt-in Kusto evidence declarations.
 - Last updated: 2026-12-22 - Specify the Article newsletter send card, title-banner identity, email-safe canvas checks and card layout; keep evidence labels as gated data without printing them.
 - Last updated: 2026-12-12 - Replace screenshot-file review with an always-available preview banner, structural QA and the Owner's desktop and 390 px confirmation at release approval; live visual qualification remains `TODO-VERIFY`.
 - Last updated: 2026-12-12 - Add configured SharePoint typography and styled authoring preview for the human-run newsletter lane.
@@ -703,6 +703,8 @@ and nested configuration key-order changes retain eligible cache reuse.
 
 **Invalid SLO targets (RELO-W3.5f):** A nonfinite configured target is a configuration/hydration failure, never an OK/BREACH verdict or successful numeric-history update. Valid zero, absent targets and existing zero-row data-gap presentation remain distinct.
 
+Declared Kusto evidence applies only to queries with `evidence_contract`; none currently exist. Unknown source time warns without dropping an issue or overwriting prior freshness/watermark state. Declared row evidence is privacy-scrubbed in table, highlight and chart modes; omitted facts are counted, and nonfinite or overflowing deltas retain raw evidence without a delta. Provider cancellation and authored KQL order checks are not included.
+
 **Caveats:** 12px, `color: #6B7280` — displayed below the section when present.
 
 ### 3.14 SharePoint editorial-newsletter surface
@@ -1122,7 +1124,13 @@ Per-DRI message with item list, ADO links including "Edit in ADO" deep links.
 - Color in terminal only; stripped when piped
 - Semantic exit codes (§12.3)
 
+Weekly status confirmation has a narrow chat exception to the CLI/TUI-only rule: `vertex confirm-ready` provides a read-only finished issue link only when the preview matches, plus short blockers; otherwise it says `The issue changed. A new preview is needed.` and offers no confirm. `vertex confirm-preview` writes the named preview. Plain text uses edition and section titles, and does not expose gate IDs, codes, hashes, field names or full paths; those belong in JSON detail. The agent presents choices; Ved chooses in Copilot chat. The record is labelled `owner choice recorded by agent in chat`, not proof of identity. No broker, launcher, local page, typed prompt or TTY is required for this status path. A real confirm without that choice is refused.
+
+Show `Fix it`, `Publish and show it openly`, and `Not now` for a past-due blocker. Do not count an item twice when freshness and past-due both apply; suppress a duplicate only while the other blocker remains shown. Item IDs and dates are available in JSON detail. Section approval is separate and never a force option. Show `Nothing blocks this issue. Is this the final version?` with `Yes, this is final` and `Not yet`; list selected exceptions plainly above that question: `1 item will go out marked as past due.` or `N items will go out without a current check.` A forced freshness or past-due item shows actual dates and a neutral reader sentence, for example: `16 target dates are past due and have not been updated.` The preview Ved sees is byte-for-byte the archived HTML, Markdown and EML. On a changed version or expired exception, show that it cannot be used and ask for a fresh choice. Final wording: `Issue 2 is final and saved. Nothing was sent. The email is ready to open in Outlook.` Only actionable warnings follow; JSON includes the EML path. Only Ved sends in Outlook. No Teams post is performed by confirm.
+
 Feedback governance is an operator-only CLI/internal lifecycle surface. Confirm reports a hash-only typed-feedback path when a generated/final difference was captured. It never displays the retained prose because none is stored. Policy promotion with no active governed version fails visibly; expiry disables the active feedback-derived rule without silently falling back to an ungoverned legacy rule.
+
+`vertex health explain --program <id>` shows today's saved rating beside a separate proposed rating, with plain reasons and warnings. It never prints private override or note text. `--surfaces` explicitly labels cockpit, brief, escalate and review as expected from the shared saved rating, not directly read; status absence is a note, not a disagreement. The comparison is partial and never changes existing surfaces. `vertex actuate reconcile-outbound --evidence <file>` reads supplied evidence only, never invokes a provider, and uses one fixed refusal for malformed input; no outbound operation is enabled.
 
 When catchup is enabled and unseen items exist, the CLI may emit a short session-start catchup banner before the requested command output. The banner is advisory, bounded, and summarizes the highest-salience unseen changes rather than replaying full history.
 
@@ -1793,7 +1801,7 @@ Ranking: severity 0 (needs input, dispatch, blocked draft) before 1 (action, gap
 
 **Per-item fields:** Each row shows kind, subject, reason, evidence, fingerprint, authority source and status, observed diff/preview, expected effect, mutation scope and a fingerprint-bound revalidation command. Each item must also show consequence, confidence, safe options with expected effect, authority required, and expiry/escalation (open: RELO-W4.12).
 
-**Mutation boundary:** Local HTML is read-only and has no controls. Approval, override, reconcile or apply happens only through the authenticated CLI/TUI with revalidated hashes and confirmation. ADO provider writes additionally require an interactive TTY, an exact eight-character operation-hash challenge and a one-use hidden-prompt write PAT. Redirected input/output, stored approval and environment/file credentials are refused.
+**Mutation boundary:** Local HTML is read-only and has no controls. The narrow weekly status confirmation chat choice above is recorded with a revalidated version, not identity proof. Other approval, override, reconcile or apply paths remain authenticated CLI/TUI operations with revalidated hashes and confirmation. ADO provider writes additionally require an interactive TTY, an exact eight-character operation-hash challenge and a one-use hidden-prompt write PAT. Redirected input/output, stored approval and environment/file credentials are refused.
 
 **Accessibility (WCAG 2.2 AA target, §15.1):** keyboard-only operation; visible focus; semantic landmarks, headings and tables; skip link; screen-reader names and state announcements; non-color-only status and diff cues; sufficient contrast; zoom/reflow; equivalent plain-text CLI output. Automated accessibility and golden-structure tests cover the HTML; changed critical remediation flows also require manual keyboard and screen-reader checks. Human WCAG audit and measured operator proficiency remain unqualified (open: RELO-W4.12).
 
@@ -1803,7 +1811,7 @@ Ranking: severity 0 (needs input, dispatch, blocked draft) before 1 (action, gap
 
 - No percentage appears on an operator surface without its numerator, denominator, window and evidence class (open: RELO-W6.3).
 - Remediation output never certifies: missing or malformed evidence is shown as unavailable or `INSUFFICIENT_EVIDENCE`, and a terminal-state report never implies product-vision completion.
-- Approval, override, reconcile and apply re-enter only through authenticated CLI/TUI execution, which revalidates snapshot and payload hashes; HTML may offer copyable command plans and local links, never controls.
+- Except for the narrow status confirmation chat choice in §12.1, approval, override, reconcile and apply re-enter only through authenticated CLI/TUI execution, which revalidates snapshot and payload hashes; HTML may offer copyable command plans and local links, never controls.
 - Before an operation class leaves shadow (open: RELO-W4.12):
   - each operator completes role-based training covering blocked-draft semantics, source gaps, evidence/snapshot explanation, exception triage, approval expiry and uncertain-effect reconciliation;
   - the runbook gives a short guided scenario and the exact halt/escalation route for each permitted remediation;
@@ -2125,6 +2133,7 @@ Pass condition: generated cards stay within body/action limits, preserve risk em
 - Terminal (`vertex cockpit show`) and standalone HTML (`vertex cockpit show --as-of <timezone-aware-ISO> --format html` / `build`) are the two supported renders; the HTML output is one self-contained document (inline `<style>` only, no external JS/CSS, no network requests — safe to open via `file://`). Retained show emits HTML to stdout without writing a file; fresh show supports human/JSON, not HTML.
 - **System-health labels are distinct from program-risk colors**: system/source-health state (`[OK]` / `[Degraded]`) renders as text labels or neutral icons, never the canonical risk-color palette (`RISK_COLORS`) — program risk continues to be the only concept color is reserved for, per §1.2's platform-wide "Color = Risk. Always. Only." rule.
 - **Effective source completeness is truth-labelled:** cockpit and `doctor --rev-health` use one downgrade-only projection. A missing/partial/failed/truncated/degraded manifest renders an unknown completeness finding with stable reasons; inability to compute the projection renders `source.completeness.unavailable`. It never appears as healthy silence, and the legacy base value is retained only as context. Doctor JSON/CLI and cockpit JSON/terminal/HTML expose the same reason set (RELO-W2.4/W2.5, OD-5).
+- `vertex sources explain` reads saved runs only and captures nothing new. Human and JSON output use generated scope labels rather than saved IDs; missing or malformed evidence stays `not recorded`, and a healthy source without completeness proof says `no failure recorded; completeness not recorded`. Empty results without proof say `empty but not proven, earlier data may still be shown`.
 - `doctor --schedule-health` and scheduled-gather readiness show malformed, unauthorized, overlapping, missed, crashed or unbacked readiness as failed/degraded state with bounded guidance. A caller-supplied principal string is not displayed as authorization, and no scheduled or optional channel is shown complete without evidence-backed deployment/source/shadow/cycle artifacts.
 - Accessibility: skip-link + semantic landmarks (`<header>`/`<main>`/`<section aria-labelledby>`) for keyboard navigation; targets WCAG 2.2 AA (§15.1's reconciled note) rather than the platform-wide 2.1 AA baseline.
 - Every evidence-derived string is escaped; an evidence ref renders as a real clickable link only when it parses as an allowlisted `http`/`https` URL — anything else (`javascript:`, `file:`, a bare id) renders as plain escaped text, never a clickable link.

@@ -1045,7 +1045,7 @@
       <aside class="pane">
         <div class="pane-header">
           <h2>Evidence</h2>
-          <p>Each section is collapsed by default when approved. Review state is read-only here; update via `vertex review-sections set ...`.</p>
+          <p>Each section is collapsed by default when approved. Review state is read-only here.</p>
         </div>
         <div class="evidence-stack">
           {% if anticipated_questions %}
@@ -1444,10 +1444,6 @@
               </div>
               {% endif %}
 
-              <div class="section-card command-card">
-                <h3>Update Review State</h3>
-                <code>vertex review-sections set --edition {{ edition_name }} --section {{ section.section_id }} --state approved --note "LGTM"</code>
-              </div>
             </div>
           </details>
           {% endfor %}

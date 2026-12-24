@@ -23,6 +23,7 @@ def build_eml_bytes(
     from_email: str | None,
     generated_at: datetime,
     mark_as_draft: bool = True,
+    boundary: str | None = None,
 ) -> bytes:
     message = EmailMessage()
     message["Subject"] = subject
@@ -41,6 +42,8 @@ def build_eml_bytes(
     plain_text = text_body.strip() or "See HTML body."
     message.set_content(plain_text)
     message.add_alternative(html_body, subtype="html")
+    if boundary is not None:
+        message.set_boundary(boundary)
     return message.as_bytes(policy=SMTP)
 
 

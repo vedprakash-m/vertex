@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 import yaml
 
-from src.commands.confirm import confirm_issue
+from tests.unit.test_commands_confirm import confirm_issue
 from src.commands.report import generate_report_draft
 from src.core.narrative_store import get_narratives_dir
 from src.core.overrides_store import get_overrides_path
@@ -123,12 +123,13 @@ def test_report_and_confirm_html_snapshots(update_golden: bool, monkeypatch, rep
     exec_summary_path.write_text("Confirmed executive summary.\n", encoding="utf-8")
 
     result = confirm_issue(
+        ready_fixture=True,
+        force=True,
         edition_name=EDITION_NAME,
         issue_number=1,
         reports_root=reports_root,
         archive_root=archive_root,
         programs_root=programs_root,
-        force=True,
     )
 
     assert result.exit_code == 0, result.failures

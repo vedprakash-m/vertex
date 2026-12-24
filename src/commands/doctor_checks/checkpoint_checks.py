@@ -35,8 +35,8 @@ def run_checkpoint_doctor(
             f"No confirmed issues exist for program '{program_id}' yet, so no checkpoints are expected."
             if latest_confirmed is None
             else (
-                f"No checkpoints found for program '{program_id}'. `vertex confirm` creates them automatically before archiving; "
-                "run a non-dry-run confirm before attempting `vertex rollback`."
+                f"No checkpoints found for program '{program_id}'. A real `vertex confirm` creates them automatically before archiving; "
+                "start with `vertex confirm-ready`, then `vertex confirm-preview`, and use the approved version and recorded choice before attempting `vertex rollback`."
             )
         )
         return DoctorReport(

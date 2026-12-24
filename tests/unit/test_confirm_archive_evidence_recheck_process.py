@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
+
 from src.commands import confirm as confirm_module
 from src.commands.confirm_stages import archive_transaction
 from src.core.fact_sor_state import get_fact_sor_state_path, load_fact_sor_state, save_fact_sor_state
@@ -172,7 +174,7 @@ def test_actual_confirm_fences_cooperating_writer_in_another_process(
         if writer in {"ledger", "knowledge"}:
             reports_root, archive_root, _ = _prepare_confirmable_weekly_issue(repo_root, tmp_path)
             result = confirm_module.confirm_issue(
-                EDITION_NAME, 1, force=True, ack_stale_approval=True,
+                EDITION_NAME, 1, ack_stale_approval=True,
                 reports_root=reports_root, archive_root=archive_root, programs_root=programs_root,
             )
             assert result.exit_code == 0, result.failures

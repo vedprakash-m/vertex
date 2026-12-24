@@ -39,6 +39,7 @@ from src.core.journal import PROGRAMS_ROOT, read_signals
 from src.core.models import Confidence
 from src.core.models_v2 import SignalReviewDecision, SignalUsageMarker
 from src.core.store_factory import build_signal_store_for_program_id, read_signal_review_log_for_program_id
+from src.core.workspace_lease import ACTUATION_DISPATCH_DOMAIN, acquire_lease, release_lease
 from src.m365.ado_writer import ADORollbackArtifacts, ADOWriter
 
 
@@ -498,11 +499,19 @@ def rollback_audit_action(
     manifest_path = _resolve_audit_proposal_manifest(proposal_ref, programs_root=programs_root)
     program, _ = (program_loader or gather_command_helpers._load_program_context)(record.program_id, programs_root)
     client = (client_factory or _build_ado_client_for_program)(program)
-    return ADOWriter(client, programs_root=programs_root).rollback_manifest(
-        manifest_path,
-        action_id=action_id,
-        rolled_back_at=rolled_back_at,
+    lease = acquire_lease(
+        record.program_id, f"audit-rollback:{action_id}",
+        mutation_domain=ACTUATION_DISPATCH_DOMAIN, programs_root=programs_root,
     )
+    try:
+        return ADOWriter(client, programs_root=programs_root).rollback_manifest(
+            manifest_path,
+            action_id=action_id,
+            rolled_back_at=rolled_back_at,
+            workspace_lease=lease,
+        )
+    finally:
+        release_lease(lease, programs_root=programs_root)
 
 
 def build_audit_timeline(

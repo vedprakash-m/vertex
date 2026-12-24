@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -145,6 +146,95 @@ def test_exact_effect_and_each_authorized_recipient_are_certified() -> None:
     assert not result.mismatches
 
 
+@pytest.mark.parametrize("operation,provider", [("teams_message.v1", "teams"), ("email_message.v1", "graph")])
+def test_disabled_channel_reconciles_supplied_evidence_without_revision(operation: str, provider: str) -> None:
+    from src.m365.outbound_dispatch import reconcile_outbound_effect
+
+    expected = replace(
+        _authorized("alice"), operation=operation, provider=provider,
+        target_identity="channel-1", desired_value={"text": "synthetic"}, preflight_revision=None,
+        provider_correlation_id="correlation-1",
+    )
+    evidence = replace(
+        _evidence(recipient="alice"), operation=operation, provider=provider,
+        target_identity="channel-1", observed_value={"text": "synthetic"},
+        preflight_revision=None, resulting_revision=None,
+    )
+    result = reconcile_outbound_effect(expected, (evidence,))
+    assert result.completed
+    assert result.receipts[0].preflight_revision is None
+    assert result.receipts[0].resulting_revision is None
+    missing = reconcile_outbound_effect(replace(expected, intended_recipients=()), ())
+    assert missing.status == "failed_terminal"
+    assert missing.mismatches == ("outbound effect requires at least one intended recipient",)
+
+
+@pytest.mark.parametrize("change,match", [
+    ({"provider": "wrong"}, "registered provider"),
+    ({"provider_correlation_id": "expected"}, "provider correlation"),
+])
+def test_outbound_shared_check_fences_registered_provider_and_correlation(change: dict, match: str) -> None:
+    from src.m365.outbound_dispatch import reconcile_outbound_effect
+
+    expected = replace(_authorized("alice"), operation="teams_message.v1", provider="teams",
+                       target_identity="channel-1", desired_value={"text": "synthetic"}, preflight_revision=None,
+                       provider_correlation_id="correlation-1")
+    evidence = replace(_evidence(recipient="alice"), operation="teams_message.v1", provider="teams",
+                       target_identity="channel-1", observed_value={"text": "synthetic"},
+                       preflight_revision=None, resulting_revision=None)
+    if "provider" in change:
+        evidence = replace(evidence, provider=change["provider"])
+    expected = replace(expected, **change)
+    result = reconcile_outbound_effect(expected, (evidence,))
+    assert result.status == "failed_terminal"
+    assert match in " ".join(result.mismatches)
+
+
+def test_outbound_requires_separate_expected_correlation() -> None:
+    from src.m365.outbound_dispatch import reconcile_outbound_effect
+
+    expected = replace(_authorized("alice"), operation="teams_message.v1", provider="teams",
+                       target_identity="channel-1", desired_value={"text": "synthetic", "provider_correlation_id": "message-only"},
+                       preflight_revision=None)
+    evidence = replace(_evidence(recipient="alice"), operation="teams_message.v1", provider="teams",
+                       target_identity="channel-1", observed_value=expected.desired_value,
+                       preflight_revision=None, resulting_revision=None)
+    result = reconcile_outbound_effect(expected, (evidence,))
+    assert result.status == "uncertain_remote_state"
+    assert "inconclusive" in " ".join(result.mismatches)
+
+
+def test_offline_command_reads_supplied_outbound_evidence(tmp_path) -> None:
+    import json
+    from typer.testing import CliRunner
+    from src.commands.actuate import app
+
+    expected = replace(_authorized("alice"), operation="teams_message.v1", provider="teams",
+                       target_identity="channel-1", desired_value={"text": "synthetic"}, preflight_revision=None,
+                       provider_correlation_id="correlation-1")
+    evidence = replace(_evidence(recipient="alice"), operation="teams_message.v1", provider="teams",
+                       target_identity="channel-1", observed_value={"text": "synthetic"},
+                       preflight_revision=None, resulting_revision=None)
+    document = _authorized_document("alice")
+    document.update({"operation": expected.operation, "provider": expected.provider,
+                     "target_identity": expected.target_identity, "desired_value": expected.desired_value,
+                     "preflight_revision": None, "provider_correlation_id": "correlation-1"})
+    from dataclasses import asdict
+    observation = asdict(evidence)
+    observation["dispatched_at"] = evidence.dispatched_at.isoformat()
+    observation["observed_at"] = evidence.observed_at.isoformat()
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps({"expected": document, "evidence": [observation]}), encoding="utf-8")
+    result = CliRunner().invoke(app, ["reconcile-outbound", "--evidence", str(path)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["completed"] is True
+    observation["provider"] = "wrong"
+    path.write_text(json.dumps({"expected": document, "evidence": [observation]}), encoding="utf-8")
+    result = CliRunner().invoke(app, ["reconcile-outbound", "--evidence", str(path)])
+    assert result.exit_code == 1
+    assert json.loads(result.output)["status"] == "uncertain_remote_state"
+
+
 def test_missing_recipient_remains_partial_and_never_completes() -> None:
     result = reconcile_effect(_authorized("alice", "bob"), (_evidence(recipient="alice"),))
     assert result.status == "partial"
@@ -152,6 +242,67 @@ def test_missing_recipient_remains_partial_and_never_completes() -> None:
     bob = result.receipt_for("bob")
     assert bob is not None and bob.terminal_status == "uncertain_remote_state"
     assert any("recipient" in mismatch for mismatch in result.mismatches)
+
+
+@pytest.mark.parametrize("change", [
+    {"attempt_count": "private-bad-attempt"},
+    {"attempt_count": True},
+    {"observed_at": "private-bad-time"},
+    {"observed_at": "2026-01-01T00:00:00"},
+    {"observed_value": ["private-bad-value"]},
+])
+def test_offline_command_rejects_invalid_types_without_echo(tmp_path: Path, change: dict[str, object]) -> None:
+    from dataclasses import asdict
+    import json
+    from typer.testing import CliRunner
+    from src.commands.actuate import app
+
+    expected = _authorized_document("alice")
+    evidence = asdict(_evidence(recipient="alice"))
+    evidence["dispatched_at"] = evidence["dispatched_at"].isoformat()
+    evidence["observed_at"] = evidence["observed_at"].isoformat()
+    evidence.update(change)
+    path = tmp_path / "private-file-name.json"
+    path.write_text(json.dumps({"expected": expected, "evidence": [evidence]}), encoding="utf-8")
+    result = CliRunner().invoke(app, ["reconcile-outbound", "--evidence", str(path)])
+    assert result.exit_code == 2
+    assert result.output == "Invalid supplied evidence.\n"
+
+
+@pytest.mark.parametrize("change", [
+    {"recipient": 1}, {"preflight_revision": 0}, {"resulting_revision": "1"}, {"intent_id": ""},
+])
+def test_offline_command_refuses_invalid_observation_identity(tmp_path: Path, change: dict[str, object]) -> None:
+    import json
+    from dataclasses import asdict
+
+    from typer.testing import CliRunner
+
+    from src.commands.actuate import app
+
+    evidence = asdict(_evidence(recipient="alice"))
+    evidence["dispatched_at"] = evidence["dispatched_at"].isoformat()
+    evidence["observed_at"] = evidence["observed_at"].isoformat()
+    evidence.update(change)
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps({"expected": _authorized_document("alice"), "evidence": [evidence]}), encoding="utf-8")
+    assert CliRunner().invoke(app, ["reconcile-outbound", "--evidence", str(path)]).exit_code == 2
+
+
+def test_offline_command_refuses_invalid_envelope_and_missing_evidence(tmp_path: Path) -> None:
+    import json
+
+    from typer.testing import CliRunner
+
+    from src.commands.actuate import app
+
+    path = tmp_path / "evidence.json"
+    for document in ([], {}, {"expected": _authorized_document("alice"), "evidence": {}},
+                     {"expected": _authorized_document("alice"), "evidence": [None]}):
+        path.write_text(json.dumps(document), encoding="utf-8")
+        assert CliRunner().invoke(app, ["reconcile-outbound", "--evidence", str(path)]).exit_code == 2
+    path.unlink()
+    assert CliRunner().invoke(app, ["reconcile-outbound", "--evidence", str(path)]).exit_code == 2
 
 
 @pytest.mark.parametrize(

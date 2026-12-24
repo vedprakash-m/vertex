@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
 
+import pytest
 from typer.testing import CliRunner
 
 from cli import app
@@ -1273,6 +1274,38 @@ def test_audit_rollback_cli_rolls_back_proposal_backed_action_and_records_govern
     assert rollback_payload["evidence_refs"][:2] == ["original_action:action-apply", "ado_proposal:prop-demo"]
     assert "Rolled back 0 ADO update(s) from action action-apply" in rollback_payload["blast_radius"]
     assert "2 failed" in rollback_payload["blast_radius"]
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_audit_rollback_caller_holds_and_releases_program_lease(monkeypatch, tmp_path: Path, failure: bool) -> None:
+    from src.commands import audit
+    from src.core.workspace_lease import ACTUATION_DISPATCH_DOMAIN, read_lease_state
+
+    root = tmp_path / "programs"
+    monkeypatch.setattr(audit, "_find_autonomy_audit_record",
+                        lambda *args, **kwargs: SimpleNamespace(program_id="fixture"))
+    monkeypatch.setattr(audit, "_proposal_reference_from_audit_record", lambda record: "proposal")
+    monkeypatch.setattr(audit, "_resolve_audit_proposal_manifest", lambda *args, **kwargs: root / "manifest.yaml")
+    monkeypatch.setattr(audit.gather_command_helpers, "_load_program_context",
+                        lambda *args, **kwargs: (SimpleNamespace(id="fixture"), ()))
+    monkeypatch.setattr(audit, "_build_ado_client_for_program", lambda program: object())
+    calls = []
+
+    def rollback(self, manifest, *, action_id, rolled_back_at, workspace_lease=None):
+        current = read_lease_state("fixture", mutation_domain=ACTUATION_DISPATCH_DOMAIN, programs_root=root)
+        calls.append((workspace_lease, current))
+        if failure:
+            raise RuntimeError("synthetic failure")
+        return "finished"
+
+    monkeypatch.setattr(audit.ADOWriter, "rollback_manifest", rollback)
+    if failure:
+        with pytest.raises(RuntimeError, match="synthetic failure"):
+            audit.rollback_audit_action("action", program_id="fixture", programs_root=root)
+    else:
+        assert audit.rollback_audit_action("action", program_id="fixture", programs_root=root) == "finished"
+    assert len(calls) == 1 and calls[0][0] is not None and calls[0][0] == calls[0][1]
+    assert read_lease_state("fixture", mutation_domain=ACTUATION_DISPATCH_DOMAIN, programs_root=root) is None
 
 
 def test_audit_rollback_cli_dry_run_previews_without_external_write(monkeypatch, tmp_path: Path) -> None:

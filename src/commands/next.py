@@ -185,8 +185,8 @@ def suggest_next_steps(
                 command=f"vertex review-sections show --edition {edition}",
                 rationale=(
                     f"QG-3 failed for issue {active_issue:03d}: sections pending PM approval. "
-                    "Run 'vertex review-sections show' to see pending sections, then "
-                    "'vertex review-sections set --section <id> --state approved --reviewer <alias>' for each."
+                    "Run 'vertex review-sections show' to see pending sections, then record each section choice in chat "
+                    "with 'vertex review-sections set --section <id> --state approved --version <version> --choice <JSON>'."
                 ),
             ))
 
@@ -259,7 +259,8 @@ def next_command(
     if not suggestions:
         typer.echo(
             f"No blocking issues found for {edition}. "
-            f"Run: vertex confirm --edition {edition}"
+            f"Run: vertex confirm-ready --edition {edition}. To write the preview, run: vertex confirm-preview --edition {edition}. "
+            "Then record Ved's final choice in chat."
         )
         raise typer.Exit(code=0)
     for i, s in enumerate(suggestions, start=1):

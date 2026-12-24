@@ -65,7 +65,8 @@ Then run a weekly cycle:
 vertex gather  --program <program>              # pull signals from configured sources
 vertex report  --edition <edition> --dry-run    # draft the issue; no archive writes, nothing sent
 # edit narratives/issue_NNN/*.md and overrides/issue_NNN.yaml
-vertex confirm --edition <edition>              # pass quality gates and archive the confirmed issue
+vertex confirm-ready --edition <edition>        # read blockers; use confirm-preview to write the preview
+vertex confirm --edition <edition> --version <approved-hash> --choice <recorded-chat-choice> # archive after approval
 ```
 
 Not sure what to do next? `vertex next --edition <edition>` ranks up to three next steps, and

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Literal, Mapping
@@ -42,7 +42,22 @@ class OperationCapability:
     max_blast_radius: int
     dispatchable: bool = False
     compensation_operation: str | None = None
-    marker_strategy: Literal["ado_tag_or_custom_field", "hidden_comment"] | None = None
+    marker_strategy: Literal["ado_tag_or_custom_field", "hidden_comment", "provider_correlation"] | None = None
+    provider: str | None = None
+    api_version: str | None = None
+    principal_binding: str = "operator_identity_required"
+    required_scopes: tuple[str, ...] = ()
+    native_idempotency: str | None = None
+    semantic_dedupe_window: str = "causal_occurrence"
+    marker_readback: str | None = None
+    consistency_bound_seconds: int | None = None
+    lookup_predicate: str | None = None
+    compare_and_set: bool = False
+    error_taxonomy: tuple[str, ...] = ("definite", "ambiguous")
+    safe_retry_predicate: bool | None = None
+    rate_limit: int | None = None
+    receipt_evidence: str | None = None
+    compensation_policy: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +82,9 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
             1,
             dispatchable=True,
             marker_strategy="ado_tag_or_custom_field",
+            marker_readback="exact_marker_and_authorized_effect",
+            lookup_predicate="exact_marker_and_desired_effect",
+            receipt_evidence="remote_id_and_authorized_effect",
         ),
         OperationCapability(
             "add_comment.v1",
@@ -77,6 +95,8 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
             1,
             compensation_operation="delete_comment.v1",
             marker_strategy="hidden_comment",
+            marker_readback="unqualified_hidden_comment",
+            lookup_predicate="unqualified_hidden_comment_and_desired_effect",
         ),
         OperationCapability(
             "add_tag.v1",
@@ -87,6 +107,9 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
             1,
             compensation_operation="remove_tag.v1",
             marker_strategy="hidden_comment",
+            marker_readback="unqualified_hidden_comment",
+            lookup_predicate="unqualified_hidden_comment_and_desired_effect",
+            compare_and_set=True,
         ),
         OperationCapability(
             "set_field.v1",
@@ -97,6 +120,9 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
             1,
             compensation_operation="restore_field.v1",
             marker_strategy="hidden_comment",
+            marker_readback="unqualified_hidden_comment",
+            lookup_predicate="unqualified_hidden_comment_and_desired_effect",
+            compare_and_set=True,
         ),
         OperationCapability(
             "teams_message.v1",
@@ -105,6 +131,7 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
             False,
             False,
             1,
+            marker_strategy="provider_correlation",
         ),
         OperationCapability(
             "email_message.v1",
@@ -113,6 +140,16 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
             False,
             False,
             1,
+            marker_strategy="provider_correlation",
+        ),
+        OperationCapability(
+            "email.v1",
+            EffectClass.APPEND,
+            False,
+            False,
+            False,
+            1,
+            marker_strategy="provider_correlation",
         ),
         OperationCapability(
             "delete_comment.v1",
@@ -140,11 +177,47 @@ OPERATION_CAPABILITIES: Mapping[str, OperationCapability] = MappingProxyType({
         ),
     )
 })
+OPERATION_CAPABILITIES = MappingProxyType({
+    operation: replace(
+        capability,
+        provider=(
+            "teams" if operation == "teams_message.v1"
+            else "graph" if operation in {"email_message.v1", "email.v1"}
+            else "ado"
+        ),
+        compensation_policy=(
+            "offline_inverse" if capability.compensable else "escalate_only"
+        ),
+    )
+    for operation, capability in OPERATION_CAPABILITIES.items()
+})
 
 
 def lookup_capability(operation: str) -> OperationCapability | CapabilityRefusal:
     """Return the registered capability, or an ``unknown_capability`` refusal."""
     return OPERATION_CAPABILITIES.get(operation) or CapabilityRefusal(operation=operation)
+
+
+def automatic_retry_allowed(
+    operation: str, *, native_idempotency: bool, complete_readback: bool,
+) -> bool:
+    """No HTTP status alone can authorize another provider attempt."""
+    capability = lookup_capability(operation)
+    if not isinstance(capability, OperationCapability):
+        return False
+    return bool(
+        capability.dispatchable
+        and capability.safe_retry_predicate
+        and (
+            (capability.native_idempotency == "qualified" and native_idempotency)
+            or (
+                capability.consistency_bound_seconds is not None
+                and capability.consistency_bound_seconds >= 0
+                and capability.lookup_predicate is not None
+                and complete_readback
+            )
+        )
+    )
 
 
 def semantic_effect_key(
@@ -246,6 +319,94 @@ def approved_remote_marker(
     return f"vertex-effect-{marker}"
 
 
+def provider_marker_evidence(
+    operation: str, payload: Mapping[str, object], *, post_dispatch: bool = False,
+) -> dict[str, object]:
+    """Bound Teams/email evidence without claiming a provider marker exists."""
+    capability = lookup_capability(operation)
+    if not isinstance(capability, OperationCapability) or capability.marker_strategy != "provider_correlation":
+        raise ValueError("Operation does not use provider correlation markers")
+    authorized = payload.get("authorized_effect")
+    if authorized is not None and not isinstance(authorized, Mapping):
+        raise ValueError("Provider marker approved effect is invalid")
+    target = payload.get("target_identity") or payload.get("target_channel") or payload.get("channel_id")
+    if isinstance(authorized, Mapping) and authorized.get("target_identity") is not None:
+        if target is not None and target != authorized["target_identity"]:
+            raise ValueError("Provider marker target identity differs from the approved effect")
+        target = authorized["target_identity"]
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("Provider marker requires a target identity")
+    if any(payload.get(key) is not None and payload[key] != target
+           for key in ("target_identity", "target_channel", "channel_id")):
+        raise ValueError("Provider marker target identity does not match the destination")
+    manifest = payload.get("audience_manifest")
+    if isinstance(authorized, Mapping) and authorized.get("audience_manifest") is not None:
+        approved_manifest = authorized["audience_manifest"]
+        if manifest is not None and manifest != approved_manifest:
+            raise ValueError("Provider marker audience manifest differs from the approved effect")
+        manifest = approved_manifest
+    if not isinstance(manifest, Mapping) or not isinstance(manifest.get("entries"), list):
+        raise ValueError("Provider marker requires an audience manifest")
+    entries = manifest["entries"]
+    if not entries:
+        raise ValueError("Provider marker audience manifest must not be empty")
+    if any(not isinstance(entry, Mapping) or not isinstance(entry.get("person_entity_id"), str)
+           or not isinstance(entry.get("disposition"), str) for entry in entries):
+        raise ValueError("Provider marker audience manifest entries are invalid")
+    dispositions: dict[str, str] = {}
+    for entry in entries:
+        person, disposition = entry["person_entity_id"], entry["disposition"]
+        if person in dispositions and dispositions[person] != disposition:
+            raise ValueError("Provider marker audience manifest has conflicting duplicates")
+        dispositions[person] = disposition
+    if "included" not in dispositions.values():
+        raise ValueError("Provider marker audience manifest has no included recipients")
+    recipients = payload.get("intended_recipients")
+    if isinstance(authorized, Mapping):
+        approved_recipients = authorized.get("intended_recipients")
+        if not isinstance(approved_recipients, (list, tuple)) or not approved_recipients:
+            raise ValueError("Provider marker requires approved intended recipients")
+        if recipients is not None and recipients != approved_recipients:
+            raise ValueError("Provider marker recipients differ from the approved effect")
+        recipients = approved_recipients
+    else:
+        raise ValueError("Provider marker requires approved intended recipients")
+    if not isinstance(recipients, (list, tuple)) or not recipients or any(
+        not isinstance(value, str) or not value.strip() for value in recipients
+    ):
+        raise ValueError("Provider marker intended recipients are invalid")
+    included = {entry["person_entity_id"] for entry in entries if entry["disposition"] == "included"}
+    if not set(recipients).issubset(included):
+        raise ValueError("Provider marker audience manifest does not authorize intended recipients")
+    content = {key: payload[key] for key in ("text", "subject", "body", "content") if key in payload}
+    if isinstance(authorized, Mapping) and isinstance(authorized.get("desired_value"), Mapping):
+        approved_content = {key: authorized["desired_value"][key] for key in ("text", "subject", "body", "content")
+                            if key in authorized["desired_value"]}
+        if content and approved_content and content != approved_content:
+            raise ValueError("Provider marker content differs from the approved effect")
+        if approved_content:
+            content = approved_content
+    content_hash = payload.get("content_hash")
+    if content:
+        computed = desired_effect_hash(content)
+        if content_hash is not None and content_hash != computed:
+            raise ValueError("Provider marker content hash does not match content")
+        content_hash = computed
+    if not isinstance(content_hash, str) or not content_hash.strip():
+        raise ValueError("Provider marker requires content hash evidence")
+    correlation = payload.get("provider_correlation") or payload.get("provider_correlation_id")
+    if correlation is not None and (not isinstance(correlation, str) or not correlation.strip()):
+        raise ValueError("Provider marker correlation is invalid")
+    if post_dispatch and correlation is None:
+        raise ValueError("Provider marker requires provider correlation after dispatch")
+    return {
+        "content_hash": content_hash,
+        "target_identity": target,
+        "audience_manifest": dict(manifest),
+        "provider_correlation": correlation,
+    }
+
+
 def _normalized_tags(value: object, *, allow_empty: bool = False) -> tuple[str, ...]:
     if not isinstance(value, str):
         raise TypeError("tags must be a string")
@@ -344,7 +505,25 @@ def normalize_semantic_payload(
         if not isinstance(field_name, str) or not field_name.strip():
             raise ValueError("Operation set_field.v1 requires a field")
         return {"field": field_name.strip().casefold(), "value": value}
-    raise AssertionError(f"Registered operation {operation!r} lacks normalization")
+    if operation in {"teams_message.v1", "email_message.v1", "email.v1"}:
+        fields = {
+            name: payload[name]
+            for name in ("text", "subject", "body", "channel", "thread", "recipient", "recipients")
+            if name in payload
+        }
+        if not fields:
+            raise ValueError(f"Operation {operation!r} requires message content or target")
+        return fields
+    if operation in {"delete_comment.v1", "remove_tag.v1", "restore_field.v1"}:
+        fields = {
+            name: payload[name]
+            for name in ("comment_id", "tag", "field", "value")
+            if name in payload
+        }
+        if not fields:
+            raise ValueError(f"Operation {operation!r} requires an inverse target")
+        return fields
+    raise ValueError(f"Registered operation {operation!r} lacks semantic normalization")
 
 
 __all__ = [
@@ -353,10 +532,12 @@ __all__ = [
     "OPERATION_CAPABILITIES",
     "OperationCapability",
     "approved_remote_marker",
+    "automatic_retry_allowed",
     "create_target_identity",
     "desired_effect_hash",
     "lookup_capability",
     "normalize_semantic_payload",
+    "provider_marker_evidence",
     "provider_request_key",
     "semantic_effect_key",
 ]

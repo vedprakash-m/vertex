@@ -69,7 +69,7 @@ def rollback_command(
     if not checkpoints:
         typer.echo(
             f"No checkpoints found for program '{program_id}'. "
-            "Run a non-dry-run `vertex confirm` first to create one before attempting rollback.",
+            "Run `vertex confirm-ready`, then `vertex confirm-preview`; a real `vertex confirm` with the approved version and recorded choice creates one before rollback.",
             err=True,
         )
         raise typer.Exit(code=1)

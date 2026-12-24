@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tests.support.confirm_test_flow import confirm_test_flow  # noqa: F401
 from typer import BadParameter
 
 from src.commands import confirm

@@ -10,6 +10,7 @@ from src.core.exceptions import ConfigError, StateError
 from src.core.gather_state_store import load_gather_query_states
 from src.core.knowledge_store import PROGRAMS_ROOT, _optional_slo_target, load_program_knowledge
 from src.core.kusto_result_limits import parse_kusto_result_limits
+from src.core.kusto_declared import parse_declaration
 from src.core.models_v2 import AttachmentConfig, KustoQuery
 from src.core.yaml_utils import load_yaml_mapping
 
@@ -71,6 +72,7 @@ def load_kpi_queries(
             chapter=_optional_str(entry.get("chapter")),
             timeout_seconds=int(entry["timeout_seconds"]) if entry.get("timeout_seconds") is not None else None,
             result_limits=parse_kusto_result_limits(entry.get("result_limits")),
+            evidence_contract=parse_declaration(entry.get("evidence_contract")),
         )
         for entry in document.get("kpis", [])
         if isinstance(entry, dict)
@@ -191,6 +193,7 @@ def _apply_gather_query_state(query: KustoQuery, state: dict[str, Any] | None) -
         chapter=query.chapter,
         timeout_seconds=query.timeout_seconds,
         result_limits=query.result_limits,
+        evidence_contract=query.evidence_contract,
     )
 
 

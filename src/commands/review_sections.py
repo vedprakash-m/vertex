@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+from dataclasses import replace
 from datetime import datetime, timezone
 from io import StringIO
 import json
@@ -17,7 +18,8 @@ from src.core.archive_store import find_latest_confirmed_entry, read_archive_ind
 from src.core.ban_list_validator import assert_bundle_rendered_artifacts_clean
 from src.core.config_loader import REPORTS_ROOT, ReviewSettings, load_bundle
 from src.core.edition_resolver import get_program_output_dir, PROGRAMS_ROOT, resolve_edition
-from src.core.exceptions import ConfigError
+from src.core.exceptions import ConfigError, ConfirmError
+from src.core.confirmation_policy import validate_choice
 from src.core.models import ReviewSection, ReviewState, ReviewStatus
 from src.core.models_v2 import ActionItem, ActionStatus
 from src.core.overrides_store import _resolve_artifact_edition
@@ -155,10 +157,19 @@ def set_review_section_command(
     state: str = typer.Option(..., "--state", help="Review state: pending, sent, approved, changes_requested, rejected."),
     note: str | None = typer.Option(None, "--note", help="Optional reviewer note."),
     reviewer: str | None = typer.Option(None, "--reviewer", help="Optional reviewer name override."),
+    version: str | None = typer.Option(None, "--version", help="Exact issue version shown to the owner."),
+    choice: str | None = typer.Option(None, "--choice", help="JSON record of the owner choice in chat."),
 ) -> None:
     try:
         resolved_issue, review_status, review_settings, resolved_reports_root, programs_root = _load_review_context(edition, issue)
+        owner_choice = None
         manifest_id = None if ReviewState.from_string(state) == ReviewState.PENDING else _load_active_manifest_id(edition, resolved_issue, programs_root=programs_root)
+        if ReviewState.from_string(state) == ReviewState.APPROVED:
+            from src.commands.confirm import _decode_choice, confirm_issue
+            owner_choice = validate_choice(_decode_choice(choice), option="Approve section", edition=edition, issue=resolved_issue, version=version)
+            if not isinstance(version, str):
+                raise ConfirmError("A valid approved version hash is required.")
+            confirm_issue(edition, resolved_issue, dry_run=True, version=version, reports_root=resolved_reports_root, programs_root=programs_root)
         resolved_state = ReviewState.from_string(state)
         updated_status = _update_review_status(
             review_status=review_status,
@@ -169,8 +180,10 @@ def set_review_section_command(
             reviewer=reviewer,
             manifest_id=manifest_id,
         )
+        if owner_choice is not None:
+            updated_status = replace(updated_status, sections=tuple(replace(item, owner_choice=owner_choice) if item.section_id == section else item for item in updated_status.sections))
         save_review_status(edition, updated_status, reports_root=resolved_reports_root, programs_root=programs_root)
-    except typer.BadParameter as error:
+    except (typer.BadParameter, ConfirmError) as error:
         typer.echo(str(error))
         raise typer.Exit(code=2)
     typer.echo(f"Updated {section} to {resolved_state.value} for Issue {resolved_issue:03d}.")

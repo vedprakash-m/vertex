@@ -35,6 +35,10 @@ commands:
         value_options:
         - --program
         - --proposal-id
+      reconcile-outbound:
+        flags: []
+        value_options:
+        - --evidence
       review:
         flags:
         - --dry-run
@@ -582,9 +586,29 @@ commands:
       - --structured-runner
       - --untrusted
       value_options:
+      - --choice
       - --edition
+      - --force-gate
+      - --format
       - --issue
       - --reason
+      - --version
+  confirm-preview:
+    callback:
+      flags: []
+      value_options:
+      - --edition
+      - --force-gate
+      - --format
+      - --issue
+  confirm-ready:
+    callback:
+      flags: []
+      value_options:
+      - --edition
+      - --force-gate
+      - --format
+      - --issue
   context:
     subcommands:
       apply:
@@ -1090,6 +1114,16 @@ commands:
       - --cadence
       - --program
       - --source-export
+  health:
+    subcommands:
+      explain:
+        flags:
+        - --surfaces
+        value_options:
+        - --edition
+        - --format
+        - --issue
+        - --program
   history:
     callback:
       flags: []
@@ -1852,12 +1886,14 @@ commands:
       set:
         flags: []
         value_options:
+        - --choice
         - --edition
         - --issue
         - --note
         - --reviewer
         - --section
         - --state
+        - --version
       show:
         flags: []
         value_options:
@@ -1977,6 +2013,14 @@ commands:
         value_options:
         - --program
         - --reviewer
+  sources:
+    subcommands:
+      explain:
+        flags: []
+        value_options:
+        - --format
+        - --program
+        - --run
   status:
     callback:
       flags: []

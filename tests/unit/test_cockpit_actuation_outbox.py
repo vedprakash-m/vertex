@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
@@ -35,9 +35,11 @@ def _record(db: Path, identifier: str, final: str) -> None:
     if final == "leased":
         return
     if final == "failed_retryable":
-        store.mark_failed_retryable(
-            db, identifier, reason=_CANARY, next_attempt_at=datetime.now(timezone.utc) + timedelta(days=1), **args,
-        )
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute(
+                "UPDATE outbox SET status = 'failed_retryable', failure_reason = ?, next_attempt_at = ? WHERE outbox_id = ?",
+                (_CANARY, (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(), identifier),
+            )
         return
     if final == "dead_letter":
         store.mark_dead_letter(db, identifier, reason=_CANARY, **args)

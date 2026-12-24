@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import yaml
@@ -32,11 +34,15 @@ def load_review_status(
     reports_root: Path = REPORTS_ROOT,
     *,
     programs_root: Path | None = None,
+    capture: list[bytes] | None = None,
 ) -> ReviewStatus | None:
     path = get_review_status_path(edition, reports_root, programs_root=programs_root)
     if not path.exists():
         return None
-    raw_document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = path.read_bytes()
+    if capture is not None:
+        capture.append(raw)
+    raw_document = yaml.safe_load(raw.decode("utf-8")) or {}
     if not isinstance(raw_document, dict):
         raise TypeError("review status document must be a mapping")
     raw_sections = raw_document.get("sections")
@@ -52,6 +58,7 @@ def load_review_status(
                 note=_optional_string(_require_mapping(section).get("note"), field_name="note"),
                 updated_at=_parse_datetime(_require_mapping(section).get("updated_at")),
                 manifest_id=_optional_string(_require_mapping(section).get("manifest_id"), field_name="manifest_id"),
+                owner_choice=_owner_choice(_require_mapping(section).get("owner_choice")),
             )
             for section in raw_sections
         ),
@@ -71,7 +78,15 @@ def save_review_status(
         "issue_number": review_status.issue_number,
         "sections": [_serialize_section(section) for section in review_status.sections],
     }
-    path.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    pending = None
+    try:
+        with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as handle:
+            pending = Path(handle.name)
+            yaml.safe_dump(payload, handle, sort_keys=False, allow_unicode=True)
+        os.replace(pending, path)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
     return path
 
 
@@ -117,7 +132,15 @@ def reset_review_status(
     return review_status
 
 
-def _serialize_section(section: ReviewSection) -> dict[str, str | None]:
+def _owner_choice(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not all(isinstance(key, str) and (type(item) is int if key == "issue" else isinstance(item, str)) for key, item in value.items()):
+        raise TypeError("owner_choice must map strings to strings, except issue")
+    return value
+
+
+def _serialize_section(section: ReviewSection) -> dict[str, Any]:
     return {
         "section_id": section.section_id,
         "state": section.state.value,
@@ -125,6 +148,7 @@ def _serialize_section(section: ReviewSection) -> dict[str, str | None]:
         "note": section.note,
         "updated_at": _serialize_datetime(section.updated_at),
         "manifest_id": section.manifest_id,
+        **({"owner_choice": section.owner_choice} if section.owner_choice is not None else {}),
     }
 
 

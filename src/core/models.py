@@ -315,6 +315,7 @@ class ReviewSection:
     note: str | None
     updated_at: datetime | None
     manifest_id: str | None = None
+    owner_choice: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

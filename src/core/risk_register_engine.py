@@ -675,6 +675,9 @@ def _decide_risk_upsert(
     today = datetime.now(timezone.utc).date()
     ref_set = frozenset(signal_entity_refs)
     matched_index: int | None = None
+    recorded = next((entry for entry in entries if signal_id in entry.source_signal_ids), None)
+    if recorded is not None:
+        return recorded, "no_change"
     for i, entry in enumerate(entries):
         if ref_set and frozenset(entry.entity_refs) & ref_set:
             matched_index = i
@@ -682,15 +685,13 @@ def _decide_risk_upsert(
 
     if matched_index is not None:
         existing = entries[matched_index]
-        if signal_id not in existing.source_signal_ids:
-            updated = replace(
-                existing,
-                source_signal_ids=existing.source_signal_ids + (signal_id,),
-                last_reviewed_date=today,
-            )
-            entries[matched_index] = updated
-            return updated, "updated"
-        return existing, "no_change"
+        updated = replace(
+            existing,
+            source_signal_ids=existing.source_signal_ids + (signal_id,),
+            last_reviewed_date=today,
+        )
+        entries[matched_index] = updated
+        return updated, "updated"
 
     title = signal_text[:120].strip().rstrip(".,;") or "Untitled risk from signal"
     new_entry = RiskEntry(

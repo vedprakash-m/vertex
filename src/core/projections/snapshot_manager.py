@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import shutil
@@ -43,7 +44,10 @@ def write_projection_snapshot(
     stem = f"issue_{issue_number:03d}-{snapshot_hash}"
     snapshot_path = snapshot_dir / f"{stem}.sqlite3"
     manifest_path = snapshot_dir / f"{stem}.manifest.json"
-    shutil.copy2(projection_result.projection_path, snapshot_path)
+    if not snapshot_path.exists():
+        pending_snapshot = snapshot_path.with_suffix(".tmp")
+        shutil.copy2(projection_result.projection_path, pending_snapshot)
+        os.replace(pending_snapshot, snapshot_path)
     snapshot_path.chmod(snapshot_path.stat().st_mode & ~stat.S_IWRITE)
     manifest_payload = build_snapshot_manifest(
         issue_number=issue_number,
@@ -52,7 +56,9 @@ def write_projection_snapshot(
         events=tuple(events),
         as_of=as_of,
     )
-    manifest_path.write_text(json.dumps(manifest_payload, sort_keys=True, indent=2), encoding="utf-8")
+    pending_manifest = manifest_path.with_suffix(".tmp")
+    pending_manifest.write_text(json.dumps(manifest_payload, sort_keys=True, indent=2), encoding="utf-8")
+    os.replace(pending_manifest, manifest_path)
     return ProjectionSnapshotPaths(snapshot_path=snapshot_path, manifest_path=manifest_path, snapshot_hash=snapshot_hash)
 
 

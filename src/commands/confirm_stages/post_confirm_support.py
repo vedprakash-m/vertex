@@ -47,11 +47,22 @@ if TYPE_CHECKING:
     from src.commands.confirm import ConfirmResult
 
 
+def render_confirm_json(result: ConfirmResult) -> None:
+    import json
+    from dataclasses import asdict
+    typer.echo(json.dumps({"issue": result.issue_number, "exit_code": result.exit_code, "failures": result.failures,
+                           "warnings": result.warnings, "paths": asdict(result.archive_paths) if result.archive_paths else None,
+                           "candidate": result.candidate, "manifest": result.manifest.metadata}, default=str))
+
+
 def render_confirm_result(result: ConfirmResult, *, edition: str, dry_run: bool) -> None:
+    from src.core.effective_completeness import source_completeness_notice
+
     if result.failures:
         typer.echo(f"Confirm blocked for issue {result.issue_number:03d}.")
+        from src.commands.confirm_stages.confirmation_candidate import plain_message
         for failure in result.failures:
-            typer.echo(f"- {failure}")
+            typer.echo(f"- {plain_message(failure)}")
         raise typer.Exit(code=result.exit_code)
 
     if dry_run:
@@ -68,36 +79,13 @@ def render_confirm_result(result: ConfirmResult, *, edition: str, dry_run: bool)
                 typer.echo(f"- {warning}")
         raise typer.Exit(code=result.exit_code)
 
-    typer.echo(f"Confirmed issue {result.issue_number:03d} for {edition}.")
-    if result.archive_paths is not None:
-        typer.echo(f"Snapshot: {result.archive_paths.snapshot_path}")
-        if result.archive_paths.eml_path is not None:
-            typer.echo(f"EML: {result.archive_paths.eml_path}")
-        typer.echo(f"HTML: {result.archive_paths.html_path}")
-        typer.echo(f"Markdown: {result.archive_paths.md_path}")
-        typer.echo(f"Manifest: {result.archive_paths.manifest_path}")
-    if result.weekly_summary_card_path is not None:
-        typer.echo(f"Weekly Summary Card: {result.weekly_summary_card_path}")
-        if result.posted_weekly_summary_card:
-            typer.echo("Weekly summary card posted to Teams.")
-    if result.next_issue_overrides_preserved:
-        typer.echo(f"Prepared review and narratives for issue {result.next_issue_number:03d}.")
-    else:
-        typer.echo(f"Reset active state for issue {result.next_issue_number:03d}.")
-    if result.review_tracking_summary is not None:
-        typer.echo(result.review_tracking_summary)
-        if result.review_tracking_path is not None:
-            typer.echo(f"AI Review Tracking: {result.review_tracking_path}")
-    if result.learning_summary is not None:
-        typer.echo(result.learning_summary)
-        if result.learning_md_path is not None:
-            typer.echo(f"AI Learning Notes: {result.learning_md_path}")
-        if result.learning_json_path is not None:
-            typer.echo(f"AI Learning Data: {result.learning_json_path}")
+    typer.echo(f"Issue {result.issue_number} is final and saved. Nothing was sent. The email is ready to open in Outlook.")
     if result.warnings:
-        typer.echo(f"Warnings: {len(result.warnings)}")
         for warning in result.warnings:
-            typer.echo(f"- {warning}")
+            if "next-issue overrides" in warning.lower() or "review tracking" in warning.lower():
+                typer.echo("Some next-issue information needs your review.")
+            elif warning == source_completeness_notice(result.snapshot.source_completeness):
+                typer.echo(warning)
     raise typer.Exit(code=result.exit_code)
 
 
@@ -162,6 +150,9 @@ def write_context_snapshot_for_issue(
     §13.2: Recompute maturity level and emit WARN if it regressed vs prior snapshot.
     """
     try:
+        existing = load_context_snapshot(program_id, edition_id, issue_number, programs_root=programs_root)
+        if existing is not None and existing.confirmed_at == confirmed_at:
+            return
         milestones = list(load_current_milestones(program_id, programs_root=programs_root))
         risks = list(load_current_risk_entries(program_id, programs_root=programs_root))
         decisions = list(load_current_decision_entries(program_id, programs_root=programs_root))
@@ -261,6 +252,8 @@ def build_confirmed_eml_bytes(
     generated_at: datetime,
     format_edition_title_fn,
 ) -> bytes:
+    from src.core.manifest_writer import hash_jsonable
+
     return build_eml_bytes(
         to=_distribution_to(bundle),
         cc=bundle.config.distribution.cc,
@@ -274,6 +267,7 @@ def build_confirmed_eml_bytes(
         from_email=bundle.config.author.email,
         generated_at=generated_at,
         mark_as_draft=True,
+        boundary="vertex-" + hash_jsonable({"html": html_body, "markdown": markdown_body}).removeprefix("sha256:"),
     )
 
 

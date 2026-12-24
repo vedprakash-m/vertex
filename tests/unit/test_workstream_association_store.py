@@ -282,7 +282,8 @@ def test_append_workstream_association_records_also_writes_fact_to_fact_store(tm
     )
 
 
-def test_append_workstream_association_records_is_idempotent_within_a_single_call(tmp_path: Path) -> None:
+@pytest.mark.parametrize("confirm_replay", [False, True])
+def test_append_workstream_association_records_is_idempotent_within_a_single_call(tmp_path: Path, confirm_replay: bool) -> None:
     """Spec §22 Step 6: re-running append with the same record dedupes to a
     single fact revision in the fact store (the natural key is stable).
     """
@@ -290,13 +291,12 @@ def test_append_workstream_association_records_is_idempotent_within_a_single_cal
     programs_root = tmp_path / "programs"
     record = _build_association_record(recorded_at=recorded_at)
 
-    append_workstream_association_records("acme", (record,), programs_root=programs_root)
-    append_workstream_association_records("acme", (record,), programs_root=programs_root)
+    append_workstream_association_records("acme", (record,), programs_root=programs_root, deduplicate=confirm_replay)
+    append_workstream_association_records("acme", (record,), programs_root=programs_root, deduplicate=confirm_replay)
 
-    # JSONL has 2 rows (append-only contract).
     ledger_path = programs_root / "acme" / "journal" / "workstream_associations.jsonl"
     rows = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines() if line]
-    assert len(rows) == 2
+    assert len(rows) == (1 if confirm_replay else 2)
 
     # Fact store has exactly 1 active revision (the second call's fact write
     # returned ``noop`` because the natural key already exists with an

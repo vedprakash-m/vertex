@@ -15,6 +15,8 @@ from src.core.config_loader import KustoQuerySettings, KustoSettings
 from src.core.exceptions import AuthError, QueryError
 from src.core.integration_types import KustoResultKind, KustoResultSet
 from src.core.kusto_result_contract import admit_kusto_execution
+from src.core.kusto_declared import apply_freshness, check_local_limits
+from src.core.kusto_declared import semantic_kind, semantic_rows, semantic_text
 from src.core.kusto_templates import (
     ExactWindowQueryError,
     KustoTemplateContext,
@@ -127,13 +129,23 @@ def build_kusto_sections(
         )
 
         try:
+            execution = query_executor(query)
+            if query.evidence_contract is not None:
+                check_local_limits(execution.rows if isinstance(execution, KustoResultSet) else execution, query.evidence_contract)
             admitted_rows, result_schema = admit_kusto_execution(
-                query_executor(query),
+                execution,
                 query_id=query.id,
                 expected_cardinality=query.expected_cardinality,
                 result_limits=query.result_limits,
             )
             rows = tuple(admitted_rows)
+            if query.evidence_contract is not None:
+                rows = tuple(semantic_rows(rows, query.evidence_contract))
+            if query.evidence_contract is not None and query.evidence_contract.source_time_column:
+                state: dict[str, Any] = {}
+                apply_freshness(state, rows, query.evidence_contract, observed_time, None)
+                if state.get("freshness_warning"):
+                    warnings.append(f"Kusto query {query.id}: {state['freshness_warning']}")
             cardinality_error = kusto_scalar_cardinality_error(query.id, query.expected_cardinality, len(rows))
             if cardinality_error is not None:
                 raise QueryError(cardinality_error)
@@ -141,13 +153,19 @@ def build_kusto_sections(
             if not rows and fallback_kql:
                 fallback_q = dataclasses.replace(query, kql=fallback_kql, id=f"{query.id}__fallback")
                 try:
+                    fallback_execution = query_executor(fallback_q)
+                    if fallback_q.evidence_contract is not None:
+                        check_local_limits(fallback_execution.rows if isinstance(fallback_execution, KustoResultSet)
+                                           else fallback_execution, fallback_q.evidence_contract)
                     fallback_admitted, fallback_schema = admit_kusto_execution(
-                        query_executor(fallback_q),
+                        fallback_execution,
                         query_id=fallback_q.id,
                         expected_cardinality=fallback_q.expected_cardinality,
                         result_limits=fallback_q.result_limits,
                     )
                     fallback_rows = tuple(fallback_admitted)
+                    if query.evidence_contract is not None:
+                        fallback_rows = tuple(semantic_rows(fallback_rows, query.evidence_contract))
                 except (AuthError, QueryError):
                     raise
                 except Exception:
@@ -187,7 +205,8 @@ def build_kusto_sections(
             warnings.append(
                 f"Kusto auth failed for {query.id}. Run `vertex admin auth setup` to restore query execution."
                 if is_auth else
-                f"Kusto query {query.id} degraded; live data is unavailable."
+                f"Kusto query {query.id} degraded: {exc}" if query.evidence_contract is not None
+                and str(exc).startswith("Kusto local") else f"Kusto query {query.id} degraded; live data is unavailable."
             )
             continue
 
@@ -197,7 +216,8 @@ def build_kusto_sections(
                     _build_table_section(
                         query,
                         (),
-                        message=None,
+                        message=semantic_text(rows, query.evidence_contract, metric_id=query.metric_id, unit=query.unit,
+                                              result_column=query.result_column),
                         degraded=False,
                         result_kind=result_schema.kind.value,
                     )
@@ -243,6 +263,8 @@ def build_kusto_sections(
                 if chart_rows_scrubber is None:
                     raise RuntimeError("Chart privacy scrubber is unavailable.")
                 rows = tuple(chart_rows_scrubber(list(rows)))
+                if query.evidence_contract is not None:
+                    rows = tuple(semantic_rows(rows, query.evidence_contract))
             except Exception:
                 logger.error("Kusto chart privacy scrubbing failed for %s", query.id)
                 message = "Chart data could not be privacy-scrubbed; no chart data was rendered."
@@ -286,6 +308,10 @@ def build_kusto_sections(
                     result_kind=result_schema.kind.value,
                 )
                 if section is not None:
+                    extra = semantic_text(rows, query.evidence_contract, metric_id=query.metric_id, unit=query.unit,
+                                          result_column=query.result_column)
+                    if extra and (not section.message or extra not in section.message):
+                        section = dataclasses.replace(section, message=f"{section.message} {extra}" if section.message else extra)
                     sections.append(section)
                     observations.append(obs)
                     _write_back_chart_cache(query, rows, observed_time, chart_cache_loader, programs_root, program_id)
@@ -364,6 +390,10 @@ def build_kusto_sections(
             )
         )
 
+    declared_kinds = {query.id: semantic_kind(query.evidence_contract, "table") for query in settings.queries
+                      if query.evidence_contract is not None and query.evidence_contract.entity_identity_column}
+    sections = [dataclasses.replace(section, result_kind=declared_kinds[section.query_id])
+                if section.query_id in declared_kinds else section for section in sections]
     return tuple(sections), tuple(observations), tuple(warnings)
 
 
@@ -373,6 +403,8 @@ def _build_metric_section(
     *,
     result_kind: str = KustoResultKind.SCALAR.value,
 ) -> KustoSectionData:
+    message = semantic_text(rows, query.evidence_contract, metric_id=query.metric_id, unit=query.unit,
+                            result_column=query.result_column)
     metrics: list[KustoMetric] = []
     if len(rows) == 1:
         for key, value in rows[0].items():
@@ -401,7 +433,7 @@ def _build_metric_section(
         image_data_url=None,
         reference_url=query.reference_url,
         caveats=query.caveats,
-        message=None,
+        message=message,
         is_degraded=False,
         result_kind=result_kind,
     )
@@ -415,6 +447,8 @@ def _build_table_section(
     degraded: bool,
     result_kind: str = KustoResultKind.TABLE.value,
 ) -> KustoSectionData:
+    extra = semantic_text(rows, query.evidence_contract, metric_id=query.metric_id, unit=query.unit,
+                          result_column=query.result_column)
     return KustoSectionData(
         section_id=_section_id(query.id),
         title=query.section,
@@ -428,7 +462,7 @@ def _build_table_section(
         image_data_url=None,
         reference_url=query.reference_url,
         caveats=query.caveats,
-        message=message,
+        message=f"{message} {extra}" if message and extra else message or extra,
         is_degraded=degraded,
         chart_blocks_publish=degraded and query.render_as == "chart_image" and query.chart_blocks_publish,
         chart_cache_ttl_hours=query.chart_cache_ttl_hours,
@@ -703,6 +737,10 @@ def _build_registry_chart_section(
 
     # Determine message/trend
     message = metadata.get("trend_description") or metadata.get("alt_text")
+    extra = semantic_text(rows, query.evidence_contract, metric_id=query.metric_id, unit=query.unit,
+                          result_column=query.result_column)
+    if extra and (not message or extra not in message):
+        message = f"{message} {extra}" if message else extra
 
     # Determine is_degraded (not degraded for live render)
     is_degraded = False

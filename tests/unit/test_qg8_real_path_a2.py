@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 
 import pytest
+
+from tests.support.confirm_test_flow import cli_choice, confirm_test_flow  # noqa: F401
 import yaml
 
 from src.commands.report import generate_report_draft
@@ -111,6 +113,8 @@ def test_qg8_planted_unknown_blocks_real_path_in_s0_sandbox(
     cli_args = [subcommand, "--edition", EDITION_NAME, "--issue", "1"]
     if use_force:
         cli_args.append("--force")
+    if subcommand == "confirm":
+        cli_args = cli_choice(cli_args, EDITION_NAME, 1, _workspace / "reports", _workspace / "archive", program_home.parent)
 
     child_code = (
         "import json, sys\n"

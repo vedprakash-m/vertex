@@ -253,7 +253,7 @@ def stop_report(edition, *, reports_root, programs_root):
     seen["report"] = [str(programs_root), str(reports_root)]
     raise RuntimeError("report reached generation")
 
-def stop_confirm(edition, *, archive_root):
+def stop_confirm(edition, *, archive_root, programs_root):
     seen["confirm"] = [str(archive_root)]
     raise RuntimeError("confirm reached archive read")
 

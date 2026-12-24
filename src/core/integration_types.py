@@ -3,7 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
+
+if TYPE_CHECKING:
+    from src.core.kusto_declared import KustoEvidenceContract
 
 from src.core.failure_taxonomy import FailureCategory
 from src.core.ado_hydration_checkpoints import CheckpointAdvance
@@ -458,6 +461,7 @@ class KustoResultSet:
     is_partial: bool = False
     row_count: int | None = None
     schema: KustoResultSchema | None = None
+    evidence_contract: "KustoEvidenceContract | None" = None
 
 
 @dataclass(frozen=True, slots=True)

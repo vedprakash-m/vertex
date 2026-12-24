@@ -284,12 +284,16 @@ class ADOClient:
         if not work_item_ids:
             return []
         url = f"{self._rest_base_url}workitemsbatch?api-version=7.1"
-        payload = {
-            "ids": work_item_ids,
-            "fields": list(fields),
-        }
-        response = self._request_json("POST", url, json=payload)
-        return response.get("value", [])
+        rows: list[dict[str, Any]] = []
+        batch_size = 200
+        for start in range(0, len(work_item_ids), batch_size):
+            payload = {
+                "ids": work_item_ids[start:start + batch_size],
+                "fields": list(fields),
+            }
+            response = self._request_json("POST", url, json=payload)
+            rows.extend(response.get("value", []))
+        return rows
 
     def get_work_items(
         self,

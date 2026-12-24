@@ -31,6 +31,7 @@ from src.core.integration_types import (
 from src.core.kusto_client import build_live_kusto_query_executor
 from src.core.kusto_query_loader import load_kpi_queries
 from src.core.kusto_result_contract import admit_kusto_execution
+from src.core.kusto_declared import check_local_limits
 from src.core.kusto_templates import KustoTemplateContext, render_kusto_query
 from src.core.metric_binding_validator import coerce_metric_value, kusto_metric_result_error
 from src.core.models_v2 import KustoQuery, Program, Workstream
@@ -251,12 +252,19 @@ class KustoHydrationProvider:
                 continue
             failure = None
             try:
-                normalized_rows = tuple(_normalize_kusto_row(row) for row in execution.rows or ())
+                execution_rows = execution.rows or ()
+                if query.evidence_contract is not None and query.evidence_contract.source_time_column:
+                    from src.core.kusto_declared import safe_text_rows
+                    execution_rows = safe_text_rows(execution_rows, query.evidence_contract)
+                normalized_rows = tuple(_normalize_kusto_row(row) for row in execution_rows)
                 observed_value = (
                     _extract_observed_value(normalized_rows, query.result_column)
                     if query.metric_id is not None
                     else None
                 )
+                if query.evidence_contract is not None and query.evidence_contract.delta_metric and query.unit and normalized_rows:
+                    from src.core.kusto_declared import raw_metric
+                    observed_value = raw_metric(normalized_rows[0].get(query.result_column) if query.result_column else None, query.unit)
                 result_sets.append(
                     KustoResultSet(
                         query_id=registration.ref_id,
@@ -276,6 +284,7 @@ class KustoHydrationProvider:
                         is_breach=compute_kusto_slo_breach(observed_value, query.slo_target, query.comparison),
                         row_count=len(normalized_rows),
                         schema=execution.schema,
+                        evidence_contract=query.evidence_contract,
                     )
                 )
             except asyncio.CancelledError as error:
@@ -522,6 +531,8 @@ class KustoHydrationProvider:
             )
 
         try:
+            if rendered_query.evidence_contract is not None:
+                check_local_limits(execution.rows if isinstance(execution, KustoResultSet) else execution, rendered_query.evidence_contract)
             rows, schema = admit_kusto_execution(
                 execution,
                 query_id=rendered_query.id,

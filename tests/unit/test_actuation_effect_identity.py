@@ -304,7 +304,7 @@ def test_partial_reconciliation_is_terminal_uncertain_and_retains_receipt(tmp_pa
     assert load_success_receipt(outbox_db_path("fixture", programs_root=root), key) is None
 
 
-def test_reconciliation_receipt_is_replaced_after_verified_absent_redispatch(
+def test_reconciliation_receipt_is_cleared_when_verified_absent_cannot_redispatch(
     tmp_path: Path,
 ) -> None:
     from src.core.actuation_reconciliation import EffectReconciliation
@@ -353,11 +353,10 @@ def test_reconciliation_receipt_is_replaced_after_verified_absent_redispatch(
         outbox_db_path("fixture", programs_root=root),
         key,
     )
-    assert retained is not None
-    assert json.loads(retained)["mismatches"] == ["second attempt"]
+    assert retained is None
 
 
-def test_verified_absent_clears_prior_receipt_before_uncertain_redispatch(
+def test_verified_absent_clears_prior_receipt_and_refuses_redispatch(
     tmp_path: Path,
 ) -> None:
     from src.core.actuation_reconciliation import EffectReconciliation
@@ -495,7 +494,7 @@ def test_authorized_marker_found_without_effect_reconciliation_stays_uncertain(
     assert load_success_receipt(outbox_db_path("fixture", programs_root=root), key) is None
 
 
-def test_reconcile_verified_absent_allows_one_redispatch_under_same_key(tmp_path: Path) -> None:
+def test_reconcile_verified_absent_refuses_redispatch_under_same_key(tmp_path: Path) -> None:
     root = tmp_path / "programs"
     key, _ = _enqueue(root)
     _dispatch(root, key, _timeout)
@@ -503,11 +502,11 @@ def test_reconcile_verified_absent_allows_one_redispatch_under_same_key(tmp_path
         program_id="fixture", idempotency_key=key, reconciled_by="op",
         marker_lookup=lambda entry: None, programs_root=root,
     )
-    assert effect_state(outcome.entry) == "intent"
+    assert effect_state(outcome.entry) == "uncertain"
     calls: list[str] = []
     final = _dispatch(root, key, lambda entry: calls.append(entry.outbox_id) or _successful_dispatch(entry, 5))
-    assert calls == [key]
-    assert final.status == "completed" and final.remote_id == 5
+    assert calls == []
+    assert final.status == "uncertain_remote_state" and final.remote_id is None
 
 
 @pytest.mark.parametrize("lookup", [lambda entry: (_ for _ in ()).throw(ConnectionError("down")), lambda entry: 0, lambda entry: "7"])

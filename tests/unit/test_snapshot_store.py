@@ -8,7 +8,7 @@ import pytest
 
 from src.core.exceptions import StateError
 from src.core.models import ConfirmedDimension, EditionType, RiskLevel, Snapshot, SnapshotItem
-from src.core.snapshot_store import find_orphaned_staging, read_snapshot, write_confirmed
+from src.core.snapshot_store import find_orphaned_staging, read_snapshot, recover_staging, write_confirmed
 
 
 EDITION_NAME = "acme_weekly"
@@ -128,4 +128,38 @@ def test_read_snapshot_rejects_naive_generated_at(tmp_path: Path) -> None:
 
     with pytest.raises(StateError, match="generated_at must include timezone information"):
         read_snapshot(snapshot_path)
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"path": "../outside", "dir": False}, "Invalid confirmation recovery path"),
+        ({"path": "snapshots/issue_007.snapshot.json", "backup": "../outside", "dir": False}, "Invalid confirmation recovery backup"),
+        ({"path": "snapshots/issue_007.snapshot.json", "backup": "missing", "dir": False}, "Missing confirmation recovery backup"),
+    ],
+)
+def test_recover_staging_refuses_untrusted_or_missing_promotion(tmp_path: Path, entry: dict, message: str) -> None:
+    staging = tmp_path / EDITION_NAME / "staging"
+    staging.mkdir(parents=True)
+    (staging / ".confirm-owner.json").write_text(json.dumps({"edition": EDITION_NAME, "issue": 7}), encoding="utf-8")
+    (staging / ".promotions.json").write_text(json.dumps({"entries": [entry]}), encoding="utf-8")
+    with pytest.raises(StateError, match=message):
+        recover_staging(EDITION_NAME, 7, archive_root=tmp_path)
+
+
+def test_recover_staging_distinguishes_indexed_followthrough_and_issue(tmp_path: Path) -> None:
+    from src.core.snapshot_store import FOLLOWTHROUGH_RECORD
+
+    edition = tmp_path / EDITION_NAME
+    staging = edition / "staging"
+    staging.mkdir(parents=True)
+    (staging / ".confirm-owner.json").write_text(json.dumps({"edition": EDITION_NAME, "issue": 7}), encoding="utf-8")
+    (edition / "index.json").write_text(json.dumps({"issues": [{"issue_number": 7, "kind": "confirmed"}]}), encoding="utf-8")
+    assert recover_staging(EDITION_NAME, 8, archive_root=tmp_path) is None
+    assert not staging.exists()
+    staging.mkdir()
+    (staging / ".confirm-owner.json").write_text(json.dumps({"edition": EDITION_NAME, "issue": 7}), encoding="utf-8")
+    (staging / FOLLOWTHROUGH_RECORD).write_text("{}", encoding="utf-8")
+    assert recover_staging(EDITION_NAME, 7, archive_root=tmp_path) == 7
+    assert (staging / FOLLOWTHROUGH_RECORD).exists()
 

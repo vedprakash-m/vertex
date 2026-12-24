@@ -18,7 +18,7 @@
               <table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:640px; max-width:640px; border-collapse:collapse;">
                 <tr>
                   <td style="padding:24px 0 16px 0; border-bottom:1px solid #E5E7EB;">
-<h1 style="margin:0; font-size:20px; line-height:1.3; font-weight:600; color:#111827;">Acme Issue 1</h1>
+<h1 style="margin:0; font-size:20px; line-height:1.3; font-weight:600; color:#111827;">Acme Issue 1</h1><p style="margin:0 0 16px 0; padding:10px 12px; border:1px solid #6B7280; font-size:13px; line-height:1.5; color:#111827;"><strong>Publication exception:</strong> 3 items need a current freshness check.<br>910001: 2026-05-10; 910002: 2026-05-08; 910003: 2026-05-12</p>
                   </td>
                 </tr>
                 <tr>
