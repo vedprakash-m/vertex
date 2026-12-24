@@ -365,9 +365,10 @@ def build_calendar_search_question(*, query: str, limit: int, cursor: str | None
         "Include recurring series and recent or upcoming occurrences. "
         "For every meeting you find, give its exact title, the organizer, and — most important — any durable link or "
         "identifier you can surface: the Teams join link, the calendar event web link, the online meeting id, or the "
-        "recurring series id. "
+        "recurring series id. Keep the event ID as the occurrence identity and the series ID separate. "
         "Prefer returning JSON only, with no markdown or commentary, using this schema: "
-        '{"events":[{"id":"","eventId":"","subject":"","title":"","organizer":{"emailAddress":{"address":"","name":""}},"start":{"dateTime":""},"end":{"dateTime":""},"location":{"displayName":""},"webUrl":"","url":"","link":"","joinWebUrl":"","meetingId":"","seriesMasterId":"","isRecurring":false,"recurrence":null,"type":"","attendees":[{"emailAddress":{"address":"","name":""}}],"onlineMeeting":{"id":"","joinUrl":""}}],"next_cursor":null}. '
+        '{"events":[{"id":"","eventId":"","subject":"","title":"","organizer":{"emailAddress":{"address":"","name":""}},"start":{"dateTime":"","timeZone":""},"end":{"dateTime":"","timeZone":""},"location":{"displayName":""},"webUrl":"","url":"","link":"","joinWebUrl":"","meetingId":"","seriesMasterId":"","isRecurring":false,"recurrence":null,"type":"","attendees":[{"emailAddress":{"address":"","name":""}}],"onlineMeeting":{"id":"","joinUrl":""}}],"next_cursor":null}. '
+        "Include the provider's start time zone and end time zone when supplied; never guess a zone. "
         f"{_SOURCE_TIME_PROMPT}"
         f"Return up to {limit} results.{cursor_hint} "
         "If you cannot produce JSON, answer in plain text and list each meeting title together with its Teams/calendar link on the same line. "

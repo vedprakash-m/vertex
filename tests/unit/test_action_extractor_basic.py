@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from src.core.action_extractor_basic import extract_actions_from_signals
+from src.core.action_extractor_basic import extract_actions_from_signals, normalize_action_owner_alias
 from src.core.models import Confidence
 from src.core.models_v2 import ActionStatus, Signal, SignalClass
 
@@ -50,7 +50,7 @@ def test_extract_actions_from_signals_ignores_non_action_text() -> None:
     assert extract_actions_from_signals((signal,), program_id="acme") == ()
 
 
-def test_extract_actions_from_signals_falls_back_to_sender_alias_and_dedupes_semantic_duplicates() -> None:
+def test_extract_actions_from_signals_uses_unknown_for_sender_and_dedupes_semantic_duplicates() -> None:
     first = Signal(
         id="signal-3",
         timestamp=datetime(2026, 5, 10, 9, 0, tzinfo=timezone.utc),
@@ -81,8 +81,60 @@ def test_extract_actions_from_signals_falls_back_to_sender_alias_and_dedupes_sem
     actions = extract_actions_from_signals((first, second), program_id="acme")
 
     assert len(actions) == 1
-    assert actions[0].owner_alias == "owner"
+    assert {action.owner_alias for action in actions} == {"unknown"}
     assert actions[0].due_date is not None and actions[0].due_date.isoformat() == "2026-05-20"
+
+
+def test_distinct_unknown_actions_are_not_merged() -> None:
+    signal = Signal(
+        id="unknown", timestamp=datetime(2026, 5, 10, tzinfo=timezone.utc),
+        source="workiq/email", program_id="acme", workstream_id=None, entity_refs=(),
+        text="Need to confirm the checkpoint. Need to publish the checklist.", raw_ref=None,
+        confidence=Confidence.MEDIUM, metadata={"sender_alias": "owner"},
+    )
+    actions = extract_actions_from_signals((signal,), "acme")
+    assert len(actions) == 2
+    assert actions[0].id != actions[1].id
+    assert {action.owner_alias for action in actions} == {"unknown"}
+
+
+def test_explicit_owner_wins_over_sender_alias() -> None:
+    signal = Signal(
+        id="explicit", timestamp=datetime(2026, 5, 10, tzinfo=timezone.utc),
+        source="workiq/email", program_id="acme", workstream_id=None, entity_refs=(),
+        text="Action: follow up with casey.", raw_ref=None, confidence=Confidence.MEDIUM,
+        metadata={"sender_alias": "owner"},
+    )
+    assert extract_actions_from_signals((signal,), "acme")[0].owner_alias == "casey"
+
+
+def test_explicit_marker_owner_email_wins_over_sender_alias() -> None:
+    signal = Signal(
+        id="explicit-marker", timestamp=datetime(2026, 5, 10, tzinfo=timezone.utc),
+        source="workiq/email", program_id="acme", workstream_id=None, entity_refs=(),
+        text="Action: confirm the checkpoint | owner=casey@example.com", raw_ref=None,
+        confidence=Confidence.MEDIUM, metadata={"sender_alias": "owner"},
+    )
+    assert extract_actions_from_signals((signal,), "acme")[0].owner_alias == "casey"
+
+
+def test_normalize_action_owner_alias_rejects_empty_values() -> None:
+    assert normalize_action_owner_alias(None) is None
+    assert normalize_action_owner_alias("@example.com") is None
+
+
+def test_standalone_mentions_win_and_email_domains_or_addresses_are_not_mentions() -> None:
+    signal = Signal(
+        id="mentions", timestamp=datetime(2026, 5, 10, tzinfo=timezone.utc),
+        source="workiq/email", program_id="acme", workstream_id=None, entity_refs=(),
+        text="Action: confirm with @casey; reply to help@example.com", raw_ref=None,
+        confidence=Confidence.MEDIUM, metadata={"sender_alias": "owner"},
+    )
+    assert extract_actions_from_signals((signal,), "acme")[0].owner_alias == "casey"
+    from dataclasses import replace
+    assert extract_actions_from_signals((replace(signal, text="Action: reply to help@example.com"),), "acme")[0].owner_alias == "unknown"
+    assert extract_actions_from_signals((replace(signal, text="Action: check @example.com"),), "acme")[0].owner_alias == "unknown"
+    assert extract_actions_from_signals((replace(signal, text="Action: confirm with @casey.smith"),), "acme")[0].owner_alias == "casey.smith"
 
 
 def test_extract_actions_from_signals_supports_hyphenated_follow_up_phrasing() -> None:

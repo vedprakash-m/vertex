@@ -1010,9 +1010,9 @@ def test_zero_budget_builds_skipped_receipts_without_probing(
         plan_receipt_sink=receipts,
     )
 
-    assert [receipt.status for receipt in receipts] == ["started", "error"]
+    assert [receipt.status for receipt in receipts] == ["not_started"]
     assert receipts[-1].error == (
-        "WorkIQ phase deadline or call budget exhausted before transport."
+        None
     )
     assert any(
         (signal.metadata or {}).get("workiq_plan_budget_exhausted") is True
@@ -1048,7 +1048,7 @@ def test_generic_workiq_mcp_plan_uses_deadline_bound_transport(
     gather._build_workiq_signals(
         program=_program_with_budget(
             max_calls_per_cycle=1,
-            max_wall_clock_seconds=5,
+            max_wall_clock_seconds=60,
         ),
         program_id="acme",
         as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
@@ -1058,7 +1058,7 @@ def test_generic_workiq_mcp_plan_uses_deadline_bound_transport(
         workiq_clock=lambda: 100.0,
     )
 
-    assert timeouts == [5]
+    assert timeouts == [30]
 
 
 def test_gather_receipts_record_phase_mcp_circuit_trip(
@@ -1099,8 +1099,9 @@ def test_gather_receipts_record_phase_mcp_circuit_trip(
         tool: str,
         args: dict[str, object],
         timeout: float,
+        deadline: float | None = None,
     ) -> None:
-        del server, tool, timeout
+        del server, tool, timeout, deadline
         mcp_calls.append(str(args.get("query") or args.get("question")))
         bridge._last_mcp_error = "MCP channel closed"
         return None
@@ -1109,8 +1110,9 @@ def test_gather_receipts_record_phase_mcp_circuit_trip(
         command: list[str],
         *,
         timeout: float,
+        deadline: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        del timeout
+        del timeout, deadline
         cli_calls.append(command[3])
         return subprocess.CompletedProcess(
             command,
@@ -1127,7 +1129,7 @@ def test_gather_receipts_record_phase_mcp_circuit_trip(
     gather._build_workiq_signals(
         program=_program_with_budget(
             max_calls_per_cycle=2,
-            max_wall_clock_seconds=30,
+            max_wall_clock_seconds=60,
         ),
         program_id="acme",
         as_of=datetime(2026, 5, 10, 8, 0, tzinfo=timezone.utc),
@@ -1156,10 +1158,10 @@ def test_legacy_gather_enforces_program_retrieval_wall_clock_without_explicit_ov
 ) -> None:
     bridge = _RecordingWorkIQBridge()
     errors: list[object] = []
-    program = _program_with_budget(max_calls_per_cycle=10, max_wall_clock_seconds=5)
+    program = _program_with_budget(max_calls_per_cycle=10, max_wall_clock_seconds=60)
 
-    clock = iter((0.0, 0.0, 0.0, 0.0, 6.0, 6.0, 6.0))
-    tick = lambda: next(clock, 6.0)
+    clock = iter((0.0, 0.0, 0.0, 0.0, 31.0, 31.0, 31.0))
+    tick = lambda: next(clock, 31.0)
     monkeypatch.setattr(gather, "monotonic", tick)
     monkeypatch.setattr("src.m365.workiq_retriever.monotonic", tick)
 
@@ -1173,7 +1175,7 @@ def test_legacy_gather_enforces_program_retrieval_wall_clock_without_explicit_ov
         integration_error_sink=errors,
     )
 
-    assert len(bridge.questions) == 1
+    assert len(bridge.questions) == 0
     assert any((signal.metadata or {}).get("workiq_plan_budget_exhausted") is True for signal in signals)
 
 

@@ -150,23 +150,261 @@ def test_noncheckpoint_typed_cursor_remains_incomplete() -> None:
     assert _ids(result) == ["native-1"]
 
 
-def test_windowed_typed_cursor_reports_incomplete_without_resuming() -> None:
+def test_windowed_typed_cursor_resumes_each_window() -> None:
     calls = []
     def query(intent, *, cursor):
         calls.append((intent.from_date, cursor))
         if cursor is None:
-            return WorkIQPage(({"id": "first"},), "next")
+            return WorkIQPage(({"id": "first", "receivedDateTime": "2026-11-07T10:00:00Z"},), "next")
         assert cursor == "next"
-        return WorkIQPage(({"id": "second"},), None)
+        return WorkIQPage(({"id": "second", "receivedDateTime": "2026-11-06T10:00:00Z"},), None)
     enumerator = WorkIQEnumerator(query, CTX, window_days=7, max_windows=2)
     intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
     first = enumerator.enumerate(intent, correlation_id="first")
-    assert isinstance(first, Incomplete)
+    assert isinstance(first, Success)
     second = enumerator.enumerate(intent, correlation_id="second")
-    assert isinstance(second, Incomplete)
-    assert second.reason == "incomplete_coverage:continuation"
-    assert calls == [(date(2026, 11, 1), None), (date(2026, 11, 1), None)]
-    assert _ids(second) == ["first"]
+    assert isinstance(second, Success)
+    assert calls == [(date(2026, 11, 1), None), (date(2026, 11, 1), "next")] * 2
+    assert _ids(second) == ["first", "second"]
+
+
+def test_windowed_tombstone_in_newer_window_keeps_evidence_and_suppresses_older_live_copy(tmp_path) -> None:
+    from src.core.ledger.rev_evidence import (
+        RevEvidenceMetadata, load_rev_evidence_metadata, read_excerpt_text, store_admitted_excerpt,
+    )
+    from src.core.rev.pipeline import RevPipelineDeps, run_rev_cycle
+    from src.core.rev.prompt_shields import LocalOnlyPromptShields
+
+    calls = []
+
+    def query(intent, *, cursor):
+        calls.append((intent.from_date, cursor))
+        if intent.to_date == date(2026, 11, 14):
+            if cursor is None:
+                return WorkIQPage(({"id": "new", "receivedDateTime": "2026-11-14T10:00:00Z"},), "next")
+            return WorkIQPage(({"id": "deleted", "@removed": {"reason": "deleted"}},), None)
+        assert cursor is None
+        return WorkIQPage(({"id": "deleted", "receivedDateTime": "2026-11-01T10:00:00Z"},), None)
+
+    enumerator = WorkIQEnumerator(query, CTX, window_days=7, max_windows=2)
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 14))
+    result = enumerator.enumerate(intent, correlation_id="windowed")
+    assert isinstance(result, Success)
+    assert _ids(result) == ["new", "deleted"]
+    assert result.value[1].partial_metadata["deleted"] is True
+    assert calls == [(date(2026, 11, 8), None), (date(2026, 11, 8), "next"), (date(2026, 11, 1), None)]
+
+    calls.clear()
+    evidence = store_admitted_excerpt(
+        program_id="synthetic", excerpt_text="retained evidence", normalized_source_text="retained evidence",
+        metadata=RevEvidenceMetadata(canonical_item_id="deleted"), programs_root=tmp_path,
+    )
+    class NoExtraction:
+        def extract(self, *args, **kwargs):
+            pytest.fail("a deletion must not extract evidence")
+    deps = RevPipelineDeps(
+        enumerator=enumerator, hydrator=WorkIQHydrator(),
+        shields=LocalOnlyPromptShields(), extractor=NoExtraction(), verifier=lambda **kwargs: "verified",
+    )
+    report = run_rev_cycle(program_id="synthetic", intent=intent, deps=deps, profile=None,
+                           mailbox_tenant_id=CTX.tenant_id, mailbox_principal=CTX.principal_mailbox,
+                           mailbox_container=CTX.container, correlation_id="windowed", programs_root=tmp_path)
+    assert report.stop_category == "complete"
+    assert report.deletions_recorded == 1
+    assert report.quarantined == 0
+    assert read_excerpt_text(program_id="synthetic", vault_hash=evidence.vault_hash, programs_root=tmp_path) == "retained evidence"
+    metadata = load_rev_evidence_metadata(program_id="synthetic", vault_hash=evidence.vault_hash, programs_root=tmp_path)
+    assert metadata is not None and metadata.canonical_item_id == "deleted"
+    assert calls == [(date(2026, 11, 8), None), (date(2026, 11, 8), "next"), (date(2026, 11, 1), None)]
+
+
+def test_windowed_full_typed_final_page_succeeds_but_legacy_cap_and_continuation_stay_incomplete() -> None:
+    records = tuple({"id": f"m-{i}"} for i in range(25))
+    intent = _intent(limit=25, from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
+    for page in (WorkIQPage(records, None), WorkIQPage(({"id": "m-0"},), "next")):
+        def query(_intent, *, cursor):
+            if cursor is not None:
+                return WorkIQPage(records, None)
+            return page
+        result = WorkIQEnumerator(query, CTX).enumerate(intent, correlation_id="full")
+        assert isinstance(result, Success)
+    for page in (list(records), WorkIQQueryPage(records, continuation=True)):
+        result = WorkIQEnumerator(lambda _intent: page, CTX).enumerate(intent, correlation_id="legacy")
+        assert isinstance(result, Incomplete)
+        assert result.reason == ("page_cut:window" if isinstance(page, list) else "incomplete_coverage:continuation")
+
+
+def test_windowed_cursor_page_cap_and_non_adjacent_cycle_stay_incomplete() -> None:
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
+    for cursor_map, expected in (
+        ({None: "a", "a": "b", "b": "c", "c": "d", "d": "e"}, "page_cut"),
+        ({None: "a", "a": "b", "b": "a"}, "provider_error:cursor_cycle"),
+    ):
+        calls = []
+        def query(_intent, *, cursor):
+            calls.append(cursor)
+            return WorkIQPage(({"id": f"id-{len(calls)}"},), cursor_map[cursor])
+        result = WorkIQEnumerator(query, CTX).enumerate(intent, correlation_id="bounded")
+        assert isinstance(result, Incomplete)
+        assert result.reason == expected
+        assert len(calls) == (4 if expected == "page_cut" else 3)
+        assert len(result.value) == len(calls)
+
+
+def test_windowed_cursors_are_independent_and_page_cap_does_not_skip_older_windows() -> None:
+    calls = []
+
+    def query(intent, *, cursor):
+        calls.append((intent.from_date, cursor))
+        if intent.from_date == date(2026, 11, 8):
+            return WorkIQPage(({"id": f"new-{len(calls)}"},), "shared" if cursor is None else None)
+        if cursor is None:
+            return WorkIQPage(({"id": "old-1"},), "shared")
+        return WorkIQPage(({"id": "old-2"},), None)
+
+    enumerator = WorkIQEnumerator(query, CTX, window_days=7, max_windows=2)
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 14))
+    result = enumerator.enumerate(intent, correlation_id="windows")
+    assert isinstance(result, Success)
+    assert calls == [(date(2026, 11, 8), None), (date(2026, 11, 8), "shared"),
+                     (date(2026, 11, 1), None), (date(2026, 11, 1), "shared")]
+
+    calls.clear()
+    def capped(intent, *, cursor):
+        calls.append((intent.from_date, cursor))
+        if intent.from_date == date(2026, 11, 8):
+            return WorkIQPage(({"id": f"new-{len(calls)}"},), str(len(calls)))
+        return WorkIQPage(({"id": "old"},), None)
+
+    result = WorkIQEnumerator(capped, CTX, window_days=7, max_windows=2).enumerate(
+        intent, correlation_id="capped",
+    )
+    assert isinstance(result, Incomplete)
+    assert result.reason == "page_cut"
+    assert calls[-1] == (date(2026, 11, 1), None)
+    assert "old" in _ids(result)
+
+
+def test_windowed_cursor_cycle_is_a_provider_error_even_if_another_window_hits_its_cap() -> None:
+    cursors = {None: "a", "a": "b", "b": "c", "c": "d", "d": "e"}
+    def query(intent, *, cursor):
+        if intent.from_date == date(2026, 11, 8):
+            return WorkIQPage((), cursors[cursor])
+        return WorkIQPage((), "a" if cursor is None or cursor == "b" else "b")
+
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 14))
+    result = WorkIQEnumerator(query, CTX, window_days=7, max_windows=2).enumerate(intent, correlation_id="cycle")
+    assert isinstance(result, Incomplete)
+    assert result.reason == "provider_error:cursor_cycle"
+
+
+def test_windowed_cycle_hashes_raw_twelve_digit_hex_cursor_in_query_names() -> None:
+    import hashlib
+
+    raw = "abcdef123456"
+    other = "opaque-other"
+    calls = []
+
+    def query(intent, *, cursor):
+        calls.append(cursor)
+        return WorkIQPage((), other if cursor is None or cursor == raw else raw)
+
+    budget = WorkIQRunBudget(max_calls=4, max_wall_clock_seconds=30)
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
+    result = WorkIQEnumerator(query, CTX, run_budget=budget).enumerate(intent, correlation_id="cycle")
+    assert isinstance(result, Incomplete)
+    assert result.reason == "provider_error:cursor_cycle"
+    assert calls == [None, other, raw]
+    assert raw not in repr(result)
+    assert raw not in repr(budget.incomplete_queries)
+    assert result.query_names == (f"window:2026-11-01:2026-11-07:cursor:{hashlib.sha256(raw.encode()).hexdigest()[:12]}",)
+
+
+@pytest.mark.parametrize("token", [
+    pytest.param("invalid\ncursor", id="control"),
+    pytest.param("invalid\ud800cursor", id="high-surrogate"),
+    pytest.param("invalid\udfffcursor", id="low-surrogate"),
+])
+@pytest.mark.parametrize("use_budget", [False, True])
+def test_windowed_invalid_cursor_keeps_tombstone_and_older_live_copy_stays_suppressed(
+    token: str, use_budget: bool,
+) -> None:
+    calls = []
+
+    def query(intent, *, cursor):
+        calls.append((intent.from_date, cursor))
+        if intent.from_date == date(2026, 11, 8):
+            return WorkIQPage((
+                {"id": "deleted", "@removed": {"reason": "deleted"}},
+                {"id": "other"},
+            ), token)
+        return WorkIQPage(({"id": "deleted", "receivedDateTime": "2026-11-01T10:00:00Z"},), None)
+
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 14))
+    budget = WorkIQRunBudget(max_calls=4, max_wall_clock_seconds=30) if use_budget else None
+    result = WorkIQEnumerator(query, CTX, window_days=7, max_windows=2, run_budget=budget).enumerate(
+        intent, correlation_id="invalid",
+    )
+    assert isinstance(result, Incomplete)
+    assert result.reason == "provider_error:cursor_invalid"
+    assert set(_ids(result)) == {"deleted", "other"}
+    deleted = next(item for item in result.value if item.locator.resource_id == "deleted")
+    assert deleted.partial_metadata["deleted"] is True
+    assert calls == [(date(2026, 11, 8), None), (date(2026, 11, 1), None)]
+    assert token not in repr(result)
+
+
+def test_windowed_spent_budget_preserves_received_pages_and_marks_remaining_windows() -> None:
+    calls = []
+    def query(intent, *, cursor, timeout_seconds):
+        calls.append((intent.from_date, cursor))
+        return WorkIQPage(({"id": str(intent.from_date)},), f"next-{len(calls)}")
+    budget = WorkIQRunBudget(max_calls=2, max_wall_clock_seconds=30)
+    enumerator = WorkIQEnumerator(query, CTX, window_days=1, max_windows=3, run_budget=budget)
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 3))
+    result = enumerator.enumerate(intent, correlation_id="budget")
+    assert isinstance(result, Incomplete)
+    assert result.reason == "budget_stop:workiq_calls"
+    assert calls == [(date(2026, 11, 3), None), (date(2026, 11, 3), "next-1")]
+    assert _ids(result) == ["2026-11-03"]
+    assert set(budget.incomplete_queries.values()) == {"not_started"}
+
+
+@pytest.mark.parametrize("use_budget", [False, True])
+def test_windowed_invalid_cursor_is_bounded_and_never_printed(use_budget: bool) -> None:
+    token = "private-token\nbad"
+    budget = WorkIQRunBudget(max_calls=4, max_wall_clock_seconds=30) if use_budget else None
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
+    result = WorkIQEnumerator(lambda _intent, *, cursor: WorkIQPage((), token), CTX,
+                               run_budget=budget).enumerate(intent, correlation_id="invalid")
+    assert isinstance(result, Incomplete)
+    assert result.reason == "provider_error:cursor_invalid"
+    assert token not in repr(result)
+    if budget is not None:
+        assert list(budget.incomplete_queries.values()) == ["provider_error"]
+
+
+def test_windowed_provider_errors_are_incomplete_with_budget() -> None:
+    intent = _intent(from_date=date(2026, 11, 1), to_date=date(2026, 11, 7))
+    for outcome in ("exception", "unusable", "cycle"):
+        budget = WorkIQRunBudget(max_calls=4, max_wall_clock_seconds=30)
+        calls = []
+        def query(_intent, *, cursor):
+            calls.append(cursor)
+            if outcome == "exception":
+                raise RuntimeError("private provider details")
+            if outcome == "unusable":
+                return WorkIQPage((), None, response_usable=False)
+            return WorkIQPage(({"id": f"m-{len(calls)}"},), "private-token")
+        result = WorkIQEnumerator(query, CTX, run_budget=budget).enumerate(intent, correlation_id=outcome)
+        assert isinstance(result, Incomplete)
+        assert result.reason == {
+            "exception": "provider_error:RuntimeError",
+            "unusable": "provider_error:structured_response_unusable",
+            "cycle": "provider_error:cursor_cycle",
+        }[outcome]
+        assert "private" not in repr(result)
+        assert list(budget.incomplete_queries.values()) == ["provider_error"]
 
 
 def test_checkpoint_tombstone_reaches_hydrator_and_survives_replay(tmp_path) -> None:
@@ -513,13 +751,55 @@ def test_checkpoint_discards_uncursored_over_limit_page_before_commit(tmp_path) 
     )
     first = enumerator.enumerate(_intent(limit=1), correlation_id="first")
     assert isinstance(first, Incomplete)
-    assert first.reason == "page_cut"
+    assert first.reason == "page_limit_mismatch:limit=1,candidates=2"
+    assert first.value == ()
     enumerator.commit_enumeration_checkpoint()
 
     second = enumerator.enumerate(_intent(limit=1), correlation_id="second")
     assert isinstance(second, Incomplete)
-    assert second.reason == "page_cut"
+    assert second.reason == "page_limit_mismatch:limit=1,candidates=2"
+    assert second.value == ()
     assert calls == 2
+
+
+def test_checkpoint_does_not_save_cursor_when_page_has_unconsumed_candidates(tmp_path) -> None:
+    calls = []
+
+    def query(_intent, *, cursor):
+        calls.append(cursor)
+        return WorkIQPage(
+            ({"id": "first"}, {"id": "second"}),
+            "next",
+        )
+
+    enumerator = WorkIQEnumerator(query, CTX, program_id="synthetic", programs_root=tmp_path)
+    first = enumerator.enumerate(_intent(limit=1), correlation_id="first")
+    assert isinstance(first, Incomplete)
+    assert first.reason == "page_limit_mismatch:limit=1,candidates=2"
+    assert first.value == ()
+    enumerator.commit_enumeration_checkpoint()
+
+    restarted = WorkIQEnumerator(query, CTX, program_id="synthetic", programs_root=tmp_path)
+    second = restarted.enumerate(_intent(limit=1), correlation_id="second")
+    assert isinstance(second, Incomplete)
+    assert second.reason == "page_limit_mismatch:limit=1,candidates=2"
+    assert second.value == ()
+    assert calls == [None, None]
+
+
+def test_checkpoint_limit_counts_distinct_candidates_not_duplicate_edits(tmp_path) -> None:
+    def query(_intent, *, cursor):
+        return WorkIQPage((
+            {"id": "same", "subject": "old", "receivedDateTime": "2026-11-01T10:00:00Z"},
+            {"id": "same", "subject": "new", "receivedDateTime": "2026-11-02T10:00:00Z"},
+        ), None)
+
+    result = WorkIQEnumerator(query, CTX, program_id="synthetic", programs_root=tmp_path).enumerate(
+        _intent(limit=1), correlation_id="duplicates",
+    )
+    assert isinstance(result, Success)
+    assert _ids(result) == ["same"]
+    assert result.value[0].partial_metadata["subject"] == "new"
 
 
 def test_checkpoint_persists_empty_initial_window_as_unverified(tmp_path) -> None:

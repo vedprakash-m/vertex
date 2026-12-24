@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
+from src.core.migration_log import append_migration_log, read_migration_log
 from src.core.schema_evolution import (
     PROGRAM_YAML_EVOLUTION,
     SchemaEvolutionResult,
@@ -101,6 +103,30 @@ def test_run_evolution_writes_migration_log(tmp_path: Path) -> None:
     assert first["operator"] == "maintainer"
     assert first["artifact"] == "acme/program.yaml"
     assert first["pre_hash"]  # non-empty SHA-256 hex
+
+
+def test_upgrade_state_rows_are_read_without_rewriting_and_mix_with_chart_rows(tmp_path: Path) -> None:
+    log_path = tmp_path / "acme" / "migration_log.jsonl"
+    now = datetime(2026, 6, 5, 12, tzinfo=timezone.utc)
+    run_evolution(
+        {"schema_version": "2.0"}, artifact="acme/program.yaml",
+        evolution=PROGRAM_YAML_EVOLUTION, migration_log_path=log_path, now=now,
+    )
+    original = log_path.read_bytes()
+    rows = read_migration_log("acme", tmp_path)
+    assert len(rows) == 1
+    assert (rows[0].id, rows[0].timestamp, rows[0].kind, rows[0].source_id, rows[0].target_id) == (
+        "", now.isoformat(), "schema_major", "2.0", "3.0",
+    )
+    assert log_path.read_bytes() == original
+    append_migration_log(
+        program_id="acme", kind="chart_id_alias", source_id="old", target_id="new",
+        programs_root=tmp_path, now=now,
+    )
+    combined = log_path.read_bytes()
+    assert read_migration_log("acme", tmp_path)[0] == rows[0]
+    assert read_migration_log("acme", tmp_path)[1].kind == "chart_id_alias"
+    assert log_path.read_bytes() == combined
 
 
 def test_run_evolution_records_pre_hash(tmp_path: Path) -> None:

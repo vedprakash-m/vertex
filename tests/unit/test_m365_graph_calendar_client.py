@@ -156,7 +156,7 @@ def test_graph_calendar_client_preserves_meeting_id_and_join_url_fields() -> Non
 
     page = client.search_events(query="weekly")
 
-    assert page.records[0].source_id == "meeting-123"
+    assert page.records[0].source_id is None
     assert page.records[0].meeting_id == "meeting-123"
     assert page.records[0].web_url == "https://teams.microsoft.com/l/meeting/details?meetingId=meeting-123"
     assert page.records[1].meeting_id == "meeting-456"

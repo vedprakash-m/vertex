@@ -7,6 +7,9 @@
 
 ## Changelog
 
+- Last updated: 2026-12-24 - Document the gather warning and exit status when the vitality side step is unavailable (§12.12).
+- Last updated: 2026-12-24 - Note source-time warnings and declared-window change figures for declared Kusto evidence (§3.13).
+- Last updated: 2026-12-24 - Describe WorkIQ step receipts and no-usable-record output from gather (§12.6.4).
 - Last updated: 2026-12-23 - Document read-only risk merge/advisory commands, meeting-close parity diagnostics, W4 health explanation and partial surface comparison, W5 offline reconciliation and opt-in Kusto evidence declarations.
 - Last updated: 2026-12-23 - Add advisory exchange notices and explicit refresh completion on CLI surfaces.
 - Last updated: 2026-12-22 - Specify the Article newsletter send card, title-banner identity, email-safe canvas checks and card layout; keep evidence labels as gated data without printing them.
@@ -704,7 +707,7 @@ and nested configuration key-order changes retain eligible cache reuse.
 
 **Invalid SLO targets (RELO-W3.5f):** A nonfinite configured target is a configuration/hydration failure, never an OK/BREACH verdict or successful numeric-history update. Valid zero, absent targets and existing zero-row data-gap presentation remain distinct.
 
-Declared Kusto evidence applies only to queries with `evidence_contract`; none currently exist. Unknown source time warns without dropping an issue or overwriting prior freshness/watermark state. Declared row evidence is privacy-scrubbed in table, highlight and chart modes; omitted facts are counted, and nonfinite or overflowing deltas retain raw evidence without a delta. Provider cancellation and authored KQL order checks are not included.
+Declared Kusto evidence applies only to queries with `evidence_contract`; none currently exist. With a declared `source_time_column`, unknown, future or stale time on a selected result warns; unknown or future time does not advance the prior watermark. A change figure appears only when both periods are explicitly labelled with the declared window. Declared row evidence is privacy-scrubbed in table, highlight and chart modes; omitted facts are counted, and nonfinite or overflowing deltas retain raw evidence without a delta. Provider cancellation and authored KQL order checks are not included.
 
 **Caveats:** 12px, `color: #6B7280` — displayed below the section when present.
 
@@ -1503,7 +1506,7 @@ Malformed record shapes, terminal controls and disallowed mail URLs rejected by 
 
 Catchup retains distinct WorkIQ quarantine and unusable-response diagnostics as pending signals without suppressing valid same-day observations (RELO-W3.3m). New event, banner and cached-result summaries identify WorkIQ and use static reason/count wording instead of fabricated ADO changes or raw query text. The existing three-summary limit remains; older cached summaries and previously dropped diagnostics are not repaired.
 
-When the existing query-plan budget prevents a plan from starting, gather reports optional WorkIQ degradation and watch/catchup retain a distinct pending notice that a plan was not attempted (RELO-W3.3n). Valid partial results remain available, and notices do not expose plan names or source contents. This notice does not mean that the entire WorkIQ phase has a hard deadline; prefetch does not currently apply this particular budget.
+When the existing query-plan budget prevents a plan from starting, gather reports optional WorkIQ degradation and watch/catchup retain a distinct pending notice that a plan was not attempted (RELO-W3.3n). Valid partial results remain available, and notices do not expose plan names or source contents. Gather reports receipts for budgeted follow-on WorkIQ steps as finished, failed or not started, including evidence extraction when requested; unknown search counts are not shown as zero. A prose-only reply is reported as no usable record. Prefetch does not currently apply this particular budget.
 
 Malformed WorkIQ snapshot payload shapes produce a generic warning and use the existing live fallback rather than appearing as an empty result or crashing (RELO-W3.3o). Valid empty snapshots remain usable; this does not establish source completeness or repair stored snapshots.
 
@@ -1779,6 +1782,8 @@ Full taxonomy, per-command flag reference, and rationale for the remaining `vert
 The `gather-run.v1` manifest lifecycle (§11.3, Tech Spec) is invisible to programs that leave `gather.run_manifest_mode` at its default `off`; once a program opts into `shadow`/`enforce`, `vertex gather` and `vertex doctor --storage` gain the surfaces below. Full per-flag reference is `tests/contracts/cli_reference_snapshot.md`; this section captures the binding UX contracts.
 
 Independently of manifest mode, a failed sprint-capacity fetch appears in gather's optional integration failures as `sprints/capacity` with safe retry guidance and exit 2 unless required-scope degradation takes precedence; usable sprint summaries remain available (RELO-W2.4e). The diagnostic omits provider error text and team/iteration identities. A successful empty capacity response is not a failure. Watch currently provides only a generic warning, not a structured capacity-failure result.
+
+Independently of manifest mode, a failure in gather's vitality side step appears as a `vitality`/`synthesis` integration failure reading `Vitality triggers unavailable.`, with exit 2 unless required-scope degradation takes precedence; leakage triggers still run.
 
 For an ordinary program-backed report in `enforce` mode, an ineligible retained fact blocks the report before reseeding or rendering. The diagnostic directs the operator to inspect provenance, gather evidence and the legacy cutoff without exposing fact content; it does not automatically repair the evidence.
 

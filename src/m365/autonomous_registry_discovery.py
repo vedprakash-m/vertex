@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from src.core.m365_discovery_support import build_m365_discovery_queries
@@ -31,12 +32,14 @@ from src.core.m365_registry_store import (
     tracked_registry_thread_ids,
     upsert_m365_registry_artifacts,
 )
+from src.core.gather_run_manifest import WorkIQPlanReceipt
 from src.core.models_v2 import Workstream
 from src.m365.agency_bridge import AgencyBridge
 from src.m365.graph_calendar_client import CalendarEventRecord, GraphCalendarClient
 from src.m365.graph_mail_client import GraphMailClient, MailRecord
 from src.m365.teams_reader import TeamsMessageRecord, TeamsReader
 from src.m365.workiq_retriever import WorkIQRunBudget, workiq_query_scope
+from src.m365.workiq_ask_support import coerce_workiq_json_payload
 
 
 def run_m365_discovery_pass(
@@ -48,6 +51,7 @@ def run_m365_discovery_pass(
     topic_router: IM365TopicRouter,
     programs_root: Path,
     result_limit: int,
+    plan_receipt_sink: list[WorkIQPlanReceipt] | None = None,
 ) -> tuple[tuple[M365RegistryArtifact, ...], tuple[str, ...]]:
     registry = load_m365_registry(program_id, programs_root)
     feedback_events = read_m365_routing_feedback_events(program_id, programs_root)
@@ -77,6 +81,9 @@ def run_m365_discovery_pass(
         as_of=as_of,
     )
     if not discovery_queries:
+        if plan_receipt_sink is not None:
+            for source in ("calendar", "email", "teams"):
+                plan_receipt_sink.append(_discovery_receipt(f"discovery:{source}", "finished", 0.0, 0, 0, 0))
         return (), ()
     budget = getattr(bridge_client, "budget", None)
     if isinstance(budget, WorkIQRunBudget):
@@ -100,7 +107,7 @@ def run_m365_discovery_pass(
     discovery_requests = [
         (
             "calendar",
-            lambda query, limit: discover_calendar_registry_artifacts(
+            lambda query, limit, counts: discover_calendar_registry_artifacts(
                 query=query,
                 limit=limit,
                 as_of=as_of,
@@ -112,11 +119,12 @@ def run_m365_discovery_pass(
                 recent_reassign_corrections=recent_reassign_corrections_by_workstream,
                 calendar_client=calendar_client,
                 bridge_client=bridge_client,
+                record_counts=counts,
             ),
         ),
         (
             "email",
-            lambda query, limit: discover_thread_registry_artifacts(
+            lambda query, limit, counts: discover_thread_registry_artifacts(
                 source_hint="email",
                 query=query,
                 limit=limit,
@@ -130,11 +138,12 @@ def run_m365_discovery_pass(
                 mail_client=mail_client,
                 teams_reader=None,
                 bridge_client=bridge_client,
+                record_counts=counts,
             ),
         ),
         (
             "teams",
-            lambda query, limit: discover_thread_registry_artifacts(
+            lambda query, limit, counts: discover_thread_registry_artifacts(
                 source_hint="teams",
                 query=query,
                 limit=limit,
@@ -148,19 +157,63 @@ def run_m365_discovery_pass(
                 mail_client=None,
                 teams_reader=teams_reader,
                 bridge_client=bridge_client,
+                record_counts=counts,
             ),
         ),
     ]
     remaining_budget = result_limit
     for index, (_source_hint, discovery_loader) in enumerate(discovery_requests):
+        source_start = (budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()
+        source_counts = [0, 0, 0]
+        source_known = True
+        source_entered = False
         remaining_sources = len(discovery_requests) - index
         per_source_limit = max(1, remaining_budget // remaining_sources)
         per_query_limit = max(1, per_source_limit // max(1, len(discovery_queries)))
         source_artifacts: list[M365RegistryArtifact] = []
         for query in discovery_queries:
             query_name = workiq_query_id(_source_hint, query)
+            if isinstance(budget, WorkIQRunBudget) and (
+                budget.step_exhausted() or budget.calls_made >= budget.max_calls
+            ):
+                if plan_receipt_sink is not None:
+                    plan_receipt_sink.append(_discovery_receipt(query_name, "not_started", 0.0, None, None, None))
+                continue
+            source_entered = True
             with workiq_query_scope(bridge_client, query_name):
-                query_artifacts, query_error = discovery_loader(query, per_query_limit)
+                begin = getattr(bridge_client, "begin_workiq_transport_scope", None)
+                if callable(begin):
+                    begin()
+                counts: dict[str, int] = {}
+                query_start = (budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()
+                try:
+                    query_artifacts, query_error = discovery_loader(query, per_query_limit, counts)
+                except Exception:
+                    if plan_receipt_sink is not None:
+                        plan_receipt_sink.append(_discovery_receipt(query_name, "failed", 0.0, None, None, None, "exception"))
+                    discovery_errors.append(f"{query_name}: WorkIQ provider returned an error for this query.")
+                    source_known = False
+                    continue
+            if isinstance(budget, WorkIQRunBudget):
+                arrival = getattr(bridge_client, "last_workiq_received_at", None)
+                if not isinstance(arrival, (int, float)):
+                    arrival = (budget.clock or monotonic)()
+                if arrival >= budget.retrieval_cutoff():
+                    query_artifacts = ()
+                    query_error = query_error or "WorkIQ query deadline exhausted."
+            if counts:
+                source_counts[0] += counts.get("received", 0)
+                source_counts[1] += len(query_artifacts)
+                source_counts[2] += counts.get("received", 0) - len(query_artifacts)
+            else:
+                source_known = False
+            if plan_receipt_sink is not None:
+                elapsed = ((budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()) - query_start
+                status = "failed" if query_error else "finished"
+                plan_receipt_sink.append(_discovery_receipt(query_name, status, elapsed,
+                    counts.get("received"), len(query_artifacts) if counts else None,
+                    counts.get("received", 0) - len(query_artifacts) if counts else None,
+                    "provider_error" if query_error else None))
             source_artifacts.extend(query_artifacts)
             if isinstance(budget, WorkIQRunBudget) and query_name in budget.incomplete_queries:
                 query_error = query_error or budget.incomplete_queries[query_name]
@@ -170,10 +223,22 @@ def run_m365_discovery_pass(
                 discovery_errors.append(f"{query_name}: {safe_workiq_provider_error(query_error, sensitive=query)}")
         remaining_budget = max(0, remaining_budget - per_source_limit)
         discovered_artifacts.extend(source_artifacts)
+        if plan_receipt_sink is not None:
+            elapsed = ((budget.clock or monotonic)() if isinstance(budget, WorkIQRunBudget) else monotonic()) - source_start
+            status = "not_started" if not source_entered else "finished"
+            if any(receipt.query_name.startswith(f"discovery:{_source_hint}:") and receipt.status == "failed" for receipt in plan_receipt_sink):
+                status = "failed"
+            plan_receipt_sink.append(_discovery_receipt(f"discovery:{_source_hint}", status, elapsed,
+                source_counts[0] if source_known and source_entered else None,
+                source_counts[1] if source_known and source_entered else None,
+                source_counts[2] if source_known and source_entered else None,
+                "provider_error" if status == "failed" else None))
 
     if not discovered_artifacts:
         return (), tuple(discovery_errors)
 
+    if isinstance(budget, WorkIQRunBudget) and budget.stage_expired():
+        return (), tuple(discovery_errors)
     upsert_m365_registry_artifacts(
         program_id,
         artifacts=tuple(discovered_artifacts),
@@ -181,6 +246,15 @@ def run_m365_discovery_pass(
         as_of=as_of,
     )
     return tuple(discovered_artifacts), tuple(discovery_errors)
+
+
+def _discovery_receipt(name: str, status: str, elapsed: float, received: int | None,
+                       kept: int | None, discarded: int | None,
+                       reason: str | None = None) -> WorkIQPlanReceipt:
+    return WorkIQPlanReceipt(plan_index=0, query_name=name, transport="workiq", status=status,
+        elapsed_seconds=elapsed, started_at=datetime.now(timezone.utc), finished_at=datetime.now(timezone.utc),
+        reason_category=reason or ("not_started" if status == "not_started" else None),
+        received=received, kept=kept, discarded=discarded)
 
 
 def discover_thread_registry_artifacts(
@@ -198,6 +272,7 @@ def discover_thread_registry_artifacts(
     mail_client: GraphMailClient | None,
     teams_reader: TeamsReader | None,
     bridge_client: AgencyBridge,
+    record_counts: dict[str, int] | None = None,
 ) -> tuple[tuple[M365RegistryArtifact, ...], str | None]:
     if source_hint == "email":
         payload = {
@@ -218,6 +293,10 @@ def discover_thread_registry_artifacts(
             ]
         }
     last_error = bridge_client.last_mcp_error() if hasattr(bridge_client, "last_mcp_error") else None
+    if record_counts is not None and (workiq_payload_records(payload) or not last_error):
+        raw = getattr(bridge_client, "last_workiq_payload", None)
+        raw_count = _raw_record_count(raw)
+        record_counts["received"] = raw_count if raw_count is not None else len(workiq_payload_records(payload))
     if not workiq_payload_records(payload) and last_error:
         return (), f"{source_hint} discovery failed: {last_error}"
     discovered_artifacts: list[M365RegistryArtifact] = []
@@ -257,6 +336,19 @@ def discover_thread_registry_artifacts(
     return tuple(discovered_artifacts), None
 
 
+def _raw_record_count(payload: Any) -> int | None:
+    if not isinstance(payload, dict):
+        return None
+    decoded = coerce_workiq_json_payload(payload)
+    if isinstance(decoded, dict):
+        payload = decoded
+    for key in ("emails", "messages", "items", "results", "threads"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            return len(value)
+    return None
+
+
 def discover_calendar_registry_artifacts(
     *,
     query: str,
@@ -270,9 +362,12 @@ def discover_calendar_registry_artifacts(
     recent_reassign_corrections: dict[str, tuple[M365ReassignCorrection, ...]],
     calendar_client: GraphCalendarClient,
     bridge_client: AgencyBridge,
+    record_counts: dict[str, int] | None = None,
 ) -> tuple[tuple[M365RegistryArtifact, ...], str | None]:
     page = calendar_client.search_events(query=query, limit=limit)
     last_error = bridge_client.last_mcp_error() if hasattr(bridge_client, "last_mcp_error") else None
+    if record_counts is not None and (bool(page.records) or page.discarded_count > 0 or not last_error):
+        record_counts["received"] = len(page.records) + page.discarded_count
     if not page.records and last_error:
         return (), f"calendar discovery failed: {last_error}"
     discovered_artifacts: list[M365RegistryArtifact] = []

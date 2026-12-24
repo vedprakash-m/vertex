@@ -3,8 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,7 @@ class DraftRole(str, Enum):
 class ProgramName:
     name: str
     aliases: tuple[str, ...]
+    id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,17 @@ class ReviewRecord:
     verdict: str
 
 
+@dataclass(frozen=True, slots=True)
+class Fact:
+    id: str
+    program: str
+    date: str
+    label: str
+    claim: str
+    source: str
+    line: int | None = None
+
+
 _HEADING = re.compile(r"^##\s+([0-9]+)(?:\.(?:\s+.*)?|\s*)$")
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 _LINK = re.compile(r"!?\[([^\]]*)\]\((?:\\.|[^)])*\)|!?\[([^\]]*)\]\[[^\]]*\]")
@@ -56,6 +68,7 @@ _REF = re.compile(r"^\s{0,3}\[[^\]]+\]:\s+\S+")
 _URL = re.compile(r"https?://[^\s)>]+")
 _BARE_ID = re.compile(r"(?<![A-Za-z0-9_])\d{8}(?![A-Za-z0-9_])")
 _REQUEST_ID = re.compile(r"\bREQ-[0-9]{8}-[0-9]{2}\b")
+_FACT = re.compile(r"^\s*-\s+\[F:([A-Za-z0-9]+)-([0-9]+)\]\s+(\d{4}-\d{2}-\d{2})\s+\|\s+([^|]+?)\s+\|\s+(.+?)\s+\|\s+source:\s+(.+?)\s*$")
 
 
 def _finding(code: str, message: str, line: int | None = None) -> Finding:
@@ -137,6 +150,134 @@ def _sections(lines: list[str], ignored: set[int]) -> tuple[dict[int, list[str]]
         elif current is not None and line.strip() and line.strip() != "END OF ANSWER" and not line.startswith("#"):
             sections[current].append(_visible(line))
     return sections, duplicates
+
+
+def _indented_code(line: str) -> bool:
+    return line.startswith("\t") or line.startswith("    ")
+
+
+def _terminators(visible: list[str], ignored: set[int]) -> list[int]:
+    return [i for i, line in enumerate(visible) if i not in ignored and not _indented_code(line) and line.strip() == "END OF ANSWER"]
+
+
+def answer_structure(data: bytes, request: Request, *, full: bool = False, strict: bool = True) -> tuple[str, dict[int, bytes]] | None:
+    try:
+        text = data.decode("utf-8")
+        fields, _ = _header(text)
+    except (UnicodeDecodeError, RequestFormatError):
+        return None
+    if fields.get("id") != request.request_id:
+        return None
+    if full:
+        if fields.get("source") != "vertex":
+            return None
+        try:
+            _utc(fields.get("updated", ""))
+            _utc(fields.get("data_as_of", ""))
+        except RequestFormatError:
+            return None
+    lines = text.splitlines(keepends=True)
+    end = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---"), None)
+    if end is None:
+        return None
+    body = lines[end + 1:]
+    visible = _comment_free([line.rstrip("\r\n") for line in body])
+    ignored, _ = _fences(visible)
+    headings = [(i, int(match.group(1))) for i, line in enumerate(visible) if i not in ignored
+                and (match := _HEADING.match(line))]
+    numbers = [number for _, number in headings]
+    if (strict and numbers != [question.number for question in request.questions]) or (not strict and
+            (not numbers or numbers != sorted(set(numbers)))):
+        return None
+    terminators = _terminators(visible, ignored)
+    if len(terminators) != 1:
+        return None
+    end_line = terminators[0]
+    if any(line.strip() and line.strip() != "END OF ANSWER" for i, line in enumerate(visible[end_line + 1:], end_line + 1) if i not in ignored):
+        return None
+    sections = {}
+    for index, (start, number) in enumerate(headings):
+        stop = headings[index + 1][0] if index + 1 < len(headings) else end_line
+        if full and not any(line.strip() for line in visible[start + 1:stop]):
+            return None
+        sections[number] = "".join(body[start + 1:stop]).encode("utf-8")
+    return "".join(lines[:end + 1]), sections
+
+
+def normalized_claim(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+def extract_facts(data: bytes, request: Request, programs: tuple[ProgramName, ...], *, strict: bool = True) -> tuple[tuple[Fact, ...], tuple[Finding, ...]]:
+    structure = answer_structure(data, request, strict=strict)
+    if structure is None:
+        return (), (_finding("fact", "Facts cannot be read: malformed answer structure or terminator."),)
+    _, sections = structure
+    facts: list[Fact] = []
+    findings: list[Finding] = []
+    seen = set()
+    for section in sections.values():
+        lines = section.decode("utf-8").splitlines()
+        visible = _comment_free(lines)
+        ignored, _ = _fences(visible)
+        for index, line in enumerate(visible):
+            if index in ignored or _indented_code(line) or "[F:" not in line:
+                continue
+            match = _FACT.fullmatch(line)
+            if not match:
+                parts = line.split("|")
+                if len(parts) >= 4 and (not parts[2].strip() or not parts[3].partition("source:")[2].strip()):
+                    findings.append(_finding("fact", "Blank fact claim or source", index + 1))
+                    continue
+                findings.append(_finding("fact", "Malformed fact marker", index + 1))
+                continue
+            prefix, number, day, label, claim, source = match.groups()
+            if not claim.strip() or not source.strip():
+                findings.append(_finding("fact", "Blank fact claim or source", index + 1))
+                continue
+            if int(number) < 1:
+                findings.append(_finding("fact", "Fact ID number must be positive", index + 1))
+                continue
+            try:
+                date.fromisoformat(day)
+            except ValueError:
+                findings.append(_finding("fact", "Fact date must be YYYY-MM-DD", index + 1))
+                continue
+            if label not in {"confirmed", "reported", "inferred", "unknown"}:
+                findings.append(_finding("fact", "Invalid fact label", index + 1))
+                continue
+            program = next((item.id for item in programs if item.id == prefix.casefold()), None)
+            if program is None:
+                findings.append(_finding("fact", f"Unknown fact program prefix: {prefix}", index + 1))
+                continue
+            ident = f"{program}-{int(number)}"
+            if ident in seen:
+                findings.append(_finding("fact", f"Duplicate fact ID {ident} in one answer.", index + 1))
+                continue
+            seen.add(ident)
+            facts.append(Fact(ident, program, day, label, claim.strip(), source.strip(), index + 1))
+    return tuple(facts), tuple(findings)
+
+
+def compare_answer(current: bytes, previous: bytes, request: Request) -> tuple[Finding, ...]:
+    now = answer_structure(current, request)
+    try:
+        fields, _ = _header(previous.decode("utf-8"))
+    except (UnicodeDecodeError, RequestFormatError):
+        return ()
+    prior = replace(request, request_id=fields.get("id", ""))
+    old = answer_structure(previous, prior, full=True)
+    if now is None or old is None:
+        return ()
+    findings = []
+    if now[0] != old[0]:
+        findings.append(_finding("header_changed", "Header changed from the pinned answer."))
+    for number, body in now[1].items():
+        if body == old[1][number]:
+            findings.append(_finding("section_unchanged", f"Section {number} unchanged; bytes retained."))
+        else:
+            findings.append(_finding("section_changed", f"Section {number} changed; review the whole draft."))
+    return tuple(findings)
 
 
 def _header_findings(text: str, request: Request) -> tuple[dict[str, str], str, list[Finding]]:
@@ -327,8 +468,12 @@ def check_draft(data: bytes, *, role: DraftRole, request: Request,
         if not replaced_by or not re.fullmatch(r"REQ-[0-9]{8}-[0-9]{2}", replaced_by) or nonempty != [f"replaced by {replaced_by}", "END OF ANSWER"]:
             findings.append(_finding("stub", "Stub must contain only its replacement and end line"))
         return tuple(findings)
+    if role == DraftRole.ANSWER:
+        findings.extend(extract_facts(data, request, programs)[1])
     visible_lines = _comment_free(lines)
     ignored, fences = _fences(visible_lines)
+    if len(_terminators(visible_lines, ignored)) > 1:
+        findings.append(_finding("end", "Multiple visible END OF ANSWER terminators."))
     sections, duplicates = _sections(visible_lines, ignored)
     expected = [question.number for question in request.questions]
     if sorted(sections) != expected or duplicates or list(sections) != expected:

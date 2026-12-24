@@ -627,11 +627,18 @@ def test_workiq_plan_budget_reports_skipped_plans_and_preserves_partial_results(
         clock[0] = 5.0
         return {"emails": [{"id": "valid-message", "receivedDateTime": SOURCE_TIME, "summary": "Synthetic status"}]}
 
+    original = gather._signals_from_workiq_payload
+    def convert(**kwargs):
+        result = original(**kwargs)
+        if attempted:
+            clock[0] = 35.0
+        return result
+    monkeypatch.setattr(gather, "_signals_from_workiq_payload", convert)
     bridge.ask_workiq.side_effect = ask
     errors: list[IntegrationError] = []
     signals = gather._build_workiq_signals(
         program=program, program_id="fixture", as_of=AS_OF, items=(), workstreams=(),
-        bridge=lambda: bridge, total_budget_seconds=5 if attempted else 0,
+        bridge=lambda: bridge, total_budget_seconds=60 if attempted else 0,
         integration_error_sink=errors if with_sink else None,
     )
 
@@ -659,7 +666,7 @@ def test_workiq_plan_budget_reports_skipped_plans_and_preserves_partial_results(
         assert private not in repr(diagnostic) + repr(errors) + caplog.text
 
 
-@pytest.mark.parametrize("total_budget", [None, 5])
+@pytest.mark.parametrize("total_budget", [None, 60])
 def test_workiq_plan_budget_does_not_report_when_all_plans_were_attempted(
     monkeypatch: pytest.MonkeyPatch, total_budget: int | None,
 ) -> None:
@@ -712,11 +719,17 @@ def test_workiq_plan_budget_coexists_with_quarantine_diagnostics(monkeypatch: py
         clock[0] = 5.0
         return {"emails": [{"id": "turn1search42", "receivedDateTime": "invalid"}]}
 
+    original = gather._signals_from_workiq_payload
+    def convert(**kwargs):
+        result = original(**kwargs)
+        clock[0] = 35.0
+        return result
+    monkeypatch.setattr(gather, "_signals_from_workiq_payload", convert)
     bridge.ask_workiq.side_effect = ask
     errors: list[IntegrationError] = []
     signals = gather._build_workiq_signals(
         program=program, program_id="fixture", as_of=AS_OF, items=(), workstreams=(),
-        bridge=lambda: bridge, total_budget_seconds=5, integration_error_sink=errors,
+        bridge=lambda: bridge, total_budget_seconds=60, integration_error_sink=errors,
     )
 
     assert len(signals) == len(errors) == 2

@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -258,6 +259,27 @@ def test_decide_one_hop_not_viable_when_below_aid() -> None:
     lane = _lane("nova", enum, one_hop)
     decision = ga.decide([lane], pos)
     assert decision["one_hop_viable_provisional"] is False
+
+
+def test_spike_uses_guarded_bridge_for_ask_and_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wrapper = tmp_path / "workiq.cmd"
+    wrapper.write_text("@echo bad\n", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    def _runner(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, "version", "")
+
+    from src.m365.agency_bridge import AgencyBridge
+    bridge = AgencyBridge(runner=_runner)
+    monkeypatch.setattr("src.m365.agency_bridge._is_windows_platform", lambda: True)
+    monkeypatch.setattr(ga, "AgencyBridge", lambda: bridge)
+    result = ga.ask_workiq(str(wrapper), "query & text")
+    assert result["stderr"] == "unsupported_wrapper"
+    assert ga.looks_like_error(result) == "unsupported_wrapper"
+    assert calls == []
+    assert ga.workiq_version(str(wrapper)).startswith("unknown")
+    assert calls == []
 
 
 def test_decision_aids_marked_as_provisional_not_hard_gates() -> None:

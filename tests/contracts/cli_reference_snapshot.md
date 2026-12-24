@@ -3056,6 +3056,8 @@ Check and complete Program Context refresh exchange requests.
 | `check` | Check staged drafts without publishing. |
 | `finish` | Publish and verify the frozen refresh plan. |
 | `status` | Show open exchange requests and attempts. |
+| `repair` | Archive a damaged receipt without resuming it. |
+| `drop` | Drop a tracked request whose guarded file is missing. |
 
 #### `vertex context refresh begin`
 
@@ -3080,6 +3082,18 @@ Publish and verify the frozen refresh plan.
 **Usage:** `vertex context refresh status [OPTIONS]`
 
 Show open exchange requests and attempts.
+
+#### `vertex context refresh repair`
+
+**Usage:** `vertex context refresh repair [OPTIONS]`
+
+Archive a damaged receipt without resuming it.
+
+#### `vertex context refresh drop`
+
+**Usage:** `vertex context refresh drop [OPTIONS] REQUEST_ID`
+
+Drop a tracked request whose guarded file is missing.
 
 ### `vertex config`
 

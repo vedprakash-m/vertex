@@ -3,6 +3,8 @@ import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 from src.core.exchange import refresh
 
 NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
@@ -92,6 +94,472 @@ def stage(order: refresh.WorkOrder, ident: str) -> None:
         path.with_name(path.stem + ".review.json").write_text(json.dumps({
             "sha256": hashlib.sha256(text).hexdigest(), "reviewer": "Reviewer", "verdict": "pass",
         }))
+
+
+def programs(paths: refresh.RefreshPaths) -> None:
+    for ident, name in (("alpha", "Alpha"), ("beta", "Beta")):
+        folder = paths.state_dir.parent / ident
+        folder.mkdir(exist_ok=True)
+        (folder / "program.yaml").write_text(f"id: {ident}\n")
+    (paths.state_dir / "programs.yaml").write_text(
+        "programs:\n  - name: Alpha\n    aliases: [A]\n  - name: Beta\n    aliases: []\n")
+
+
+def answer(ident: str, body: str, *, header: str = "") -> bytes:
+    return (f"---\nid: {ident}\nupdated: 2026-12-23T10:00:00+00:00\n"
+            f"data_as_of: 2026-12-23T10:00:00+00:00\nsource: vertex\n{header}---\n\n"
+            f"{body}\n\nEND OF ANSWER\n").encode()
+
+
+def stage_answer(order: refresh.WorkOrder, ident: str, body: str, *, reviewed: bool = True) -> None:
+    data = answer(ident, body)
+    for name in order.files_to_stage:
+        path = order.staging_dir / name
+        path.write_bytes(data)
+        review = path.with_name(path.stem + ".review.json")
+        if reviewed:
+            review.write_text(json.dumps({"sha256": hashlib.sha256(data).hexdigest(), "reviewer": "Reviewer", "verdict": "pass"}))
+
+
+def fact(ident: str, claim: str, *, label: str = "confirmed", source: str = "source-one") -> str:
+    return f"- [F:{ident}] 2026-12-23 | {label} | {claim} | source: {source}"
+
+
+def test_previous_full_answer_is_pinned_skips_stub_and_preserves_section_bytes(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    old, stub, current = "REQ-20261220-01", "REQ-20261221-01", "REQ-20261223-01"
+    request(root, old)
+    old_body = "## 1. What changed?\nAlpha: same bytes  \n\n## 2. Details\nAlpha: old.\n"
+    (root / "questions" / f"{old}.md").write_text((root / "questions" / f"{old}.md").read_text() + "2. Details\n")
+    prior = answer(old, old_body)
+    (root / "answers" / f"{old}.md").write_bytes(prior)
+    request(root, stub)
+    (root / "questions" / f"{stub}.md").write_text((root / "questions" / f"{stub}.md").read_text() + "2. Details\n")
+    (root / "answers" / f"{stub}.md").write_bytes(answer(stub, f"replaced by {current}"))
+    request(root, current)
+    (root / "questions" / f"{current}.md").write_text((root / "questions" / f"{current}.md").read_text() + "2. Details\n")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    assert order.previous_path == order.staging_dir / "previous.md"
+    assert order.previous_sha256 == hashlib.sha256(prior).hexdigest()
+    assert order.previous_path.read_bytes() == prior
+    stage_answer(order, current, old_body.replace("Alpha: old.", "Alpha: new."), reviewed=False)
+    checked = refresh.check(paths, now=NOW)
+    messages = [f.message for d in checked.drafts for f in d.findings]
+    assert any("Section 1" in message and "unchanged" in message for message in messages), messages
+    assert any("Section 2" in message and "changed" in message for message in messages), messages
+    assert any("header" in message.lower() for message in messages), messages
+    assert any("rolling" in f.message.lower() for d in checked.drafts for f in d.findings)
+    assert checked.outcome == refresh.Outcome.INCOMPLETE
+    assert not (root / "answers" / "previous.md").exists()
+
+
+def test_pinned_previous_changed_or_unreviewed_area_refuses_publication(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    old, current = "REQ-20261220-01", "REQ-20261223-01"
+    request(root, old)
+    (root / "answers" / f"{old}.md").write_bytes(answer(old, "## 1. What changed?\nAlpha: same."))
+    request(root, current)
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, current, "## 1. What changed?\nAlpha: changed.", reviewed=False)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    stage_answer(order, current, "## 1. What changed?\nAlpha: changed.")
+    order.previous_path.write_bytes(b"altered")
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert not (root / "status.md").exists()
+    assert not (root / "answers" / f"{current}.md").exists()
+
+
+def test_facts_are_program_scoped_and_reused_across_answers(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    old, current = "REQ-20261220-01", "REQ-20261223-01"
+    request(root, old, "custom")
+    (root / "answers" / f"{old}.md").write_bytes(answer(old, "## 1. What changed?\nAlpha: old."))
+    request(root, current, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    body = "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "Same claim") + "\n" + fact("beta-1", "Same claim")
+    stage_answer(order, current, body)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    index = json.loads((paths.state_dir / "facts.json").read_text())
+    assert {item["id"] for item in index["facts"]} == {"alpha-1", "beta-1"}
+    assert all(item["root"] == str(root) and item["request_id"] == current and item["answer_sha256"] for item in index["facts"])
+    later = "REQ-20261224-01"
+    request(root, later, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, later, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "same   CLAIM"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert len(json.loads((paths.state_dir / "facts.json").read_text())["facts"]) == 2
+
+
+@pytest.mark.parametrize(("facts", "message"), [
+    ([fact("alpha-1", "One"), fact("alpha-1", "One")], "duplicate"),
+    ([fact("alpha-1", "One"), fact("alpha-2", "one")], "claim"),
+    ([fact("alpha-1", "One"), fact("alpha-1", "Two")], "duplicate"),
+    ([fact("unknown-1", "One")], "prefix"),
+    ([fact("alpha-1", "One", label="guess")], "label"),
+])
+def test_fact_conflicts_fail_before_publication(tmp_path: Path, facts: list[str], message: str) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n" + "\n".join(facts))
+    checked = refresh.check(paths, now=NOW)
+    assert checked.outcome == refresh.Outcome.INCOMPLETE
+    assert any(message in finding.message.lower() for draft in checked.drafts for finding in draft.findings)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert not (root / "answers" / f"{ident}.md").exists()
+    assert not (paths.state_dir / "facts.json").exists()
+
+
+def test_two_planned_answers_cannot_share_id_or_claim_and_external_records_nothing(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    first, second = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, first, "custom")
+    request(root, second, "other")
+    orders = refresh.begin(paths, now=NOW).work_orders
+    stage_answer(orders[0], first, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "One"))
+    stage_answer(orders[1], second, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "Two"))
+    assert refresh.check(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert not (root / "answers" / f"{first}.md").exists()
+    assert not (root / "answers" / f"{second}.md").exists()
+    (root / "answers" / f"{first}.md").write_bytes(answer(first, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-2", "External")))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert not (paths.state_dir / "facts.json").exists()
+
+
+def test_fact_index_interruption_never_gets_ahead_and_completed_rerun_repairs(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    first, second = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, first, "custom")
+    request(root, second, "other")
+    orders = refresh.begin(paths, now=NOW).work_orders
+    stage_answer(orders[0], first, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "One"))
+    stage_answer(orders[1], second, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-2", "Two"))
+    original = refresh.publish
+
+    def interrupted(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if not (paths.state_dir / "facts.json").exists():
+            raise RuntimeError("interrupted before index")
+        return result
+
+    monkeypatch.setattr(refresh, "publish", interrupted)
+    with pytest.raises(RuntimeError):
+        refresh.finish(paths, now=NOW)
+    assert (root / "answers" / f"{first}.md").exists()
+    assert (root / "answers" / f"{second}.md").exists()
+    assert not (paths.state_dir / "facts.json").exists()
+    monkeypatch.setattr(refresh, "publish", original)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    index = paths.state_dir / "facts.json"
+    data = index.read_bytes()
+    assert len(json.loads(data)["facts"]) == 2
+    index.unlink()
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert json.loads(index.read_bytes()) == json.loads(data)
+    index.write_bytes(b"broken")
+    assert "fact index" in refresh.finish(paths, now=NOW).message.lower()
+    assert index.read_bytes() == b"broken"
+
+
+def test_unreadable_index_blocks_empty_check_and_finish(tmp_path: Path) -> None:
+    paths, _ = setup_exchange(tmp_path)
+    (paths.state_dir / "facts.json").write_bytes(b"broken")
+    for command in (refresh.begin, refresh.check, refresh.finish):
+        report = command(paths, now=NOW)
+        assert report.outcome == refresh.Outcome.INCOMPLETE and "facts.json" in report.message
+    assert (paths.state_dir / "facts.json").read_bytes() == b"broken"
+
+
+def test_fact_validator_rejects_duplicate_inside_candidate_answer() -> None:
+    from src.core.exchange.checks import Fact
+    from src.core.exchange.facts import FactAnswer, validate
+
+    item = Fact("alpha-1", "alpha", "2026-12-23", "confirmed", "Claim", "source")
+    candidate = FactAnswer("REQ-20261223-01", b"answer", (item, item))
+    assert "Duplicate" in validate({}, (candidate,))[0]
+
+
+def test_fact_validator_rejects_blank_claim_or_source() -> None:
+    from src.core.exchange.checks import Fact
+    from src.core.exchange.facts import FactAnswer, validate
+
+    for claim, source in ((" ", "source"), ("claim", " ")):
+        item = Fact("alpha-1", "alpha", "2026-12-23", "confirmed", claim, source)
+        assert "Blank" in validate({}, (FactAnswer("REQ-20261223-01", b"answer", (item,)),))[0]
+
+
+def test_published_answer_is_indexed_before_drop_or_new_run(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    first, second = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, first, "custom")
+    request(root, second, "other")
+    orders = refresh.begin(paths, now=NOW).work_orders
+    stage_answer(orders[0], first, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "Published"))
+    stage_answer(orders[1], second, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-2", "Later"))
+    original = refresh.publish
+
+    def interrupted(*args, **kwargs):
+        result = original(*args, **kwargs)
+        raise RuntimeError("after publication")
+
+    monkeypatch.setattr(refresh, "publish", interrupted)
+    with pytest.raises(RuntimeError):
+        refresh.finish(paths, now=NOW)
+    monkeypatch.setattr(refresh, "publish", original)
+    (root / "questions" / f"{first}.md").unlink()
+    (root / "answers" / f"{second}.md").unlink()
+    assert refresh.drop(paths, first, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    index = json.loads((paths.state_dir / "facts.json").read_text())
+    assert [item["id"] for item in index["facts"]] == ["alpha-1"]
+
+
+def test_new_run_reconciles_verified_answers_before_replacing_receipt(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    first, second = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, first, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, first, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "Published"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    (paths.state_dir / "facts.json").unlink()
+    request(root, second, "other")
+    assert refresh.begin(paths, now=NOW).work_orders[0].request_id == second
+    assert json.loads((paths.state_dir / "facts.json").read_text())["facts"][0]["id"] == "alpha-1"
+
+
+def test_base_requires_inbox_completion_and_question_change_clears_pin(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    old, current = "REQ-20261220-01", "REQ-20261223-01"
+    request(root, old)
+    (root / "answers" / f"{old}.md").write_bytes(answer(old, "## 1. What changed?\nAlpha: same."))
+    (root / "questions" / f"{old}.md").write_text((root / "questions" / f"{old}.md").read_text().replace("What changed?", "Different?"))
+    request(root, current)
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    assert order.previous_path is None
+    (root / "questions" / f"{old}.md").write_text((root / "questions" / f"{old}.md").read_text().replace("Different?", "What changed?"))
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    assert order.previous_path is not None
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    question = root / "questions" / f"{current}.md"
+    question.write_text(question.read_text().replace("What changed?", "Changed?"))
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    assert order.previous_path is None
+
+
+def test_index_replay_errors_block_completion_and_repair_archives_index(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "One"))
+    original = refresh.save_index
+
+    def failed(*args, **kwargs):
+        raise OSError("replay failed")
+
+    monkeypatch.setattr(refresh, "save_index", failed)
+    report = refresh.finish(paths, now=NOW)
+    assert report.outcome == refresh.Outcome.INCOMPLETE and "replay failed" in report.message
+    assert not (paths.state_dir / "facts.json").exists()
+    monkeypatch.setattr(refresh, "save_index", original)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    healthy = (paths.state_dir / "receipt.json").read_bytes()
+    index = paths.state_dir / "facts.json"
+    index.write_bytes(b"broken index")
+    assert refresh.repair(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert (paths.state_dir / "receipt.json").read_bytes() == healthy
+    assert next(paths.state_dir.glob("facts.damaged-*.json")).read_bytes() == b"broken index"
+    assert json.loads(index.read_text())["facts"][0]["id"] == "alpha-1"
+
+
+def test_index_save_repeats_private_identity_guard(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "One"))
+    original = refresh._guard_state
+    events = []
+
+    def guard(value, shared=None):
+        events.append("guard")
+        return original(value, shared)
+
+    original_apply = refresh.apply
+
+    def apply(*args, **kwargs):
+        events.append("apply")
+        return original_apply(*args, **kwargs)
+
+    def save(*args, **kwargs):
+        events.append("save")
+        from src.core.exchange.facts import save
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(refresh, "_guard_state", guard)
+    monkeypatch.setattr(refresh, "apply", apply)
+    monkeypatch.setattr(refresh, "save_index", save)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert events[events.index("save") - 1] == "guard"
+
+
+def test_repair_retries_index_rebuild_after_archive_when_save_failed(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    request(root, ident, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, ident, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-1", "One"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    index = paths.state_dir / "facts.json"
+    index.write_bytes(b"broken")
+    original = refresh.save_index
+
+    def failed(*args, **kwargs):
+        raise OSError("retry")
+
+    monkeypatch.setattr(refresh, "save_index", failed)
+    assert "retry" in refresh.repair(paths, now=NOW).message
+    assert index.read_bytes() == b"broken"
+    assert not list(paths.state_dir.glob("facts.damaged-*.json"))
+    monkeypatch.setattr(refresh, "save_index", original)
+    assert refresh.repair(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert json.loads(index.read_text())["facts"][0]["id"] == "alpha-1"
+
+
+def test_pinned_base_clears_when_inbox_no_longer_counts_it_complete(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    old, current = "REQ-20261220-01", "REQ-20261223-01"
+    request(root, old)
+    (root / "answers" / f"{old}.md").write_bytes(answer(old, "## 1. What changed?\nAlpha: same."))
+    request(root, current)
+    assert refresh.begin(paths, now=NOW).work_orders[0].previous_path is not None
+    (root / "answers" / f"{old}.md").write_bytes(b"unfinished")
+    assert next(order for order in refresh.begin(paths, now=NOW).work_orders if order.request_id == current).previous_path is None
+
+
+def test_repair_rebuilds_all_complete_answer_files_without_receipt(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    old, newer = "REQ-20261220-01", "REQ-20261223-01"
+    (root / "answers" / f"{old}.md").write_bytes(answer(old, "## 1\nAlpha and Beta.\n" + fact("alpha-7", "Old")))
+    (root / "answers" / f"{newer}.md").write_bytes(answer(newer, "## 1\nAlpha and Beta.\n" + fact("beta-3", "New")))
+    (root / "answers" / "not-an-answer.md").write_bytes(b"ignored")
+    index = paths.state_dir / "facts.json"
+    index.write_bytes(b"damaged")
+    assert refresh.repair(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert {item["id"] for item in json.loads(index.read_text())["facts"]} == {"alpha-7", "beta-3"}
+    assert not (paths.state_dir / "receipt.json").exists()
+
+
+def test_repair_refuses_named_unreadable_answer_and_changes_nothing(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    (root / "answers" / f"{ident}.md").write_bytes(b"\xff")
+    index = paths.state_dir / "facts.json"
+    index.write_bytes(b"damaged")
+    report = refresh.repair(paths, now=NOW)
+    assert report.outcome == refresh.Outcome.INCOMPLETE and f"{ident}.md" in report.message
+    assert index.read_bytes() == b"damaged"
+    assert not list(paths.state_dir.glob("facts.damaged-*.json"))
+
+
+def test_damaged_index_stays_blocking_until_replacement_is_saved(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    ident = "REQ-20261223-01"
+    (root / "answers" / f"{ident}.md").write_bytes(answer(ident, "## 1\nAlpha and Beta.\n" + fact("alpha-1", "One")))
+    index = paths.state_dir / "facts.json"
+    index.write_bytes(b"damaged")
+    original = refresh.save_index
+
+    def failed(*args, **kwargs):
+        assert index.read_bytes() == b"damaged"
+        raise OSError("crash before replacement")
+
+    monkeypatch.setattr(refresh, "save_index", failed)
+    assert refresh.repair(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert index.read_bytes() == b"damaged"
+    assert refresh.begin(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    monkeypatch.setattr(refresh, "save_index", original)
+    assert refresh.repair(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    assert json.loads(index.read_text())["facts"][0]["id"] == "alpha-1"
+    assert next(paths.state_dir.glob("facts.damaged-*.json")).read_bytes() == b"damaged"
+
+
+def test_missing_index_with_archive_remains_blocked(tmp_path: Path) -> None:
+    paths, _ = setup_exchange(tmp_path)
+    (paths.state_dir / "facts.damaged-20261223T120000000000Z.json").write_bytes(b"damaged")
+    for command in (refresh.begin, refresh.check, refresh.finish):
+        report = command(paths, now=NOW)
+        assert report.outcome == refresh.Outcome.INCOMPLETE and "repair" in report.message
+
+
+def test_next_fact_ids_follow_reconciliation_in_same_begin(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    programs(paths)
+    old, current = "REQ-20261220-01", "REQ-20261223-01"
+    request(root, old, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage_answer(order, old, "## 1. What changed?\nAlpha and Beta.\n" + fact("alpha-8", "Old"))
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.COMPLETE
+    (paths.state_dir / "facts.json").unlink()
+    request(root, current, "custom")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    assert ("alpha", 9) in order.fact_numbers
+
+
+def test_fact_index_rejects_wrong_root_bad_rows_and_conflicting_claims(tmp_path: Path) -> None:
+    from src.core.exchange.facts import read_index
+
+    paths, root = setup_exchange(tmp_path)
+    index = paths.state_dir / "facts.json"
+    for data in ({"version": 1, "root": "wrong", "facts": []},
+                 {"version": 1, "root": str(root), "facts": [{"id": "bad"}]}):
+        index.write_text(json.dumps(data))
+        with pytest.raises(ValueError):
+            read_index(index, root)
+    row = {"id": "alpha-1", "program": "alpha", "date": "2026-12-23", "label": "confirmed",
+           "claim": "One", "source": "source", "request_id": "REQ-20261223-01",
+           "root": str(root), "answer_sha256": "a" * 64}
+    for data in ([{**row, "date": "bad"}], [row, row], [row, {**row, "id": "alpha-2"}]):
+        index.write_text(json.dumps({"version": 1, "root": str(root), "facts": data}))
+        with pytest.raises(ValueError):
+            read_index(index, root)
+
+
+def test_program_id_mapping_refuses_ambiguous_alias_and_invalid_config(tmp_path: Path) -> None:
+    paths, _ = setup_exchange(tmp_path)
+    programs(paths)
+    (paths.state_dir.parent / "broken").mkdir()
+    (paths.state_dir.parent / "broken" / "program.yaml").write_text("[")
+    (paths.state_dir / "programs.yaml").write_text(
+        "programs:\n  - name: Alpha\n    aliases: []\n  - name: Other\n    aliases: [Alpha]\n")
+    assert all(program.id is None for program in refresh._programs(paths) if program.name in {"Alpha", "Other"})
+
+
+def test_previous_pin_missing_and_repeated_begin_keeps_pin(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    old, current = "REQ-20261220-01", "REQ-20261223-01"
+    request(root, old)
+    (root / "answers" / f"{old}.md").write_bytes(answer(old, "## 1. What changed?\nAlpha: same."))
+    request(root, current)
+    first = refresh.begin(paths, now=NOW).work_orders[0]
+    second = refresh.begin(paths, now=NOW).work_orders[0]
+    assert second.previous_sha256 == first.previous_sha256
+    first.previous_path.unlink()
+    stage_answer(second, current, "## 1. What changed?\nAlpha: changed.")
+    assert any(f.code == "previous" for draft in refresh.check(paths, now=NOW).drafts for f in draft.findings)
 
 
 def test_crash_resume_and_no_second_writes(tmp_path: Path, monkeypatch) -> None:
@@ -305,7 +773,10 @@ def test_missing_receipt_and_corrupt_receipt(tmp_path: Path) -> None:
     request(root, ident)
     assert refresh.check(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
     assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
-    for value in ("[]", '{"version": 2}', '{"version": 1, "root": "wrong"}', '{"version": 1, "root": "wrong", "entries": {}}'):
+    for value in ("[]", '{"version": 2}'):
+        (paths.state_dir / "receipt.json").write_text(value)
+        assert refresh._read(paths, root)["invalid"]
+    for value in ('{"version": 1, "root": "wrong"}', '{"version": 1, "root": "wrong", "entries": {}}'):
         (paths.state_dir / "receipt.json").write_text(value)
         assert refresh._read(paths, root) == {}
     refresh.begin(paths, now=NOW)
@@ -573,3 +1044,28 @@ def test_newer_hash_is_from_the_single_target_read(tmp_path: Path, monkeypatch) 
     monkeypatch.setattr(refresh, "_read_target", read)
     assert refresh._newer_current(paths, root, receipt, ident)
     assert reads == [ident + ".md"]
+
+
+def test_work_orders_show_explicit_since_and_provisional_asked_default(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    ident, explicit = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, ident)
+    request(root, explicit, "custom")
+    path = root / "questions" / f"{explicit}.md"
+    path.write_text(path.read_text().replace("asked: ", "since: 2026-12-01\nasked: "))
+    orders = refresh.begin(paths, now=NOW).work_orders
+    assert orders[0].since == "2026-11-23T10:00:00+00:00" and orders[0].since_default
+    assert orders[1].since == "2026-12-01" and not orders[1].since_default
+
+
+def test_distinct_question_sets_of_same_kind_both_get_full_orders(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    older, newer = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, older)
+    request(root, newer)
+    path = root / "questions" / f"{newer}.md"
+    path.write_text(path.read_text().replace("What changed?", "What is blocked?"))
+    orders = refresh.begin(paths, now=NOW).work_orders
+    assert [order.replaced_by for order in orders] == [None, None]
+    assert [order.files_to_stage for order in orders] == [
+        ("status.md", f"{older}.md"), ("status.md", f"{newer}.md")]

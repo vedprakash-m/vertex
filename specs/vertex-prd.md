@@ -7,6 +7,9 @@
 
 ## Changelog
 
+- Last updated: 2026-12-24 - Require explicit windows matching the declared window for change figures and source-time warnings on selected results (RVX-FR-06).
+- Last updated: 2026-12-24 - Clarify unknown action owners (QG-15) and record the incremental projection scale test (INV-RELO-25).
+- Last updated: 2026-12-24 - Add explicit repair and drop routes to the Program Context refresh exchange (§10.2).
 - Last updated: 2026-12-23 - Document deterministic actuation fault evidence, rolling confirmed-cycle measurement, advisory specification mapping, default-off AI model/shadow safeguards, ADO dependency/watermark hardening, bounded M365 identities, knowledge/feedback safeguards, read-only risk/lifecycle behavior, W4 health explanation and partial surface comparison, W5 offline outbox safeguards and opt-in Kusto evidence declarations.
 - Last updated: 2026-12-23 - Add a private opt-in exchange hook for Program Context refresh; agents write and review drafts, and completion requires verified publication.
 - Last updated: 2026-12-22 - Align the SharePoint newsletter lane with Article layout, title-banner identity, deterministic save normalization and human-only Share > Send as email; retain evidence gates without printing their labels. Live qualification remains separate.
@@ -132,7 +135,7 @@ Vertex does not replace TPM/EM judgment. Human-confirmed facts outrank machine i
 
 **Current implementation posture (2026-07-08):**
 
-- Codebase shape: **393** Zone A core modules, 57 Zone B AI modules, 49 Zone C M365 modules, and 254 command modules (re-derived 2026-07-09 via `scripts/derive_spec_counts.py`, whose `collected_tests`/`top_level_cli_*` metrics arch-fix.md Phase 0 fixed — see its changelog). These figures are probe-derived, not hand-maintained; re-run the script rather than editing this line by hand.
+- Codebase shape: **569** Zone A core modules, 65 Zone B AI modules, 52 Zone C M365 modules, and 286 command modules (re-derived 2026-12-24 via `scripts/derive_spec_counts.py`, whose `collected_tests`/`top_level_cli_*` metrics arch-fix.md Phase 0 fixed — see its changelog). These figures are probe-derived, not hand-maintained; re-run the script rather than editing this line by hand.
 - Full test-suite evidence: see `governance/test-evidence.md` (the canonical evidence log; `output/__green_run.txt` is a stale local artifact — see `scripts/check_spec_drift.py` `p9-dead-green-run`). Counts in this section are computed by `scripts/derive_spec_counts.py` (WS-9 step 2).
 - Acme Phases 0-2 are code-complete for deterministic operation; remaining issue-078 work is PM/operator execution: approve 20 pending sections, run `review-full`, confirm issue 078 with `--untrusted`, and resolve external ADO/Kusto/M365 data-plane gaps.
 - Ingestion is approximately 94% implemented. The remaining gap is primarily live configuration and authenticated validation: ADO PR repository IDs, meeting `series_id` / Teams `thread_id`, Kusto query validation/RBAC, IcM provisioning, L1 metric rollout, and multi-session operational proof.
@@ -479,24 +482,24 @@ The DRI persona (§4.2) additionally needs precise asks carrying evidence, owner
 ```
 ┌─────────────────────────────────────────────────────┐
 │  Zone A — Deterministic Core (src/core/)             │
-│  393 modules. No AI imports. No M365 imports.        │
+│  569 modules. No AI imports. No M365 imports.        │
 │  Models, engines, stores, renderers, validators,     │
 │  reality substrate. ADO/Kusto data acquisition is    │
 │  the controlled external I/O exception.              │
 ├─────────────────────────────────────────────────────┤
 │  Zone B — AI Layer (src/ai/)                         │
-│  57 modules + prompt assets.                         │
+│  65 modules + prompt assets.                         │
 │  Blurb generation, exec summary, anticipation,       │
 │  rolling summaries, draft review, safety pipeline,   │
 │  tiered router, local tier.                          │
 ├─────────────────────────────────────────────────────┤
 │  Zone C — M365 Integration (src/m365/)               │
-│  49 modules. ADO writer, Agency bridge, Graph mail,  │
+│  52 modules. ADO writer, Agency bridge, Graph mail,  │
 │  Graph calendar, Teams reader, transcript reader,    │
 │  enricher, discovery adapters, backfill.             │
 ├─────────────────────────────────────────────────────┤
 │  Orchestrator (src/commands/)                        │
-│  254 command modules. Wires zones together.          │
+│  286 command modules. Wires zones together.          │
 │  CLI entry point: cli.py → Typer app → commands.     │
 └─────────────────────────────────────────────────────┘
 ```
@@ -701,10 +704,10 @@ vertex/
 │   └── remediation.schema.json
 │
 ├── src/                            # Source code
-│   ├── core/                       # Zone A — 295 modules
-│   ├── ai/                         # Zone B — 35 modules + prompt assets
-│   ├── m365/                       # Zone C — 26 modules
-│   └── commands/                   # Orchestrator — 235 command modules
+│   ├── core/                       # Zone A — 569 modules
+│   ├── ai/                         # Zone B — 65 modules + prompt assets
+│   ├── m365/                       # Zone C — 52 modules
+│   └── commands/                   # Orchestrator — 286 command modules
 │
 ├── templates/                      # Jinja2 templates
 │   ├── base.email.j2               # Outlook-compatible HTML shell
@@ -1641,7 +1644,7 @@ Lower-trust evidence cannot silently reduce higher-trust risk; rules apply to sh
 
 **RVX-FR-05 — Honest source identity, time and coverage.** Retain native IDs and version tokens where available, actual source-event time where known and retrieval time separately, with explicit temporal confidence; missing source time stays unknown across WorkIQ, Kusto and ADO analytics. An internal content key may deduplicate but is never presented as a native provider ID; position, prompt text and retrieval time are not identity; conversation IDs are not message IDs and meeting series are not occurrences, transcripts or fragments. ID-less or summary-only results are bounded provisional candidates and cannot establish completeness, independent corroboration, authoritative chronology or action identity. Coverage records configured and attempted scope, authorization, paging/limits, discovered/hydrated/quarantined counts, checkpoints, source times and limitations; an unknown expected population yields unknown coverage, not 100%. Not-returned is not deleted. Drift in schema, identity, paging, access or rate limits makes the affected capability visibly unqualified until revalidated. WorkIQ roles remain `DEGRADED` regardless of API success; a source waiver records owner, reason and expiry but never upgrades a role to full coverage, and a launch that relies on a waiver is an advisory disposition, not a complete source profile. Contracts: Tech §10.2 (WorkIQ observation integrity, native parent attribution), Tech §13.1.1. (open: RELO-W2.3, RELO-W2.4, RELO-W2.5, RELO-W2.9, RELO-W3.1–RELO-W3.4)
 
-**RVX-FR-06 — Contracted metric interpretation.** Every material quantitative claim (KPI, chart or prose value) resolves to a versioned definition, binding and observation with unit, dimensional grain/uniqueness, measurement window and timezone, null/empty/denominator meaning, precision, query/parameter version, quality and source evidence. First-row extraction is valid only under an explicit scalar/cardinality or deterministic-selection contract; row-count previews are diagnostics, not metric semantics. Ratios keep numerator and denominator; averages carry weights where required; percentiles are never averaged; cross-workstream overlap is deduplicated or intentionally attributed. Zero, empty, stale, partial, failed, fallback and corrected results stay distinguishable; schema/type/cardinality violations fail visibly. A definition or binding change either establishes comparability or breaks the trend visibly; a newly bound KPI never inherits an unrelated series by display name. Historical publications stay immutable; late corrections create linked restatements. Contracts: Tech §10.2 (bound-metric row cardinality, scalar validity, measurement windows). (open: RELO-W3.5, RELO-W3.6)
+**RVX-FR-06 — Contracted metric interpretation.** Every material quantitative claim (KPI, chart or prose value) resolves to a versioned definition, binding and observation with unit, dimensional grain/uniqueness, measurement window and timezone, null/empty/denominator meaning, precision, query/parameter version, quality and source evidence. First-row extraction is valid only under an explicit scalar/cardinality or deterministic-selection contract; row-count previews are diagnostics, not metric semantics. Ratios keep numerator and denominator; averages carry weights where required; percentiles are never averaged; cross-workstream overlap is deduplicated or intentionally attributed. Zero, empty, stale, partial, failed, fallback and corrected results stay distinguishable; schema/type/cardinality violations fail visibly. A definition or binding change either establishes comparability or breaks the trend visibly; a newly bound KPI never inherits an unrelated series by display name. Historical publications stay immutable; late corrections create linked restatements. Where a query declares delta evidence, a change figure requires explicit current and previous windows matching the declared window. With a declared `source_time_column`, warn on stale, future or unknown source time on the selected result. Contracts: Tech §3.6, §10.2 (bound-metric row cardinality, scalar validity, measurement windows). (open: RELO-W3.5, RELO-W3.6)
 
 **RVX-FR-07 — One snapshot-bound program assessment.** The same authorized evidence snapshot and policy produce one deterministic `ProgramVerdict` (`src/core/program_verdict.py`) reused by every enabled report, cockpit, brief, review and escalation consumer. The assessment carries health, evidence confidence/coverage, schedule risk, completion phase, reasons, conflicts, affected milestones, owner/action asks and source references. An audience projection may omit restricted material but never recomputes a conflicting verdict; if the shared verdict itself would disclose restricted information it is withheld, and a separately authorized subset assessment carries a distinct scope/snapshot identity. Publication carries an explicit assessment/snapshot identity and data-as-of; a new gather never mutates an in-review assessment, and material changes invalidate affected approvals or require versioned re-review. (open: RELO-W2.8, RELO-W4.1, RELO-W4.2)
 
@@ -1766,7 +1769,7 @@ The generated operator reference lives at [tests/contracts/cli_reference_snapsho
 | `confirm` | Archive confirmed issue | `--edition`, `--issue`, `--version`, `--choice`, `--dry-run`, `--force-gate`, `--ack-forecast`, `--untrusted`, `--reason` |
 | `confirm-ready` / `confirm-preview` | Read blocker readiness / write a versioned preview | `--edition`, `--issue`, `--format`, `--force-gate` |
 | `gather` | Fetch evidence from sources | `--program`, `--cadence`, `--workiq`, `--kusto`, `--icm`, `--analytics`, `--sprints`, `--pipelines`, `--dependency-scout` |
-| `context refresh` | Start, check, finish or inspect a private exchange refresh | `begin`, `check`, `finish`, `status` |
+| `context refresh` | Start, check, finish or inspect a private exchange refresh; repair a damaged receipt or drop a missing request | `begin`, `check`, `finish`, `status`, `repair`, `drop` |
 | `calibration` | Forecast and claim-extraction calibration reporting | `report`, `--program`, `--since`, `--format` |
 | `reconcile` | Contradiction review across sources | `--edition`, `--refresh`, `--format`, `--dry-run` |
 | `freshness` | Freshness report | `--edition`, `--since`, `--teams-format`, `--notify` |
@@ -1957,7 +1960,7 @@ All AI-generated text passes through a mandatory 4-stage pipeline (`process_gene
 
 ### 12.1 Architecture
 
-Zone C (`src/m365/`) — 13 modules. External I/O only: writes to journal (via gather), reads from M365 services.
+Zone C (`src/m365/`) — 52 modules. External I/O only: writes to journal (via gather), reads from M365 services.
 
 **UIL Migration (Teams channel):** The M365 registry (`m365_registry.yaml`) is being migrated to the UIL `teams` channel. `vertex integration migrate` performs a dry-run or live migration of all `M365RegistryArtifact` entries (preserving confidence, pm_confirmed, promoted, signal_yield, display_name, workstream bindings, and all `M365RoutingFeedbackEvent` history). Phase 6a ran successfully (4 artifacts migrated for Acme). Once a Teams-channel parity gate is passed, `m365_registry.yaml` becomes a read-only backup and Zone C Teams lookup is replaced by UIL registry reads. The migration design is archived at `.archive/specs/unify.md`.
 
@@ -2248,7 +2251,7 @@ Quality gates are evaluated during `vertex confirm`. Gate phases:
 | QG-17 | Workstreams with multiple contradiction packets must acknowledge at least one contradicted work item in their authored narrative | No | Yes |
 | QG-18 | Rendered email HTML must remain Outlook-safe: no `<style>` blocks, no flex/grid inline layout, table styling stays inline, and inline hex colors stay within the canonical palette | No | Yes |
 | QG-14 | High-risk dimensions have a next-best-action item or explicit override note | No | Yes |
-| QG-15 | Open actions have both an owner and a due date | No | Yes |
+| QG-15 | Open actions have both an owner and a due date; an `unknown` owner counts as missing. Owner inference does not fall back to sender metadata | No | Yes |
 | QG-16 | Milestone risk-linked items have a trajectory entry in the last 14 days | No | Yes |
 | QG-19 | Cross-program dependency cascades detected from unresolved dependencies must carry an explicit resolution plan | No | Yes |
 | QG-B1 | Prior trusted section roster preserved or explicitly retired via `removed_sections` | No (bridge hard block) | Yes (with `--force`, recorded in manifest) |
@@ -2707,7 +2710,7 @@ These are properties that must hold at all times. Violations are bugs.
 | INV-RELO-22 | A semantic effect is unique across intents; retry is permitted only by the operation's capability contract | `src/core/operation_capabilities.py` `OPERATION_CAPABILITIES` and `lookup_capability` (unregistered operations refuse with `unknown_capability`); `tests/contracts/test_create_intent_idempotency.py::test_distinct_intent_adopts_completed_semantic_effect_owner`. Approved per-operation retry contracts (open: RELO-W5.8) |
 | INV-RELO-23 | Source authorization and classification cannot be widened by synthesis, caching, audience resolution or standing policy | Containment: classification ceiling in `src/core/privacy_filter.py` `is_fact_visible`. ACL propagation and recipient gate (open: RELO-W5.9) |
 | INV-RELO-24 | Feedback never changes production behavior without a versioned proposal, offline evaluation, approval and rollback | `src/core/governed_feedback_lifecycle.py`; `tests/unit/test_governed_feedback_lifecycle.py::test_lifecycle_requires_all_governance_gates_and_rolls_back`. Legacy learning paths (open: RELO-W6.11) |
-| INV-RELO-25 | Incremental projections and deterministic full rebuilds agree for the same snapshot | `tests/contracts/test_incremental_projection_write_hook.py::test_competing_incremental_hooks_match_full_projection`. Verdict and dependency projections (open: RELO-W2.10) |
+| INV-RELO-25 | Incremental projections and deterministic full rebuilds agree for the same snapshot | `tests/contracts/test_incremental_projection_write_hook.py::test_competing_incremental_hooks_match_full_projection`; `::test_four_writers_scale_matches_full_rebuild_after_incremental_folds` adds 600 events on 200 entities; `::test_four_writers_hook_overlap_smoke` adds 12 events on 4 entities and asserts hook overlap. Live scale, verdict and dependency projections (open: RELO-W2.10) |
 | INV-RELO-26 | Production tier decisions stream durably; buffer truncation or sink failure is visible and invalidates certified telemetry coverage | `tests/contracts/test_tier_decision_persistence.py::test_streaming_beyond_ring_capacity_persists_every_decision`, `::test_durable_sink_failure_is_counted_without_breaking_routing` |
 | INV-RELO-27 | A required-source waiver may allow a disclosed degraded artifact but cannot satisfy full-vision closure | `scripts/verify_relo.py` `assess_terminal_state`. Terminal-state verifier (open: RELO-W6.12) |
 | INV-RELO-28 | A scheduled job cannot exceed the source, model, publication, approval or mutation authority of the same interactive command | Scheduler/CLI authority test (open: RELO-W3.9) |

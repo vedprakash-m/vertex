@@ -202,3 +202,71 @@ def test_review_errors_and_stub_dates(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         build_stub(request(), replaced_by="REQ-20261223-02", updated=datetime.now(), data_as_of=datetime.now(UTC))
     assert "stub" in codes(draft("## 1\nAlpha Beta\nEND OF ANSWER"), DraftRole.STUB)
+
+
+def test_fact_markers_are_visible_answer_list_entries_only() -> None:
+    bad = "- [F:alpha-x] 2026-12-23 | guess | claim | source: source"
+    body = f"## 1\nAlpha Beta\n<!-- {bad} -->\n```\n{bad}\n```\n## 2\nAlpha Beta\nEND OF ANSWER"
+    assert "fact" not in codes(draft(body))
+    assert "fact" not in codes(draft(body.replace("```\n", "```\n")), DraftRole.ROLLING)
+    assert "fact" in codes(draft(body.replace("<!-- " + bad + " -->", bad)))
+
+
+def test_duplicate_fact_id_in_one_answer_is_rejected_directly() -> None:
+    from src.core.exchange.checks import extract_facts
+
+    line = "- [F:alpha-1] 2026-12-23 | confirmed | claim | source: source"
+    data = draft("## 1\nAlpha Beta\n" + line + "\n" + line + "\n## 2\nAlpha Beta\nEND OF ANSWER")
+    facts, findings = extract_facts(data, request(), (ProgramName("Alpha", (), "alpha"),))
+    assert len(facts) == 1 and "Duplicate" in findings[0].message
+
+
+def test_answer_structure_rejects_malformed_full_baselines_and_compares_sections() -> None:
+    from src.core.exchange.checks import answer_structure, compare_answer
+
+    data = draft()
+    assert answer_structure(data.replace(b"source: vertex", b"source: external"), request(), full=True) is None
+    assert answer_structure(data.replace(b"updated: 2026-12-23T01:00:00+01:00", b"updated: bad"), request(), full=True) is None
+    assert answer_structure(data.replace(b"## 2. Two\nA and Beta", b"## 2. Two\n"), request(), full=True) is None
+    assert compare_answer(data, b"broken", request()) == ()
+    assert compare_answer(data, data, request())[0].code == "section_unchanged"
+    assert compare_answer(data.replace(b"Alpha and Beta", b"Alpha changed Beta"), data, request())[0].code == "section_changed"
+
+
+@pytest.mark.parametrize(("line", "message"), [
+    ("- [F:alpha-0] 2026-12-23 | confirmed | claim | source: source", "positive"),
+    ("- [F:alpha-1] 2026-13-23 | confirmed | claim | source: source", "date"),
+    ("- [F:alpha-1] 2026-12-23 | guess | claim | source: source", "label"),
+    ("- [F:other-1] 2026-12-23 | confirmed | claim | source: source", "prefix"),
+])
+def test_fact_parser_rejects_invalid_numbers_dates_labels_and_prefixes(line: str, message: str) -> None:
+    from src.core.exchange.checks import extract_facts
+
+    data = draft("## 1\nAlpha Beta\n" + line + "\n## 2\nAlpha Beta\nEND OF ANSWER")
+    facts, findings = extract_facts(data, request(), (ProgramName("Alpha", (), "alpha"),))
+    assert facts == () and message in findings[0].message.lower()
+
+
+def test_early_terminator_and_duplicate_fact_fail_closed() -> None:
+    from src.core.exchange.checks import extract_facts
+
+    line = "- [F:alpha-1] 2026-12-23 | confirmed | claim | source: source"
+    data = draft("## 1\nAlpha Beta\nEND OF ANSWER\n" + line + "\n" + line + "\n## 2\nAlpha Beta\nEND OF ANSWER")
+    facts, findings = extract_facts(data, request(), (ProgramName("Alpha", (), "alpha"),))
+    assert facts == () and any("terminator" in f.message.lower() for f in findings)
+    assert any("terminator" in f.message.lower() for f in check_draft(data, role=DraftRole.ANSWER, request=request(), programs=PROGRAMS))
+
+
+def test_blank_fact_claim_or_source_and_indented_code_are_refused() -> None:
+    from src.core.exchange.checks import extract_facts
+
+    program = (ProgramName("Alpha", (), "alpha"),)
+    for line in ("- [F:alpha-1] 2026-12-23 | confirmed |   | source: source",
+                 "- [F:alpha-1] 2026-12-23 | confirmed | claim | source:   ",
+                 "- [F:alpha-1] 2026-12-23 | confirmed | claim | source:"):
+        data = draft("## 1\nAlpha Beta\n" + line + "\n## 2\nAlpha Beta\nEND OF ANSWER")
+        facts, findings = extract_facts(data, request(), program)
+        assert facts == () and any("blank" in f.message.lower() for f in findings)
+    line = "- [F:alpha-1] 2026-12-23 | confirmed | claim | source: source"
+    data = draft("## 1\nAlpha Beta\n    " + line + "\n\t" + line + "\n## 2\nAlpha Beta\nEND OF ANSWER")
+    assert extract_facts(data, request(), program) == ((), ())

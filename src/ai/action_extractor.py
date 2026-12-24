@@ -14,7 +14,7 @@ from src.ai.llm_trace import AITraceContext
 from src.ai.provider import DisabledStructuredProvider, LLMProvider
 from src.ai.structured_feature_runner import RunnerContext
 from src.ai.tiered_router import TierResult, route_through_tiers
-from src.core.action_extractor_basic import extract_actions_from_signals, is_meeting_action_source
+from src.core.action_extractor_basic import extract_actions_from_signals, infer_action_owner_alias, is_meeting_action_source
 from src.core.action_tracker import build_action_id
 from src.core.edition_resolver import PROGRAMS_ROOT
 from src.core.exceptions import StateError
@@ -326,7 +326,7 @@ def _parse_deterministic_action_line(*, line: str, signal: Signal) -> ExtractedA
     try:
         return ExtractedActionCandidate(
             text=_parse_action_text(payload["text"]),
-            owner_alias=_parse_optional_owner_alias(payload.get("owner")) or "unknown",
+            owner_alias=_parse_optional_owner_alias(payload.get("owner")) or infer_action_owner_alias(payload["text"]),
             due_date=_parse_optional_date(payload.get("due")),
             linked_work_item_ids=(
                 _parse_ref_ids(payload.get("refs") or payload.get("wi"))
@@ -373,18 +373,12 @@ def _resolve_model_deployment(client: LLMProvider) -> str:
 
 def _build_user_prompt(*, signal: Signal) -> str:
     entity_refs = ", ".join(signal.entity_refs) if signal.entity_refs else "(none)"
-    sender_alias = None
-    if signal.metadata is not None:
-        metadata_sender = signal.metadata.get("sender_alias")
-        if isinstance(metadata_sender, str) and metadata_sender.strip():
-            sender_alias = metadata_sender.strip()
 
     lines = [
         f"Signal id: {signal.id}",
         f"Signal source: {signal.source}",
         f"Workstream id: {signal.workstream_id or '(none)'}",
         f"Entity refs: {entity_refs}",
-        f"Sender alias: {sender_alias or '(unknown)'}",
         "",
         "Signal text:",
         signal.text.strip(),
@@ -412,7 +406,9 @@ def _parse_extracted_actions(
         text = _parse_action_text(raw_action.get("text"))
         if "owner_alias" not in raw_action:
             raise ActionExtractorError("AI action entries must include owner_alias as an alias string or null.")
-        owner_alias = _parse_optional_owner_alias(raw_action.get("owner_alias")) or fallback_owner_alias or "unknown"
+        owner_alias = _parse_optional_owner_alias(raw_action.get("owner_alias"))
+        if owner_alias is None or owner_alias == "unknown":
+            owner_alias = infer_action_owner_alias(text) or fallback_owner_alias or "unknown"
         if "due_date" not in raw_action:
             raise ActionExtractorError("AI action entries must include due_date as a YYYY-MM-DD string or null.")
         due_date = _parse_optional_date(raw_action.get("due_date"))
@@ -469,10 +465,8 @@ def _action_source_type(signal: Signal | None) -> ActionSourceType:
 
 
 def _owner_alias_from_signal(signal: Signal) -> str | None:
-    if signal.metadata is None:
-        return None
-    sender_alias = signal.metadata.get("sender_alias")
-    return _normalize_alias(sender_alias)
+    del signal
+    return None
 
 
 def _work_item_ids_from_signal(signal: Signal) -> tuple[int, ...]:

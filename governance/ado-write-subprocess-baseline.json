@@ -31,14 +31,6 @@
     "['agency', 'ring', '--list']",
     "9b4c3bd99622d2f7da520f7a1562524f4316ead4f2e9505b5ccc5a747e863551"
   ],
-  "scripts/ga_s1_spike.py:ask_workiq:subprocess.run:1": [
-    "[executable, 'ask', '-q', question, '-v']",
-    "6c4ce9ae59a282ab7298759453d28533640168f4ff2afad0f8c9ecaccc74ba50"
-  ],
-  "scripts/ga_s1_spike.py:workiq_version:subprocess.run:1": [
-    "[executable, '--version']",
-    "3d3dcad985066ccaaa738a238ac681006227f803367a063e27ee9ee8087ae698"
-  ],
   "scripts/partition_tests.py:discover_test_files:subprocess.run:1": [
     "['git', 'ls-files', '-z', '--', 'tests/**/test_*.py']",
     "95d04eec971836033a44814f7726cc2e632b576dd0061a1b1f494365b2cf8f5e"
@@ -181,6 +173,14 @@
   ],
   "src/m365/agency_bridge.py:_invoke_stdio_mcp_tool:subprocess.Popen:1": [
     "command",
-    "ebf241bc54e103bc2a92a26915da515d8f15cd80009713d9323dc20af58cb7b4"
+    "efdf549632fd0c1683eaab482fba41f9486e78501784d30b0672c6bffc4402ac"
+  ],
+  "src/m365/agency_bridge.py:_run_process_tree:subprocess.Popen:1": [
+    "command",
+    "d43efd8dc27b94afe332fb7547476f69072dc787a49a9538ec86a150e8712a86"
+  ],
+  "src/m365/agency_bridge.py:_terminate_process_tree:subprocess.run:1": [
+    "['taskkill', '/PID', str(pid), '/T', '/F']",
+    "30878fd164319c37fb7f778c1c1fe84bd01e7a370ce23d43fe241684a2fe0e08"
   ]
 }

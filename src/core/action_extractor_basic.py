@@ -19,10 +19,10 @@ _MONTH_DATE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _WI_REF_PATTERN = re.compile(r"\bWI:(\d+)\b", re.IGNORECASE)
-_EMAIL_PATTERN = re.compile(r"\b([a-z0-9._-]+)@[a-z0-9.-]+\b", re.IGNORECASE)
-_AT_ALIAS_PATTERN = re.compile(r"@([a-z][a-z0-9._-]+)", re.IGNORECASE)
+_AT_ALIAS_PATTERN = re.compile(r"(?<![\w@.+-])@([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*)", re.IGNORECASE)
+_EMAIL_DOMAIN_SUFFIXES = frozenset({"com", "org", "net", "edu", "gov", "mil", "int", "io", "co", "ai", "dev", "app", "invalid", "example", "test"})
 _OWNER_PATTERN = re.compile(
-    r"\b(?:owner|follow up with|follow-up with|ask|ping|assign(?:ed)? to)\s+([a-z][a-z0-9._-]+(?:@[a-z0-9.-]+)?)\b",
+    r"\b(?:owner|follow up with|follow-up with|ask|ping|assign(?:ed)? to)\s*(?:=\s*|\s+)([a-z][a-z0-9._-]+(?:@[a-z0-9.-]+)?)\b",
     re.IGNORECASE,
 )
 _MONTHS = {
@@ -117,6 +117,16 @@ def normalize_action_identity(text: str, owner_alias: str | None) -> tuple[str, 
     )
 
 
+def normalize_action_owner_alias(value: str | None) -> str | None:
+    if value is None:
+        return None
+    alias = value.strip().lower()
+    if "@" in alias:
+        alias = alias.split("@", 1)[0]
+    alias = re.sub(r"[^a-z0-9._-]", "", alias)
+    return alias or None
+
+
 _ACTION_SIGNAL_PRIORITIES = {
     SignalClass.MITIGATION: 0,
     SignalClass.DECISION: 1,
@@ -174,28 +184,19 @@ def _extract_work_item_ids(text: str, signal: Signal) -> tuple[int, ...]:
 
 
 def _infer_owner_alias(text: str, signal: Signal) -> str:
-    for pattern in (_OWNER_PATTERN, _AT_ALIAS_PATTERN, _EMAIL_PATTERN):
+    del signal
+    return infer_action_owner_alias(text)
+
+
+def infer_action_owner_alias(text: str) -> str:
+    for pattern in (_OWNER_PATTERN, _AT_ALIAS_PATTERN):
         match = pattern.search(text)
         if match is None:
             continue
-        value = match.group(1) if pattern is not _AT_ALIAS_PATTERN else match.group(1)
-        alias = _normalize_alias(value)
+        value = match.group(1)
+        if pattern is _AT_ALIAS_PATTERN and "." in value and value.rsplit(".", 1)[1].lower() in _EMAIL_DOMAIN_SUFFIXES:
+            continue
+        alias = normalize_action_owner_alias(value)
         if alias is not None:
             return alias
-    if signal.metadata is not None:
-        sender_alias = signal.metadata.get("sender_alias")
-        if isinstance(sender_alias, str):
-            alias = _normalize_alias(sender_alias)
-            if alias is not None:
-                return alias
     return "unknown"
-
-
-def _normalize_alias(value: str | None) -> str | None:
-    if value is None:
-        return None
-    alias = value.strip().lower()
-    if "@" in alias:
-        alias = alias.split("@", 1)[0]
-    alias = re.sub(r"[^a-z0-9._-]", "", alias)
-    return alias or None
