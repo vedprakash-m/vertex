@@ -11,6 +11,7 @@ from typing import Callable
 
 import typer
 
+from src.core._db import database_read_snapshot
 from src.core.adoption_telemetry import GoldenWorkflow, record_adoption
 from src.core.journal import PROGRAMS_ROOT
 from src.core.exceptions import ConfigError
@@ -20,6 +21,7 @@ from src.core.models_v2 import RiskCategory, RiskEntry, RiskImpact, RiskProbabil
 from src.core.risk_dedupe import plan_risk_merges
 from src.core.risk_register_engine import assess_risk_staleness, build_risk_id, compute_risk_score, link_risk_action, load_archived_risk_history, load_risk_history, record_risk_update, save_risk_register
 from src.core.truth_levels import TruthLevel
+from src.core.workspace_lease import suppress_capture_fence_writes
 
 
 app = typer.Typer(help="Manage the program risk register.", invoke_without_command=True)
@@ -157,9 +159,8 @@ def risk_history_command(
 def merge_risk_command(
     program: str = typer.Option(..., "--program", help="Program id."),
 ) -> None:
-    from src.core.risk_register_engine import load_risk_register
-
-    proposals = plan_risk_merges(load_risk_register(program, PROGRAMS_ROOT))
+    with database_read_snapshot(), suppress_capture_fence_writes():
+        proposals = plan_risk_merges(_load_current_risks(program, programs_root=PROGRAMS_ROOT))
     for old, new in proposals:
         typer.echo(f"{old} -> {new}")
     if not proposals:

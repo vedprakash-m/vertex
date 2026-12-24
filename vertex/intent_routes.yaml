@@ -106,6 +106,8 @@ commands:
       generate:
         flags:
         - --dry-run
+        - --model-recertification
+        - --model-registry
         value_options:
         - --candidate-risk-id
         - --candidates-file
@@ -997,6 +999,53 @@ commands:
         - --dry-run
         value_options:
         - --program
+  feedback:
+    subcommands:
+      approve:
+        flags: []
+        value_options:
+        - --approved-by
+        - --expires-at
+        - --kill-switch
+        - --owner-choice
+        - --program
+        - --proposal
+        - --proposal-hash
+        - --proposal-id
+        - --question
+        - --rollback-plan
+        - --rollback-to-version
+      evaluate:
+        flags: []
+        value_options:
+        - --evidence
+        - --evidence-hash
+        - --kind
+        - --program
+        - --proposal
+        - --proposal-id
+      promote:
+        flags: []
+        value_options:
+        - --actor
+        - --program
+        - --proposal
+        - --proposal-id
+      review:
+        flags: []
+        value_options:
+        - --format
+        - --program
+        - --proposal
+        - --proposal-id
+      shadow:
+        flags: []
+        value_options:
+        - --evidence
+        - --evidence-hash
+        - --program
+        - --proposal
+        - --proposal-id
   fleet:
     callback:
       flags: []
@@ -1843,6 +1892,10 @@ commands:
         - --title
         - --work-item
         - --workstream
+      advisory:
+        flags: []
+        value_options:
+        - --program
       history:
         flags: []
         value_options:
@@ -1860,6 +1913,10 @@ commands:
         - --format
         - --program
         - --status
+      merge:
+        flags: []
+        value_options:
+        - --program
       review:
         flags:
         - --mark-reviewed

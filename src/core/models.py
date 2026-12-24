@@ -3,10 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from enum import Enum, nonmember
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast
+from typing import Any, ClassVar, Literal, Self, cast
 
-if TYPE_CHECKING:
-    from src.core.effective_completeness import EffectiveCompleteness
+from src.core.effective_completeness import EffectiveCompleteness
 
 
 def _utc_now() -> datetime:

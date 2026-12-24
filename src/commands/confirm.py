@@ -1301,7 +1301,7 @@ def _build_confirm_artifacts(
             items=items,
             as_of=data_as_of,
             programs_root=programs_root,
-            population_known=ado_population_known(report.source_completeness),
+            population_known=report.source_completeness is None or ado_population_known(report.source_completeness),
         )
         if vitality_settings.newsletter_aggregate:
             ado_vitality = build_vitality_section(

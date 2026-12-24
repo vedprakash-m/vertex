@@ -5,10 +5,7 @@
 {% endif %}
 
 **Issue {{ edition.issue_number }}**  
-Data as of {{ edition.ado_data_as_of | format_datetime("%b %d %Y, %H:%M UTC") }}
-{% if source_completeness_notice | default(none) %}
-> {{ source_completeness_notice }}
-{% endif %}
+Data as of {{ edition.ado_data_as_of | format_datetime("%b %d %Y, %H:%M UTC") }}{{ '\n> ' ~ source_completeness_notice if source_completeness_notice | default(none) else '' }}
 {% if health and health.status_note %}
 
 > {{ health.status_note }}

@@ -10,6 +10,7 @@ from pathlib import Path
 import sqlite3
 from typing import TYPE_CHECKING, Literal
 
+from src.core._db import database_read_snapshot_only
 from src.core.edition_resolver import list_editions_for_program
 from src.core.exceptions import ConfigError
 from src.core.forecast_engine import ETAForecast
@@ -469,6 +470,7 @@ def dependency_verdict_warning(payload: object, current_identity: str | None) ->
     return warning
 
 
+@database_read_snapshot_only
 def current_dependency_identity(program_id: str, programs_root: Path, snapshot_id: str | None = None) -> str | None:
     from src.core.fact_db_root import _resolve_fact_db_root
     from src.core.ledger.program_views import dependency_snapshot_identity

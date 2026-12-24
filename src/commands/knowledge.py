@@ -496,8 +496,8 @@ def show_claims(
                 }
                 for claim in entry.claims
             ],
-            **({"expired": context.to_dict()["entries"][0]["expired"]} if entry.expired else {}),
-            **({"competing": context.to_dict()["entries"][0]["competing"]} if entry.competing else {}),
+            **({"expired": context.to_dict(include_diagnostics=True)["entries"][0]["expired"]} if entry.expired else {}),
+            **({"competing": context.to_dict(include_diagnostics=True)["entries"][0]["competing"]} if entry.competing else {}),
         },
     }
     normalized_format = format.strip().lower()

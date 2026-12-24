@@ -9,19 +9,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from src.core.gather_run_manifest import (
-    GatherRunManifest,
-    GatherRunStatus,
-    RequiredScopeStatus,
-    is_mismatched_oracle_result,
-    is_weak_oracle_result,
-    resolve_latest_committed_manifest,
-)
 from src.core.reality_completeness import RealityCompletenessVector
+
+if TYPE_CHECKING:
+    from src.core.gather_run_manifest import GatherRunManifest
+
+
+def resolve_latest_committed_manifest(program_id: str, *, programs_root: Path) -> GatherRunManifest | None:
+    from src.core.gather_run_manifest import (
+        resolve_latest_committed_manifest as resolve,
+    )
+
+    return resolve(program_id, programs_root=programs_root)
+
 
 _SOURCE_NAMES = {
     "ado": "ADO", "kusto": "Kusto", "icm": "IcM", "eml": "Email", "ics": "Calendar",
@@ -181,6 +185,13 @@ def project_effective_completeness(
     extra_reasons: tuple[str, ...] = (),
     optional_sources: tuple[str, ...] = (),
 ) -> EffectiveCompleteness:
+    from src.core.gather_run_manifest import (
+        GatherRunStatus,
+        RequiredScopeStatus,
+        is_mismatched_oracle_result,
+        is_weak_oracle_result,
+    )
+
     reasons: list[str] = list(extra_reasons)
     unavailable = {sv.surface for sv in vector.context_coverage.source_visibility if sv.status == "unavailable"} if vector else set()
     configured = {sv.surface for sv in vector.context_coverage.source_visibility if sv.status != "unavailable"} if vector else set()

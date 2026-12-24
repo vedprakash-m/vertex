@@ -150,7 +150,7 @@ class KnowledgeContext:
                 return entry
         return None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, include_diagnostics: bool = False) -> dict[str, Any]:
         return {
             "scope_chain": list(self.scope_chain),
             "as_of": self.as_of.isoformat() if self.as_of is not None else None,
@@ -178,8 +178,8 @@ class KnowledgeContext:
                         }
                         for claim in entry.claims
                     ],
-                    **({"expired": [_resolved_claim_record(claim) for claim in entry.expired]} if entry.expired else {}),
-                    **({"competing": [_resolved_claim_record(claim) for claim in entry.competing]} if entry.competing else {}),
+                    **({"expired": [_resolved_claim_record(claim) for claim in entry.expired]} if include_diagnostics and entry.expired else {}),
+                    **({"competing": [_resolved_claim_record(claim) for claim in entry.competing]} if include_diagnostics and entry.competing else {}),
                 }
                 for entry in self.entries
             ],

@@ -236,7 +236,7 @@ class RenderStage:
                     ctx.resolved_v2.program.id, programs_root=ctx.programs_root,
                     manifest=ctx.gather_run_manifest, use_latest=False,
                 )
-                if ctx.resolved_v2 is not None else None
+                if ctx.resolved_v2 is not None and ctx.gather_run_manifest is not None else None
             ),
         )
 
@@ -427,7 +427,7 @@ class RenderStage:
                 items=ctx.items,
                 as_of=ctx.data_as_of,
                 programs_root=ctx.programs_root,
-                population_known=ado_population_known(report.source_completeness),
+                population_known=report.source_completeness is None or ado_population_known(report.source_completeness),
             )
             if vitality_settings.newsletter_aggregate:
                 ado_vitality = build_vitality_section(
