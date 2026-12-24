@@ -268,11 +268,11 @@ def _refresh_entries(receipt: dict[str, Any], requests: tuple[Request, ...]) -> 
 
 
 def _admit(receipt: dict[str, Any], requests: tuple[Request, ...]) -> None:
+    if receipt.get("frozen"):
+        return
     for request in requests:
         if request.request_id not in receipt["entries"]:
             receipt["entries"][request.request_id] = _entry(request)
-    if receipt.get("frozen"):
-        return
     receipt["edges"] = dict(replacements(requests))
 
 
@@ -345,9 +345,6 @@ def _stage(paths: RefreshPaths, root: Path, request: Request, entry: dict[str, A
             data = captured[draft.file_name]
             entry["targets"][draft.file_name] = _sha(data)
             entry["planned"][draft.file_name] = data.decode("utf-8")
-            target = _read_target(root, draft.file_name)
-            if target is not None and not is_complete_answer(draft.file_name, target):
-                entry.setdefault("known", {}).setdefault(draft.file_name, []).append(_sha(target))
     for draft in drafts:
         data = captured[draft.file_name]
         if entry["targets"].get(draft.file_name) != _sha(data):
@@ -419,6 +416,53 @@ def _membership(receipt: dict[str, Any], inbox: Any) -> bool:
     return all(requests.get(ident) == entry.get("hash") for ident, entry in receipt["entries"].items())
 
 
+def _members(receipt: dict[str, Any], inbox: Any) -> tuple[Request, ...]:
+    if receipt.get("frozen"):
+        return tuple(request for request in inbox.requests if request.request_id in receipt["entries"])
+    return tuple(request for request in inbox.requests if request.request_id in receipt["entries"]
+                 or request.request_id in {item.request_id for item in inbox.open})
+
+
+def _check_frozen(paths: RefreshPaths, root: Path, receipt: dict[str, Any], inbox: Any) -> None:
+    if not receipt.get("frozen"):
+        return
+    requests = {request.request_id: request for request in inbox.requests}
+    for ident, entry in receipt["entries"].items():
+        request = requests.get(ident)
+        if request is None:
+            _void(entry, "request is missing")
+        elif request.sha256 != entry["hash"]:
+            _void(entry, "request changed")
+        elif not entry.get("external") and not entry.get("void"):
+            for target, value in entry.get("planned", {}).items():
+                if _fresh_target(root, target, entry):
+                    continue
+                try:
+                    staged = (_staging(paths, entry) / target).read_bytes()
+                except OSError:
+                    staged = None
+                if staged is None or _sha(staged) != entry["targets"].get(target) or _sha(value.encode("utf-8")) != entry["targets"].get(target):
+                    _void(entry, "staged bytes lost")
+                    break
+
+
+def _blocked_answer(root: Path, request: Request, entry: dict[str, Any]) -> bool:
+    target = f"{request.request_id}.md"
+    data = _read_target(root, target)
+    if data is None or is_complete_answer(target, data):
+        return False
+    digest = _sha(data)
+    return digest not in entry.get("targets", {}).values() and digest not in entry.get("known", {}).get(target, [])
+
+
+def _adopt(root: Path, receipt: dict[str, Any], inbox: Any) -> None:
+    for request in inbox.requests:
+        entry = receipt["entries"].get(request.request_id)
+        if (entry is not None and not entry.get("void") and _external(root, request, entry, inbox)
+                and request.request_id not in receipt.get("verified", [])):
+            receipt["verified"].append(request.request_id)
+
+
 def _external(root: Path, request: Request, entry: dict[str, Any], inbox: Any) -> bool:
     target = f"{request.request_id}.md"
     if request.request_id not in inbox.answered or entry.get("targets"):
@@ -436,14 +480,20 @@ def _newer_current(paths: RefreshPaths, root: Path, receipt: dict[str, Any], edg
     if not entry or entry.get("void"):
         return False
     target = f"{edge}.md"
-    if not _fresh_target(root, target, entry):
-        return False
-    expected = entry["targets"][target]
     data = _read_target(root, target)
-    if data is None:
+    expected = entry.get("targets", {}).get(target)
+    if data is None or expected is None or _sha(data) != expected:
         return False
     return _recheck(paths, root, entry, PublishItem(edge, entry["kind"], entry["hash"],
                                                     _publish_name(target), data, expected))
+
+
+def _item_recheck(paths: RefreshPaths, root: Path, receipt: dict[str, Any], item: PublishItem) -> bool:
+    entry = receipt["entries"][item.request_id]
+    if not _recheck(paths, root, entry, item):
+        return False
+    edge = receipt["edges"].get(item.request_id)
+    return not edge or _newer_current(paths, root, receipt, edge)
 
 
 def begin(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
@@ -457,6 +507,7 @@ def begin(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
             if receipt.get("completed") and inbox.open:
                 receipt = _new(root)
             _refresh_entries(receipt, inbox.requests)
+            _check_frozen(paths, root, receipt, inbox)
             if not inbox.open and not _unfinished(receipt):
                 return _report(Outcome.COMPLETE, "Nothing open.", answered=inbox.answered, malformed=inbox.malformed, conflicts=inbox.conflicts)
             if _unfinished(receipt):
@@ -542,21 +593,22 @@ def check(paths: RefreshPaths, *, now: datetime) -> CheckReport:
             receipt = _new(root)
             _admit(receipt, inbox.open)
         _refresh_entries(receipt, inbox.requests)
+        if not receipt.get("frozen"):
+            _admit(receipt, inbox.open)
+        _check_frozen(paths, root, receipt, inbox)
         programs = _programs(paths)
         drafts: list[DraftResult] = []
         edges = receipt.get("edges", {}) if receipt.get("frozen") else dict(replacements(inbox.open))
+        members = _members(receipt, inbox)
+        later = tuple(request.request_id for request in inbox.open if request.request_id not in receipt["entries"])
         for ident, entry in receipt["entries"].items():
             if ident not in {request.request_id for request in inbox.requests}:
                 drafts.append(DraftResult(ident, "", (Finding("missing_request", "Request is missing.", None),)))
             elif entry.get("void"):
                 drafts.append(DraftResult(ident, "", (Finding("void", entry["void"], None),)))
-        for request in inbox.requests:
+        for request in members:
             entry = receipt["entries"].get(request.request_id)
             if entry is None:
-                if request.request_id not in inbox.answered:
-                    entry = _entry(request)
-                    drafts.append(DraftResult(request.request_id, "", (Finding("new_request", "New request is unresolved.", None),)))
-                    drafts.extend(_drafts(paths, root, request, entry, edges.get(request.request_id), programs, now))
                 continue
             if entry.get("void") or request.request_id in receipt.get("verified", []):
                 continue
@@ -569,7 +621,10 @@ def check(paths: RefreshPaths, *, now: datetime) -> CheckReport:
             return CheckReport(Outcome.INCOMPLETE, "Program configuration is missing or invalid.", tuple(drafts))
         if any(draft.findings for draft in drafts):
             return CheckReport(Outcome.INCOMPLETE, "Draft checks failed.", tuple(drafts))
-        return CheckReport(Outcome.COMPLETE, "Draft checks passed.", tuple(drafts))
+        message = "Draft checks passed."
+        if later:
+            message += " Later: " + ", ".join(later)
+        return CheckReport(Outcome.COMPLETE, message, tuple(drafts))
     except RootRefused as error:
         return CheckReport(Outcome.INCOMPLETE, str(error))
     except OSError:
@@ -620,6 +675,7 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                 receipt["frozen"] = True
             frozen = set(receipt["entries"])
             later = tuple(request.request_id for request in inbox.open if request.request_id not in frozen)
+            _check_frozen(paths, root, receipt, inbox)
             for ident, entry in receipt["entries"].items():
                 entry["attempts"] += 1
                 if entry.get("void"):
@@ -629,20 +685,8 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                     _void(entry, "request is missing")
                 elif request.sha256 != entry["hash"]:
                     _void(entry, "request changed")
-                elif _external(root, request, entry, inbox):
-                    if ident not in receipt["verified"]:
-                        receipt["verified"].append(ident)
-                elif entry.get("targets") and entry.get("planned"):
-                    for target, value in entry["planned"].items():
-                        if _fresh_target(root, target, entry):
-                            continue
-                        try:
-                            staged = (_staging(paths, entry) / target).read_bytes()
-                        except OSError:
-                            staged = None
-                        if staged is None or _sha(staged) != entry["targets"].get(target) or _sha(value.encode("utf-8")) != entry["targets"].get(target):
-                            _void(entry, "staged bytes lost")
-                            break
+                elif _external(root, request, entry, inbox) and ident not in receipt["verified"]:
+                    receipt["verified"].append(ident)
             for ident, entry in receipt["entries"].items():
                 edge = receipt["edges"].get(ident)
                 if edge and receipt["entries"].get(edge, {}).get("void") and not _verify_stub(root, ident, entry):
@@ -674,7 +718,6 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                     if newer.get("void"):
                         _void(entry, "replacement unavailable")
                         continue
-                    target = _stub_paths(root, ident)
                     _stage_stub(paths, request, entry, edge, now)
                 if _verify_stub(root, ident, entry) and ident not in receipt["verified"]:
                     receipt["verified"].append(ident)
@@ -685,6 +728,11 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
             invalid = {draft.request_id for draft in drafts if draft.findings}
             for request in inbox.requests:
                 entry = receipt["entries"].get(request.request_id)
+                if entry is not None and not entry.get("void") and not entry.get("external") and _blocked_answer(root, request, entry):
+                    invalid.add(request.request_id)
+                    _failure(entry, "an unfinished answer that Vertex did not write is in the way")
+            for request in inbox.requests:
+                entry = receipt["entries"].get(request.request_id)
                 edge = receipt["edges"].get(request.request_id)
                 if entry is None or entry.get("void") or not edge or edge in invalid:
                     continue
@@ -693,16 +741,19 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                     _stage_stub(paths, request, entry, edge, now)
             _save(paths, receipt)
             ordered = _publish_items(paths, root, receipt, inbox.requests, invalid)
-            known = {_publish_name(target): frozenset((value, *entry.get("known", {}).get(target, []))) for entry in receipt["entries"].values() for target, value in entry.get("targets", {}).items()}
+            known = {_publish_name(target): frozenset((value, *entry.get("known", {}).get(target, [])))
+                     for entry in receipt["entries"].values() if not entry.get("external")
+                     for target, value in entry.get("targets", {}).items()}
             if ordered:
                 results = publish(root, ordered, known_hashes=known,
-                                  recheck=lambda item: _recheck(paths, root, receipt["entries"][item.request_id], item))
+                                  recheck=lambda item: _item_recheck(paths, root, receipt, item))
                 for result in results:
                     if result.status in {PublishStatus.REFUSED, PublishStatus.FAILED}:
                         ident = next(item.request_id for item in ordered if item.target_name == result.target_name)
                         _failure(receipt["entries"][ident], result.detail)
-                        _save(paths, receipt)
                         inbox = _inbox(root)
+                        _adopt(root, receipt, inbox)
+                        _save(paths, receipt)
                         later = tuple(request.request_id for request in inbox.open if request.request_id not in frozen)
                         return _report(Outcome.INCOMPLETE, "Refresh incomplete: " + result.detail, later=later,
                                        open_items=_open_items(inbox.open, receipt), malformed=inbox.malformed, conflicts=inbox.conflicts)
@@ -712,6 +763,7 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                 _save(paths, receipt)
                 return _report(Outcome.INCOMPLETE, "A frozen request is missing or changed.", later=later,
                                malformed=inbox.malformed, conflicts=inbox.conflicts)
+            _adopt(root, receipt, inbox)
             for request in inbox.requests:
                 entry = receipt["entries"].get(request.request_id)
                 if entry is None or entry.get("void"):
@@ -735,21 +787,23 @@ def finish(paths: RefreshPaths, *, now: datetime) -> RefreshReport:
                 item = _publish_items(paths, root, receipt, (request,), invalid)
                 if item:
                     result = publish(root, item, known_hashes=known,
-                                     recheck=lambda value: _recheck(paths, root, receipt["entries"][value.request_id], value)
-                                     and _newer_current(paths, root, receipt, receipt["edges"][value.request_id]))[0]
+                                     recheck=lambda value: _item_recheck(paths, root, receipt, value))[0]
                     if result.status in {PublishStatus.REFUSED, PublishStatus.FAILED}:
                         _failure(entry, result.detail)
                     elif _verify_stub(root, request.request_id, entry):
                         receipt["verified"].append(request.request_id)
             inbox = _inbox(root)
             later = tuple(request.request_id for request in inbox.open if request.request_id not in frozen)
+            _adopt(root, receipt, inbox)
             if _membership(receipt, inbox) and _complete(root, receipt):
                 receipt["completed"] = True
                 _save(paths, receipt)
                 return _report(Outcome.COMPLETE, "Refresh complete.", answered=tuple(receipt["entries"]), later=later,
                                malformed=inbox.malformed, conflicts=inbox.conflicts)
             _save(paths, receipt)
-            failed = next((draft.findings[0].message for draft in drafts if draft.findings), "answers are not verified")
+            failed = next((receipt["entries"][ident]["failure"] for ident in sorted(invalid)
+                           if receipt["entries"][ident].get("failure") == "an unfinished answer that Vertex did not write is in the way"),
+                          next((draft.findings[0].message for draft in drafts if draft.findings), "answers are not verified"))
             return _report(Outcome.INCOMPLETE, "Refresh incomplete: " + failed,
                            open_items=_open_items(inbox.open, receipt), later=later, malformed=inbox.malformed, conflicts=inbox.conflicts)
     except RootRefused as error:

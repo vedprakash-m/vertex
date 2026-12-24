@@ -220,11 +220,12 @@ def open_names(root: Path, *, guard: Callable[..., Path]) -> tuple[str, ...]:
 
 
 def replacements(requests: tuple[Request, ...]) -> Mapping[str, str]:
-    newest: dict[str, str] = {}
+    newest: dict[tuple[str, tuple[tuple[int, str], ...]], str] = {}
     edges: dict[str, str] = {}
     for request in sorted(requests, key=lambda item: item.request_id, reverse=True):
-        if request.kind not in newest:
-            newest[request.kind] = request.request_id
+        key = (request.kind, tuple((question.number, " ".join(question.text.split()).casefold()) for question in request.questions))
+        if key not in newest:
+            newest[key] = request.request_id
         else:
-            edges[request.request_id] = newest[request.kind]
+            edges[request.request_id] = newest[key]
     return dict(sorted(edges.items()))

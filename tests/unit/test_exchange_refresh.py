@@ -443,3 +443,133 @@ def test_stub_rechecks_newer_before_rename(tmp_path: Path, monkeypatch) -> None:
     assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
     assert calls == 2
     assert not (root / "answers" / (older + ".md")).exists()
+
+
+def test_preexisting_incomplete_answer_is_not_owned(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    ident = "REQ-20261223-01"
+    request(root, ident)
+    target = root / "answers" / (ident + ".md")
+    target.write_bytes(b"unfinished elsewhere")
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage(order, ident)
+    report = refresh.finish(paths, now=NOW)
+    assert report.outcome == refresh.Outcome.INCOMPLETE
+    assert "an unfinished answer that Vertex did not write is in the way" in report.message
+    assert target.read_bytes() == b"unfinished elsewhere"
+    receipt = json.loads((paths.state_dir / "receipt.json").read_text())
+    assert hashlib.sha256(b"unfinished elsewhere").hexdigest() not in receipt["entries"][ident].get("known", {}).get(ident + ".md", [])
+
+
+def test_direct_begin_detects_lost_frozen_bytes(tmp_path: Path, monkeypatch) -> None:
+    from src.core.exchange import publish
+
+    paths, root = setup_exchange(tmp_path)
+    ident = "REQ-20261223-01"
+    request(root, ident)
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    stage(order, ident)
+    original = publish._rename
+
+    def fail(source, target, *, replace):
+        if target.name == ident + ".md":
+            raise OSError("crash")
+        original(source, target, replace=replace)
+
+    monkeypatch.setattr(publish, "_rename", fail)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    (order.staging_dir / (ident + ".md")).unlink()
+    resumed = refresh.begin(paths, now=NOW)
+    assert resumed.work_orders[0].files_to_stage == (ident + ".md",)
+    assert (root / "status.md").exists()
+
+
+def test_direct_begin_recovers_changed_frozen_request(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    ident = "REQ-20261223-01"
+    request(root, ident)
+    first = refresh.begin(paths, now=NOW).work_orders[0]
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    (root / "questions" / (ident + ".md")).write_text(
+        f"---\nid: {ident}\nkind: status_update\nasked: 2026-12-23T10:00:00+00:00\n---\n1. Changed?\n"
+    )
+    resumed = refresh.begin(paths, now=NOW)
+    assert resumed.work_orders[0].request_sha256 != first.request_sha256
+    assert resumed.work_orders[0].staging_dir != first.staging_dir
+
+
+def test_batch_stub_rechecks_dependency_and_hashes_one_read(tmp_path: Path, monkeypatch) -> None:
+    from src.core.exchange import publish
+
+    paths, root = setup_exchange(tmp_path)
+    older, newer = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, older)
+    request(root, newer)
+    orders = refresh.begin(paths, now=NOW).work_orders
+    stage(orders[1], newer)
+    original = publish._rename
+
+    def fail(source, target, *, replace):
+        if target.name == older + ".md":
+            raise OSError("crash")
+        original(source, target, replace=replace)
+
+    monkeypatch.setattr(publish, "_rename", fail)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    monkeypatch.setattr(refresh, "_newer_current", lambda *args: False)
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    assert not (root / "answers" / (older + ".md")).exists()
+
+
+def test_final_inbox_adopts_external_answer(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    first, second = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, first)
+    request(root, second, "custom")
+    orders = refresh.begin(paths, now=NOW).work_orders
+    stage(orders[0], first)
+    original = refresh.publish
+
+    def publish_then_answer(*args, **kwargs):
+        result = original(*args, **kwargs)
+        (root / "answers" / (second + ".md")).write_bytes(f"---\nid: {second}\n---\nEND OF ANSWER\n".encode())
+        return result
+
+    monkeypatch.setattr(refresh, "publish", publish_then_answer)
+    report = refresh.finish(paths, now=NOW)
+    assert report.outcome == refresh.Outcome.COMPLETE
+    receipt = json.loads((paths.state_dir / "receipt.json").read_text())
+    assert receipt["entries"][second]["external"] is True
+
+
+def test_frozen_check_lists_later_without_failing(tmp_path: Path) -> None:
+    paths, root = setup_exchange(tmp_path)
+    first, later = "REQ-20261223-01", "REQ-20261223-02"
+    request(root, first)
+    order = refresh.begin(paths, now=NOW).work_orders[0]
+    assert refresh.finish(paths, now=NOW).outcome == refresh.Outcome.INCOMPLETE
+    stage(order, first)
+    request(root, later, "custom")
+    report = refresh.check(paths, now=NOW)
+    assert report.outcome == refresh.Outcome.COMPLETE
+    assert later in report.message
+
+
+def test_newer_hash_is_from_the_single_target_read(tmp_path: Path, monkeypatch) -> None:
+    paths, root = setup_exchange(tmp_path)
+    ident = "REQ-20261223-01"
+    request(root, ident)
+    refresh.begin(paths, now=NOW)
+    receipt = refresh._read(paths, root)
+    entry = receipt["entries"][ident]
+    data = b"verified"
+    entry["targets"][ident + ".md"] = hashlib.sha256(data).hexdigest()
+    reads = []
+
+    def read(_root, target):
+        reads.append(target)
+        return data if len(reads) == 1 else b"changed"
+
+    monkeypatch.setattr(refresh, "_read_target", read)
+    assert refresh._newer_current(paths, root, receipt, ident)
+    assert reads == [ident + ".md"]
